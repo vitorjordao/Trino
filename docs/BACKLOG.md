@@ -338,6 +338,16 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — surface layers: up to three textures blended over a draw by height (2026-12-05, branch `feat/surface-layers`, Bongo-Kart #82, ADR 0047)
+
+| Item | Evidence |
+|---|---|
+| `trino_core::layers` (`SurfaceLayers`, `SurfaceLayer`, `LayerBlend::{Height, Overlay, Multiply}`, `MAX_LAYERS`, the CPU reference `shade`), `ModelParams::layers`, `Caps::surface_layers` (PC and Web; consoles and console profiles false) | `layers.rs` unit tests (7) |
+| The PC renderer and the Web: group 1 gains three slots, a control, a sampler and a 112-byte uniform per cached bind group; `layered()` in the CPU and GPU T&L shaders; relief by Mikkelsen's surface gradient on the per-pixel tier; bind groups dropped when any of their sprites is re-uploaded | `crates/platform-pc/tests/surface_layers.rs` (6): both paths match `shade`, zero weights draw the base, untiling, console profiles byte for byte, relief by the sun's side; `the_uniform_matches_the_shader_layout`; `webgl2_shaders_translate_to_glsl_es_300` |
+
+Not done (ADR 0047): scene files and the editor, a fixed two-layer blend on the consoles,
+triplanar and parallax.
+
 ## Done — render targets: a small scene drawn into a texture (2026-11-24, branch `feat/render-targets`, Bongo-Kart #184, ADR 0046)
 
 | Item | Evidence |

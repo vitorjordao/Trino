@@ -599,6 +599,21 @@ since #122.
     download on the Web, `Unsupported` on the consoles.
   - Tests: `crates/core/tests/actions.rs`, `crates/platform-pc/tests/clock_rumble_keys.rs`,
     the Web's `keys.rs` tests, the `clock rumble input` step.
+- **Surface layers (2026-12-05, ADR 0047, Bongo-Kart #82):** up to three textures over a
+  draw's texture, weighed by a control texture (R, G, B), blended by height, overlay or
+  multiply; the base untiled by a second turned sample where the control's A says; the
+  blended height tilting the normal on the per-pixel tier (relief).
+  - **API:** `ModelParams { layers: Some(SurfaceLayers::new(mask, span).with(0,
+    SurfaceLayer::new(sprite, scale, LayerBlend::Height { sharpness })).untiled()
+    .with_relief(mm)), .. }`. `Copy`, quantized, part of the texture bind group's key.
+  - **Where:** PC native and Web (`Caps::surface_layers`); the N64, the 3DS and the PC's
+    console profiles draw the base alone. `MemoKey` excludes it.
+  - **PC/Web:** group 1 bindings 4–9 (`layers.wgsl`, `renderer/layers.rs`); a draw without
+    layers binds white views and a zero uniform (`head.x = 0`: the base). Relief makes the
+    draw lit (like `gloss`). Call `layered()`/`layer_relief()` at the top of a fragment
+    (uniform control flow for the samples and derivatives).
+  - **Tests:** `crates/platform-pc/tests/surface_layers.rs` (both paths against
+    `layers::shade`), the core unit tests.
 - **Render targets (2026-11-24, ADR 0046, Bongo-Kart #184):** a small scene drawn into a
   texture that a sprite or a model then samples (mirrors, monitors, stadium screens).
   - **API:** `RenderTarget::new("targets/mirror", w, h)` names it, and its `sprite` handle

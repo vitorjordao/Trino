@@ -371,6 +371,13 @@ pub struct ModelParams {
     /// or [`Blend::Add`] (light added: sparks, flames, glows, lasers).
     /// Ignored by water surfaces, which blend their own way.
     pub blend: Blend,
+    /// Up to three textures over [`texture`](Self::texture), weighed by a
+    /// control texture and blended by height, with relief on the per-pixel
+    /// tier ([`crate::layers`], Bongo-Kart #82). Textured meshes only. The
+    /// PC's native profile and the Web blend them
+    /// ([`crate::Caps::surface_layers`]); the consoles and the PC's console
+    /// profiles draw the base alone. `None` = the texture as always.
+    pub layers: Option<crate::layers::SurfaceLayers>,
 }
 
 /// How a 3D draw's color combines with the frame ([`ModelParams::blend`]).
@@ -478,6 +485,7 @@ impl ModelParams {
         water: None,
         shadow: crate::shadow::ShadowCast::None,
         blend: Blend::Alpha,
+        layers: None,
     };
 
     /// Default surface with a tint — the common case in game code.

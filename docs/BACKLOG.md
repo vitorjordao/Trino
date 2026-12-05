@@ -338,6 +338,19 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — atmosphere: height fog lit by the sun, and sun shafts (2026-12-05, branch `feat/atmosphere`, Bongo-Kart #84, #91, ADR 0048)
+
+| Item | Evidence |
+|---|---|
+| `trino_core::atmosphere` (`Atmosphere` with `DEFAULT`, `DUSK`, `VALLEY_MIST`, `with_frame` for a turned world, `clamped`, `is_on`; the CPU reference `optical_depth`, `opacity`, `fog_rgb`, `apply`; `sun_on_screen`), `Renderer::set_atmosphere` (a default, cleared at `begin_frame`: no `GAME_API_VERSION` bump), `Caps::atmosphere` (PC and Web; consoles and console profiles false) | `atmosphere.rs` unit tests (10); `renderer_defaults.rs` |
+| The PC renderer and the Web: a full-screen pass at the AO's split (after the last 3D draw, the shadow map and the AO; before post, the upscale and the 2D), reading the depth (the multisampled one's first sample under MSAA; WebGL2 through the nearest sampler), premultiplied over the 8-bit or HDR scene; the shafts' mask and two radial blurs at half resolution (a quarter above 540 lines); pipelines lazy or precompiled (`JobKind::Atmosphere`); `PcFrameTimes::atmospheres`/`sun_shafts`; GPU zones `sun shafts`, `atmosphere` | `crates/platform-pc/tests/atmosphere.rs` (12): off and the console profiles byte for byte, both paths match `apply`, far × near, valley × peak, sun × away and the halo, the HUD, MSAA/post/render scale, the shafts' fade without a jump, quarter × half resolution, render targets; `precompile.rs`; `the_uniform_matches_the_shader_layout`; `webgl2_shaders_translate_to_glsl_es_300` |
+| The cost, measured on the Radeon | `crates/platform-pc/tests/atmosphere.rs::atmosphere_cost_at_1080p` (ignored), ADR 0048 §5 |
+
+Not done (ADR 0048): the consoles (their air is `Fog`), volumetric fog and off-screen
+shafts, a sky model, folding the composite into the post stack's, per-draw fog for
+translucent surfaces, scene files and the editor; the browsers and the emulators were not
+run.
+
 ## Done — surface layers: up to three textures blended over a draw by height (2026-12-05, branch `feat/surface-layers`, Bongo-Kart #82, ADR 0047)
 
 | Item | Evidence |

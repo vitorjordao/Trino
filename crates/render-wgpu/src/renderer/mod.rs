@@ -8,6 +8,7 @@
 //!   viewport reuses in Fase 3 (render-to-texture).
 
 mod ao;
+mod atmosphere;
 mod batch;
 mod bench;
 mod cpu_tnl;
@@ -338,6 +339,10 @@ pub struct PcFrameTimes {
     /// Speed blur passes run (0 or 1: the post stack's radial blur,
     /// `Renderer::set_speed_blur`).
     pub speed_blurs: u32,
+    /// Atmosphere passes run (0 or 1: the frame's 3D fogged once,
+    /// `Renderer::set_atmosphere`), and of those, the ones with sun shafts.
+    pub atmospheres: u32,
+    pub sun_shafts: u32,
     /// Render pipelines the render thread compiled during this frame
     /// (lazy first uses; 0 once a full [`PcRenderer::precompile`] ran:
     /// `TRINO_FRAME`'s `pipes=`, issue #101).
@@ -543,6 +548,12 @@ pub struct PcRenderer {
     ao_pass: Option<ao::AoPass>,
     /// The same over the multisampled depth (MSAA on).
     ao_pass_ms: Option<ao::AoPass>,
+    /// This frame's atmosphere (`set_atmosphere`, clamped, `None` when it
+    /// draws nothing; cleared at `begin_frame`) and its passes by
+    /// [`atmos_slot`] (8-bit or HDR scene × single or multisampled depth),
+    /// each built on first use.
+    atmos: Option<trino_core::Atmosphere>,
+    atmos_passes: [Option<atmosphere::AtmosPass>; 4],
     light_sets: lights::LightSets,
     /// This frame's shadows (`set_shadows`, `set_shadow_receivers`;
     /// cleared at `begin_frame`), what shows of them (`set_shadow_view`,
@@ -851,6 +862,12 @@ pub(crate) fn depth_as_float(source: &str) -> String {
 /// The binding of the nearest sampler [`depth_as_float`] adds on WebGL2:
 /// the water's group 3 and the AO's group 0.
 pub(crate) const NEAREST_DEPTH_BINDING: (u32, u32) = (2, 3);
+
+/// Where [`PcRenderer`] keeps the atmosphere's pass for an 8-bit or HDR
+/// scene over a single or multisampled depth.
+pub(crate) const fn atmos_slot(hdr: bool, ms: bool) -> usize {
+    (hdr as usize) * 2 + ms as usize
+}
 
 /// A non-filtering sampler for the WebGL2 depth reads.
 pub(crate) fn nearest_sampler(device: &wgpu::Device) -> wgpu::Sampler {
@@ -2711,6 +2728,8 @@ impl PcRenderer {
             ao_view: AoView::Game,
             ao_pass: None,
             ao_pass_ms: None,
+            atmos: None,
+            atmos_passes: [None, None, None, None],
             light_sets: lights::LightSets::default(),
             water_state: WaterState::NONE,
             water_sets: water::WaterSets::default(),
@@ -3156,6 +3175,20 @@ impl PcRenderer {
                 }
             }
         }
+        // The atmosphere (ADR 0048): over the 8-bit scene, and over the
+        // HDR one where the post stack's twins are wanted.
+        if self.caps.atmosphere {
+            let hdr_wanted =
+                full && self.hdr_ok && (all || self.post_used || self.post_view != PostView::Game);
+            for (hdr, ms) in [(false, false), (false, true), (true, false), (true, true)] {
+                if (ms && !want_ms) || (hdr && !hdr_wanted) {
+                    continue;
+                }
+                if self.atmos_passes[atmos_slot(hdr, ms)].is_none() {
+                    jobs.push(J::Atmosphere(hdr, ms));
+                }
+            }
+        }
         // The correction filter: the three modes it corrects, or the one
         // the player asked for.
         let fixes: &[trino_core::CvdMode] = if !full {
@@ -3256,6 +3289,9 @@ impl PcRenderer {
             }
             B::Ao(true, p) => {
                 self.ao_pass_ms.get_or_insert(*p);
+            }
+            B::Atmosphere(hdr, ms, p) => {
+                self.atmos_passes[atmos_slot(hdr, ms)].get_or_insert(*p);
             }
             B::ShadowMap(false, p) => {
                 self.shadow_map.get_or_insert(*p);
@@ -4178,6 +4214,60 @@ impl PcRenderer {
             }),
         };
         self.ao_view.resolve(ao)
+    }
+
+    /// The scene's color is the post stack's HDR target (`scene_pass`: the
+    /// 3D draws into the scene targets this frame).
+    fn scene_is_hdr(&self, scene_pass: bool) -> bool {
+        scene_pass
+            && self
+                .scene
+                .as_ref()
+                .is_some_and(|t| t.format == post::HDR_FORMAT)
+    }
+
+    /// The atmosphere's uniform for this frame's camera and light: the
+    /// world's up and the sun in view space, the sun on the picture and
+    /// the shafts' fade there.
+    fn atmos_uniform(
+        &self,
+        air: trino_core::Atmosphere,
+        scene_pass: bool,
+    ) -> atmosphere::AtmosUniform {
+        let (w, h) = if scene_pass {
+            self.scene_size()
+        } else {
+            self.internal_size
+        };
+        let half = self.camera.fov_y * 0.5;
+        let focal = trino_core::math3d::cos(half) / trino_core::math3d::sin(half) * h as f32 * 0.5;
+        let view = self.camera.view();
+        let up = view.transform_dir(air.up).normalized();
+        let sun = view.transform_dir((-self.light.dir).normalized());
+        let (sun_px, fade) =
+            trino_core::atmosphere::sun_on_screen(sun, focal, (w as f32, h as f32));
+        atmosphere::AtmosUniform {
+            size: (w, h),
+            focal,
+            near: trino_core::render3d::NEAR_PLANE,
+            air,
+            eye_height: air.height_of(self.camera.eye),
+            up_view: [up.x, up.y, up.z],
+            sun_view: [sun.x, sun.y, sun.z],
+            sun_px,
+            shafts: air.shafts * fade,
+            shaft_alloc: (1, 1),
+            shaft_scale: atmosphere::shaft_scale(self.scene_extent().1),
+        }
+    }
+
+    /// The atmosphere this frame runs with: the game's, on the native tier,
+    /// unless the AO's mask view replaces the 3D.
+    fn frame_atmos(&self, ao: Option<(AmbientOcclusion, bool)>) -> Option<trino_core::Atmosphere> {
+        if !self.caps.atmosphere || ao.is_some_and(|(_, mask)| mask) {
+            return None;
+        }
+        self.atmos
     }
 
     /// View of the internal framebuffer — the editor registers this as an
@@ -5866,6 +5956,8 @@ impl PcRenderer {
         // at the scaled size and is upscaled onto the picture, and the rest
         // draws at the picture's resolution.
         let ao = if second { None } else { self.frame_ao() };
+        // The atmosphere (ADR 0048) runs at the split too, after the AO.
+        let atmos = if second { None } else { self.frame_atmos(ao) };
         let scaled = !second && self.scene.is_some();
         // The Map tier's casters (their world triangles into `map_verts`)
         // and the box over the view: its passes run at the split too,
@@ -5880,14 +5972,15 @@ impl PcRenderer {
             };
             self.shadow_map_frame(size)
         };
-        let split = if ao.is_some() || scaled || map.is_some() || post_frame.is_some() {
-            segments
-                .iter()
-                .rposition(|s| matches!(s, Segment::Tris { .. } | Segment::Meshes { .. }))
-                .map(|i| i + 1)
-        } else {
-            None
-        };
+        let split =
+            if ao.is_some() || atmos.is_some() || scaled || map.is_some() || post_frame.is_some() {
+                segments
+                    .iter()
+                    .rposition(|s| matches!(s, Segment::Tris { .. } | Segment::Meshes { .. }))
+                    .map(|i| i + 1)
+            } else {
+                None
+            };
         // A scaled frame without 3D (a menu) draws on the picture alone.
         let scene_pass = scaled && split.is_some();
         let (first_part, rest) = segments.split_at(split.unwrap_or(segments.len()));
@@ -5907,6 +6000,9 @@ impl PcRenderer {
             }
             if ao.is_some() && split.is_some() {
                 self.warm_wait(J::Ao(ms));
+            }
+            if atmos.is_some() && split.is_some() {
+                self.warm_wait(J::Atmosphere(self.scene_is_hdr(scene_pass), ms));
             }
             if scene_pass {
                 self.warm_wait(J::Upscale);
@@ -5987,7 +6083,7 @@ impl PcRenderer {
         }
         let end = if ms {
             MsPass::Resolve {
-                keep_depth: (ao.is_some() || map.is_some()) && split.is_some(),
+                keep_depth: (ao.is_some() || map.is_some() || atmos.is_some()) && split.is_some(),
             }
         } else {
             MsPass::Off
@@ -6121,6 +6217,44 @@ impl PcRenderer {
                 &params,
             );
             self.times.ao_passes += 1;
+        }
+        if let (Some(air), Some(_)) = (atmos, split) {
+            let params = self.atmos_uniform(air, scene_pass);
+            let (color, scene_depth) = match (&self.scene, scene_pass) {
+                (Some(t), true) => (&t.color_view, &t.depth_view),
+                _ => (&self.offscreen_view, &self.depth_view),
+            };
+            // With MSAA it reads the multisampled depth (its first sample),
+            // as the AO does; into an HDR scene, its HDR pass.
+            let depth = match (&self.msaa_targets, ms) {
+                (Some(t), true) => &t.depth,
+                _ => scene_depth,
+            };
+            let hdr = self.scene_is_hdr(scene_pass);
+            let format = if hdr {
+                post::HDR_FORMAT
+            } else {
+                OFFSCREEN_FORMAT
+            };
+            let pass = self.atmos_passes[atmos_slot(hdr, ms)].get_or_insert_with(|| {
+                atmosphere::AtmosPass::new(&self.device, format, ms, self.webgl2, self.hdr_ok)
+            });
+            let work = pass.encode(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                depth,
+                color,
+                &params,
+                |e, label| {
+                    if let Some(z) = &mut zones {
+                        z.mark(e, label);
+                    }
+                },
+            );
+            self.times.upload_bytes += work.upload;
+            self.times.atmospheres += 1;
+            self.times.sun_shafts += work.shafts as u32;
         }
         if let (true, Some((settings, bloom_only))) = (scene_pass, post_frame) {
             if let Some(z) = &mut zones {
@@ -6932,6 +7066,7 @@ impl Renderer for PcRenderer {
         self.pose_cache.begin_frame();
         self.wetness = 0.0;
         self.ao = None;
+        self.atmos = None;
         self.post = None;
         self.speed_blur = None;
         self.light_sets.clear();
@@ -7187,6 +7322,13 @@ impl Renderer for PcRenderer {
         let k = self.layer_sets.len() as u16;
         self.layer_slots.insert(*set, k);
         LayersId(k)
+    }
+
+    fn set_atmosphere(&mut self, atmosphere: Option<&trino_core::Atmosphere>) {
+        // Like the AO: the native tier only, never recorded for stereo.
+        // Air with neither fog nor shafts keeps nothing, so the frame is
+        // the one without it.
+        self.atmos = atmosphere.map(|a| a.clamped()).filter(|a| a.is_on());
     }
 
     fn set_wetness(&mut self, wetness: f32) {
@@ -8584,6 +8726,7 @@ mod webgl2_tests {
         for (name, source) in [
             ("shaders.wgsl", SCENE_WGSL),
             ("ao.wgsl", include_str!("ao.wgsl")),
+            ("atmosphere.wgsl", include_str!("atmosphere.wgsl")),
             ("shaders_tnl.wgsl", gpu_tnl::MESH_WGSL),
             ("shaders_tnl water", gpu_tnl::MESH_WATER_WGSL),
             ("depth_blit", depth_blit::SHADER),
@@ -8639,6 +8782,12 @@ mod webgl2_tests {
         assert!(ao.contains(&format!(
             "@group(0) @binding({ao_slot}) var s_t_depth: sampler;"
         )));
+        // The atmosphere's one depth read goes the same way (ADR 0048).
+        let air = depth_as_float(include_str!("atmosphere.wgsl"));
+        assert!(air.contains(&format!(
+            "@group(0) @binding({ao_slot}) var s_t_depth: sampler;"
+        )));
+        assert!(!air.contains("textureLoad(t_depth"));
         // A shader without a depth read is left as it was.
         let tnl = gpu_tnl::MESH_WGSL;
         assert_eq!(

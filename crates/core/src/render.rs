@@ -722,6 +722,22 @@ pub trait Renderer {
     /// with the strength the game's speed gives.
     fn set_speed_blur(&mut self, _blur: Option<&crate::post::SpeedBlur>) {}
 
+    /// The air for this frame ([`crate::atmosphere::Atmosphere`], ADR
+    /// 0048): where [`Caps::atmosphere`] is true (PC native, the Web) a
+    /// full-screen pass after the frame's last 3D draw (AO and the shadow
+    /// map included) and before the post stack fades the 3D into a height
+    /// fog that warms toward the sun, gives the sky a halo around it and,
+    /// with [`crate::atmosphere::Atmosphere::shafts`], adds sun shafts. It
+    /// reads the camera and the light the frame ends with: the sun is
+    /// toward `−Light::dir`. 2D drawn after the frame's last 3D draw (the
+    /// HUD) is untouched; translucent draws, which write no depth, take
+    /// the fog of what is behind them. The consoles and the PC's console
+    /// profiles ignore it (their air is [`crate::render3d::Fog`]). `None`,
+    /// or air with neither fog nor shafts, turns it off: nothing runs and
+    /// the frame is the one without the call, byte for byte. **Cleared at
+    /// `begin_frame`**: set it every frame.
+    fn set_atmosphere(&mut self, _atmosphere: Option<&crate::atmosphere::Atmosphere>) {}
+
     /// Shadows for this frame ([`crate::shadow`], ADR 0025): the draws
     /// whose [`ModelParams::shadow`] casts one get it at the tier
     /// [`Caps::shadow_tier`] gives (capped by `tier_max` and, on the PC, the

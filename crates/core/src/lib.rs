@@ -23,6 +23,7 @@ pub mod actions;
 pub mod anim;
 pub mod ao;
 pub mod asset;
+pub mod atmosphere;
 pub mod audio;
 pub mod bundle;
 pub mod caps;
@@ -87,6 +88,7 @@ pub use actions::{ActionBinding, ActionMap, pressed_button, pressed_key};
 pub use anim::{AnimEvent, AnimGraph, AnimGraphInstance, EventBuf, EventId, GraphBlob, RootDelta};
 pub use ao::{AmbientOcclusion, AoQuality, AoTier};
 pub use asset::asset_id;
+pub use atmosphere::Atmosphere;
 
 pub use audio::{
     Ambience, Audio, AudioFeatures, AudioStats, Bus, BusFilter, BusMixer, BusSet, BusSettings,

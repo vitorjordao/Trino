@@ -599,6 +599,27 @@ since #122.
     download on the Web, `Unsupported` on the consoles.
   - Tests: `crates/core/tests/actions.rs`, `crates/platform-pc/tests/clock_rumble_keys.rs`,
     the Web's `keys.rs` tests, the `clock rumble input` step.
+- **Atmosphere (2026-12-05, ADR 0048, Bongo-Kart #84, #91):** exponential height fog lit
+  by the sun over the finished 3D (aerial perspective, valley mist, the sky's halo), and
+  sun shafts.
+  - **API:** `r.set_atmosphere(Some(&Atmosphere { shafts: 0.4, ..Atmosphere::DUSK }))`
+    every frame (cleared at `begin_frame`), after `set_camera`/`set_light`: the sun is
+    toward `−Light::dir`. Presets `DEFAULT`, `DUSK`, `VALLEY_MIST`. A world drawn turned
+    around the camera gives the real up and the eye's height: `.with_frame(up, eye_h)`.
+    A painted sky (a dome drawn as geometry: count its radius past `sky_distance` or not)
+    keeps its art with a low `sky_opacity`. `Atmosphere::apply` is the CPU reference.
+  - **Where:** PC native and Web (`Caps::atmosphere`); the N64, the 3DS and the PC's
+    console profiles ignore it (keep `Fog` for them). Not in render targets, not with
+    the AO's mask view.
+  - **PC/Web:** at the AO's split, after the AO and before post (`renderer/atmosphere.rs`,
+    `atmosphere.wgsl`): one composite reading the depth, plus three shaft passes at half
+    resolution (a quarter above 540 lines) while the sun is near the screen. Off or
+    faded to 0, nothing runs: the frame is byte for byte the old one.
+  - **Cost** (Renoir iGPU, 1080p, ADR 0048 §5): about 1 ms for the fog, plus about
+    0.5–0.8 ms for the shafts. Measure with `atmosphere_cost_at_1080p` built with
+    `--features trino-core/trace` (the GPU zones `atmosphere`, `sun shafts`).
+  - **Tests:** `crates/platform-pc/tests/atmosphere.rs` (both paths against `apply`),
+    the core unit tests.
 - **Surface layers (2026-12-05, ADR 0047, Bongo-Kart #82):** up to three textures over a
   draw's texture, weighed by a control texture (R, G, B), blended by height, overlay or
   multiply; the base untiled by a second turned sample where the control's A says; the
@@ -1234,7 +1255,8 @@ since #122.
   - **Zones:** the N64, 3DS and PC renderers' stage sites (begin, draw, sort, submit,
     `rsp queue`, 2D, end, present, encode, queue submit) and the hosts' update/render/audio;
     counters per frame (draws, tris, RSP/GPU draws); the PC's GPU passes from timestamp
-    queries (`renderer/gpu_zones.rs`: scene, shadow map, AO, upscale, 2D, VI, CVD).
+    queries (`renderer/gpu_zones.rs`: scene, shadow map, AO, sun shafts, atmosphere, post,
+    upscale, 2D, VI, CVD).
   - **Tools:** the host crate `trino-trace` (collect, Chrome/Perfetto JSON both ways,
     `SessionStats`, `Diff`); `cargo xtask trace collect|report|diff [--json]`; `test
     n64|3ds|web` write `target/traces/<platform>.json` (+ `.log`); `--trace` on `run pc`

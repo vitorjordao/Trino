@@ -105,7 +105,7 @@ pub use i18n::{Arg, LangId, LangTag, Localizer, StrKey};
 pub use image::RgbaImage;
 pub use impostor::Impostor;
 pub use input::{Button, Input, InputState, Key, KeySet, PointerButton};
-pub use layers::{LayerBlend, SurfaceLayer, SurfaceLayers};
+pub use layers::{LayerBlend, LayersId, SurfaceLayer, SurfaceLayers};
 pub use light::{
     GroundPool, LightKind, LightList, LightTier, LocalLight, MAX_LOCAL_LIGHTS, MAX_VERTEX_LIGHTS,
     ground_pool,

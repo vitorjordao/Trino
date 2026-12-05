@@ -3741,10 +3741,6 @@ pub struct TexBind {
     /// by it. `None` for every other draw (and on the PC, which reads the
     /// scroll from its water sets).
     pub water: Option<[u16; 2]>,
-    /// The draw's surface layers ([`crate::ModelParams::layers`]): the
-    /// targets that blend them bind their textures with the base's
-    /// ([`crate::Caps::surface_layers`]); the others ignore them.
-    pub layers: Option<crate::layers::SurfaceLayers>,
 }
 
 impl TexBind {
@@ -3759,7 +3755,6 @@ impl TexBind {
             },
             detail: params.detail,
             water: None,
-            layers: params.layers,
         }
     }
 
@@ -3771,7 +3766,6 @@ impl TexBind {
             filter: default,
             detail: None,
             water: None,
-            layers: None,
         }
     }
 

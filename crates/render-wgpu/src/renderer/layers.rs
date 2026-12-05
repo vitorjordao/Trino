@@ -1,7 +1,7 @@
 //! The surface layers' parameters on the GPU (Bongo-Kart #82, ADR 0047):
 //! what `layers.wgsl` reads from group 1, binding 9. One small uniform
 //! buffer per 3D texture bind group (the bind groups are cached by
-//! [`trino_core::render3d::TexBind`], which carries the layers), so a frame
+//! `batch::TexKey`, which carries the slot of the layers), so a frame
 //! uploads nothing for them.
 
 use trino_core::SpriteId;

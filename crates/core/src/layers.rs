@@ -33,6 +33,25 @@
 //! draw the base alone. A game keeps its look by authoring the base as the
 //! dominant material, exactly what those targets show.
 //!
+//! **A draw names its layers by a [`LayersId`]** that the renderer hands
+//! out ([`crate::Renderer::surface_layers`], interned by value): the set is
+//! 44 bytes, and every draw carries `ModelParams` (an entity store holds one
+//! per entity, the consoles' batches a texture binding per triangle), so a
+//! draw pays two bytes that fit `ModelParams`'s padding, and nothing on the
+//! targets that don't blend layers (they hand out [`LayersId::NONE`]). The
+//! builders are `const`: a game keeps its sets in `static`s.
+//!
+//! ```
+//! use trino_core::{LayerBlend, ModelParams, Renderer, SpriteId, SurfaceLayer, SurfaceLayers};
+//! static ROAD: SurfaceLayers = SurfaceLayers::new(SpriteId::from_path("sprites/road_ctl"), 16.0)
+//!     .with(0, SurfaceLayer::new(SpriteId::from_path("sprites/cracks"), 0.5, LayerBlend::Overlay))
+//!     .untiled();
+//! fn road(r: &mut dyn Renderer) -> ModelParams {
+//!     ModelParams { layers: r.surface_layers(&ROAD), ..ModelParams::DEFAULT }
+//! }
+//! # let _ = road;
+//! ```
+//!
 //! [`shade`] is the CPU reference of the shader's blend: the renderer's tests
 //! hold the GPU to it.
 
@@ -41,6 +60,24 @@ use crate::math::Vec2;
 
 /// Most layers over one draw's texture (and the control texture's R, G, B).
 pub const MAX_LAYERS: usize = 3;
+
+/// A draw's surface layers ([`crate::ModelParams::layers`]): a set the
+/// renderer interned ([`crate::Renderer::surface_layers`]), or
+/// [`LayersId::NONE`]. Valid for the renderer that handed it out, as long
+/// as it lives (a renderer never forgets a set): asking every frame is
+/// cheap, and keeping it is fine.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct LayersId(pub u16);
+
+impl LayersId {
+    /// No layers: the draw shows its texture alone.
+    pub const NONE: LayersId = LayersId(0);
+
+    /// This is [`LayersId::NONE`].
+    pub const fn is_none(self) -> bool {
+        self.0 == 0
+    }
+}
 
 /// How a layer meets what is under it ([`SurfaceLayer::blend`]).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -97,7 +134,7 @@ pub struct SurfaceLayer {
 impl SurfaceLayer {
     /// `sprite` repeating `scale` times per base repeat (clamped to
     /// 1/256..=255), not turned, blended by `blend`.
-    pub fn new(sprite: SpriteId, scale: f32, blend: LayerBlend) -> SurfaceLayer {
+    pub const fn new(sprite: SpriteId, scale: f32, blend: LayerBlend) -> SurfaceLayer {
         SurfaceLayer {
             sprite,
             scale_256: quantize_scale(scale),
@@ -107,7 +144,7 @@ impl SurfaceLayer {
     }
 
     /// This layer turned by `turns` of a full turn (wraps).
-    pub fn turned(self, turns: f32) -> SurfaceLayer {
+    pub const fn turned(self, turns: f32) -> SurfaceLayer {
         let t = if turns.is_finite() {
             turns - floor(turns)
         } else {
@@ -168,7 +205,7 @@ pub const UNTILE_TURN: f32 = 0.37;
 impl SurfaceLayers {
     /// A control texture `mask` spanning `mask_repeats` base repeats, no
     /// layers yet, no relief, no untiling.
-    pub fn new(mask: SpriteId, mask_repeats: f32) -> SurfaceLayers {
+    pub const fn new(mask: SpriteId, mask_repeats: f32) -> SurfaceLayers {
         SurfaceLayers {
             mask,
             // The control's scale is the inverse of its span.
@@ -186,7 +223,7 @@ impl SurfaceLayers {
     }
 
     /// These layers with `layer` in slot `i` (0..3: the control's R, G, B).
-    pub fn with(mut self, i: usize, layer: SurfaceLayer) -> SurfaceLayers {
+    pub const fn with(mut self, i: usize, layer: SurfaceLayer) -> SurfaceLayers {
         if i < MAX_LAYERS {
             self.layers[i] = Some(layer);
         }
@@ -194,7 +231,7 @@ impl SurfaceLayers {
     }
 
     /// With relief `mm` millimeters deep.
-    pub fn with_relief(self, mm: u8) -> SurfaceLayers {
+    pub const fn with_relief(self, mm: u8) -> SurfaceLayers {
         SurfaceLayers {
             relief_mm: mm,
             ..self
@@ -202,7 +239,7 @@ impl SurfaceLayers {
     }
 
     /// With the base's second sample on.
-    pub fn untiled(self) -> SurfaceLayers {
+    pub const fn untiled(self) -> SurfaceLayers {
         SurfaceLayers {
             untile: true,
             ..self
@@ -333,13 +370,15 @@ pub fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-fn quantize_scale(scale: f32) -> u16 {
+const fn quantize_scale(scale: f32) -> u16 {
     let s = if scale.is_finite() { scale } else { 1.0 };
     (s * 256.0 + 0.5).clamp(1.0, u16::MAX as f32) as u16
 }
 
-fn floor(x: f32) -> f32 {
-    let i = crate::math3d::to_i32(x) as f32;
+/// (`as` rather than `math3d::to_i32`: the builders are `const`, and only
+/// the targets that draw layers call them at run time.)
+const fn floor(x: f32) -> f32 {
+    let i = x as i32 as f32;
     if i > x { i - 1.0 } else { i }
 }
 
@@ -469,6 +508,41 @@ mod tests {
         assert_eq!(out.height, 0.7);
         assert_eq!(layers.count(), 2);
         assert_eq!(layers.sprites().count(), 3);
+    }
+
+    /// A draw pays two bytes for its layers (`ModelParams` measured 136
+    /// bytes with and without them, on a 64-bit host and on wasm32, laid out
+    /// like the N64's MIPS: they fit its padding; games keep a
+    /// `ModelParams` per entity), and the core's texture binding nothing
+    /// (the consoles keep one per batch triangle): ADR 0047, "the data". The
+    /// builders are `const`: a set fits a `static`.
+    #[test]
+    fn the_layers_cost_a_draw_two_bytes() {
+        use core::mem::size_of;
+        static SET: SurfaceLayers = SurfaceLayers::new(SpriteId(3), 16.0)
+            .with(
+                1,
+                SurfaceLayer::new(SpriteId(4), 0.5, LayerBlend::Overlay).turned(0.25),
+            )
+            .untiled()
+            .with_relief(30);
+        assert_eq!(size_of::<LayersId>(), 2);
+        assert!(LayersId::NONE.is_none() && LayersId::default().is_none());
+        // The core's texture binding (the consoles keep one per batch
+        // triangle) knows nothing of layers: the PC's key adds the slot
+        // (`render-wgpu`'s `batch::TexKey`).
+        #[allow(dead_code)]
+        struct Before {
+            id: u32,
+            clamp: bool,
+            filter: crate::TexFilter,
+            detail: Option<crate::DetailTexture>,
+            water: Option<[u16; 2]>,
+        }
+        assert_eq!(size_of::<crate::render3d::TexBind>(), size_of::<Before>());
+        assert_eq!(SET.layers[1].map(|l| l.turn_256), Some(64));
+        assert_eq!(SET.mask_scale_256, 16);
+        assert!(SET.untile && SET.relief_mm == 30);
     }
 
     #[test]

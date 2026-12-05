@@ -454,6 +454,12 @@ pub struct PcRenderer {
     /// Sprite textures as 3D textures (base + detail layer, their samplers),
     /// by texture state.
     tex3d: HashMap<TexKey, wgpu::BindGroup>,
+    /// The surface layers handed out ([`Renderer::surface_layers`], ADR
+    /// 0047): a `LayersId` (and a `TexKey`) holds the slot (index + 1) in
+    /// this table, not the set. Interned by value, grows by distinct set and
+    /// never shrinks (ids stay valid): a game has a handful.
+    layer_sets: Vec<trino_core::SurfaceLayers>,
+    layer_slots: HashMap<trino_core::SurfaceLayers, u16>,
     tex3d_bgl: wgpu::BindGroupLayout,
     /// Wrapping (models) and clamp-to-edge (billboards: sprite regions must
     /// not bleed) samplers, nearest and linear.
@@ -1121,10 +1127,15 @@ fn default_filter(profile: SimProfile) -> TexFilter {
 /// Does a 3D texture key sample sprite `id` (its base, its detail layer or
 /// one of its surface layers)? Re-uploading or freeing the sprite drops
 /// the bind groups that hold its old view.
-fn binds_sprite(k: &TexKey, id: u32) -> bool {
+fn binds_sprite(k: &TexKey, id: u32, sets: &[trino_core::SurfaceLayers]) -> bool {
     k.id == id
         || k.detail.is_some_and(|d| d.sprite.0 == id)
-        || k.layers.is_some_and(|l| l.sprites().any(|s| s.0 == id))
+        || layer_set(sets, k.layers).is_some_and(|l| l.sprites().any(|s| s.0 == id))
+}
+
+/// The set in slot `slot` of a renderer's layer table (0 = none).
+fn layer_set(sets: &[trino_core::SurfaceLayers], slot: u16) -> Option<&trino_core::SurfaceLayers> {
+    sets.get((slot as usize).checked_sub(1)?)
 }
 
 /// What a 3D texture bind group gives the surface layers (`layers.wgsl`,
@@ -2660,6 +2671,8 @@ impl PcRenderer {
             sprites: HashMap::new(),
             texture_formats: HashMap::new(),
             tex3d: HashMap::new(),
+            layer_sets: Vec::new(),
+            layer_slots: HashMap::new(),
             tex3d_bgl,
             tex3d_nearest,
             tex3d_linear,
@@ -4410,7 +4423,8 @@ impl PcRenderer {
                 },
             ],
         });
-        self.tex3d.retain(|k, _| !binds_sprite(k, id));
+        let sets = &self.layer_sets;
+        self.tex3d.retain(|k, _| !binds_sprite(k, id, sets));
         self.sprites.insert(
             id,
             SpriteEntry {
@@ -4551,7 +4565,8 @@ impl PcRenderer {
                 },
             ],
         });
-        self.tex3d.retain(|k, _| !binds_sprite(k, id.0));
+        let sets = &self.layer_sets;
+        self.tex3d.retain(|k, _| !binds_sprite(k, id.0, sets));
         self.sprites.insert(
             id.0,
             SpriteEntry {
@@ -4600,7 +4615,8 @@ impl PcRenderer {
     /// returns the GPU bytes it held. Later draws of the handle draw nothing
     /// and count `FrameStats::not_loaded`.
     pub fn remove_sprite(&mut self, id: SpriteId) -> u64 {
-        self.tex3d.retain(|k, _| !binds_sprite(k, id.0));
+        let sets = &self.layer_sets;
+        self.tex3d.retain(|k, _| !binds_sprite(k, id.0, sets));
         self.sprites.remove(&id.0).map_or(0, |e| e.bytes)
     }
 
@@ -5512,8 +5528,8 @@ impl PcRenderer {
             // them: always filtered (they are materials), from their mipmap
             // chains where the target samples chains; a control texture not
             // loaded yet draws the base alone, a slot not loaded is empty.
-            let surface = key
-                .layers
+            let surface = layer_set(&self.layer_sets, key.layers)
+                .copied()
                 .filter(|l| self.caps.surface_layers && self.sprites.contains_key(&l.mask.0));
             let chains = self.mipmaps_on && self.caps.mipmaps;
             let layer_view = |id: Option<SpriteId>| {
@@ -7154,6 +7170,25 @@ impl Renderer for PcRenderer {
         self.ao = ao.copied();
     }
 
+    fn surface_layers(&mut self, set: &trino_core::SurfaceLayers) -> trino_core::LayersId {
+        use trino_core::LayersId;
+        // The console profiles hand out none: their draws key their
+        // textures as the consoles do.
+        if !self.caps.surface_layers {
+            return LayersId::NONE;
+        }
+        if let Some(&k) = self.layer_slots.get(set) {
+            return LayersId(k);
+        }
+        if self.layer_sets.len() >= u16::MAX as usize - 1 {
+            return LayersId::NONE;
+        }
+        self.layer_sets.push(*set);
+        let k = self.layer_sets.len() as u16;
+        self.layer_slots.insert(*set, k);
+        LayersId(k)
+    }
+
     fn set_wetness(&mut self, wetness: f32) {
         if let Some(r) = self.recording_state() {
             r.cmds.push(trino_core::stereo::StereoCmd::Wetness(wetness));
@@ -7490,7 +7525,7 @@ impl Renderer for PcRenderer {
         };
         let relief = texture.is_some()
             && self.caps.surface_layers
-            && params.layers.is_some_and(|l| l.relief_mm > 0);
+            && layer_set(&self.layer_sets, params.layers.0).is_some_and(|l| l.relief_mm > 0);
         let lit =
             per_pixel && !unlit && (reach != 0 || self.wetness > 0.0 || params.gloss > 0 || relief);
         if native && trino_core::render3d::pc_offscreen(&ctx, &mesh, matrix) {
@@ -7771,7 +7806,7 @@ impl Renderer for PcRenderer {
                     .filter(|t| self.sprites.contains_key(&t.0));
                 let relief = texture.is_some()
                     && self.caps.surface_layers
-                    && p.layers.is_some_and(|l| l.relief_mm > 0);
+                    && layer_set(&self.layer_sets, p.layers.0).is_some_and(|l| l.relief_mm > 0);
                 let lit = per_pixel
                     && !unlit
                     && (reach != 0 || self.wetness > 0.0 || p.gloss > 0 || relief);

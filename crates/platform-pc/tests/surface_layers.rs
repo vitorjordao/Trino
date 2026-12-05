@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 use trino_core::layers::{self, LayerBlend, SurfaceLayer, SurfaceLayers, Texel};
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT};
 use trino_core::{
-    Color, DynVertex, DynamicMesh, Light, Mat34, Material, ModelId, ModelParams, Renderer, Shading,
-    SpriteId, TexFilter, Vec2, Vec3,
+    Color, DynVertex, DynamicMesh, LayersId, Light, Mat34, Material, ModelId, ModelParams,
+    Renderer, Shading, SpriteId, TexFilter, Vec2, Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -180,6 +180,8 @@ fn frame(
         fov_y: 60f32.to_radians(),
     });
     r.set_light(light.unwrap_or(&DEFAULT_LIGHT));
+    // (Asked every frame: the renderer interns by value.)
+    let layers = layers.map_or(LayersId::NONE, |l| r.surface_layers(&l));
     let params = ModelParams {
         shading: if light.is_some() {
             Shading::Gouraud
@@ -327,6 +329,8 @@ fn console_profiles_draw_the_base_alone() {
             return;
         };
         assert!(!r.caps().surface_layers);
+        // They hand out no ids: the draw is the one without layers.
+        assert_eq!(r.surface_layers(&three_layers(CONTROL)), LayersId::NONE);
         upload(&mut r, [255, 255, 255, 255]);
         let base = {
             r.begin_frame(CLEAR);
@@ -341,6 +345,25 @@ fn console_profiles_draw_the_base_alone() {
         let (mean, max) = diff(&base, &layered);
         assert!(mean == 0.0 && max == 0, "{profile:?}: {mean} {max}");
     }
+}
+
+/// The PC hands out one id per set, by value: the same set (even a copy)
+/// the same id, another set another, and the draws that share it share a
+/// bind group.
+#[test]
+fn the_renderer_interns_layers_by_value() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    assert!(r.caps().surface_layers);
+    let a = three_layers(CONTROL);
+    let b = three_layers(CONTROL).untiled();
+    let ia = r.surface_layers(&a);
+    let ib = r.surface_layers(&b);
+    assert!(!ia.is_none() && !ib.is_none() && ia != ib);
+    assert_eq!(r.surface_layers(&a.clone()), ia);
+    assert_eq!(r.surface_layers(&b), ib);
 }
 
 /// A low sun from +x or −x.

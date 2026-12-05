@@ -32,13 +32,13 @@ What fits Trino:
 ### 1. The data: a control texture and three slots
 
 ```rust
-let ground = SurfaceLayers::new(MASK, 12.0)          // the control spans 12 base repeats
+static GROUND: SurfaceLayers = SurfaceLayers::new(MASK, 12.0)  // the control spans 12 base repeats
     .with(0, SurfaceLayer::new(CRACKS, 3.0, LayerBlend::Height { sharpness: 200 }))
     .with(1, SurfaceLayer::new(DIRT, 0.5, LayerBlend::Overlay).turned(0.2))
     .with(2, SurfaceLayer::new(GRIME, 1.0, LayerBlend::Multiply))
     .untiled()                                        // the base drawn twice, by the mask's A
     .with_relief(30);                                 // 30 mm of height, per-pixel tier
-let params = ModelParams { layers: Some(ground), ..ModelParams::DEFAULT };
+let params = ModelParams { layers: renderer.surface_layers(&GROUND), ..ModelParams::DEFAULT };
 ```
 
 - The **control** (mask) texture's R, G and B weigh slots 0, 1 and 2; its A says where the
@@ -47,7 +47,24 @@ let params = ModelParams { layers: Some(ground), ..ModelParams::DEFAULT };
 - A **slot** is a sprite, a UV scale and a turn (quantized: `scale_256`, `turn_256`, so the
   struct stays `Copy`, small and hashable: it is part of the cached bind group's key), and a
   blend mode.
-- `SurfaceLayers` is 20-odd bytes and `Copy`; it lives in `ModelParams` like `detail`.
+- `SurfaceLayers` is 44 bytes and `Copy`, and **a draw names it by an id**:
+  `ModelParams::layers` is a `LayersId(u16)` (`LayersId::NONE` = 0), handed out by
+  `Renderer::surface_layers(&set)`. The PC renderer interns the set by value (the same set,
+  the same id; never freed, so ids stay valid while it lives); the default method, which the
+  consoles and the PC's console profiles keep, returns `NONE`. Two bytes that fit
+  `ModelParams`'s padding: it measures 136 bytes with and without them, on a 64-bit host and
+  on wasm32 (laid out like the N64's MIPS).
+- **Why not the set or a pointer.** The consoles pay for whatever `ModelParams` and the core's
+  `TexBind` carry, without drawing layers. The set by value (+44 bytes): the base N64 (no
+  Expansion Pak) ran out of heap in the self-test (it keeps a `TexBind` per batch triangle),
+  and a showcase's `EntityStore<128>`, one `ModelParams` per entity, built on the stack before
+  its `Box`, overflowed the 3DS's stack. A pointer (+4 bytes on the N64, in `ModelParams` and
+  `TexBind`): still out of heap. A pointer in `ModelParams` alone: 1.5 KB less free heap
+  before the palette meshes (53 416 bytes against 54 888), and the base N64's self-test ran
+  out again. The base N64's heap has no room for a byte more per draw.
+- **The core's `TexBind` doesn't change**: the consoles never read layers, so the id lives in
+  the PC renderer's own key (§5). The builders are `const fn`: a game keeps its sets in
+  `static`s and asks for their ids every frame (a hash lookup) or once.
 
 ### 2. The blend: height, overlay, multiply
 
@@ -92,8 +109,12 @@ control (4–7), one filtered sampler for them (8) and a 112-byte uniform (9):
 `head (on, control scale, relief span, untile)`, `a[3] (scale, cos, sin, mode)`,
 `b[3] (sharpness)`.
 
-- Bind groups were already cached by `TexKey` (texture, filter, detail). The key gains the
-  layers, so a frame creates nothing: the uniform is written once, with the bind group.
+- Bind groups were already cached by `TexKey` (texture, filter, detail), until now an alias of
+  the core's `TexBind`. It becomes the PC renderer's own struct: the `TexBind` (read through
+  `Deref`) and the draw's `LayersId` slot in the renderer's table (`layer_sets`, interned by
+  value: two `static`s with the same layers share a bind group). A frame creates nothing: the
+  uniform is written once, with the bind group. The console profiles hand out `NONE`, so they
+  key their textures as the consoles do.
 - A draw without layers binds the white views and a shared zero uniform; `layered()` sees
   `head.x = 0` and returns the base texel. The branch reads a uniform, so it is uniform
   control flow and the samples inside are allowed.
@@ -117,7 +138,13 @@ per tier) — a mask and three slots on the ground, nothing on the props.
 ## Consequences
 
 - `ModelParams` gains a field: struct literals without `..ModelParams::DEFAULT` need
-  `layers: None` (the scene codegen writes it; `showcase_gen*.rs` regenerated).
+  `layers: LayersId::NONE` (the scene codegen writes it; `showcase_gen*.rs` regenerated). Its
+  size doesn't change, nor the core's `TexBind` (`the_layers_cost_a_draw_two_bytes`).
+- `Renderer` gains `surface_layers` with a default (`NONE`): backends and test renderers
+  compile as they were.
+- The base N64 still pays the code: the self-test's top free block before the palette meshes
+  went 54 888 → 54 568 bytes and failed their 10 KB allocation, so the base memo went
+  576 → 568 slots (`MEMO_SLOTS_BASE`, as it did for the audio): 57 320 bytes now.
 - `MemoKey` excludes `layers`: the memo serves the N64's RSP, which draws the base alone.
 - The CPU reference (`layers::shade`) is the oracle: the PC renderer's two T&L paths draw what
   it predicts, within 2/255.
@@ -125,12 +152,16 @@ per tier) — a mask and three slots on the ground, nothing on the props.
 ## Tests
 
 - `crates/core/src/layers.rs`: the blend modes at their identities, the slots in order, the
-  untile by the alpha, the quantized scale and turn round trip, NaNs fall back.
+  untile by the alpha, the quantized scale and turn round trip, NaNs fall back; a draw pays two
+  bytes and the console binding nothing (`the_layers_cost_a_draw_two_bytes`).
+- The emulators' self-tests (`cargo xtask test n64 --expansion-pak both`, `xtask test 3ds`):
+  the base N64's heap and the 3DS's stack, as before the layers.
 - `crates/render-wgpu/src/renderer/layers.rs::the_uniform_matches_the_shader_layout`.
 - `crates/platform-pc/tests/surface_layers.rs`: both T&L paths match `layers::shade` for four
   controls; zero weights draw the base and the paths agree with each other; untiling changes
-  the picture only where the control says; the N64 and 3DS profiles draw the base alone, byte
-  for byte; the relief darkens the floor with the sun on one side and brightens it on the
+  the picture only where the control says; the N64 and 3DS profiles hand out no id and draw
+  the base alone, byte for byte; the PC interns by value
+  (`the_renderer_interns_layers_by_value`); the relief darkens the floor with the sun on one side and brightens it on the
   other, alike on both paths. Evidence PNGs in `target/evidence/surface-layers/`.
 - `webgl2_shaders_translate_to_glsl_es_300`: the modules with `layers.wgsl` appended.
 

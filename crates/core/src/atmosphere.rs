@@ -77,6 +77,12 @@ pub struct Atmosphere {
     /// The world height of the renderer's origin: a point `p` stands at
     /// `origin_height + up · p`.
     pub origin_height: f32,
+    /// Toward the sun in the renderer's world space (any length): where
+    /// the fog warms and the shafts start. A zero vector means the
+    /// light's (`−Light::dir`). A game that paints its sun disc away from
+    /// its light (lower, to keep it in the picture) gives the disc's
+    /// direction, so the glow and the shafts come from what is seen.
+    pub sun: Vec3,
 }
 
 impl Atmosphere {
@@ -96,6 +102,7 @@ impl Atmosphere {
         shafts: 0.0,
         up: Vec3::new(0.0, 1.0, 0.0),
         origin_height: 0.0,
+        sun: Vec3::ZERO,
     };
 
     /// A low sun: a thicker warm haze, a tight bright lobe and shafts.
@@ -133,8 +140,29 @@ impl Atmosphere {
         }
     }
 
+    /// The same air with its sun toward `toward` (the renderer's world
+    /// space, any length; zero: the light's).
+    pub const fn with_sun(self, toward: Vec3) -> Atmosphere {
+        Atmosphere {
+            sun: toward,
+            ..self
+        }
+    }
+
+    /// Toward the sun, a unit vector: [`Atmosphere::sun`], or away from
+    /// the light's direction `light_dir` when it is zero.
+    pub fn to_sun(&self, light_dir: Vec3) -> Vec3 {
+        let s = self.sun;
+        let l2 = s.dot(s);
+        if l2 > 1e-12 && l2.is_finite() {
+            s.normalized()
+        } else {
+            (-light_dir).normalized()
+        }
+    }
+
     /// Every field in its range; a NaN takes the default's value, a zero
-    /// `up` becomes +Y.
+    /// `up` becomes +Y, a `sun` with a NaN the light's.
     pub fn clamped(&self) -> Atmosphere {
         let d = Atmosphere::DEFAULT;
         let fix = |v: f32, lo: f32, hi: f32, def: f32| {
@@ -164,6 +192,11 @@ impl Atmosphere {
             shafts: fix(self.shafts, 0.0, 1.0, d.shafts),
             up: if up == Vec3::ZERO { d.up } else { up },
             origin_height: fix(self.origin_height, -1e6, 1e6, d.origin_height),
+            sun: if self.sun.dot(self.sun).is_finite() {
+                self.sun
+            } else {
+                Vec3::ZERO
+            },
         }
     }
 
@@ -530,9 +563,11 @@ mod tests {
             shafts: 7.0,
             up: Vec3::new(f32::NAN, 1.0, 0.0),
             origin_height: f32::NAN,
+            sun: Vec3::new(f32::NAN, 0.0, 1.0),
             ..Atmosphere::DEFAULT
         }
         .clamped();
+        assert_eq!(wild.sun, Vec3::ZERO);
         let d = Atmosphere::DEFAULT;
         assert_eq!(wild.sun_power, d.sun_power);
         assert_eq!(wild.density, 0.0);
@@ -576,6 +611,29 @@ mod tests {
             let od = extreme.optical_depth(-1e6, rise, 1e6);
             assert!(od.is_finite() && (0.0..=64.0).contains(&od), "{od}");
         }
+    }
+
+    #[test]
+    fn the_sun_is_the_lights_unless_given() {
+        let light = Vec3::new(0.0, -0.8, 0.6);
+        let d = Atmosphere::DEFAULT;
+        let away = d.to_sun(light);
+        assert!(
+            {
+                let e = away - Vec3::new(0.0, 0.8, -0.6);
+                e.dot(e) < 1e-10
+            },
+            "{away:?}"
+        );
+        // A painted sun lower than the light: the air takes the disc's.
+        let low = d.with_sun(Vec3::new(0.0, 0.2, -2.0)).clamped();
+        let to = low.to_sun(light);
+        assert!((to.dot(to) - 1.0).abs() < 1e-5);
+        assert!(to.y < 0.15 && to.z < -0.95, "{to:?}");
+        // Zero or broken: back to the light.
+        assert_eq!(d.with_sun(Vec3::ZERO).to_sun(light), away);
+        let broken = d.with_sun(Vec3::new(f32::INFINITY, 0.0, 0.0)).clamped();
+        assert_eq!(broken.to_sun(light), away);
     }
 
     #[test]

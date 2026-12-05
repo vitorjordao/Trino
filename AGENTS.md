@@ -604,7 +604,8 @@ since #122.
   sun shafts.
   - **API:** `r.set_atmosphere(Some(&Atmosphere { shafts: 0.4, ..Atmosphere::DUSK }))`
     every frame (cleared at `begin_frame`), after `set_camera`/`set_light`: the sun is
-    toward `−Light::dir`. Presets `DEFAULT`, `DUSK`, `VALLEY_MIST`. A world drawn turned
+    toward `−Light::dir`, or a painted disc's direction: `.with_sun(dir)`. Presets
+    `DEFAULT`, `DUSK`, `VALLEY_MIST`. A world drawn turned
     around the camera gives the real up and the eye's height: `.with_frame(up, eye_h)`.
     A painted sky (a dome drawn as geometry: count its radius past `sky_distance` or not)
     keeps its art with a low `sky_opacity`. `Atmosphere::apply` is the CPU reference.

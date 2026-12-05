@@ -378,13 +378,15 @@ fn the_fog_matches_the_cpu_reference_on_both_paths() {
     };
     let s = Shot::default();
     // And with the sky held back (`sky_opacity`): a painted sky kept, the
-    // floor fogged as before.
+    // floor fogged as before. And a sun of its own (`sun`), on the other
+    // side of the light's: the halo follows it, not the light.
     let skies = [
         oracle_air(),
         Atmosphere {
             sky_opacity: 0.3,
             ..oracle_air()
         },
+        oracle_air().with_sun(v(-0.4, 0.1, 1.0)),
     ];
     for (air, hw) in skies.iter().flat_map(|a| [(a, true), (a, false)]) {
         r.set_hw_tnl(hw);
@@ -405,7 +407,7 @@ fn the_fog_matches_the_cpu_reference_on_both_paths() {
                     EYE,
                     dir,
                     dist,
-                    s.to_sun,
+                    air.to_sun(-s.to_sun),
                 ));
                 let got = at(&fogged, W, x, y);
                 for k in 0..3 {
@@ -420,8 +422,9 @@ fn the_fog_matches_the_cpu_reference_on_both_paths() {
         assert!(checked > 500);
         assert!(
             worst.0 <= 2.5,
-            "hw {hw}, sky {}: off by {} at ({}, {})",
+            "hw {hw}, sky {}, sun {:?}: off by {} at ({}, {})",
             air.sky_opacity,
+            air.sun,
             worst.0,
             worst.1,
             worst.2

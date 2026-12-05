@@ -59,6 +59,7 @@ r.set_atmosphere(Some(&Atmosphere { shafts: 0.4, ..Atmosphere::DUSK }));
 | `shafts` | the sun shafts' strength, 0..1 | 0 |
 | `up` | the world's up in the renderer's world space | +Y |
 | `origin_height` | the world height of the renderer's origin | 0 |
+| `sun` | toward the sun in the renderer's world space; zero: the light's (`−Light::dir`) | 0 |
 
 - **Presets:** `DEFAULT` (a clear day: pale blue haze on the horizon), `DUSK` (a thicker
   warm haze, a tight bright lobe, shafts 0.5), `VALLEY_MIST` (dense at the base, gone
@@ -68,8 +69,14 @@ r.set_atmosphere(Some(&Atmosphere { shafts: 0.4, ..Atmosphere::DUSK }));
   renderer's +Y is not the world's up. A point `p` stands at `origin_height + up · p`;
   such a game passes `DEFAULT.with_frame(real_up_in_that_space, eye_height)` and the fog
   stays level with the world. Not in the first proposal; added for that game.
+- **`sun`: a painted sun of its own.** By default the fog warms and the shafts start
+  toward `−Light::dir`. A game that paints its sun disc away from its light (Bongo Kart
+  keeps the disc at most 26° high so it shows on the race screen, while its light comes
+  from higher) would see a halo and shafts beside an empty sky; it passes the disc's
+  direction (`.with_sun(dir)`, the renderer's world space) and the air follows what is
+  seen. `to_sun(light_dir)` is the one rule both the renderer and the CPU reference use.
 - **`clamped()`** puts every field in its range; a NaN takes `DEFAULT`'s value, a zero or
-  NaN `up` becomes +Y, and a unit `up` is kept exactly (renormalizing with the no_std
+  NaN `up` becomes +Y, a `sun` with a NaN or an infinity becomes zero (the light's), and a unit `up` is kept exactly (renormalizing with the no_std
   `sqrt` moved it by 4e-6 a call). **`is_on()`**: fog (`density > 0` and
   `max_opacity > 0`) or shafts.
 - **The CPU reference:** `height_of`, `optical_depth`, `opacity`, `sun_amount`,

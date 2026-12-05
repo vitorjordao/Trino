@@ -4243,7 +4243,7 @@ impl PcRenderer {
         let focal = trino_core::math3d::cos(half) / trino_core::math3d::sin(half) * h as f32 * 0.5;
         let view = self.camera.view();
         let up = view.transform_dir(air.up).normalized();
-        let sun = view.transform_dir((-self.light.dir).normalized());
+        let sun = view.transform_dir(air.to_sun(self.light.dir));
         let (sun_px, fade) =
             trino_core::atmosphere::sun_on_screen(sun, focal, (w as f32, h as f32));
         atmosphere::AtmosUniform {

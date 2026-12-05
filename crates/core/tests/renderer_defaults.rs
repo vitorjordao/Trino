@@ -52,6 +52,9 @@ fn provided_renderer_methods_are_harmless_defaults() {
     });
     dyn_r.set_local_lights(&[trino_core::LocalLight::point(Vec3::ZERO, Color::WHITE, 2.0)]);
     dyn_r.set_wetness(0.5);
+    // A target without surface layers hands out none: the draw is the base.
+    let layers = trino_core::SurfaceLayers::new(trino_core::SpriteId(1), 8.0);
+    assert_eq!(dyn_r.surface_layers(&layers), trino_core::LayersId::NONE);
     dyn_r.set_ambient_occlusion(Some(&trino_core::AmbientOcclusion::DEFAULT));
     dyn_r.set_ambient_occlusion(None);
     dyn_r.set_post(Some(&trino_core::PostSettings::FILMIC));

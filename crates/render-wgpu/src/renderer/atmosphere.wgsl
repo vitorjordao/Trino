@@ -128,6 +128,18 @@ fn sun_amount(dir: vec3<f32>) -> f32 {
     return min(pow(max(dot(dir, P.sun.xyz), 1e-6), P.up.w), 1.0);
 }
 
+// The shafts' source: the core of the sun's glow (its lobe squared: twice
+// `sun_power`), not the whole halo. The fog already draws the halo; a
+// source as wide as it added it a second time, and a wide lobe (a hazy
+// warm side, power 8-12) turned the open sky around the sun white. The
+// radial blur still stretches the core across what stands in front of it:
+// the rays. (To the fourth power the core crossing the picture's edge
+// between posts made the light jump: 13% of the peak in a degree.)
+fn shaft_source(dir: vec3<f32>) -> f32 {
+    let s = sun_amount(dir);
+    return s * s;
+}
+
 // A point in shaft texels to the targets' coordinates, kept inside the
 // part in use (the targets can be larger: dynamic resolution).
 fn shaft_uv(q: vec2<f32>) -> vec2<f32> {
@@ -171,7 +183,7 @@ fn fs_mask(in: FullOut) -> @location(0) vec4<f32> {
             sky += ray_at(t + vec2<i32>(x, y) * step).sky;
         }
     }
-    let lobe = sun_amount(normalize(view_ray(in.clip.xy * P.shaft.z)));
+    let lobe = shaft_source(normalize(view_ray(in.clip.xy * P.shaft.z)));
     return vec4<f32>(sky * 0.25 * lobe, 0.0, 0.0, 1.0);
 }
 
@@ -181,7 +193,7 @@ fn fs_mask(in: FullOut) -> @location(0) vec4<f32> {
 // texel, and a post crossing the edge would flicker every shaft.
 fn glow_at(q: vec2<f32>) -> f32 {
     let v = normalize(view_ray(q * P.shaft.z));
-    return sun_amount(v) * smoothstep(-0.01, 0.01, dot(v, P.up.xyz));
+    return shaft_source(v) * smoothstep(-0.01, 0.01, dot(v, P.up.xyz));
 }
 
 // The mean of the shaft texture along the way from `c` toward the sun:

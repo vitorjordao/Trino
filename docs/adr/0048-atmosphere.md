@@ -149,7 +149,11 @@ The light source is the sky near the sun; the blockers are whatever is drawn in 
 it:
 
 1. **Mask** (reduced size, §5): how much of each block is sky (2×2 depth samples), times
-   the sun's lobe at its center.
+   the sun's lobe squared at its center (the core of the glow: twice `sun_power`). The fog
+   already draws the halo; a source as wide as it drew it a second time, and a game with a
+   wide lobe for a hazy warm side (power 8–12) saw the open sky around the sun turn white.
+   To the fourth power, the core crossing the picture's edge between posts made the light
+   jump (13% of the peak in a degree).
 2. **Coarse blur:** 16 taps from each texel all the way to the sun's place on the screen,
    each 0.9 of the last (decay).
 3. **Fine blur:** 8 taps over one coarse step: 128 taps in effect, no banding.

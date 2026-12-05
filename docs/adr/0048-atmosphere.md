@@ -224,11 +224,12 @@ so they are made per frame (at most three): nothing to invalidate on a resize.
 
 ## Tests
 
-- `crates/core/src/atmosphere.rs` (10): the closed form against a numeric integral; level
+- `crates/core/src/atmosphere.rs` (11): the closed form against a numeric integral; level
   rays continuous through the series' threshold; far fogs more than near and never past
   the cap; nothing before `start`; valleys fill and peaks stay clear; warmer toward the
   sun and the sky's halo; a turned world measures the same heights; NaN and wild fields
-  fall back or clamp; on with fog or shafts; the sun's fade without a jump.
+  fall back or clamp; on with fog or shafts; the sun's fade without a jump; the sun is the
+  light's unless given.
 - `crates/core/tests/renderer_defaults.rs`: the default does nothing.
 - `crates/render-wgpu/src/renderer/atmosphere.rs`: the uniform matches the shader's
   layout (and never carries a NaN); the shafts go to a quarter above 540 lines.
@@ -236,7 +237,7 @@ so they are made per frame (at most three): nothing to invalidate on a resize.
   `depth_reads_go_through_the_nearest_sampler`.
 - `crates/platform-pc/tests/atmosphere.rs` (12, GPU-gated like the goldens): no air is the
   old frame byte for byte (with and without MSAA); the fog matches `Atmosphere::apply` on
-  both T&L paths, which agree with each other; far fogs more than near and the near ground
+  both T&L paths (also with a held-back sky and with a sun of its own), which agree with each other; far fogs more than near and the near ground
   stays clear; valleys fill and peaks stay clear; toward the sun warmer, the sky with a
   halo; the HUD stays clear; MSAA, the post stack and the render scale draw the same air;
   the N64 and 3DS profiles are byte for byte unchanged; the shafts show with the sun on

@@ -76,15 +76,21 @@ fn fs_mesh_lit_cut(in: MeshLitOut) -> @location(0) vec4<f32> {
 
 fn mesh_lit_color(in: MeshLitOut) -> vec4<f32> {
     // Sampled unconditionally: textureSample requires uniform control flow.
-    let texel = textureSample(t_sprite, s_sprite, in.uv) * detail_factor(in.uv, in.params.z);
-    let c = in.color * texel;
+    let base = textureSample(t_sprite, s_sprite, in.uv);
+    let surf = layered(in.uv, base);
+    let texel = vec4<f32>(surf.rgb, base.a) * detail_factor(in.uv, in.params.z);
+    // The relief (`shade_lit`'s, derivatives in uniform control flow).
+    let nr = layer_relief(in.normal, in.world, surf.w);
+    let packed = u32(in.params.y + 0.5);
+    let lset = &light_sets.sets[packed & 7u];
+    let gain = layer_relief_gain(in.normal, nr, -normalize((*lset).sun_dir.xyz), (*lset).sun_dir.w);
+    var c = in.color * texel;
     if dot(in.normal, in.normal) < 1e-8 {
         return c;
     }
-    let packed = u32(in.params.y + 0.5);
-    let lset = &light_sets.sets[packed & 7u];
+    c = vec4<f32>(c.rgb * gain, c.a);
     let mask = packed >> 3u;
-    let n = normalize(in.normal);
+    let n = normalize(nr);
     let albedo = in.base.rgb * texel.rgb;
     let v = normalize((*lset).eye.xyz - in.world);
     let wet = (*lset).sun_color.w * smoothstep(0.55, 0.9, n.y);

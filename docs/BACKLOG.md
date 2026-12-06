@@ -338,6 +338,16 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — surface layers: up to three textures blended over a draw by height (2026-12-05, branch `feat/surface-layers`, Bongo-Kart #82, ADR 0047)
+
+| Item | Evidence |
+|---|---|
+| `trino_core::layers` (`SurfaceLayers`, `SurfaceLayer`, `LayerBlend::{Height, Overlay, Multiply}`, `MAX_LAYERS`, the CPU reference `shade`, `const` builders), `ModelParams::layers` (a `LayersId` in its padding: no draw grows), `Renderer::surface_layers` (interns by value; `NONE` by default), `Caps::surface_layers` (PC and Web; consoles and console profiles false) | `layers.rs` unit tests (8, `the_layers_cost_a_draw_two_bytes`: the core's `TexBind` unchanged); the N64 (with and without the Expansion Pak) and 3DS self-tests |
+| The PC renderer and the Web: its own `TexKey` (the core's `TexBind` and the slot of the draw's set in an interned table); group 1 gains three slots, a control, a sampler and a 112-byte uniform per cached bind group; `layered()` in the CPU and GPU T&L shaders; relief by Mikkelsen's surface gradient on the per-pixel tier; bind groups dropped when any of their sprites is re-uploaded | `crates/platform-pc/tests/surface_layers.rs` (7, `the_renderer_interns_layers_by_value`): both paths match `shade`, zero weights draw the base, untiling, console profiles byte for byte, relief by the sun's side; `the_uniform_matches_the_shader_layout`; `webgl2_shaders_translate_to_glsl_es_300` |
+
+Not done (ADR 0047): scene files and the editor, a fixed two-layer blend on the consoles,
+triplanar and parallax.
+
 ## Done — render targets: a small scene drawn into a texture (2026-11-24, branch `feat/render-targets`, Bongo-Kart #184, ADR 0046)
 
 | Item | Evidence |

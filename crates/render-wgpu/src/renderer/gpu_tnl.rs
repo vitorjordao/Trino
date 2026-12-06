@@ -44,6 +44,7 @@ use super::batch::TexKey;
 /// The opaque, cutout, lit and translucent pipelines' module.
 pub(crate) const MESH_WGSL: &str = concat!(
     include_str!("shaders_tnl.wgsl"),
+    include_str!("layers.wgsl"),
     include_str!("shaders_tnl_lit.wgsl")
 );
 
@@ -51,6 +52,7 @@ pub(crate) const MESH_WGSL: &str = concat!(
 /// screen-space pass shares (`water.wgsl`) and its entry points.
 pub(crate) const MESH_WATER_WGSL: &str = concat!(
     include_str!("shaders_tnl.wgsl"),
+    include_str!("layers.wgsl"),
     include_str!("water.wgsl"),
     include_str!("shaders_tnl_water.wgsl")
 );

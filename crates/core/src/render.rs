@@ -371,6 +371,15 @@ pub struct ModelParams {
     /// or [`Blend::Add`] (light added: sparks, flames, glows, lasers).
     /// Ignored by water surfaces, which blend their own way.
     pub blend: Blend,
+    /// Up to three textures over [`texture`](Self::texture), weighed by a
+    /// control texture and blended by height, with relief on the per-pixel
+    /// tier ([`crate::layers`], Bongo-Kart #82). Textured meshes only. The
+    /// PC's native profile and the Web blend them
+    /// ([`crate::Caps::surface_layers`]); the consoles and the PC's console
+    /// profiles draw the base alone. [`crate::LayersId::NONE`] = the
+    /// texture as always. An id from [`Renderer::surface_layers`] (two bytes
+    /// in the padding: every draw carries `ModelParams`, the set is 44).
+    pub layers: crate::layers::LayersId,
 }
 
 /// How a 3D draw's color combines with the frame ([`ModelParams::blend`]).
@@ -478,6 +487,7 @@ impl ModelParams {
         water: None,
         shadow: crate::shadow::ShadowCast::None,
         blend: Blend::Alpha,
+        layers: crate::layers::LayersId::NONE,
     };
 
     /// Default surface with a tint — the common case in game code.
@@ -668,6 +678,16 @@ pub trait Renderer {
     /// lights in highlights. Per-vertex targets ignore it. Cleared at
     /// `begin_frame`, like the local lights.
     fn set_wetness(&mut self, _wetness: f32) {}
+
+    /// The id of a set of surface layers for [`ModelParams::layers`]
+    /// ([`crate::layers`], ADR 0047): the targets that blend layers
+    /// ([`crate::Caps::surface_layers`]) intern it by value (the same set,
+    /// the same id) and never forget it, so a game may ask every frame or
+    /// keep the id. The others return [`crate::LayersId::NONE`]: their draws
+    /// stay as they were, byte for byte.
+    fn surface_layers(&mut self, _set: &crate::layers::SurfaceLayers) -> crate::layers::LayersId {
+        crate::layers::LayersId::NONE
+    }
 
     /// Screen-space ambient occlusion for this frame ([`crate::ao`]): on
     /// the [`crate::AoTier::ScreenSpace`] tier (PC native) the 3D drawn

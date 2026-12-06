@@ -34,10 +34,55 @@ pub struct Instance {
 
 pub const INSTANCE_STRIDE: u64 = core::mem::size_of::<Instance>() as u64;
 
+use trino_core::render3d::TexBind;
+
 /// Texture state of a triangle run: the sprite, tiled (models) or clamped
-/// (billboards), its filter and detail layer (`trino_core`'s backend
-/// helper).
-pub use trino_core::render3d::TexBind as TexKey;
+/// (billboards), its filter and detail layer (`trino_core`'s backend helper,
+/// [`TexBind`], read through `Deref`), and the slot of its surface layers in
+/// the renderer's table (ADR 0047; 0 = none). The slot lives here and not
+/// in the core's binding: the consoles keep a `TexBind` per batch triangle
+/// and draw no layers, so theirs stays as it was.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct TexKey {
+    pub bind: TexBind,
+    pub layers: u16,
+}
+
+impl core::ops::Deref for TexKey {
+    type Target = TexBind;
+    fn deref(&self) -> &TexBind {
+        &self.bind
+    }
+}
+
+impl TexKey {
+    /// [`TexBind::model`] and the draw's layers
+    /// ([`trino_core::ModelParams::layers`]).
+    pub fn model(
+        id: u32,
+        params: &trino_core::ModelParams,
+        default: trino_core::TexFilter,
+    ) -> TexKey {
+        TexKey {
+            bind: TexBind::model(id, params, default),
+            layers: params.layers.0,
+        }
+    }
+
+    /// [`TexBind::billboard`].
+    pub fn billboard(id: u32, default: trino_core::TexFilter) -> TexKey {
+        TexKey {
+            bind: TexBind::billboard(id, default),
+            layers: 0,
+        }
+    }
+
+    /// [`TexBind::group`] with the layers' slot folded in (non-zero; equal
+    /// keys share it, unequal ones may collide).
+    pub fn group(&self) -> u64 {
+        (self.bind.group() ^ (self.layers as u64) << 16).max(1)
+    }
+}
 
 /// Which triangle pipeline a run of 3D triangles takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

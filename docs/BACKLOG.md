@@ -225,6 +225,16 @@ shipping a 3D game first**, then by cost:
   blob that lives until the batch is drawn (the RSP and the 3DS GPU path read meshes after
   the call), a vertex cap per tier, the `dynamic mesh` self-test step probing on ares and
   Azahar, and the N64's I-cache, code-size and heap checks.
+- **Render targets on the consoles** (M, ADR 0046 §5). `Renderer::begin_target` draws on
+  the PC and the Web; the N64 and the 3DS take the trait's default (refused) and
+  `Caps::max_target_texels` is 0 there. The N64: `rdpq_attach` to an RDRAM surface that
+  fits TMEM (32×32 RGBA16, 64×32 CI8), the RSP's projection retargeted to it, the frame's
+  draws after it; the 3DS: a citro3d target over a texture
+  (`C3D_RenderTargetCreateFromTex`). The `render target` step would probe both, and the
+  N64's heap and I-cache checks apply.
+- **Render targets with the screen's passes** (S–M, ADR 0046 §3). A target is one plain
+  pass: no MSAA, post stack, AO or shadows. A big monitor close to the camera may want
+  MSAA (a resolve per target) or the shadow map (a map per target view).
 - **Dynamic meshes, cheaper GPU stream** (S, ADR 0042). The GPU path's stream is three
   vertices per triangle (flat shading reads a face normal per vertex); a 64 × 64 sheet
   uploads 1.4 MB a frame. An indexed stream for Gouraud draws, or writing straight into the
@@ -327,6 +337,56 @@ shipping a 3D game first**, then by cost:
   time) and bless `tests/perf/` on purpose. Host benches stay as regression guards only.
 
 ---
+
+## Done — render targets: a small scene drawn into a texture (2026-11-24, branch `feat/render-targets`, Bongo-Kart #184, ADR 0046)
+
+| Item | Evidence |
+|---|---|
+| `trino_core::target::RenderTarget` (`new`, `texels`, `fits`, `sized`), `Renderer::begin_target` (default: refused) / `end_target`, `Caps::{max_target_texels, max_targets}`, `FrameStats::{targets, targets_rejected}` | `target.rs` unit test, `renderer_defaults.rs` |
+| `PcRenderer::begin_target` / `end_target` / `read_target` (PC and Web): the second screen's pass at the target's size into an `Rgba8Unorm` texture under the target's sprite handle; targets before the screen's first draw (strict mode says so) | `crates/platform-pc/tests/render_target.rs` (5): byte for byte a screen of its size on both T&L paths, sampled as a sprite and on a textured mesh, kept, resized, refusals counted, console profiles refuse |
+| castle64's `render target` self-test step | `engine_checks`: probed on the native profile on both paths, refused on the console profiles; the browsers run it, ares and Azahar are refused |
+| The cost, measured on the Radeon | `xtask/tests/target_bench.rs` (ignored), ADR 0046 §4 |
+
+Not done (ADR 0046 §5): targets on the consoles, and the screen's MSAA, post stack, AO and
+shadows inside a target (P2 above).
+
+## Done — wall clock, rumble, remapping, images (2026-11-24, branch `feat/platform-clock-rumble-rebind`, Bongo-Kart #180, #182, #183, ADR 0045)
+
+| Item | Evidence |
+|---|---|
+| `Platform::unix_seconds` and `trino_core::clock` (`Civil`, `unix_from_civil`, `civil_from_unix`, `day_index`, `PinnedClock`): PC `SystemTime` + `TRINO_UNIX_TIME`, Web `Date.now()` + `?unix=`, 3DS `osGetTime`, N64 Joybus RTC (`[n64] rtc`) | `clock.rs` unit tests (300 years of days), `platform-pc/tests/clock_rumble_keys.rs`, the `clock rumble input` step's `clock=` on every target |
+| `Platform::rumble` / `rumble_state` / `rumble_support`, `HostedRumble`, `AccessSettings::rumble` (0..=100 %, packed in spare bits, old saves 100 %): PC gilrs force feedback, Web `vibrationActuator`, N64 Rumble Pak duty cycle (`[n64] pak`), 3DS `Unsupported` | `rumble.rs` unit tests, `rumble_is_scaled_by_the_setting_and_reaches_the_pads`, the access pack tests, the step (50 % read back, nothing where unsupported) |
+| `Platform::rebind_key` (PC, Web), the Web's rebinding by press with `localStorage` `trino-input:<save>`, `trino_core::ActionMap<N>` (swaps, `pressed_key`/`pressed_button`, `2 + 4N`-byte save block), `Key::label` | `core/tests/actions.rs` (4 tests), `rebind_key_binds_at_once_and_refuses_fixed_keys`, the Web's `keys_rebind_by_press_or_at_once_and_round_trip_as_text`, the step's save-block bytes on every target |
+| Key taps shorter than a frame read down once (PC, Web) | `a_tap_shorter_than_a_frame_still_reads_down_once`, `a_tap_between_two_frames_reads_down_once` |
+| `Platform::save_image` (`RgbaImage`, `image_name_ok`): PC PNG in `<save folder>/images/`, Web download, consoles `Unsupported` | `save_image_writes_a_png_beside_the_save`, the step's `image=` |
+
+Not done: rumble on the 3DS (no motor) and per-pad force feedback curves (envelopes,
+periodic effects); the N64 clock only where the cartridge provides one; images on the
+consoles (nowhere a player could take a file from).
+
+## Done — positional voices with a budget (2026-11-24, branch `feat/audio-pitch-voices-music`, Bongo-Kart #179 voice half, ADR 0044 §2)
+
+| Item | Evidence |
+|---|---|
+| `trino_core::VoicePool<N>`, `SoundEmitter`, `PoolVoice`, `PoolStats`, `Doppler` (physical, scaled, off): priority then loudness, the backend's voice limit, virtual loops, range, doppler pitch, generations; no allocation, no backend code | `core/tests/voices.rs` (5 tests over a mixer with a fixed voice count) |
+| The pool over every backend's real voices | the `audio control` self-test step: `engine_checks`, ares (both tiers), Azahar, browsers; the WAV `doppler_pass_by.wav` (`platform-pc/tests/audio_evidence.rs`) |
+
+Not done: on the N64 a sound plays on one channel at a time, so pooled emitters of the
+same sound restart each other there (give each its own asset); occlusion (a wall between
+emitter and listener) is the game's, through `SoundEmitter::volume` or a bus filter.
+
+## Done — pitch, music control and bus filters (2026-11-24, branch `feat/audio-pitch-voices-music`, Bongo-Kart #175 and #177, ADR 0044 §1, §3, §4)
+
+| Item | Evidence |
+|---|---|
+| `SoundParams::pitch` (0.5..=2, `rate()`, `clamp_pitch`), `Audio::set_voice_pitch`, `Audio::audio_features` (`AudioFeatures`) | `core/tests/audio.rs` (defaults, clamps), `platform-pc/tests/audio_music.rs` (pitch per voice, bent), PC mixer unit tests (fractional cursor, the old integer path at pitch 1) |
+| Pitch on every target: PC fractional cursor, Web `playbackRate`, N64 `trino_ch_freq` (≤ 44.1 kHz), 3DS `trino_ch_rate` | the `audio control` step: 2×, 1×, 0.5× last in order on PC, ares, Azahar, browsers |
+| `pause_music`, `resume_music`, `music_paused`, `music_position`, `crossfade_music(.., sync)`, `play_music_layers`, `set_music_layer`, `music_layer` on the PC and the Web; pause on the 3DS; cut and first layer elsewhere | `platform-pc/tests/audio_music.rs` (8 tests), the `audio control` step; WAVs `pause_resume`, `crossfade`, `layers` |
+| Stream seeks for a synced start (lewton page seek + decode-and-drop) on the PC and the Web | `a_vorbis_job_started_mid_way_plays_the_whole_decodes_samples_from_there`, `a_stream_seeks_to_the_exact_sample` (error < 1e-5 at the start, mid-way, in the last page), `a_synced_crossfade_seeks_a_stream` |
+| `set_bus_filter` / `bus_filter` (`BusFilter::LowPass`): PC biquad per bus, Web `BiquadFilterNode` | `a_bus_low_pass_cuts_high_tones_and_only_on_its_bus`, `a_bus_filter_is_set_read_and_taken_off`, the step's read-back; WAV `bus_low_pass` |
+
+Not done: music position, crossfades and layers on the consoles (the N64 has no pause
+either); more filter kinds; pitch on streamed sounds.
 
 ## Done — two-color ambient, rim light and a mix of two LUTs (2026-11-23, branch `feat/render-mips-additive-ambient`, Bongo-Kart #181, ADR 0043 §3)
 

@@ -208,6 +208,34 @@ fn the_dynamic_mesh_step_draws_on_the_native_profile_only() {
     }
 }
 
+/// The `render target` step (Bongo-Kart #184): the native profile shows
+/// the target's picture through a sprite and a textured quad on both T&L
+/// paths and keeps it a frame it isn't drawn; the console profiles refuse
+/// it, as the consoles do.
+#[test]
+fn the_render_target_step_draws_on_the_native_profile_only() {
+    use castle64::selftest::{TargetProbe, render_target};
+    let save_dir = tempfile::tempdir().unwrap();
+    for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
+        let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        if profile != SimProfile::Native {
+            assert_eq!(render_target(&mut renderer), Ok(TargetProbe::NoneHere));
+            assert_eq!(trino_core::Renderer::stats(&renderer).targets_rejected, 1);
+            continue;
+        }
+        for gpu in [true, false] {
+            renderer.set_hw_tnl(gpu);
+            assert_eq!(
+                render_target(&mut renderer),
+                Ok(TargetProbe::Probed),
+                "GPU path {gpu}"
+            );
+        }
+    }
+}
+
 /// The `mipmaps` step (Bongo-Kart #178): the native profile reads the far
 /// checker's mean light on both T&L paths, and level 0 would alias (the
 /// step fails with the chain off); the console profiles keep level 0.
@@ -659,6 +687,51 @@ fn audio_codecs_pass_on_pc() {
     assert!((music - 0.8).abs() < 1e-3, "the step restores the buses");
 }
 
+/// Step `audio control` (Bongo-Kart #175, #177, #179) on the PC backend,
+/// offline at 1/60 s a frame: every feature the PC reports is checked, and
+/// the three pitches last 0.225, 0.45 and 0.9 s (to a frame).
+#[test]
+fn audio_control_passes_on_pc() {
+    use trino_platform_pc::PcAudio;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let baked = tempfile::tempdir().unwrap();
+    trino_asset_pipeline::bake_all(
+        &root.join("assets"),
+        trino_asset_pipeline::Platform::Pc,
+        baked.path(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let assets = trino_asset_pipeline::load_dir(baked.path(), None).unwrap();
+    let mut audio = PcAudio::new_offline(48_000);
+    for s in assets.sounds {
+        audio
+            .upload_sound_blob(trino_core::SoundId(s.id), &s.blob)
+            .unwrap();
+    }
+    for m in assets.music {
+        audio
+            .upload_music_blob(trino_core::MusicId(m.id), &m.blob)
+            .unwrap();
+    }
+    assert_eq!(
+        trino_core::Audio::audio_features(&audio),
+        trino_core::AudioFeatures::ALL
+    );
+    let mut buf = vec![0.0f32; 800 * 2];
+    let mut now = 0u32;
+    let took = castle64::selftest::audio_control(&mut audio, |a| {
+        a.render(&mut buf);
+        now += 16_667;
+        now
+    })
+    .unwrap_or_else(|e| panic!("{e}"));
+    for (got, want) in took.into_iter().zip([225_000u32, 450_000, 900_000]) {
+        assert!(got.abs_diff(want) <= 17_000, "{took:?}");
+    }
+    assert!(!trino_core::Audio::music_paused(&audio));
+    assert_eq!(trino_core::Audio::music_position(&audio), None, "stopped");
+}
+
 /// The `ui layout` step (issue #58) on the native profile at 1080p, 4K and
 /// 21:9: whole-pixel scaling, the stack centered, the same probes.
 #[test]
@@ -698,6 +771,63 @@ fn the_accessibility_step_passes_on_every_profile() {
             "{profile:?}"
         );
     }
+}
+
+/// Step `clock rumble input` (Bongo-Kart #180, #182, #183) on the PC: the
+/// wall clock, rumble at the player's 50 % where a pad can rumble and none
+/// where nothing can, `rebind_key` (bound, then reset) once input is
+/// published, and `save_image` beside the save; a bare platform keeps
+/// neither.
+#[test]
+fn the_clock_rumble_input_step_passes_on_pc() {
+    use trino_core::{Platform, RumbleSupport};
+    use trino_platform_pc::input::InputRequest;
+    let dir = tempfile::tempdir().unwrap();
+    let mut p =
+        PcPlatform::new(&SimProfile::Native.caps()).with_save_file(dir.path().join("s.sav"));
+    let input = trino_platform_pc::PcInput::new();
+    p.publish_input(&input);
+    p.set_rumble_support(0, RumbleSupport::Ready);
+    let r = castle64::selftest::clock_rumble_input(&mut p).unwrap();
+    assert!(r.clock.is_some_and(|t| t > 1_700_000_000));
+    assert_eq!(r.rumble, RumbleSupport::Ready);
+    assert!(r.rebind && r.image, "{r:?}");
+    assert!(dir.path().join("images/selftest.png").exists());
+    assert!(matches!(
+        p.take_input_request(),
+        Some(InputRequest::BindKey(0, trino_core::Button::A, _))
+    ));
+    assert_eq!(p.take_input_request(), Some(InputRequest::Reset));
+    assert_eq!(p.access().rumble, 100, "the player's setting is restored");
+
+    let mut bare = PcPlatform::new(&SimProfile::N64.caps());
+    bare.set_rumble_support(0, RumbleSupport::Unsupported);
+    let r = castle64::selftest::clock_rumble_input(&mut bare).unwrap();
+    assert!(!r.rebind && !r.image && r.rumble == RumbleSupport::Unsupported);
+    // The line the emulator harnesses read.
+    struct Line(PcPlatform, std::cell::RefCell<String>);
+    impl Platform for Line {
+        fn now_micros(&self) -> u64 {
+            self.0.now_micros()
+        }
+        fn log(&self, m: &str) {
+            self.1.borrow_mut().push_str(m);
+        }
+    }
+    let mut l = Line(PcPlatform::new(&trino_core::Caps::PC), Default::default());
+    castle64::selftest::log_clock_rumble_input(
+        &mut l,
+        &castle64::selftest::ClockRumbleInput {
+            clock: Some(1_795_523_696),
+            rumble: RumbleSupport::Disconnected,
+            rebind: false,
+            image: true,
+        },
+    );
+    assert_eq!(
+        l.1.into_inner(),
+        "TRINO_STEP:clock rumble input ok clock=2026-11-24T12:34 rumble=disconnected rebind=0 image=1\n"
+    );
 }
 
 /// The `trace` step's lines (issue #62) read on the host as the emulator

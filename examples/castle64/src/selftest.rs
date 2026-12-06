@@ -104,6 +104,14 @@ pub fn engine_checks(
         DynamicProbe::Skipped => platform.log("TRINO_STEP:dynamic mesh skipped (no read_pixel)\n"),
         DynamicProbe::NoneHere => platform.log("TRINO_STEP:dynamic mesh none on this target\n"),
     }
+    platform.log("TRINO_STEP:render target\n");
+    platform.log(match render_target(renderer)? {
+        TargetProbe::Probed => {
+            "TRINO_STEP:render target probed its picture on a sprite and a quad\n"
+        }
+        TargetProbe::Skipped => "TRINO_STEP:render target skipped (no read_pixel)\n",
+        TargetProbe::NoneHere => "TRINO_STEP:render target none on this target\n",
+    });
     platform.log("TRINO_STEP:mipmaps\n");
     platform.log(match mipmaps(renderer)? {
         MipProbe::Probed => "TRINO_STEP:mipmaps probed the far checker at its mean light\n",
@@ -170,6 +178,9 @@ pub fn engine_checks(
     if services(renderer, platform)? {
         platform.log("TRINO_STEP:services probed list and toast\n");
     }
+    platform.log("TRINO_STEP:clock rumble input\n");
+    let cri = clock_rumble_input(platform)?;
+    log_clock_rumble_input(platform, &cri);
     platform.log("TRINO_STEP:hw tier\n");
     let tier = hw_tier(renderer, platform)?;
     log_tier(platform, &tier);
@@ -2252,6 +2263,345 @@ pub fn audio_codecs<A: trino_core::Audio>(
     Ok(step.streamed)
 }
 
+/// `audio control`'s pitched sound (22.05 kHz: 2× stays within the N64's
+/// 44.1 kHz channel limit) and its pitches, fastest first.
+pub const AUDIO_PITCH_SOUND: trino_core::SoundId =
+    trino_core::SoundId::from_path("sounds/water_splash");
+const AUDIO_PITCHES: [f32; 3] = [2.0, 1.0, 0.5];
+/// Frames a music check waits (a quarter of a second at 60 fps).
+const AUDIO_SETTLE: u32 = 15;
+/// A paused stream's chunk in flight lands within these frames.
+const AUDIO_PAUSE_FILL: u32 = 5;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum ControlPhase {
+    Start,
+    Pitch(u8),
+    Play,
+    Paused,
+    Resumed,
+    Crossfade,
+    Layers,
+    Done,
+}
+
+/// An `Option<f32>` from the backend as a plain float (`none` when absent),
+/// out of line: no N64 float op ever reads an unset payload (Pitfalls).
+#[inline(never)]
+fn plain(v: Option<f32>, none: f32) -> f32 {
+    match v {
+        Some(x) => x,
+        None => none,
+    }
+}
+
+/// Step `audio control` (Bongo-Kart #175, #177, #179; ADR 0044) as a state
+/// machine, one call per frame like [`AudioCodecs`]. What the backend says
+/// it does ([`trino_core::Audio::audio_features`]) is held to what it does:
+/// - a bus filter reads back only where it exists;
+/// - a [`trino_core::VoicePool`] over the backend's voices keeps its budget:
+///   a lower priority is refused, a higher one takes the lowest's slot, a
+///   loop out of range goes virtual;
+/// - one sound at 2×, 1× and 0.5× lasts in that order, each at least 1.5×
+///   the last;
+/// - paused music stops pulling stream samples (and holds its position),
+///   then goes on; a synced crossfade keeps the position; a layer fades in.
+pub struct AudioControl {
+    phase: ControlPhase,
+    frames: u32,
+    features: trino_core::AudioFeatures,
+    voice: Option<trino_core::VoiceId>,
+    started: u32,
+    /// Position and stream samples when a music check began.
+    held: f32,
+    streamed: u32,
+    /// How long each pitch played (µs), for the runners' logs.
+    pub took: [u32; 3],
+}
+
+impl Default for AudioControl {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl AudioControl {
+    pub fn new() -> Self {
+        AudioControl {
+            phase: ControlPhase::Start,
+            frames: 0,
+            features: trino_core::AudioFeatures::NONE,
+            voice: None,
+            started: 0,
+            held: 0.0,
+            streamed: 0,
+            took: [0; 3],
+        }
+    }
+
+    /// Advance by one frame at `now_us` (any microsecond clock; it may
+    /// wrap). True once the step passed.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn step(
+        &mut self,
+        audio: &mut dyn trino_core::Audio,
+        now_us: u32,
+    ) -> Result<bool, &'static str> {
+        self.frames += 1;
+        let f = self.features;
+        match self.phase {
+            ControlPhase::Start => {
+                self.features = audio.audio_features();
+                bus_filter_reads_back(audio, self.features.bus_filter)?;
+                voice_pool_holds_its_budget(audio)?;
+                if self.features.pitch {
+                    self.play_pitch(audio, 0, now_us)?;
+                } else {
+                    self.music(audio)?;
+                }
+            }
+            ControlPhase::Pitch(i) => {
+                let v = self.voice.ok_or("audio control: lost the pitched voice")?;
+                if !audio.voice_playing(v) {
+                    self.took[i as usize] = now_us.wrapping_sub(self.started);
+                    if (i as usize) + 1 < AUDIO_PITCHES.len() {
+                        self.play_pitch(audio, i as usize + 1, now_us)?;
+                    } else {
+                        // Each about twice the last (the backends detect an
+                        // end up to a frame late).
+                        let [fast, normal, slow] = self.took;
+                        if !(normal >= fast + fast / 2 && slow >= normal + normal / 2) {
+                            return Err("audio control: pitch didn't scale the sound's length");
+                        }
+                        self.music(audio)?;
+                    }
+                } else if self.frames > 4 * AUDIO_SOUND_TIMEOUT {
+                    return Err("audio control: a pitched sound never finished");
+                }
+            }
+            ControlPhase::Play => {
+                if self.frames >= AUDIO_SETTLE {
+                    audio.pause_music();
+                    if !audio.music_paused() {
+                        return Err("audio control: the music didn't pause");
+                    }
+                    self.held = plain(audio.music_position(), -1.0);
+                    self.enter(ControlPhase::Paused);
+                }
+            }
+            ControlPhase::Paused => {
+                if self.frames == AUDIO_PAUSE_FILL {
+                    self.streamed = audio.audio_stats().streamed_frames;
+                }
+                if self.frames >= AUDIO_PAUSE_FILL + AUDIO_SETTLE {
+                    if audio.audio_stats().streamed_frames != self.streamed {
+                        return Err("audio control: paused music kept pulling stream samples");
+                    }
+                    let at = plain(audio.music_position(), -1.0);
+                    if f.music_position && !(at >= 0.0 && (at - self.held).abs() < 0.02) {
+                        return Err("audio control: paused music moved");
+                    }
+                    audio.resume_music();
+                    if audio.music_paused() {
+                        return Err("audio control: the music didn't resume");
+                    }
+                    self.enter(ControlPhase::Resumed);
+                }
+            }
+            ControlPhase::Resumed => {
+                if self.frames >= AUDIO_SETTLE {
+                    if audio.audio_stats().streamed_frames == self.streamed {
+                        return Err("audio control: resumed music pulled no stream samples");
+                    }
+                    let at = plain(audio.music_position(), -1.0);
+                    if f.music_position && at <= self.held + 0.1 {
+                        return Err("audio control: resumed music didn't go on");
+                    }
+                    if f.crossfade {
+                        // To itself, in sync: the position carries over.
+                        audio.crossfade_music(AUDIO_STREAM, true, 100, true);
+                        let after = plain(audio.music_position(), -1.0);
+                        if f.music_position && (after - at).abs() >= 0.2 {
+                            return Err("audio control: a synced crossfade lost the position");
+                        }
+                        self.held = after;
+                        self.enter(ControlPhase::Crossfade);
+                    } else {
+                        self.layers(audio)?;
+                    }
+                }
+            }
+            ControlPhase::Crossfade => {
+                if self.frames >= AUDIO_SETTLE {
+                    let at = plain(audio.music_position(), -1.0);
+                    if f.music_position && at <= self.held + 0.1 {
+                        return Err("audio control: the crossfaded track doesn't play");
+                    }
+                    self.layers(audio)?;
+                }
+            }
+            ControlPhase::Layers => {
+                if self.frames >= AUDIO_SETTLE {
+                    if plain(audio.music_layer(1), -1.0) < 0.99 {
+                        return Err("audio control: a music layer didn't fade in");
+                    }
+                    audio.stop_music();
+                    self.enter(ControlPhase::Done);
+                }
+            }
+            ControlPhase::Done => {}
+        }
+        Ok(self.phase == ControlPhase::Done)
+    }
+
+    fn enter(&mut self, phase: ControlPhase) {
+        self.phase = phase;
+        self.frames = 0;
+    }
+
+    fn play_pitch(
+        &mut self,
+        audio: &mut dyn trino_core::Audio,
+        i: usize,
+        now_us: u32,
+    ) -> Result<(), &'static str> {
+        let params = trino_core::SoundParams {
+            pitch: AUDIO_PITCHES[i],
+            ..trino_core::SoundParams::DEFAULT
+        };
+        let v = audio
+            .play_voice(AUDIO_PITCH_SOUND, &params, false)
+            .ok_or("audio control: no voice for the pitched sound")?;
+        self.voice = Some(v);
+        self.started = now_us;
+        self.enter(ControlPhase::Pitch(i as u8));
+        Ok(())
+    }
+
+    /// The music checks where the backend pauses; else pausing must be
+    /// harmless and the step ends.
+    fn music(&mut self, audio: &mut dyn trino_core::Audio) -> Result<(), &'static str> {
+        if self.features.music_pause {
+            audio.play_music(AUDIO_STREAM, true);
+            self.enter(ControlPhase::Play);
+        } else {
+            audio.pause_music();
+            if audio.music_paused() {
+                return Err("audio control: music paused on a backend without pause");
+            }
+            audio.resume_music();
+            self.enter(ControlPhase::Done);
+        }
+        Ok(())
+    }
+
+    /// Two layers where the backend has them: the first at full, the
+    /// second silent until faded in.
+    fn layers(&mut self, audio: &mut dyn trino_core::Audio) -> Result<(), &'static str> {
+        if self.features.music_layers < 2 {
+            audio.stop_music();
+            self.enter(ControlPhase::Done);
+            return Ok(());
+        }
+        audio.play_music_layers(&[AUDIO_STREAM, AUDIO_OPUS], true);
+        let (a, b) = (
+            plain(audio.music_layer(0), -1.0),
+            plain(audio.music_layer(1), -1.0),
+        );
+        if a != 1.0 || b != 0.0 {
+            return Err("audio control: music layers don't start at 1 and 0");
+        }
+        audio.set_music_layer(1, 1.0, 100);
+        self.enter(ControlPhase::Layers);
+        Ok(())
+    }
+}
+
+/// A bus filter reads back where the backend filters, and is never kept
+/// where it doesn't. Bits compared, no float op (an unset payload).
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn bus_filter_reads_back(
+    audio: &mut dyn trino_core::Audio,
+    filters: bool,
+) -> Result<(), &'static str> {
+    use trino_core::{Bus, BusFilter};
+    audio.set_bus_filter(Bus::Sfx, Some(BusFilter::LowPass { cutoff_hz: 800.0 }));
+    let ok = match audio.bus_filter(Bus::Sfx) {
+        Some(BusFilter::LowPass { cutoff_hz }) => {
+            filters && cutoff_hz.to_bits() == 800f32.to_bits()
+        }
+        None => !filters,
+    };
+    audio.set_bus_filter(Bus::Sfx, None);
+    if !ok || audio.bus_filter(Bus::Sfx).is_some() {
+        return Err("audio control: a bus filter doesn't read back as the backend says");
+    }
+    Ok(())
+}
+
+/// A [`trino_core::VoicePool`] of two over the backend's voices, each a
+/// different sound (the N64 plays a sound on one channel at a time). Two:
+/// each voice channel the N64 plays on keeps a sample buffer, heap the base
+/// console's self-test is short of.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn voice_pool_holds_its_budget(audio: &mut dyn trino_core::Audio) -> Result<(), &'static str> {
+    use trino_core::{Listener, SoundEmitter, SoundId, Vec3, VoicePool};
+    const RIVER: SoundId = SoundId::from_path("sounds/river_flow");
+    const BEEP: SoundId = SoundId::from_path("sounds/beep");
+    const COIN: SoundId = SoundId::from_path("sounds/coin");
+    let mut pool = VoicePool::<2>::new();
+    pool.set_listener(
+        Listener {
+            pos: Vec3::ZERO,
+            right: Vec3::new(1.0, 0.0, 0.0),
+        },
+        Vec3::ZERO,
+    );
+    let at = |sound, x: f32, priority, looped| SoundEmitter {
+        looped,
+        priority,
+        volume: 0.3,
+        ..SoundEmitter::new(sound, Vec3::new(x, 0.0, 0.0), 10.0)
+    };
+    let water = pool.play_voice_at(audio, &at(WATER, 1.0, 1, true));
+    let river = pool.play_voice_at(audio, &at(RIVER, -1.0, 2, true));
+    let (Some(water), Some(river)) = (water, river) else {
+        pool.stop_all(audio);
+        return Err("audio control: the voice pool got no voices");
+    };
+    let refused = pool
+        .play_voice_at(audio, &at(BEEP, 0.5, 0, false))
+        .is_none();
+    let took = pool
+        .play_voice_at(audio, &at(COIN, 0.5, 9, false))
+        .is_some();
+    pool.move_voice(river, Vec3::new(50.0, 0.0, 0.0), Vec3::ZERO);
+    pool.update(audio);
+    let s = pool.stats();
+    let parked = pool.is_playing(river) && !pool.is_audible(river);
+    let ok = refused && took && !pool.is_playing(water) && parked;
+    pool.stop_all(audio);
+    if !ok || s.stolen != 1 || s.refused != 1 || s.virtual_voices != 1 || pool.stats().audible != 0
+    {
+        return Err("audio control: the voice pool broke its budget or priorities");
+    }
+    Ok(())
+}
+
+/// [`AudioControl`] to the end: `frame` lets one frame of audio play and
+/// returns a microsecond clock. How long each pitch played (µs).
+pub fn audio_control<A: trino_core::Audio>(
+    audio: &mut A,
+    mut frame: impl FnMut(&mut A) -> u32,
+) -> Result<[u32; 3], &'static str> {
+    let mut step = AudioControl::new();
+    let mut now = frame(audio);
+    while !step.step(audio, now)? {
+        now = frame(audio);
+    }
+    Ok(step.took)
+}
+
 /// A smooth-skinned strip (`[models.selftest_strip]`, `skinning = "smooth"`)
 /// draws through the two-joint path: its triangle reaches the rasterizer.
 pub fn smooth_skin(renderer: &mut dyn Renderer) -> Result<(), &'static str> {
@@ -2620,6 +2970,197 @@ pub fn dynamic_mesh(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
         return Err("dynamic mesh: last frame's quad still shows");
     }
     Ok(DynamicProbe::Probed)
+}
+
+/// What the `render target` step saw.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TargetProbe {
+    /// The target's picture showed on the screen, through a sprite and a
+    /// textured quad, and stayed there a frame it wasn't drawn.
+    Probed,
+    /// It drew (the counters say so); no `read_pixel` here (the
+    /// browsers).
+    Skipped,
+    /// The target draws into no texture (`Caps::max_target_texels` 0) and
+    /// `begin_target` said so.
+    NoneHere,
+}
+
+/// The step's 64×32 target.
+pub const SELFTEST_TARGET: trino_core::RenderTarget =
+    trino_core::RenderTarget::new("targets/selftest", 64, 32);
+
+/// Render targets ([`Renderer::begin_target`], Bongo-Kart #184). Where the
+/// target draws them (the PC, the Web): a 64×32 target cleared blue gets a
+/// red rectangle on its left and a green 3D quad, projected to its size, on
+/// its right; the screen then shows it as a sprite at twice its size and on
+/// a textured quad. The probes read each color in both, then again in a
+/// frame that doesn't draw the target (it keeps its picture), and an
+/// oversized target is refused. The consoles and the PC's console profiles
+/// draw none (`Caps::max_target_texels` 0): `begin_target` must refuse.
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn render_target(renderer: &mut dyn Renderer) -> Result<TargetProbe, &'static str> {
+    if renderer.caps().max_target_texels == 0 {
+        renderer.begin_frame(Color::BLACK);
+        let taken = renderer.begin_target(&SELFTEST_TARGET, Color::BLACK);
+        renderer.end_target();
+        renderer.end_frame();
+        return if taken {
+            Err("render target: a target without targets took one")
+        } else {
+            Ok(TargetProbe::NoneHere)
+        };
+    }
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    return render_target_probe(renderer);
+    #[cfg(any(target_os = "none", target_os = "horizon"))]
+    Err("render target: a console draws targets but has no probe yet")
+}
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn render_target_probe(renderer: &mut dyn Renderer) -> Result<TargetProbe, &'static str> {
+    use trino_core::{DynVertex, DynamicMesh, Mat34};
+    let caps = *renderer.caps();
+    let t = SELFTEST_TARGET;
+    let (tw, th) = (t.width as f32, t.height as f32);
+    let camera = Camera3 {
+        eye: Vec3::new(0.0, 0.0, -2.0),
+        target: Vec3::ZERO,
+        fov_y: 60.0 * core::f32::consts::PI / 180.0,
+    };
+    let view = camera.view();
+    let half = camera.fov_y * 0.5;
+    let cot = cos(half) / sin(half);
+    // Where a point at z = 0 lands on a `w × h` picture.
+    let project = |x: f32, y: f32, w: f32, h: f32| {
+        let v = view.transform_point(Vec3::new(x, y, 0.0));
+        let focal = cot * h * 0.5;
+        (w * 0.5 + v.x * focal / v.z, h * 0.5 - v.y * focal / v.z)
+    };
+    let n = Vec3::new(0.0, 0.0, -1.0);
+    // The quad from x0..x1, y -0.5..0.5, UVs over the whole texture.
+    let quad = |x0: f32, x1: f32, c: Color| {
+        [
+            (x0, 0.5, 0.0, 0.0),
+            (x1, 0.5, 1.0, 0.0),
+            (x1, -0.5, 1.0, 1.0),
+            (x0, -0.5, 0.0, 1.0),
+        ]
+        .map(|(x, y, u, v)| DynVertex {
+            uv: Vec2::new(u, v),
+            ..DynVertex::new(Vec3::new(x, y, 0.0), n, c)
+        })
+    };
+    let tris = [0u16, 1, 2, 0, 2, 3];
+    let unlit = ModelParams {
+        shading: Shading::Unlit,
+        double_sided: true,
+        ..ModelParams::DEFAULT
+    };
+    let (red, green, blue) = (
+        Color::rgb(230, 30, 30),
+        Color::rgb(30, 230, 30),
+        Color::rgb(30, 30, 230),
+    );
+    let (sw, sh) = (caps.screen_width as f32, caps.screen_height as f32);
+    let at = Vec2::new(8.0, 8.0);
+    let screen_quad = (0.2f32, 1.0f32);
+    // Probes in target pixels: the red rectangle, the green quad, the blue
+    // clear.
+    let green_at = project(0.6, 0.0, tw, th);
+    let inside = [(10.0, 16.0), green_at, (tw - 4.0, 3.0)];
+    let want = [red, green, blue];
+    let mut seen = [[Color::BLACK; 3]; 3];
+    let mut stats = [trino_core::FrameStats::default(); 2];
+    let mut read = true;
+    for (pass, stat) in stats.iter_mut().enumerate() {
+        // Several identical frames: the picture of the last one is read.
+        for _ in 0..3 {
+            renderer.begin_frame(Color::BLACK);
+            if pass == 0 {
+                if renderer.begin_target(&t.sized(4096, 4096), blue) {
+                    return Err("render target: an oversized target was taken");
+                }
+                if !renderer.begin_target(&t, blue) {
+                    return Err("render target: begin_target refused a target that fits");
+                }
+                renderer.set_camera(&camera);
+                renderer.set_light(&DEFAULT_LIGHT);
+                renderer.fill_rect(
+                    Rect {
+                        pos: Vec2::ZERO,
+                        size: Vec2::new(24.0, th),
+                    },
+                    red,
+                );
+                let q = quad(0.2, 1.0, green);
+                renderer.draw_mesh(&DynamicMesh::new(&q, &tris), &Mat34::IDENTITY, &unlit);
+                renderer.end_target();
+            }
+            renderer.set_camera(&camera);
+            renderer.set_light(&DEFAULT_LIGHT);
+            let q = quad(screen_quad.0, screen_quad.1, Color::WHITE);
+            renderer.draw_mesh(
+                &DynamicMesh::new(&q, &tris).textured(t.sprite),
+                &Mat34::IDENTITY,
+                &unlit,
+            );
+            renderer.draw_sprite(
+                t.sprite,
+                at,
+                &SpriteParams {
+                    scale: Vec2::new(2.0, 2.0),
+                    ..SpriteParams::DEFAULT
+                },
+            );
+            renderer.end_frame();
+        }
+        *stat = renderer.stats();
+        for (k, &(x, y)) in inside.iter().enumerate() {
+            // The sprite at twice the size, and the quad's UV (x/w, y/h).
+            let sprite = (at.x + 2.0 * x, at.y + 2.0 * y);
+            let (u, v) = (x / tw, y / th);
+            let quad_at = project(
+                screen_quad.0 + (screen_quad.1 - screen_quad.0) * u,
+                0.5 - v,
+                sw,
+                sh,
+            );
+            let probe = |p: (f32, f32)| (p.0 as u32, p.1 as u32);
+            for (row, p) in [(pass, sprite), (2, quad_at)] {
+                if row == 2 && pass == 1 {
+                    continue;
+                }
+                let (px, py) = probe(p);
+                match renderer.read_pixel(px, py) {
+                    Some(c) => seen[row][k] = c,
+                    None => read = false,
+                }
+            }
+        }
+    }
+    let counts = stats.map(|s| (s.targets, s.targets_rejected));
+    if counts != [(1, 1), (0, 0)] {
+        return Err("render target: not one target and one refusal, then none");
+    }
+    if !read {
+        return Ok(TargetProbe::Skipped);
+    }
+    let is = |c: Color, want: Color| {
+        let close = |a: u8, b: u8| (a as i32 - b as i32).abs() <= 48;
+        close(c.r, want.r) && close(c.g, want.g) && close(c.b, want.b)
+    };
+    if !seen[0].iter().zip(&want).all(|(c, w)| is(*c, *w)) {
+        return Err("render target: the sprite doesn't show the target's picture");
+    }
+    if !seen[2].iter().zip(&want).all(|(c, w)| is(*c, *w)) {
+        return Err("render target: the textured quad doesn't show the target's picture");
+    }
+    if !seen[1].iter().zip(&want).all(|(c, w)| is(*c, *w)) {
+        return Err("render target: the target lost its picture in a frame that didn't draw it");
+    }
+    Ok(TargetProbe::Probed)
 }
 
 /// A 32×32 one-texel black and white checker with `mipmaps = true`
@@ -4978,6 +5519,204 @@ pub fn log_quality(platform: &mut dyn Platform, q: &QualityReport) {
 }
 
 // ---------------------------------------------------------------------------
+// Clock, rumble, actions and images (Bongo-Kart #180, #182, #183; ADR 0045).
+
+/// What [`clock_rumble_input`] found.
+#[derive(Clone, Copy, Debug)]
+pub struct ClockRumbleInput {
+    /// `Platform::unix_seconds`, or `None` where the target has no clock.
+    pub clock: Option<u64>,
+    pub rumble: trino_core::RumbleSupport,
+    /// `Platform::rebind_key` took a key (PC with input, the Web).
+    pub rebind: bool,
+    /// `Platform::save_image` kept the picture (`Unsupported` on consoles).
+    pub image: bool,
+}
+
+/// Step `clock rumble input` (Bongo-Kart #180, #182, #183):
+///
+/// - **Clock:** the calendar math on this CPU (a known date both ways), and
+///   the platform's wall clock, when it has one: after 2000, not running
+///   backwards, its date fields a round trip.
+/// - **Rumble:** where the target can rumble at all, a request reads back
+///   scaled by the player's setting (50 % here) and a zero request stops it;
+///   where it can't, nothing is kept (no placebo).
+/// - **Actions:** an `ActionMap` swap, the next-press helper and the save
+///   block, in this target's integer and byte order.
+/// - **Keys and images:** `rebind_key` only where there is input to rebind,
+///   undone at once; `save_image` keeps a 2×2 picture or says `Unsupported`.
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn clock_rumble_input(platform: &mut dyn Platform) -> Result<ClockRumbleInput, &'static str> {
+    use trino_core::actions::ActionBinding;
+    use trino_core::clock::{Civil, civil_from_unix, unix_from_civil};
+    use trino_core::{
+        ActionMap, Button, Key, RgbaImage, Rumble, RumbleSupport, SaveError, pressed_key,
+    };
+
+    // 1. Calendar math: 2026-11-24 12:34:56, a Tuesday.
+    let c = civil_from_unix(1_795_523_696);
+    if (c.year, c.month, c.day, c.hour, c.min, c.sec, c.weekday) != (2026, 11, 24, 12, 34, 56, 2)
+        || unix_from_civil(&Civil {
+            year: 2000,
+            month: 2,
+            day: 29,
+            ..Civil::default()
+        }) != Some(951_782_400)
+    {
+        return Err("clock: the calendar math is wrong on this target");
+    }
+    let clock = platform.unix_seconds();
+    if let Some(t) = clock {
+        if t < 946_684_800 {
+            return Err("clock: the wall clock reads before 2000");
+        }
+        let again = platform.unix_seconds().unwrap_or(0);
+        if again < t || again > t + 5 {
+            return Err("clock: the wall clock ran backwards or jumped");
+        }
+        if unix_from_civil(&civil_from_unix(t)) != Some(t) {
+            return Err("clock: the wall clock's date doesn't round-trip");
+        }
+    }
+
+    // 2. Rumble, scaled by the player's setting.
+    let rumble = platform.rumble_support(0);
+    let saved = platform.access();
+    platform.set_access(trino_core::AccessSettings {
+        rumble: 50,
+        ..saved
+    });
+    platform.rumble(0, 1.0, 0.5, 200);
+    let got = platform.rumble_state(0);
+    platform.rumble(0, 0.0, 0.0, 0);
+    let stopped = platform.rumble_state(0);
+    platform.set_access(saved);
+    let want = if rumble == RumbleSupport::Unsupported {
+        Rumble::OFF
+    } else {
+        Rumble {
+            low: 0.5,
+            high: 0.25,
+        }
+    };
+    if got != want {
+        return Err("rumble: the state isn't the request at the player's setting");
+    }
+    if stopped != Rumble::OFF {
+        return Err("rumble: a zero request didn't stop the motors");
+    }
+
+    // 3. Actions: a swap, the next press, the save block.
+    let defaults = [
+        ActionBinding::key(Key::W).or_button(Button::A),
+        ActionBinding::key(Key::Space).or_button(Button::R),
+    ];
+    let mut map = ActionMap::new(defaults);
+    if map.rebind_key(0, 0, Key::Space) != Some(1) || map.binding(1).keys[0] != Some(Key::W) {
+        return Err("actions: taking another action's key didn't swap");
+    }
+    let mut now = InputState::default();
+    now.set_key(Key::J, true);
+    now.set_key(Key::Escape, true);
+    if pressed_key(&now, &InputState::default(), &[Key::Escape]) != Some(Key::J) {
+        return Err("actions: the next press isn't the first new key");
+    }
+    let mut block = [0u8; ActionMap::<2>::save_len()];
+    let mut back = ActionMap::new(defaults);
+    if map.write_save(&mut block) != Some(10) || !back.read_save(&block) || back != map {
+        return Err("actions: the save block doesn't round-trip");
+    }
+    if block[2..6] != [Key::Space as u8, 0xff, Button::A as u8, 0xff] {
+        return Err("actions: the save block's bytes differ on this target");
+    }
+
+    // 4. Keys and images.
+    let rebind = platform.rebind_key(0, Button::A, Key::J);
+    if rebind {
+        platform.reset_bindings();
+    } else if platform.rebind_key(0, Button::A, Key::Escape) {
+        return Err("keys: Escape was bound");
+    }
+    if rebind && platform.input_info().is_none() {
+        return Err("keys: a key was bound on a target without bindings");
+    }
+    let px = [
+        255u8, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 128,
+    ];
+    let img = RgbaImage::new(2, 2, &px).ok_or("image: a 2x2 picture is invalid")?;
+    let image = match platform.save_image("selftest", &img) {
+        Ok(()) => true,
+        Err(SaveError::Unsupported) => false,
+        Err(_) => return Err("image: save_image failed"),
+    };
+    if platform.save_image("../x", &img).is_ok() {
+        return Err("image: a name with a folder was kept");
+    }
+    Ok(ClockRumbleInput {
+        clock,
+        rumble,
+        rebind,
+        image,
+    })
+}
+
+/// `TRINO_STEP:clock rumble input ok clock=<date|none> rumble=<support>
+/// rebind=<0|1> image=<0|1>` (the date as `YYYY-MM-DDTHH:MM`).
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn log_clock_rumble_input(platform: &mut dyn Platform, r: &ClockRumbleInput) {
+    let mut b = [0u8; 16];
+    let date: &[u8] = match r.clock {
+        Some(t) => {
+            let c = trino_core::clock::civil_from_unix(t);
+            let fields = [
+                (c.year as u32, 4, b'-'),
+                (c.month as u32, 2, b'-'),
+                (c.day as u32, 2, b'T'),
+                (c.hour as u32, 2, b':'),
+                (c.min as u32, 2, 0),
+            ];
+            let mut i = 0;
+            for (v, width, sep) in fields {
+                let mut d = 1;
+                for _ in 1..width {
+                    d *= 10;
+                }
+                while d > 0 {
+                    b[i] = b'0' + (v / d % 10) as u8;
+                    i += 1;
+                    d /= 10;
+                }
+                if sep != 0 {
+                    b[i] = sep;
+                    i += 1;
+                }
+            }
+            &b[..i]
+        }
+        None => b"none",
+    };
+    let rumble = match r.rumble {
+        trino_core::RumbleSupport::Unsupported => "unsupported",
+        trino_core::RumbleSupport::Disconnected => "disconnected",
+        trino_core::RumbleSupport::Ready => "ready",
+    };
+    let mut line: TextBuf<128> = TextBuf::new();
+    for part in [
+        "TRINO_STEP:clock rumble input ok clock=",
+        core::str::from_utf8(date).unwrap_or("?"),
+        " rumble=",
+        rumble,
+        if r.rebind { " rebind=1" } else { " rebind=0" },
+        if r.image { " image=1\n" } else { " image=0\n" },
+    ] {
+        let _ = core::fmt::Write::write_str(&mut line, part);
+    }
+    platform.log(line.as_str());
+}
+
+// ---------------------------------------------------------------------------
 // Asset groups (issue #56): `Platform::load_group` / `unload_group`.
 
 /// `[groups.selftest_level]`: the card, its texture and a blob.
@@ -5361,6 +6100,7 @@ pub fn accessibility(
         flash_guard: true,
         hold_to_toggle: true,
         cvd_filter: true,
+        rumble: 40,
     };
     if AccessSettings::unpack(want.pack()) != Some(want) {
         return Err("accessibility: the packed settings do not round-trip");

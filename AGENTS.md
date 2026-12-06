@@ -557,6 +557,63 @@ since #122.
   LUT's grading in the composite (`post::grade_mix`, the Full tier only). Tests:
   `crates/{core,platform-pc}/tests/light_terms.rs`, `post.rs`'s `two_luts_*`, the
   `light terms` and `lut mix` steps.
+- **Audio: pitch, music control, bus filters, positional voices (2026-11-24, ADR 0044,
+  Bongo-Kart #175, #177, #179):** `Audio::audio_features()` (`AudioFeatures`) says what a
+  backend does; every new method has a default.
+  - **Pitch:** `SoundParams::pitch` (0.5..=2, `clamp_pitch`), `set_voice_pitch`. PC: a
+    fractional mixer cursor (pitch 1 keeps the integer path); Web `playbackRate`; N64
+    `mixer_ch_set_freq` up to the output's 44.1 kHz (a 22.05 kHz sound reaches 2×); 3DS
+    the DSP's rate. Streamed sounds ignore it.
+  - **Music (PC, Web):** `pause_music`/`resume_music`/`music_paused`, `music_position`,
+    `crossfade_music(id, looped, fade_ms, sync)` (sync starts the new track where the old
+    one is; streams seek: lewton page seek + decode-and-drop), `play_music_layers` (≤ 4,
+    `set_music_layer(i, gain, fade_ms)`, `music_layer`). The 3DS pauses; the consoles cut
+    and play the first layer.
+  - **Bus filters (PC, Web):** `set_bus_filter(bus, Some(BusFilter::LowPass {
+    cutoff_hz }))`: a biquad per bus on the PC, a `BiquadFilterNode` on the Web.
+  - **`VoicePool<N>`** (core, every target): `SoundEmitter` (position, velocity, radius,
+    priority, pitch, bus) through `play_voice_at`; priority then loudness, the backend's
+    voice limit, virtual loops, `Doppler`; `update` once a frame.
+  - Tests: `crates/core/tests/{voices,audio}.rs`, `crates/platform-pc/tests/audio_music.rs`,
+    the `audio control` step; WAVs from `crates/platform-pc/tests/audio_evidence.rs`.
+- **Clock, rumble, remapping, images (2026-11-24, ADR 0045, Bongo-Kart #180, #182,
+  #183):** new `Platform` methods with defaults (no `GAME_API_VERSION` bump).
+  - **`unix_seconds()`:** PC `SystemTime` (`TRINO_UNIX_TIME` pins it), Web `Date.now()`
+    (`?unix=`), 3DS `osGetTime` (local time), N64 the cartridge's Joybus RTC when the ROM
+    header declares one (`trino.toml [n64] rtc`), else `None`. `trino_core::clock`:
+    `Civil`, `unix_from_civil`, `civil_from_unix`, `day_index`, `PinnedClock`. For dates,
+    never for timing or inside a replayed simulation.
+  - **`rumble(player, low, high, ms)`, `rumble_state`, `rumble_support`**
+    (`Unsupported` / `Disconnected` / `Ready`, so a game hides an option that can't
+    work). The player's `AccessSettings::rumble` (0..=100 %, in the packed bytes' spare
+    bits; old saves read 100) scales every request. PC gilrs force feedback
+    (`publish_rumble` each frame), Web `vibrationActuator` `dual-rumble`, N64 the Rumble
+    Pak as a duty cycle (`N64Platform::tick`; `[n64] pak = "rumble"` in the header), 3DS
+    none. `trino_core::HostedRumble` holds the state.
+  - **Remapping:** `rebind_key(player, button, key)` binds at once (PC, Web); the Web
+    rebinds by press too and keeps `trino-input:<save>` in `localStorage`.
+    `trino_core::ActionMap<N>` (`ActionBinding`: 2 keys + 2 buttons) holds a game's own
+    actions on every target: swaps, `pressed_key`/`pressed_button`, a `2 + 4N`-byte save
+    block; `Key::label`. A key tapped between two polls reads down once (PC, Web).
+  - **`save_image(name, &RgbaImage)`:** a PNG in `<save folder>/images/` on the PC, a
+    download on the Web, `Unsupported` on the consoles.
+  - Tests: `crates/core/tests/actions.rs`, `crates/platform-pc/tests/clock_rumble_keys.rs`,
+    the Web's `keys.rs` tests, the `clock rumble input` step.
+- **Render targets (2026-11-24, ADR 0046, Bongo-Kart #184):** a small scene drawn into a
+  texture that a sprite or a model then samples (mirrors, monitors, stadium screens).
+  - **API:** `RenderTarget::new("targets/mirror", w, h)` names it, and its `sprite` handle
+    goes in any texture slot. `Renderer::begin_target(&t, clear) -> bool` and
+    `end_target()` frame its draws, 2D and 3D, projected to its size (set its camera).
+    `false` means fall back: no targets on the platform (`Caps::max_target_texels` 0:
+    consoles and the PC's console profiles), too big, past `Caps::max_targets` (4) a
+    frame, one already open, or after the screen's first draw. Targets come first;
+    strict mode panics on that one. Refusals count in `FrameStats::targets_rejected`.
+  - **PC/Web:** the second screen's pass at the target's size into an `Rgba8Unorm`
+    texture (`Dest::Target`): both T&L paths, sprites, text, fog, lit, translucent and
+    additive draws, and water at the per-vertex tier (no depth copy: the CPU path takes
+    it). No MSAA, post, AO or shadows. The picture persists until it is drawn again. `PcRenderer::read_target` reads it back for tests.
+  - **Tests:** `crates/platform-pc/tests/render_target.rs` (byte for byte a screen of its
+    size), the `render target` step; cost in `xtask/tests/target_bench.rs`.
 - **Texture formats (2026-10-17, ADR 0017, GitHub #52 phases 1–4):** a hardware format
   per platform, chosen by measurement.
   - **3DS:** `ETC1`, `ETC1A4`, `RGBA4`, `RGBA5551`, `LA8`, `L8`, `A8`, `RGB565`, `RGBA8`
@@ -1332,14 +1389,17 @@ also `right_stick`, Z is Select; New 3DS ZL/ZR = L2/R2 (`triggers` 0 or 1), C-st
 `right_stick`.
 Both the keys and the pad buttons can be **rebound** from the game: `Platform::input_info`
 (gamepad support/connection, a pending rebind), `gamepad_name`, `binding_label`,
-`rebind`, `cancel_rebind`, `reset_bindings` (PC only, `None`/no-ops on consoles).
+`rebind`, `rebind_key` (a key at once, ADR 0045), `cancel_rebind`, `reset_bindings` (PC
+and Web; the Web rebinds keys only and keeps them in `localStorage` `trino-input:<save>`;
+`None`/no-ops on consoles, where a game's own `ActionMap` remaps).
 `trino-runner-pc` applies them after the frame and keeps them in `<save_name>.input`
 (text; `input::bindings_to_text`, one line per `BINDABLE` button; files from before
 L2–R3 have 12 lines and still parse). The next bindable key or pad button pressed becomes
-the binding, Escape cancels; keys with a fixed role (WASD and the shortcut keys: Esc,
-Space, Tab, Delete, Backspace, F1–F8, 1–3, Page Up/Down, Home, R, T, =, −, Ctrl; and
-Super, which the OS takes) are not bindable, so one press never does two things. Without the `gamepad` feature (or a working pad layer)
-`GamepadStatus::Unsupported` and keyboard rebinding still works.
+the binding, Escape cancels. Only the keys in `input.rs`'s `KEYS` table are bindable:
+W/A/S/D (the stick), Escape, F1–F8, Delete, Home, Page Up/Down, =, −, Ctrl, the numpad's
+1–3/+/− and Super (the OS takes it) are not, so one press never does two things. Without
+the `gamepad` feature (or a working pad layer) `GamepadStatus::Unsupported` and keyboard
+rebinding still works.
 
 ## Repository map
 
@@ -1607,6 +1667,25 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **lewton's `seek_absgp_pg` lands on a page, not a sample** (ADR 0044 §3), and resets
+  the position until a packet ends a page (`get_last_absgp`). Near the start it can land
+  on the header pages (decode errors), and in the last page the padded last packet can't
+  be placed. Seek a page earlier, decode and drop to the sample, and fall back to decoding
+  from the top (`VorbisDecode::seek`, `StreamDecoder::seek`).
+- **`PcAudio::render` offline fills a stream's ring once per call:** one call for seconds
+  of output drains the half-second ring and the rest is silence. Render device-sized
+  buffers (256–1024 frames) in tests (`audio_music.rs::render`).
+- **On the N64 a sound plays on one channel at a time** (one wav64 cursor): two pooled
+  emitters of the same sound restart each other. Give each kart its own engine asset there.
+- **libdragon keeps a channel's rate when the same waveform plays again** (`mixer_ch_play`
+  resets it only for another waveform): after a 2× splash the next 1× one played at 2×.
+  The N64 backend sends the rate after every play (`N64Audio::set_rate`, `rates` unknown
+  after `start`).
+- **An N64 mixer channel keeps its sample buffer after its first play** (heap for the rest
+  of the run): the `audio control` step's two extra voice channels and its code took the
+  base console's top block from 59 816 to 31 528 bytes and failed a 16 KB allocation at the
+  palette meshes. Steps that play on new channels run last on the N64. The audio's ~13 KB
+  of code still left 46.7 KB there and failed: the base memo went 640 → 576 slots.
 - **A GPU copy keyed by model id must follow every rewrite of its blob.** The PC
   renderer uploads a model's GPU stream at its first GPU draw and keeps it; a blob
   rewritten while the GPU path is off (`TRINO_PC_TNL=cpu`, `set_hw_tnl(false)`) and drawn
@@ -1614,6 +1693,15 @@ cargo test --workspace
   blob, or drop it when the path is off (`PcRenderer::write_dynamic`); the test that
   catches it compares a rewritten slot with the baked model's frame
   (`a_rewritten_mesh_shows_only_this_frames_vertices`).
+- **A host request kept in one `Option` slot loses the second request of a frame.** The
+  PC's input requests were one slot, so `rebind_key` then `reset_bindings` in the same
+  update kept only the reset (ADR 0045). Requests a game can make several of per frame
+  go in a queue that the host drains in order (`PcPlatform::take_input_request`, the
+  Web's `key_requests`).
+- **Key taps are latched until the next read** (ADR 0045 §4): `PcInput::poll` /
+  `keyboard_state` and the Web's `Keyboard::state` clear them. A host that reads the
+  keyboard twice in one frame gives the second read no taps; read it once and share the
+  `InputState`.
 - **A ggrs batch's last advance is not always a new frame.** A rollback can re-simulate
   up to the current frame and add none; `trino_net::run_requests` decides by ggrs's
   frame numbers (`FrameClock`). Effects keyed on "the newest advance" doubled a sound.
@@ -1916,7 +2004,7 @@ cargo test --workspace
   no hole for their 79 KB triangle batch (`memory allocation of 90112 bytes failed`,
   then `display_init` asserts and the run stalls) although 250 KB were free. Read
   `TRINO_HEAP … top=`, not the free bytes; the draw memo is the biggest boot allocation
-  (768 slots on the base tier), and big batches are sized once with
+  (576 slots on the base tier since ADR 0044), and big batches are sized once with
   `N64Renderer::reserve_batch` (build-n64 skill › assets).
 - **The PC `gamepad` feature is on in workspace builds, off in `-p` builds.** `apps/pc`
   enables it by default, so `cargo test --workspace` unifies it into
@@ -2048,6 +2136,16 @@ cargo test --workspace
   overflowed it in the self-test. `Box::new(big())` still builds the temporary in the
   caller's frame, so put such steps in their own `#[inline(never)]` function.
   `check_stack` fails the self-test above 60 KB.
+- **An `n64_main!` game keeps the whole `N64Host` on its 64 KB stack**
+  (`N64Host::main`'s frame, 7.9 KB), and `N64Host::measure` sits under the
+  game's update and render too. A new `N64Platform` or `N64Renderer` field is
+  stack for every such game: the football template's self-test peaked 96 bytes
+  past the 60 KB guard when #159 added rumble and clock state (`measure` now
+  reads the 2 KB profile in place: `end_profile`/`profile`/`clear_profile`).
+  Don't fix it by boxing platform state at boot: ~200 bytes boxed moved the base
+  N64's heap layout and castle64's palette meshes then failed a 10 KB
+  allocation with 55 KB free. List the frames with `mips64-elf-objdump -d -C`
+  (the `addiu sp,sp,-N` prologues).
 - **Renderer state (camera, light) outlives frames and games.** A game that never
   calls `set_light` inherits the last one. On consoles the self-test's showcase
   fog leaked into castle64. Set both every frame.
@@ -2394,6 +2492,13 @@ cargo test --workspace
   sphere fails the band or the near plane is now checked vertex by vertex
   (`rsp_hull_check`), so a ground slab stays on the RSP. A mesh whose vertices do cross
   still leaves it: split the ground (coarse tiles far, fine near).
+- **A shader that reads a copy of the screen's pass has none in a render target**
+  (ADR 0046 §3). The per-pixel water's foam reads the scene's depth copy, taken
+  mid-pass on the screen only. Inside a target it read the screen's stale copy at the
+  wrong size: wrong foam, and no error. A draw that needs such a copy drops a tier in a
+  target, as water does (the CPU path's per-vertex water). It also leaves the GPU path,
+  whose water is per pixel only. Check a new pass-reading effect with a draw inside a
+  target on both T&L paths.
 - **4× MSAA on the PC is opt-in and lazy** (`PcRenderer::set_msaa`, the native profile
   only; `trino-runner-pc` turns it on, `TRINO_MSAA=0` off). Its pipelines are built on
   the first `set_msaa(true)`: building them in every `PcRenderer::new` made parallel

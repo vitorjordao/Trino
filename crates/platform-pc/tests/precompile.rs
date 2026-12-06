@@ -2,7 +2,7 @@
 //! after `precompile(EVERYTHING)` no frame compiles a pipeline while every
 //! lazily built pass is switched on (MSAA, ambient occlusion, the shadow
 //! map, each color-vision view and correction filter, the post stack with
-//! its HDR twins, a render scale, the GPU T&L), where the
+//! its HDR twins, the atmosphere, a render scale, the GPU T&L), where the
 //! same toggles without a warm-up do compile; a background warm-up keeps
 //! frames coming and ends; the frames are the same with and without it;
 //! a frame waits for a pass a worker is compiling; the Vulkan pipeline
@@ -12,7 +12,7 @@
 use trino_asset_pipeline::primitive::{Pivot, Primitive, Shape};
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT};
 use trino_core::{
-    AmbientOcclusion, Color, CvdMode, Material, ModelId, ModelParams, PostSettings,
+    AmbientOcclusion, Atmosphere, Color, CvdMode, Material, ModelId, ModelParams, PostSettings,
     PrecompileRequest, Renderer, ShadowCast, ShadowPlane, ShadowSettings, Transform3, Vec3,
 };
 use trino_platform_pc::renderer::RendererOptions;
@@ -87,14 +87,34 @@ fn frame(r: &mut PcRenderer, ao: bool) -> u32 {
 
 /// [`frame`] with the post stack (issue #64).
 fn frame_with(r: &mut PcRenderer, ao: bool, post: Option<PostSettings>) -> u32 {
+    frame_air(r, ao, post, false)
+}
+
+/// [`frame_with`] and, with `air`, the atmosphere and its sun shafts
+/// (ADR 0048).
+fn frame_air(r: &mut PcRenderer, ao: bool, post: Option<PostSettings>, air: bool) -> u32 {
     r.begin_frame(Color::rgb(60, 80, 110));
     r.set_post(post.as_ref());
+    if air {
+        // The sun in front of the camera: the shafts' passes run too.
+        r.set_atmosphere(Some(&Atmosphere {
+            shafts: 0.5,
+            ..Atmosphere::DEFAULT
+        }));
+    }
     r.set_camera(&Camera3 {
         eye: Vec3::new(0.0, 3.0, -6.0),
         target: Vec3::new(0.0, 0.4, 0.0),
         fov_y: 60f32.to_radians(),
     });
-    r.set_light(&DEFAULT_LIGHT);
+    r.set_light(&if air {
+        trino_core::Light {
+            dir: Vec3::new(0.0, -0.1, -1.0),
+            ..DEFAULT_LIGHT
+        }
+    } else {
+        DEFAULT_LIGHT
+    });
     r.set_shadows(Some(&ShadowSettings::DEFAULT));
     r.set_shadow_receivers(&[ShadowPlane::ground(0.1)]);
     if ao {
@@ -133,9 +153,13 @@ fn toggle_everything(r: &mut PcRenderer) -> Vec<(&'static str, u32)> {
     let mut out = vec![("plain", frame(r, false))];
     out.push(("ssao", frame(r, true)));
     out.push(("post", frame_with(r, true, post)));
+    out.push(("atmosphere", frame_air(r, true, None, true)));
+    out.push(("atmosphere post", frame_air(r, true, post, true)));
     r.set_msaa(true);
     out.push(("msaa", frame(r, true)));
     out.push(("msaa post", frame_with(r, true, post)));
+    out.push(("msaa atmosphere", frame_air(r, true, None, true)));
+    out.push(("msaa atmosphere post", frame_air(r, true, post, true)));
     for mode in [
         CvdMode::Protanopia,
         CvdMode::Deuteranopia,

@@ -1,0 +1,533 @@
+# Cookbook: what to use, and how
+
+Decision tables ("I want X → use Y, because") and short recipes. Every code block under a
+`snippet` marker is copied from the engine's own sources (castle64, the showcase, Solid
+Eleven, the project template, the core's tests): `cargo test -p xtask --test
+doc_snippets` fails when a block and its source drift apart, so what you read here is what
+compiles and runs today. The marked lines sit between `// snippet: <name>` and `// snippet:
+end` comments in the file the marker names.
+
+New to the engine? Start with [LEARNING_PATH.md](LEARNING_PATH.md). Looking for what
+exists? [FEATURES.md](FEATURES.md).
+
+**Recipes:** [sprite and text](#draw-a-sprite-and-text) ·
+[a model](#draw-a-model-with-modelparams) · [camera and light](#camera-and-light-every-frame) ·
+[sound and music](#play-a-sound-and-music) · [input](#read-input) · [saving](#save-progress) ·
+[a scene](#load-a-scene-at-run-time) · [character controller](#move-a-character-with-the-controller) ·
+[animation graph](#play-an-animation-graph) · [UI screen](#drive-a-ui-screen-from-code) ·
+[Localizer](#translate-with-localizer) · [per platform](#behave-differently-per-platform)
+
+---
+
+## Decision tables
+
+### Drawing
+
+| I want… | Use | Because |
+|---|---|---|
+| a HUD, a counter, a menu background | `draw_sprite`, `draw_text`, `fill_rect` after the last 3D draw | screen space, drawn at the output resolution after the render scale and post |
+| a menu with focus, pad/mouse/touch, translations | a `ui/<name>.ui.ron` screen with `ScreenBlob` + `Ui<N>` | laid out per target (safe area, 3DS touch screen), checked by `ui check` |
+| a 3D object | `draw_model` with `ModelParams` | the core's T&L and each platform's hardware path; a surface is data |
+| one object placed by a matrix (a hierarchy) | `draw_model_matrix` | parents multiply matrices; no per-part `Transform3` |
+| a crowd of the same mesh | `draw_model_instances` (`_with` for palettes) | one instanced call on the PC and the Web, a loop elsewhere, no backend code |
+| a recolored copy (kits, teams) | `ModelParams::palette` over color slots | one mesh, slots 1–4 recolored per draw (the N64's RSP too) |
+| a sprite that faces the camera in the world (coins, smoke) | `draw_billboard`, `ParticleSystem` | z-tested and fogged; on the N64 a billboard is far cheaper than a 3D mesh |
+| a far object at almost no cost | a LOD chain ending in an impostor (`model.lod`) | one billboard per view, baked by the engine |
+| geometry the game writes every frame | `draw_mesh` (`DynamicMesh`) | PC and Web only for now (`Caps::max_dynamic_vertices` is 0 on the consoles) |
+| a mirror or a stadium screen | `begin_target` / `end_target` | PC and Web only for now (`Caps::max_targets`) |
+| bloom, a tonemap, a grading LUT | `set_post` (+ `grading` on assets for the consoles) | the Full tier on the PC and the Web, baked into colors on the consoles |
+| lamps, torches | `LocalLight` + `set_local_lights` each frame | per pixel on the PC, per vertex on the consoles (2 on the N64) |
+| a shadow under a character | `ModelParams::shadow = ShadowCast::Auto { .. }` + `set_shadow_receivers` | a map, a planar shadow or a blob, by tier; blobs need a receiver |
+
+### Game state and content
+
+| I want… | Use | Because |
+|---|---|---|
+| the player, enemies, timers, scores | plain fields and fixed arrays in your `Game` struct | no allocation, snapshots and hashes are one pass, hot reload keeps it; see [ENTITIES.md](ENTITIES.md) |
+| objects that come from an authored scene | `EntityStore<N>` filled from `SceneNode`s | generational handles, tags, LOD, colliders, sounds; see [ENTITIES.md](ENTITIES.md) |
+| a level as data you change without a rebuild | `[scenes.*]` in the manifest → `BakedScene::parse` | the bake runs on every platform; live reload on the PC |
+| a level compiled into the game (no parser) | `cargo xtask scene export` → `&[SceneNode]` | `no_std` data, checked for drift by `scene_codegen` |
+| a body that walks, jumps, climbs steps | `CharacterController<f32>` (or `<Fx>` for lockstep sims) | deterministic on every target; `move_aabb` with its options off |
+| a ray, an overlap, a sweep | `StaticWorld` / `World` queries with a layer mask | grid queries equal to a scan, same bits everywhere |
+| "did the player enter this zone" | `TriggerTracker` | Enter / Stay / Exit in a fixed order |
+| a character's clips chosen by speed and state | an animation graph (`assets/anim/<name>.anim.ron`) and an `AnimGraphInstance` | the logic is data, checked by `anim check`, simulated headless |
+| 22 animated players on the N64 | `GraphTables` + `GraphInstance<L, I, E>`, or the layers read as data | an `AnimGraphInstance` update costs ~400 µs on the N64 |
+| a big level that doesn't fit at boot | asset groups (`groups = [..]`) + `Platform::load_group` | loaded in time slices against each console tier's RAM |
+
+### Platform and services
+
+| I want… | Use | Because |
+|---|---|---|
+| to read data files at run time | `Platform::blob(BlobId::from_path(..))` (`[blobs.*]`) | the same bytes on every target |
+| to save progress | `save::write_versioned` + `save_begin`/`save_step`, `load_game` at start | two slots survive a cut write; the N64 writes one EEPROM block a frame |
+| more on the Expansion Pak or the New 3DS | data keys `n64_expanded` / `n3ds_new`, or `platform.hw_tier()` | one ROM or app for both tiers |
+| a different path on a different machine | fields of `renderer.caps()` (`light_tier`, `shadow_tier`…) or `caps.base()` | never `caps == Caps::N64`: tiers and the PC's resolution differ |
+| achievements | `assets/achievements.ron` + `Platform::unlock` / `set_stat` | Steam on the PC, the game's save on the consoles |
+| two or more local players | `Platform::players()` | four seats; player 0 is the `input` every update gets |
+| replays and online play | `Game::state_hash`, `save_state`, `load_state` | `TREC` replays and ggrs rollback use them |
+| timings | `zone!("name")` and `cargo xtask trace` | compiled out unless `trino-core/trace` is on |
+
+---
+
+## Recipes
+
+### Draw a sprite and text
+
+castle64's HUD: a fixed `TextBuf` written with `write!` (no allocator), a sprite, then
+the text. `text_factor()` follows the player's text-size setting.
+
+<!-- snippet: examples/castle64/src/lib.rs#hud-text -->
+```rust
+// Counters as bitmap text (no allocator: fixed TextBuf + write!).
+let text_k = self.access.clamped().text_factor();
+let hud_scale = (2.0 * text_k).min(3.0);
+let hud = TextParams {
+    scale: hud_scale,
+    ..TextParams::DEFAULT
+};
+let mut buf = TextBuf::<8>::new();
+let _ = write!(buf, "x{:02}", self.total_coins().min(99));
+renderer.draw_sprite(S_COIN, Vec2::new(6.0, 6.0), &SpriteParams::default());
+renderer.draw_text(F_HUD, Vec2::new(26.0, 6.0), buf.as_str(), &hud);
+```
+
+Draw 2D after the frame's last 3D draw: it then draws at the output resolution, and a 2D
+draw also flushes the current 3D batch. Handles such as `S_COIN` and `F_HUD` are
+`SpriteId::from_path("sprites/coin")`-style constants: the FNV-1a hash of the logical
+path, stable across reloads and platforms.
+
+### Draw a model with `ModelParams`
+
+`ModelParams` grows with the engine: build it with `ModelParams::tinted(c)` or
+`ModelParams { .., ..ModelParams::DEFAULT }`, never as a bare literal. Solid Eleven's
+helpers:
+
+<!-- snippet: examples/solid-eleven/src/render/mod.rs#model-params -->
+```rust
+pub(crate) fn unlit(tint: Color) -> ModelParams {
+    ModelParams {
+        tint,
+        shading: Shading::Unlit,
+        ..ModelParams::DEFAULT
+    }
+}
+```
+
+castle64 draws its blocks with a per-draw tint (pulsing lava) and `gloss` where the
+torches burn; `plain` is `ModelParams::default()`:
+
+<!-- snippet: examples/castle64/src/lib.rs#draw-model -->
+```rust
+// Lava pulses through a per-draw tint (ModelParams).
+let params = if b.kind == BlockKind::Lava {
+    let glow = 190 + (65.0 * tri_wave(self.level_time * 0.6)) as u8;
+    ModelParams::tinted(Color::rgb(255, glow, glow))
+} else if !torches.is_empty() {
+    // Polished stone where torches burn: their highlights on
+    // the PC (per-vertex targets ignore gloss).
+    ModelParams { gloss: 70, ..plain }
+} else {
+    plain
+};
+renderer.draw_model(
+    block_model(b.kind),
+    &Transform3 {
+        position: center,
+        rotation: Vec3::ZERO,
+        scale: b.size,
+    },
+    Material::VertexLit,
+    &params,
+);
+```
+
+A tint, emissive or palette change is a draw parameter, not a new mesh: the N64's RSP
+overlay takes tints and palettes (a palette costs an overlay switch, so draw recolored
+crowds together).
+
+### Camera and light every frame
+
+The camera and the light are renderer state that outlives a frame (and a game): set both
+every frame, or the game inherits whatever drew before. Stereo goes first, before the
+first top-screen draw.
+
+<!-- snippet: examples/castle64/src/lib.rs#camera-light -->
+```rust
+let camera = Camera3 {
+    eye: target + dir * cam_dist,
+    target,
+    ..Camera3::default()
+};
+// Stereo before the first draw: the player on the screen's plane
+// (the 3DS draws two eyes while its slider is up; elsewhere a no-op).
+renderer.set_stereo(Some(&stereo_at(cam_dist)));
+renderer.set_camera(&camera);
+// Light is renderer state and outlives a frame: declare it every
+// frame, or the game inherits whatever drew before (on consoles the
+// self-test's showcase leaves its colored, fogged light behind).
+let light = if l.torches.is_empty() {
+    DEFAULT_LIGHT
+} else {
+    TORCH_ROOM_LIGHT
+};
+renderer.set_light(&light);
+```
+
+`set_local_lights`, `set_ambient_occlusion`, `set_shadows`, `set_post` and `set_water`
+are cleared at `begin_frame`: declare them each frame before the draws they affect.
+
+### Play a sound and music
+
+Sounds and music are `SoundId` / `MusicId` constants from logical paths
+(`SoundId::from_path("sounds/jump")`); the bake turns the WAV master into each platform's
+codec. castle64 starts its looped theme once:
+
+<!-- snippet: examples/castle64/src/lib.rs#music -->
+```rust
+if !self.music_started {
+    self.music_started = true;
+    audio.play_music(MUSIC, true);
+}
+```
+
+and plays a one-shot where it happens (see the [controller recipe](#move-a-character-with-the-controller)
+for the jump). `play_sound_with` takes a `SoundParams` for positional voices, and
+`set_bus_volume(Bus::Music, v)` sets a bus; audio calls never change the simulation, so
+replays stay deterministic.
+
+### Read input
+
+`InputState` holds buttons, the stick (Y-up; the screen is Y-down), the keyboard as a
+`KeySet` and an optional pointer. Fresh presses compare with the previous frame's state,
+which the game keeps (`self.prev = *input` at the end of `update`).
+
+<!-- snippet: examples/castle64/src/lib.rs#input-move -->
+```rust
+// Movement relative to the camera (the stick is Y-up).
+let mut dir_in = input.stick;
+if input.is_down(Button::DpadLeft) {
+    dir_in.x = -1.0;
+}
+if input.is_down(Button::DpadRight) {
+    dir_in.x = 1.0;
+}
+if input.is_down(Button::DpadUp) {
+    dir_in.y = 1.0;
+}
+if input.is_down(Button::DpadDown) {
+    dir_in.y = -1.0;
+}
+```
+
+A touch on the 3DS (or the mouse on the PC's simulated touch screen) is on
+`Screen::Bottom`, in that screen's pixels; ask for the screen you mean:
+
+<!-- snippet: examples/castle64/src/lib.rs#touch-button -->
+```rust
+/// The pointer holds `button` on the bottom screen (a touch, or the mouse
+/// on the PC's simulated touch screen). Top-screen clicks never count.
+fn touching(input: &InputState, button: Rect) -> bool {
+    input.pointer_down(PointerButton::Primary)
+        && input
+            .pointer_on(Screen::Bottom)
+            .is_some_and(|p| button.contains(p))
+}
+```
+
+### Save progress
+
+Saves are framed and versioned, and written a step per frame (one EEPROM block on the
+N64). castle64 writes whenever its progress changed, unless the save on the medium came
+from a newer version:
+
+<!-- snippet: examples/castle64/src/lib.rs#save-write -->
+```rust
+let now = self.progress();
+if !self.saves.blocked && self.saves.written != Some(now) {
+    let table = AchievementTable::from_platform(platform).unwrap_or(self.ach_table);
+    let state = platform.achievements();
+    let mut data = [0u8; progress::MAX];
+    let mut tagged = [0u8; progress::MAX];
+    if let Some(n) = now.encode(&table, &state, &mut data)
+        && let Some(k) =
+            trino_core::save::write_versioned(progress::VERSION, &data[..n], &mut tagged)
+        && platform.save_begin(&tagged[..k]).is_ok()
+    {
+        self.saves.written = Some(now);
+    }
+}
+let _ = platform.save_step(2_000);
+```
+
+At start, `trino_core::save::load_game(self, platform, &mut buf, VERSION)` reads the
+newest intact slot, calls `Game::migrate_save` for older versions and reports
+`SaveStatus::RecoveredFromBackup` or `Corrupted`. Design saves for the N64's 2048 bytes
+(`Caps::save_bytes`). Never enable saving in smoke, bot, replay or self-test runs.
+
+### Load a scene at run time
+
+A `[scenes.*]` entry bakes a scene to a `TSCN` blob; `BakedScene::parse` reads it on every
+target. The showcase builds its game from the blob the same way it builds it from the
+exported code (`from_scene` takes any iterator of `SceneNode`s):
+
+<!-- snippet: examples/showcase/src/lib.rs#baked-scene -->
+```rust
+/// The level from the baked `TSCN` blob — the same scene loaded at
+/// runtime (data-driven levels; no rebuild to change the layout).
+pub fn from_baked(baked: &BakedScene, screen: Vec2) -> Self {
+    let mut game = Self::from_scene(
+        baked.nodes(),
+        baked.camera(),
+        baked.light(),
+        baked.clear(),
+        screen,
+    );
+    game.set_shadows(baked.shadows(), baked.receivers());
+    game
+}
+```
+
+The bytes come from `platform.blob(BAKED)` with `BAKED = BlobId::from_path(
+"scenes/showcase")`. How the nodes become run-time entities (`EntityStore<N>`) is in
+[ENTITIES.md](ENTITIES.md).
+
+### Move a character with the controller
+
+castle64's player body: a box, gravity and fall cap, with steps and snap-down on.
+
+<!-- snippet: examples/castle64/src/lib.rs#controller-config -->
+```rust
+/// The player's body for the engine controller: castle64's box, gravity
+/// and fall cap, 120 substeps a second, with the controller's options on
+/// (issue #115): ledges up to [`STEP_HEIGHT`] are climbed while walking and
+/// the body follows the ground down as far, so short box edges and the
+/// movers' lips no longer stop a run or launch it.
+fn player_body() -> ControllerConfig<f32> {
+    ControllerConfig {
+        step_height: STEP_HEIGHT,
+        snap_down: STEP_HEIGHT,
+        ..ControllerConfig::new(PLAYER_HALF.into(), GRAVITY, MAX_FALL)
+    }
+}
+```
+
+Jumping goes through the controller, so coyote time and jump buffering apply:
+
+<!-- snippet: examples/castle64/src/lib.rs#controller-jump -->
+```rust
+self.load_body();
+if self
+    .body
+    .jump(input.just_pressed(&self.prev, Button::A), JUMP_VELOCITY)
+{
+    self.vel = self.body.vel.into();
+    self.on_ground = false;
+    audio.play_sound(SND_JUMP);
+}
+```
+
+Each frame the level's boxes become `Surface`s and the controller steps; the report says
+whether it climbed, snapped, stands on the ground and on which solid (a moving platform
+then carries the player):
+
+<!-- snippet: examples/castle64/src/lib.rs#controller-step -->
+```rust
+let mut surfaces = [Surface::solid(Box3::new(V3::ZERO, V3::ZERO)); MAX_SOLIDS];
+for i in 0..n_solids {
+    surfaces[i] = Surface::solid(Box3::from_aabb(&boxes[i]));
+}
+self.load_body();
+let rep = self.body.step(dt, &surfaces[..n_solids], &[]);
+self.steps_climbed += rep.stepped as u32;
+self.snaps += rep.snapped as u32;
+self.pos = self.body.pos.into();
+self.vel = self.body.vel.into();
+self.on_ground = rep.on_ground;
+self.standing_mover = rep.standing_on.and_then(|i| solids[i].mover);
+```
+
+`CharacterController<Fx>` runs the same code in Q16.16 for integer-deterministic sims;
+`cargo xtask physics query <scene> --drop x,y,z` answers what a body would land on.
+
+### Play an animation graph
+
+The showcase robots play `assets/anim/robot.anim.ron` (baked to the `anim/robot` blob and
+read through a `GraphBlob`). An instance starts in the state named like the robot's clip,
+with a boolean parameter set:
+
+<!-- snippet: examples/showcase/src/lib.rs#graph-start -->
+```rust
+let mut inst = AnimGraphInstance::new_in(graph, state);
+if let Some(m) = moving {
+    inst.set_bool(m, Some(id) == self.walker);
+}
+self.robots[n] = Some((id, inst));
+```
+
+It advances with the game's own clock:
+
+<!-- snippet: examples/showcase/src/lib.rs#graph-update -->
+```rust
+// The robots' graph clocks take the same steps as `time`.
+if let Some(g) = self.robot_graph.graph() {
+    let step = if self.look.paused { 0.0 } else { dt };
+    for (_, inst) in self.robots.iter_mut().flatten() {
+        inst.update(&g, step);
+    }
+}
+```
+
+and its pose is an `AnimRef` that goes into `ModelParams::anim`, which every backend
+draws with no animation code of its own:
+
+<!-- snippet: examples/showcase/src/lib.rs#graph-pose -->
+```rust
+let graph = self.robot_graph.graph();
+let robot = self
+    .robots
+    .iter()
+    .flatten()
+    .find(|(r, _)| *r == id)
+    .zip(graph)
+    .map(|((_, inst), g)| inst.anim(&g));
+```
+
+For crowds on the N64 use `GraphTables` and a sized `GraphInstance<L, I, E>` instead
+(ADR 0040).
+
+### Drive a UI screen from code
+
+The project template's menus. `ScreenBlob::new("title")` names the baked `ui/title`
+screen; `blob.get(platform)` in `update_with` fetches it (and follows live edits on the
+PC). In `update`, `Ui::update` moves the focus and reports events:
+
+<!-- snippet: templates/new-game/src/lib.rs#ui-screen-update -->
+```rust
+let mut next = None;
+for e in self.ui.update(screen, input, &self.prev, dt).iter() {
+    let to = match e {
+        UiEvent::Click { action, .. } => {
+            audio.play_sound(BEEP);
+            self.ask = self.ask.or(ask_for(action));
+            self.change_access(action, 0);
+            self.action(action)
+        }
+        UiEvent::Changed { bind, value, .. } => {
+            self.change_access(bind, value);
+            let bus = match bind {
+                "music" => Some(Bus::Music),
+                "sfx" => Some(Bus::Sfx),
+                _ => None,
+            };
+            if let Some(bus) = bus {
+                audio.set_bus_volume(bus, value as f32 / 10.0);
+            }
+            audio.play_sound(BEEP);
+            None
+        }
+        UiEvent::Back { action } => {
+            // Backing out of the crash question answers "no".
+            if self.mode == Mode::CrashAsk {
+                self.ask = self.ask.or(ask_for(action));
+            }
+            self.action(action)
+        }
+        UiEvent::Moved { .. } => None,
+    };
+    next = next.or(to);
+}
+if let Some(mode) = next {
+    self.go(mode);
+}
+```
+
+In `render`, `UiEnv` carries the renderer's target, the interface scale, the player's
+accessibility settings and the string table:
+
+<!-- snippet: templates/new-game/src/lib.rs#ui-screen-draw -->
+```rust
+if let Some(screen) = blob.and_then(ScreenBlob::screen) {
+    let env = UiEnv::of(renderer)
+        .with_interface_scale(self.interface_scale)
+        .with_access(&self.settings);
+    match self.strings.table() {
+        Some(t) => self.ui.draw(renderer, screen, &env.with_strings(t)),
+        None => self.ui.draw(renderer, screen, &env),
+    }
+}
+```
+
+Draw screens after the world's 3D (a `Model3d` node sets its own camera).
+
+### Translate with `Localizer`
+
+At run time a game calls `loc.load(platform)` (the baked `i18n/<lang>` tables) and picks
+the language: the saved choice, then the system's (`Platform::system_language()`), then
+the default. The core's tests show the rule:
+
+<!-- snippet: crates/core/tests/i18n.rs#localizer-pick -->
+```rust
+let sys = LangTag::parse("pt_BR.UTF-8");
+assert_eq!(sys.unwrap().as_str(), "pt-BR");
+assert_eq!(l.pick(None, sys), LangId::new("pt-BR"));
+assert_eq!(
+    l.pick(Some(LangId::new("es-ES")), sys),
+    LangId::new("es-ES")
+);
+// A saved language the build no longer has: the system's.
+assert_eq!(
+    l.pick(Some(LangId::new("de-DE")), sys),
+    LangId::new("pt-BR")
+);
+// The 3DS reports a bare language.
+assert_eq!(l.pick(None, LangTag::parse("es")), LangId::new("es-ES"));
+// Nothing fits: the default (first) table.
+assert_eq!(l.pick(None, LangTag::parse("ja")), LangId::new("en-US"));
+```
+
+Plurals and numbers follow each language's CLDR rules and locale, written into a
+`TextBuf` with integers only, so every target prints the same digits:
+
+<!-- snippet: crates/core/tests/i18n.rs#localizer-plural -->
+```rust
+let n = |v| [Arg::int("n", v)];
+assert_eq!(l.tr_fmt(GUESTS, &n(1), &mut buf), "1 guest");
+assert_eq!(l.tr_fmt(GUESTS, &n(0), &mut buf), "0 guests");
+assert_eq!(l.tr_fmt(GUESTS, &n(1200), &mut buf), "1,200 guests");
+l.set_language(LangId::new("pt-BR"));
+// CLDR pt: one is i = 0..1.
+assert_eq!(l.tr_fmt(GUESTS, &n(0), &mut buf), "0 convidado");
+assert_eq!(l.tr_fmt(GUESTS, &n(1), &mut buf), "1 convidado");
+assert_eq!(l.tr_fmt(GUESTS, &n(2), &mut buf), "2 convidados");
+```
+
+`tr(key)` returns the text through the fallback chain; `UiStrings` lets a `Localizer`
+drive UI screens directly.
+
+### Behave differently per platform
+
+Ask the renderer's `Caps` for the property you depend on, never which console it is.
+castle64 draws its torch posts unlit where lights are per vertex (on the N64 a lit post
+would leave the RSP for the CPU T&L, ~1.7 ms each):
+
+<!-- snippet: examples/castle64/src/lib.rs#caps-tier -->
+```rust
+let per_vertex = renderer.caps().light_tier == LightTier::PerVertex;
+let post = if per_vertex {
+    ModelParams {
+        tint: Color::rgb(70, 66, 74),
+        shading: Shading::Unlit,
+        ..plain
+    }
+} else {
+    plain
+};
+```
+
+Never compare a whole table (`caps == Caps::N64`): a hardware tier's table differs
+(`Caps::N64_EXPANDED`) and the PC's console profiles carry their own picture size.
+When you must know the console, compare `caps.base()` with its table, or read
+`caps.family`. For more content on the bigger tiers, prefer data (`n64_expanded` /
+`n3ds_new` keys in scenes, LOD starts, particle caps) over code; `Platform::hw_tier()` is
+there for the rest. The per-platform numbers are in
+[ARCHITECTURE.md › One API, four platforms](ARCHITECTURE.md#one-api-four-platforms).

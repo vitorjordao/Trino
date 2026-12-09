@@ -673,6 +673,27 @@ A bisection's per-commit "jumps" over this range were partly which draws happene
 collide in the direct-mapped memo (any change to the key or the slot hash reshuffles
 them): judge the steps of a bisection over paddings and with the memo counters.
 
+## Entity layouts: store vs AoS vs SoA (2026-12-08)
+
+`castle64::entity_layout` (the `entity layout` step, report only) runs one gameplay
+system over an `EntityStore` + side array, a 64-byte game struct array and hand-written
+columns, at 22/128/512 entities: update, radius query, snapshot copy, `StateHasher`
+hash, warm and with the D-cache flushed (`TRINO_ENTITY_COST:`, tabled by `test n64`).
+It is ~26 KB of code (29.6 KB of heap), which the base console's self-test can't
+spare, so the N64 ROM links it only with `TRINO_N64_ENTITY_LAYOUT=1` (castle64's
+`entity-layout` feature; run it with `--expansion-pak on`). Ares, 4 paddings, µs per
+frame at 128 entities, spread under 4 %:
+
+- update: store 569, aos 125, soa 144; flushed D-cache: 721 / 323 / 325;
+- query: 159 / 99 / 104; flushed: 305 / 205 / 157;
+- snapshot copy: 4 536 (an `Entity` slot is 312 B on the N64) / 801 / 789;
+- `StateHasher` over ~60 B an entity: 2 492 / 2 142 / 2 288. The byte-wise 64-bit FNV
+  is the costliest part of a rollback frame here (~17 µs an entity), not the layout.
+
+Columns beat a lean struct only on the query over one hot column (flushed: −23 %,
+−48 µs at 128; −24 % at 512). Whole `Entity` slots as a game's hot data cost ~4.5× the
+update. Measure a new layout question with this step before building a framework.
+
 ## Workflow for a perf change
 
 1. Baseline and change over the same paddings: `cargo xtask perf ab --base <base>

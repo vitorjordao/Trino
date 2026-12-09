@@ -29,6 +29,7 @@
 #![cfg_attr(any(target_os = "none", target_os = "horizon"), no_std)]
 
 pub mod bot;
+pub mod entity_layout;
 pub mod graph_crowd;
 mod levels;
 pub mod perf;
@@ -176,6 +177,7 @@ enum State {
     StarGet(f32),
 }
 
+// snippet: enemy-state
 #[derive(Clone, Copy, Default)]
 struct EnemyState {
     t: f32,
@@ -183,6 +185,7 @@ struct EnemyState {
     yaw: f32,
     alive: bool,
 }
+// snippet: end
 
 /// Um sólido do frame + o que ele significa para o gameplay.
 #[derive(Clone, Copy)]
@@ -316,6 +319,7 @@ pub const ACH_BOAR_STOMP: AchievementId = AchievementId::new("BOAR_STOMP");
 pub const STAT_COINS: StatId = StatId::new("COINS");
 pub const STAT_STARS: StatId = StatId::new("STARS");
 
+// snippet: controller-config
 /// The player's body for the engine controller: castle64's box, gravity
 /// and fall cap, 120 substeps a second, with the controller's options on
 /// (issue #115): ledges up to [`STEP_HEIGHT`] are climbed while walking and
@@ -328,6 +332,7 @@ fn player_body() -> ControllerConfig<f32> {
         ..ControllerConfig::new(PLAYER_HALF.into(), GRAVITY, MAX_FALL)
     }
 }
+// snippet: end
 
 /// The highest ledge the player walks up without jumping (m).
 pub const STEP_HEIGHT: f32 = 0.3;
@@ -456,6 +461,7 @@ impl Castle64Game {
             }
             self.saves.written = Some(self.progress());
         }
+        // snippet: save-write
         let now = self.progress();
         if !self.saves.blocked && self.saves.written != Some(now) {
             let table = AchievementTable::from_platform(platform).unwrap_or(self.ach_table);
@@ -471,6 +477,7 @@ impl Castle64Game {
             }
         }
         let _ = platform.save_step(2_000);
+        // snippet: end
     }
 
     /// Back to the state [`new`](Self::new) builds, in place (a replay
@@ -751,10 +758,12 @@ impl Game for Castle64Game {
     }
 
     fn update(&mut self, input: &InputState, audio: &mut dyn Audio, dt: f32) {
+        // snippet: music
         if !self.music_started {
             self.music_started = true;
             audio.play_music(MUSIC, true);
         }
+        // snippet: end
 
         if let State::StarGet(timer) = self.state {
             let left = timer - dt;
@@ -780,7 +789,8 @@ impl Game for Castle64Game {
             self.cam_yaw -= CAM_SPEED * dt;
         }
 
-        // Direção de movimento relativa à câmera (stick é Y-up).
+        // snippet: input-move
+        // Movement relative to the camera (the stick is Y-up).
         let mut dir_in = input.stick;
         if input.is_down(Button::DpadLeft) {
             dir_in.x = -1.0;
@@ -794,6 +804,7 @@ impl Game for Castle64Game {
         if input.is_down(Button::DpadDown) {
             dir_in.y = -1.0;
         }
+        // snippet: end
         let fwd = Vec3::new(-sin(self.cam_yaw), 0.0, -cos(self.cam_yaw));
         let right = Vec3::new(0.0, 1.0, 0.0).cross(fwd);
         let mut move_dir = fwd * dir_in.y + right * dir_in.x;
@@ -833,6 +844,7 @@ impl Game for Castle64Game {
             self.walk_phase += speed * dt * 1.9;
         }
 
+        // snippet: controller-jump
         self.load_body();
         if self
             .body
@@ -842,6 +854,7 @@ impl Game for Castle64Game {
             self.on_ground = false;
             audio.play_sound(SND_JUMP);
         }
+        // snippet: end
         // Pulo variável: soltar A cedo corta a subida.
         if !self.on_ground && self.vel.y > JUMP_CUT && !input.is_down(Button::A) {
             self.vel.y = JUMP_CUT;
@@ -863,6 +876,7 @@ impl Game for Castle64Game {
         for i in 0..n_solids {
             boxes[i] = solids[i].aabb;
         }
+        // snippet: controller-step
         let mut surfaces = [Surface::solid(Box3::new(V3::ZERO, V3::ZERO)); MAX_SOLIDS];
         for i in 0..n_solids {
             surfaces[i] = Surface::solid(Box3::from_aabb(&boxes[i]));
@@ -875,6 +889,7 @@ impl Game for Castle64Game {
         self.vel = self.body.vel.into();
         self.on_ground = rep.on_ground;
         self.standing_mover = rep.standing_on.and_then(|i| solids[i].mover);
+        // snippet: end
 
         // Lava e queda no vazio.
         let feet = Aabb::from_center_half(self.pos, PLAYER_HALF);
@@ -1004,9 +1019,11 @@ impl Game for Castle64Game {
         for c in &self.coins_taken {
             h.u32(*c);
         }
+        // snippet: state-hash-enemies
         for e in &self.enemies {
             h.f32(e.t).vec3(e.pos).f32(e.yaw).bool(e.alive);
         }
+        // snippet: end
         h.u32(self.standing_mover.map_or(u32::MAX, |m| m as u32));
         let b = &self.body;
         h.f32(b.pos.x).f32(b.pos.y).f32(b.pos.z);
@@ -1027,11 +1044,13 @@ impl Game for Castle64Game {
         trino_core::snapshot::size_of_raw::<Castle64Game>()
     }
 
+    // snippet: save-state
     fn save_state(&self, out: &mut [u8]) -> Option<usize> {
         // SAFETY: plain data (no_std, no alloc): values, arrays, `'static`
         // borrows of baked blobs.
         unsafe { trino_core::snapshot::save_raw(self, out) }
     }
+    // snippet: end
 
     /// The sim comes from the snapshot; what belongs to this process and
     /// its host stays (issue #117: a crash tail or a cut recording is
@@ -1077,6 +1096,7 @@ impl Game for Castle64Game {
         let dir = back * (1.0 / want);
         let hit = physics::raycast_distance(target, dir, want, &boxes[..n_solids]);
         let cam_dist = (hit - 0.4).clamp(CAM_MIN_DIST, want);
+        // snippet: camera-light
         let camera = Camera3 {
             eye: target + dir * cam_dist,
             target,
@@ -1095,6 +1115,7 @@ impl Game for Castle64Game {
             TORCH_ROOM_LIGHT
         };
         renderer.set_light(&light);
+        // snippet: end
         // Screen-space ambient occlusion: contact shadows where the
         // characters, doors and platforms meet the floor. The PC runs it;
         // the consoles ignore it (cleared by begin_frame, like the torches).
@@ -1143,7 +1164,8 @@ impl Game for Castle64Game {
             if !visible(center) {
                 continue;
             }
-            // Lava pulsa via tint por draw (ModelParams).
+            // snippet: draw-model
+            // Lava pulses through a per-draw tint (ModelParams).
             let params = if b.kind == BlockKind::Lava {
                 let glow = 190 + (65.0 * tri_wave(self.level_time * 0.6)) as u8;
                 ModelParams::tinted(Color::rgb(255, glow, glow))
@@ -1164,10 +1186,12 @@ impl Game for Castle64Game {
                 Material::VertexLit,
                 &params,
             );
+            // snippet: end
         }
         // Per vertex, a post its own torch lights would run the N64's CPU
         // T&L (~1.7 ms each, measured in ares): there the posts are a flat
         // dark iron instead.
+        // snippet: caps-tier
         let per_vertex = renderer.caps().light_tier == LightTier::PerVertex;
         let post = if per_vertex {
             ModelParams {
@@ -1178,6 +1202,7 @@ impl Game for Castle64Game {
         } else {
             plain
         };
+        // snippet: end
         for t in l.torches.iter().take(n_torches) {
             renderer.draw_model(
                 M_TORCH_POST,
@@ -1461,6 +1486,7 @@ impl Game for Castle64Game {
         // ---- HUD (sprites por cima do 3D) ----
         // Out of the screen in stereo, in front of the world.
         renderer.set_layer_depth(HUD_DEPTH);
+        // snippet: hud-text
         // Counters as bitmap text (no allocator: fixed TextBuf + write!).
         let text_k = self.access.clamped().text_factor();
         let hud_scale = (2.0 * text_k).min(3.0);
@@ -1472,6 +1498,7 @@ impl Game for Castle64Game {
         let _ = write!(buf, "x{:02}", self.total_coins().min(99));
         renderer.draw_sprite(S_COIN, Vec2::new(6.0, 6.0), &SpriteParams::default());
         renderer.draw_text(F_HUD, Vec2::new(26.0, 6.0), buf.as_str(), &hud);
+        // snippet: end
         let star_w = renderer.measure_text(F_HUD, "x99", hud_scale).x;
         let star_text_x = if text_k <= 1.01 {
             self.screen.x - 50.0
@@ -1557,6 +1584,7 @@ impl Game for Castle64Game {
     }
 }
 
+// snippet: touch-button
 /// The pointer holds `button` on the bottom screen (a touch, or the mouse
 /// on the PC's simulated touch screen). Top-screen clicks never count.
 fn touching(input: &InputState, button: Rect) -> bool {
@@ -1565,6 +1593,7 @@ fn touching(input: &InputState, button: Rect) -> bool {
             .pointer_on(Screen::Bottom)
             .is_some_and(|p| button.contains(p))
 }
+// snippet: end
 
 /// Map color of a block kind.
 fn map_color(kind: BlockKind) -> Color {

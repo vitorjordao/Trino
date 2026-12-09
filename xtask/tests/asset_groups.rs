@@ -44,6 +44,18 @@ impl GroupHost for PcHost {
         self.renderer.set_hw_tnl(on);
         true
     }
+
+    fn with_scratch(
+        &mut self,
+        bytes: usize,
+        f: &mut castle64::entity_layout::ScratchFn<'_>,
+    ) -> bool {
+        let mut v: Vec<std::mem::MaybeUninit<u8>> = Vec::with_capacity(bytes);
+        // SAFETY: `MaybeUninit` needs no initialization.
+        unsafe { v.set_len(bytes) };
+        f(&mut v, &mut self.platform);
+        true
+    }
 }
 
 /// A strict renderer with the boot assets, a platform reporting the

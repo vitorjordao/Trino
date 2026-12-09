@@ -273,6 +273,7 @@ impl {{name_camel}}Game {
             }
             return;
         };
+        // snippet: ui-screen-update
         let mut next = None;
         for e in self.ui.update(screen, input, &self.prev, dt).iter() {
             let to = match e {
@@ -309,6 +310,7 @@ impl {{name_camel}}Game {
         if let Some(mode) = next {
             self.go(mode);
         }
+        // snippet: end
     }
 }
 
@@ -584,6 +586,7 @@ impl Game for {{name_camel}}Game {
         if self.mode != Mode::Title {
             renderer.draw_sprite(PLAYER, self.pos, &SpriteParams::default());
         }
+        // snippet: ui-screen-draw
         if let Some(screen) = blob.and_then(ScreenBlob::screen) {
             let env = UiEnv::of(renderer)
                 .with_interface_scale(self.interface_scale)
@@ -593,6 +596,7 @@ impl Game for {{name_camel}}Game {
                 None => self.ui.draw(renderer, screen, &env),
             }
         }
+        // snippet: end
         let strings: &dyn UiStrings = match self.strings.table() {
             Some(t) => t,
             None => &trino_core::ui::NoStrings,

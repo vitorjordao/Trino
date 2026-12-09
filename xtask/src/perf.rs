@@ -531,6 +531,74 @@ pub fn graph_report(lines: &[String], gate: bool) -> Result<String, String> {
     Ok(out)
 }
 
+/// The `entity layout` step's `TRINO_ENTITY_COST:` lines (castle64's
+/// `entity_layout`): a table of layout × count, per frame and per entity,
+/// and each layout against the best other one. Report only, on every
+/// target: the step measures a question (static SoA tables), not a budget.
+pub fn entity_report(lines: &[String]) -> String {
+    let field = |l: &str, k: &str| -> Option<String> {
+        l.split_whitespace()
+            .find_map(|w| w.strip_prefix(&format!("{k}=")).map(str::to_string))
+    };
+    let num = |l: &str, k: &str| field(l, k).and_then(|v| v.parse::<f64>().ok());
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "  {:<6} {:>4} {:>9} {:>9} {:>9} {:>9} {:>9} {:>9} {:>8} {:>7} {:>7}",
+        "layout",
+        "n",
+        "update",
+        "upd cold",
+        "query",
+        "q cold",
+        "snapshot",
+        "hash",
+        "bytes",
+        "ns/ent",
+        "cold/e"
+    );
+    let mut rows: Vec<(String, u32, f64, f64)> = Vec::new();
+    for l in lines.iter().filter(|l| l.contains("TRINO_ENTITY_COST:")) {
+        let (Some(layout), Some(n)) = (field(l, "layout"), num(l, "n")) else {
+            continue;
+        };
+        if l.contains("skipped=") {
+            let _ = writeln!(out, "  {layout:<6} {n:>4} skipped (no heap block)");
+            continue;
+        }
+        let g = |k: &str| num(l, k).unwrap_or(f64::NAN);
+        let (u, uc) = (g("update_us"), g("update_cold_us"));
+        let _ = writeln!(
+            out,
+            "  {layout:<6} {n:>4} {u:>9.2} {uc:>9.2} {:>9.2} {:>9.2} {:>9.2} {:>9.2} {:>8} {:>7.0} {:>7.0}",
+            g("query_us"),
+            g("query_cold_us"),
+            g("snapshot_us"),
+            g("hash_us"),
+            g("bytes"),
+            u * 1000.0 / n,
+            uc * 1000.0 / n,
+        );
+        rows.push((layout, n as u32, u, uc));
+    }
+    // Each layout's update against the fastest of the others, same count.
+    for (layout, n, u, uc) in &rows {
+        let others = rows.iter().filter(|r| r.1 == *n && &r.0 != layout);
+        let best = others.fold((f64::MAX, f64::MAX), |b, r| (b.0.min(r.2), b.1.min(r.3)));
+        if best.0 < f64::MAX {
+            let _ = writeln!(
+                out,
+                "  n={n:<4} {layout:<6} update {:+.0} % ({:+.2} us), cold {:+.0} % ({:+.2} us) vs the best other",
+                (u / best.0 - 1.0) * 100.0,
+                u - best.0,
+                (uc / best.1 - 1.0) * 100.0,
+                uc - best.1,
+            );
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -721,6 +789,28 @@ mod tests {
         )
         .unwrap();
         assert!(drift.contains("recalibrate"), "{drift}");
+    }
+
+    #[test]
+    fn the_entity_report_tables_every_cell() {
+        let line = |layout: &str, n: u32, u: f32| {
+            format!(
+                "[ares] TRINO_ENTITY_COST: layout={layout} n={n} frames=256 update_us={u:.2} \
+                 update_cold_us={:.2} query_us=10.00 query_cold_us=12.00 snapshot_us=5.00 \
+                 hash_us=90.00 evict_us=30.00 bytes=8192 hash=ad4b4ec1",
+                u * 2.0
+            )
+        };
+        let lines = [
+            line("store", 128, 300.0),
+            line("aos", 128, 100.0),
+            line("soa", 128, 80.0),
+            "[ares] TRINO_ENTITY_COST: layout=store n=512 bytes=1 skipped=heap".to_string(),
+        ];
+        let t = super::entity_report(&lines);
+        assert!(t.contains("skipped"), "{t}");
+        assert!(t.contains("n=128  soa    update -20 %"), "{t}");
+        assert!(t.contains("n=128  store  update +275 %"), "{t}");
     }
 
     #[test]

@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640" font-family="sans-serif">
+  <title>One frame in Trino</title>
+  <desc>The host pumps the asset loader and polls input, the game updates, then renders through the Renderer trait. The 3D draws are batched, each draw takes its platform's hardware path or the CPU T&amp;L, and the frame is presented.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#4a5568"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="960" height="640" rx="14" fill="#f7f8fa"/>
+  <text x="32" y="44" font-size="22" font-weight="bold" fill="#1a202c">One frame, on every target</text>
+  <text x="32" y="70" font-size="14" fill="#4a5568">The host (apps/*, trino-runner-pc, the console hosts) drives the same loop; the game sees only trino-core's traits.</text>
+
+  <!-- left column: steps -->
+  <g font-size="15">
+    <rect x="32" y="96" width="420" height="58" rx="10" fill="#edf2f7" stroke="#718096" stroke-width="2"/>
+    <text x="52" y="121" font-weight="bold" fill="#1a202c">1  Host: load and poll</text>
+    <text x="52" y="143" font-size="13" fill="#4a5568">pump asset groups for Caps::load_budget_us, read input</text>
+
+    <rect x="32" y="178" width="420" height="58" rx="10" fill="#fff4dc" stroke="#c27c0e" stroke-width="2"/>
+    <text x="52" y="203" font-weight="bold" fill="#1a202c">2  Game::update_with(platform, input, audio, dt)</text>
+    <text x="52" y="225" font-size="13" fill="#4a5568">the simulation: deterministic, hashed by state_hash</text>
+
+    <rect x="32" y="260" width="420" height="200" rx="10" fill="#fff4dc" stroke="#c27c0e" stroke-width="2"/>
+    <text x="52" y="285" font-weight="bold" fill="#1a202c">3  Game::render(renderer)</text>
+    <g font-size="13" fill="#2d3748" font-family="monospace">
+      <text x="64" y="312">begin_frame(clear)</text>
+      <text x="64" y="334">set_stereo, set_camera, set_light</text>
+      <text x="64" y="356">set_local_lights, set_shadows, set_post</text>
+      <text x="64" y="378">draw_model, draw_model_instances (batched)</text>
+      <text x="64" y="396">draw_billboard, draw_mesh</text>
+      <text x="64" y="418">draw_sprite, draw_text, UI (2D)</text>
+      <text x="64" y="440">end_frame</text>
+    </g>
+
+    <rect x="32" y="484" width="420" height="58" rx="10" fill="#e3edff" stroke="#2f5fd0" stroke-width="2"/>
+    <text x="52" y="509" font-weight="bold" fill="#1a202c">4  Batch flush: a path per draw</text>
+    <text x="52" y="531" font-size="13" fill="#4a5568">hardware T&amp;L if the core accepts the draw, else the CPU T&amp;L</text>
+
+    <rect x="32" y="566" width="420" height="58" rx="10" fill="#e4f5ea" stroke="#1f8a4c" stroke-width="2"/>
+    <text x="52" y="591" font-weight="bold" fill="#1a202c">5  Rasterize and present</text>
+    <text x="52" y="613" font-size="13" fill="#4a5568">RDP, PICA200, or wgpu (Vulkan, Metal, DX12, WebGPU, WebGL2)</text>
+  </g>
+  <g stroke="#4a5568" stroke-width="2" marker-end="url(#arrow)">
+    <line x1="242" y1="154" x2="242" y2="174"/>
+    <line x1="242" y1="236" x2="242" y2="256"/>
+    <line x1="242" y1="460" x2="242" y2="480"/>
+    <line x1="242" y1="542" x2="242" y2="562"/>
+  </g>
+
+  <!-- right column: notes -->
+  <g font-size="13" fill="#2d3748">
+    <rect x="490" y="96" width="438" height="140" rx="10" fill="#ffffff" stroke="#cbd5e0"/>
+    <text x="508" y="120" font-size="14" font-weight="bold" fill="#1a202c">Rules the loop enforces</text>
+    <text x="508" y="144">update changes state; render must not.</text>
+    <text x="508" y="164">Camera and light are renderer state that outlives a frame:</text>
+    <text x="508" y="182">set both every frame.</text>
+    <text x="508" y="204">Local lights, AO, shadows, post, stereo and water are</text>
+    <text x="508" y="222">cleared at begin_frame: declare them before the draws.</text>
+
+    <rect x="490" y="260" width="438" height="200" rx="10" fill="#ffffff" stroke="#cbd5e0"/>
+    <text x="508" y="284" font-size="14" font-weight="bold" fill="#1a202c">Order inside render</text>
+    <text x="508" y="308">Stereo first, before the first top-screen draw (3DS).</text>
+    <text x="508" y="330">Consecutive 3D draws form one depth-sorted batch;</text>
+    <text x="508" y="348">a 2D draw, a camera change or end_frame flushes it.</text>
+    <text x="508" y="370">Draw the HUD after the last 3D draw: it then draws at</text>
+    <text x="508" y="388">the output resolution, after the render scale and post.</text>
+    <text x="508" y="410">on_screen(Screen::Bottom) moves the next draws to the</text>
+    <text x="508" y="428">3DS touch screen: top first, then bottom, once a frame.</text>
+
+    <rect x="490" y="484" width="438" height="140" rx="10" fill="#ffffff" stroke="#cbd5e0"/>
+    <text x="508" y="508" font-size="14" font-weight="bold" fill="#1a202c">The path checks (trino_core::render3d)</text>
+    <text x="508" y="532">N64: rsp_check / rsp_plan  → RspReject</text>
+    <text x="508" y="552">3DS: gpu_check  → GpuReject</text>
+    <text x="508" y="572">PC and Web: pc_gpu_check  → PcGpuReject</text>
+    <text x="508" y="598">The CPU T&amp;L is the reference everywhere; oracles hold</text>
+    <text x="508" y="616">every hardware path to its pixels.</text>
+  </g>
+</svg>

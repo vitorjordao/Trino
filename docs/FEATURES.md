@@ -1,0 +1,460 @@
+# Feature tour
+
+A section per feature area: what it is, what you touch (the API or the file), what each
+platform gets, a picture where one exists, and where to read more. For the "which one do I
+use" questions see [COOKBOOK.md](COOKBOOK.md); for an order to learn them in see
+[LEARNING_PATH.md](LEARNING_PATH.md). The numbers come from `Caps`
+([`crates/core/src/caps.rs`](../crates/core/src/caps.rs)) and the ADRs linked in each
+section.
+
+Platform columns use these names: **PC** (the native profile of `trino-platform-pc`),
+**Web** (the same renderer in a browser), **N64** (with **+Pak**, the Expansion Pak's
+8 MB tier) and **3DS** (with **New**, the New 3DS tier). The PC can also draw any
+console's look (`TRINO_SIM=n64|3ds|n64x|3dsnew`); those console profiles follow the
+console's column, not the PC's.
+
+**Contents:** [Rendering](#rendering-the-software-tl-and-the-hardware-paths) ·
+[2D](#2d-sprites-text-billboards-particles-two-screens) ·
+[Models and animation](#models-animation-and-animation-graphs) ·
+[Scenes](#scenes-prefabs-materials-fake-objects) · [Editor](#the-editor) ·
+[Physics](#physics) · [Audio](#audio) · [UI](#ui-screens) ·
+[Localization](#localization) · [Accessibility](#accessibility) ·
+[Asset groups](#asset-groups-and-memory) · [Quality and post](#quality-presets-and-post-processing) ·
+[Lights, shadows, AO, water](#local-lights-shadows-ambient-occlusion-water) ·
+[Stereo 3D](#stereoscopic-3d) · [Netplay and replays](#players-replays-and-netplay) ·
+[Profiling](#profiling) · [Robustness](#robustness) · [Shipping](#shipping) ·
+[Web](#the-web-target)
+
+---
+
+## Rendering: the software T&L and the hardware paths
+
+Trino transforms and lights 3D itself: `trino_core::render3d` is a deterministic software
+T&L that runs on every target, and the backends rasterize its screen-space triangles. Each
+platform then moves as many draws as it can onto its own hardware, decided per draw by a
+check in the core that names a reason when a draw stays on the CPU. A surface is plain data,
+`ModelParams` (tint, emissive, `Shading::{Gouraud, Flat, Unlit}`, double-sided, texture,
+palette, pose…): there are no free shaders, because the N64 could not run them.
+
+**You touch:** `Renderer::draw_model`, `draw_model_matrix`, `draw_model_instances`,
+`set_camera`, `set_light`, `ModelParams`; `[models.*]` in `assets/manifest.toml`.
+
+| | PC | Web | N64 | 3DS |
+|---|---|---|---|---|
+| Hardware vertex path | WGSL vertex stage, instanced (`pc_gpu_check`) | the same, on WebGPU or WebGL2 | Trino's RSP microcode, four overlays (`rsp_check`) | PICA200 vertex shader for static meshes (`gpu_check`) |
+| CPU T&L for the rest | up to 8 workers past 2048 triangles | one thread | the 93 MHz VR4300 | the ARM11 (268 MHz, New: 804 MHz) |
+| Depth buffer | `Depth32Float` | `Depth32Float` | the RDP's z (18 bits, compressed) | 24-bit (`DEPTH24_STENCIL8`) |
+| Texture memory | no limit | 1 GB | 4 KB TMEM | 6 MB |
+| Texture formats | BC1/BC3/BC7 | KTX2 (Basis) | CI4/CI8/I4/I8/RGBA16/RGBA32 | ETC1, ETC1A4, RGBA4… |
+
+<img src="media/diagrams/platform-paths.svg" width="760" alt="Diagram: one draw_model call goes to a per-platform check; accepted draws run on the N64's RSP overlay, the 3DS's PICA200 shader or a WGSL vertex stage on the PC and the Web; rejected draws run the core's CPU T&L." />
+
+*Where one `draw_model` call runs on each machine. Hand-written SVG
+(`docs/media/diagrams/platform-paths.svg`).*
+
+<img src="media/scene-shot-platforms.png" alt="The showcase river scene rendered three times from the same camera: the PC's native profile at 1280x720, the N64 profile at 320x240 and the 3DS profile at 400x240." />
+
+*One scene file, three looks. Produced by `cargo xtask scene shot scenes/showcase.scene.ron
+--platform pc|n64|3ds` (`--platform web` gives the PC's frame byte for byte) and placed
+side by side with ImageMagick. The real console frames, from ares and Azahar, are in the
+[README](../README.md#one-scene-three-machines).*
+
+Read more: [ARCHITECTURE.md](ARCHITECTURE.md#rendering), ADRs
+[0003](adr/0003-software-tnl-3d.md) (software T&L), [0007](adr/0007-n64-rsp-tnl.md) and
+[0018](adr/0018-n64-rsp-coverage-and-water.md) (N64 RSP),
+[0012](adr/0012-console-hardware-paths-and-honest-n64-timing.md) (3DS PICA200),
+[0016](adr/0016-pc-hardware-tnl.md) (PC GPU path and instancing),
+[0017](adr/0017-texture-formats.md) (texture formats),
+[0042](adr/0042-dynamic-meshes.md) (dynamic meshes, PC and Web),
+[0046](adr/0046-render-targets.md) (render targets, PC and Web);
+skills [`add-asset`](../.agents/skills/add-asset/SKILL.md),
+[`n64-performance`](../.agents/skills/n64-performance/SKILL.md).
+
+## 2D: sprites, text, billboards, particles, two screens
+
+2D draws in the same renderer and the same frame as the 3D. Screen-space draws
+(`draw_sprite`, `fill_rect`, `draw_text` with bitmap fonts) make HUDs; world-space
+billboards (`draw_billboard`) are z-tested and fogged with the 3D and carry particles
+(`ParticleSystem`, `*.particles.ron`) and impostors (a model pre-rendered into an atlas).
+`Renderer::on_screen(Screen::Bottom)` sends the next draws, 2D and 3D, to the 3DS touch
+screen; single-screen targets return `false` so the game skips them.
+
+| | PC | Web | N64 | 3DS |
+|---|---|---|---|---|
+| Sprites per frame (strict mode) | no limit | no limit | 512 | 4096 |
+| Largest texture side | 4096 | 4096 | 256 | 1024 |
+| Second screen | simulated by the 3DS profile | — | — | the 320x240 touch screen |
+| Particle caps | `particle_scale` of the quality preset | same | the effect's N64 cap | the 3DS cap, ×2 on a New 3DS |
+
+<img src="media/readme/3ds-two-screens.png" width="640" alt="Both 3DS screens captured from Azahar: castle64 with a map, counters and touch buttons on the bottom screen; Solid Eleven with a radar and substitution tiles below." />
+
+*Both 3DS screens of castle64 and Solid Eleven, framebuffers dumped from Azahar by
+`cargo xtask test 3ds`.*
+
+Read more: [ARCHITECTURE.md](ARCHITECTURE.md#2d-in-the-same-pipeline),
+[ADR 0005](adr/0005-backlog-pass-formats-and-services.md) (fonts, billboards, particles),
+[ADR 0009](adr/0009-platform-aware-authoring.md) (impostors); the legacy 2D-only examples
+are `examples/platformer` and `examples/hello-sprite` (a redesigned 2D system is on the
+[BACKLOG](BACKLOG.md)).
+
+## Models, animation and animation graphs
+
+glTF masters (or placeholder "fake objects") bake to TMDL, the engine's mesh format: a
+rigid skeleton of up to 32 joints (each vertex follows one, the N64-era limb model) or
+opt-in smooth skinning, clips sampled at `anim_fps`, color slots a palette recolors per
+draw, LOD chains and impostors. Character logic is data: an animation graph
+(`assets/anim/<name>.anim.ron`) has states, 1D and 2D blend spaces, transitions, layers
+with joint masks, clip events and root motion, and returns an `AnimRef` every backend
+already draws.
+
+**You touch:** `ModelParams::anim` (`AnimRef`), `trino_core::anim::{AnimGraphInstance,
+GraphBlob, GraphTables, GraphInstance}`, `Renderer::push_pose`; manifest keys `events`,
+`root_motion`, `anim_compression`, `ik`; `cargo xtask model inspect`, `anim check|simulate`.
+
+| `Caps::anim_layers` (layers / clip samples per pose) | PC | Web | N64 | +Pak | 3DS | New |
+|---|---|---|---|---|---|---|
+| | 4 / 12 | 4 / 12 | 1 / 3 | 2 / 6 | 2 / 6 | 4 / 12 |
+| Foot IK by default (`Caps::anim_ik`) | yes | yes | no (`FootIk::force`) | no | yes | yes |
+
+<img src="media/editor-animation-walk.png" width="760" alt="The editor's Animation tab playing the robot's walk clip, with playback controls and measurements that warn about foot slide and a foot below the floor." />
+
+*The editor's Animation tab on the showcase robot (`cargo xtask editor .`, Animation
+tab).*
+
+Read more: [ADR 0004](adr/0004-authored-content.md) (rigid animation),
+[0034](adr/0034-animation-graphs-and-clip-data.md),
+[0039](adr/0039-animation-layers-2d-blend-inertialization.md),
+[0040](adr/0040-graph-tables-and-crowd-instances.md); skills
+[`animation`](../.agents/skills/animation/SKILL.md),
+[`blender-asset`](../.agents/skills/blender-asset/SKILL.md).
+
+## Scenes, prefabs, materials, fake objects
+
+Levels are text: `scenes/*.scene.ron` (nested entities, transforms in degrees, models,
+materials, colliders, sounds, cells and portals, environment), `prefabs/*.prefab.ron`
+(linked instances with overrides), `assets/materials/*.material.ron` and `*.prim.ron`
+fake objects (box, sphere, ramp…, baked like any glTF). The editor and any agent edit the
+same files, and a running editor or scene player reloads them. An entity's `platforms`
+block swaps its model, material or scale per target, or leaves it out.
+
+**You touch:** the RON files; `cargo xtask scene check|export|budget|shot`; at run time a
+`[scenes.*]` bake read by `BakedScene` or `scene export` output read as
+`trino_core::SceneNode` data, usually spawned into an `EntityStore<N>`
+(see [ENTITIES.md](ENTITIES.md)).
+
+<img src="media/scene-variants-platforms.png" width="420" alt="The same scene as the PC, the N64 and the 3DS draw it, with per-platform variants: a model swapped and one left out on a console." />
+
+*Per-platform variants of one scene, from the editor's Game view (ADR 0009).*
+
+Read more: [ASSETS.md](ASSETS.md), [ADR 0004](adr/0004-authored-content.md),
+[0009](adr/0009-platform-aware-authoring.md); skill
+[`scene-authoring`](../.agents/skills/scene-authoring/SKILL.md).
+
+## The editor
+
+`cargo xtask editor` opens a project launcher; `cargo xtask editor .` opens the engine's
+own scenes. Scene and Game views run the real renderer: the Game view draws the scene as
+a chosen target does (PC, Web, N64, +Pak, 3DS, New 3DS) with that target's budget HUD.
+Hierarchy, Inspector, Assets, prefabs, per-platform variants, LOD and impostor baking,
+particles, Animation, UI, Localization, Accessibility, Mixer, Memory, Profiler and Net
+tabs. Every action writes a text file, so `git diff` shows it and an agent can do the same.
+
+<img src="media/editor-budget-960x600.png" width="760" alt="The editor with the Game view simulating the N64 and its budget HUD: CPU versus RSP time and the reasons draws leave the RSP." />
+
+*The Game view's platform budget at 960x600, captured with the editor's screenshot hook
+(`TRINO_EDITOR_SCREENSHOT`, the [`editor`](../.agents/skills/editor/SKILL.md) skill).*
+
+Read more: [ADR 0009](adr/0009-platform-aware-authoring.md); skill
+[`editor`](../.agents/skills/editor/SKILL.md).
+
+## Physics
+
+`trino_core::physics` is core-only and deterministic: the same bits on every target, so
+recordings and lockstep agree. A `StaticWorld` grid (in buffers the caller owns), raycasts
+and overlaps with layer masks, sphere/capsule/box casts exact against boxes, ramps and
+triangle meshes, `TriggerTracker` (Enter/Stay/Exit), and `CharacterController<S>` with
+steps, snap-down, slopes, one-way and moving platforms, coyote time and jump buffering,
+in `f32` or the Q16.16 `Fx`. Mesh colliders bake from the manifest (`collision = ...`)
+to `TCOL`; `CellWorld` streams physics per portal cell.
+
+| | PC | Web | N64 | 3DS |
+|---|---|---|---|---|
+| Mesh-collider triangles per level (`Caps::max_collision_tris`) | 1 000 000 | 1 000 000 | 4096 | 16 384 |
+| Character body | a box on every tier (`capsule_bodies` false: one result everywhere) | | | |
+
+Read more: [ARCHITECTURE.md](ARCHITECTURE.md#physics-issue-66-adr-0035),
+[PLATFORMS.md](PLATFORMS.md#physics-on-each-platform-adr-0035),
+[ADR 0035](adr/0035-physics-2.md); the worked example
+`scenes/physics_playground.scene.ron`; `cargo xtask physics check|query|layers`.
+
+## Audio
+
+One mono WAV master per sound bakes to the codec each platform's hardware plays best;
+music streams everywhere. Mixing (master × bus × duck) is core arithmetic, so every
+backend mixes alike. `Audio::play_sound`, `play_sound_with` (positional voices),
+`play_music`, `set_bus_volume`; `assets/audio.toml` is the project's mix.
+
+| | PC | Web | N64 | 3DS |
+|---|---|---|---|---|
+| Codec | Ogg Vorbis (lewton) | Ogg Vorbis | VADPCM (Trino's encoder; Opus opt-in) | DSP-ADPCM |
+| Streaming | worker thread + lock-free ring | 8192-sample chunks ≤ 1 s ahead | wav64 from the cartridge | RomFS chunks, an audio thread on the worker core |
+
+Read more: [ARCHITECTURE.md](ARCHITECTURE.md#audio-issue-53),
+[ADR 0021](adr/0021-audio-pipeline.md), [ADR 0044](adr/0044-bongo-kart-audio-study.md)
+(pitch, voice pools, music layers, filters); skill
+[`add-asset`](../.agents/skills/add-asset/SKILL.md); `cargo xtask audio
+inspect|report|preview|mix`.
+
+## UI screens
+
+Menus, HUDs and dialogs are `ui/<name>.ui.ron` screens: virtual units against a 320x240
+reference, a whole-pixel scale per output, the root inside the target's safe area,
+`screen: Bottom` nodes on the 3DS touch screen, focus by pad, mouse or touch. The core
+(`trino_core::ui`, `no_std`, no allocation) lays out and draws with `fill_rect`,
+`draw_sprite` and `draw_text`, so every backend runs it. Every new project starts with
+title, pause, options and controls screens.
+
+**You touch:** `ScreenBlob`, `Ui<N>`, `UiEnv`, `UiEvent`; `cargo xtask ui
+check|shot|export|list`; the editor's UI tab.
+
+| | PC | Web | N64 | 3DS |
+|---|---|---|---|---|
+| UI nodes / 2D draws per screen | 512 / 16 384 | 512 / 16 384 | 128 / 384 | 128 / 2048 |
+| Safe area | none | the page's (a phone's notch) | 16x12 px (TV overscan) | none |
+
+| PC | N64 | 3DS |
+|---|---|---|
+| <img src="../tests/golden/pc/ui_title_pc.png" width="300" alt="The starter title screen at 1920x1080 on the PC: the game's name and Play, Achievements, Options, About buttons." /> | <img src="../tests/golden/pc/ui_title_n64.png" width="240" alt="The same title screen at 320x240 on the N64, inside the TV-safe area." /> | <img src="../tests/golden/pc/ui_title_3ds.png" width="200" alt="The same title screen on the 3DS: the name on the top screen and the buttons on the touch screen." /> |
+
+*The starter title screen on three targets: goldens of
+`xtask/tests/ui_goldens.rs::starter_screens_match_their_goldens_on_every_profile`; render
+any screen with `cargo xtask ui shot <screen> --platform pc|n64|3ds|web`.*
+
+Read more: [ASSETS.md](ASSETS.md#ui-screens), [ADR 0024](adr/0024-ui-system.md); skill
+[`ui-authoring`](../.agents/skills/ui-authoring/SKILL.md).
+
+## Localization
+
+String tables (`assets/i18n/<lang>.ron`) with a fallback chain, CLDR plurals and locale
+formats (numbers, money in minor units, dates) written into a `TextBuf` with integers
+only, so every target prints the same digits. Fonts with `chars = "auto"` bake exactly the
+glyphs the shipped languages use, per language if asked (`per_language`), within the
+N64's TMEM.
+
+**You touch:** `trino_core::i18n::Localizer` (`load`, `pick`, `tr`, `tr_fmt`, `plural`),
+`Platform::system_language`; `cargo xtask i18n check|pseudo|export|import|stats|fonts`;
+the editor's Localization tab.
+
+| System language | PC | Web | N64 | 3DS |
+|---|---|---|---|---|
+| | `TRINO_LANG`, else the OS | `?lang=`, else `navigator.language` | none: the game's default, then the saved choice | the system setting |
+
+Read more: [ARCHITECTURE.md](ARCHITECTURE.md#localization-issue-59),
+[ADR 0026](adr/0026-localization.md); skill
+[`localization`](../.agents/skills/localization/SKILL.md).
+
+## Accessibility
+
+The player's settings (`AccessSettings`: color-vision mode, text scale 100–200 %, high
+contrast, captions, reduced motion, the flash guard, hold-to-toggle) and the pieces that
+honor them with no backend code. Color vision is content: semantic colors in
+`assets/palettes.ron` carry an alternative per mode, and the game passes the mode's color
+as the tint or palette it already draws with, so the N64 pays nothing extra.
+
+**You touch:** `Platform::access`/`set_access`, `AccessBlob`, `Captions`, `CameraFx`,
+`ScreenFlash`, `HoldToggle`, `UiEnv::with_access`; `cargo xtask access check|shot`; the
+editor's Accessibility tab.
+
+| Color vision off | Deuteranopia simulated |
+|---|---|
+| <img src="../tests/golden/pc/access_palettes.png" width="320" alt="Semantic palette swatches for each color-vision mode (off, protan, deutan, tritan, gray) and a caption box." /> | <img src="../tests/golden/pc/access_cvd_deuteranopia.png" width="320" alt="The same swatches through a deuteranopia simulation: each mode's alternatives stay apart." /> |
+
+*Palettes per mode and the same frame as a deuteranope sees it: goldens of
+`xtask/tests/access_goldens.rs`; `cargo xtask access shot <screen|scene.ron> --view
+deuteranopia` renders your own.*
+
+Read more: [ACCESSIBILITY.md](ACCESSIBILITY.md), [ADR 0027](adr/0027-accessibility.md);
+skill [`accessibility`](../.agents/skills/accessibility/SKILL.md).
+
+## Asset groups and memory
+
+Assets load in groups: `boot` at boot, the rest when the game calls
+`Platform::load_group`, each a `TBND` bundle compressed with what the platform decodes
+cheaply. Loading never blocks a frame: the host pumps the loader for
+`Caps::load_budget_us` before the update. One memory plan per console tier drives strict
+mode, `cargo xtask assets report|check` and the editor's Memory tab.
+
+| | PC | Web | N64 | +Pak | 3DS | New |
+|---|---|---|---|---|---|---|
+| RAM a game plans for (`Caps::ram_bytes`) | no budget | no budget | 4 MB | 8 MB | 64 MB (a `.3dsx`) | 64 MB |
+| Load time per frame (`load_budget_us`) | 8 ms | 8 ms | 4 ms | 4 ms | 6 ms | 6 ms |
+| Compression | LZ4 | LZ4 (TPAK) | libdragon `mkasset` levels | same | LZ4, decoded on the worker core | same |
+
+Read more: [ARCHITECTURE.md](ARCHITECTURE.md#asset-groups-and-memory-issue-56),
+[ADR 0022](adr/0022-asset-groups-and-memory.md); skill
+[`add-asset`](../.agents/skills/add-asset/SKILL.md).
+
+## Quality presets and post-processing
+
+The consoles have one hardware table each; a PC or a browser can be a phone or a desktop
+GPU. `trino_core::quality` names Low, Medium, High and Ultra (render scale, dynamic
+resolution, MSAA, AO cap, shadow and post levels, LOD bias, particle scale, frame limit),
+picked by a calibration bench on first launch. `Renderer::set_post` asks for exposure, a
+tonemap, bloom, a grading LUT, vignette and grain: a full HDR stack on the PC and the Web,
+grading baked into colors and glow billboards on the consoles.
+
+| | PC | Web | N64 | 3DS |
+|---|---|---|---|---|
+| Quality | Low…Ultra, auto-detected (Steam Deck preset) | Low…Ultra, phones start Low | fixed Low | fixed Low (New: Medium) |
+| Post tier (`Caps::post_tier`) | Full (HDR) | Full | Baked | Baked |
+
+| Quality Low (PC) | Post stack (PC) |
+|---|---|
+| <img src="../tests/golden/pc/quality_low.png" width="320" alt="A test scene at the Low preset: a sphere and boxes at a reduced render scale." /> | <img src="../tests/golden/pc/post_native.png" width="320" alt="Color cards with bloom and grading through the PC's HDR post stack." /> |
+
+*Goldens of `crates/platform-pc/tests/quality.rs` and `crates/platform-pc/tests/post.rs`;
+`cargo xtask scene shot <scene.ron> --post on|off|bloom` renders a scene through them.*
+
+Read more: [PLATFORMS.md](PLATFORMS.md#quality-presets),
+[ADR 0023](adr/0023-quality-presets.md), [ADR 0033](adr/0033-post-processing-stack.md),
+[ADR 0043](adr/0043-bongo-kart-render-study.md) (mipmaps, additive blending, two-color
+ambient).
+
+## Local lights, shadows, ambient occlusion, water
+
+One API each, a tier per platform from `Caps`: you author once and each machine draws the
+best it can afford.
+
+| | PC / Web | N64 | 3DS |
+|---|---|---|---|
+| `LocalLight` (`set_local_lights`) | per pixel, 8 a frame, highlights and wet floors | per vertex, 2 (a lit draw leaves the RSP) | per vertex, 4 |
+| `ModelParams::shadow` | a shadow map with PCF | a blob per caster, 2 planar casters a frame | planar, stencil-merged |
+| Ambient occlusion | screen-space (`set_ambient_occlusion`) | baked into vertex colors (`ao = {..}` in the manifest) | baked |
+| `ModelParams::water` | per pixel: Fresnel, glint, foam | per vertex, the RDP's two-cycle blend, its own RSP overlay | a PICA200 vertex program |
+
+<img src="media/readme/tiers.png" width="760" alt="Local lights, water and shadows as the PC, N64 and 3DS draw them: per-pixel lights vs per-vertex; per-pixel water vs the RDP's blend vs a PICA200 program; a shadow map vs a blob vs a planar shadow." />
+
+*The same three features on three tiers, from the PC's native, N64 and 3DS profiles
+(goldens `lights_*`, `water_*` and `shadows_*` in [`tests/golden/pc`](../tests/golden/pc)).*
+
+Read more: ADRs [0010](adr/0010-local-lights-per-tier.md),
+[0025](adr/0025-shadows-per-tier.md), [0014](adr/0014-ambient-occlusion-per-tier.md),
+[0015](adr/0015-water-surfaces-per-tier.md), [0011](adr/0011-texture-filter-and-detail.md)
+(texture filter and detail layer).
+
+## Stereoscopic 3D
+
+The 3DS top screen draws one picture per eye while the slider is up; the game still draws
+its frame once. `Renderer::set_stereo` (before the first top-screen draw) records the top
+screen and replays it per eye through an off-axis camera; `set_layer_depth` and UI nodes'
+`depth` float 2D. A governor falls back to mono when a frame misses its budget. The N64
+and the Web have no stereo screen (no-ops); the PC's 3DS profile previews it.
+
+<img src="../tests/golden/pc/stereo_anaglyph.png" width="400" alt="An anaglyph preview of a stereo frame from the PC's 3DS profile: red and cyan fringes around objects at different depths." />
+
+*The PC's 3DS-profile stereo preview as an anaglyph (`TRINO_STEREO=anaglyph`), golden of
+`crates/platform-pc/tests/stereo.rs`.*
+
+Read more: [ARCHITECTURE.md](ARCHITECTURE.md#stereoscopic-3d-issue-63),
+[ADR 0032](adr/0032-stereoscopic-3d.md).
+
+## Players, replays and netplay
+
+`Platform::players()` gives every local player's input (four seats). `trino_core::replay`
+records what each update was given (`TREC`) with the game's `state_hash` every few frames,
+and a replay names the first frame that differs, on any target. `trino-net` runs the whole
+session under ggrs rollback (`Game::save_state`/`load_state`) over UDP, WebRTC or a
+simulated network, with a lobby, NAT punching, a relay and spectators; two 3DS run delay
+lockstep over local wireless. How to shape the game's state for this:
+[ENTITIES.md](ENTITIES.md).
+
+| | PC | Web | N64 | 3DS |
+|---|---|---|---|---|
+| Local players | up to 4 (keyboard, pads) | up to 4 | 4 controller ports | 1 |
+| Record / replay | `TRINO_RECORD` / `TRINO_REPLAY` | `?record` / `?replay=` | the debug channel | the debug channel |
+| Online | rollback over UDP | rollback over WebRTC | — | lockstep over local wireless (two Azahar instances) |
+
+Read more: [PLATFORMS.md](PLATFORMS.md#players-recordings-and-netplay-on-each-platform-adr-0036-adr-0041),
+ADRs [0036](adr/0036-players-replays-netplay.md), [0041](adr/0041-netplay-follow-ups.md);
+skill [`netplay`](../.agents/skills/netplay/SKILL.md).
+
+## Profiling
+
+`zone!("name")`, `trace::counter` and frame marks record into a ring the host installs,
+compiled out unless `trino-core/trace` is on. Every target prints the same `TRINO_TRACE:`
+lines over the debug channel it has; `cargo xtask trace collect|report|diff` turns them
+into Perfetto JSON, statistics and diffs; the PC can feed Tracy; the editor has a
+Profiler tab. The N64 adds backend counters, per-command RSP cost (`--prof rsp`), a CPU
+sampler (`--prof sample`) and `perf ab` over eight code layouts.
+
+Read more: [ARCHITECTURE.md](ARCHITECTURE.md#timeline-traces-adr-0030), ADRs
+[0030](adr/0030-unified-profiler.md), [0038](adr/0038-performance-instrumentation.md);
+skills [`profiling`](../.agents/skills/profiling/SKILL.md),
+[`n64-performance`](../.agents/skills/n64-performance/SKILL.md).
+
+## Robustness
+
+Every parser has a fuzz target (37 of them, `crates/fuzz`): `cargo test` replays the seeds
+and every crash reproducer on each PR, libFuzzer with ASan runs nightly with Miri. Saves
+live in two slots with sequence numbers and checksums (the N64 EEPROM's halves, `.a`/`.b`
+files, two `localStorage` keys), so a cut write falls back to the other slot;
+`Platform::save_status` says what the read found, and `Game::migrate_save` brings old
+versions forward.
+
+| Save medium (`Caps::save_bytes`) | PC | Web | N64 | 3DS |
+|---|---|---|---|---|
+| | file, 1 MB | `localStorage`, 1 MB | 16 Kbit EEPROM, 2048 bytes | SD card, 64 KB |
+
+Read more: [ARCHITECTURE.md](ARCHITECTURE.md#robustness-fuzzing-and-saves-issue-68-adr-0037),
+[ADR 0037](adr/0037-robustness-fuzzing-and-save-recovery.md); skill
+[`robustness`](../.agents/skills/robustness/SKILL.md).
+
+## Shipping
+
+Achievements, stats, rich presence and a cloud hint are one `Platform` API on every
+target (`assets/achievements.ron`); the consoles keep the state in the game's save. `cargo
+xtask package pc` builds what players get per OS (AppImage, zip with the `.exe`'s icon,
+`.app`/`.dmg`, SteamPipe and butler layouts, signing); crash reports upload only with
+consent; `package 3ds --cia` builds the installable 3DS title.
+
+<img src="../tests/golden/pc/services_toast_pc.png" width="400" alt="The engine's achievement popup: 'Achievement unlocked — First coin' at the top of the screen." />
+
+*The engine's unlock popup, golden of `xtask/tests/services_goldens.rs` (the N64 and 3DS
+versions sit beside it in `tests/golden/pc`).*
+
+Read more: [SHIPPING.md](SHIPPING.md), [ADR 0029](adr/0029-shipping-services-packaging.md),
+[ADR 0045](adr/0045-bongo-kart-platform-study.md) (wall clock, rumble, `ActionMap`); skill
+[`shipping`](../.agents/skills/shipping/SKILL.md).
+
+## The Web target
+
+The PC's renderer in a browser tab: `trino-platform-web` draws with `trino-render-wgpu`
+on a canvas, WebGPU where the browser has it and WebGL2 elsewhere. Input by
+`KeyboardEvent.code`, pointer lock, touch and standard-mapping pads; Web Audio with an
+autoplay unlock; `localStorage` saves; one asset pack per game with KTX2 textures. `cargo
+xtask test web` runs the self-test in Chromium (WebGL2 and WebGPU), Firefox and WebKit.
+
+| | WebGPU | WebGL2 |
+|---|---|---|
+| MSAA | yes | no (GLSL ES 3.0 can't sample a multisampled depth) |
+| Depth reads (SSAO, water foam, shadows) | direct | through a nearest sampler (`depth_as_float`) |
+| CPU T&L threads | one | one |
+
+Read more: [PLATFORMS.md](PLATFORMS.md#web-webgpu--webgl2), [ADR 0019](adr/0019-web-target.md);
+skill [`build-web`](../.agents/skills/build-web/SKILL.md).
+
+## Console hardware tiers
+
+One ROM or `.3dsx` serves both variants of each console, detected at boot
+(`Platform::hw_tier`): the Expansion Pak doubles the N64's RAM (not its speed); the New 3DS
+runs at 804 MHz with a second application core (crowds and particles ×2). Content says what
+it wants on the bigger tier as data (`n64_expanded` / `n3ds_new` keys in scenes,
+prefabs, particle caps, LOD starts, the manifest). The base tables stay the design
+ceiling.
+
+Read more: [ADR 0020](adr/0020-console-hardware-tiers.md),
+[ARCHITECTURE.md](ARCHITECTURE.md#one-api-four-platforms); skills
+[`build-n64`](../.agents/skills/build-n64/SKILL.md),
+[`build-3ds`](../.agents/skills/build-3ds/SKILL.md),
+[`run-emulator`](../.agents/skills/run-emulator/SKILL.md),
+[`hardware`](../.agents/skills/hardware/SKILL.md).

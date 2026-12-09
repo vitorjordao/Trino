@@ -129,6 +129,23 @@ impl castle64::selftest::GroupHost for GroupHost<'_> {
         self.0.pump_groups();
     }
 
+    /// The `entity layout` step's cells: a heap block per cell, freed
+    /// before the next; refused when the heap has no such block.
+    fn with_scratch(
+        &mut self,
+        bytes: usize,
+        f: &mut castle64::entity_layout::ScratchFn<'_>,
+    ) -> bool {
+        let mut v: Vec<core::mem::MaybeUninit<u8>> = Vec::new();
+        if v.try_reserve_exact(bytes).is_err() {
+            return false;
+        }
+        // SAFETY: `MaybeUninit` needs no initialization.
+        unsafe { v.set_len(bytes) };
+        f(&mut v, &mut self.0.platform);
+        true
+    }
+
     /// No heap check here: inside one animation frame WebGL2 can't free
     /// the GPU objects an unload dropped (wgpu waits on GL fences, which
     /// signal once the event loop turns). [`soak_frame`] checks the heap

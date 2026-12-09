@@ -50,7 +50,7 @@ trino-core = { workspace = true }
 trino-game-api = { workspace = true }
 hello-sprite = { workspace = true }
 platformer = { workspace = true }
-castle64 = { workspace = true }
+castle64 = { workspace = true, features = ["entity-layout"] }
 showcase = { workspace = true }
 solid-eleven = { workspace = true }
 trino-platform-pc = { workspace = true }

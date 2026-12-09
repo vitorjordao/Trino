@@ -17,3 +17,9 @@ castle64 = { workspace = true }
 # Scene-driven demo (collision from scenes + EntityStore), played by the
 # self-test.
 showcase = { workspace = true }
+
+[features]
+# castle64's `entity layout` self-test step (report only, ADR 0049). Off by
+# default: it has never run in Azahar in CI. `TRINO_3DS_ENTITY_LAYOUT=1 cargo
+# xtask test 3ds` turns it on.
+entity-layout = ["castle64/entity-layout"]

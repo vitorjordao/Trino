@@ -15,3 +15,12 @@ crate-type = ["rlib", "dylib"]
 [dependencies]
 trino-core = { workspace = true }
 trino-game-api = { workspace = true }
+
+[features]
+# The `entity layout` self-test step in `selftest::anim_steps`
+# (`entity_layout`): ~26 KB of code, which the base N64's self-test heap
+# can't spare, so the N64 ROM links it only on request
+# (`TRINO_N64_ENTITY_LAYOUT=1 cargo xtask test n64`), and the 3DS too
+# (`TRINO_3DS_ENTITY_LAYOUT=1`: never run in Azahar by CI). The PC (xtask's
+# tests) and the Web host turn it on.
+entity-layout = []

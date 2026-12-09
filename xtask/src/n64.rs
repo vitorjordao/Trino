@@ -599,6 +599,18 @@ fn write_wav_mono(out: &Path, rate: u32, pcm: &[i16]) -> Result<(), String> {
     w.finalize().map_err(|e| e.to_string())
 }
 
+/// `TRINO_N64_ENTITY_LAYOUT=1`: the engine's ROM links castle64's `entity
+/// layout` step (report only; ~26 KB of code the base console's self-test
+/// heap can't spare, so measure it with the Expansion Pak).
+fn entity_layout_feature(p: &Project) -> Vec<String> {
+    let on = std::env::var("TRINO_N64_ENTITY_LAYOUT").is_ok_and(|v| v != "0" && !v.is_empty());
+    if on && p.is_engine {
+        vec!["--features".into(), "trino-app-n64/entity-layout".into()]
+    } else {
+        Vec::new()
+    }
+}
+
 fn cargo_build(p: &Project) -> Result<(), String> {
     println!("[n64] building Rust ({}, build-std)...", p.nightly);
     let target = p.engine.join(TARGET_JSON);
@@ -614,6 +626,7 @@ fn cargo_build(p: &Project) -> Result<(), String> {
         .arg(&target)
         .args(["-p", &p.n64_package])
         .args(p.trace_features())
+        .args(entity_layout_feature(p))
         .current_dir(&p.root)
         .env_remove("CARGO")
         .env_remove("RUSTC")
@@ -1294,7 +1307,7 @@ fn boot_test(p: &Project, bless: bool, pak: bool) -> ExitCode {
                 if let Some(f) = parse_frame_line(&line) {
                     frame_lines.push(f);
                 }
-                if line.contains("TRINO_GRAPH_COST:") {
+                if line.contains("TRINO_GRAPH_COST:") || line.contains("TRINO_ENTITY_COST:") {
                     graph_lines.push(line.clone());
                 }
                 if hw_line.is_none() && line.contains("TRINO_HW n64") {
@@ -1397,6 +1410,14 @@ fn boot_test(p: &Project, bless: bool, pak: bool) -> ExitCode {
                 let t = crate::perf::graph_report(&graph_lines, true)
                     .map_err(|e| format!("graph crowd (micro-graph): {e}"))?;
                 println!("[n64] animation graph crowd (micro-graph, per instance):\n{t}");
+                // Report only (the static SoA tables question), when the
+                // ROM links the step (`TRINO_N64_ENTITY_LAYOUT=1`).
+                if graph_lines.iter().any(|l| l.contains("TRINO_ENTITY_COST:")) {
+                    println!(
+                        "[n64] entity layout (us per frame; per entity in ns):\n{}",
+                        crate::perf::entity_report(&graph_lines)
+                    );
+                }
                 Ok(())
             })
     } else {

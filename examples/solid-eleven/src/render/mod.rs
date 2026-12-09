@@ -717,6 +717,7 @@ pub(crate) fn plain(tint: Color) -> ModelParams {
     ModelParams::tinted(tint)
 }
 
+// snippet: model-params
 pub(crate) fn unlit(tint: Color) -> ModelParams {
     ModelParams {
         tint,
@@ -724,6 +725,7 @@ pub(crate) fn unlit(tint: Color) -> ModelParams {
         ..ModelParams::DEFAULT
     }
 }
+// snippet: end
 
 /// A placement matrix: `pos` (m) and a ground facing (unit fx, fz).
 pub(crate) fn place(pos: Vec3, fx: f32, fz: f32, scale: f32) -> Mat34 {

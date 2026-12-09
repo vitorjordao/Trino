@@ -37,6 +37,8 @@ for AI agents and humans.
 ```
 cargo run -p {{name}}-pc                 # play (bakes assets on start; saving a master reloads it)
 TRINO_SIM=3ds cargo run -p {{name}}-pc   # 3DS look (native = full-resolution PC)
+TRINO_HEADLESS=1 TRINO_SMOKE_FRAMES=600 TRINO_CAPTURE_VIDEO=run.gif TRINO_CAPTURE_AUDIO=run.wav \
+  cargo run -p {{name}}-pc               # no window or display: fixed dt, frames + mix on disk
 cargo test                              # the game's unit tests
 cargo clippy --all-targets -- -D warnings
 ```

@@ -18,6 +18,7 @@ mod fbgolden;
 mod font_assets;
 mod fuzz;
 mod hardware;
+mod headless;
 mod hwtier;
 mod i18n;
 mod impostor;
@@ -94,12 +95,20 @@ commands:
                        debug log here; --no-build deploys target/'s file,
                        --selftest the self-test build; `run --target n64`
                        also works (docs/HARDWARE.md)
+  headless run [--game castle64|showcase|solid-eleven] [--replay x.trec]
+               [--frames N] [--sim p] [--fps N] [--video out.gif|dir|out.mp4]
+               [--audio out.wav] [--shot out.png] [--json]
+                       the game on the PC without a window or display,
+                       deterministic (fixed dt, manual clock): its frames
+                       as a GIF / PNGs (mp4 with ffmpeg), its mix as a WAV
+                       (ADR 0050)
   replay dump <file.trec> [--json]
                        a recording's header and frames (issue #67)
   replay run <file.trec> --platform pc|n64|3ds|web [--until-frame N]
                        [--shot out.png] [--window] [--json]
-                       play a recording on a target (PC: headless sim, or
-                       the real window with --shot/--window; consoles: an
+                       play a recording on a target (PC: headless sim, the
+                       app without a window with --shot, or its window
+                       with --window; consoles: an
                        image with replay.trec in ares/Azahar; web:
                        ?replay= in Chromium) and say where it diverged
   replay check <file.trec>... [--platforms pc,n64,3ds,web] [--json]
@@ -752,6 +761,11 @@ fn main() -> ExitCode {
         (Some("net"), _) => {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
             net::run(&project, &rest)
+        }
+        (Some("headless"), _) => {
+            // `--game` was taken above (castle64 by default).
+            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+            headless::run(&project, &game, &rest)
         }
         (Some("replay"), _) => {
             let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();

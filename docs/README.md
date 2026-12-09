@@ -107,6 +107,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0045](adr/0045-bongo-kart-platform-study.md) | What Bongo Kart's study asked of the platform: a wall clock (`unix_seconds`, the N64 RTC), rumble with a 0–100 % setting and no placebo (`rumble_support`), `rebind_key` and the Web's rebinding, `ActionMap` for a game's own actions, key taps shorter than a frame, `save_image` |
 | [0046](adr/0046-render-targets.md) | Render targets: a small scene drawn into a texture (`Renderer::begin_target` / `end_target`) a sprite or a model samples — mirrors, monitors, stadium screens; the PC and the Web, targets before the screen's first draw, one plain pass; the consoles later |
 | [0049](adr/0049-entity-and-gameplay-state-model.md) | The entity and gameplay-state model: fixed state and caller-owned stores, no dynamic ECS |
+| [0050](adr/0050-headless-test-mode.md) | Headless test mode: a game without a window on the run's own clock, its frames and mix on disk |
 
 ## Plans and history
 

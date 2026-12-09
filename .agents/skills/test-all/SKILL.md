@@ -153,6 +153,47 @@ be half-written: a link failing with `undefined hidden symbol: anon.…` is that
 
 On Linux the PC crates need `pkg-config` and ALSA headers (`apt install pkg-config libasound2-dev`).
 
+## Headless runs: see and hear a game without a display (ADR 0050)
+
+- **What it is:** `trino_runner_pc::headless::Headless` drives a game with the offscreen
+  renderer, the offline mixer and a manual clock (`PcPlatform::set_manual_clock`): `dt =
+  1/fps` every step, the wall clock pinned, no save, High quality on the native profile,
+  asset groups loaded by the next step. Two runs give the same PNG, GIF and WAV bytes on
+  one machine.
+- **The A/V sync rule:** step `i` mixes `floor((i+1)·rate/fps) − floor(i·rate/fps)` stereo
+  frames, pulled ≤ 1024 at a time, so after `N` steps there are exactly
+  `floor(N·rate/fps)` (castle64's green run: 761 frames → 608 800 at 48 kHz).
+- **From a shell, no X server needed:** `env -u DISPLAY TRINO_HEADLESS=1
+  TRINO_SMOKE_FRAMES=60 cargo run -p trino-app-pc` (CI's desktop job does). Add
+  `TRINO_REPLAY=assets/shared/replays/castle64_green.trec`, `TRINO_CAPTURE_VIDEO=x.gif|dir|
+  x.mp4` (mp4 needs ffmpeg) and `TRINO_CAPTURE_AUDIO=x.wav`. Any `trino_runner_pc::run`
+  host (standalone projects, Solid Eleven) takes the same variables.
+- **The CLI:** `cargo xtask headless run --game castle64|showcase|solid-eleven [--replay
+  x.trec] [--frames N] [--sim n64|3ds|native] [--video out.gif|dir|out.mp4] [--audio
+  out.wav] [--shot x.png] [--json]`. `replay run --platform pc --shot x.png` uses it too.
+- **In a test:** `Headless::new(HeadlessConfig::new("castle64", SimProfile::N64)
+  .assets(AssetSource::Baked(dir)), Castle64Game::new)`, then `run_replay(&trec, None)` or
+  `step(&players)`, `frame()`, `audio()`, `record(Recorder::new().png_dir(..).gif(..,
+  3).wav(..))`. A `HeadlessError::NoGpu` skips unless `TRINO_REQUIRE_GPU`. The example:
+  `xtask/tests/headless.rs` (golden `tests/golden/pc/headless_castle64_300.png`,
+  `TRINO_BLESS=1` rewrites it).
+- **Failures are loud:** an output asked for by name and not written exits 1 with
+  `TRINO_HEADLESS_ERROR: <why>`: PNG frames, a GIF with no frame, a WAV past 4 GB, an mp4
+  with no ffmpeg, the screenshot. `headless run --json` then says `ok: false` with the
+  `error`. `headless run` drops every `TRINO_*` your shell has (except `TRINO_POWER`,
+  `_THREADS`, `_PC_TNL_THREADS`, `_TRACE`, `_REQUIRE_GPU`) before applying its flags, so pass
+  everything as flags. `TRINO_FIXED_DT` stays the update's dt; only the clock and the mix
+  round to whole fps.
+- **Not headless:** `TRINO_SCENE` and `TRINO_BOT` exit with code 2 (they need the window
+  loop). Two example games can't share a test binary (`export_game!`): give each its own
+  file.
+- **One frame body:** `trino_runner_pc::frame::game_frame` (groups, update hook, access,
+  render, in zones `groups`/`update`/`render`), `record_frame` and `screenshot_from_env` are
+  what `run`, `apps/pc` and `Headless` all call. A change to what a frame does goes there, so
+  the headless run keeps doing what a window does. Judge a change to it on interleaved
+  windowed runs (before, after, before, ...), never on two sessions apart: other load on the
+  machine moved one binary's average by 40 % between sessions (ADR 0050 §7).
+
 ## Netplay and replays (issue #67)
 
 - **`cargo test --workspace` runs `crates/net/tests/soak.rs`:** 10 000 frames for each

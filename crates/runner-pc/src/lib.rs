@@ -62,6 +62,8 @@
 //! models that cost the most, their path (GPU or CPU T&L) and why.
 
 pub mod crash;
+pub mod frame;
+pub mod headless;
 pub mod net;
 pub mod package;
 pub mod quality;
@@ -727,45 +729,85 @@ pub fn fixed_dt_from(var: impl Fn(&str) -> Option<String>) -> Option<f32> {
         .filter(|dt| dt.is_finite() && *dt > 0.0 && *dt <= 0.1)
 }
 
+/// `max_players` in the baked `net/config` blob (`trino.toml [players]
+/// max`, issue #67): how many local players the window host and the
+/// headless harness seat.
+pub(crate) fn max_players_from(net_blob: Option<&[u8]>) -> Option<u8> {
+    let text = std::str::from_utf8(net_blob?).ok()?;
+    text.lines().find_map(|l| {
+        let (k, v) = l.split_once('=')?;
+        (k.trim() == "max_players").then(|| v.trim().parse::<u8>().ok())?
+    })
+}
+
 /// One captured frame on its way to disk: path, width, height, RGBA8.
 type CapturedFrame = (PathBuf, u32, u32, Vec<u8>);
 
 /// Writes captured frames on a thread of its own: the encoder never holds
 /// the frame loop (a bounded queue: when it is full, the loop waits).
-struct FrameWriter {
+pub(crate) struct FrameWriter {
     tx: Option<std::sync::mpsc::SyncSender<CapturedFrame>>,
-    worker: Option<std::thread::JoinHandle<u64>>,
+    /// Frames written, and the first frame's error.
+    worker: Option<std::thread::JoinHandle<(u64, Option<String>)>>,
+    /// Frames handed to the worker.
+    pushed: u64,
 }
 
 impl FrameWriter {
-    fn new() -> FrameWriter {
+    pub(crate) fn new() -> FrameWriter {
         let (tx, rx) = std::sync::mpsc::sync_channel::<(PathBuf, u32, u32, Vec<u8>)>(6);
         let worker = std::thread::spawn(move || {
             let mut written = 0;
+            let mut first = None;
             for (path, w, h, rgba) in rx {
                 match write_png_fast(&path, w, h, &rgba) {
                     Ok(()) => written += 1,
-                    Err(e) => eprintln!("TRINO_CAPTURE {}: {e}", path.display()),
+                    Err(e) => {
+                        eprintln!("TRINO_CAPTURE {}: {e}", path.display());
+                        first.get_or_insert_with(|| format!("{}: {e}", path.display()));
+                    }
                 }
             }
-            written
+            (written, first)
         });
         FrameWriter {
             tx: Some(tx),
             worker: Some(worker),
+            pushed: 0,
         }
     }
 
-    fn push(&self, path: PathBuf, w: u32, h: u32, rgba: Vec<u8>) {
+    pub(crate) fn push(&mut self, path: PathBuf, w: u32, h: u32, rgba: Vec<u8>) {
         if let Some(tx) = &self.tx {
+            self.pushed += 1;
             let _ = tx.send((path, w, h, rgba));
         }
     }
 
     /// Waits for the queue to drain; how many frames were written.
-    fn finish(&mut self) -> u64 {
+    pub(crate) fn finish(&mut self) -> u64 {
+        self.finish_checked().0
+    }
+
+    /// [`finish`](Self::finish), and an error when fewer frames were
+    /// written than pushed (the first frame's own error when it had one).
+    pub(crate) fn finish_checked(&mut self) -> (u64, Result<(), String>) {
         self.tx = None;
-        self.worker.take().and_then(|w| w.join().ok()).unwrap_or(0)
+        let (written, first) = match self.worker.take().map(|w| w.join()) {
+            Some(Ok(r)) => r,
+            Some(Err(_)) => (0, Some("the PNG writer panicked".to_string())),
+            None => (0, None),
+        };
+        let check = match (written < self.pushed, first) {
+            (false, _) => Ok(()),
+            (true, e) => Err(format!(
+                "{written} of {} PNG frames written{}",
+                self.pushed,
+                e.map(|e| format!(" (first error: {e})"))
+                    .unwrap_or_default()
+            )),
+        };
+        (written, check)
     }
 }
 
@@ -863,6 +905,22 @@ pub fn run<G: Game + 'static>(config: RunConfig, make: impl FnOnce(Vec2) -> G + 
         None => config.with_env_save_dir(),
     };
     crash::install(config.crash_info(), &config.save_dir());
+    // `TRINO_HEADLESS=1`: no window, no display (ADR 0050).
+    if headless::requested() {
+        let env = headless::EnvRun {
+            name: config.save_name.clone(),
+            assets: match &config.package {
+                Some(_) => headless::AssetSource::Baked(config.baked_dir()),
+                None => headless::AssetSource::bake(config.assets_dir(), config.baked_dir()),
+            },
+            default_profile: config.default_profile.unwrap_or(SimProfile::N64),
+        };
+        if let Err(e) = headless::run_from_env(env, make) {
+            println!("TRINO_HEADLESS_ERROR: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let smoke_frames = std::env::var("TRINO_SMOKE_FRAMES")
         .ok()
         .and_then(|v| v.parse().ok());
@@ -1160,15 +1218,7 @@ impl Host {
             &platform,
             trino_core::BlobId::from_path(trino_asset_pipeline::net::LOGICAL),
         );
-        let max_players = net_blob
-            .and_then(|b| std::str::from_utf8(b).ok())
-            .and_then(|t| {
-                t.lines().find_map(|l| {
-                    let (k, v) = l.split_once('=')?;
-                    (k.trim() == "max_players").then(|| v.trim().parse::<u8>().ok())?
-                })
-            })
-            .unwrap_or(cfg.players);
+        let max_players = max_players_from(net_blob).unwrap_or(cfg.players);
         let net = match net::NetHost::from_env(net_blob) {
             None => None,
             Some(Ok(n)) => Some(n),
@@ -1378,14 +1428,7 @@ impl ApplicationHandler for Host {
                 let Some((players, dt)) = ctx.session.input(&live, dt) else {
                     // A replay ran out: its verdict, its last frame, exit.
                     ctx.session.finish();
-                    if let Ok(path) = std::env::var("TRINO_SCREENSHOT") {
-                        let (w, h) = ctx.renderer.internal_size();
-                        let rgba = ctx.renderer.read_offscreen();
-                        match write_png(Path::new(&path), w, h, &rgba) {
-                            Ok(()) => println!("TRINO_SCREENSHOT: {path}"),
-                            Err(e) => eprintln!("TRINO_SCREENSHOT {path}: {e}"),
-                        }
-                    }
+                    frame::screenshot_from_env(&ctx.renderer);
                     event_loop.exit();
                     return;
                 };
@@ -1393,46 +1436,42 @@ impl ApplicationHandler for Host {
                     ctx.platform.players.publish_players(&players);
                 }
                 let input = players.players[0];
-                let zone = trino_core::trace::Zone::begin("groups");
-                ctx.groups
-                    .pump(&mut ctx.renderer, &mut ctx.audio, &mut ctx.platform);
-                zone.end();
-                let zone = trino_core::trace::Zone::begin("update");
-                let t_update = Instant::now();
-                if let Some(net) = &mut ctx.net {
-                    // Online (issue #67): the session advances the game;
-                    // this machine's devices are its seat.
-                    let (w, h) = ctx.renderer.internal_size();
-                    let screen = (w.min(65535) as u16, h.min(65535) as u16);
-                    if net.frame(
-                        ctx.game.as_mut(),
-                        &mut ctx.platform,
-                        &mut ctx.audio,
-                        &input,
-                        screen,
-                    ) {
-                        let p = *net.session.players();
-                        ctx.session.after(ctx.game.as_ref(), &p, net.session.dt());
-                    }
-                    if net.label != ctx.net_label {
-                        ctx.net_label = net.label.clone();
-                        ctx.window
-                            .set_title(&format!("{} — {}", ctx.title, ctx.net_label));
-                    }
-                } else {
-                    ctx.game
-                        .update_with(&mut ctx.platform, &input, &mut ctx.audio, dt);
-                    ctx.session.after(ctx.game.as_ref(), &players, dt);
+                let (w, h) = ctx.renderer.internal_size();
+                let screen = (w.min(65535) as u16, h.min(65535) as u16);
+                let net = &mut ctx.net;
+                let session = &mut ctx.session;
+                let frame::GameTimes {
+                    update_us,
+                    render_us,
+                } = frame::game_frame(
+                    Some(&mut ctx.groups),
+                    &mut ctx.renderer,
+                    &mut ctx.audio,
+                    &mut ctx.platform,
+                    ctx.game.as_mut(),
+                    |game, platform, audio| match net {
+                        // Online (issue #67): the session advances the
+                        // game; this machine's devices are its seat.
+                        Some(net) => {
+                            if net.frame(game, platform, audio, &input, screen) {
+                                let p = *net.session.players();
+                                session.after(game, &p, net.session.dt());
+                            }
+                        }
+                        None => {
+                            game.update_with(platform, &input, audio, dt);
+                            session.after(game, &players, dt);
+                        }
+                    },
+                    true,
+                );
+                if let Some(net) = &ctx.net
+                    && net.label != ctx.net_label
+                {
+                    ctx.net_label = net.label.clone();
+                    ctx.window
+                        .set_title(&format!("{} — {}", ctx.title, ctx.net_label));
                 }
-                zone.end();
-                let update_us = micros_since(t_update);
-                let zone = trino_core::trace::Zone::begin("render");
-                let t_render = Instant::now();
-                ctx.renderer
-                    .apply_access(&trino_core::Platform::access(&ctx.platform));
-                ctx.game.render(&mut ctx.renderer);
-                let render_us = micros_since(t_render);
-                zone.end();
                 if let Some(t) = &mut self.trace {
                     t.frame();
                 }
@@ -1479,25 +1518,14 @@ impl ApplicationHandler for Host {
                 }
 
                 // TRINO_CAPTURE: the frame just drawn, to the writer thread.
-                if let Some((cfg, writer)) = &self.capture
+                if let Some((cfg, writer)) = &mut self.capture
                     && let Some(index) = cfg.index_of(self.frames)
                 {
                     let (w, h) = ctx.renderer.internal_size();
                     writer.push(cfg.path(index), w, h, ctx.renderer.read_offscreen());
                 }
                 self.frames += 1;
-                self.meter.record(
-                    &trino_core::Renderer::stats(&ctx.renderer),
-                    &ctx.renderer.pc_gpu_rejects(),
-                );
-                self.meter
-                    .record_memory(&trino_core::Platform::memory(&ctx.platform));
-                self.meter
-                    .record_pipes(ctx.renderer.frame_times().pipelines);
-                self.meter.record_post(
-                    ctx.renderer.frame_times().post_passes,
-                    ctx.renderer.frame_times().bloom_levels,
-                );
+                frame::record_frame(&mut self.meter, &ctx.renderer, &ctx.platform);
                 let sample = frame_sample(
                     self.frames,
                     self.meter.last_frame_us(),
@@ -1516,14 +1544,7 @@ impl ApplicationHandler for Host {
                     let Some(ctx) = &mut self.ctx else { return };
                     println!("{}", texture_line(&ctx.renderer));
                     println!("{}", audio_line(&ctx.audio));
-                    if let Ok(path) = std::env::var("TRINO_SCREENSHOT") {
-                        let (w, h) = ctx.renderer.internal_size();
-                        let rgba = ctx.renderer.read_offscreen();
-                        match write_png(Path::new(&path), w, h, &rgba) {
-                            Ok(()) => println!("TRINO_SCREENSHOT: {path}"),
-                            Err(e) => eprintln!("TRINO_SCREENSHOT {path}: {e}"),
-                        }
-                    }
+                    frame::screenshot_from_env(&ctx.renderer);
                     ctx.session.finish();
                     if let Some(n) = &ctx.net {
                         println!("{}", n.line());
@@ -1537,11 +1558,6 @@ impl ApplicationHandler for Host {
             _ => {}
         }
     }
-}
-
-/// µs since `t0`, saturated.
-fn micros_since(t0: Instant) -> u32 {
-    t0.elapsed().as_micros().min(u32::MAX as u128) as u32
 }
 
 /// One frame's [`FrameSample`](trino_platform_pc::FrameSample): the host's
@@ -1652,6 +1668,24 @@ mod tests {
             trino_asset_pipeline::decode_png(&dir.path().join("frame_000009.png")).unwrap();
         assert_eq!((pw, ph), (4, 2));
         assert!(rgba.iter().all(|&b| b == 9));
+    }
+
+    /// A frame that can't be written is an error at `finish_checked`, with
+    /// how many were written and the first frame's own error.
+    #[test]
+    fn the_frame_writer_reports_frames_it_could_not_write() {
+        let dir = tempfile::tempdir().unwrap();
+        // A file where the frames' folder should be: nothing can go in it.
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, b"x").unwrap();
+        let mut w = FrameWriter::new();
+        w.push(dir.path().join("ok.png"), 2, 2, vec![0; 16]);
+        w.push(blocker.join("lost.png"), 2, 2, vec![0; 16]);
+        let (written, check) = w.finish_checked();
+        assert_eq!(written, 1);
+        let e = check.unwrap_err();
+        assert!(e.contains("1 of 2 PNG frames written"), "{e}");
+        assert!(e.contains("lost.png"), "{e}");
     }
 
     #[test]

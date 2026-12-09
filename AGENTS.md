@@ -30,6 +30,7 @@ platforms, hardware): `docs/README.md`. Historical plans the engine was first bu
 | `animation` | animation graphs (`assets/anim/*.anim.ron`: states, blend spaces, transitions), clip events and root motion, keyframe compression (`ANMC`), foot IK by tier; `anim check/simulate`, the Animation tab's Graph mode |
 | `blender-asset` | modeling / coloring / rigging / animating a model in Blender for Trino's real limits; export + `model inspect` gate |
 | `scene-authoring` | writing scenes, prefabs, materials as text; `scene check`; exporting scenes to console code |
+| `gameplay-state` | how a game holds what it simulates: the game struct, fixed arrays per kind, `EntityStore<N>`, columns for crowds, services over slices, `state_hash`/snapshots/hot reload; why there is no dynamic ECS (ADR 0049, `docs/ENTITIES.md`) |
 | `accessibility` | color vision through semantic palettes (`assets/palettes.ron`) and icons, captions, text scale and high contrast, motion/flash/hold helpers; `access check/shot`, the editor's Accessibility tab |
 | `ui-authoring` | menus, HUDs and dialogs as `ui/*.ui.ron` screens: layout per target, focus, string tables, `ui check/shot/export`, driving a screen from game code |
 | `localization` | languages as `assets/i18n/<lang>.ron`: plurals, number/money/date formats, fallback, glyph-subset fonts per language (TMEM), `i18n check/pseudo/export/import/fonts`, the Localization tab, `Localizer` in game code |
@@ -528,6 +529,15 @@ since #122.
   the PC's console profiles (counted in `FrameStats::dynamic_rejected`). Tests:
   `crates/core/tests/dynamic_mesh.rs`, `crates/platform-pc/tests/dynamic_mesh.rs`
   (byte for byte the baked model's frame on both paths), the `dynamic mesh` step.
+- **Gameplay state and entities (2026-12-08, ADR 0049, `docs/ENTITIES.md`, skill
+  `gameplay-state`):** no dynamic ECS, by decision. A game's state is plain data it owns:
+  one struct with fixed arrays, `EntityStore<N>` for scene objects, columns by hand for
+  big homogeneous sets, services over the game's slices. castle64's `entity layout` step
+  (`examples/castle64/src/entity_layout.rs`, feature `entity-layout`: on for the PC tests
+  and the Web; opt-in `TRINO_N64_ENTITY_LAYOUT=1` / `TRINO_3DS_ENTITY_LAYOUT=1`) measured
+  store vs lean struct vs columns. On the N64 at 128 entities, `Entity` slots (312 B)
+  cost 4.5× a lean struct's update; columns gained −46 µs cold and lost 18 µs warm. A
+  `table!` macro was not built (the criterion in ADR 0049 §3 failed).
 - **Mipmaps (2026-11-23, ADR 0043 §1, Bongo-Kart #178):** `mipmaps = true` on a sprite
   gives the PC and the Web a chain (`trino_core::mip`: 2×2 means in linear light, alpha
   weighted, down to 4 texels; powers of two only). The PC's `<id>.bc` holds every level and
@@ -1667,6 +1677,16 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **`Entity` slots are cold storage, not a game's hot data** (ADR 0049): 312 bytes each on
+  the N64, so a per-frame loop over an `EntityStore<128>` cost 569 µs where a 64-byte
+  struct array cost 125, and its snapshot 4.5 ms. Keep per-frame fields in the game's own
+  arrays keyed by `Entity::user`.
+- **A local `test n64` on the floating nightly can fail the base console where CI passes**
+  (2026-12-08): CI pins `TRINO_NIGHTLY=nightly-2026-11-18` (`ci.yml`, the o32 codegen
+  note). Measure and judge the base tier's heap with the same pin.
+- **The `entity layout` step doesn't fit the base N64** (~26 KB of code, 29.6 KB of
+  heap): the default ROM leaves it out; measure it with `TRINO_N64_ENTITY_LAYOUT=1` and
+  `--expansion-pak on`.
 - **lewton's `seek_absgp_pg` lands on a page, not a sample** (ADR 0044 §3), and resets
   the position until a packet ends a page (`get_last_absgp`). Near the start it can land
   on the header pages (decode errors), and in the last page the padded last packet can't

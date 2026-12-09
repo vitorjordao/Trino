@@ -5749,6 +5749,17 @@ pub trait GroupHost {
     fn set_hardware_tnl(&mut self, _on: bool) -> bool {
         false
     }
+    /// Lend `bytes` of heap to `f` with the platform, freed when it returns
+    /// (the `entity layout` step's cells, `crate::entity_layout`); `false`
+    /// when the host can't spare them. Every host that runs [`anim_steps`]
+    /// lends: only the largest count may go without (`skipped=heap`).
+    fn with_scratch(
+        &mut self,
+        _bytes: usize,
+        _f: &mut crate::entity_layout::ScratchFn<'_>,
+    ) -> bool {
+        false
+    }
 }
 
 /// Frames a group may take to load before the check gives up.
@@ -6017,6 +6028,15 @@ pub fn anim_steps(host: &mut dyn GroupHost) -> Result<u32, &'static str> {
     // read (the N64's grave keeps an unloaded mesh's copies 4 frames).
     for _ in 0..8 {
         loading_frame(host, 100);
+    }
+    // What an entity's layout costs a gameplay system (report only): last,
+    // its cells' memory is lent and freed one at a time. Off in the N64's
+    // default ROM (the feature's docs in Cargo.toml).
+    #[cfg(feature = "entity-layout")]
+    {
+        host.parts().1.log("TRINO_STEP:entity layout\n");
+        let layout = crate::entity_layout::run(&mut crate::entity_layout::Lend(host))?;
+        crate::entity_layout::log(host.parts().1, &layout);
     }
     let after = heap_used(host);
     let mut line = TextBuf::<128>::new();

@@ -386,6 +386,7 @@ impl ShowcaseGame {
         }
     }
 
+    // snippet: baked-scene
     /// The level from the baked `TSCN` blob — the same scene loaded at
     /// runtime (data-driven levels; no rebuild to change the layout).
     pub fn from_baked(baked: &BakedScene, screen: Vec2) -> Self {
@@ -399,6 +400,7 @@ impl ShowcaseGame {
         game.set_shadows(baked.shadows(), baked.receivers());
         game
     }
+    // snippet: end
 
     pub fn from_scene(
         nodes: impl IntoIterator<Item = SceneNode>,
@@ -658,6 +660,7 @@ impl ShowcaseGame {
             meshes,
         } = self;
         *robots = [None; ROBOTS];
+        // snippet: spawn-scene
         world.clear();
         // The first `character` body (issue #66) is the hero's controller.
         let mut body = None;
@@ -679,6 +682,7 @@ impl ShowcaseGame {
         *last_step = None;
         *meshes = [None; MAX_MESHES];
         *hero = world.with_tag("player").next();
+        // snippet: end
         *spawn = body_at.unwrap_or_else(|| {
             world
                 .find("spawn")
@@ -777,6 +781,7 @@ impl ShowcaseGame {
         // A copy of the surface only for a clip's pose: every entity's copy
         // was a hundred bytes per draw on the N64.
         let posed;
+        // snippet: graph-pose
         let graph = self.robot_graph.graph();
         let robot = self
             .robots
@@ -785,6 +790,7 @@ impl ShowcaseGame {
             .find(|(r, _)| *r == id)
             .zip(graph)
             .map(|((_, inst), g)| inst.anim(&g));
+        // snippet: end
         let params = match (robot, e.anim) {
             (Some(a), _) => {
                 posed = ModelParams {
@@ -1076,11 +1082,13 @@ impl ShowcaseGame {
             let Some(state) = graph.state_index(StateId(clip.0)) else {
                 continue;
             };
+            // snippet: graph-start
             let mut inst = AnimGraphInstance::new_in(graph, state);
             if let Some(m) = moving {
                 inst.set_bool(m, Some(id) == self.walker);
             }
             self.robots[n] = Some((id, inst));
+            // snippet: end
             n += 1;
         }
     }
@@ -1279,6 +1287,7 @@ impl Game for ShowcaseGame {
         if !self.look.paused {
             self.time += dt;
         }
+        // snippet: graph-update
         // The robots' graph clocks take the same steps as `time`.
         if let Some(g) = self.robot_graph.graph() {
             let step = if self.look.paused { 0.0 } else { dt };
@@ -1286,6 +1295,7 @@ impl Game for ShowcaseGame {
                 inst.update(&g, step);
             }
         }
+        // snippet: end
         let mut dx = input.stick.x;
         let mut dy = input.stick.y;
         if input.is_down(Button::DpadLeft) {

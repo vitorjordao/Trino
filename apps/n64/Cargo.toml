@@ -16,3 +16,9 @@ castle64 = { workspace = true }
 # Scene-driven demo (collision from scenes + EntityStore), played by the
 # self-test.
 showcase = { workspace = true }
+
+[features]
+# castle64's `entity layout` self-test step (~26 KB of code: the base N64's
+# self-test heap can't spare it). `TRINO_N64_ENTITY_LAYOUT=1 cargo xtask test
+# n64` turns it on; measure on the Expansion Pak.
+entity-layout = ["castle64/entity-layout"]

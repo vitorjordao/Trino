@@ -5,11 +5,20 @@ quickstart and the feature tables. [AGENTS.md](../AGENTS.md) is the complete ref
 agents: every command, the repository map, the rules and the pitfalls. The pages below
 explain the engine by topic and link the detailed material instead of repeating it.
 
+## Start here
+
+| Page | Read it when… |
+|---|---|
+| [LEARNING_PATH.md](LEARNING_PATH.md) | you are new: nine levels from running castle64 to changing the engine, each with commands, files to read, an exercise and a "done when" |
+| [FEATURES.md](FEATURES.md) | you want to know what exists: every feature area, the API or file you touch, what each platform gets, pictures, links to the skill and the ADR |
+| [COOKBOOK.md](COOKBOOK.md) | you know what you want and need the API: decision tables and recipes whose code is copied from the engine's sources (a test keeps them equal) |
+| [ENTITIES.md](ENTITIES.md) | you are deciding where gameplay state lives: fixed game structs, `EntityStore`, scenes as nodes, rollback and hot reload, why there is no dynamic ECS |
+
 ## Guides
 
 | Guide | What it covers |
 |---|---|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | The dependency rule, the `no_std` core, the N64 as the design ceiling, the software T&L and the N64 RSP fast path, 2D in the 3D pipeline, authored content, hot reload |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | The dependency rule, the `no_std` core, the N64 as the design ceiling, one frame from `update` to the hardware paths, how each platform runs each subsystem, the software T&L and the N64 RSP fast path, 2D in the 3D pipeline, gameplay state, authored content, hot reload |
 | [ASSETS.md](ASSETS.md) | The manifest, masters and per-platform overrides, glTF to TMDL, fake objects, Blender, materials, impostors, particles, baked scenes, UI screens and string tables, validation commands |
 | [PLATFORMS.md](PLATFORMS.md) | PC (console looks, strict mode, live reload), Web (wasm, WebGPU/WebGL2, the browser self-test), N64 (Docker toolchain, ares), 3DS (devkitPro, Azahar), external projects |
 | [HARDWARE.md](HARDWARE.md) | Deploying to a real N64 (SummerCart64, EverDrive 64) or 3DS (3dslink), the debug log in the terminal, Luma3DS gdb |
@@ -44,6 +53,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [engine-feature](../.agents/skills/engine-feature/SKILL.md) | Adding an engine service end to end on every backend |
 | [shipping](../.agents/skills/shipping/SKILL.md) | Achievements and stats, `package pc`, Steam, crash reports, `deck check`, the `.cia` |
 | [new-project](../.agents/skills/new-project/SKILL.md) | `cargo xtask new`, standalone projects, `trino.toml` |
+| [gameplay-state](../.agents/skills/gameplay-state/SKILL.md) | Where a game's state lives: fixed structs, `EntityStore`, scene nodes, snapshots and hashes |
 | [test-all](../.agents/skills/test-all/SKILL.md), [ci](../.agents/skills/ci/SKILL.md) | The local gates and the GitHub Actions jobs |
 
 ## Architecture decision records
@@ -96,6 +106,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0044](adr/0044-bongo-kart-audio-study.md) | What Bongo Kart's study asked of the audio: per-voice pitch, positional voices with a budget and doppler (`VoicePool`), music pause/position/crossfades/layers, bus low-pass filters |
 | [0045](adr/0045-bongo-kart-platform-study.md) | What Bongo Kart's study asked of the platform: a wall clock (`unix_seconds`, the N64 RTC), rumble with a 0–100 % setting and no placebo (`rumble_support`), `rebind_key` and the Web's rebinding, `ActionMap` for a game's own actions, key taps shorter than a frame, `save_image` |
 | [0046](adr/0046-render-targets.md) | Render targets: a small scene drawn into a texture (`Renderer::begin_target` / `end_target`) a sprite or a model samples — mirrors, monitors, stadium screens; the PC and the Web, targets before the screen's first draw, one plain pass; the consoles later |
+| [0049](adr/0049-entity-and-gameplay-state-model.md) | The entity and gameplay-state model: fixed state and caller-owned stores, no dynamic ECS |
 
 ## Plans and history
 

@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="430" viewBox="0 0 960 430" font-family="sans-serif">
+  <title>The Trino learning path</title>
+  <desc>Nine levels from running castle64 to contributing to the engine: run it, a first game, 3D content, gameplay, players, consoles, performance, online and shipping, contributor.</desc>
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#4a5568"/></marker></defs>
+  <rect x="0" y="0" width="960" height="430" rx="14" fill="#f7f8fa"/>
+  <text x="32" y="44" font-size="22" font-weight="bold" fill="#1a202c">From first run to engine contributor</text>
+  <text x="32" y="70" font-size="14" fill="#4a5568">Each level has a goal, commands, files to read, an exercise on real content and a "done when" (docs/LEARNING_PATH.md).</text>
+  <path d="M100,170 L860,170 C 920,170 920,245 850,245 L 105,245 C 45,245 45,320 195,320 L765,320" fill="none" stroke="#cbd5e0" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="100" cy="170" r="26" fill="#e3edff" stroke="#2f5fd0" stroke-width="3"/>
+  <text x="100" y="177" font-size="20" font-weight="bold" text-anchor="middle" fill="#1a202c">0</text>
+  <text x="100" y="132" font-size="15" font-weight="bold" text-anchor="middle" fill="#1a202c">Run it</text>
+  <text x="100" y="218" font-size="12" text-anchor="middle" fill="#4a5568">castle64, the editor</text>
+  <circle cx="290" cy="170" r="26" fill="#e3edff" stroke="#2f5fd0" stroke-width="3"/>
+  <text x="290" y="177" font-size="20" font-weight="bold" text-anchor="middle" fill="#1a202c">1</text>
+  <text x="290" y="132" font-size="15" font-weight="bold" text-anchor="middle" fill="#1a202c">First game</text>
+  <text x="290" y="218" font-size="12" text-anchor="middle" fill="#4a5568">Game trait, input, 2D</text>
+  <circle cx="480" cy="170" r="26" fill="#e3edff" stroke="#2f5fd0" stroke-width="3"/>
+  <text x="480" y="177" font-size="20" font-weight="bold" text-anchor="middle" fill="#1a202c">2</text>
+  <text x="480" y="132" font-size="15" font-weight="bold" text-anchor="middle" fill="#1a202c">3D content</text>
+  <text x="480" y="218" font-size="12" text-anchor="middle" fill="#4a5568">models, fake objects, scenes</text>
+  <circle cx="670" cy="170" r="26" fill="#e4f5ea" stroke="#1f8a4c" stroke-width="3"/>
+  <text x="670" y="177" font-size="20" font-weight="bold" text-anchor="middle" fill="#1a202c">3</text>
+  <text x="670" y="132" font-size="15" font-weight="bold" text-anchor="middle" fill="#1a202c">Gameplay</text>
+  <text x="670" y="218" font-size="12" text-anchor="middle" fill="#4a5568">state, physics, animation</text>
+  <circle cx="860" cy="170" r="26" fill="#e4f5ea" stroke="#1f8a4c" stroke-width="3"/>
+  <text x="860" y="177" font-size="20" font-weight="bold" text-anchor="middle" fill="#1a202c">4</text>
+  <text x="860" y="132" font-size="15" font-weight="bold" text-anchor="middle" fill="#1a202c">Players</text>
+  <text x="860" y="218" font-size="12" text-anchor="middle" fill="#4a5568">UI, languages, access, audio</text>
+  <circle cx="195" cy="320" r="26" fill="#e4f5ea" stroke="#1f8a4c" stroke-width="3"/>
+  <text x="195" y="327" font-size="20" font-weight="bold" text-anchor="middle" fill="#1a202c">5</text>
+  <text x="195" y="282" font-size="15" font-weight="bold" text-anchor="middle" fill="#1a202c">Consoles</text>
+  <text x="195" y="368" font-size="12" text-anchor="middle" fill="#4a5568">N64, 3DS, Web, budgets</text>
+  <circle cx="385" cy="320" r="26" fill="#efe6fb" stroke="#7b3fc4" stroke-width="3"/>
+  <text x="385" y="327" font-size="20" font-weight="bold" text-anchor="middle" fill="#1a202c">6</text>
+  <text x="385" y="282" font-size="15" font-weight="bold" text-anchor="middle" fill="#1a202c">Performance</text>
+  <text x="385" y="368" font-size="12" text-anchor="middle" fill="#4a5568">profiling, groups, memory</text>
+  <circle cx="575" cy="320" r="26" fill="#efe6fb" stroke="#7b3fc4" stroke-width="3"/>
+  <text x="575" y="327" font-size="20" font-weight="bold" text-anchor="middle" fill="#1a202c">7</text>
+  <text x="575" y="282" font-size="15" font-weight="bold" text-anchor="middle" fill="#1a202c">Online, shipping</text>
+  <text x="575" y="368" font-size="12" text-anchor="middle" fill="#4a5568">replays, netplay, packages</text>
+  <circle cx="765" cy="320" r="26" fill="#efe6fb" stroke="#7b3fc4" stroke-width="3"/>
+  <text x="765" y="327" font-size="20" font-weight="bold" text-anchor="middle" fill="#1a202c">8</text>
+  <text x="765" y="282" font-size="15" font-weight="bold" text-anchor="middle" fill="#1a202c">Contributor</text>
+  <text x="765" y="368" font-size="12" text-anchor="middle" fill="#4a5568">features, self-tests, goldens</text>
+  <rect x="32" y="392" width="16" height="16" rx="4" fill="#e3edff" stroke="#2f5fd0" stroke-width="2"/>
+  <text x="56" y="405" font-size="12" fill="#2d3748">Beginner: a game on the PC</text>
+  <rect x="300" y="392" width="16" height="16" rx="4" fill="#e4f5ea" stroke="#1f8a4c" stroke-width="2"/>
+  <text x="324" y="405" font-size="12" fill="#2d3748">Intermediate: a product, on every target</text>
+  <rect x="600" y="392" width="16" height="16" rx="4" fill="#efe6fb" stroke="#7b3fc4" stroke-width="2"/>
+  <text x="624" y="405" font-size="12" fill="#2d3748">Advanced: fast, online, shipped; the engine itself</text>
+</svg>

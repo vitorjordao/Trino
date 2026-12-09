@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="560" viewBox="0 0 960 560" font-family="sans-serif">
+  <title>Trino's dependency rule</title>
+  <desc>Games depend only on trino-core. Platform crates depend on trino-core and, for the PC and the Web, on trino-render-wgpu. trino-net depends on trino-core and is used only by hosts. Apps glue a game to a platform.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#4a5568"/>
+    </marker>
+    <marker id="arrowg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#a0aec0"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="960" height="560" rx="14" fill="#f7f8fa"/>
+  <text x="32" y="44" font-size="22" font-weight="bold" fill="#1a202c">The one inviolable rule: dependency direction</text>
+  <text x="32" y="70" font-size="14" fill="#4a5568">Arrows point from a crate to what it depends on. Checked by xtask/tests/dep_graph.rs on every cargo test --workspace.</text>
+
+  <!-- game -->
+  <rect x="330" y="96" width="300" height="70" rx="10" fill="#fff4dc" stroke="#c27c0e" stroke-width="2"/>
+  <text x="480" y="125" font-size="18" font-weight="bold" text-anchor="middle" fill="#1a202c">your game crate</text>
+  <text x="480" y="149" font-size="13" text-anchor="middle" fill="#4a5568">no_std, no external crates (+ trino-game-api)</text>
+
+  <!-- core -->
+  <rect x="300" y="236" width="360" height="84" rx="10" fill="#e3edff" stroke="#2f5fd0" stroke-width="2.5"/>
+  <text x="480" y="266" font-size="19" font-weight="bold" text-anchor="middle" fill="#1a202c">trino-core</text>
+  <text x="480" y="289" font-size="13" text-anchor="middle" fill="#2d3748">traits, math, software T&amp;L, physics, UI, anim</text>
+  <text x="480" y="308" font-size="13" text-anchor="middle" fill="#2d3748">no_std, zero dependencies, compiles for MIPS and ARM</text>
+
+  <line x1="480" y1="166" x2="480" y2="232" stroke="#4a5568" stroke-width="2.5" marker-end="url(#arrow)"/>
+
+  <!-- platforms -->
+  <g font-size="15" text-anchor="middle">
+    <rect x="40" y="430" width="190" height="64" rx="10" fill="#e4f5ea" stroke="#1f8a4c" stroke-width="2"/>
+    <text x="135" y="456" font-weight="bold" fill="#1a202c">platform-pc</text>
+    <text x="135" y="478" font-size="12" fill="#4a5568">winit, cpal, gilrs</text>
+
+    <rect x="250" y="430" width="190" height="64" rx="10" fill="#e4f5ea" stroke="#1f8a4c" stroke-width="2"/>
+    <text x="345" y="456" font-weight="bold" fill="#1a202c">platform-web</text>
+    <text x="345" y="478" font-size="12" fill="#4a5568">web-sys, Web Audio</text>
+
+    <rect x="520" y="430" width="190" height="64" rx="10" fill="#e4f5ea" stroke="#1f8a4c" stroke-width="2"/>
+    <text x="615" y="456" font-weight="bold" fill="#1a202c">platform-n64</text>
+    <text x="615" y="478" font-size="12" fill="#4a5568">libdragon via a C shim, RSP</text>
+
+    <rect x="730" y="430" width="190" height="64" rx="10" fill="#e4f5ea" stroke="#1f8a4c" stroke-width="2"/>
+    <text x="825" y="456" font-weight="bold" fill="#1a202c">platform-3ds</text>
+    <text x="825" y="478" font-size="12" fill="#4a5568">libctru, citro3d via a C shim</text>
+  </g>
+
+  <!-- render-wgpu -->
+  <rect x="120" y="340" width="230" height="56" rx="10" fill="#efe6fb" stroke="#7b3fc4" stroke-width="2"/>
+  <text x="235" y="364" font-size="15" font-weight="bold" text-anchor="middle" fill="#1a202c">render-wgpu</text>
+  <text x="235" y="384" font-size="12" text-anchor="middle" fill="#4a5568">one renderer for the PC and the Web</text>
+  <line x1="135" y1="430" x2="175" y2="400" stroke="#4a5568" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="345" y1="430" x2="300" y2="400" stroke="#4a5568" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="330" y1="340" x2="380" y2="324" stroke="#4a5568" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- consoles -> core -->
+  <line x1="615" y1="430" x2="545" y2="324" stroke="#4a5568" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="825" y1="430" x2="625" y2="324" stroke="#4a5568" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- net -->
+  <rect x="720" y="250" width="200" height="56" rx="10" fill="#fde8e8" stroke="#c53030" stroke-width="2"/>
+  <text x="820" y="274" font-size="15" font-weight="bold" text-anchor="middle" fill="#1a202c">trino-net</text>
+  <text x="820" y="294" font-size="12" text-anchor="middle" fill="#4a5568">ggrs rollback; hosts only</text>
+  <line x1="720" y1="278" x2="664" y2="278" stroke="#4a5568" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="820" y="220" font-size="12" text-anchor="middle" fill="#4a5568">used by runner-pc, apps/web,</text>
+  <text x="820" y="236" font-size="12" text-anchor="middle" fill="#4a5568">the editor and xtask</text>
+
+  <!-- apps -->
+  <rect x="40" y="96" width="250" height="70" rx="10" fill="#edf2f7" stroke="#718096" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="165" y="124" font-size="16" font-weight="bold" text-anchor="middle" fill="#1a202c">apps/{pc,n64,3ds,web}</text>
+  <text x="165" y="148" font-size="12" text-anchor="middle" fill="#4a5568">thin glue: one game + one backend</text>
+  <line x1="290" y1="131" x2="326" y2="131" stroke="#a0aec0" stroke-width="2" marker-end="url(#arrowg)"/>
+  <path d="M60,166 C 10,260 10,380 56,426" fill="none" stroke="#a0aec0" stroke-width="2" marker-end="url(#arrowg)"/>
+
+  <text x="480" y="524" font-size="13" text-anchor="middle" fill="#4a5568">platform-pc and platform-web use trino-core directly too. libdragon, libctru, wgpu and web-sys types never</text>
+  <text x="480" y="544" font-size="13" text-anchor="middle" fill="#4a5568">appear in trino-core or in game code, so a game that builds for the PC builds for the N64, the 3DS and the Web.</text>
+</svg>

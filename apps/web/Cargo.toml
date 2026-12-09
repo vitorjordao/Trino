@@ -13,7 +13,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 trino-core = { workspace = true }
-castle64 = { workspace = true }
+castle64 = { workspace = true, features = ["entity-layout"] }
 showcase = { workspace = true }
 solid-eleven = { workspace = true }
 

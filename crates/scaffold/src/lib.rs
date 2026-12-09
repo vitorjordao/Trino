@@ -523,10 +523,27 @@ pub fn copy_rendered(
         if src.is_dir() {
             copy_rendered(&src, &dst, render)?;
         } else {
-            write(&dst, &render(&read(&src)?))?;
+            write(&dst, &strip_snippet_markers(&render(&read(&src)?)))?;
         }
     }
     Ok(())
+}
+
+/// Drop the `// snippet: <name>` / `// snippet: end` lines the docs quote a
+/// template by (`xtask/tests/doc_snippets.rs`): a scaffolded game is the
+/// user's code, and inside this repository (`examples/<name>`) markers no
+/// page shows would fail that test.
+pub fn strip_snippet_markers(text: &str) -> String {
+    if !text.contains("// snippet:") {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        if !line.trim_start().starts_with("// snippet:") {
+            out.push_str(line);
+        }
+    }
+    out
 }
 
 /// Copy a directory tree byte for byte, through `map(relative path, bytes)`.
@@ -563,6 +580,16 @@ fn copy_tree(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scaffolded_files_lose_the_docs_snippet_markers() {
+        let t = "fn a() {\n    // snippet: ui-screen-draw\n    draw();\n    // snippet: end\n}\n";
+        assert_eq!(
+            super::strip_snippet_markers(t),
+            "fn a() {\n    draw();\n}\n"
+        );
+        assert_eq!(super::strip_snippet_markers("x\n"), "x\n");
+    }
+
     use super::*;
 
     fn engine() -> PathBuf {

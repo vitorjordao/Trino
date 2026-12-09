@@ -22,7 +22,7 @@ N64, a `.3dsx` on the 3DS, a native window on PC and a tab in your browser.*
 
 [Quickstart](#quickstart) · [Why Trino](#why-trino) · [Games](#games-made-with-it) ·
 [The editor](#an-editor-for-humans-and-ai-agents) · [Features](#everything-in-the-box) ·
-[Docs](docs/README.md)
+[Learn](docs/LEARNING_PATH.md) · [Docs](docs/README.md)
 
 </div>
 
@@ -123,6 +123,7 @@ cargo xtask editor .     # open the editor on the engine's own scenes
 
 Then try `cargo xtask run web` (the same game in your browser), `cargo xtask run n64`
 (the ROM in ares) or `TRINO_GAME=solid-eleven cargo run -p trino-app-pc` (the football game).
+The [learning path](docs/LEARNING_PATH.md) goes on from there.
 
 ### Prerequisites
 
@@ -302,7 +303,7 @@ tables that strict mode and the tools check content against.
 | Post tier | full (HDR) | full (HDR) | baked | baked |
 | Water tier | per pixel | per pixel | per vertex | vertex program |
 | Ripples per frame | 4 | 4 | 4 | 4 |
-| UI nodes / 2D draws per frame | 512 / 16384 | 512 / 16384 | 64 / 384 | 128 / 2048 |
+| UI nodes / 2D draws per frame | 512 / 16384 | 512 / 16384 | 128 / 384 | 128 / 2048 |
 | UI safe area | none | the notch (CSS safe-area insets) | 16x12 (TV overscan) | none |
 
 [^pc-res]: The PC's internal picture follows the active console-simulation profile
@@ -355,7 +356,8 @@ tables that strict mode and the tools check content against.
 - **Everything goes through `cargo xtask`:** build, run, test, bake, watch, scaffold,
   inspect.
 
-More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+More in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) (with diagrams of the dependency rule,
+one frame and each platform's paths) and the [feature tour](docs/FEATURES.md).
 
 ## Roadmap
 
@@ -376,6 +378,12 @@ The ranked list is [docs/BACKLOG.md](docs/BACKLOG.md). In short:
 
 ## Documentation
 
+- [docs/LEARNING_PATH.md](docs/LEARNING_PATH.md): from running castle64 to changing the
+  engine, in nine levels with exercises.
+- [docs/FEATURES.md](docs/FEATURES.md): a tour of every feature, what each platform gets,
+  with pictures.
+- [docs/COOKBOOK.md](docs/COOKBOOK.md): which API to use for what, with recipes copied
+  from the engine's own sources.
 - [docs/README.md](docs/README.md): the index of guides, ADRs and plans.
 - [AGENTS.md](AGENTS.md): the full guide for contributors and AI agents (Claude Code,
   Codex, Gemini CLI, Cursor, Copilot): repository map, rules, every command, pitfalls.

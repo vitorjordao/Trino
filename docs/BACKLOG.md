@@ -338,6 +338,24 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — the entity and gameplay-state model, measured; documentation guides (2026-12-08, branch `docs/entity-model-and-guides`, ADR 0049)
+
+- **Decision:** no dynamic ECS. A game's state is plain data it owns (`docs/ENTITIES.md`,
+  skill `gameplay-state`).
+- **Measured:** castle64's `entity layout` step on the PC, the Web (Chromium, Firefox)
+  and the N64 (ares, 4 code layouts). The 3DS was not measured: no devkitPro on the
+  measuring machine.
+- **Static SoA tables (`table!`) not built:** columns missed the pre-set criterion (§3)
+  by a wide margin. Revisit for ≥ 512 homogeneous actors on the N64.
+- **Guides:** `docs/FEATURES.md` (feature tour per platform), `docs/LEARNING_PATH.md`
+  (levels 0–8), `docs/COOKBOOK.md` (what to use, recipes from real code),
+  ARCHITECTURE.md's frame and platform sections and diagrams.
+- **Snippet guard:** `xtask/tests/doc_snippets.rs` holds every quoted snippet to its
+  source.
+- **Follow-up candidates:**
+  - a cheaper `StateHasher` on the N64 (~17–19 µs a live entity);
+  - the step on a real 3DS.
+
 ## Done — render targets: a small scene drawn into a texture (2026-11-24, branch `feat/render-targets`, Bongo-Kart #184, ADR 0046)
 
 | Item | Evidence |

@@ -593,6 +593,7 @@ fn cargo_build(p: &Project, dkp: &Path) -> Result<(), String> {
             &p.n3ds_package,
         ])
         .args(p.trace_features())
+        .args(entity_layout_feature(p))
         .current_dir(&p.root)
         .env("PATH", path)
         .env("RUSTFLAGS", rustflags)
@@ -1685,6 +1686,17 @@ pub fn watch(p: &Project, accurate: bool, hw: &crate::hwtier::Options) -> ExitCo
         } else {
             eprintln!("[3ds] build failed — keeping the previous app running (fix and save again)");
         }
+    }
+}
+
+/// `TRINO_3DS_ENTITY_LAYOUT=1`: the engine's `.3dsx` links castle64's `entity
+/// layout` step (report only, ADR 0049; never run in Azahar by CI).
+fn entity_layout_feature(p: &Project) -> Vec<String> {
+    let on = std::env::var("TRINO_3DS_ENTITY_LAYOUT").is_ok_and(|v| v != "0" && !v.is_empty());
+    if on && p.is_engine {
+        vec!["--features".into(), "trino-app-3ds/entity-layout".into()]
+    } else {
+        Vec::new()
     }
 }
 

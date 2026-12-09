@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="600" viewBox="0 0 960 600" font-family="sans-serif">
+  <title>Where one draw_model call runs on each platform</title>
+  <desc>One draw_model call. On each platform a check in trino_core::render3d sends it to a hardware vertex path (the N64's RSP overlay, the 3DS's PICA200 shader, a WGSL vertex stage on the PC and the Web) or to the core's CPU T&amp;L, which is the reference everywhere.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#4a5568"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="960" height="600" rx="14" fill="#f7f8fa"/>
+  <text x="32" y="44" font-size="22" font-weight="bold" fill="#1a202c">One draw_model call, four machines</text>
+  <text x="32" y="70" font-size="14" fill="#4a5568">The game's call is the same; trino_core::render3d decides per draw which path it takes on the target.</text>
+
+  <rect x="330" y="88" width="300" height="48" rx="10" fill="#fff4dc" stroke="#c27c0e" stroke-width="2"/>
+  <text x="480" y="118" font-size="15" font-weight="bold" text-anchor="middle" fill="#1a202c" font-family="monospace">renderer.draw_model(..)</text>
+
+  <g stroke="#4a5568" stroke-width="2" fill="none" marker-end="url(#arrow)">
+    <path d="M400,136 C 300,150 140,150 132,176"/>
+    <path d="M450,136 C 420,150 370,160 364,176"/>
+    <path d="M510,136 C 540,150 590,160 596,176"/>
+    <path d="M560,136 C 660,150 820,150 828,176"/>
+  </g>
+
+  <!-- column headers -->
+  <g font-size="16" font-weight="bold" text-anchor="middle" fill="#1a202c">
+    <rect x="30" y="180" width="204" height="40" rx="8" fill="#e4f5ea" stroke="#1f8a4c" stroke-width="2"/>
+    <text x="132" y="206">Nintendo 64</text>
+    <rect x="262" y="180" width="204" height="40" rx="8" fill="#e4f5ea" stroke="#1f8a4c" stroke-width="2"/>
+    <text x="364" y="206">Nintendo 3DS</text>
+    <rect x="494" y="180" width="204" height="40" rx="8" fill="#e4f5ea" stroke="#1f8a4c" stroke-width="2"/>
+    <text x="596" y="206">PC (native profile)</text>
+    <rect x="726" y="180" width="204" height="40" rx="8" fill="#e4f5ea" stroke="#1f8a4c" stroke-width="2"/>
+    <text x="828" y="206">Web</text>
+  </g>
+
+  <!-- checks -->
+  <g font-size="13" text-anchor="middle" fill="#1a202c" font-family="monospace">
+    <rect x="30" y="236" width="204" height="34" rx="6" fill="#e3edff" stroke="#2f5fd0"/>
+    <text x="132" y="258">rsp_check / rsp_plan</text>
+    <rect x="262" y="236" width="204" height="34" rx="6" fill="#e3edff" stroke="#2f5fd0"/>
+    <text x="364" y="258">gpu_check</text>
+    <rect x="494" y="236" width="204" height="34" rx="6" fill="#e3edff" stroke="#2f5fd0"/>
+    <text x="596" y="258">pc_gpu_check</text>
+    <rect x="726" y="236" width="204" height="34" rx="6" fill="#e3edff" stroke="#2f5fd0"/>
+    <text x="828" y="258">pc_gpu_check</text>
+  </g>
+
+  <!-- accepted (hardware) row -->
+  <text x="18" y="300" font-size="12" fill="#2f855a" font-weight="bold">accepted</text>
+  <g font-size="13" fill="#2d3748">
+    <rect x="30" y="306" width="204" height="104" rx="8" fill="#ffffff" stroke="#2f855a" stroke-width="2"/>
+    <text x="42" y="328" font-weight="bold">Trino's RSP microcode</text>
+    <text x="42" y="348">rsp_trino.S: four overlays</text>
+    <text x="42" y="366">(white, colored, textured,</text>
+    <text x="42" y="384">water); most draws</text>
+    <text x="42" y="402">→ the RDP rasterizes</text>
+
+    <rect x="262" y="306" width="204" height="104" rx="8" fill="#ffffff" stroke="#2f855a" stroke-width="2"/>
+    <text x="274" y="328" font-weight="bold">PICA200 vertex shader</text>
+    <text x="274" y="348">tnl3d.v.pica: static,</text>
+    <text x="274" y="366">untextured meshes from</text>
+    <text x="274" y="384">linear memory</text>
+    <text x="274" y="402">→ citro3d rasterizes</text>
+
+    <rect x="494" y="306" width="204" height="104" rx="8" fill="#ffffff" stroke="#2f855a" stroke-width="2"/>
+    <text x="506" y="328" font-weight="bold">WGSL vertex stage</text>
+    <text x="506" y="348">shaders_tnl.wgsl, meshes</text>
+    <text x="506" y="366">resident on the GPU, one</text>
+    <text x="506" y="384">instanced call per mesh</text>
+    <text x="506" y="402">→ Vulkan, Metal, DX12</text>
+
+    <rect x="726" y="306" width="204" height="104" rx="8" fill="#ffffff" stroke="#2f855a" stroke-width="2"/>
+    <text x="738" y="328" font-weight="bold">The same renderer</text>
+    <text x="738" y="348">render-wgpu in a canvas:</text>
+    <text x="738" y="366">WebGPU, or WebGL2 (no</text>
+    <text x="738" y="384">MSAA, depth by sampler)</text>
+    <text x="738" y="402">→ the browser's GPU</text>
+  </g>
+
+  <!-- rejected (CPU) row -->
+  <text x="18" y="440" font-size="12" fill="#c05621" font-weight="bold">rejected, with a reason</text>
+  <g font-size="13" fill="#2d3748">
+    <rect x="30" y="446" width="204" height="86" rx="8" fill="#ffffff" stroke="#c05621" stroke-width="2"/>
+    <text x="42" y="468" font-weight="bold">CPU T&amp;L (93 MHz)</text>
+    <text x="42" y="488">RspReject: local light,</text>
+    <text x="42" y="506">near-plane clip, a split…</text>
+    <text x="42" y="524">→ rdpq triangles</text>
+
+    <rect x="262" y="446" width="204" height="86" rx="8" fill="#ffffff" stroke="#c05621" stroke-width="2"/>
+    <text x="274" y="468" font-weight="bold">CPU T&amp;L (268/804 MHz)</text>
+    <text x="274" y="488">GpuReject: translucent,</text>
+    <text x="274" y="506">textured, skeleton…</text>
+    <text x="274" y="524">→ trino_3d_draw</text>
+
+    <rect x="494" y="446" width="204" height="86" rx="8" fill="#ffffff" stroke="#c05621" stroke-width="2"/>
+    <text x="506" y="468" font-weight="bold">CPU T&amp;L, threaded</text>
+    <text x="506" y="488">up to 8 workers past</text>
+    <text x="506" y="506">2048 triangles,</text>
+    <text x="506" y="524">output in draw order</text>
+
+    <rect x="726" y="446" width="204" height="86" rx="8" fill="#ffffff" stroke="#c05621" stroke-width="2"/>
+    <text x="738" y="468" font-weight="bold">CPU T&amp;L, one thread</text>
+    <text x="738" y="488">the engine uses no wasm</text>
+    <text x="738" y="506">threads: the page's one</text>
+    <text x="738" y="524">thread does it all</text>
+  </g>
+
+  <text x="480" y="566" font-size="13" text-anchor="middle" fill="#4a5568">The CPU T&amp;L in trino_core::render3d runs on every target and is the reference: oracles and pixel checks hold each hardware path to it.</text>
+  <text x="480" y="586" font-size="13" text-anchor="middle" fill="#4a5568">The reasons show in TRINO_FRAME, cargo xtask scene budget and the editor's budget HUD.</text>
+</svg>

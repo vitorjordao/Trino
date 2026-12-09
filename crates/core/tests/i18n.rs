@@ -117,6 +117,7 @@ fn tr_follows_the_language_and_its_fallback() {
 fn plurals_pick_their_form_per_language() {
     let mut l = fixture();
     let mut buf = TextBuf::<64>::new();
+    // snippet: localizer-plural
     let n = |v| [Arg::int("n", v)];
     assert_eq!(l.tr_fmt(GUESTS, &n(1), &mut buf), "1 guest");
     assert_eq!(l.tr_fmt(GUESTS, &n(0), &mut buf), "0 guests");
@@ -126,6 +127,7 @@ fn plurals_pick_their_form_per_language() {
     assert_eq!(l.tr_fmt(GUESTS, &n(0), &mut buf), "0 convidado");
     assert_eq!(l.tr_fmt(GUESTS, &n(1), &mut buf), "1 convidado");
     assert_eq!(l.tr_fmt(GUESTS, &n(2), &mut buf), "2 convidados");
+    // snippet: end
     assert_eq!(l.tr_fmt(GUESTS, &n(1200), &mut buf), "1.200 convidados");
     l.set_language(LangId::new("es-ES"));
     assert_eq!(l.tr_fmt(GUESTS, &n(1), &mut buf), "1 invitado");
@@ -346,6 +348,7 @@ fn the_language_is_saved_then_the_system_then_the_default() {
     );
     assert_eq!(l.best_match("ES-es"), Some(LangId::new("es-ES")), "case");
     assert_eq!(l.best_match("ja"), None);
+    // snippet: localizer-pick
     let sys = LangTag::parse("pt_BR.UTF-8");
     assert_eq!(sys.unwrap().as_str(), "pt-BR");
     assert_eq!(l.pick(None, sys), LangId::new("pt-BR"));
@@ -362,6 +365,7 @@ fn the_language_is_saved_then_the_system_then_the_default() {
     assert_eq!(l.pick(None, LangTag::parse("es")), LangId::new("es-ES"));
     // Nothing fits: the default (first) table.
     assert_eq!(l.pick(None, LangTag::parse("ja")), LangId::new("en-US"));
+    // snippet: end
     assert_eq!(LangTag::parse("C"), None);
     assert_eq!(LangTag::parse("C.UTF-8"), None);
     assert_eq!(LangTag::parse("en_US@euro").unwrap().as_str(), "en-US");

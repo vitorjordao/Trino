@@ -90,6 +90,24 @@ mod n3ds {
             self.audio.poll();
             self.platform.sample_heap();
         }
+
+        /// The `entity layout` step's cells: a heap block per cell, freed
+        /// before the next; refused when the heap has no such block.
+        #[cfg(feature = "entity-layout")]
+        fn with_scratch(
+            &mut self,
+            bytes: usize,
+            f: &mut castle64::entity_layout::ScratchFn<'_>,
+        ) -> bool {
+            let mut v: alloc::vec::Vec<core::mem::MaybeUninit<u8>> = alloc::vec::Vec::new();
+            if v.try_reserve_exact(bytes).is_err() {
+                return false;
+            }
+            // SAFETY: `MaybeUninit` needs no initialization.
+            unsafe { v.set_len(bytes) };
+            f(&mut v, self.platform);
+            true
+        }
     }
 
     /// Asset groups (issue #56): load behind a loading bar (LZ4 decoded on

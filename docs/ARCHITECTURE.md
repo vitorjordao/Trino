@@ -3,12 +3,22 @@
 This page explains how Trino is put together and why. The decisions behind each part are
 in the [ADRs](adr/); the full rules and pitfalls are in [AGENTS.md](../AGENTS.md).
 
+New here? [LEARNING_PATH.md](LEARNING_PATH.md) is an order to learn the engine in,
+[FEATURES.md](FEATURES.md) a tour of what it does, and [COOKBOOK.md](COOKBOOK.md) which
+API to use for what.
+
 ## Layers and the dependency rule
+
+<img src="media/diagrams/dependency-rule.svg" width="760" alt="Diagram: the game crate depends only on trino-core; render-wgpu depends on trino-core; platform-pc and platform-web depend on render-wgpu and trino-core; platform-n64 and platform-3ds depend on trino-core; trino-net depends on trino-core and is used only by hosts; apps glue a game to a platform." />
+
+*Arrows point from a crate to what it depends on. Hand-written SVG
+(`docs/media/diagrams/dependency-rule.svg`); `xtask/tests/dep_graph.rs` enforces it.*
 
 ```
 game ──► trino-core ◄── trino-platform-{pc,n64,3ds,web}      apps/* glue them together
                   ▲
-                  └──── trino-render-wgpu ◄── trino-platform-{pc,web}
+                  ├──── trino-render-wgpu ◄── trino-platform-{pc,web}
+                  └──── trino-net ◄── runner-pc, apps/web, the editor, xtask
 ```
 
 | Crate | Role |
@@ -24,6 +34,8 @@ game ──► trino-core ◄── trino-platform-{pc,n64,3ds,web}      apps/* 
 | `crates/scene` | Scenes, prefabs and materials (RON): load, migrate, resolve per platform, export to code |
 | `crates/editor` | The egui editor |
 | `crates/runner-pc` | A ready-made PC host for standalone projects |
+| `crates/net` (`trino-net`) | Rollback sessions over ggrs: UDP, WebRTC, a simulated network, the lobby. Hosts use it; games see only `Platform::players` ([ADR 0036](adr/0036-players-replays-netplay.md)) |
+| `crates/trace` (`trino-trace`) | Host-side trace tools: `TRINO_TRACE` logs to Perfetto JSON, statistics, diffs ([ADR 0030](adr/0030-unified-profiler.md)) |
 | `apps/{pc,n64,3ds,web}` | Thin binaries that join a game to a backend (`apps/web` is a wasm module and its page) |
 | `xtask` | The single entry point for building, running, testing and baking |
 
@@ -67,6 +79,80 @@ If a feature cannot work on the N64, the engine does not expose it. Two things f
 Where a platform can do more, it does it behind the same API, chosen by its tier. Local
 lights are the example: per pixel on PC, per vertex on the 3DS and the N64, with fewer
 lights on the N64 ([ADR 0010](adr/0010-local-lights-per-tier.md)).
+
+## One frame
+
+Every host (the `apps/*` binaries, `trino-runner-pc`, the console hosts behind
+`n64_main!` and `n3ds_main!`, the Web's `run_game`) drives the same loop. It pumps the
+asset loader for `Caps::load_budget_us`, polls input, calls `Game::update_with` (the
+simulation) and then `Game::render`, where the game talks only to the `Renderer` trait.
+Consecutive 3D draws form a depth-sorted batch; at each flush the core decides, per draw,
+which path it takes on this machine, and the backend rasterizes and presents.
+
+<img src="media/diagrams/frame-lifecycle.svg" width="760" alt="Diagram of one frame: the host loads and polls, the game updates, the game renders through begin_frame, camera and light, 3D and 2D draws and end_frame; the batch flush picks a path per draw; the backend rasterizes and presents. Notes list the per-frame rules and the path checks per platform." />
+
+*One frame and the rules it carries. Hand-written SVG
+(`docs/media/diagrams/frame-lifecycle.svg`).*
+
+The path a 3D draw takes is decided in the core, by one function per platform, so the
+editor, `cargo xtask scene budget` and strict mode predict it without the hardware:
+
+<img src="media/diagrams/platform-paths.svg" width="760" alt="Diagram: one draw_model call goes through rsp_check on the N64, gpu_check on the 3DS and pc_gpu_check on the PC and the Web; accepted draws run on the RSP overlay, the PICA200 vertex shader or a WGSL vertex stage, rejected draws on the core's CPU T&L." />
+
+*Where one `draw_model` call runs. Hand-written SVG
+(`docs/media/diagrams/platform-paths.svg`).*
+
+## One API, four platforms
+
+The game calls the same traits everywhere; what runs underneath is each machine's own
+hardware. Numbers are from `Caps` ([`crates/core/src/caps.rs`](../crates/core/src/caps.rs))
+unless a source is named.
+
+| Subsystem | PC (native) | Web | N64 | 3DS |
+|---|---|---|---|---|
+| 3D vertex work | WGSL vertex stage for most draws; the rest on up to 8 CPU workers past 2048 triangles ([ADR 0016](adr/0016-pc-hardware-tnl.md)) | the same renderer; the CPU T&L on one thread ([ADR 0019](adr/0019-web-target.md)) | Trino's RSP overlays for most draws, the rest on the 93 MHz CPU ([ADR 0007](adr/0007-n64-rsp-tnl.md), [0018](adr/0018-n64-rsp-coverage-and-water.md)) | the PICA200's vertex shader for static meshes, the rest on the ARM11 ([ADR 0012](adr/0012-console-hardware-paths-and-honest-n64-timing.md)) |
+| Rasterizer, depth | wgpu (Vulkan, Metal, DX12), `Depth32Float`, opt-in 4× MSAA | WebGPU or WebGL2 (no MSAA on WebGL2) | the RDP, 16-bit z buffer (18-bit z compressed), 16-bit color | citro3d, 24-bit depth, per-vertex depth |
+| Picture | the window, over the quality preset's render scale | the canvas | 320x240 | 400x240 top + 320x240 touch screen |
+| Local lights | per pixel, 8 | per pixel, 8 | per vertex, 2 | per vertex, 4 |
+| Shadows | shadow map | shadow map | blobs, 2 planar casters a frame | planar, stencil-merged |
+| Ambient occlusion | screen-space | screen-space | baked into vertex colors | baked |
+| Post-processing | HDR stack (`Full`) | `Full` | baked grading, glow billboards | baked |
+| Animation per pose (`anim_layers`) | 4 layers / 12 clips | 4 / 12 | 1 / 3 (Expansion Pak: 2 / 6) | 2 / 6 (New 3DS: 4 / 12) |
+| Audio decode | Ogg Vorbis in software | Ogg Vorbis, Web Audio | VADPCM on the RSP, libdragon's mixer ([ADR 0021](adr/0021-audio-pipeline.md)) | DSP-ADPCM on the DSP, free of CPU |
+| Asset bundles | LZ4, 8 ms of loading a frame | LZ4 bundles beside the game's pack, 8 ms | libdragon `mkasset` levels, 4 ms | LZ4 decoded on the worker core, 6 ms |
+| Saves | two slot files, 1 MB | two `localStorage` keys, 1 MB | the EEPROM's two halves, 2048 bytes | two slot files on the SD card, 64 KB |
+| Threads | the thread budget (`auto` = all CPUs − 1, [ADR 0031](adr/0031-shader-precompilation-and-thread-budget.md)) | one (the engine doesn't use wasm threads) | one CPU | one core, plus the worker (`trino_platform_3ds::worker`): a 30 % share of core 1 on an old 3DS, core 2 on a New 3DS |
+| Quality | Low…Ultra, auto-detected | Low…Ultra, phones start Low | fixed | fixed (New 3DS: Medium) |
+| Stereo | preview in the 3DS profile | — | — | the top screen, per eye |
+
+What each machine brings, and where it stops:
+
+- **N64.** 4 MB of RDRAM (8 MB with the Expansion Pak, the same speed) holds code,
+  framebuffers and the heap together: on the base console a feature's code comes straight
+  out of the self-test's free heap (AGENTS.md › Pitfalls). Textures go through 4 KB of
+  TMEM, half of it a palette's for CI formats, and the largest side is 256. The RSP is
+  the strength: Trino's own microcode transforms and lights most draws (castle64's hub
+  went from 38.0 to 13.1 ms in the same ROM, [ADR 0007](adr/0007-n64-rsp-tnl.md)); the
+  93 MHz CPU affords roughly 550–650 source triangles of CPU T&L in a 30 fps frame, and
+  strict mode caps the estimated 3D time at 50 ms. The main stack is 64 KB and the
+  I-cache 16 KB, which the build guards (`check_stack`, the `tessellate_joints` size
+  check). A 16 Kbit EEPROM is the save. The TV-safe area keeps UIs 16x12 px in.
+- **3DS.** 64 MB of application memory for a `.3dsx` and a 6 MB texture budget make RAM
+  the easy part; the ARM11 at 268 MHz is the limit, which is why static meshes go to the
+  PICA200's vertex shader. The New 3DS runs at 804 MHz with a 2 MB L2 and a second
+  application core (the worker that decodes bundles and streams audio), so crowds and
+  particles double (`Caps::N3DS_NEW`, [ADR 0020](adr/0020-console-hardware-tiers.md)).
+  Two screens (the bottom one touch), a stereoscopic top screen
+  ([ADR 0032](adr/0032-stereoscopic-3d.md)) and a DSP that decodes audio for free.
+- **PC.** No budget of its own: the GPU path, per-pixel lights, SSAO, a shadow map, HDR
+  post, quality presets with dynamic resolution, worker threads for the CPU T&L and the
+  bakes. Its console profiles (`TRINO_SIM=n64|3ds|n64x|3dsnew`) draw what a console draws,
+  and strict mode (`TRINO_STRICT=1`) fails content that would not fit, at development
+  time.
+- **Web.** The PC's renderer and tiers on a phone-sized budget (1 GB of texture memory,
+  a 1 000 000-triangle strict-mode warning, 1 MB of `localStorage` save). WebGL2 loses
+  MSAA and reads depth through a sampler; wasm runs the CPU T&L on one thread, so the GPU
+  path matters more there.
 
 ## Rendering
 
@@ -162,8 +248,8 @@ on WebGPU. WebGL2 differs in three places, all inside the renderer: no MSAA (GLS
 can't sample a multisampled depth), depth read through a nearest sampler
 (`depth_as_float`: naga can't `textureLoad` a depth texture to GLSL, and wgpu leaves a
 depth texture's GL filter incomplete), and the water's depth copy drawn instead of copied
-(`renderer/depth_blit.rs`). Browser threads would need `SharedArrayBuffer`, so the CPU
-T&L runs on one worker there. `SimProfile::Web` is the native picture with `Caps::WEB`;
+(`renderer/depth_blit.rs`). The engine doesn't use wasm threads, so the CPU T&L runs on
+the page's one thread there. `SimProfile::Web` is the native picture with `Caps::WEB`;
 the browser goldens (`tests/golden/web/`) hold all three engines and the PC renderer
 (`xtask/tests/web_parity.rs`) to one picture. Details in
 [ADR 0019](adr/0019-web-target.md) and [PLATFORMS.md](PLATFORMS.md#web-webgpu--webgl2).
@@ -523,6 +609,18 @@ the parallel bakes, bundle decoding and the console builds.
   slot that doesn't hold the newest intact save; a read returns the newest intact one and
   says what it found (`Platform::save_status`). Games version their saves
   (`save::write_versioned`, `Game::migrate_save`).
+
+## Gameplay state and entities
+
+A Trino game keeps its simulation in plain data it owns: fields and fixed-size arrays in
+the `Game` struct (castle64's player and enemies), and, for objects that come from an
+authored scene, a caller-owned `EntityStore<N>` of `Entity` slots with generational
+handles. There is no dynamic, Bevy-style ECS: no allocator on the consoles, a state that
+`save_state` copies and `state_hash` reads field by field for replays and rollback, a
+layout hot reload can keep, and every byte paid in console RAM is visible in the struct.
+[ENTITIES.md](ENTITIES.md) explains the model and when to use which, the
+[`gameplay-state`](../.agents/skills/gameplay-state/SKILL.md) skill is the how-to, and
+[ADR 0049](adr/0049-entity-and-gameplay-state-model.md) records the decision.
 
 ## Authored content
 

@@ -39,6 +39,8 @@ steamworks = { version = "0.13.1", optional = true, features = ["raw-bindings"] 
 ureq = { version = "3", optional = true }
 # `TRINO_SCREENSHOT`: the last smoke frame as a PNG.
 png = { workspace = true }
+# `trino_runner_pc::headless`'s recorder: a run as an animated GIF.
+gif = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

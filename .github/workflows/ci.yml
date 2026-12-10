@@ -88,6 +88,11 @@ jobs:
       - name: Smoke run (Linux, headless)
         if: runner.os == 'Linux'
         run: TRINO_SMOKE_FRAMES=60 xvfb-run -a cargo run -p trino-app-pc
+      # Headless test mode (ADR 0050): no X server at all, no window — the
+      # offscreen renderer, the offline mixer and a manual clock.
+      - name: Headless run (Linux, no display)
+        if: runner.os == 'Linux'
+        run: env -u DISPLAY -u WAYLAND_DISPLAY TRINO_HEADLESS=1 TRINO_SMOKE_FRAMES=60 cargo run -p trino-app-pc
       # Issue #62: the PC's trace end to end (zones, GPU passes where the
       # adapter has timestamps), then a smoke run with the zones in whose
       # lines `trace report` reads back.

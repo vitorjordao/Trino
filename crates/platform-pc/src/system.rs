@@ -21,8 +21,17 @@ use crate::quality::{HostedQuality, QualityRequest};
 use trino_core::MAX_PLAYERS;
 use trino_core::save;
 
+/// Where [`Platform::now_micros`] comes from: the wall clock, or a clock the
+/// host advances itself (a headless run: every frame exactly `dt` later,
+/// however slow the machine).
+#[derive(Clone, Copy, Debug)]
+enum Clock {
+    Wall(Instant),
+    Manual(u64),
+}
+
 pub struct PcPlatform {
-    start: Instant,
+    clock: Clock,
     /// Leaked on insert: blobs are `'static` (see `Platform::blob`). A live
     /// reload leaks the previous version — dev-only, bounded by edits.
     blobs: HashMap<u32, &'static [u8]>,
@@ -93,7 +102,7 @@ impl PcPlatform {
     /// [`with_save_file`](Self::with_save_file).
     pub fn new(caps: &Caps) -> Self {
         PcPlatform {
-            start: Instant::now(),
+            clock: Clock::Wall(Instant::now()),
             blobs: HashMap::new(),
             save_path: None,
             save_capacity: caps.save_bytes as usize,
@@ -133,6 +142,29 @@ impl PcPlatform {
                 trino_core::RumbleSupport::Unsupported
             }; MAX_PLAYERS],
         }
+    }
+
+    /// From now on [`Platform::now_micros`] (and every timer on it: rumble,
+    /// a pinned [`unix_seconds`](Platform::unix_seconds)) moves only by
+    /// [`advance_clock`](Self::advance_clock), starting at `start_us`.
+    /// A headless run (`trino_runner_pc::headless`) starts it at 0 and
+    /// advances it by each frame's `dt`, so the game sees the same clock on
+    /// any machine. Set it before [`pin_clock`](Self::pin_clock), which
+    /// reads it.
+    pub fn set_manual_clock(&mut self, start_us: u64) {
+        self.clock = Clock::Manual(start_us);
+    }
+
+    /// Move a manual clock `us` microseconds on (no-op on the wall clock).
+    pub fn advance_clock(&mut self, us: u64) {
+        if let Clock::Manual(t) = &mut self.clock {
+            *t = t.saturating_add(us);
+        }
+    }
+
+    /// Whether the clock is the host's ([`set_manual_clock`](Self::set_manual_clock)).
+    pub fn is_manual_clock(&self) -> bool {
+        matches!(self.clock, Clock::Manual(_))
     }
 
     /// The wall clock reads `secs` now and runs from there
@@ -337,7 +369,10 @@ impl PcPlatform {
 
 impl Platform for PcPlatform {
     fn now_micros(&self) -> u64 {
-        self.start.elapsed().as_micros() as u64
+        match self.clock {
+            Clock::Wall(start) => start.elapsed().as_micros() as u64,
+            Clock::Manual(t) => t,
+        }
     }
 
     fn unix_seconds(&self) -> Option<u64> {
@@ -789,6 +824,38 @@ pub fn recent_log() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A manual clock moves only when the host says, and the timers on it
+    /// (rumble, a pinned wall clock) follow it.
+    #[test]
+    fn a_manual_clock_moves_only_when_advanced() {
+        let mut p = PcPlatform::new(&Caps::PC);
+        assert!(!p.is_manual_clock());
+        p.set_manual_clock(0);
+        p.pin_clock(1_000);
+        let t0 = p.now_micros();
+        assert_eq!(t0, 0);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        assert_eq!(p.now_micros(), t0, "the wall clock does not leak in");
+        p.advance_clock(16_667);
+        assert_eq!(p.now_micros(), t0 + 16_667);
+        assert_eq!(p.unix_seconds(), Some(1_000));
+        p.advance_clock(2_000_000);
+        assert_eq!(p.unix_seconds(), Some(1_002));
+        // Rumble timers run on it too.
+        p.set_rumble_support(0, trino_core::RumbleSupport::Ready);
+        p.rumble(0, 1.0, 1.0, 100);
+        assert!(p.rumble_state(0).low > 0.0);
+        p.advance_clock(99_000);
+        assert!(p.rumble_state(0).low > 0.0);
+        p.advance_clock(2_000);
+        assert_eq!(p.rumble_state(0).low, 0.0, "100 ms of host time later");
+        // The wall clock ignores advances.
+        let mut w = PcPlatform::new(&Caps::PC);
+        let a = w.now_micros();
+        w.advance_clock(10_000_000);
+        assert!(w.now_micros() < a + 10_000_000);
+    }
 
     #[test]
     fn blobs_by_handle() {

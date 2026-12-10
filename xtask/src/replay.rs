@@ -8,8 +8,9 @@
 //! - `replay run <file.trec> --platform pc|n64|3ds|web [--until-frame N]
 //!   [--shot out.png] [--window] [--json]`: play it on that target and
 //!   print where it diverged. The PC runs the game's sim headless in this
-//!   process (castle64, the showcase, Solid Eleven), or in its real window
-//!   with `--shot`/`--window`; the consoles build an image with the
+//!   process (castle64, the showcase, Solid Eleven), with `--shot` in the
+//!   PC app without a window (`TRINO_HEADLESS=1`), or in its real window
+//!   with `--window`; the consoles build an image with the
 //!   recording in it (`replay.trec`) and boot it in ares or Azahar; the Web
 //!   opens `?replay=` in Chromium through the Playwright harness.
 //! - `replay run <file.trec> --platform n64|3ds --device sc64|everdrive|network
@@ -235,7 +236,7 @@ pub struct Verdict {
 }
 
 impl Verdict {
-    fn json(&self) -> serde_json::Value {
+    pub fn json(&self) -> serde_json::Value {
         json!({
             "platform": self.platform,
             "ok": self.ok,
@@ -440,13 +441,16 @@ fn cut(project: &Project, file: &Path, args: &[&str], json_out: bool) -> Result<
 }
 
 /// The engine's PC app (castle64, the showcase, Solid Eleven) or a
-/// project's PC host, replaying in its window; `shot` gets its last frame.
+/// project's PC host, replaying in its window, or with `headless` without
+/// one (`TRINO_HEADLESS=1`, ADR 0050: no display needed); `shot` gets its
+/// last frame.
 fn run_window(
     project: &Project,
     file: &Path,
     name: &str,
     until: Option<u32>,
     shot: Option<&Path>,
+    headless: bool,
 ) -> Result<Verdict, String> {
     let mut cmd = std::process::Command::new(std::env::var("CARGO").unwrap_or("cargo".into()));
     cmd.current_dir(&project.root)
@@ -461,7 +465,12 @@ fn run_window(
     } else {
         cmd.arg(&project.pc_package);
     }
-    cmd.env("TRINO_REPLAY", file).env("TRINO_WINDOWED", "1");
+    cmd.env("TRINO_REPLAY", file);
+    if headless {
+        cmd.env("TRINO_HEADLESS", "1");
+    } else {
+        cmd.env("TRINO_WINDOWED", "1");
+    }
     if let Some(u) = until {
         cmd.env("TRINO_REPLAY_UNTIL", u.to_string());
     }
@@ -729,7 +738,7 @@ fn run_on(
         )
     })?;
     match platform {
-        "pc" if window || shot.is_some() => run_window(project, file, &name, until, shot),
+        "pc" if window || shot.is_some() => run_window(project, file, &name, until, shot, !window),
         "pc" => run_headless(&bytes, &name, until),
         "n64" | "3ds" => {
             if project.is_engine && name != "castle64" {

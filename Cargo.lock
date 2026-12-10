@@ -4565,6 +4565,7 @@ dependencies = [
 name = "trino-runner-pc"
 version = "0.2.0-dev.1"
 dependencies = [
+ "gif",
  "png",
  "pollster",
  "steamworks",

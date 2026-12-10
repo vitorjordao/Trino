@@ -42,8 +42,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-#[cfg(not(feature = "reload"))]
-use trino_core::Game;
 use trino_core::{Input, Vec2};
 use trino_platform_pc::replay_host::InputSession;
 use trino_platform_pc::{PcAudio, PcInput, PcPlatform, PcRenderer, SimProfile};
@@ -81,17 +79,42 @@ mod hot_game {
     }
 }
 
-/// The hot-reloaded castle64 as a `Game` a recording can hash: its state
-/// hash goes through the dylib's export (issue #67).
+/// The hot-reloaded castle64 as a `Game`: update, render and the state hash
+/// a recording checks (issue #67) all go through the dylib's exports, so the
+/// shared frame body (`trino_runner_pc::frame`) drives it like any game.
 #[cfg(feature = "reload")]
-struct HotHash<'a>(&'a castle64::Castle64Game);
+struct HotGame<'a>(&'a mut castle64::Castle64Game);
 
 #[cfg(feature = "reload")]
-impl trino_core::Game for HotHash<'_> {
+impl trino_core::Game for HotGame<'_> {
     fn update(&mut self, _: &trino_core::InputState, _: &mut dyn trino_core::Audio, _: f32) {}
-    fn render(&mut self, _: &mut dyn trino_core::Renderer) {}
+    fn update_with(
+        &mut self,
+        platform: &mut dyn trino_core::Platform,
+        input: &trino_core::InputState,
+        audio: &mut dyn trino_core::Audio,
+        dt: f32,
+    ) {
+        hot_game::trino_game_update(self.0, platform, input, audio, dt);
+    }
+    fn render(&mut self, renderer: &mut dyn trino_core::Renderer) {
+        hot_game::trino_game_render(self.0, renderer);
+    }
     fn state_hash(&self) -> Option<u64> {
         hot_game::trino_game_state_hash(self.0)
+    }
+}
+
+/// This app's update for [`trino_runner_pc::frame::game_frame`]: player 1's
+/// input, then the frame noted in a recording or checked against a replay.
+fn recorded_update<'a, G: trino_core::Game>(
+    session: &'a mut InputSession,
+    players: &'a trino_core::PlayersInput,
+    dt: f32,
+) -> impl FnOnce(&mut G, &mut PcPlatform, &mut PcAudio) + 'a {
+    move |game, platform, audio| {
+        game.update_with(platform, &players.players[0], audio, dt);
+        session.after(game, players, dt);
     }
 }
 
@@ -406,69 +429,61 @@ impl ApplicationHandler for App {
                 let Some((players, dt)) = ctx.session.input(&live, dt) else {
                     // A replay ran out: its verdict, its last frame, exit.
                     ctx.session.finish();
-                    if let Ok(path) = std::env::var("TRINO_SCREENSHOT") {
-                        let (w, h) = ctx.renderer.internal_size();
-                        let rgba = ctx.renderer.read_offscreen();
-                        match trino_runner_pc::write_png(std::path::Path::new(&path), w, h, &rgba) {
-                            Ok(()) => println!("TRINO_SCREENSHOT: {path}"),
-                            Err(e) => eprintln!("TRINO_SCREENSHOT {path}: {e}"),
-                        }
-                    }
+                    trino_runner_pc::frame::screenshot_from_env(&ctx.renderer);
                     event_loop.exit();
                     return;
                 };
                 if ctx.session.is_replay() || ctx.bot.is_some() {
                     ctx.platform.players.publish_players(&players);
                 }
-                let input = players.players[0];
-                let zone = trino_core::trace::Zone::begin("groups");
-                ctx.groups
-                    .pump(&mut ctx.renderer, &mut ctx.audio, &mut ctx.platform);
-                zone.end();
-                let zone = trino_core::trace::Zone::begin("game");
-                ctx.renderer
-                    .apply_access(&trino_core::Platform::access(&ctx.platform));
-
                 if let Some(player) = &mut ctx.player {
+                    // An editor scene isn't a `Game`: its own frame.
+                    let input = players.players[0];
+                    let zone = trino_core::trace::Zone::begin("groups");
+                    ctx.groups
+                        .pump(&mut ctx.renderer, &mut ctx.audio, &mut ctx.platform);
+                    zone.end();
+                    trino_core::zone!("game");
+                    ctx.renderer
+                        .apply_access(&trino_core::Platform::access(&ctx.platform));
                     player.set_access(&ctx.platform);
                     player.update(&input, dt);
                     player.render(&mut ctx.renderer);
                 } else if let Some(game) = &mut ctx.showcase {
-                    use trino_core::Game as _;
-                    game.update_with(&mut ctx.platform, &input, &mut ctx.audio, dt);
-                    ctx.session.after(game, &players, dt);
-                    game.render(&mut ctx.renderer);
+                    trino_runner_pc::frame::game_frame(
+                        Some(&mut ctx.groups),
+                        &mut ctx.renderer,
+                        &mut ctx.audio,
+                        &mut ctx.platform,
+                        game,
+                        recorded_update(&mut ctx.session, &players, dt),
+                        true,
+                    );
                 } else {
                     #[cfg(feature = "reload")]
-                    {
+                    let mut hot = {
                         let version = hot_game::trino_game_api_version();
                         assert_eq!(
                             version,
                             trino_game_api::GAME_API_VERSION,
                             "game dylib was built against a different game-api version — restart"
                         );
-                        hot_game::trino_game_update(
-                            &mut ctx.game,
-                            &mut ctx.platform,
-                            &input,
-                            &mut ctx.audio,
-                            dt,
-                        );
-                        ctx.session.after(&HotHash(&ctx.game), &players, dt);
-                        hot_game::trino_game_render(&mut ctx.game, &mut ctx.renderer);
-                    }
+                        HotGame(&mut ctx.game)
+                    };
+                    #[cfg(feature = "reload")]
+                    let game = &mut hot;
                     #[cfg(not(feature = "reload"))]
-                    {
-                        let update = trino_core::trace::Zone::begin("update");
-                        ctx.game
-                            .update_with(&mut ctx.platform, &input, &mut ctx.audio, dt);
-                        update.end();
-                        ctx.session.after(&ctx.game, &players, dt);
-                        trino_core::zone!("render");
-                        ctx.game.render(&mut ctx.renderer);
-                    }
+                    let game = &mut ctx.game;
+                    trino_runner_pc::frame::game_frame(
+                        Some(&mut ctx.groups),
+                        &mut ctx.renderer,
+                        &mut ctx.audio,
+                        &mut ctx.platform,
+                        game,
+                        recorded_update(&mut ctx.session, &players, dt),
+                        true,
+                    );
                 }
-                zone.end();
                 if let Some(t) = &mut self.trace {
                     t.frame();
                 }
@@ -490,18 +505,7 @@ impl ApplicationHandler for App {
                     self.meter.set_quality(q.note(&ctx.renderer));
                 }
                 self.frames += 1;
-                self.meter.record(
-                    &trino_core::Renderer::stats(&ctx.renderer),
-                    &ctx.renderer.pc_gpu_rejects(),
-                );
-                self.meter
-                    .record_memory(&trino_core::Platform::memory(&ctx.platform));
-                self.meter
-                    .record_pipes(ctx.renderer.frame_times().pipelines);
-                self.meter.record_post(
-                    ctx.renderer.frame_times().post_passes,
-                    ctx.renderer.frame_times().bloom_levels,
-                );
+                trino_runner_pc::frame::record_frame(&mut self.meter, &ctx.renderer, &ctx.platform);
                 if let Some(max) = self.smoke_frames
                     && self.frames >= max
                 {
@@ -541,6 +545,12 @@ fn main() {
         return;
     }
 
+    // `TRINO_HEADLESS=1` (ADR 0050): no window, no display; the harness in
+    // `trino_runner_pc::headless` drives castle64 or the showcase.
+    if trino_runner_pc::headless::requested() {
+        std::process::exit(headless_main(profile));
+    }
+
     let event_loop = EventLoop::new().expect("failed to create event loop");
     let mut app = App {
         ctx: None,
@@ -553,5 +563,34 @@ fn main() {
     event_loop.run_app(&mut app).expect("event loop error");
     if let Some(t) = app.trace.take() {
         t.finish();
+    }
+}
+
+/// `TRINO_HEADLESS=1`: castle64 (or `TRINO_GAME=showcase`) through
+/// `trino_runner_pc::headless::run_from_env`; the exit code.
+fn headless_main(profile: SimProfile) -> i32 {
+    for unsupported in ["TRINO_SCENE", "TRINO_BOT"] {
+        if std::env::var_os(unsupported).is_some() {
+            eprintln!("TRINO_HEADLESS: {unsupported} runs in a window only");
+            return 2;
+        }
+    }
+    let showcase = std::env::var("TRINO_GAME").as_deref() == Ok("showcase");
+    let env = trino_runner_pc::headless::EnvRun {
+        name: if showcase { "showcase" } else { "castle64" }.into(),
+        assets: trino_runner_pc::headless::AssetSource::bake(assets_root(), baked_dir()),
+        default_profile: profile,
+    };
+    let r = if showcase {
+        trino_runner_pc::headless::run_from_env(env, showcase::ShowcaseGame::with_screen)
+    } else {
+        trino_runner_pc::headless::run_from_env(env, castle64::Castle64Game::new)
+    };
+    match r {
+        Ok(()) => 0,
+        Err(e) => {
+            println!("TRINO_HEADLESS_ERROR: {e}");
+            1
+        }
     }
 }

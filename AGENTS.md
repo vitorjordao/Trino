@@ -538,6 +538,23 @@ since #122.
   store vs lean struct vs columns. On the N64 at 128 entities, `Entity` slots (312 B)
   cost 4.5× a lean struct's update; columns gained −46 µs cold and lost 18 µs warm. A
   `table!` macro was not built (the criterion in ADR 0049 §3 failed).
+- **Headless test mode (2026-12-09, ADR 0050, skill `test-all`):** a game with no window or
+  display, deterministic, its picture and mix on disk (Unity's batch mode).
+  `trino_runner_pc::headless::Headless<G>` drives it over `PcRenderer::new_headless`,
+  `PcAudio::new_offline` and a `PcPlatform` on a manual clock (`set_manual_clock`,
+  `advance_clock`): `dt = 1/fps`, the clock advanced one step per frame, `unix_seconds`
+  pinned, no save, High on the native profile, groups loaded by the next step
+  (`GroupPolicy::Immediate`). The A/V sync rule: step `i` mixes
+  `floor((i+1)·rate/fps) − floor(i·rate/fps)` stereo frames (≤ 1024 per pull). `run_replay`,
+  `step`, `frame`, `audio`, `Recorder` (PNG frames, GIF, WAV, streamed; mp4 via `mux_ffmpeg`
+  when ffmpeg exists). `TRINO_HEADLESS=1` in `trino_runner_pc::run` and `apps/pc`
+  (`TRINO_CAPTURE_VIDEO`, `TRINO_CAPTURE_AUDIO`, the usual smoke/replay/capture variables),
+  `cargo xtask headless run`; `replay run --platform pc --shot` runs headless. Tests:
+  `xtask/tests/headless.rs` (castle64's recording twice, byte for byte, 608 800 audio
+  frames, golden `headless_castle64_300`), `crates/runner-pc/tests/headless.rs`; CI runs a
+  smoke with no X server. A frame's body (groups, update, access, render, the meter, the
+  screenshot) is `trino_runner_pc::frame`, shared by `run`, `apps/pc` and the harness: change
+  it there, not in a loop.
 - **Mipmaps (2026-11-23, ADR 0043 §1, Bongo-Kart #178):** `mipmaps = true` on a sprite
   gives the PC and the Web a chain (`trino_core::mip`: 2×2 means in linear light, alpha
   weighted, down to 4 texels; powers of two only). The PC's `<id>.bc` holds every level and
@@ -1565,6 +1582,9 @@ cargo xtask lut neutral [--size 32] [--out x.png] | inspect <file|luts/x> [--jso
 cargo xtask post check [--json]                     # LUTs bake, scenes name declared LUTs, graded scenes draw graded models
 cargo xtask scene shot <scene.ron> [--platform pc|n64|3ds|web] [--post game|on|off|bloom] [--size WxH] [--out x.png] [--json]
 cargo xtask scene export --platform n64 --bake-grading <scene.ron> <out.rs>   # the scene's colors graded for a console
+env -u DISPLAY TRINO_HEADLESS=1 TRINO_SMOKE_FRAMES=60 cargo run -p trino-app-pc   # no window, no display (ADR 0050)
+TRINO_HEADLESS=1 TRINO_REPLAY=x.trec TRINO_CAPTURE_VIDEO=x.gif TRINO_CAPTURE_AUDIO=x.wav cargo run -p trino-app-pc   # frames + mix on disk
+cargo xtask headless run [--game castle64|showcase|solid-eleven] [--replay x.trec] [--frames N] [--sim p] [--video out.gif|dir|out.mp4] [--audio out.wav] [--shot x.png] [--json]
 cargo xtask replay dump <file.trec> [--json]                    # a recording's header and frames (issue #67)
 cargo xtask replay run <file.trec> --platform pc|n64|3ds|web [--until-frame N] [--shot x.png] [--window] [--json]
 cargo xtask replay check <file.trec>.. [--platforms pc,n64,3ds,web] [--json]   # every target, one final hash
@@ -1677,6 +1697,19 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **`PcPlatform::new` reads the machine** (ADR 0050): the system language (`TRINO_LANG`,
+  else the OS locale) and `TRINO_UNIX_TIME`, and its clock is the wall's. A host that must
+  give the same frames everywhere sets them (`set_system_language`, `set_manual_clock(0)`
+  then `pin_clock`), as `trino_runner_pc::headless` does.
+- **xtask's own build must not link the PC platform** (cpal needs ALSA; the console jobs
+  build xtask without it): a command that plays a game runs `trino-app-pc` as a child
+  (`headless run`, `replay run --shot`); only xtask's tests depend on `trino-runner-pc`.
+- **A `G: Game + ?Sized` can't be handed on as `&dyn Game`** (an unsized coercion needs a
+  sized `G`), which `Session::start`/`after` take: keep harnesses generic over a sized `G`
+  and box a run-time choice in `headless::DynGame`.
+- **Two windowed benchmark sessions apart are not a before/after** (2026-12-09): other load
+  on a desktop moved the same castle64 binary's `avg_us` by 40 % between sessions. Alternate
+  the binaries run by run, both orders, and compare paired differences (ADR 0050 §7).
 - **`Entity` slots are cold storage, not a game's hot data** (ADR 0049): 312 bytes each on
   the N64, so a per-frame loop over an `EntityStore<128>` cost 569 µs where a 64-byte
   struct array cost 125, and its snapshot 4.5 ms. Keep per-frame fields in the game's own

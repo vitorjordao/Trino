@@ -52,13 +52,19 @@ pub struct AnimPanel {
     /// The graph open in Graph mode.
     pub graph: Option<crate::anim_graph_panel::GraphEdit>,
     pub graph_error: Option<String>,
+    /// The graph file that failed to open (it opens once it parses again).
+    graph_failed: Option<String>,
     /// `TRINO_EDITOR_ANIM_GRAPH=<name>[:param=v,..]` and
     /// `TRINO_EDITOR_ANIM_SELECT`, applied once the graph is open.
     pub graph_hook: Option<GraphHook>,
     /// Logical path of the previewed model (`models/robot`).
     pub model: Option<String>,
     pub clip: Option<String>,
+    /// Clips mode is playing.
     pub playing: bool,
+    /// Graph mode is playing (its own flag: a one-shot clip ending in Clips
+    /// mode must not pause the graph).
+    pub graph_playing: bool,
     /// Seconds into the clip.
     pub time: f32,
     pub speed: f32,
@@ -70,8 +76,10 @@ pub struct AnimPanel {
     /// Colors for the mesh's color slots 1..=4 (`ModelParams::palette`).
     pub palette: Option<[[u8; 3]; 4]>,
     pub profile: SimProfile,
-    /// Name the console pose is exported under.
+    /// Name the console pose is exported under, and the model its default
+    /// was made for (a name typed for it stays until the model changes).
     pub pose_name: String,
+    pose_for: Option<String>,
     /// Measurements of the model's clips (cached per model and bake).
     pub metrics: Vec<ClipMetrics>,
     /// Move the preview by the clip's root track (root motion).
@@ -89,7 +97,25 @@ pub struct AnimPanel {
     pub ik_drawn: trino_core::anim::IkPose,
     metrics_key: Option<(String, u64)>,
     preview: Option<crate::preview::Preview>,
+    /// The model the preview camera was last aimed at (an asset reload of
+    /// the same model keeps the camera where the user left it).
+    focused_model: Option<String>,
+    /// The events of the clip being edited, as typed or dragged, until the
+    /// manifest shows them (a drag must not write a file per frame).
+    event_draft: Option<EventDraft>,
+    /// The graph files of the model, read twice a second.
+    graph_list: gp::GraphList,
     last: Instant,
+}
+
+/// A clip's events while they are being edited.
+struct EventDraft {
+    model: String,
+    clip: String,
+    list: Vec<(f32, String)>,
+    /// The project generation when the edit was written: the draft goes
+    /// once a rebake (or the manifest's own list) has caught up.
+    committed: Option<u64>,
 }
 
 impl Default for AnimPanel {
@@ -98,10 +124,12 @@ impl Default for AnimPanel {
             mode: AnimMode::Clips,
             graph: None,
             graph_error: None,
+            graph_failed: None,
             graph_hook: None,
             model: None,
             clip: None,
             playing: true,
+            graph_playing: true,
             time: 0.0,
             speed: 1.0,
             blend: None,
@@ -110,6 +138,7 @@ impl Default for AnimPanel {
             palette: None,
             profile: SimProfile::Native,
             pose_name: String::new(),
+            pose_for: None,
             metrics: Vec::new(),
             follow_root: true,
             new_event: "foot_l".into(),
@@ -120,6 +149,9 @@ impl Default for AnimPanel {
             ik_drawn: trino_core::anim::IkPose::NONE,
             metrics_key: None,
             preview: None,
+            focused_model: None,
+            event_draft: None,
+            graph_list: Default::default(),
             last: Instant::now(),
         }
     }
@@ -250,12 +282,125 @@ impl AnimPanel {
         }
     }
 
+    /// Names the graph picker currently lists (tests).
+    #[cfg(test)]
+    pub(crate) fn graph_list_names(&self) -> Vec<String> {
+        self.graph_list.names()
+    }
+
+    /// The preview's camera (tests move it and see it stay).
+    #[cfg(test)]
+    pub(crate) fn preview_cam_mut(&mut self) -> Option<&mut crate::gizmo::OrbitCam> {
+        self.preview.as_mut().map(|p| &mut p.cam)
+    }
+
+    /// Play or pause the clip. Playing a one-shot that has ended starts it
+    /// over (it would stop again at once).
+    pub fn toggle_play(&mut self) {
+        if self.playing {
+            self.playing = false;
+            return;
+        }
+        if let Some(m) = self.current_metrics()
+            && !m.looping
+            && self.time >= m.duration - 1e-4
+        {
+            self.time = 0.0;
+        }
+        self.playing = true;
+    }
+
+    /// The selected state or transition of the open graph is removed
+    /// (Delete in the tab): `true` when the key was handled.
+    #[allow(dead_code)] // reached from app.rs's Delete / Ctrl+Z hook
+    pub fn delete_selected(&mut self) -> bool {
+        if !self.wants_delete() {
+            return false;
+        }
+        let Some(g) = self.graph.as_mut() else {
+            return false;
+        };
+        if g.delete_selected()
+            && let Err(e) = g.save()
+        {
+            self.graph_error = Some(e);
+        }
+        true
+    }
+
+    /// Delete would remove something in the Graph mode (a state or a
+    /// transition is selected): the app routes the key here, not to the
+    /// scene's selection.
+    #[allow(dead_code)] // reached from app.rs's Delete / Ctrl+Z hook
+    pub fn wants_delete(&self) -> bool {
+        self.mode == AnimMode::Graph && self.graph.as_ref().is_some_and(|g| g.can_delete())
+    }
+
+    /// Undo the open graph's last write (Ctrl+Z in the tab): `true` when
+    /// the key was handled.
+    #[allow(dead_code)] // reached from app.rs's Delete / Ctrl+Z hook
+    pub fn undo_graph(&mut self) -> bool {
+        if !self.wants_undo() {
+            return false;
+        }
+        match self.graph.as_mut().map(|g| g.undo()) {
+            Some(Err(e)) => self.graph_error = Some(e),
+            _ => self.graph_error = None,
+        }
+        true
+    }
+
+    /// The Graph mode has an edit to take back.
+    #[allow(dead_code)] // reached from app.rs's Delete / Ctrl+Z hook
+    pub fn wants_undo(&self) -> bool {
+        self.mode == AnimMode::Graph && self.graph.as_ref().is_some_and(|g| g.can_undo())
+    }
+
     /// One frame forward (`+1`) or back (`-1`), paused.
     pub fn step(&mut self, dir: f32, fps: f32) {
         self.playing = false;
         let d = self.current_metrics().map_or(0.0, |m| m.duration);
         let f = (self.time * fps).round() + dir;
         self.time = (f / fps).clamp(0.0, d.max(0.0));
+    }
+}
+
+/// The name a console pose of `model` is exported under unless one is typed:
+/// `models/my_robot` -> `my-robot-pose` (lowercase letters, digits, `-`, `_`).
+fn default_pose_name(model: &str) -> String {
+    let base: String = model
+        .trim_start_matches("models/")
+        .chars()
+        .map(|c| match c.to_ascii_lowercase() {
+            c if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' => c,
+            _ => '-',
+        })
+        .collect();
+    format!("{base}-pose")
+}
+
+/// Events in time order (the manifest's order; equal times keep theirs).
+fn sorted(list: &[(f32, String)]) -> Vec<(f32, String)> {
+    let mut out = list.to_vec();
+    out.sort_by(|x, y| x.0.total_cmp(&y.0));
+    out
+}
+
+/// A drag or a typed value is over: the pointer let go, the keyboard left the
+/// field, or the value was set outright (a screen reader, a test).
+fn edit_ended(r: &egui::Response) -> bool {
+    r.drag_stopped() || r.lost_focus() || (r.changed() && !r.dragged() && !r.has_focus())
+}
+
+/// When the onion skin's ghost `k` frames back stood in the clip: wrapped
+/// around a loop (the ghosts of its first frames are its last), clamped to
+/// the start of a one-shot.
+fn ghost_time(time: f32, back: f32, duration: f32, looping: bool) -> f32 {
+    let t = time - back;
+    if looping && duration > 1e-3 {
+        t.rem_euclid(duration)
+    } else {
+        t.max(0.0)
     }
 }
 
@@ -314,11 +459,10 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         a.metrics = anim::all_metrics(&tmdl, &clips, Limits::default());
         a.metrics_key = Some((model.clone(), generation));
     }
-    if a.pose_name.is_empty() || !a.pose_name.starts_with(model.trim_start_matches("models/")) {
-        a.pose_name = format!(
-            "{}-pose",
-            model.trim_start_matches("models/").replace('_', "-")
-        );
+    // A name typed for the pose stays while the same model is previewed.
+    if a.pose_for.as_deref() != Some(model.as_str()) || a.pose_name.is_empty() {
+        a.pose_name = default_pose_name(&model);
+        a.pose_for = Some(model.clone());
     }
     let mesh = Mesh::from_tmdl(&tmdl).ok();
     let fps = mesh
@@ -331,9 +475,12 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         .map_or(15.0, |c| c.fps);
     let dt = a.last.elapsed().as_secs_f32().min(0.1);
     a.last = Instant::now();
-    a.tick(dt);
-    if a.playing {
-        ui.ctx().request_repaint();
+    // Graph mode has its own clock: the hidden clip's end must not reach it.
+    if a.mode == AnimMode::Clips {
+        a.tick(dt);
+        if a.playing {
+            ui.ctx().request_repaint();
+        }
     }
 
     // ---- top: mode, model, clips, transport ----------------------------
@@ -349,26 +496,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 a.mode = m;
             }
         }
-    });
-    if a.mode == AnimMode::Graph {
-        let project_root = app.project.root.clone();
-        let sounds = app.project.sounds.clone();
-        graph_mode(
-            app,
-            ui,
-            &model,
-            &clips,
-            &tmdl,
-            &project_root,
-            &sounds,
-            generation,
-            dt,
-            center,
-            radius,
-        );
-        return;
-    }
-    ui.horizontal_wrapped(|ui| {
+        // The model, in both modes (a graph belongs to one).
         let w = 180.0f32.min(ui.available_width() - 8.0);
         theme::fixed_width(ui, w, |ui| {
             egui::ComboBox::from_id_salt("anim-model")
@@ -389,6 +517,26 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                     egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Animated model")
                 });
         });
+    });
+    if a.mode == AnimMode::Graph {
+        let project_root = app.project.root.clone();
+        let sounds = app.project.sounds.clone();
+        graph_mode(
+            app,
+            ui,
+            &model,
+            &clips,
+            &tmdl,
+            &project_root,
+            &sounds,
+            generation,
+            dt,
+            center,
+            radius,
+        );
+        return;
+    }
+    ui.horizontal_wrapped(|ui| {
         for clip in &clips {
             let on = a.clip.as_deref() == Some(clip.as_str());
             if ui
@@ -411,7 +559,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             (icon::PLAY, "Play")
         };
         if theme::named_icon_button(ui, glyph, tip).clicked() {
-            a.playing = !a.playing;
+            a.toggle_play();
         }
         if theme::named_icon_button(ui, icon::SKIP_FORWARD, "Next frame").clicked() {
             a.step(1.0, fps);
@@ -497,6 +645,9 @@ fn preview(
         .current_metrics()
         .map_or(0.1, |m| m.duration / m.frames.max(1) as f32);
     let (ghosts, grid, profile, time) = (a.ghosts, a.grid, a.profile, a.time);
+    let (clip_len, clip_loops) = a
+        .current_metrics()
+        .map_or((0.0, false), |m| (m.duration, m.looping));
     // Root motion: the pose stands where its track has carried it.
     // Graph mode: no onion skin (an instance has no past), the root the
     // graph's motion carried. Clips mode: the clip's track at each ghost.
@@ -535,8 +686,13 @@ fn preview(
     let generation = app.project.generation;
     if p.uploaded.as_ref() != Some(&(model.to_string(), generation)) {
         app.project.upload_all(&mut p.renderer);
-        let c = trino_core::Vec3::new(center[0], center[1], center[2]);
-        p.cam.focus(c, radius.max(0.3));
+        // Aim the camera at a model once: a rebake of the same one (an
+        // edited event, an agent's asset change) leaves the view alone.
+        if a.focused_model.as_deref() != Some(model) {
+            let c = trino_core::Vec3::new(center[0], center[1], center[2]);
+            p.cam.focus(c, radius.max(0.3));
+            a.focused_model = Some(model.to_string());
+        }
         p.uploaded = Some((model.to_string(), generation));
     }
     let id = ModelId(trino_core::asset_id(model));
@@ -619,7 +775,7 @@ fn preview(
             };
             // Onion skin: earlier frames, fainter the older.
             for k in (1..=ghosts as i32).rev() {
-                let t = (time - k as f32 * step * 2.0).max(0.0);
+                let t = ghost_time(time, k as f32 * step * 2.0, clip_len, clip_loops);
                 let alpha = (110.0 * (1.0 - k as f32 / (ghosts as f32 + 1.0))) as u8;
                 r.draw_model(
                     id,
@@ -1039,15 +1195,27 @@ fn graph_mode(
     center: [f32; 3],
     radius: f32,
 ) {
-    let graphs = gp::graphs_for(root, model);
     let a = &mut app.anim;
+    let graphs: Vec<gp::GraphEntry> = a.graph_list.get(root, model).to_vec();
     let open = |a: &mut AnimPanel, name: &str| match GraphEdit::open(root, name) {
         Ok(g) => {
             a.graph = Some(g);
             a.graph_error = None;
+            a.graph_failed = None;
         }
-        Err(e) => a.graph_error = Some(e),
+        Err(e) => {
+            // The picked file doesn't parse: no graph, and why.
+            a.graph = None;
+            a.graph_error = Some(e);
+            a.graph_failed = Some(name.to_string());
+        }
     };
+    // The file that failed to open reads again once it is fixed.
+    if let Some(name) = a.graph_failed.clone()
+        && graphs.iter().any(|e| e.name == name && e.error.is_none())
+    {
+        open(a, &name);
+    }
     if let Some((name, ..)) = a.graph_hook.clone()
         && a.graph.as_ref().is_none_or(|g| g.name != name)
     {
@@ -1061,9 +1229,9 @@ fn graph_mode(
     }
     if a.graph.is_none()
         && a.graph_error.is_none()
-        && let Some(first) = graphs.first()
+        && let Some(first) = graphs.iter().find(|e| e.error.is_none()).or(graphs.first())
     {
-        open(a, first);
+        open(a, &first.name);
     }
     ui.horizontal(|ui| {
         let current = a
@@ -1078,9 +1246,15 @@ fn graph_mode(
                 .width(w)
                 .truncate()
                 .show_ui(ui, |ui| {
-                    for n in &graphs {
+                    for e in &graphs {
+                        let n = &e.name;
+                        let text = match &e.error {
+                            Some(_) => format!("anim/{n} (does not parse)"),
+                            None => format!("anim/{n}"),
+                        };
                         if ui
-                            .selectable_label(current == format!("anim/{n}"), format!("anim/{n}"))
+                            .selectable_label(current == format!("anim/{n}"), text)
+                            .on_hover_text(e.error.clone().unwrap_or_default())
                             .clicked()
                         {
                             pick = Some(n.clone());
@@ -1111,17 +1285,20 @@ fn graph_mode(
             }
             let def = trino_scene::anim::AnimGraphDef::starter(model, clips);
             match def.save(&trino_scene::anim::graph_file(root, &name)) {
-                Ok(()) => open(a, &name),
+                Ok(()) => {
+                    a.graph_list.invalidate();
+                    open(a, &name)
+                }
                 Err(e) => a.graph_error = Some(e),
             }
         }
-        let (glyph, tip) = if a.playing {
+        let (glyph, tip) = if a.graph_playing {
             (icon::PAUSE, "Pause")
         } else {
             (icon::PLAY, "Play")
         };
         if theme::named_icon_button(ui, glyph, tip).clicked() {
-            a.playing = !a.playing;
+            a.graph_playing = !a.graph_playing;
         }
         if let Some(g) = &a.graph
             && let Some(inst) = &g.inst
@@ -1196,7 +1373,9 @@ fn graph_mode(
         }
         a.graph_hook = None;
     }
-    if a.playing {
+    // Picking joints on the model holds the pose still: a target that
+    // keeps walking away is hard to click.
+    if a.graph_playing && !(g.mask_in_3d && g.layer > 0) {
         g.tick(dt * a.speed);
         ui.ctx().request_repaint();
     }
@@ -1267,9 +1446,7 @@ fn graph_mode(
                 if ui.button(format!("{} Restart", icon::ARROW_COUNTER_CLOCKWISE)).clicked()
                     && let Some(g) = a.graph.as_mut()
                 {
-                    g.inst = None;
-                    g.carried = RootPose::IDENTITY;
-                    g.rebake(None, &[], u64::MAX);
+                    g.restart();
                 }
                 ui.label(
                     RichText::new("Play a script without the editor: cargo xtask anim simulate <graph> --script s.ron")
@@ -1357,26 +1534,45 @@ fn clip_meta(
         return;
     };
     let duration = a.current_metrics().map_or(0.0, |m| m.duration);
-    let mut list = events.get(&clip).cloned().unwrap_or_default();
-    let mut changed = false;
+    let generation = app.project.generation;
+    // The list being edited, else the manifest's. A drag or typed text lives
+    // in the draft; the manifest is written when the edit ends.
+    let baked = events.get(&clip).cloned().unwrap_or_default();
+    let manifest_list = baked.clone();
+    if let Some(d) = &a.event_draft
+        && (d.model != model
+            || d.clip != clip
+            || d.committed
+                .is_some_and(|g| g != generation || sorted(&d.list) == baked))
+    {
+        a.event_draft = None;
+    }
+    let mut list = match &a.event_draft {
+        Some(d) => d.list.clone(),
+        None => baked,
+    };
+    let mut edited = false;
+    let mut commit = false;
     theme::component(ui, "anim-events", icon::FLAG, c::ACCENT, "Events", |ui| {
         let mut remove = None;
         for (i, (t, name)) in list.iter_mut().enumerate() {
             ui.horizontal(|ui| {
-                changed |= ui
+                let r = ui
                     .add(
                         egui::DragValue::new(t)
                             .range(0.0..=duration)
                             .speed(0.01)
                             .suffix(" s"),
                     )
-                    .on_hover_text("Seconds into the clip")
-                    .changed();
+                    .on_hover_text("Seconds into the clip");
+                edited |= r.changed();
+                commit |= edit_ended(&r);
                 let w = (ui.available_width() - 30.0).max(40.0);
-                changed |= ui
+                let r = ui
                     .add(egui::TextEdit::singleline(name).desired_width(w))
-                    .on_hover_text("Event name; sfx:<sound> plays sounds/<sound>")
-                    .lost_focus();
+                    .on_hover_text("Event name; sfx:<sound> plays sounds/<sound>");
+                edited |= r.changed();
+                commit |= r.lost_focus();
                 if theme::named_icon_button(ui, icon::TRASH, "Remove event").clicked() {
                     remove = Some(i);
                 }
@@ -1384,7 +1580,8 @@ fn clip_meta(
         }
         if let Some(i) = remove {
             list.remove(i);
-            changed = true;
+            edited = true;
+            commit = true;
         }
         ui.horizontal(|ui| {
             let w = (ui.available_width() - 120.0).max(40.0);
@@ -1396,7 +1593,8 @@ fn clip_meta(
                 && !a.new_event.trim().is_empty()
             {
                 list.push((a.time, a.new_event.trim().to_string()));
-                changed = true;
+                edited = true;
+                commit = true;
             }
         });
         ui.label(
@@ -1408,8 +1606,26 @@ fn clip_meta(
             .color(c::TEXT_FAINT),
         );
     });
-    if changed {
-        list.sort_by(|x, y| x.0.total_cmp(&y.0));
+    // An edit that ended where it began writes nothing.
+    if commit && sorted(&list) == manifest_list {
+        commit = false;
+        edited = false;
+        a.event_draft = None;
+    }
+    if edited || commit {
+        // Rows keep their place while one is dragged (the rows' widgets are
+        // keyed by position): the list is sorted when the edit ends.
+        if commit {
+            list = sorted(&list);
+        }
+        a.event_draft = Some(EventDraft {
+            model: model.to_string(),
+            clip: clip.clone(),
+            list: list.clone(),
+            committed: commit.then_some(generation),
+        });
+    }
+    if commit {
         app.cmds.push(Cmd::SetClipEvents {
             model: model.to_string(),
             clip: clip.clone(),
@@ -1511,6 +1727,82 @@ mod tests {
         // Paused, time stays.
         s.tick(1.0);
         assert_eq!(s.time, 1.0);
+    }
+
+    #[test]
+    fn play_restarts_a_one_shot_that_has_ended() {
+        let mut p = panel(false);
+        p.tick(3.0);
+        assert!(!p.playing && p.time == 1.0, "the one-shot ended");
+        p.toggle_play();
+        assert!(p.playing, "Play plays");
+        assert_eq!(p.time, 0.0, "from the start, not stopping again at once");
+        p.tick(0.25);
+        assert!(p.playing && p.time == 0.25);
+        p.toggle_play();
+        assert!(!p.playing && p.time == 0.25, "Pause keeps the time");
+        p.toggle_play();
+        assert_eq!(p.time, 0.25, "and Play resumes there");
+        // A loop has no end to restart from.
+        let mut l = panel(true);
+        l.playing = false;
+        l.time = 1.0;
+        l.toggle_play();
+        assert_eq!(l.time, 1.0);
+        // The graph's own flag is not the clip's.
+        let mut g = panel(false);
+        g.tick(3.0);
+        assert!(!g.playing && g.graph_playing);
+    }
+
+    #[test]
+    fn the_pose_name_default_is_a_valid_model_name() {
+        assert_eq!(default_pose_name("models/robot"), "robot-pose");
+        assert_eq!(default_pose_name("models/my_Robot 2"), "my-robot-2-pose");
+        for m in ["models/a_b", "models/Strider", "models/x y"] {
+            assert!(
+                trino_asset_pipeline::manifest::edit::valid_name(&default_pose_name(m)),
+                "{m}"
+            );
+        }
+    }
+
+    #[test]
+    fn onion_ghosts_wrap_around_a_loop_and_stop_at_a_one_shots_start() {
+        assert!((ghost_time(0.1, 0.3, 1.0, true) - 0.8).abs() < 1e-6);
+        assert_eq!(ghost_time(0.1, 0.3, 1.0, false), 0.0);
+        assert!((ghost_time(0.9, 0.3, 1.0, true) - 0.6).abs() < 1e-6);
+        assert_eq!(ghost_time(0.5, 0.0, 0.0, true), 0.5, "no duration, no wrap");
+    }
+
+    #[test]
+    fn delete_and_undo_in_graph_mode_act_on_the_graph() {
+        let tmp = tempfile::tempdir().unwrap();
+        let def = trino_scene::anim::AnimGraphDef::starter(
+            "models/strider",
+            &["idle".to_string(), "walk".to_string()],
+        );
+        def.save(&trino_scene::anim::graph_file(tmp.path(), "g"))
+            .unwrap();
+        let mut p = AnimPanel {
+            graph: Some(GraphEdit::open(tmp.path(), "g").unwrap()),
+            ..AnimPanel::default()
+        };
+        // Clips mode: the scene's selection owns Delete.
+        p.graph.as_mut().unwrap().selected = Some(gp::Sel::State(1));
+        assert!(!p.wants_delete() && !p.delete_selected());
+        p.mode = AnimMode::Graph;
+        assert!(p.wants_delete());
+        assert!(p.delete_selected());
+        assert!(!p.wants_delete(), "nothing selected now");
+        let text = std::fs::read_to_string(trino_scene::anim::graph_file(tmp.path(), "g")).unwrap();
+        let on_disk = trino_scene::anim::AnimGraphDef::from_ron(&text).unwrap();
+        assert!(on_disk.state("walk").is_none(), "{text}");
+        // Ctrl+Z brings the state back.
+        assert!(p.wants_undo());
+        assert!(p.undo_graph());
+        assert!(p.graph.as_ref().unwrap().def.state("walk").is_some());
+        assert!(!p.undo_graph(), "nothing left to undo");
     }
 
     #[test]

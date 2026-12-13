@@ -802,7 +802,37 @@ pub mod edit {
         clip: &str,
         events: &[(f32, String)],
     ) -> Result<String, String> {
+        // Only the dotted `events.<clip> = [..]` form is edited line by line;
+        // an `events = { .. }` inline table or an `[models.<name>.events]`
+        // sub-table would get a second, conflicting definition (invalid TOML).
+        let lines: Vec<String> = text.lines().map(String::from).collect();
+        let (start, end) = table_span(&lines, "models", name)
+            .map_err(|_| format!("model `{name}` not found in the manifest"))?;
+        let sub = format!("[models.{name}.events");
+        let inline = (start + 1..end).any(|i| {
+            let t = lines[i].trim_start();
+            t.strip_prefix("events")
+                .is_some_and(|r| r.trim_start().starts_with('='))
+        });
+        if inline || lines.iter().any(|l| l.trim().starts_with(&sub)) {
+            return Err(format!(
+                "`[models.{name}]` declares its events as a table (`events = {{ .. }}` or \
+                 `[models.{name}.events]`): edit them in assets/manifest.toml, or write them \
+                 one clip a line (`events.<clip> = [..]`) to edit them here"
+            ));
+        }
         let key = format!("events.{}", toml_key(clip));
+        // The same clip spelled the other way (`events."walk"` for `events.walk`).
+        let alt = if toml_key(clip) == clip {
+            format!("events.{}", toml_str(clip))
+        } else {
+            String::new()
+        };
+        let text = &if alt.is_empty() {
+            text.to_string()
+        } else {
+            set_key(text, "models", name, &alt, None)?
+        };
         let value = (!events.is_empty()).then(|| {
             let list: Vec<String> = events
                 .iter()
@@ -1253,6 +1283,28 @@ pub mod edit {
             let b = set_model_events(&b, "strider", "my clip", &[]).unwrap();
             let b = set_model_root_motion(&b, "strider", &[]).unwrap();
             assert_eq!(b, text);
+        }
+
+        #[test]
+        fn event_edits_refuse_the_table_forms_instead_of_writing_invalid_toml() {
+            let inline = "version = 1\n\n[models.s]\nfile = \"s.glb\"\nevents = { walk = [{ at = 0.0, name = \"a\" }] }\n";
+            let e = set_model_events(inline, "s", "walk", &[(0.5, "b".into())]).unwrap_err();
+            assert!(e.contains("events"), "{e}");
+            let sub = "version = 1\n\n[models.s]\nfile = \"s.glb\"\n\n[models.s.events]\nwalk = [{ at = 0.0, name = \"a\" }]\n";
+            assert!(set_model_events(sub, "s", "walk", &[(0.5, "b".into())]).is_err());
+            assert!(set_model_events(sub, "s", "walk", &[]).is_err());
+            // The dotted form (the repo's) stays editable, and a clip spelled
+            // with quotes is the same key, not a duplicate.
+            let dotted = "version = 1\n\n[models.s]\nfile = \"s.glb\"\nevents.\"walk\" = [{ at = 0.0, name = \"a\" }]\n";
+            let out = set_model_events(dotted, "s", "walk", &[(0.5, "b".into())]).unwrap();
+            let v: toml::Value = toml::from_str(&out).expect(&out);
+            assert_eq!(
+                v["models"]["s"]["events"]["walk"][0]["name"].as_str(),
+                Some("b")
+            );
+            assert_eq!(out.matches("events.").count(), 1, "{out}");
+            // A model that is missing is an error, not a silent no-op.
+            assert!(set_model_events(dotted, "ghost", "walk", &[]).is_err());
         }
 
         #[test]

@@ -421,10 +421,20 @@ pub fn export_pose(
         .models
         .get(short)
         .ok_or_else(|| format!("model `{model}` is not in the manifest"))?;
+    let rel = format!("models/poses/{name}.gltf");
+    // A name already taken by another model (not an earlier pose export)
+    // would be reported as a success while writing a file nothing uses.
+    if let Some(taken) = manifest.models.get(name)
+        && taken.file != rel
+    {
+        return Err(format!(
+            "`{name}` is already a model in the manifest ({}): pick another name for the pose",
+            taken.file
+        ));
+    }
     let source = crate::resolve_source(assets_root, crate::Platform::Pc, &decl.file)?;
     let tmdl = crate::bake_model(&source, &decl.options())?;
     let data = pose_mesh(&tmdl, clip, time)?;
-    let rel = format!("models/poses/{name}.gltf");
     let path = assets_root.join("shared").join(&rel);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -450,4 +460,27 @@ pub fn export_pose(
         n64_us: trino_core::perf::N64_COST.mesh_draw_us(verts as u32, tris as u32),
         manifest_changed,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pose_cannot_take_the_name_of_another_model() {
+        let tmp = tempfile::tempdir().unwrap();
+        let assets = tmp.path().join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        std::fs::write(
+            assets.join("manifest.toml"),
+            "version = 1\n\n[models.robot]\nfile = \"models/robot.glb\"\n\n[models.rock]\nfile = \"models/rock.glb\"\n",
+        )
+        .unwrap();
+        let e = export_pose(&assets, "models/robot", Some("walk"), 0.0, "rock").unwrap_err();
+        assert!(e.contains("already a model"), "{e}");
+        assert!(
+            !assets.join("shared/models/poses").exists(),
+            "nothing written"
+        );
+    }
 }

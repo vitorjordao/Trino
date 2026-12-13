@@ -267,3 +267,53 @@ fn re_picking_a_mesh_keeps_its_clip_and_a_missing_material_is_flagged() {
     assert!(h.query_by_label_contains("not found:").is_none());
     leave_temp_project(&repo);
 }
+
+/// The new Inspector rows (shadows' soft growth and fade height, the missing
+/// material warning, the Light card) fit the window with every card open, at
+/// the minimum and a big size. (The whole-editor audit stops at an unrelated
+/// Scene view overlap at 960x600, `View orientation`, so this flow checks the
+/// rest itself and skips that one line.)
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn inspector_rows_fit_the_window_with_every_card_open() {
+    use crate::app::Cmd;
+    use crate::layout_audit::{problems, settle, widgets};
+    for size in [egui::vec2(960.0, 600.0), egui::vec2(1600.0, 940.0)] {
+        let Some((mut h, _tmp, repo)) = temp_project_app(size) else {
+            return;
+        };
+        {
+            let env = &mut h.state_mut().doc.scene.environment;
+            env.ao = Some(trino_scene::AmbientOcclusionDef::default());
+            env.shadows = Some(trino_scene::ShadowsDef::default());
+            env.stereo = Some(trino_scene::StereoDef::default());
+            env.post = Some(trino_scene::PostDef::default());
+        }
+        let check = |h: &mut egui_kittest::Harness<'static, crate::app::App>, what: &str| {
+            settle(h);
+            let w = widgets(h, Some(&h.ctx));
+            let p: Vec<String> = problems(&w, size, true)
+                .into_iter()
+                .filter(|l| !l.contains("View orientation"))
+                .collect();
+            assert!(p.is_empty(), "{what} at {size:?}:\n{}", p.join("\n"));
+        };
+        h.state_mut().cmds.push(Cmd::Select(None));
+        h.run_steps(4);
+        check(&mut h, "scene settings");
+        let path = find(&h.state().doc.scene, "loose-crate");
+        h.state_mut()
+            .doc
+            .scene
+            .get_mut(&path)
+            .unwrap()
+            .model
+            .as_mut()
+            .unwrap()
+            .material = Some("materials/typo".into());
+        h.state_mut().cmds.push(Cmd::Select(Some(path)));
+        h.run_steps(4);
+        check(&mut h, "an entity with a missing material");
+        leave_temp_project(&repo);
+    }
+}

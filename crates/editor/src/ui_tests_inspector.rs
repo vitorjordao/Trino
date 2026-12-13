@@ -5,3 +5,265 @@
 //! ```text
 //! cargo test -p trino-editor ui_tests -- --ignored --test-threads=1
 //! ```
+
+use eframe::egui;
+use egui_kittest::kittest::Queryable;
+
+use crate::ui_tests::{
+    click, find, leave_temp_project, pick, set_value, temp_project_app, temp_project_app_with,
+};
+
+/// The environment an agent might write for Solid Eleven's 1/64 scale: values
+/// the engine accepts and the inspector's ranges do not.
+fn hand_written_environment(env: &mut trino_scene::Environment) {
+    use trino_scene::{AmbientOcclusionDef, BloomDef, FogDef, PostDef, ShadowsDef, StereoDef};
+    env.camera.fov = 15.0;
+    env.light.dir = [0.2, 0.9, 0.1]; // from below
+    env.light.ambient = 1.5;
+    env.fog = Some(FogDef {
+        color: [1, 2, 3],
+        near: 0.5,
+        far: 0.75,
+    });
+    env.ao = Some(AmbientOcclusionDef {
+        radius: 0.02,
+        bias: 0.00042,
+        intensity: 2.5,
+        ..AmbientOcclusionDef::default()
+    });
+    env.shadows = Some(ShadowsDef {
+        distance: 0.5,
+        soft_growth: 7.0,
+        ..ShadowsDef::default()
+    });
+    env.stereo = Some(StereoDef {
+        convergence: 0.01,
+        ..StereoDef::default()
+    });
+    env.post = Some(PostDef {
+        exposure: 0.005,
+        bloom: Some(BloomDef {
+            threshold: 5.0,
+            ..BloomDef::default()
+        }),
+        vignette: 1.5,
+        ..PostDef::default()
+    });
+}
+
+/// Opening a hand-written scene and a hand-written water material, and
+/// looking at their inspectors, edits nothing: the document is not dirty, the
+/// scene and the material in memory equal what the files say, and no file is
+/// rewritten. (egui's sliders used to write their clamped value back every
+/// frame they were shown.)
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn showing_hand_written_settings_edits_nothing() {
+    use crate::app::{AssetSel, Cmd};
+    let mut written = None;
+    let Some((mut h, tmp, repo)) =
+        temp_project_app_with(egui::vec2(1600.0, 1000.0), |_, project| {
+            let scene_path = project.join("scenes/showcase.scene.ron");
+            let mut scene =
+                trino_scene::Scene::from_ron(&std::fs::read_to_string(&scene_path).unwrap())
+                    .unwrap();
+            hand_written_environment(&mut scene.environment);
+            std::fs::write(&scene_path, scene.to_ron()).unwrap();
+            written = Some(scene.environment.clone());
+            let mat = project.join("assets/materials/water.material.ron");
+            let text = std::fs::read_to_string(&mat).unwrap();
+            let text = text
+                .replace("wave_amplitude: 0.04", "wave_amplitude: 0.03517")
+                .replace("wave_frequency: 0.55", "wave_frequency: 0.01")
+                .replace("scale_log2: 1,", "scale_log2: 7,");
+            std::fs::write(&mat, text).unwrap();
+        })
+    else {
+        return;
+    };
+    let written = written.unwrap();
+    let scene_file = std::fs::read_to_string("scenes/showcase.scene.ron").unwrap();
+    let mat_file = std::fs::read_to_string("assets/materials/water.material.ron").unwrap();
+    let water_before = h.state().lib.materials["materials/water"].water;
+    assert_eq!(water_before.unwrap().wave_amplitude, 0.03517);
+
+    // Scene settings (nothing selected): every card draws, over many frames.
+    h.state_mut().cmds.push(Cmd::Select(None));
+    h.run_steps(8);
+    assert!(
+        h.query_by_label("Camera FOV").is_some(),
+        "the settings show"
+    );
+    assert_eq!(h.state().doc.scene.environment, written);
+    assert!(!h.state().doc.dirty(), "looking is not an edit");
+
+    // The material's page, then the river piece's inline editor.
+    h.state_mut().cmds.push(Cmd::SelectAsset(AssetSel::Material(
+        "materials/water".into(),
+    )));
+    h.run_steps(8);
+    assert_eq!(
+        h.state().lib.materials["materials/water"].water,
+        water_before
+    );
+    h.state_mut()
+        .cmds
+        .push(Cmd::SelectAsset(AssetSel::Model("models/river_0_8".into())));
+    h.run_steps(3);
+    h.state_mut().asset_sel = None;
+    let path = find(&h.state().doc.scene, "piece-0-8");
+    h.state_mut().cmds.push(Cmd::Select(Some(path)));
+    h.run_steps(4);
+    click(&mut h, "Edit materials/water");
+    h.run_steps(6);
+    assert_eq!(
+        h.state().lib.materials["materials/water"].water,
+        water_before
+    );
+    assert!(!h.state().doc.dirty());
+
+    // Nothing was written back.
+    h.run_steps(10);
+    assert_eq!(
+        std::fs::read_to_string("scenes/showcase.scene.ron").unwrap(),
+        scene_file
+    );
+    assert_eq!(
+        std::fs::read_to_string("assets/materials/water.material.ron").unwrap(),
+        mat_file
+    );
+    drop(tmp);
+    leave_temp_project(&repo);
+}
+
+/// A prefab document has no environment: the Inspector with nothing
+/// selected says so instead of offering cards whose edits `Doc::to_text`
+/// would throw away.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_prefab_document_has_no_environment_cards() {
+    use crate::app::Cmd;
+    let Some((mut h, _tmp, repo)) = temp_project_app(egui::vec2(1600.0, 1000.0)) else {
+        return;
+    };
+    h.state_mut().cmds.push(Cmd::Select(None));
+    h.run_steps(3);
+    assert!(h.query_by_label("Camera FOV").is_some(), "a scene has them");
+    h.state_mut()
+        .cmds
+        .push(Cmd::EditPrefab("prefabs/lamp".into()));
+    h.run_steps(4);
+    assert!(h.state().doc.is_prefab());
+    h.state_mut().cmds.push(Cmd::Select(None));
+    h.run_steps(4);
+    assert!(h.state().doc.selected.is_none());
+    assert!(
+        h.query_by_label_contains("A prefab has no environment")
+            .is_some()
+    );
+    assert!(h.query_by_label("Camera FOV").is_none());
+    assert!(h.query_by_label("Light azimuth").is_none());
+    assert!(h.query_by_label("Fog start").is_none());
+    leave_temp_project(&repo);
+}
+
+/// The fog's Start and Full edits keep `near >= 0` and `far > near`
+/// (the engine divides by `far - near`).
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn fog_start_and_full_edits_stay_ordered() {
+    use crate::app::Cmd;
+    let Some((mut h, _tmp, repo)) = temp_project_app(egui::vec2(1600.0, 1000.0)) else {
+        return;
+    };
+    h.state_mut().cmds.push(Cmd::Select(None));
+    h.run_steps(3);
+    let fog = h
+        .state()
+        .doc
+        .scene
+        .environment
+        .fog
+        .expect("the showcase has fog");
+    assert_eq!((fog.near, fog.far), (16.0, 42.0));
+    set_value(&mut h, "Fog start", 90.0);
+    let fog = h.state().doc.scene.environment.fog.unwrap();
+    assert!(fog.near < fog.far && fog.near >= 0.0, "{fog:?}");
+    set_value(&mut h, "Fog start", -4.0);
+    assert_eq!(h.state().doc.scene.environment.fog.unwrap().near, 0.0);
+    set_value(&mut h, "Fog full", -3.0);
+    let fog = h.state().doc.scene.environment.fog.unwrap();
+    assert!(fog.far > fog.near, "{fog:?}");
+    leave_temp_project(&repo);
+}
+
+/// Inspector rows that were rewriting what they were given: picking the
+/// mesh already in use keeps its clip, a material the library doesn't have
+/// is flagged.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn re_picking_a_mesh_keeps_its_clip_and_a_missing_material_is_flagged() {
+    use crate::app::Cmd;
+    use trino_scene::AnimComponent;
+    let Some((mut h, _tmp, repo)) = temp_project_app(egui::vec2(1600.0, 1000.0)) else {
+        return;
+    };
+    let path = find(&h.state().doc.scene, "loose-crate");
+    let mesh = h
+        .state()
+        .doc
+        .scene
+        .get(&path)
+        .unwrap()
+        .model
+        .as_ref()
+        .expect("the crate has a model")
+        .path
+        .clone();
+    {
+        let e = h.state_mut().doc.scene.get_mut(&path).unwrap();
+        let m = e.model.as_mut().unwrap();
+        m.anim = Some(AnimComponent {
+            clip: "walk".into(),
+            speed: 1.5,
+        });
+        m.material = Some("materials/typo".into());
+    }
+    h.state_mut().cmds.push(Cmd::Select(Some(path.clone())));
+    h.run_steps(4);
+    assert!(
+        h.query_by_label_contains("not found: materials/typo")
+            .is_some(),
+        "the missing material is flagged"
+    );
+    pick(&mut h, "Model mesh", &mesh);
+    let m = h
+        .state()
+        .doc
+        .scene
+        .get(&path)
+        .unwrap()
+        .model
+        .clone()
+        .unwrap();
+    assert_eq!(m.path, mesh);
+    assert_eq!(
+        m.anim.as_ref().map(|a| (a.clip.as_str(), a.speed)),
+        Some(("walk", 1.5)),
+        "the same mesh, the same clip"
+    );
+    // A material the library has: no flag.
+    let real = h.state().lib.materials.keys().next().cloned().unwrap();
+    h.state_mut()
+        .doc
+        .scene
+        .get_mut(&path)
+        .unwrap()
+        .model
+        .as_mut()
+        .unwrap()
+        .material = Some(real);
+    h.run_steps(3);
+    assert!(h.query_by_label_contains("not found:").is_none());
+    leave_temp_project(&repo);
+}

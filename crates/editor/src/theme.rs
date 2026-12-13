@@ -507,18 +507,47 @@ pub fn search_box(ui: &mut egui::Ui, text: &mut String, hint: &str) -> egui::Res
 }
 
 /// sRGB color button for `[u8; 4]` (with alpha).
+///
+/// The color is edited unmultiplied: through a premultiplied `Color32` an
+/// alpha of 10 drifts the RGB and an alpha of 0 saves it as black. The
+/// picker's HSV lives in egui's temp data beside the bytes it came from (so
+/// a gray keeps its hue while dragging), and a change that leaves hue,
+/// saturation and value alone (the alpha slider) writes only the alpha byte.
 pub fn color_rgba(ui: &mut egui::Ui, rgba: &mut [u8; 4]) -> bool {
-    let mut c = Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
-    let changed = egui::color_picker::color_edit_button_srgba(
+    let key = ui.auto_id_with("trino-rgba-hsva");
+    let mut hsva = ui
+        .data(|d| d.get_temp::<([u8; 4], egui::ecolor::Hsva)>(key))
+        .filter(|(bytes, _)| bytes == rgba)
+        .map(|(_, h)| h)
+        .unwrap_or_else(|| egui::ecolor::Hsva::from_srgba_unmultiplied(*rgba));
+    let before = hsva;
+    let changed = egui::color_picker::color_edit_button_hsva(
         ui,
-        &mut c,
+        &mut hsva,
         egui::color_picker::Alpha::OnlyBlend,
     )
     .changed();
     if changed {
-        *rgba = c.to_srgba_unmultiplied();
+        apply_hsva_edit(rgba, before, hsva);
+        ui.data_mut(|d| d.insert_temp(key, (*rgba, hsva)));
     }
     changed
+}
+
+/// Write the picker's edit (`before` to `after`) into `rgba`: an edit that
+/// left hue, saturation and value alone (the alpha slider) writes only the
+/// alpha byte, so the RGB bytes survive any alpha, 0 included.
+pub(crate) fn apply_hsva_edit(
+    rgba: &mut [u8; 4],
+    before: egui::ecolor::Hsva,
+    after: egui::ecolor::Hsva,
+) {
+    let out = after.to_srgba_unmultiplied();
+    if (after.h, after.s, after.v) == (before.h, before.s, before.v) {
+        rgba[3] = out[3];
+    } else {
+        *rgba = out;
+    }
 }
 
 /// sRGB color button for `[u8; 3]`.
@@ -529,6 +558,25 @@ pub fn color_rgb(ui: &mut egui::Ui, rgb: &mut [u8; 3]) -> bool {
         *rgb = c;
     }
     changed
+}
+
+/// A slider bound straight to scene or material data. egui's default
+/// (`SliderClamping::Always`) writes `clamp(value)` back every frame it is
+/// shown, so a value the engine accepts but the slider's range doesn't
+/// (a 15 degree FOV, an AO radius of 0.02) was altered, and the document
+/// marked dirty, by merely looking at it. `Edits` clamps only what the user
+/// types or drags; the data is read, never rewritten, until then.
+pub fn slider<N: egui::emath::Numeric>(
+    value: &mut N,
+    range: std::ops::RangeInclusive<N>,
+) -> egui::Slider<'_> {
+    egui::Slider::new(value, range).clamping(egui::SliderClamping::Edits)
+}
+
+/// A drag value bound straight to scene or material data: like [`slider`],
+/// it never rewrites a value outside its `.range()` just by showing it.
+pub fn drag<N: egui::emath::Numeric>(value: &mut N) -> egui::DragValue<'_> {
+    egui::DragValue::new(value).clamp_existing_to_range(false)
 }
 
 /// Lerp two colors (animations).

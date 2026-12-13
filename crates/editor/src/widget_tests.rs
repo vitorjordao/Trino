@@ -998,3 +998,340 @@ fn scene_view_fog_follows_a_far_orbit() {
     let none = Fog { far: 0.0, ..fog };
     assert_eq!(scene_view_fog(none, 45.0).far, 0.0);
 }
+
+// ------------------------------------------------ the Inspector's settings --
+//
+// Showing is not editing: egui's sliders and drag values rewrite a value
+// outside their range (and one with more decimals than `max_decimals`) every
+// frame they are shown, with `changed()` false. A scene or material an agent
+// wrote by hand holds values the engine accepts and the widgets' ranges do
+// not (a 15 degree FOV, an AO radius of 0.02 at Solid Eleven's 1/64 scale):
+// these tests draw each such section for a few frames and compare.
+
+use crate::panels::inspector::{
+    ambient_occlusion, clamp_fog_far, clamp_fog_near, light_card, scene_post, scene_shadows,
+    scene_stereo, slot_colors,
+};
+
+/// Run `n` frames (a `Harness::run` stops at the first settled one).
+fn frames<S>(h: &mut Harness<'_, S>, n: usize) {
+    for _ in 0..n {
+        h.run_steps(1);
+    }
+}
+
+#[test]
+fn a_hand_written_water_material_is_not_altered_by_being_shown() {
+    let hand = trino_scene::WaterDef {
+        flow_speed: (3.5, -0.123456),
+        detail_flow: (-9.0, 0.25),
+        wave_amplitude: 0.03517,
+        wave_frequency: 0.01,
+        ripple_responsiveness: 3.7,
+    };
+    let mut h = Harness::new_ui_state(
+        |ui, s: &mut MatState| {
+            if water_editor(ui, &mut s.def.water) {
+                s.changes += 1;
+            }
+        },
+        MatState {
+            def: MaterialDef {
+                water: Some(hand),
+                ..MaterialDef::default()
+            },
+            changes: 0,
+        },
+    );
+    frames(&mut h, 4);
+    assert_eq!(h.state().def.water, Some(hand));
+    assert_eq!(h.state().changes, 0);
+}
+
+#[test]
+fn a_hand_written_material_keeps_its_detail_scale_and_gloss() {
+    let textures = vec!["sprites/brick".to_string()];
+    let def = MaterialDef {
+        detail: Some(trino_scene::DetailDef {
+            texture: "sprites/brick".into(),
+            scale_log2: 200,
+        }),
+        ..MaterialDef::default()
+    };
+    let mut h = Harness::new_ui_state(
+        |ui, s: &mut MatState| {
+            if material_editor(ui, &mut s.def, &textures) {
+                s.changes += 1;
+            }
+        },
+        MatState {
+            def: def.clone(),
+            changes: 0,
+        },
+    );
+    // (The scale's label shifts 1 << 200 if it trusted the value: no panic.)
+    frames(&mut h, 3);
+    assert_eq!(h.state().def, def);
+    assert_eq!(h.state().changes, 0);
+}
+
+#[test]
+fn unticking_water_remembers_its_tuning_for_the_session() {
+    let mut h = Harness::new_ui_state(
+        |ui, s: &mut MatState| {
+            if water_editor(ui, &mut s.def.water) {
+                s.changes += 1;
+            }
+        },
+        MatState {
+            def: MaterialDef::default(),
+            changes: 0,
+        },
+    );
+    h.run();
+    h.get_by_label("Water surface").click();
+    h.run();
+    let tuned = trino_scene::WaterDef {
+        wave_amplitude: 0.2,
+        flow_speed: (1.5, -0.5),
+        ..trino_scene::WaterDef::default()
+    };
+    h.state_mut().def.water = Some(tuned);
+    h.run();
+    h.get_by_label("Water surface").click();
+    h.run();
+    assert_eq!(h.state().def.water, None);
+    h.get_by_label("Water surface").click();
+    h.run();
+    assert_eq!(h.state().def.water, Some(tuned), "the tuning came back");
+}
+
+#[test]
+fn a_hand_written_scene_light_is_not_altered_by_being_shown() {
+    let hand = trino_scene::LightDef {
+        // Pointing up (a fill from below) and not a unit vector.
+        dir: [0.3, 0.9, 0.2],
+        ambient: 1.4,
+        rim: 3.0,
+        ..trino_scene::LightDef::default()
+    };
+    let mut h = Harness::new_ui_state(|ui, l: &mut trino_scene::LightDef| light_card(ui, l), hand);
+    frames(&mut h, 4);
+    assert_eq!(*h.state(), hand);
+}
+
+#[test]
+fn the_azimuth_slider_leaves_an_upward_lights_elevation_alone() {
+    let hand = trino_scene::LightDef {
+        dir: [0.3, 0.9, 0.2],
+        ..trino_scene::LightDef::default()
+    };
+    let elevation = |d: [f32; 3]| {
+        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        (-d[1] / len).asin().to_degrees()
+    };
+    let before = elevation(hand.dir);
+    assert!(before < -60.0, "{before}: an upward light");
+    let mut h = Harness::new_ui_state(|ui, l: &mut trino_scene::LightDef| light_card(ui, l), hand);
+    h.run();
+    h.get_by_label("Light azimuth").focus();
+    h.run();
+    h.key_press(eframe::egui::Key::ArrowRight);
+    h.run();
+    let after = h.state().dir;
+    assert_ne!(after, hand.dir, "the azimuth moved");
+    assert!(
+        (elevation(after) - before).abs() < 0.01,
+        "elevation {before} became {}",
+        elevation(after)
+    );
+}
+
+#[test]
+fn hand_written_ao_shadows_stereo_and_post_settings_are_not_altered_by_being_shown() {
+    use trino_scene::{AmbientOcclusionDef, BloomDef, PostDef, ShadowsDef, StereoDef};
+    let ao = AmbientOcclusionDef {
+        radius: 0.02,
+        intensity: 3.0,
+        bias: 0.00042,
+        ..AmbientOcclusionDef::default()
+    };
+    let mut h = Harness::new_ui_state(
+        |ui, s: &mut Option<AmbientOcclusionDef>| ambient_occlusion(ui, s),
+        Some(ao),
+    );
+    frames(&mut h, 4);
+    assert_eq!(*h.state(), Some(ao));
+
+    let shadows = ShadowsDef {
+        distance: 0.5,
+        soft_growth: 9.0,
+        fade_distance: 2000.0,
+        ..ShadowsDef::default()
+    };
+    let mut h = Harness::new_ui_state(
+        |ui, s: &mut Option<ShadowsDef>| scene_shadows(ui, s, None),
+        Some(shadows),
+    );
+    frames(&mut h, 4);
+    assert_eq!(*h.state(), Some(shadows));
+
+    let stereo = StereoDef {
+        max_separation: 20.0,
+        convergence: 0.01,
+        budget_us: 500,
+        ..StereoDef::default()
+    };
+    let mut h = Harness::new_ui_state(
+        |ui, s: &mut Option<StereoDef>| scene_stereo(ui, s, None),
+        Some(stereo),
+    );
+    frames(&mut h, 4);
+    assert_eq!(*h.state(), Some(stereo));
+
+    let post = PostDef {
+        exposure: 0.0,
+        bloom: Some(BloomDef {
+            threshold: 9.0,
+            intensity: 7.0,
+            radius: 2.0,
+        }),
+        grading_to: Some("luts/x".into()),
+        grading_mix: 4.0,
+        vignette: 2.0,
+        grain: -1.0,
+        ..PostDef::default()
+    };
+    let mut h = Harness::new_ui_state(
+        |ui, s: &mut Option<PostDef>| scene_post(ui, s, &[]),
+        Some(post.clone()),
+    );
+    frames(&mut h, 4);
+    assert_eq!(*h.state(), Some(post));
+}
+
+#[test]
+fn the_shadows_card_edits_soft_growth_and_fade_height() {
+    use trino_scene::ShadowsDef;
+    let mut h = Harness::new_ui_state(
+        |ui, s: &mut Option<ShadowsDef>| scene_shadows(ui, s, None),
+        Some(ShadowsDef::default()),
+    );
+    h.run();
+    assert!(h.query_by_label("Soft growth").is_some());
+    assert!(h.query_by_label("Fade height").is_some());
+    h.state_mut().as_mut().unwrap().soft_growth = 0.5;
+    h.state_mut().as_mut().unwrap().fade_distance = 3.0;
+    h.run();
+    h.get_by_label("Reset to defaults").click();
+    h.run();
+    let s = h.state().unwrap();
+    assert_eq!((s.soft_growth, s.fade_distance), (0.0, 0.0));
+}
+
+#[test]
+fn fog_edits_keep_near_non_negative_and_far_past_it() {
+    use trino_scene::FogDef;
+    let fog = |near, far| FogDef {
+        color: [0; 3],
+        near,
+        far,
+    };
+    let mut f = fog(-5.0, 40.0);
+    clamp_fog_near(&mut f);
+    assert_eq!((f.near, f.far), (0.0, 40.0));
+    let mut f = fog(50.0, 40.0);
+    clamp_fog_near(&mut f);
+    assert!(f.near < f.far && f.near >= 0.0, "{f:?}");
+    let mut f = fog(12.0, 5.0);
+    clamp_fog_far(&mut f);
+    assert!(f.far > f.near, "{f:?}");
+    let mut f = fog(12.0, f32::NAN);
+    clamp_fog_far(&mut f);
+    assert!(f.far > f.near, "{f:?}");
+    let mut f = fog(f32::NAN, 10.0);
+    clamp_fog_near(&mut f);
+    assert_eq!(f.near, 0.0);
+    // A far smaller than the gap leaves 0 as the only start that fits.
+    let mut f = fog(3.0, 0.05);
+    clamp_fog_near(&mut f);
+    assert_eq!(f.near, 0.0);
+    // In range: untouched.
+    let mut f = fog(12.0, 40.0);
+    clamp_fog_near(&mut f);
+    clamp_fog_far(&mut f);
+    assert_eq!((f.near, f.far), (12.0, 40.0));
+}
+
+/// An RGBA tint edited through the picker: showing it changes nothing, and an
+/// edit of only the alpha keeps the RGB bytes, at low alpha and at 0 (a
+/// premultiplied round trip saved them drifted or black).
+#[test]
+fn a_tint_keeps_its_color_when_only_its_alpha_changes() {
+    use eframe::egui::ecolor::Hsva;
+    for alpha in [255u8, 128, 10, 0] {
+        let rgba = [200u8, 90, 30, alpha];
+        let mut h = Harness::new_ui_state(
+            |ui, c: &mut ([u8; 4], usize)| {
+                if crate::theme::color_rgba(ui, &mut c.0) {
+                    c.1 += 1;
+                }
+            },
+            (rgba, 0usize),
+        );
+        frames(&mut h, 3);
+        assert_eq!(
+            *h.state(),
+            (rgba, 0),
+            "showing alpha {alpha} changes nothing"
+        );
+
+        // The picker's alpha slider moves `a` and nothing else.
+        let before = Hsva::from_srgba_unmultiplied(rgba);
+        for a in [0.0, 0.04, 0.5, 1.0] {
+            let mut out = rgba;
+            crate::theme::apply_hsva_edit(&mut out, before, Hsva { a, ..before });
+            assert_eq!(out[..3], rgba[..3], "alpha {alpha} to {a}: RGB kept");
+            assert_eq!(out[3], (a * 255.0).round() as u8);
+        }
+        // A hue or value edit writes the new color.
+        let mut out = rgba;
+        crate::theme::apply_hsva_edit(&mut out, before, Hsva { h: 0.5, ..before });
+        assert_ne!(out[..3], rgba[..3]);
+    }
+}
+
+#[test]
+fn clicking_the_color_slot_already_chosen_keeps_its_color() {
+    use trino_scene::{ModelComponent, SlotColor, SlotColorDef};
+    let mut m = ModelComponent::new("models/x");
+    m.palette = vec![SlotColorDef {
+        slot: 1,
+        color: SlotColor::Rgb([10, 20, 30]),
+    }];
+    let semantic: Vec<(String, trino_core::Color)> = Vec::new();
+    let sim = std::collections::BTreeMap::new();
+    let mut h = Harness::new_ui_state(
+        |ui, m: &mut ModelComponent| {
+            slot_colors(
+                ui,
+                m,
+                0b10,
+                &semantic,
+                &sim,
+                trino_core::access::CvdMode::Off,
+            )
+        },
+        m,
+    );
+    h.run();
+    h.get_by_label("Slot 1 color").click();
+    h.run();
+    h.get_by_role_and_label(Role::Button, "Color").click();
+    h.run();
+    assert_eq!(
+        h.state().palette[0].color,
+        SlotColor::Rgb([10, 20, 30]),
+        "re-picking Color did not reset it to white"
+    );
+}

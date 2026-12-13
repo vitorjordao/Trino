@@ -25,6 +25,7 @@ trino-asset-pipeline = { path = "crates/asset-pipeline" }
 trino-scene = { path = "crates/scene" }
 trino-runner-pc = { path = "crates/runner-pc" }
 trino-scaffold = { path = "crates/scaffold" }
+trino-install = { path = "crates/install" }
 trino-trace = { path = "crates/trace" }
 trino-net = { path = "crates/net" }
 hello-sprite = { path = "examples/hello-sprite" }

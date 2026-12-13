@@ -4073,7 +4073,26 @@ impl egui_dock::TabViewer for TabView<'_> {
                     match a {
                         ViewAction::Select(p) => app.cmds.push(Cmd::Select(p)),
                         ViewAction::ToggleSelect(p) => app.cmds.push(Cmd::ToggleSelect(p)),
-                        ViewAction::SelectMany(ps) => app.cmds.push(Cmd::SelectMany(ps)),
+                        ViewAction::SelectMany(mut ps, add) => {
+                            // Shift or Ctrl: the box joins the selection,
+                            // which keeps its active entity.
+                            if add {
+                                let mut all: Vec<Vec<usize>> = app
+                                    .doc
+                                    .selected
+                                    .iter()
+                                    .chain(app.doc.extra.iter())
+                                    .cloned()
+                                    .collect();
+                                for p in ps {
+                                    if !all.contains(&p) {
+                                        all.push(p);
+                                    }
+                                }
+                                ps = all;
+                            }
+                            app.cmds.push(Cmd::SelectMany(ps));
+                        }
                         ViewAction::SetTransform(path, t) => {
                             // Multi-select: the others follow the active
                             // entity's world move (position only).

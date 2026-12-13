@@ -68,6 +68,10 @@ mod theme;
 mod ui_screens;
 #[cfg(test)]
 mod ui_tests;
+#[cfg(test)]
+mod ui_tests_anim;
+#[cfg(test)]
+mod ui_tests_inspector;
 mod viewport;
 #[cfg(test)]
 mod widget_tests;

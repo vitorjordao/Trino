@@ -23,6 +23,12 @@ pub struct OrbitCam {
     pub ortho: bool,
     /// Fly mode (RMB + WASD/QE) speed, world units per second.
     pub fly_speed: f32,
+    /// Flythrough velocity (world units per second), eased toward what the
+    /// keys ask: starts and stops are soft, as in Unity.
+    fly_vel: Vec3,
+    /// Seconds the flythrough keys have been held: the speed grows by
+    /// [`FLY_ACCEL`] per second.
+    fly_held: f32,
     goal_target: Vec3,
     goal_yaw: f32,
     goal_pitch: f32,
@@ -31,10 +37,26 @@ pub struct OrbitCam {
 
 /// Pitch limit: just short of the poles, where `look_at` has no up.
 pub const MAX_PITCH: f32 = 1.54;
-/// Radians of orbit per pixel dragged (the view and the axis widget alike).
-const ORBIT_PER_PX: f32 = 0.008;
-/// Fly mode: Shift multiplies the speed by this.
-pub const FLY_BOOST: f32 = 2.5;
+/// Radians of orbit per pixel dragged over the view, and of mouselook in
+/// the flythrough: Unity's Scene view turns 0.003 rad per pixel in both.
+pub const ORBIT_PER_PX: f32 = 0.003;
+/// Radians per pixel dragged on the axis widget (a small target: a short
+/// drag turns the view a long way).
+pub const WIDGET_ORBIT_PER_PX: f32 = 0.008;
+/// Flythrough: Shift multiplies the speed by this (Unity's 5).
+pub const FLY_BOOST: f32 = 5.0;
+/// Flythrough: the speed multiplies by this for every second the keys are
+/// held (Unity's camera acceleration), up to [`FLY_ACCEL_MAX`] times.
+pub const FLY_ACCEL: f32 = 1.8;
+pub const FLY_ACCEL_MAX: f32 = 16.0;
+/// Flythrough: how fast the velocity follows the keys (1/s).
+const FLY_EASE: f32 = 14.0;
+/// The slowest and fastest flythrough speed the wheel sets (world units
+/// per second).
+pub const FLY_SPEED_RANGE: (f32, f32) = (0.25, 200.0);
+/// Alt + right drag: the orbit distance changes by this share per pixel
+/// (Unity's 0.3 %; Shift triples it).
+const ZOOM_DRAG_PER_PX: f32 = 0.003;
 /// Near-orthographic mode: the eye backs off to at least this far (world
 /// units), and at least `ORTHO_FACTOR` times the orbit distance.
 const ORTHO_MIN_PULL: f32 = 2000.0;
@@ -107,6 +129,8 @@ impl Default for OrbitCam {
             fov: 55f32.to_radians(),
             ortho: false,
             fly_speed: 6.0,
+            fly_vel: Vec3::ZERO,
+            fly_held: 0.0,
             goal_target: Vec3::ZERO,
             goal_yaw: 0.0,
             goal_pitch: 0.0,
@@ -249,9 +273,19 @@ impl OrbitCam {
         moving
     }
 
+    /// Orbit around the target by a drag over the view, as Unity's
+    /// Alt + left drag does: what faces the viewer follows the pointer
+    /// (drag right and the eye goes around to the left; drag down and it
+    /// rises).
     pub fn orbit(&mut self, delta: Vec2) {
-        self.goal_yaw += delta.x * ORBIT_PER_PX;
-        self.goal_pitch = (self.goal_pitch + delta.y * ORBIT_PER_PX).clamp(-MAX_PITCH, MAX_PITCH);
+        self.orbit_by(delta, ORBIT_PER_PX);
+    }
+
+    /// [`orbit`](Self::orbit) at `per_px` radians per pixel (the axis
+    /// widget turns faster than the view).
+    pub fn orbit_by(&mut self, delta: Vec2, per_px: f32) {
+        self.goal_yaw -= delta.x * per_px;
+        self.goal_pitch = (self.goal_pitch + delta.y * per_px).clamp(-MAX_PITCH, MAX_PITCH);
         // Orbit responds immediately (smoothing only on discrete moves).
         self.yaw = self.goal_yaw;
         self.pitch = self.goal_pitch;
@@ -271,38 +305,110 @@ impl OrbitCam {
         self.goal_dist = (self.goal_dist * (-scroll * 0.0015).exp()).clamp(0.3, 600.0);
     }
 
-    /// Alt + RMB drag: dolly by a vertical drag (up = in), immediately.
-    pub fn dolly(&mut self, dy: f32) {
-        self.goal_dist = (self.goal_dist * (dy * 0.01).exp()).clamp(0.3, 600.0);
+    /// Alt + right drag, as in Unity: the drag's longer axis decides —
+    /// right or down zooms in, left or up zooms out — immediately. `fast`
+    /// (Shift) triples it.
+    pub fn zoom_drag(&mut self, delta: Vec2, fast: bool) {
+        let along = if delta.x.abs() > delta.y.abs() {
+            delta.x
+        } else {
+            delta.y
+        };
+        let amount = along.signum() * delta.length() * if fast { 3.0 } else { 1.0 };
+        self.goal_dist = (self.goal_dist * (-amount * ZOOM_DRAG_PER_PX).exp()).clamp(0.3, 600.0);
         self.dist = self.goal_dist;
     }
 
-    /// Fly mode mouselook: turn the view around the eye (mouse right turns
+    /// Flythrough mouselook: turn the view around the eye (mouse right turns
     /// right, mouse up looks up); the orbit target moves, the eye stays.
     pub fn look(&mut self, delta: Vec2) {
         self.settle();
         let eye = self.eye();
-        self.yaw -= delta.x * ORBIT_PER_PX * 0.5;
-        self.pitch = (self.pitch + delta.y * ORBIT_PER_PX * 0.5).clamp(-MAX_PITCH, MAX_PITCH);
+        self.yaw -= delta.x * ORBIT_PER_PX;
+        self.pitch = (self.pitch + delta.y * ORBIT_PER_PX).clamp(-MAX_PITCH, MAX_PITCH);
         self.target = eye - Self::offset(self.yaw, self.pitch) * self.dist;
         self.snap_goals();
     }
 
-    /// Fly mode movement: `dir` is (right, world up, forward) in -1..=1,
-    /// forward along the view vector. Moves eye and target together.
-    pub fn fly(&mut self, dir: Vec3, dt: f32, boost: bool) {
-        self.settle();
+    /// The view's right and forward vectors and the world's up: what a
+    /// flythrough direction (right, up, forward) moves along.
+    fn fly_axes(&self) -> (Vec3, Vec3, Vec3) {
         let forward = -Self::offset(self.yaw, self.pitch);
         let right = Vec3::new(self.yaw.cos(), 0.0, self.yaw.sin());
+        (right, Vec3::new(0.0, 1.0, 0.0), forward)
+    }
+
+    /// Flythrough movement at a constant speed: `dir` is (right, world up,
+    /// forward) in -1..=1, forward along the view vector. Moves eye and
+    /// target together. [`fly_step`](Self::fly_step) is the eased,
+    /// accelerating one the Scene view drives.
+    pub fn fly(&mut self, dir: Vec3, dt: f32, boost: bool) {
+        self.settle();
+        let (right, up, forward) = self.fly_axes();
         let speed = self.fly_speed * if boost { FLY_BOOST } else { 1.0 };
-        let step = (right * dir.x + Vec3::new(0.0, dir.y, 0.0) + forward * dir.z) * (speed * dt);
+        let step = (right * dir.x + up * dir.y + forward * dir.z) * (speed * dt);
         self.target += step;
         self.snap_goals();
     }
 
+    /// One frame of the flythrough, as Unity's: the velocity eases toward
+    /// `dir` (right, world up, forward; zero lets it coast to a stop) at the
+    /// fly speed, which grows while the keys stay held ([`FLY_ACCEL`]) and
+    /// with `boost` (Shift, [`FLY_BOOST`]). Returns true while the camera
+    /// still moves.
+    pub fn fly_step(&mut self, dir: Vec3, dt: f32, boost: bool) -> bool {
+        let len = dir.dot(dir).sqrt();
+        let want = if len > 0.0 {
+            self.fly_held += dt;
+            let accel = FLY_ACCEL.powf(self.fly_held).min(FLY_ACCEL_MAX);
+            let speed = self.fly_speed * accel * if boost { FLY_BOOST } else { 1.0 };
+            let (right, up, forward) = self.fly_axes();
+            (right * dir.x + up * dir.y + forward * dir.z) * (speed / len)
+        } else {
+            self.fly_held = 0.0;
+            Vec3::ZERO
+        };
+        let k = 1.0 - (-dt * FLY_EASE).exp();
+        self.fly_vel = self.fly_vel + (want - self.fly_vel) * k;
+        let v = self.fly_vel;
+        if len == 0.0 && v.dot(v) < 1e-6 {
+            self.fly_vel = Vec3::ZERO;
+            return false;
+        }
+        self.settle();
+        self.target += v * dt;
+        self.snap_goals();
+        true
+    }
+
+    /// Stop the flythrough at once (the view lost the pointer or the keys).
+    pub fn fly_stop(&mut self) {
+        self.fly_vel = Vec3::ZERO;
+        self.fly_held = 0.0;
+    }
+
+    /// The flythrough's speed right now, world units per second.
+    pub fn fly_velocity(&self) -> f32 {
+        self.fly_vel.dot(self.fly_vel).sqrt()
+    }
+
     /// Scroll while flying: change the fly speed (scroll up = faster).
     pub fn fly_speed_scroll(&mut self, scroll: f32) {
-        self.fly_speed = (self.fly_speed * (scroll * 0.003).exp()).clamp(0.25, 200.0);
+        self.fly_speed =
+            (self.fly_speed * (scroll * 0.003).exp()).clamp(FLY_SPEED_RANGE.0, FLY_SPEED_RANGE.1);
+    }
+
+    /// Pan by an arrow key, as Unity does in an orthographic view (where
+    /// moving along the view shows nothing): `dir` is (right, up) in
+    /// -1..=1, at the fly speed scaled to the view's size.
+    pub fn pan_keys(&mut self, dir: Vec2, dt: f32, boost: bool) {
+        self.settle();
+        let view = self.camera().view();
+        let right = Vec3::new(view.m[0][0], view.m[0][1], view.m[0][2]);
+        let up = Vec3::new(view.m[1][0], view.m[1][1], view.m[1][2]);
+        let speed = self.dist * if boost { FLY_BOOST } else { 1.0 };
+        self.target += (right * dir.x + up * dir.y) * (speed * dt);
+        self.snap_goals();
     }
 
     /// Finish any easing at once (fly mode takes over from the goals).
@@ -357,6 +463,17 @@ impl OrbitCam {
         self.goal_dist = dist;
         self.goal_pitch = (d.y / dist).clamp(-1.0, 1.0).asin();
         self.goal_yaw = d.x.atan2(-d.z);
+    }
+
+    /// The view's rotation as an entity's Euler angles (degrees, the
+    /// scene's convention): an object given it faces where the view looks
+    /// (its +Z along the view, +Y up). GameObject › Align With View.
+    pub fn rotation_deg(&self) -> [f32; 3] {
+        let m = self.camera().view().m;
+        // The view matrix's rows are the camera's right, up and forward:
+        // its transpose is the camera's own rotation.
+        let rot: M3 = std::array::from_fn(|i| std::array::from_fn(|j| m[j][i]));
+        m3_euler(&rot, [0.0; 3])
     }
 }
 
@@ -1535,7 +1652,7 @@ mod tests {
     #[test]
     fn orbit_camera_views_take_the_short_way_and_match_a_game_camera() {
         let mut cam = OrbitCam::default();
-        cam.orbit(Vec2::new((3.0 - cam.yaw) / 0.008, 0.0));
+        cam.orbit(Vec2::new(-(3.0 - cam.yaw) / ORBIT_PER_PX, 0.0));
         assert!((cam.yaw - 3.0).abs() < 1e-4);
         // -3.0 rad is 0.28 rad away going forward through +π, not 6 rad back.
         cam.view_from(-3.0, 0.2);
@@ -1621,7 +1738,7 @@ mod tests {
         let mut cam = OrbitCam::default();
         let (yaw, pitch, target, dist) = (cam.yaw, cam.pitch, cam.target, cam.dist);
         cam.orbit(Vec2::new(50.0, -25.0));
-        assert!((cam.yaw - (yaw + 50.0 * ORBIT_PER_PX)).abs() < 1e-6);
+        assert!((cam.yaw - (yaw - 50.0 * ORBIT_PER_PX)).abs() < 1e-6);
         assert!((cam.pitch - (pitch - 25.0 * ORBIT_PER_PX)).abs() < 1e-6);
         // Immediate, around the same target, at the same distance.
         assert!(!cam.step(1.0 / 60.0), "an orbit doesn't ease");
@@ -1641,9 +1758,186 @@ mod tests {
                 .1
         };
         assert!((tip(&cam, 0) - c).x > 20.0, "front view: +X to the right");
-        cam.orbit(Vec2::new(std::f32::consts::FRAC_PI_2 / ORBIT_PER_PX, 0.0));
+        // A drag to the left brings what was on the right to the front,
+        // as turning a globe by hand does.
+        cam.orbit(Vec2::new(-std::f32::consts::FRAC_PI_2 / ORBIT_PER_PX, 0.0));
         assert!((tip(&cam, 0) - c).length() < 1.0, "{:?}", tip(&cam, 0));
         assert!((tip(&cam, 2) - c).x.abs() > 20.0);
+        // The widget turns the same way, faster.
+        let mut slow = OrbitCam::default();
+        let mut fast = OrbitCam::default();
+        slow.orbit(Vec2::new(10.0, 0.0));
+        fast.orbit_by(Vec2::new(10.0, 0.0), WIDGET_ORBIT_PER_PX);
+        let yaw = OrbitCam::default().yaw;
+        assert!(fast.yaw < slow.yaw && slow.yaw < yaw);
+    }
+
+    /// Unity's Alt + left drag: what faces the viewer follows the pointer.
+    #[test]
+    fn orbit_drags_the_front_of_the_scene_with_the_pointer() {
+        let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 360.0));
+        let mut cam = OrbitCam::default();
+        cam.snap_to_axis(5);
+        while cam.step(0.1) {}
+        // A point between the eye and the target: on the front of whatever
+        // the view orbits.
+        let front = cam.target + (cam.eye() - cam.target) * 0.25;
+        let at = |cam: &OrbitCam| {
+            Proj::new(&cam.camera(), (640, 360), rect)
+                .project(front)
+                .unwrap()
+        };
+        let start = at(&cam);
+        cam.orbit(Vec2::new(60.0, 0.0));
+        assert!(
+            at(&cam).x > start.x + 5.0,
+            "drag right: the front goes right"
+        );
+        let mut cam2 = cam;
+        cam2.orbit(Vec2::new(0.0, 60.0));
+        assert!(
+            at(&cam2).y > at(&cam).y + 5.0,
+            "drag down: the front goes down"
+        );
+        assert!(cam2.eye().y > cam.eye().y, "and the eye rises");
+    }
+
+    /// Unity's Alt + right drag: right or down zooms in, left or up out,
+    /// whichever axis the drag is longer on; Shift is faster.
+    #[test]
+    fn zoom_drag_follows_the_longer_axis() {
+        let mut cam = OrbitCam::default();
+        let dist = cam.dist;
+        cam.zoom_drag(Vec2::new(40.0, 3.0), false);
+        assert!(cam.dist < dist, "right zooms in");
+        assert!(!cam.step(1.0 / 60.0), "immediately");
+        let near = cam.dist;
+        cam.zoom_drag(Vec2::new(2.0, 40.0), false);
+        assert!(cam.dist < near, "down zooms in");
+        cam.zoom_drag(Vec2::new(-80.0, 5.0), false);
+        cam.zoom_drag(Vec2::new(5.0, -80.0), false);
+        assert!(cam.dist > dist, "left and up zoom out");
+        let (mut a, mut b) = (OrbitCam::default(), OrbitCam::default());
+        a.zoom_drag(Vec2::new(30.0, 0.0), false);
+        b.zoom_drag(Vec2::new(30.0, 0.0), true);
+        assert!(b.dist < a.dist, "Shift zooms faster");
+        cam.zoom_drag(Vec2::new(-1.0e6, 0.0), false);
+        assert_eq!(cam.dist, 600.0);
+        cam.zoom_drag(Vec2::new(1.0e6, 0.0), false);
+        assert_eq!(cam.dist, 0.3);
+    }
+
+    /// The flythrough the Scene view drives: soft starts and stops, a speed
+    /// that grows while the keys are held, Shift for a boost.
+    #[test]
+    fn the_flythrough_eases_accelerates_and_coasts_to_a_stop() {
+        let fwd = Vec3::new(0.0, 0.0, 1.0);
+        let dt = 1.0 / 60.0;
+        let mut cam = OrbitCam::default();
+        let eye = cam.eye();
+        assert!(cam.fly_step(fwd, dt, false));
+        let first = cam.fly_velocity();
+        assert!(
+            first > 0.0 && first < cam.fly_speed,
+            "a soft start: {first}"
+        );
+        for _ in 0..30 {
+            cam.fly_step(fwd, dt, false);
+        }
+        let half_second = cam.fly_velocity();
+        assert!(half_second > cam.fly_speed, "{half_second}");
+        for _ in 0..90 {
+            cam.fly_step(fwd, dt, false);
+        }
+        assert!(
+            cam.fly_velocity() > half_second * 1.5,
+            "held keys keep accelerating: {}",
+            cam.fly_velocity()
+        );
+        // It went along the view, and the target with the eye.
+        let view = OrbitCam::default().camera().view();
+        let along = Vec3::new(view.m[2][0], view.m[2][1], view.m[2][2]);
+        let moved = cam.eye() - eye;
+        let len = moved.dot(moved).sqrt();
+        assert!(close(moved * (1.0 / len), along, 1e-3), "{moved:?}");
+        assert!(close(
+            cam.eye() - cam.target,
+            eye - OrbitCam::default().target,
+            1e-3
+        ));
+        // Released: it coasts and stops, and the next start is slow again.
+        let mut frames = 0;
+        while cam.fly_step(Vec3::ZERO, dt, false) {
+            frames += 1;
+            assert!(frames < 600, "the flythrough must come to rest");
+        }
+        assert!(frames > 2, "a soft stop");
+        assert_eq!(cam.fly_velocity(), 0.0);
+        assert!(!cam.step(dt), "nothing left to ease");
+        cam.fly_step(fwd, dt, false);
+        assert!(cam.fly_velocity() < first * 1.01);
+        // The acceleration is capped, and Shift multiplies the speed.
+        let (mut slow, mut fast) = (OrbitCam::default(), OrbitCam::default());
+        for _ in 0..3000 {
+            slow.fly_step(fwd, dt, false);
+            fast.fly_step(fwd, dt, true);
+        }
+        let top = slow.fly_speed * FLY_ACCEL_MAX;
+        assert!((slow.fly_velocity() - top).abs() < top * 0.01);
+        assert!((fast.fly_velocity() - top * FLY_BOOST).abs() < top * FLY_BOOST * 0.01);
+        // A diagonal is no faster than a straight line.
+        let (mut a, mut b) = (OrbitCam::default(), OrbitCam::default());
+        for _ in 0..20 {
+            a.fly_step(fwd, dt, false);
+            b.fly_step(Vec3::new(1.0, 0.0, 1.0), dt, false);
+        }
+        assert!((a.fly_velocity() - b.fly_velocity()).abs() < 1e-3);
+        // Stopping at once (the view lost the pointer).
+        a.fly_stop();
+        assert_eq!(a.fly_velocity(), 0.0);
+    }
+
+    /// GameObject › Align With View: an object given the view's rotation
+    /// faces where the view looks.
+    #[test]
+    fn the_views_rotation_points_an_object_along_the_view() {
+        for (yaw, pitch) in [(0.6, 0.45), (2.5, -0.3), (-1.2, 1.0), (0.0, 0.0)] {
+            let mut cam = OrbitCam::default();
+            cam.view_from(yaw, pitch);
+            while cam.step(0.1) {}
+            let rot = cam.rotation_deg();
+            let m = Mat34::from_rotation_scale_translation(
+                Vec3::new(
+                    rot[0].to_radians(),
+                    rot[1].to_radians(),
+                    rot[2].to_radians(),
+                ),
+                Vec3::ONE,
+                Vec3::ZERO,
+            );
+            let fwd = (cam.target - cam.eye()) * (1.0 / cam.dist);
+            assert!(
+                close(m.transform_dir(Vec3::new(0.0, 0.0, 1.0)), fwd, 0.02),
+                "{yaw} {pitch}: {rot:?}"
+            );
+            let up = m.transform_dir(Vec3::new(0.0, 1.0, 0.0));
+            assert!(up.y > 0.0, "the object stays upright: {up:?}");
+        }
+    }
+
+    /// Arrow keys in an orthographic view pan it (moving along the view
+    /// would show nothing).
+    #[test]
+    fn arrow_keys_pan_an_orthographic_view() {
+        let mut cam = OrbitCam::default();
+        cam.ortho = true;
+        let (eye, target) = (cam.eye(), cam.target);
+        cam.pan_keys(Vec2::new(1.0, 0.0), 0.1, false);
+        let moved = cam.target - target;
+        assert!(moved.dot(moved) > 1e-4);
+        let fwd = target - eye;
+        assert!(moved.dot(fwd).abs() < 1e-2, "in the view plane");
+        assert!(close(cam.eye() - eye, moved, 1e-3));
     }
 
     #[test]
@@ -1777,7 +2071,7 @@ mod tests {
         let right = Vec3::new(view.m[0][0], view.m[0][1], view.m[0][2]);
         let fwd = Vec3::new(view.m[2][0], view.m[2][1], view.m[2][2]);
         // Mouselook: the eye stays, mouse right turns right, mouse up looks up.
-        cam.look(Vec2::new(40.0, 0.0));
+        cam.look(Vec2::new(80.0, 0.0));
         assert!(close(cam.eye(), eye, 1e-3));
         let new_fwd = (cam.target - cam.eye()) * (1.0 / cam.dist);
         assert!(new_fwd.dot(right) > 0.05, "{new_fwd:?}");
@@ -1811,7 +2105,7 @@ mod tests {
         cam.fly_speed_scroll(100.0);
         assert!(cam.fly_speed > speed);
         cam.fly_speed_scroll(-1.0e6);
-        assert_eq!(cam.fly_speed, 0.25);
+        assert_eq!(cam.fly_speed, FLY_SPEED_RANGE.0);
 
         // Flying takes over from an ease in progress instead of fighting it.
         let mut cam = OrbitCam::default();
@@ -1823,14 +2117,8 @@ mod tests {
     }
 
     #[test]
-    fn dolly_and_focus_pivot() {
+    fn framing_an_object_makes_it_the_orbit_pivot() {
         let mut cam = OrbitCam::default();
-        let dist = cam.dist;
-        cam.dolly(-50.0);
-        assert!(cam.dist < dist, "drag up dollies in");
-        assert!(!cam.step(1.0 / 60.0), "immediately");
-        cam.dolly(1.0e5);
-        assert_eq!(cam.dist, 600.0);
         // Framing an object makes it the orbit centre: orbiting afterwards
         // turns around it, at the same distance.
         let center = Vec3::new(4.0, 1.0, -3.0);

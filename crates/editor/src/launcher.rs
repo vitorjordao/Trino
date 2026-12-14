@@ -22,6 +22,9 @@ use crate::theme::{self, c, icon};
 const MAX_WIDTH: f32 = 1040.0;
 /// From this column width on, recent projects sit beside open / create.
 const TWO_COLUMNS: f32 = 860.0;
+/// A recent row's buttons before they were ever measured (the first frame): a
+/// little more than they take, so that frame leaves a gap instead of overflowing.
+const BUTTONS_GUESS: f32 = 104.0;
 
 pub struct Launcher {
     pub recent: RecentProjects,
@@ -302,6 +305,15 @@ impl Launcher {
                         .color(c::TEXT_FAINT),
                 );
             }
+            // What a row's two buttons took on the last frame, their gaps included.
+            // A guessed width was 3 px short: each row then ran past the card's edge
+            // and widened it for the rows below, so the buttons stepped to the right
+            // row by row and the card ran into the next column.
+            let buttons_id = ui.id().with("recent buttons");
+            let buttons_w = ui
+                .data(|d| d.get_temp::<f32>(buttons_id))
+                .unwrap_or(BUTTONS_GUESS);
+            let mut measured = buttons_w;
             for (i, entry) in self.recent.entries.iter().enumerate() {
                 if i > 0 {
                     ui.separator();
@@ -314,8 +326,8 @@ impl Launcher {
                 let exists = entry.path.is_dir();
                 ui.horizontal(|ui| {
                     // Room for the two buttons on the right.
-                    let text_w = (ui.available_width() - 96.0).max(40.0);
-                    ui.vertical(|ui| {
+                    let text_w = (ui.available_width() - buttons_w).max(40.0);
+                    let text = ui.vertical(|ui| {
                         ui.set_width(text_w);
                         ui.add(
                             egui::Label::new(
@@ -344,6 +356,7 @@ impl Launcher {
                             c::WARN
                         }));
                     });
+                    let text_right = text.response.rect.right();
                     let label = format!("Open {name}");
                     let b = ui
                         .add_enabled(exists, egui::Button::new("Open"))
@@ -357,7 +370,12 @@ impl Launcher {
                     if theme::named_icon_button(ui, icon::X, &format!("Forget {name}")).clicked() {
                         forget = Some(entry.path.clone());
                     }
+                    measured = ui.min_rect().right() - text_right;
                 });
+            }
+            if (measured - buttons_w).abs() > 0.25 {
+                ui.data_mut(|d| d.insert_temp(buttons_id, measured));
+                ui.ctx().request_repaint();
             }
         });
         if let Some(p) = forget {

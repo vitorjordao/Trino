@@ -2392,6 +2392,11 @@ cargo test --workspace
 - **egui: a truncating `ComboBox` sizes its text to the space available, not to its
   `.width()`.** A long name pushed the button after it out of the Inspector. Wrap it in
   `theme::fixed_width` (the layout audit catches the next one).
+- **egui: a row wider than its panel widens the panel for every row after it.** The
+  launcher's recent rows reserved a guessed 96 px for two buttons that take 99: each row
+  stepped 3 px further right and the card ran into the next column, with no widget
+  overlap for the layout audit to find. Reserve a measured width (`launcher.rs`), and
+  test lists at a person's length, not two rows.
 - **A probe at a quad's quadrant centers misses a shifted projection.** The first
   `dual screen` probe used the `textured_3d` points, and a 400-wide projection on the
   320-wide bottom screen (a 40 px shift) still landed every probe in the right

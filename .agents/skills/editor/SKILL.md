@@ -853,6 +853,13 @@ the modes too: a kittest click on "Deuteranopia" must pick the first match.
   button after it out of the window (`layout_audit` caught it). Put such a combo in
   `theme::fixed_width(ui, w, ..)`. Don't add `widget_info` to a `Slider`'s response: it is
   the union of the track and its value box, so the audit sees them overlap.
+- **A row that runs past its panel's edge widens the panel for the rows below it.** egui
+  grows a `Ui`'s width to what its children took, so a row that reserved a guessed width
+  for its buttons (3 px short) pushed every later row's buttons a little further right,
+  and with six recent projects the launcher's card ran into the next column. The audit
+  missed it (no two widgets overlapped). Reserve what the buttons measured on the last
+  frame (`launcher.rs`'s `recent buttons`), or lay them out from the right edge; test a
+  list with as many rows as a person has.
 - Impostors in the views: `DrawItem::lod_from`/`lod_at` give a `LodPick`; an impostor
   draws through `Impostor::draw` (a billboard). The N64 Game view uploads the N64 atlas
   (`Project::upload_platform_sprites`) so its regions match the N64 table.

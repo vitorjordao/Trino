@@ -2641,17 +2641,21 @@ fn launcher_lists_recent_projects_opens_and_creates() {
     );
     let recent = tmp.path().join("recent-projects.txt");
     let now = crate::recent::now();
-    std::fs::write(
-        &recent,
-        format!(
-            "{}\t{}\n{}\t{}\n",
-            now - 3600,
-            old.display(),
-            now - 3 * 86_400,
-            gone.display()
-        ),
-    )
-    .unwrap();
+    // Four more folders: a list as long as a person's (the rows must line up).
+    let more = ["kart", "cooked", "cult", "from-hell"];
+    let mut list = format!(
+        "{}\t{}\n{}\t{}\n",
+        now - 3600,
+        old.display(),
+        now - 3 * 86_400,
+        gone.display()
+    );
+    for (i, name) in more.iter().enumerate() {
+        let dir = tmp.path().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        list += &format!("{}\t{}\n", now - (i as u64 + 4) * 86_400, dir.display());
+    }
+    std::fs::write(&recent, list).unwrap();
     std::env::set_current_dir(&repo).unwrap();
     // SAFETY: --ignored --test-threads=1 only (module docs).
     unsafe {
@@ -2695,6 +2699,23 @@ fn launcher_lists_recent_projects_opens_and_creates() {
             true,
             &format!("launcher at {}x{}", size.x, size.y),
         );
+        // Every row's buttons sit at the same place: a row that ran past the
+        // card's edge once pushed each row below it a little further right.
+        let first = (
+            h.get_by_label("Open old-game").rect(),
+            h.get_by_label("Forget old-game").rect(),
+        );
+        for name in more {
+            let open = h.get_by_label(&format!("Open {name}")).rect();
+            let forget = h.get_by_label(&format!("Forget {name}")).rect();
+            assert!(
+                (open.left() - first.0.left()).abs() < 0.5
+                    && (forget.right() - first.1.right()).abs() < 0.5,
+                "{name} at {}x{}: {open:?} {forget:?} against {first:?}",
+                size.x,
+                size.y
+            );
+        }
         last = Some(h);
     }
     let mut h = last.unwrap();

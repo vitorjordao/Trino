@@ -46,6 +46,7 @@ pub mod resolve;
 pub mod saves;
 pub mod services;
 pub mod ship;
+pub mod stamp;
 pub mod texture;
 pub mod tier;
 pub mod ui;
@@ -69,5 +70,6 @@ pub use model::{
 };
 pub use primitive::{Pivot, Primitive, Shape};
 pub use resolve::resolve_source;
+pub use stamp::{Baked, bake_and_stamp, bake_if_stale};
 pub use texture::{BcFormat, N3dsFormat, N64Format};
 pub use tier::{TierBlob, tier_twins};

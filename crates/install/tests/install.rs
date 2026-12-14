@@ -535,6 +535,48 @@ fn update_install_updates_and_rewrites_the_launcher_and_record() {
     assert_eq!(f.builds(), 2);
 }
 
+/// An update stopped while it built (the editor was closed, the machine lost
+/// power) leaves the checkout at the new commit and the old binary. The
+/// next check says so and the next update builds, though no commit is new.
+#[test]
+fn an_update_stopped_before_its_build_finished_is_built_again() {
+    let mut f = fixture();
+    f.install("main");
+    f.remote.commit("a.txt", "two", "add two");
+    // What a killed update leaves: the fast-forward without the build.
+    gitc(f.engine(), 1, &["fetch", "--quiet", "origin"]);
+    gitc(
+        f.engine(),
+        1,
+        &["merge", "--quiet", "--ff-only", "origin/main"],
+    );
+    assert_eq!(f.head(), f.remote.tip("main"));
+    assert_eq!(f.builds(), 1);
+
+    let (rec, s) = check_install(&f.layout, Probe::Remote).unwrap();
+    assert_eq!(s.state, UpdateState::NeedsBuild);
+    assert_ne!(rec.built, f.head());
+
+    // `--no-build` leaves it stale; a real update builds and says so.
+    let a = update_install(&f.layout, Build::Skip, &mut |_| {}).unwrap();
+    assert!(!a.changed);
+    let (_, s) = check_install(&f.layout, Probe::Remote).unwrap();
+    assert_eq!(s.state, UpdateState::NeedsBuild);
+    let a = update_install(&f.layout, build_ok(), &mut |_| {}).unwrap();
+    assert!(a.changed, "a new editor to restart into");
+    assert_eq!(f.builds(), 2);
+    let (rec, s) = check_install(&f.layout, Probe::Remote).unwrap();
+    assert_eq!(s.state, UpdateState::UpToDate);
+    assert_eq!(rec.built, f.head());
+
+    // A failed build rolls the checkout back to the commit that was built.
+    f.remote.commit("b.txt", "three", "add three");
+    assert!(update_install(&f.layout, build_fails(), &mut |_| {}).is_err());
+    let (rec, s) = check_install(&f.layout, Probe::Remote).unwrap();
+    assert_eq!(s.state, UpdateState::Available);
+    assert_eq!(rec.built, f.head());
+}
+
 #[test]
 fn an_install_without_a_build_gets_its_first_one_from_update() {
     let f = fixture();

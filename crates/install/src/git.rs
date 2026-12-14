@@ -143,6 +143,14 @@ pub(crate) fn command(dir: &Path, args: &[&str]) -> Command {
         .args(["-c", "core.quotepath=off"])
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
+        // No helper window either: an empty GIT_ASKPASS stops git before it
+        // looks at core.askPass and SSH_ASKPASS, and Git Credential Manager
+        // is told not to open one. Stored credentials still work.
+        .env("GIT_ASKPASS", "")
+        .env("GCM_INTERACTIVE", "never")
+        // `git status` must not take the index lock of a checkout someone
+        // (or an agent) is committing in.
+        .env("GIT_OPTIONAL_LOCKS", "0")
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE");

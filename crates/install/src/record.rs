@@ -15,6 +15,10 @@ pub struct InstallRecord {
     pub cargo: Option<PathBuf>,
     /// The checkout's HEAD when it was last installed or updated.
     pub commit: String,
+    /// The commit the editor binary was built from, written only after a
+    /// build succeeded. Empty when no build ran (`--no-build`). A HEAD that
+    /// differs from it is an update whose build never finished.
+    pub built: String,
     /// When that was (Unix seconds).
     pub installed_unix: u64,
 }
@@ -31,6 +35,9 @@ impl InstallRecord {
             s.push_str(&format!("cargo = {}\n", c.display()));
         }
         s.push_str(&format!("commit = {}\n", self.commit));
+        if !self.built.is_empty() {
+            s.push_str(&format!("built = {}\n", self.built));
+        }
         s.push_str(&format!("installed_unix = {}\n", self.installed_unix));
         s
     }
@@ -44,6 +51,7 @@ impl InstallRecord {
             url: String::new(),
             cargo: None,
             commit: String::new(),
+            built: String::new(),
             installed_unix: 0,
         };
         for line in text.lines() {
@@ -61,6 +69,7 @@ impl InstallRecord {
                 "url" => r.url = value.to_string(),
                 "cargo" if !value.is_empty() => r.cargo = Some(PathBuf::from(value)),
                 "commit" => r.commit = value.to_string(),
+                "built" => r.built = value.to_string(),
                 "installed_unix" => r.installed_unix = value.parse().unwrap_or(0),
                 _ => {}
             }
@@ -96,6 +105,7 @@ mod tests {
             url: "https://example.com/Trino.git".into(),
             cargo: Some(PathBuf::from("/home/u/.cargo/bin/cargo")),
             commit: "0123456789abcdef0123456789abcdef01234567".into(),
+            built: "0123456789abcdef0123456789abcdef01234567".into(),
             installed_unix: 1_790_000_000,
         }
     }
@@ -106,8 +116,10 @@ mod tests {
         assert_eq!(InstallRecord::parse(&r.to_text()), Some(r));
         let none = InstallRecord {
             cargo: None,
+            built: String::new(),
             ..sample()
         };
+        assert!(!none.to_text().contains("built"));
         assert_eq!(InstallRecord::parse(&none.to_text()), Some(none));
     }
 

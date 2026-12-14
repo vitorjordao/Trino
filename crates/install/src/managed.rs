@@ -330,6 +330,7 @@ pub fn install(
         git::clone(parent, &url, &opts.channel, engine, progress)?;
     }
     build::run(engine, &opts.build, progress)?;
+    let head = engine_state(engine)?.commit;
     let cargo = resolve_cargo(&opts.cargo);
     write_launcher(layout, Some(&cargo))?;
     progress(&format!("wrote {}", layout.launcher.display()));
@@ -341,11 +342,24 @@ pub fn install(
         channel: opts.channel.clone(),
         url,
         cargo: Some(cargo),
-        commit: engine_state(engine)?.commit,
+        built: if opts.build == Build::Skip {
+            String::new()
+        } else {
+            head.clone()
+        },
+        commit: head,
         installed_unix: now_unix(),
     };
     record.save(&layout.record)?;
     Ok(record)
+}
+
+/// The editor binary was built from another commit than `head`: an update
+/// (or an install over an old checkout) moved the checkout and was stopped,
+/// or failed, before its build finished. An install that never built
+/// (`--no-build`) is not stale: it has no binary to be wrong.
+fn build_is_stale(record: &InstallRecord, head: &str) -> bool {
+    !record.built.is_empty() && record.built != head
 }
 
 /// The installed record and where its channel stands. When the channel was
@@ -367,12 +381,17 @@ pub fn check_install(
         record.save(&layout.record)?;
         status = check(&record.engine, &record.channel, probe)?;
     }
+    if status.state == UpdateState::UpToDate && build_is_stale(&record, &status.current) {
+        status.state = UpdateState::NeedsBuild;
+    }
     Ok((record, status))
 }
 
 /// Update the install: check (following `main` when the channel is gone),
 /// then [`apply`] with `force`, then rewrite the launcher and the record.
-/// An install made with `--no-build` gets its first build here.
+/// An install made with `--no-build` gets its first build here, and one
+/// whose last update never finished building is built again (reported as a
+/// change: there is a new editor to restart into).
 pub fn update_install(
     layout: &Layout,
     build: Build,
@@ -386,16 +405,27 @@ pub fn update_install(
         build: build.clone(),
         force: true,
     };
-    let applied = apply(&record.engine, &record.channel, &opts, progress)?;
-    if !applied.changed && !layout.editor_binary().is_file() {
-        progress("the editor is not built yet");
+    let mut applied = apply(&record.engine, &record.channel, &opts, progress)?;
+    let head = engine_state(&record.engine)?.commit;
+    let stale = build_is_stale(&record, &head);
+    if !applied.changed && (stale || !layout.editor_binary().is_file()) {
+        progress(if stale {
+            "the editor was not built from this commit yet"
+        } else {
+            "the editor is not built yet"
+        });
         build::run(&record.engine, &build, progress)?;
+        applied.changed = stale && build != Build::Skip;
     }
     if let Build::Cargo { cargo } = &build {
         record.cargo = Some(resolve_cargo(cargo));
     }
     write_launcher(layout, record.cargo.as_deref())?;
-    record.commit = engine_state(&record.engine)?.commit;
+    // (Every build above succeeded, or this line is not reached.)
+    if build != Build::Skip {
+        record.built = head.clone();
+    }
+    record.commit = head;
     record.installed_unix = now_unix();
     record.save(&layout.record)?;
     Ok(applied)

@@ -49,6 +49,11 @@ pub enum UpdateState {
     Available,
     /// `origin` has no such branch (any more).
     ChannelGone,
+    /// A managed install whose checkout is at the channel's tip, but whose
+    /// editor was built from another commit: an update that was stopped
+    /// while it built. Only [`check_install`](crate::check_install) reports
+    /// it; an update builds again.
+    NeedsBuild,
 }
 
 impl UpdateState {
@@ -59,6 +64,7 @@ impl UpdateState {
             UpdateState::Ahead => "ahead",
             UpdateState::Available => "available",
             UpdateState::ChannelGone => "channel-gone",
+            UpdateState::NeedsBuild => "needs-build",
         }
     }
 }
@@ -289,7 +295,7 @@ pub fn apply(
         UpdateState::ChannelGone => {
             return Err(format!("origin has no branch `{channel}` any more"));
         }
-        UpdateState::UpToDate | UpdateState::Ahead => {
+        UpdateState::UpToDate | UpdateState::Ahead | UpdateState::NeedsBuild => {
             progress("already up to date");
             let s = short(&status.current);
             return Ok(Applied {

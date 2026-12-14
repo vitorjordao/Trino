@@ -287,6 +287,11 @@ fn update_check(layout: &Layout, json: bool) -> Result<(), String> {
             s.channel
         ),
         ChannelGone => println!("origin has no branch `{}` any more.", s.channel),
+        NeedsBuild => println!(
+            "The checkout is up to date ({}), but the editor was not built from it: \
+             the last update did not finish. Run `cargo xtask update` to build it.",
+            s.channel
+        ),
         Available => {
             let n = s
                 .behind

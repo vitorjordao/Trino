@@ -57,6 +57,7 @@ pub(crate) fn run(
         }
     };
     cmd.current_dir(engine);
+    let parked = park_running_binary(engine);
     let label = match build {
         Build::Cargo { cargo } => format!("{} build --release -p trino-editor", cargo.display()),
         Build::Command(argv) => argv.join(" "),
@@ -70,13 +71,41 @@ pub(crate) fn run(
         }
         tail.push(line.to_string());
         progress(line);
-    })?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "the build failed ({status}); last lines:\n{}",
-            tail.join("\n")
-        ))
+    });
+    match status {
+        Ok(s) if s.success() => Ok(()),
+        other => {
+            // The build that never started, or failed: the editor that was
+            // there comes back (over whatever a failed link left).
+            if let Some((old, binary)) = parked {
+                let _ = std::fs::remove_file(&binary);
+                let _ = std::fs::rename(old, binary);
+            }
+            let status = other?;
+            Err(format!(
+                "the build failed ({status}); last lines:\n{}",
+                tail.join("\n")
+            ))
+        }
     }
+}
+
+/// Windows refuses to write over a running program, and the editor that
+/// asked for the update is the program the build links. It can be renamed
+/// while it runs, so the old binary steps aside (`trino-editor.old.exe`) and
+/// the build writes a new file; a failed build puts it back. Nothing to do
+/// on the other systems, where a running binary can be replaced.
+fn park_running_binary(engine: &Path) -> Option<(PathBuf, PathBuf)> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let release = engine.join("target").join("release");
+    let binary = release.join("trino-editor.exe");
+    let old = release.join("trino-editor.old.exe");
+    if !binary.is_file() {
+        return None;
+    }
+    // (The one a previous update left; it is free once that editor closed.)
+    let _ = std::fs::remove_file(&old);
+    std::fs::rename(&binary, &old).ok().map(|()| (old, binary))
 }

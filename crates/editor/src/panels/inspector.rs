@@ -238,10 +238,21 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                                     .selectable_label(m.path == *name, format!("{g}  {name}"))
                                     .clicked()
                                 {
-                                    m.path = name.clone();
-                                    m.anim = None;
+                                    // Picking the mesh already in use keeps its clip.
+                                    if m.path != *name {
+                                        m.path = name.clone();
+                                        m.anim = None;
+                                    }
                                 }
                             }
+                        })
+                        .response
+                        .widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::WidgetType::ComboBox,
+                                true,
+                                "Model mesh",
+                            )
                         });
                 });
                 if theme::icon_button(ui, icon::ARROW_SQUARE_OUT, "Show asset").clicked() {
@@ -316,9 +327,23 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                         });
                 });
                 if theme::icon_button(ui, icon::PLUS, "New material for this entity").clicked() {
-                    cmds.push(Cmd::Open(Dialog::new_material()));
+                    cmds.push(Cmd::Open(Dialog::new_material_for(path.to_vec())));
                 }
             });
+            // A name the library doesn't have (a typo in a hand-written file,
+            // a deleted material): the entity draws with its default.
+            if let Some(name) = &m.material
+                && !lib.materials.contains_key(name)
+            {
+                ui.horizontal(|ui| {
+                    ui.add_space(64.0);
+                    ui.label(
+                        RichText::new(format!("{} not found: {name}", icon::WARNING))
+                            .size(12.0)
+                            .color(c::WARN),
+                    );
+                });
+            }
             if let Some(name) = m.material.clone()
                 && let Some(def) = lib.materials.get_mut(&name)
             {
@@ -326,7 +351,8 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     egui::CollapsingHeader::new(
                         RichText::new(format!("{}  Edit {name}", icon::PALETTE)).color(c::MATERIAL),
                     )
-                    .id_salt("mat-inline-h")
+                    // One header (and so one id for the editor's memory) per material.
+                    .id_salt(("mat-inline-h", name.as_str()))
                     .default_open(false)
                     .show(ui, |ui| {
                         ui.label(
@@ -397,7 +423,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 });
                 if let Some(a) = &mut m.anim {
                     theme::prop(ui, "Speed", |ui| {
-                        ui.add(egui::Slider::new(&mut a.speed, 0.0..=4.0).suffix("×"));
+                        ui.add(theme::slider(&mut a.speed, 0.0..=4.0).suffix("×"));
                     });
                 }
             }
@@ -511,7 +537,10 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                         .selected_text(&inst.path)
                         .show_ui(ui, |ui| {
                             for name in &prefab_names {
-                                if ui.selectable_label(inst.path == *name, name).clicked() {
+                                // The instance's own source: no change, keep its overrides.
+                                if ui.selectable_label(inst.path == *name, name).clicked()
+                                    && inst.path != *name
+                                {
                                     inst.path = name.clone();
                                     inst.overrides.clear();
                                 }
@@ -683,15 +712,15 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     }
                     ShapeDef::Sphere { radius } => {
                         theme::prop(ui, "Radius", |ui| {
-                            ui.add(egui::DragValue::new(radius).speed(0.02).range(0.01..=100.0));
+                            ui.add(theme::drag(radius).speed(0.02).range(0.01..=100.0));
                         });
                     }
                     ShapeDef::Capsule { radius, height } => {
                         theme::prop(ui, "Radius", |ui| {
-                            ui.add(egui::DragValue::new(radius).speed(0.02).range(0.01..=100.0));
+                            ui.add(theme::drag(radius).speed(0.02).range(0.01..=100.0));
                         });
                         theme::prop(ui, "Height", |ui| {
-                            ui.add(egui::DragValue::new(height).speed(0.02).range(0.01..=100.0));
+                            ui.add(theme::drag(height).speed(0.02).range(0.01..=100.0));
                         });
                     }
                     ShapeDef::Ramp { size, dir } => {
@@ -752,7 +781,12 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     );
                 });
                 theme::prop(ui, "Layer", |ui| {
-                    let current = col.layer.clone().unwrap_or_else(|| layer_names[0].clone());
+                    // Layer 0 is the default; a project's list could be empty.
+                    let current = col
+                        .layer
+                        .clone()
+                        .or_else(|| layer_names.first().cloned())
+                        .unwrap_or_else(|| "default".into());
                     egui::ComboBox::from_id_salt("collider-layer")
                         .selected_text(current.as_str())
                         .show_ui(ui, |ui| {
@@ -796,22 +830,14 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             "Character",
             |ui| {
                 theme::prop(ui, "Height", |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut ch.height)
-                            .speed(0.02)
-                            .range(0.1..=10.0),
-                    );
+                    ui.add(theme::drag(&mut ch.height).speed(0.02).range(0.1..=10.0));
                 });
                 theme::prop(ui, "Radius", |ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut ch.radius)
-                            .speed(0.01)
-                            .range(0.05..=5.0),
-                    );
+                    ui.add(theme::drag(&mut ch.radius).speed(0.01).range(0.05..=5.0));
                 });
                 theme::prop(ui, "Max slope", |ui| {
                     ui.add(
-                        egui::DragValue::new(&mut ch.max_slope_deg)
+                        theme::drag(&mut ch.max_slope_deg)
                             .speed(0.5)
                             .range(0.0..=89.0)
                             .suffix("°"),
@@ -819,7 +845,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 });
                 theme::prop(ui, "Step height", |ui| {
                     ui.add(
-                        egui::DragValue::new(&mut ch.step_height)
+                        theme::drag(&mut ch.step_height)
                             .speed(0.01)
                             .range(0.0..=2.0),
                     );
@@ -930,14 +956,14 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 });
                 theme::prop(ui, "Radius", |ui| {
                     ui.add(
-                        egui::DragValue::new(&mut snd.radius)
+                        theme::drag(&mut snd.radius)
                             .speed(0.1)
                             .range(0.1..=500.0)
                             .suffix(" m"),
                     );
                 });
                 theme::prop(ui, "Volume", |ui| {
-                    ui.add(egui::Slider::new(&mut snd.volume, 0.0..=1.0));
+                    ui.add(theme::slider(&mut snd.volume, 0.0..=1.0));
                 });
                 ui.label(
                     RichText::new(
@@ -1260,6 +1286,7 @@ fn part_source_editor(
                             if ui
                                 .selectable_label(m.material.is_none(), "Default")
                                 .clicked()
+                                && m.material.is_some()
                             {
                                 m.material = None;
                                 changed = true;
@@ -1428,7 +1455,7 @@ pub fn material_editor(ui: &mut egui::Ui, def: &mut MaterialDef, textures: &[Str
     });
     theme::prop(ui, "Gloss", |ui| {
         changed |= ui
-            .add(egui::Slider::new(&mut def.gloss, 0..=255))
+            .add(theme::slider(&mut def.gloss, 0..=255))
             .on_hover_text(
                 "Specular highlights (0 = matte). PC per-pixel lighting only; \
                  consoles ignore it.",
@@ -1519,11 +1546,11 @@ pub fn material_editor(ui: &mut egui::Ui, def: &mut MaterialDef, textures: &[Str
         theme::prop(ui, "Detail scale", |ui| {
             changed |= ui
                 .add(
-                    egui::Slider::new(
+                    theme::slider(
                         &mut d.scale_log2,
                         0..=trino_core::DetailTexture::MAX_SCALE_LOG2,
                     )
-                    .custom_formatter(|v, _| format!("×{}", 1u32 << v as u32)),
+                    .custom_formatter(|v, _| format!("×{}", 1u32 << (v as u32).min(31))),
                 )
                 .changed();
         });
@@ -1537,6 +1564,9 @@ pub fn material_editor(ui: &mut egui::Ui, def: &mut MaterialDef, textures: &[Str
 pub fn water_editor(ui: &mut egui::Ui, water: &mut Option<trino_scene::WaterDef>) -> bool {
     use trino_scene::WaterDef;
     let mut changed = false;
+    // The tuning an untick drops is kept for this editor (this material's
+    // header) until it is ticked again.
+    let memory = ui.id().with("water-last-tuning");
     theme::prop(ui, "Water", |ui| {
         let mut on = water.is_some();
         if ui
@@ -1548,7 +1578,15 @@ pub fn water_editor(ui: &mut egui::Ui, water: &mut Option<trino_scene::WaterDef>
             )
             .changed()
         {
-            *water = on.then(WaterDef::default);
+            if on {
+                let last = ui.data(|d| d.get_temp::<WaterDef>(memory));
+                *water = Some(last.unwrap_or_default());
+            } else {
+                if let Some(w) = *water {
+                    ui.data_mut(|d| d.insert_temp(memory, w));
+                }
+                *water = None;
+            }
             changed = true;
         }
     });
@@ -1602,7 +1640,7 @@ pub fn water_editor(ui: &mut egui::Ui, water: &mut Option<trino_scene::WaterDef>
     for (label, v, (lo, hi), tip) in rows {
         theme::prop(ui, label, |ui| {
             changed |= ui
-                .add(egui::Slider::new(v, lo..=hi).max_decimals(2))
+                .add(theme::slider(v, lo..=hi).max_decimals(3))
                 .on_hover_text(tip)
                 .changed();
         });
@@ -1645,7 +1683,14 @@ fn header(ui: &mut egui::Ui, glyph: &str, color: egui::Color32, title: &str, kin
 }
 
 pub fn budget_bar(ui: &mut egui::Ui, label: &str, used: f32, budget: f32) {
-    let frac = (used / budget).clamp(0.0, 1.0);
+    // A zero (or NaN) budget reads as full when anything is used, empty if not.
+    let frac = if budget > 0.0 {
+        (used / budget).clamp(0.0, 1.0)
+    } else if used > 0.0 {
+        1.0
+    } else {
+        0.0
+    };
     let col = if frac > 0.9 {
         c::ERROR
     } else if frac > 0.6 {
@@ -1738,13 +1783,15 @@ fn model_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
             });
         ui.add_space(4.0);
         // What one draw costs the N64's CPU T&L (calibrated), against a
-        // 30 fps frame.
-        budget_bar(
-            ui,
-            "N64 µs/draw",
-            trino_core::perf::N64_COST.mesh_draw_us(verts as u32, tris as u32) as f32,
-            trino_core::perf::FRAME_30FPS_US as f32,
-        );
+        // 30 fps frame: for projects that ship there.
+        if app.ships.n64 {
+            budget_bar(
+                ui,
+                "N64 µs/draw",
+                trino_core::perf::N64_COST.mesh_draw_us(verts as u32, tris as u32) as f32,
+                trino_core::perf::FRAME_30FPS_US as f32,
+            );
+        }
     });
     ui.add_space(8.0);
     ui.horizontal(|ui| {
@@ -1846,11 +1893,11 @@ fn baked_ao_section(
                     .unwrap_or_else(|| baked.cloned().unwrap_or_default())
             });
             theme::prop(ui, "Strength", |ui| {
-                ui.add(egui::Slider::new(&mut draft.strength, 0.0..=1.0));
+                ui.add(theme::slider(&mut draft.strength, 0.0..=1.0));
             });
             theme::prop(ui, "Distance", |ui| {
                 ui.add(
-                    egui::DragValue::new(&mut draft.distance)
+                    theme::drag(&mut draft.distance)
                         .range(0.0..=100.0)
                         .speed(0.02)
                         .suffix(" m"),
@@ -1858,7 +1905,7 @@ fn baked_ao_section(
                 .on_hover_text("How far occluders count. 0 = a fifth of the model's size");
             });
             theme::prop(ui, "Rays", |ui| {
-                ui.add(egui::Slider::new(&mut draft.rays, 16..=256).logarithmic(true));
+                ui.add(theme::slider(&mut draft.rays, 16..=256).logarithmic(true));
             });
             ui.checkbox(
                 &mut draft.ground,
@@ -1917,19 +1964,18 @@ pub fn primitive_editor(ui: &mut egui::Ui, p: &mut Primitive) -> bool {
         });
     });
     let drag = |ui: &mut egui::Ui, v: &mut f32| {
-        ui.add(
-            egui::DragValue::new(v)
-                .speed(0.02)
-                .range(0.01..=500.0)
-                .suffix(" m"),
-        )
-        .changed()
+        ui.add(theme::drag(v).speed(0.02).range(0.01..=500.0).suffix(" m"))
+            .changed()
     };
     match &mut p.shape {
         Shape::Box { size } | Shape::Ramp { size } => {
             changed |= theme::vec3_row(ui, "Size", size, 0.02, "");
+            // Only a size the bake can't use (zero, negative, NaN) is replaced:
+            // a small valid one (0.005 for a 1/64-scale prop) stays as written.
             for v in size.iter_mut() {
-                *v = v.max(0.01);
+                if v.is_nan() || *v <= 0.0 {
+                    *v = 0.01;
+                }
             }
         }
         Shape::Plane { size } => {
@@ -1946,6 +1992,7 @@ pub fn primitive_editor(ui: &mut egui::Ui, p: &mut Primitive) -> bool {
         Shape::Capsule { radius, height } => {
             theme::prop(ui, "Radius", |ui| changed |= drag(ui, radius));
             theme::prop(ui, "Height", |ui| changed |= drag(ui, height));
+            // The geometry's own rule (the caps need room), not a display range.
             *height = height.max(*radius * 2.0);
         }
         Shape::Torus { radius, tube } => {
@@ -1979,7 +2026,7 @@ pub fn primitive_editor(ui: &mut egui::Ui, p: &mut Primitive) -> bool {
         }
     });
     theme::prop(ui, "Segments", |ui| {
-        changed |= ui.add(egui::Slider::new(&mut p.segments, 3..=48)).changed();
+        changed |= ui.add(theme::slider(&mut p.segments, 3..=48)).changed();
     });
     theme::prop(ui, "Normals", |ui| {
         changed |= ui.checkbox(&mut p.smooth, "Smooth").changed();
@@ -2138,6 +2185,23 @@ fn scene_settings(app: &mut App, ui: &mut egui::Ui) {
             "Scene settings — select an entity to edit it"
         },
     );
+    if in_prefab {
+        // A prefab file holds an entity tree, no environment: `to_text` writes
+        // only the root, so any look, light, fog or camera edited here would be
+        // thrown away on save. The settings belong to the scene that uses it.
+        card().show(ui, |ui| {
+            ui.label(
+                RichText::new(format!(
+                    "{} A prefab has no environment (background, light, fog, camera, post). \
+                     Those belong to the scene that instances it: open the scene to edit them.",
+                    icon::INFO
+                ))
+                .size(12.0)
+                .color(c::TEXT_WEAK),
+            );
+        });
+        return;
+    }
     let cam_now = app.scene_view.cam;
     let env = &mut app.doc.scene.environment;
 
@@ -2145,69 +2209,7 @@ fn scene_settings(app: &mut App, ui: &mut egui::Ui) {
         theme::prop(ui, "Clear", |ui| theme::color_rgb(ui, &mut env.clear));
     });
     theme::component(ui, "env-light", icon::SUN, c::WARN, "Light", |ui| {
-        let d = env.light.dir;
-        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-6);
-        let mut elev = (-d[1] / len).clamp(-1.0, 1.0).asin().to_degrees();
-        let mut azim = d[0].atan2(d[2]).to_degrees();
-        let mut changed = false;
-        theme::prop(ui, "Azimuth", |ui| {
-            changed |= ui
-                .add(egui::Slider::new(&mut azim, -180.0..=180.0).suffix("°"))
-                .changed()
-        });
-        theme::prop(ui, "Elevation", |ui| {
-            changed |= ui
-                .add(egui::Slider::new(&mut elev, -10.0..=90.0).suffix("°"))
-                .changed()
-        });
-        if changed {
-            let (a, e) = (azim.to_radians(), elev.to_radians());
-            env.light.dir = [e.cos() * a.sin(), -e.sin(), e.cos() * a.cos()];
-        }
-        theme::prop(ui, "Color", |ui| theme::color_rgb(ui, &mut env.light.color));
-        theme::prop(ui, "Ambient", |ui| {
-            ui.add(egui::Slider::new(&mut env.light.ambient, 0.0..=1.0));
-        });
-        theme::prop(ui, "Amb. color", |ui| {
-            theme::color_rgb(ui, &mut env.light.ambient_color)
-        });
-        // Bongo-Kart #181: a two-color ambient (the ambient color is then
-        // the sky's) and a rim light. The N64's RSP and the 3DS's PICA200
-        // leave a lit draw under either to the CPU T&L.
-        let mut ground = env.light.ground_color.is_some();
-        theme::prop(ui, "Ground", |ui| {
-            let r = ui.checkbox(&mut ground, "").on_hover_text(
-                "A two-color ambient: surfaces facing up take the ambient color (the sky), \
-                 facing down this one. Consoles draw it on the CPU.",
-            );
-            r.widget_info(|| {
-                egui::WidgetInfo::selected(
-                    egui::WidgetType::Checkbox,
-                    true,
-                    ground,
-                    "Ground ambient",
-                )
-            });
-            if r.changed() {
-                env.light.ground_color = ground.then_some([60, 45, 30]);
-            }
-            if let Some(g) = &mut env.light.ground_color {
-                theme::color_rgb(ui, g);
-            }
-        });
-        theme::prop(ui, "Rim", |ui| {
-            ui.add(egui::Slider::new(&mut env.light.rim, 0.0..=2.0))
-                .on_hover_text(
-                    "A rim light: (1 - n·v)² of its color on what turns away from the camera. \
-                     It lights the ground seen at a grazing angle too: give characters their \
-                     own light in game code.",
-                );
-        });
-        if env.light.rim > 0.0 {
-            theme::prop(ui, "Rim color", |ui| {
-                theme::color_rgb(ui, &mut env.light.rim_color)
-            });
-        }
+        light_card(ui, &mut env.light)
     });
     theme::component(ui, "env-fog", icon::CLOUD_FOG, c::TEXT_WEAK, "Fog", |ui| {
         let mut on = env.fog.is_some();
@@ -2220,11 +2222,21 @@ fn scene_settings(app: &mut App, ui: &mut egui::Ui) {
         }
         if let Some(f) = &mut env.fog {
             theme::prop(ui, "Color", |ui| theme::color_rgb(ui, &mut f.color));
+            // The engine divides by `far - near`: edits keep `near >= 0` and
+            // `far > near`. A file that already breaks that is shown as it is.
             theme::prop(ui, "Start", |ui| {
-                ui.add(egui::DragValue::new(&mut f.near).speed(0.2).suffix(" m"));
+                let r = ui.add(theme::drag(&mut f.near).speed(0.2).suffix(" m"));
+                crate::panels::audio::name_slider(&r, "Fog start");
+                if r.changed() {
+                    clamp_fog_near(f);
+                }
             });
             theme::prop(ui, "Full", |ui| {
-                ui.add(egui::DragValue::new(&mut f.far).speed(0.2).suffix(" m"));
+                let r = ui.add(theme::drag(&mut f.far).speed(0.2).suffix(" m"));
+                crate::panels::audio::name_slider(&r, "Fog full");
+                if r.changed() {
+                    clamp_fog_far(f);
+                }
             });
             if ui.small_button("Match background").clicked() {
                 f.color = env.clear;
@@ -2303,7 +2315,8 @@ fn scene_settings(app: &mut App, ui: &mut egui::Ui) {
             theme::vec3_row(ui, "Eye", &mut env.camera.eye, 0.05, "");
             theme::vec3_row(ui, "Target", &mut env.camera.target, 0.05, "");
             theme::prop(ui, "FOV", |ui| {
-                ui.add(egui::Slider::new(&mut env.camera.fov, 20.0..=110.0).suffix("°"));
+                let r = ui.add(theme::slider(&mut env.camera.fov, 20.0..=110.0).suffix("°"));
+                crate::panels::audio::name_slider(&r, "Camera FOV");
             });
             if ui
                 .button(format!("{}  Set from the Scene view", icon::CAMERA))
@@ -2388,6 +2401,90 @@ fn scene_settings(app: &mut App, ui: &mut egui::Ui) {
             }
         });
     }
+}
+
+/// Scene settings › Light: direction as azimuth and elevation, colors,
+/// ambient (one or two colors) and the rim. Edits only: a direction or a
+/// strength outside a slider's range is shown as it is.
+pub(crate) fn light_card(ui: &mut egui::Ui, light: &mut trino_scene::LightDef) {
+    let d = light.dir;
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-6);
+    let mut elev = (-d[1] / len).clamp(-1.0, 1.0).asin().to_degrees();
+    let mut azim = d[0].atan2(d[2]).to_degrees();
+    let mut changed = false;
+    theme::prop(ui, "Azimuth", |ui| {
+        let r = ui.add(theme::slider(&mut azim, -180.0..=180.0).suffix("°"));
+        crate::panels::audio::name_slider(&r, "Light azimuth");
+        changed |= r.changed();
+    });
+    theme::prop(ui, "Elevation", |ui| {
+        let r = ui.add(theme::slider(&mut elev, -90.0..=90.0).suffix("°"));
+        crate::panels::audio::name_slider(&r, "Light elevation");
+        changed |= r.changed();
+    });
+    if changed {
+        let (a, e) = (azim.to_radians(), elev.to_radians());
+        light.dir = [e.cos() * a.sin(), -e.sin(), e.cos() * a.cos()];
+    }
+    theme::prop(ui, "Color", |ui| theme::color_rgb(ui, &mut light.color));
+    theme::prop(ui, "Ambient", |ui| {
+        ui.add(theme::slider(&mut light.ambient, 0.0..=1.0));
+    });
+    theme::prop(ui, "Amb. color", |ui| {
+        theme::color_rgb(ui, &mut light.ambient_color)
+    });
+    // Bongo-Kart #181: a two-color ambient (the ambient color is then
+    // the sky's) and a rim light. The N64's RSP and the 3DS's PICA200
+    // leave a lit draw under either to the CPU T&L.
+    let mut ground = light.ground_color.is_some();
+    theme::prop(ui, "Ground", |ui| {
+        let r = ui.checkbox(&mut ground, "").on_hover_text(
+            "A two-color ambient: surfaces facing up take the ambient color (the sky), \
+             facing down this one. Consoles draw it on the CPU.",
+        );
+        r.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, ground, "Ground ambient")
+        });
+        if r.changed() {
+            light.ground_color = ground.then_some([60, 45, 30]);
+        }
+        if let Some(g) = &mut light.ground_color {
+            theme::color_rgb(ui, g);
+        }
+    });
+    theme::prop(ui, "Rim", |ui| {
+        ui.add(theme::slider(&mut light.rim, 0.0..=2.0))
+            .on_hover_text(
+                "A rim light: (1 - n·v)² of its color on what turns away from the camera. \
+                 It lights the ground seen at a grazing angle too: give characters their \
+                 own light in game code.",
+            );
+    });
+    if light.rim > 0.0 {
+        theme::prop(ui, "Rim color", |ui| {
+            theme::color_rgb(ui, &mut light.rim_color)
+        });
+    }
+}
+
+/// The closest the fog's two distances may be, meters.
+const FOG_GAP: f32 = 0.1;
+
+/// After an edit of the fog's start: `0 <= near <= far - FOG_GAP` (a NaN
+/// becomes 0). The engine's fog divides by `far - near`.
+pub(crate) fn clamp_fog_near(f: &mut trino_scene::FogDef) {
+    if f.near.is_nan() {
+        f.near = 0.0;
+    }
+    f.near = trino_core::math::clamp_or(f.near, 0.0, (f.far - FOG_GAP).max(0.0)).max(0.0);
+}
+
+/// After an edit of the fog's end: `far >= near + FOG_GAP` (a NaN too).
+pub(crate) fn clamp_fog_far(f: &mut trino_scene::FogDef) {
+    if f.far.is_nan() {
+        f.far = f.near.max(0.0) + FOG_GAP;
+    }
+    f.far = f.far.max(f.near.max(0.0) + FOG_GAP);
 }
 
 /// Scene settings › Asset groups (issue #56): the groups the scene
@@ -2697,7 +2794,10 @@ fn texture_memory(
 /// The scene's screen-space ambient occlusion (`Environment::ao`): what
 /// the PC draws live; the consoles use the AO baked into each model (the
 /// model inspector's "Ambient occlusion (baked)").
-fn ambient_occlusion(ui: &mut egui::Ui, ao: &mut Option<trino_scene::AmbientOcclusionDef>) {
+pub(crate) fn ambient_occlusion(
+    ui: &mut egui::Ui,
+    ao: &mut Option<trino_scene::AmbientOcclusionDef>,
+) {
     use trino_scene::AoQualityDef;
     let mut on = ao.is_some_and(|a| a.enabled);
     if ui
@@ -2719,19 +2819,20 @@ fn ambient_occlusion(ui: &mut egui::Ui, ao: &mut Option<trino_scene::AmbientOccl
         return;
     };
     theme::prop(ui, "Radius", |ui| {
-        ui.add(
-            egui::Slider::new(&mut a.radius, 0.05..=4.0)
+        let r = ui.add(
+            theme::slider(&mut a.radius, 0.005..=4.0)
                 .logarithmic(true)
                 .suffix(" m"),
-        )
-        .on_hover_text("How far around a point occluders count");
+        );
+        crate::panels::audio::name_slider(&r, "AO radius");
+        r.on_hover_text("How far around a point occluders count");
     });
     theme::prop(ui, "Intensity", |ui| {
-        ui.add(egui::Slider::new(&mut a.intensity, 0.0..=2.0));
+        ui.add(theme::slider(&mut a.intensity, 0.0..=2.0));
     });
     theme::prop(ui, "Bias", |ui| {
         ui.add(
-            egui::Slider::new(&mut a.bias, 0.0..=0.25)
+            theme::slider(&mut a.bias, 0.0..=0.25)
                 .suffix(" m")
                 .max_decimals(3),
         )
@@ -2760,7 +2861,7 @@ fn ambient_occlusion(ui: &mut egui::Ui, ao: &mut Option<trino_scene::AmbientOccl
 /// each drawing it at its tier (the N64 blobs, the 3DS projects shapes,
 /// the PC and the Web a shadow map). The lines under it are what each
 /// tier draws from the scene camera.
-fn scene_shadows(
+pub(crate) fn scene_shadows(
     ui: &mut egui::Ui,
     shadows: &mut Option<trino_scene::ShadowsDef>,
     budgets: Option<&crate::budget::Budgets>,
@@ -2802,15 +2903,41 @@ fn scene_shadows(
     });
     theme::prop(ui, "Distance", |ui| {
         ui.add(
-            egui::Slider::new(&mut s.distance, 2.0..=500.0)
+            theme::slider(&mut s.distance, 1.0..=1000.0)
                 .logarithmic(true)
                 .suffix(" m"),
         )
         .on_hover_text("How far from the camera shadows reach");
     });
     theme::prop(ui, "Softness", |ui| {
-        ui.add(egui::Slider::new(&mut s.softness, 0..=255))
+        ui.add(theme::slider(&mut s.softness, 0..=255))
             .on_hover_text("The blob's falloff and the shadow map's filter radius");
+    });
+    // Contact hardening and the height fade (ADR 0025 §12; 0 = off, the
+    // even filter and the old fade).
+    theme::prop(ui, "Soft growth", |ui| {
+        ui.add(theme::slider(
+            &mut s.soft_growth,
+            0.0..=trino_core::shadow::ShadowSettings::MAX_SOFT_GROWTH,
+        ))
+        .on_hover_text(
+            "Contact hardening (map tier): how much wider the soft edge grows per meter \
+             between caster and receiver; the light's apparent size, so it holds at any \
+             scale. 0 keeps an even filter. Blobs and planar shadows ignore it.",
+        );
+    });
+    theme::prop(ui, "Fade height", |ui| {
+        ui.add(
+            theme::drag(&mut s.fade_distance)
+                .speed(0.05)
+                .range(0.0..=1000.0)
+                .suffix(" m"),
+        )
+        .on_hover_text(
+            "How far above its receiver a shadow has faded out completely, meters \
+                 (scale it as you do Distance). 0 keeps the default: a blob fades over \
+                 4 x its radius + 1 m, the map never.",
+        );
     });
     // What a shadowed surface blends toward; alpha is the strength.
     theme::prop(ui, "Color", |ui| theme::color_rgba(ui, &mut s.color));
@@ -2859,7 +2986,7 @@ fn scene_shadows(
 /// platform draws one picture. The Game view previews it on the 3DS (its
 /// Stereo menu), the Scene view shows the convergence plane, and the line
 /// under it is the 3DS frame with both eyes.
-fn scene_stereo(
+pub(crate) fn scene_stereo(
     ui: &mut egui::Ui,
     stereo: &mut Option<trino_scene::StereoDef>,
     budgets: Option<&crate::budget::Budgets>,
@@ -2886,7 +3013,7 @@ fn scene_stereo(
     };
     theme::prop(ui, "Separation", |ui| {
         ui.add(
-            egui::DragValue::new(&mut s.max_separation)
+            theme::drag(&mut s.max_separation)
                 .speed(0.005)
                 .range(0.0..=10.0)
                 .suffix(" m"),
@@ -2895,7 +3022,7 @@ fn scene_stereo(
     });
     theme::prop(ui, "Convergence", |ui| {
         let r = ui.add(
-            egui::DragValue::new(&mut s.convergence)
+            theme::drag(&mut s.convergence)
                 .speed(0.05)
                 .range(0.05..=1000.0)
                 .suffix(" m"),
@@ -2922,7 +3049,7 @@ fn scene_stereo(
     if s.policy == StereoPolicyDef::Auto {
         theme::prop(ui, "Budget", |ui| {
             ui.add(
-                egui::DragValue::new(&mut s.budget_us)
+                theme::drag(&mut s.budget_us)
                     .speed(100.0)
                     .range(1_000..=100_000)
                     .suffix(" µs"),
@@ -2956,7 +3083,11 @@ fn scene_stereo(
 /// models) and Glow components for bloom. The Scene view's View ›
 /// Post-processing shows it off, forced on or the bloom alone; the Game
 /// view on a console shows the baked grading.
-fn scene_post(ui: &mut egui::Ui, post: &mut Option<trino_scene::PostDef>, luts: &[String]) {
+pub(crate) fn scene_post(
+    ui: &mut egui::Ui,
+    post: &mut Option<trino_scene::PostDef>,
+    luts: &[String],
+) {
     use trino_scene::{BloomDef, TonemapDef};
     let mut on = post.as_ref().is_some_and(|p| p.enabled);
     if ui
@@ -2978,7 +3109,7 @@ fn scene_post(ui: &mut egui::Ui, post: &mut Option<trino_scene::PostDef>, luts: 
     };
     theme::prop(ui, "Exposure", |ui| {
         let r = ui.add(
-            egui::DragValue::new(&mut p.exposure)
+            theme::drag(&mut p.exposure)
                 .speed(0.02)
                 .range(0.01..=16.0)
                 .suffix("×"),
@@ -3015,16 +3146,16 @@ fn scene_post(ui: &mut egui::Ui, post: &mut Option<trino_scene::PostDef>, luts: 
     }
     if let Some(b) = &mut p.bloom {
         theme::prop(ui, "Threshold", |ui| {
-            ui.add(egui::Slider::new(&mut b.threshold, 0.0..=4.0))
+            ui.add(theme::slider(&mut b.threshold, 0.0..=4.0))
                 .on_hover_text(
                     "Linear brightness where it reaches full strength (0.8: an unlit white glows)",
                 );
         });
         theme::prop(ui, "Intensity", |ui| {
-            ui.add(egui::Slider::new(&mut b.intensity, 0.0..=4.0));
+            ui.add(theme::slider(&mut b.intensity, 0.0..=4.0));
         });
         theme::prop(ui, "Radius", |ui| {
-            ui.add(egui::Slider::new(&mut b.radius, 0.0..=1.0));
+            ui.add(theme::slider(&mut b.radius, 0.0..=1.0));
         });
     }
     theme::prop(ui, "Grading", |ui| {
@@ -3083,14 +3214,14 @@ fn scene_post(ui: &mut egui::Ui, post: &mut Option<trino_scene::PostDef>, luts: 
     });
     if p.grading_to.is_some() {
         theme::prop(ui, "Mix", |ui| {
-            ui.add(egui::Slider::new(&mut p.grading_mix, 0.0..=1.0));
+            ui.add(theme::slider(&mut p.grading_mix, 0.0..=1.0));
         });
     }
     theme::prop(ui, "Vignette", |ui| {
-        ui.add(egui::Slider::new(&mut p.vignette, 0.0..=1.0));
+        ui.add(theme::slider(&mut p.vignette, 0.0..=1.0));
     });
     theme::prop(ui, "Grain", |ui| {
-        ui.add(egui::Slider::new(&mut p.grain, 0.0..=1.0));
+        ui.add(theme::slider(&mut p.grain, 0.0..=1.0));
     });
     if ui.small_button("Reset to defaults").clicked() {
         *p = trino_scene::PostDef::default();
@@ -3190,7 +3321,7 @@ fn anim_graph_component(
             ParamDef::Float(d) => {
                 let mut v = gc.params.get(name).copied().unwrap_or(*d);
                 theme::prop(ui, name, |ui| {
-                    if ui.add(egui::DragValue::new(&mut v).speed(0.01)).changed() {
+                    if ui.add(theme::drag(&mut v).speed(0.01)).changed() {
                         gc.params.insert(name.clone(), v);
                     }
                 });
@@ -3213,7 +3344,7 @@ fn anim_graph_component(
 /// `used`, `1 << slot`), the baked color, a semantic color of
 /// `assets/palettes.ron` (shown as the simulation's `mode` sees it) or a
 /// literal color. Writes `palette` of the scene's model component.
-fn slot_colors(
+pub(crate) fn slot_colors(
     ui: &mut egui::Ui,
     m: &mut trino_scene::ModelComponent,
     used: u8,
@@ -3265,10 +3396,9 @@ fn slot_colors(
                         if ui.selectable_label(current.is_none(), "Baked").clicked() {
                             pick = Some(None);
                         }
-                        if ui
-                            .selectable_label(matches!(current, Some(SlotColor::Rgb(_))), "Color")
-                            .clicked()
-                        {
+                        let is_rgb = matches!(current, Some(SlotColor::Rgb(_)));
+                        // Clicking the chosen "Color" keeps the color it holds.
+                        if ui.selectable_label(is_rgb, "Color").clicked() && !is_rgb {
                             pick = Some(Some(SlotColor::Rgb([255, 255, 255])));
                         }
                         for (n, _) in semantic {
@@ -3348,7 +3478,7 @@ fn outline_component(
     theme::prop(ui, "Color", |ui| theme::color_rgb(ui, &mut o.color));
     theme::prop(ui, "Width", |ui| {
         ui.add(
-            egui::DragValue::new(&mut o.pixels)
+            theme::drag(&mut o.pixels)
                 .speed(0.1)
                 .range(0.5..=8.0)
                 .suffix(" px"),
@@ -3362,7 +3492,7 @@ fn outline_component(
         }
         if !auto {
             ui.add(
-                egui::DragValue::new(&mut o.radius)
+                theme::drag(&mut o.radius)
                     .speed(0.02)
                     .range(0.01..=100.0)
                     .suffix(" m"),
@@ -3385,7 +3515,7 @@ fn glow_component(ui: &mut egui::Ui, g: &mut trino_scene::GlowComponent) -> bool
     use trino_scene::GlowModeDef;
     theme::prop(ui, "Radius", |ui| {
         ui.add(
-            egui::DragValue::new(&mut g.radius)
+            theme::drag(&mut g.radius)
                 .speed(0.02)
                 .range(0.0..=100.0)
                 .suffix(" m"),
@@ -3440,7 +3570,7 @@ fn shadow_component(
     if matches!(sh.cast, ShadowCastDef::Blob | ShadowCastDef::Auto) {
         theme::prop(ui, "Radius", |ui| {
             ui.add(
-                egui::DragValue::new(&mut sh.radius)
+                theme::drag(&mut sh.radius)
                     .speed(0.02)
                     .range(0.0..=50.0)
                     .suffix(" m"),

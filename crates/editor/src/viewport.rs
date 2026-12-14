@@ -129,6 +129,8 @@ pub struct ViewInput<'a> {
     /// The Game view previews stereo (issue #63): the Scene view shows the
     /// convergence plane even when the scene sets no stereo of its own.
     pub stereo_preview: bool,
+    /// The platforms the project ships on (the HUD's lines).
+    pub ships: crate::budget::Ships,
     /// The scene's file (the consoles' bake grades it when the manifest
     /// says `bake_grading`: the Game view previews that, issue #64).
     pub scene_path: &'a std::path::Path,
@@ -185,8 +187,9 @@ pub enum ViewAction {
     Select(Option<Vec<usize>>),
     /// Ctrl/Shift+click: add or remove from the selection.
     ToggleSelect(Vec<usize>),
-    /// Shift+drag box select.
-    SelectMany(Vec<Vec<usize>>),
+    /// A box select (a left drag over empty space): these become the
+    /// selection, or with Shift or Ctrl join it.
+    SelectMany(Vec<Vec<usize>>, bool),
     /// Live gizmo edit (the app's undo coalesces until release).
     SetTransform(Vec<usize>, Transform),
     Drop(AssetPayload, Vec3),
@@ -283,16 +286,27 @@ pub struct Viewport {
     drag: Option<(Vec<usize>, Drag)>,
     uploaded_gen: u64,
     rendered: Option<RenderKey>,
-    last_tick: Instant,
     flash: Option<(Vec<usize>, Instant)>,
     last_selected: Option<Vec<usize>>,
     grid: ModelId,
     pub stats: Stats,
     hover: Option<Vec<usize>>,
-    /// Box select in progress (Shift+drag on the Scene view): start point.
+    /// Box select in progress (a left drag over empty space of the Scene
+    /// view): start point.
     box_start: Option<Pos2>,
-    /// Fly mode: RMB held on the Scene view (mouselook + WASD/QE).
+    /// Flythrough: RMB held on the Scene view (mouselook + WASD/QE).
     fly: bool,
+    /// The View (hand) tool, Unity's Q: a left drag pans, nothing is
+    /// picked and no gizmo shows.
+    pub hand: bool,
+    /// The window has delivered raw mouse motion: the flythrough may lock
+    /// the pointer and still turn.
+    raw_motion: bool,
+    /// The flythrough holds the pointer (locked and hidden).
+    grabbed: bool,
+    /// When (egui time) the wheel last changed the fly speed: the Scene
+    /// view shows it for a moment.
+    speed_note: Option<f64>,
 }
 
 const GRID_EXTENT: i32 = 40;
@@ -366,7 +380,6 @@ impl Viewport {
             drag: None,
             uploaded_gen: u64::MAX,
             rendered: None,
-            last_tick: Instant::now(),
             flash: None,
             last_selected: None,
             grid,
@@ -384,6 +397,10 @@ impl Viewport {
             hover: None,
             box_start: None,
             fly: false,
+            hand: false,
+            raw_motion: false,
+            grabbed: false,
+            speed_note: None,
         }
     }
 
@@ -550,6 +567,27 @@ impl Viewport {
 
     /// Fly mode is on (RMB held on the Scene view): WASD/QE/Shift move the
     /// camera, so the app's own key shortcuts stand down.
+    /// Lock and hide the pointer for the flythrough, or let it go.
+    fn grab(&mut self, ctx: &egui::Context, on: bool) {
+        if self.grabbed == on {
+            return;
+        }
+        self.grabbed = on;
+        use egui::{ViewportCommand, viewport::CursorGrab};
+        ctx.send_viewport_cmd(ViewportCommand::CursorGrab(if on {
+            CursorGrab::Locked
+        } else {
+            CursorGrab::None
+        }));
+        ctx.send_viewport_cmd(ViewportCommand::CursorVisible(!on));
+    }
+
+    /// The flythrough holds the pointer (tests).
+    #[cfg(test)]
+    pub fn grabbing(&self) -> bool {
+        self.grabbed
+    }
+
     pub fn flying(&self) -> bool {
         self.fly
     }
@@ -804,8 +842,9 @@ impl Viewport {
 
     pub fn show(&mut self, ui: &mut egui::Ui, input: &ViewInput) -> Vec<ViewAction> {
         let mut actions = Vec::new();
-        let dt = self.last_tick.elapsed().as_secs_f32().min(0.1);
-        self.last_tick = Instant::now();
+        // The frame's own time step (not the wall clock: a slow frame
+        // would age the camera between two frames of a test).
+        let dt = ui.input(|i| i.stable_dt).min(0.1);
         let cam_moving = self.cam.step(dt);
 
         if input.project.generation != self.uploaded_gen {
@@ -980,7 +1019,10 @@ impl Viewport {
                 .iter()
                 .find(|i| i.owner == sel && !i.from_prefab)
         });
-        let gizmo = sel_item.map(|item| Gizmo::new(&proj, gizmo::translation(&item.matrix)));
+        // The View tool shows no gizmo: its left drag pans.
+        let gizmo = sel_item
+            .filter(|_| !self.hand)
+            .map(|item| Gizmo::new(&proj, gizmo::translation(&item.matrix)));
         let hot_handle = match (&gizmo, mouse, &self.drag) {
             (_, _, Some((_, d))) => Some(d.handle),
             (Some(g), Some(m), None) if self.kind == ViewKind::Scene => g.hit(&proj, self.gizmo, m),
@@ -1018,52 +1060,95 @@ impl Viewport {
             }
         }
 
-        // ---- camera controls --------------------------------------------
+        // ---- camera controls (Unity's Scene view) -----------------------
         if self.kind == ViewKind::Scene && self.drag.is_none() {
-            let (shift, alt) = ui.input(|i| (i.modifiers.shift, i.modifiers.alt));
+            let (shift, alt, command) =
+                ui.input(|i| (i.modifiers.shift, i.modifiers.alt, i.modifiers.command));
+            let typing = ui.ctx().egui_wants_keyboard_input();
+            let raw = ui.input(|i| i.pointer.motion());
+            self.raw_motion |= raw.is_some();
             // Hold RMB on the view to fly: mouselook, WASD along the view,
-            // Q/E down/up, Shift boosts, the wheel sets the speed. (Shift+RMB
-            // still pans and Alt+RMB dollies.)
+            // Q/E down/up, Shift is faster, the wheel sets the speed.
+            // (Alt + RMB zooms instead.)
             if !self.fly
                 && response.hovered()
-                && !shift
                 && !alt
                 && ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary))
             {
                 self.fly = true;
                 // Moving along the view shows nothing in a parallel
-                // projection: flying is perspective (as Blender's walk is).
+                // projection: flying is perspective (as in Unity).
                 self.cam.ortho = false;
                 ui.memory_mut(|m| m.stop_text_input());
+                // Hold the pointer where it is, so a long look never runs
+                // into the screen's edge. Only once the window has shown it
+                // delivers raw motion: a locked pointer reports no other.
+                if self.raw_motion {
+                    self.grab(ui.ctx(), true);
+                }
             }
-            if self.fly && !ui.input(|i| i.pointer.button_down(egui::PointerButton::Secondary)) {
+            if self.fly
+                && !ui.input(|i| i.focused && i.pointer.button_down(egui::PointerButton::Secondary))
+            {
                 self.fly = false;
+                self.grab(ui.ctx(), false);
             }
-            if self.fly {
+            // The keys that move the camera: WASD/QE while flying, and the
+            // arrows whenever the pointer is over the view (Unity's walk).
+            let keys = if typing || command || !(self.fly || response.hovered()) {
+                Vec3::ZERO
+            } else {
                 use egui::Key;
-                let (look, dir, boost, scroll) = ui.input(|i| {
+                ui.input(|i| {
                     let k = |key: Key| if i.key_down(key) { 1.0 } else { 0.0 };
-                    (
-                        i.pointer.delta(),
-                        Vec3::new(
+                    let mut dir = Vec3::new(
+                        k(Key::ArrowRight) - k(Key::ArrowLeft),
+                        0.0,
+                        k(Key::ArrowUp) - k(Key::ArrowDown),
+                    );
+                    if self.fly {
+                        dir += Vec3::new(
                             k(Key::D) - k(Key::A),
                             k(Key::E) - k(Key::Q),
                             k(Key::W) - k(Key::S),
-                        ),
-                        i.modifiers.shift,
-                        i.smooth_scroll_delta.y,
-                    )
-                });
+                        );
+                    }
+                    dir
+                })
+            };
+            if self.fly {
+                // A locked pointer does not move: its raw motion turns the
+                // view. A free one (no lock on this system) moves as ever.
+                let moved = ui.input(|i| i.pointer.delta());
+                let look = if self.grabbed && moved == Vec2::ZERO {
+                    raw.unwrap_or(Vec2::ZERO)
+                } else {
+                    moved
+                };
                 if look != Vec2::ZERO {
                     self.cam.look(look);
                 }
-                if dir.dot(dir) > 0.0 {
-                    self.cam.fly(dir, dt, boost);
-                }
+                let scroll = ui.input(|i| i.smooth_scroll_delta.y);
                 if scroll != 0.0 {
                     self.cam.fly_speed_scroll(scroll);
+                    self.speed_note = Some(ui.input(|i| i.time));
                 }
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+                ui.ctx().set_cursor_icon(if self.grabbed {
+                    egui::CursorIcon::None
+                } else {
+                    egui::CursorIcon::Crosshair
+                });
+                ui.ctx().request_repaint();
+            }
+            if self.cam.ortho && !self.fly {
+                // A parallel view has no "forward" to walk along: the
+                // arrows pan it.
+                self.cam.fly_stop();
+                if keys != Vec3::ZERO {
+                    self.cam.pan_keys(Vec2::new(keys.x, keys.z), dt, shift);
+                    ui.ctx().request_repaint();
+                }
+            } else if self.cam.fly_step(keys, dt, shift) {
                 ui.ctx().request_repaint();
             }
             let delta = response.drag_delta();
@@ -1072,12 +1157,17 @@ impl Viewport {
                 response.dragged_by(egui::PointerButton::Middle),
                 response.dragged_by(egui::PointerButton::Secondary) && !self.fly,
             );
-            // MMB pans, with or without Ctrl/Cmd or Shift; Shift+RMB too.
-            let pan = mmb || (rmb && shift && !alt);
-            let dolly = rmb && alt;
-            // Shift + left drag on empty space: box select.
+            // Alt + left drag orbits; Alt + right drag zooms; the middle
+            // button pans, and so do Ctrl + Alt + left drag and a left drag
+            // with the View tool.
+            let pan = mmb || (lmb && alt && command) || (lmb && self.hand && !alt);
+            let orbit = lmb && alt && !command;
+            let zoom = rmb && alt;
+            // A left drag that starts on empty space (no gizmo handle, no
+            // camera modifier): box select.
             if response.drag_started_by(egui::PointerButton::Primary)
-                && shift
+                && !alt
+                && !self.hand
                 && press_handle.is_none()
             {
                 self.box_start = press.or(response.interact_pointer_pos());
@@ -1094,27 +1184,30 @@ impl Viewport {
                 );
                 if !ui.input(|i| i.pointer.primary_down()) {
                     self.box_start = None;
-                    let mut hits: Vec<Vec<usize>> = Vec::new();
-                    for item in &input.resolved.items {
-                        let origin = gizmo::translation(&item.matrix);
-                        if let Some(p) = proj.project(origin)
-                            && rect.contains(p)
-                            && !hits.contains(&item.owner)
-                        {
-                            hits.push(item.owner.clone());
-                        }
-                    }
-                    actions.push(ViewAction::SelectMany(hits));
+                    actions.push(ViewAction::SelectMany(
+                        box_hits(&proj, input, rect),
+                        shift || command,
+                    ));
                 }
                 ui.ctx().request_repaint();
             }
-            let orbit = lmb && alt;
             if pan {
                 self.cam.pan(delta, image_rect.height());
-            } else if dolly {
-                self.cam.dolly(delta.y);
+            } else if zoom {
+                self.cam.zoom_drag(delta, shift);
             } else if orbit {
                 self.cam.orbit(delta);
+            }
+            if pan || orbit || zoom {
+                ui.ctx().set_cursor_icon(if pan {
+                    egui::CursorIcon::Grabbing
+                } else if zoom {
+                    egui::CursorIcon::ZoomIn
+                } else {
+                    egui::CursorIcon::AllScroll
+                });
+            } else if self.hand && response.hovered() && !self.fly {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
             }
             if response.hovered() && !self.fly {
                 let scroll = ui.input(|i| i.smooth_scroll_delta.y);
@@ -1123,9 +1216,13 @@ impl Viewport {
                     ui.ctx().request_repaint();
                 }
             }
-            if pan || dolly || orbit {
+            if pan || zoom || orbit {
                 ui.ctx().request_repaint();
             }
+        } else if self.fly {
+            // A gizmo drag took over: let the pointer go.
+            self.fly = false;
+            self.grab(ui.ctx(), false);
         }
 
         // ---- picking ------------------------------------------------------
@@ -1135,7 +1232,11 @@ impl Viewport {
         } else {
             None
         };
-        if response.clicked_by(egui::PointerButton::Primary) && hot_handle.is_none() {
+        if response.clicked_by(egui::PointerButton::Primary)
+            && hot_handle.is_none()
+            && !(self.hand && self.kind == ViewKind::Scene)
+            && !ui.input(|i| i.modifiers.alt)
+        {
             let hit = response.interact_pointer_pos().and_then(pick);
             let additive = ui.input(|i| i.modifiers.shift || i.modifiers.command);
             match hit {
@@ -1244,7 +1345,11 @@ impl Viewport {
                     AxisEvent::Snap(axis) => {
                         self.cam.snap_to_axis(axis);
                     }
-                    AxisEvent::Orbit(delta) => self.cam.orbit(delta),
+                    // (The widget is small: it turns faster than a drag
+                    // in the view.)
+                    AxisEvent::Orbit(delta) => {
+                        self.cam.orbit_by(delta, crate::gizmo::WIDGET_ORBIT_PER_PX)
+                    }
                     AxisEvent::ToggleOrtho => self.cam.ortho = !self.cam.ortho,
                 }
                 ui.ctx().request_repaint();
@@ -1267,13 +1372,38 @@ impl Viewport {
             egui::FontId::monospace(11.0),
             Color32::from_white_alpha(120),
         );
+        // The fly speed, for a moment after the wheel changed it (Unity
+        // shows its camera speed the same way).
+        if let Some(at) = self.speed_note {
+            let age = ui.input(|i| i.time) - at;
+            if age < 1.2 {
+                let alpha = (1.0 - (age as f32 - 0.8).max(0.0) / 0.4).clamp(0.0, 1.0);
+                let pos = Pos2::new(avail.center().x, avail.max.y - 28.0);
+                let text = format!("{}  {:.1} m/s", icon::GAUGE, self.cam.fly_speed);
+                let galley = painter.layout_no_wrap(
+                    text,
+                    egui::FontId::proportional(13.0),
+                    c::TEXT.gamma_multiply(alpha),
+                );
+                let rect = Rect::from_center_size(pos, galley.size() + Vec2::new(18.0, 8.0));
+                painter.rect_filled(
+                    rect,
+                    CornerRadius::same(6),
+                    c::BG1.gamma_multiply(0.86 * alpha),
+                );
+                painter.galley(rect.min + Vec2::new(9.0, 4.0), galley, c::TEXT);
+                ui.ctx().request_repaint();
+            } else {
+                self.speed_note = None;
+            }
+        }
         if self.kind == ViewKind::Game && self.show_budget {
             // Panel-wide painter: the overlay sits over the letterbox area
             // when there is room, never clipped by the game image.
             let lines = self.budget_overlay(
                 &ui.painter_at(avail),
                 avail,
-                input.budgets,
+                input.budgets.map(|b| (b, input.ships)),
                 input.tmem,
                 input.audio,
                 input.memory.map(|m| (m, input.scene)),
@@ -1298,8 +1428,9 @@ impl Viewport {
             && !ui.ctx().egui_wants_keyboard_input()
         {
             use egui::Key;
-            let (w, e, r, f, g, n1, n3, n5, n7, ctrl) = ui.input(|i| {
+            let (q, w, e, r, f, g, n1, n3, n5, n7, ctrl) = ui.input(|i| {
                 (
+                    i.key_pressed(Key::Q),
                     i.key_pressed(Key::W),
                     i.key_pressed(Key::E),
                     i.key_pressed(Key::R),
@@ -1313,21 +1444,26 @@ impl Viewport {
                 )
             });
             if !ctrl {
-                if w {
-                    self.gizmo = GizmoMode::Translate;
+                // Unity's tool keys: Q view, W move, E rotate, R scale.
+                if q {
+                    self.hand = true;
                 }
-                if e {
-                    self.gizmo = GizmoMode::Rotate;
-                }
-                if r {
-                    self.gizmo = GizmoMode::Scale;
+                for (pressed, mode) in [
+                    (w, GizmoMode::Translate),
+                    (e, GizmoMode::Rotate),
+                    (r, GizmoMode::Scale),
+                ] {
+                    if pressed {
+                        self.gizmo = mode;
+                        self.hand = false;
+                    }
                 }
                 if g {
                     self.show_grid = !self.show_grid;
                     self.rendered = None;
                 }
             }
-            if f {
+            if f && !ctrl {
                 match input.selected {
                     Some(sel) => self.focus_on(input, sel),
                     None => self.cam.focus(Vec3::new(0.0, 0.5, 0.0), 6.0),
@@ -1355,12 +1491,14 @@ impl Viewport {
         &self,
         painter: &egui::Painter,
         avail: Rect,
-        budgets: Option<&crate::budget::Budgets>,
+        budgets: Option<(&crate::budget::Budgets, crate::budget::Ships)>,
         tmem: Option<&std::collections::BTreeMap<u32, Option<u32>>>,
         audio: Option<&crate::audio::Totals>,
         memory: Option<(&[trino_asset_pipeline::memory::MemoryPlan], &Scene)>,
         collision: Option<(String, crate::budget::Level)>,
     ) -> Option<Rect> {
+        let ships = budgets.map_or(crate::budget::Ships::ALL, |b| b.1);
+        let budgets = budgets.map(|b| b.0);
         let caps = *self.renderer.caps();
         let mut rows = crate::budget::rows(&self.stats.frame, &caps, &self.stats.lod);
         // The scene budget is the scene camera's: not while playing.
@@ -1474,7 +1612,7 @@ impl Viewport {
             .chain(stereo)
             .chain(
                 budgets
-                    .map(|b| crate::budget::platform_lines_on(b, &tmem, self.target()))
+                    .map(|b| crate::budget::platform_lines_on(b, &tmem, self.target(), ships))
                     .unwrap_or_default(),
             )
             .chain(collision.filter(|_| self.play.is_none()))
@@ -1875,14 +2013,36 @@ impl Viewport {
                     ui.spacing_mut().item_spacing.x = 2.0;
                     match self.kind {
                         ViewKind::Scene => {
+                            // Unity's tools, on Unity's keys.
+                            if theme::toggle_icon(
+                                ui,
+                                self.hand,
+                                icon::HAND,
+                                "View tool (Q): drag to pan",
+                            )
+                            .clicked()
+                            {
+                                self.hand = true;
+                            }
                             for (mode, glyph, tip) in [
-                                (GizmoMode::Translate, icon::ARROWS_OUT_CARDINAL, "Move (W)"),
-                                (GizmoMode::Rotate, icon::ARROW_CLOCKWISE, "Rotate (E)"),
-                                (GizmoMode::Scale, icon::CORNERS_OUT, "Scale (R)"),
+                                (
+                                    GizmoMode::Translate,
+                                    icon::ARROWS_OUT_CARDINAL,
+                                    "Move tool (W)",
+                                ),
+                                (GizmoMode::Rotate, icon::ARROW_CLOCKWISE, "Rotate tool (E)"),
+                                (GizmoMode::Scale, icon::CORNERS_OUT, "Scale tool (R)"),
                             ] {
-                                if theme::toggle_icon(ui, self.gizmo == mode, glyph, tip).clicked()
+                                if theme::toggle_icon(
+                                    ui,
+                                    !self.hand && self.gizmo == mode,
+                                    glyph,
+                                    tip,
+                                )
+                                .clicked()
                                 {
                                     self.gizmo = mode;
+                                    self.hand = false;
                                 }
                             }
                             ui.separator();
@@ -1976,21 +2136,29 @@ impl Viewport {
                                 menu.response
                                     .on_hover_text(shadow_hover(self.shadow_view, &self.stats));
                             }
-                            ui.separator();
-                            if theme::icon_button(ui, icon::CROSSHAIR, "Frame selection (F)")
-                                .clicked()
-                            {
-                                match input.selected {
-                                    Some(sel) => self.focus_on(input, sel),
-                                    None => self.cam.focus(Vec3::new(0.0, 0.5, 0.0), 6.0),
+                            // The two view buttons, each while the bar has
+                            // room for it before the axis widget (a narrow
+                            // view: F, and GameObject › Game Camera › Look
+                            // Through).
+                            const BUTTON: f32 = 33.0;
+                            if ui.available_width() >= BUTTON + 10.0 {
+                                ui.separator();
+                                if theme::icon_button(ui, icon::CROSSHAIR, "Frame selection (F)")
+                                    .clicked()
+                                {
+                                    match input.selected {
+                                        Some(sel) => self.focus_on(input, sel),
+                                        None => self.cam.focus(Vec3::new(0.0, 0.5, 0.0), 6.0),
+                                    }
                                 }
                             }
-                            if theme::icon_button(
-                                ui,
-                                icon::VIDEO_CAMERA,
-                                "Align view to the game camera",
-                            )
-                            .clicked()
+                            if ui.available_width() >= BUTTON
+                                && theme::icon_button(
+                                    ui,
+                                    icon::VIDEO_CAMERA,
+                                    "Align view to the game camera",
+                                )
+                                .clicked()
                             {
                                 let cam = input.scene.environment.core_camera();
                                 self.cam.look_from(cam.eye, cam.target);
@@ -2376,6 +2544,23 @@ pub(crate) fn scene_view_fog(fog: Fog, dist: f32) -> Fog {
         far: fog.far + extra,
         ..fog
     }
+}
+
+/// The entities a box select takes: those whose origin shows inside
+/// `rect`, nearest the eye first (the first becomes the active one).
+fn box_hits(proj: &Proj, input: &ViewInput, rect: Rect) -> Vec<Vec<usize>> {
+    let mut hits: Vec<(f32, Vec<usize>)> = Vec::new();
+    for item in &input.resolved.items {
+        let origin = gizmo::translation(&item.matrix);
+        if let Some(p) = proj.project(origin)
+            && rect.contains(p)
+            && !hits.iter().any(|(_, o)| *o == item.owner)
+        {
+            hits.push((proj.depth(origin), item.owner.clone()));
+        }
+    }
+    hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+    hits.into_iter().map(|(_, o)| o).collect()
 }
 
 fn pick(proj: &Proj, input: &ViewInput, pos: Pos2) -> Option<Vec<usize>> {

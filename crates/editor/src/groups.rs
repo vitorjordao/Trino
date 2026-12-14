@@ -248,9 +248,11 @@ pub fn toggles(
             let b = egui::Button::new(text)
                 .corner_radius(egui::CornerRadius::same(99))
                 .fill(if on { c::ACCENT_SOFT } else { c::BG2 });
+            // Added straight to the wrapping row: a scope around each chip
+            // (`push_id`) starts at the cursor whatever the chip's width, so
+            // a row with more chips than fit ran past the panel.
             let resp = ui
-                .push_id((id, g), |ui| ui.add_enabled(!locked, b))
-                .inner
+                .add_enabled(!locked, b)
                 .on_disabled_hover_text("always loaded");
             if resp.clicked() {
                 let next = names

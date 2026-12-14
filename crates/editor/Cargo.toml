@@ -20,6 +20,8 @@ trino-platform-pc = { workspace = true }
 showcase = { workspace = true }
 # Project launcher: "Create new project" (same scaffolder as `xtask new`).
 trino-scaffold = { workspace = true }
+# Help › Check for Updates: the same code as `cargo xtask update`.
+trino-install = { workspace = true }
 # The Profiler tab (issue #62): the same trace loader and statistics as `cargo xtask trace`.
 trino-trace = { workspace = true }
 trino-asset-pipeline = { workspace = true, features = ["watch"] }
@@ -30,6 +32,11 @@ wgpu = { workspace = true }
 notify-debouncer-full = { workspace = true }
 ron = { workspace = true }
 png = { workspace = true }
+
+# Play: the game runs in its own process group, so Stop ends everything it
+# started (`game_process.rs`).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 tempfile = { workspace = true }

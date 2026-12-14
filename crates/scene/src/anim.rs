@@ -69,6 +69,55 @@ pub fn graph_files(root: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
+/// The comment block that opens a RON file, with the blank space after it
+/// (`//` lines and `/* */` blocks, none of it content): what the editor
+/// keeps when it rewrites the file. Empty when the file opens on content.
+pub fn leading_comments(text: &str) -> &str {
+    let b = text.as_bytes();
+    let (mut i, mut end) = (0, 0);
+    loop {
+        while i < b.len() && b[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if b[i..].starts_with(b"//") {
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
+            end = i;
+        } else if b[i..].starts_with(b"/*") {
+            // RON nests block comments.
+            let mut depth = 0;
+            while i < b.len() {
+                if b[i..].starts_with(b"/*") {
+                    depth += 1;
+                    i += 2;
+                } else if b[i..].starts_with(b"*/") {
+                    depth -= 1;
+                    i += 2;
+                    if depth == 0 {
+                        break;
+                    }
+                } else {
+                    i += 1;
+                }
+            }
+            if depth != 0 {
+                break;
+            }
+            end = i;
+        } else {
+            break;
+        }
+    }
+    if end == 0 {
+        return "";
+    }
+    while end < b.len() && b[end].is_ascii_whitespace() {
+        end += 1;
+    }
+    &text[..end]
+}
+
 /// A map written `{ "a": x, "b": y }` that keeps its order.
 mod ordered {
     use serde::de::{MapAccess, Visitor};
@@ -569,11 +618,77 @@ impl AnimGraphDef {
         ron::ser::to_string_pretty(&def, cfg).expect("graph serializes")
     }
 
+    /// [`to_ron`](Self::to_ron) under the comment block that opens
+    /// `previous` (the file being rewritten): the serializer drops comments,
+    /// and a graph's header is where its author explains it.
+    pub fn to_ron_with_header(&self, previous: &str) -> String {
+        let header = leading_comments(previous);
+        let body = self.to_ron();
+        if header.is_empty() {
+            return body;
+        }
+        let mut out = header.to_string();
+        if !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&body);
+        out
+    }
+
     pub fn save(&self, path: &Path) -> Result<(), String> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
         std::fs::write(path, self.to_ron()).map_err(|e| format!("{}: {e}", path.display()))
+    }
+
+    /// What reads parameter `name`: states' blend and speed parameters,
+    /// transitions' conditions and layers' weights, each as a short label
+    /// (`state "walk"`, `transition 2`, `layer "upper" weight`). The editor
+    /// refuses to delete a parameter that has any.
+    pub fn param_users(&self, name: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        for machine in self.machines().iter() {
+            let at = |what: String| match machine.layer {
+                Some(l) => format!("layer \"{}\" {what}", l.name),
+                None => what,
+            };
+            for (n, s) in machine.states {
+                let uses = match s {
+                    StateDef::Clip { speed_param, .. } => speed_param.as_deref() == Some(name),
+                    StateDef::Blend1D {
+                        param, speed_param, ..
+                    } => param == name || speed_param.as_deref() == Some(name),
+                    StateDef::Blend2D {
+                        x, y, speed_param, ..
+                    } => x == name || y == name || speed_param.as_deref() == Some(name),
+                };
+                if uses {
+                    out.push(at(format!("state \"{n}\"")));
+                }
+            }
+            for (i, t) in machine.transitions.iter().enumerate() {
+                let mut uses = false;
+                t.when.visit(&mut |c| {
+                    uses |= match c {
+                        CondDef::Trigger(p)
+                        | CondDef::Param(p)
+                        | CondDef::Greater(p, _)
+                        | CondDef::Less(p, _) => p == name,
+                        _ => false,
+                    }
+                });
+                if uses {
+                    out.push(at(format!("transition {i}")));
+                }
+            }
+            if let Some(l) = machine.layer
+                && matches!(&l.weight, WeightDef::Param(p) if p == name)
+            {
+                out.push(format!("layer \"{}\" weight", l.name));
+            }
+        }
+        out
     }
 
     pub fn state(&self, name: &str) -> Option<&StateDef> {
@@ -2543,4 +2658,58 @@ pub fn runtime_bytes(tang: &[u8]) -> Result<(usize, usize, usize), String> {
         _ => size_of::<GraphInstance<4, 0, 0>>(),
     };
     Ok((t.bytes(), size_of::<AnimGraphInstance>(), crowd))
+}
+
+#[cfg(test)]
+mod header_tests {
+    use super::*;
+
+    const WITH_HEADER: &str = "// The strider: speed picks walk or run.\n// Edit by hand or in the Animation tab.\n\n/* a block\n   /* nested */ still a comment */\nAnimGraph(\n    version: 1,\n    model: \"models/strider\",\n    params: {\n        \"speed\": Float(0.0),\n    },\n    states: {\n        \"idle\": Clip(clip: \"idle\"),\n    },\n)\n";
+
+    #[test]
+    fn the_opening_comment_block_survives_a_rewrite() {
+        let head = leading_comments(WITH_HEADER);
+        assert!(head.starts_with("// The strider"), "{head:?}");
+        assert!(head.ends_with("still a comment */\n"), "{head:?}");
+        assert!(!head.contains("AnimGraph"));
+        let mut def = AnimGraphDef::from_ron(WITH_HEADER).unwrap();
+        def.params.push(("aim".into(), ParamDef::Float(0.0)));
+        let text = def.to_ron_with_header(WITH_HEADER);
+        assert!(text.starts_with(head), "{text}");
+        // It still parses, to the same graph.
+        assert_eq!(AnimGraphDef::from_ron(&text).unwrap(), def);
+        // Rewritten again from its own output: still one header.
+        let again = def.to_ron_with_header(&text);
+        assert_eq!(again, text);
+    }
+
+    #[test]
+    fn a_file_without_comments_or_with_comments_inside_keeps_the_plain_text() {
+        let def = AnimGraphDef::from_ron(WITH_HEADER).unwrap();
+        let bare = "AnimGraph(version: 1, model: \"models/strider\", params: {}, states: {})";
+        assert_eq!(leading_comments(bare), "");
+        assert_eq!(def.to_ron_with_header(bare), def.to_ron());
+        // A comment after the content is not a header.
+        assert_eq!(leading_comments("AnimGraph() // trailing"), "");
+        // Blank lines before the first comment stay as they were; an
+        // unterminated block is not a header at all.
+        assert_eq!(leading_comments("\n\n// a\nX"), "\n\n// a\n");
+        assert_eq!(leading_comments("/* never closed"), "");
+        assert_eq!(leading_comments(""), "");
+    }
+
+    #[test]
+    fn param_users_names_every_reader() {
+        let def =
+            AnimGraphDef::from_ron(include_str!("../../../assets/anim/strider_layers.anim.ron"))
+                .unwrap();
+        let speed = def.param_users("speed");
+        assert!(
+            speed.iter().any(|u| u.starts_with("state ")),
+            "a blend state reads speed: {speed:?}"
+        );
+        let aiming = def.param_users("aiming");
+        assert!(!aiming.is_empty(), "{aiming:?}");
+        assert!(def.param_users("nothing_reads_this").is_empty());
+    }
 }

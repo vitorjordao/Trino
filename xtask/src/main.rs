@@ -22,6 +22,7 @@ mod headless;
 mod hwtier;
 mod i18n;
 mod impostor;
+mod install;
 mod model;
 mod n3ds;
 mod n3ds_cia;
@@ -318,6 +319,20 @@ commands:
                        against tests/perf/rsp_counts.toml
   agents <sync|check>  mirror .agents/skills/ into tool-specific folders
                        (.claude/skills/) / verify the mirrors are in sync
+  install [--channel <branch>] [--from <url|path>] [--no-desktop] [--no-build] [--json]
+                       a managed copy of the editor that follows main: a clone
+                       of its own (never this checkout), built, with a
+                       `trino-editor` launcher and an application-menu entry
+                       (TRINO_INSTALL_ROOT=<dir> puts it all under <dir>)
+  install status [--json]
+                       what is installed: channel, version, launcher
+  update [--check] [--no-build] [--json]
+                       --check: is main ahead (new commits listed); else
+                       fast-forward the managed copy and rebuild (a failed
+                       build puts it back)
+  uninstall [--keep-engine]
+                       remove the launcher, menu entry, icon, record and the
+                       managed checkout
 ";
 
 fn main() -> ExitCode {
@@ -784,6 +799,13 @@ fn main() -> ExitCode {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
             i18n::run(&project, &rest)
         }
+        // The managed editor install (`crates/install`): `--no-build` was
+        // taken with the build flags above.
+        (Some("install" | "update" | "uninstall"), _) => {
+            let cmd = args[0].as_str();
+            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+            install::run(&repo_root(), cmd, &rest, no_build)
+        }
         (Some("impostor"), _) => {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
             // An external project's own assets when one is selected.
@@ -948,6 +970,12 @@ fn build_pc_with(
         cmd.extend(["--manifest-path", manifest.as_ref()]);
     }
     cmd.extend(["-p", project.pc_package.as_str()]);
+    // `cargo run` on a crate with the game beside its tools needs the game
+    // named; `build` and `check` take the whole crate.
+    let bin = project.pc_bin_flag();
+    if verb == "run" {
+        cmd.extend(bin.iter().map(String::as_str));
+    }
     cmd.extend(extra);
     cargo(&cmd, envs)
 }

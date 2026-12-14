@@ -189,6 +189,43 @@ pub fn use_rsp_split(rows: &mut [Row], n64: &trino_scene::budget::FrameBudget) {
     }
 }
 
+/// The platforms a project ships on (`trino.toml`'s `[project]
+/// platforms`): the ones its cost readouts are about. The engine's own
+/// content ships on all of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ships {
+    pub n64: bool,
+    pub n3ds: bool,
+    pub web: bool,
+}
+
+impl Ships {
+    pub const ALL: Ships = Ships {
+        n64: true,
+        n3ds: true,
+        web: true,
+    };
+
+    /// The project at `root`: every platform without a `trino.toml` (the
+    /// engine's checkout); the PC, the N64 and the 3DS when the field is
+    /// missing (the Web is listed by name); else what it lists.
+    pub fn of(root: &std::path::Path) -> Ships {
+        if !root.join("trino.toml").is_file() {
+            return Ships::ALL;
+        }
+        let Ok(ship) = trino_asset_pipeline::ship::Ship::load(root) else {
+            return Ships::ALL;
+        };
+        let has = |p: &str| ship.platforms.iter().any(|x| x == p);
+        let unset = ship.platforms.is_empty();
+        Ships {
+            n64: unset || has("n64"),
+            n3ds: unset || has("3ds"),
+            web: has("web"),
+        }
+    }
+}
+
 /// The Game view's per-platform lines for the scene camera's frame: the
 /// N64 time (CPU vs RSP), how many draws take the RSP and the most common
 /// reason the rest don't, the 3DS triangles and GPU split, the PC native
@@ -197,12 +234,20 @@ pub fn use_rsp_split(rows: &mut [Row], n64: &trino_scene::budget::FrameBudget) {
 /// with its level (the N64 time against a 30 fps frame). The console the
 /// Game view shows (`shown`) is read on its hardware tier (issue #54):
 /// `N64+Pak ≈…` and `New 3DS …`; any other console on its base tier.
+///
+/// A platform the project does not ship on (`ships`) has no lines, unless
+/// the Game view shows it: a PC-only game is not told its N64 frame time,
+/// and a person who picks the N64 look in it asked to see it.
 pub fn platform_lines_on(
     budgets: &Budgets,
     tmem: &dyn Fn(trino_core::SpriteId) -> Option<u32>,
     shown: Target,
+    ships: Ships,
 ) -> Vec<(String, Level)> {
     let [n64, n3ds, pc, web, n64x, n3ds_new] = budgets;
+    let on_n64 = ships.n64 || matches!(shown, Target::N64 | Target::N64Expanded);
+    let on_3ds = ships.n3ds || matches!(shown, Target::N3ds | Target::N3dsNew);
+    let on_web = ships.web || shown == Target::Web;
     let (n64, n64_label) = if shown == Target::N64Expanded {
         (n64x, Target::N64Expanded.label())
     } else {
@@ -221,43 +266,58 @@ pub fn platform_lines_on(
     } else {
         Level::Ok
     };
-    let mut out = vec![(
-        format!(
-            "{n64_label} ≈{:.1} ms · CPU {:.1} · RSP {:.1}",
-            n64.n64_frame_us() as f32 / 1000.0,
-            n64.n64_cpu_us() as f32 / 1000.0,
-            n64.n64_rsp_us() as f32 / 1000.0
-        ),
-        level,
-    )];
-    let mut rsp = format!("RSP {}/{} draws", n64.rsp_draws, n64.draws);
-    if let Some((r, k)) = n64.off_rsp.first() {
-        rsp.push_str(&format!(" · {k} {}", r.label()));
+    let mut out = Vec::new();
+    if on_n64 {
+        out.push((
+            format!(
+                "{n64_label} ≈{:.1} ms · CPU {:.1} · RSP {:.1}",
+                n64.n64_frame_us() as f32 / 1000.0,
+                n64.n64_cpu_us() as f32 / 1000.0,
+                n64.n64_rsp_us() as f32 / 1000.0
+            ),
+            level,
+        ));
+        let mut rsp = format!("RSP {}/{} draws", n64.rsp_draws, n64.draws);
+        if let Some((r, k)) = n64.off_rsp.first() {
+            rsp.push_str(&format!(" · {k} {}", r.label()));
+        }
+        out.push((rsp, Level::Ok));
     }
-    out.push((rsp, Level::Ok));
-    let mut gpu = format!(
-        "{n3ds_label} {} tris · GPU {}/{} draws",
-        n3ds.tris(),
-        n3ds.gpu_draws,
-        n3ds.draws
-    );
-    if let Some((r, k)) = n3ds.off_gpu.first() {
-        gpu.push_str(&format!(" · {k} {}", r.label()));
+    if on_3ds {
+        let mut gpu = format!(
+            "{n3ds_label} {} tris · GPU {}/{} draws",
+            n3ds.tris(),
+            n3ds.gpu_draws,
+            n3ds.draws
+        );
+        if let Some((r, k)) = n3ds.off_gpu.first() {
+            gpu.push_str(&format!(" · {k} {}", r.label()));
+        }
+        out.push((gpu, Level::Ok));
     }
-    out.push((gpu, Level::Ok));
     out.push((trino_scene::budget::pc_gpu_line(pc), Level::Ok));
     // The Web (issue #47): what a browser's GPU API is asked for, and a
     // warning past a phone's budget.
-    out.push((trino_scene::budget::web_line(web), Level::Ok));
-    for w in trino_scene::budget::web_warnings(web) {
-        out.push((w, Level::Near));
+    if on_web {
+        out.push((trino_scene::budget::web_line(web), Level::Ok));
+        for w in trino_scene::budget::web_warnings(web) {
+            out.push((w, Level::Near));
+        }
     }
-    let wasted = n64.wasted.len().max(n3ds.wasted.len());
+    let wasted = [(on_n64, n64), (on_3ds, n3ds)]
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, b)| b.wasted.len())
+        .max()
+        .unwrap_or(0);
     if wasted > 0 {
         out.push((format!("{wasted} draws sent but unseen"), Level::Near));
     }
     // Water (ADR 0015): the N64 tier's triangles, combiner cycles, TMEM.
-    for line in trino_scene::budget::water_lines(n64, tmem) {
+    for line in trino_scene::budget::water_lines(n64, tmem)
+        .into_iter()
+        .filter(|_| on_n64)
+    {
         let level = if line.contains("over TMEM") || line.contains("palette layer") {
             Level::Over
         } else {
@@ -267,7 +327,12 @@ pub fn platform_lines_on(
     }
     // Shadows (ADR 0025): each tier's casters, a cast past the N64's
     // planar budget warned.
-    for (b, label) in [(n64, n64_label), (n3ds, n3ds_label), (pc, "PC")] {
+    let tiers = [
+        (n64, n64_label, on_n64),
+        (n3ds, n3ds_label, on_3ds),
+        (pc, "PC", true),
+    ];
+    for (b, label, _) in tiers.iter().filter(|t| t.2) {
         if let Some(line) = trino_scene::budget::shadow_line(b) {
             let level = if b.shadows.over_budget > 0 {
                 Level::Near
@@ -279,12 +344,15 @@ pub fn platform_lines_on(
     }
     // High-contrast outlines (issue #96): the draws they add per target,
     // and the advice for a palette on water (off the N64's RSP).
-    for (b, label) in [(n64, n64_label), (n3ds, n3ds_label), (pc, "PC")] {
+    for (b, label, _) in tiers.iter().filter(|t| t.2) {
         if let Some(line) = trino_scene::budget::outline_line(b) {
             out.push((format!("{label} {line}"), Level::Ok));
         }
     }
-    for line in trino_scene::budget::water_palette_lines(n64) {
+    for line in trino_scene::budget::water_palette_lines(n64)
+        .into_iter()
+        .filter(|_| on_n64)
+    {
         out.push((format!("{n64_label} {line}"), Level::Near));
     }
     out
@@ -695,7 +763,7 @@ mod tests {
         budgets: &Budgets,
         tmem: &dyn Fn(trino_core::SpriteId) -> Option<u32>,
     ) -> Vec<(String, Level)> {
-        platform_lines_on(budgets, tmem, Target::Pc)
+        platform_lines_on(budgets, tmem, Target::Pc, Ships::ALL)
     }
 
     /// The four builds' budgets, the consoles' tiers as their console.
@@ -734,7 +802,7 @@ mod tests {
         b[5].draws = 7;
         b[5].gpu_draws = 7;
         let text = |shown| -> Vec<String> {
-            platform_lines_on(&b, &|_| None, shown)
+            platform_lines_on(&b, &|_| None, shown, Ships::ALL)
                 .into_iter()
                 .map(|(t, _)| t)
                 .collect()
@@ -744,6 +812,31 @@ mod tests {
         assert_eq!(base[1], "RSP 2/2 draws");
         assert!(base[2].starts_with("3DS ") && base[2].ends_with("GPU 2/2 draws"));
         assert_eq!(base, text(Target::Pc));
+        // A PC-only project: no console or Web line, until the Game view
+        // previews that platform.
+        let pc_only = Ships {
+            n64: false,
+            n3ds: false,
+            web: false,
+        };
+        let only = |shown| -> Vec<String> {
+            platform_lines_on(&b, &|_| None, shown, pc_only)
+                .into_iter()
+                .map(|(t, _)| t)
+                .collect()
+        };
+        let pc = only(Target::Pc);
+        assert_eq!(pc.len(), 1, "{pc:?}");
+        assert!(pc[0].starts_with("PC GPU"), "{pc:?}");
+        let n64_look = only(Target::N64);
+        assert!(n64_look[0].starts_with("N64 ≈"), "{n64_look:?}");
+        assert!(
+            !n64_look
+                .iter()
+                .any(|l| l.starts_with("3DS") || l.starts_with("Web"))
+        );
+        assert!(only(Target::N3dsNew)[0].starts_with("New 3DS "));
+        assert!(only(Target::Web).iter().any(|l| l.starts_with("Web ")));
         let pak = text(Target::N64Expanded);
         assert!(pak[0].starts_with("N64+Pak ≈"), "{pak:?}");
         assert_eq!(pak[1], "RSP 9/9 draws");
@@ -771,7 +864,7 @@ mod tests {
             with(Target::Pc, ShadowBudget::default()),
             FrameBudget::default(),
         ]);
-        let lines = platform_lines_on(&none, &|_| None, Target::N64);
+        let lines = platform_lines_on(&none, &|_| None, Target::N64, Ships::ALL);
         assert!(lines.iter().all(|(t, _)| !t.contains("shadows")));
         let b = six([
             with(
@@ -808,7 +901,7 @@ mod tests {
             ),
             FrameBudget::default(),
         ]);
-        let lines = platform_lines_on(&b, &|_| None, Target::N64);
+        let lines = platform_lines_on(&b, &|_| None, Target::N64, Ships::ALL);
         let line = |p: &str| {
             lines
                 .iter()

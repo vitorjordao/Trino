@@ -45,6 +45,29 @@ pub fn set_world_position(scene: &mut Scene, path: &[usize], p: Vec3) -> bool {
     }
 }
 
+/// Put the entity at `path` at world point `p`, turned to the world
+/// rotation `world_deg` (Euler degrees): GameObject › Align With View.
+pub fn set_world_pose(scene: &mut Scene, path: &[usize], p: Vec3, world_deg: [f32; 3]) -> bool {
+    let parent = match path.split_last() {
+        Some((_, [])) => Mat34::IDENTITY,
+        Some((_, parent)) => match world_matrix(scene, parent) {
+            Some(m) => m,
+            None => return false,
+        },
+        None => return false,
+    };
+    if !set_world_position(scene, path, p) {
+        return false;
+    }
+    match scene.get_mut(path) {
+        Some(e) => {
+            e.transform.rot = crate::gizmo::local_rotation(&parent, world_deg, e.transform.rot);
+            true
+        }
+        None => false,
+    }
+}
+
 fn axis(v: Vec3, a: usize) -> f32 {
     match a {
         0 => v.x,
@@ -177,6 +200,19 @@ pub fn drop_to_surface(
     set_world_position(scene, path, Vec3::new(origin.x, y, origin.z)).then_some(y)
 }
 
+/// `paths` without the descendants of another path in it: moving a parent
+/// already moves its children.
+pub fn top_level(paths: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let mut sorted: Vec<&Vec<usize>> = paths.iter().collect();
+    sorted.sort();
+    sorted.dedup();
+    sorted
+        .iter()
+        .filter(|p| !sorted.iter().any(|q| q.len() < p.len() && p.starts_with(q)))
+        .map(|p| (*p).clone())
+        .collect()
+}
+
 /// Remove several entities (paths may be nested or siblings): deepest and
 /// last first so earlier paths stay valid. Returns the removed names.
 pub fn remove_many(scene: &mut Scene, paths: &[Vec<usize>]) -> Vec<String> {
@@ -216,6 +252,59 @@ mod tests {
 
     fn all() -> Vec<Vec<usize>> {
         vec![vec![0], vec![1], vec![2]]
+    }
+
+    /// Align With View under a turned parent: the entity's world pose is
+    /// the one asked for, whatever its parent's rotation.
+    #[test]
+    fn world_poses_go_through_a_rotated_parent() {
+        let mut s = Scene::new("t");
+        let mut parent = Entity::new("parent").at([4.0, 1.0, -2.0]);
+        parent.transform.rot = [0.0, 90.0, 0.0];
+        parent
+            .children
+            .push(Entity::new("child").at([1.0, 0.0, 0.0]));
+        s.entities.push(parent);
+        let want = Vec3::new(-3.0, 2.0, 5.0);
+        let deg = [20.0, 35.0, 0.0];
+        assert!(set_world_pose(&mut s, &[0, 0], want, deg));
+        let m = world_matrix(&s, &[0, 0]).unwrap();
+        let at = m.transform_point(Vec3::ZERO);
+        assert!((at - want).dot(at - want) < 1e-6, "{at:?}");
+        let world = Mat34::from_rotation_scale_translation(
+            Vec3::new(
+                deg[0].to_radians(),
+                deg[1].to_radians(),
+                deg[2].to_radians(),
+            ),
+            Vec3::ONE,
+            Vec3::ZERO,
+        );
+        for axis in [Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.0)] {
+            let (got, want) = (m.transform_dir(axis), world.transform_dir(axis));
+            assert!((got - want).dot(got - want) < 1e-4, "{got:?} vs {want:?}");
+        }
+        // A root takes the pose as it is; a missing path changes nothing.
+        assert!(set_world_pose(&mut s, &[0], want, deg));
+        assert_eq!(s.entities[0].transform.rot, deg);
+        assert!(!set_world_pose(&mut s, &[7], want, deg));
+        assert!(!set_world_pose(&mut s, &[], want, deg));
+    }
+
+    /// A parent and its child both selected move as one: only the parent
+    /// is moved (the child follows it).
+    #[test]
+    fn top_level_leaves_out_descendants() {
+        let paths = vec![
+            vec![2, 0],
+            vec![0],
+            vec![2],
+            vec![0, 1, 3],
+            vec![0],
+            vec![1, 4],
+        ];
+        assert_eq!(top_level(&paths), [vec![0], vec![1, 4], vec![2]]);
+        assert!(top_level(&[]).is_empty());
     }
 
     #[test]

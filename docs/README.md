@@ -12,6 +12,7 @@ explain the engine by topic and link the detailed material instead of repeating 
 | [LEARNING_PATH.md](LEARNING_PATH.md) | you are new: nine levels from running castle64 to changing the engine, each with commands, files to read, an exercise and a "done when" |
 | [FEATURES.md](FEATURES.md) | you want to know what exists: every feature area, the API or file you touch, what each platform gets, pictures, links to the skill and the ADR |
 | [COOKBOOK.md](COOKBOOK.md) | you know what you want and need the API: decision tables and recipes whose code is copied from the engine's sources (a test keeps them equal) |
+| [unity/README.md](unity/README.md) | you come from Unity: what is the same in the editor (navigation, tools, menus), what each Unity concept is called here, with pictures and short clips |
 | [ENTITIES.md](ENTITIES.md) | you are deciding where gameplay state lives: fixed game structs, `EntityStore`, scenes as nodes, rollback and hot reload, why there is no dynamic ECS |
 
 ## Guides

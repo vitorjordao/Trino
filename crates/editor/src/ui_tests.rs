@@ -88,7 +88,7 @@ fn hierarchy_select_palette_duplicate_and_undo() {
 }
 
 /// Copy the engine's authored content into `dst` (a throwaway project root).
-fn copy_tree(src: &std::path::Path, dst: &std::path::Path) {
+pub(crate) fn copy_tree(src: &std::path::Path, dst: &std::path::Path) {
     std::fs::create_dir_all(dst).unwrap();
     for entry in std::fs::read_dir(src).unwrap() {
         let entry = entry.unwrap();
@@ -101,7 +101,7 @@ fn copy_tree(src: &std::path::Path, dst: &std::path::Path) {
     }
 }
 
-fn find(scene: &trino_scene::Scene, name: &str) -> Vec<usize> {
+pub(crate) fn find(scene: &trino_scene::Scene, name: &str) -> Vec<usize> {
     let mut found = None;
     scene.walk(|p, e| {
         if e.name == name && found.is_none() {
@@ -307,7 +307,11 @@ fn commands_edit_save_and_export_in_a_temp_project() {
     // Inspector page of every asset kind.
     cmd(
         &mut h,
-        Cmd::NewMaterial("probe-mat".into(), trino_scene::MaterialDef::default()),
+        Cmd::NewMaterial(
+            "probe-mat".into(),
+            trino_scene::MaterialDef::default(),
+            None,
+        ),
     );
     assert_eq!(
         h.state().asset_sel,
@@ -394,9 +398,19 @@ fn commands_edit_save_and_export_in_a_temp_project() {
         &mut h,
         Cmd::OpenScene(std::path::PathBuf::from("scenes/interior.scene.ron")),
     );
-    assert_eq!(h.state().open_docs.len(), 1);
-    cmd(&mut h, Cmd::SwitchScene(0));
+    // The showcase scene and the new one both stay open, in tabs.
+    let tabs = |h: &Harness<'static, App>| -> Vec<String> {
+        h.state()
+            .open_docs
+            .iter()
+            .map(|d| d.scene.name.clone())
+            .collect()
+    };
+    assert_eq!(tabs(&h), ["showcase", "probe-level"]);
+    cmd(&mut h, Cmd::SwitchScene(1));
     assert_eq!(h.state().doc.scene.name, "probe-level");
+    assert_eq!(tabs(&h), ["showcase", "interior"]);
+    cmd(&mut h, Cmd::CloseScene(1));
     cmd(&mut h, Cmd::CloseScene(0));
     assert!(h.state().open_docs.is_empty());
     let lines = cmd(&mut h, Cmd::NewScene("Bad Name".into()));
@@ -428,7 +442,7 @@ fn commands_edit_save_and_export_in_a_temp_project() {
 /// A throwaway project (the engine's content copied into a temp dir, the
 /// cwd moved there) with the editor open on `scene` at `size`. `None` when
 /// there is no GPU adapter (and `TRINO_REQUIRE_GPU` is unset).
-fn temp_project_app(
+pub(crate) fn temp_project_app(
     size: egui::Vec2,
 ) -> Option<(Harness<'static, App>, tempfile::TempDir, std::path::PathBuf)> {
     temp_project_app_with(size, |_, _| {})
@@ -436,8 +450,20 @@ fn temp_project_app(
 
 /// [`temp_project_app`] with `setup` run on the project folder (the repo,
 /// the project) before the editor opens it.
-fn temp_project_app_with(
+pub(crate) fn temp_project_app_with(
     size: egui::Vec2,
+    setup: impl FnOnce(&std::path::Path, &std::path::Path),
+) -> Option<(Harness<'static, App>, tempfile::TempDir, std::path::PathBuf)> {
+    // (kittest's own step: a quarter of a second, so animations settle in
+    // a few steps.)
+    temp_project_app_timed(size, 0.25, setup)
+}
+
+/// [`temp_project_app_with`] with the time one step takes: 1/60 s runs the
+/// editor as a person sees it (recordings).
+pub(crate) fn temp_project_app_timed(
+    size: egui::Vec2,
+    step_dt: f32,
     setup: impl FnOnce(&std::path::Path, &std::path::Path),
 ) -> Option<(Harness<'static, App>, tempfile::TempDir, std::path::PathBuf)> {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -463,6 +489,7 @@ fn temp_project_app_with(
     let built = std::panic::catch_unwind(|| {
         Harness::builder()
             .with_size(size)
+            .with_step_dt(step_dt)
             .wgpu()
             .build_eframe(|cc| App::new(cc))
     });
@@ -483,7 +510,7 @@ fn temp_project_app_with(
     }
 }
 
-fn leave_temp_project(repo: &std::path::Path) {
+pub(crate) fn leave_temp_project(repo: &std::path::Path) {
     std::env::set_current_dir(repo).unwrap();
     // SAFETY: as in `temp_project_app`.
     unsafe { std::env::remove_var("TRINO_EDITOR_SCENE") };
@@ -491,7 +518,7 @@ fn leave_temp_project(repo: &std::path::Path) {
 
 /// Scroll the widget labeled `label` into view, then click it (panels
 /// scroll: a click on a clipped widget would land on whatever covers it).
-fn click(h: &mut Harness<'static, App>, label: &str) {
+pub(crate) fn click(h: &mut Harness<'static, App>, label: &str) {
     // An exact label, else the one widget whose label contains it (icon
     // glyphs prefix most button and header texts).
     let find = |h: &Harness<'static, App>| -> crate::layout_audit::Widget {
@@ -524,6 +551,7 @@ fn click(h: &mut Harness<'static, App>, label: &str) {
                     rect,
                     visible,
                     floating: false,
+                    front: false,
                 }
             })
     };
@@ -588,7 +616,7 @@ fn click(h: &mut Harness<'static, App>, label: &str) {
 }
 
 /// The Game view's item for `name`, as its profile resolves it.
-fn game_model(app: &App, name: &str) -> Option<trino_core::ModelId> {
+pub(crate) fn game_model(app: &App, name: &str) -> Option<trino_core::ModelId> {
     app.resolved_game
         .items
         .iter()
@@ -1205,7 +1233,7 @@ fn editor_layout_is_clean_at_minimum_and_default_sizes() {
 
 /// With `TRINO_EVIDENCE_DIR` set, write the window as `<dir>/<name>` (PR
 /// evidence; nothing otherwise).
-fn evidence(h: &mut Harness<'static, App>, name: &str) {
+pub(crate) fn evidence(h: &mut Harness<'static, App>, name: &str) {
     let Ok(dir) = std::env::var("TRINO_EVIDENCE_DIR") else {
         return;
     };
@@ -1725,7 +1753,7 @@ fn asset_groups_chips_requires_cells_and_memory() {
 
 /// The rect of the widget labeled `label` in the Assets panel, below and
 /// right of its "Groups" row (a hierarchy entity can share its name).
-fn assets_label(h: &Harness<'static, App>, label: &str) -> egui::Rect {
+pub(crate) fn assets_label(h: &Harness<'static, App>, label: &str) -> egui::Rect {
     let groups = h.get_by_label_contains("Groups").rect();
     h.query_all_by_label(label)
         .map(|n| n.rect())
@@ -2613,17 +2641,21 @@ fn launcher_lists_recent_projects_opens_and_creates() {
     );
     let recent = tmp.path().join("recent-projects.txt");
     let now = crate::recent::now();
-    std::fs::write(
-        &recent,
-        format!(
-            "{}\t{}\n{}\t{}\n",
-            now - 3600,
-            old.display(),
-            now - 3 * 86_400,
-            gone.display()
-        ),
-    )
-    .unwrap();
+    // Four more folders: a list as long as a person's (the rows must line up).
+    let more = ["kart", "cooked", "cult", "from-hell"];
+    let mut list = format!(
+        "{}\t{}\n{}\t{}\n",
+        now - 3600,
+        old.display(),
+        now - 3 * 86_400,
+        gone.display()
+    );
+    for (i, name) in more.iter().enumerate() {
+        let dir = tmp.path().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        list += &format!("{}\t{}\n", now - (i as u64 + 4) * 86_400, dir.display());
+    }
+    std::fs::write(&recent, list).unwrap();
     std::env::set_current_dir(&repo).unwrap();
     // SAFETY: --ignored --test-threads=1 only (module docs).
     unsafe {
@@ -2657,15 +2689,46 @@ fn launcher_lists_recent_projects_opens_and_creates() {
         h.get_by_label("Open old-game");
         h.get_by_label_contains("folder not found");
         h.get_by_label_contains("opened 1 h ago");
+        // This editor's version, the Updates window and the Unity guide.
+        h.get_by_label_contains(&format!("Trino {}", crate::update::version()));
+        h.get_by_label_contains("Coming from Unity");
+        h.get_by_label_contains("Updates");
         crate::layout_audit::assert_clean(
             &mut h,
             size,
             true,
             &format!("launcher at {}x{}", size.x, size.y),
         );
+        // Every row's buttons sit at the same place: a row that ran past the
+        // card's edge once pushed each row below it a little further right.
+        let first = (
+            h.get_by_label("Open old-game").rect(),
+            h.get_by_label("Forget old-game").rect(),
+        );
+        for name in more {
+            let open = h.get_by_label(&format!("Open {name}")).rect();
+            let forget = h.get_by_label(&format!("Forget {name}")).rect();
+            assert!(
+                (open.left() - first.0.left()).abs() < 0.5
+                    && (forget.right() - first.1.right()).abs() < 0.5,
+                "{name} at {}x{}: {open:?} {forget:?} against {first:?}",
+                size.x,
+                size.y
+            );
+        }
         last = Some(h);
     }
     let mut h = last.unwrap();
+
+    // Updates: a development checkout is reported on, never changed (and
+    // a test never asks the network).
+    h.get_by_label_contains("Updates").click();
+    h.run_steps(3);
+    assert!(launcher_mut(&mut h).update.show);
+    h.get_by_label_contains("development checkout");
+    crate::layout_audit::assert_clean(&mut h, egui::vec2(1600.0, 940.0), true, "launcher updates");
+    launcher_mut(&mut h).update.show = false;
+    h.run_steps(2);
 
     // Forget the missing project: gone from the list and the file.
     h.get_by_label("Forget gone-game").click();
@@ -2690,7 +2753,11 @@ fn launcher_lists_recent_projects_opens_and_creates() {
     h.get_by_label("Based on the showcase demo").click();
     h.run_steps(1);
     h.get_by_label("Create project").click();
-    h.run_steps(4);
+    // The project's name shows while its assets bake, then the editor.
+    h.run_steps(2);
+    h.get_by_label("Opening new-game");
+    assert!(matches!(h.state().screen, Screen::Opening { .. }));
+    h.run_steps(6);
     let made = tmp.path().join("new-game");
     match &h.state().screen {
         Screen::Editor(app) => {
@@ -2702,6 +2769,7 @@ fn launcher_lists_recent_projects_opens_and_creates() {
             assert!(!app.doc.scene.entities.is_empty(), "the demo scene opened");
         }
         Screen::Launcher(l) => panic!("still on the launcher: {:?}", l.create_error),
+        Screen::Opening { .. } => panic!("still opening"),
     }
     assert_eq!(std::env::current_dir().unwrap(), made);
     assert!(made.join("game/src/showcase_gen.rs").is_file());
@@ -2710,6 +2778,25 @@ fn launcher_lists_recent_projects_opens_and_creates() {
         file.lines().next().unwrap().ends_with("/new-game"),
         "newest first:\n{file}"
     );
+
+    // File › Open Project: back to the launcher. The next project opens in
+    // a new editor process (the working directory of this one still
+    // belongs to the first project's worker threads).
+    match &mut h.state_mut().screen {
+        Screen::Editor(app) => app.cmds.push(crate::app::Cmd::CloseProject),
+        _ => unreachable!(),
+    }
+    h.run_steps(3);
+    assert!(matches!(h.state().screen, Screen::Launcher(_)));
+    assert!(h.state().had_project);
+    h.get_by_label("Open new-game").click();
+    h.run_steps(2);
+    assert_eq!(h.state().respawned.as_deref(), Some(made.as_path()));
+    assert!(
+        matches!(h.state().screen, Screen::Launcher(_)),
+        "this process opened no second project"
+    );
+    assert_eq!(std::env::current_dir().unwrap(), made, "and stayed put");
     drop(h);
     std::env::set_current_dir(&repo).unwrap();
     // SAFETY: as above.
@@ -2721,13 +2808,15 @@ fn launcher_mut<'a>(
 ) -> &'a mut crate::launcher::Launcher {
     match &mut h.state_mut().screen {
         crate::Screen::Launcher(l) => l,
-        crate::Screen::Editor(_) => panic!("the editor opened"),
+        _ => panic!("the editor opened"),
     }
 }
 
-/// Scene view navigation in the real editor, with pointer and keys: MMB
-/// pans, RMB held flies (WASD/QE, the app's own shortcuts stand down), Alt +
-/// RMB dollies, 5 switches the projection, and the axis widget looks from an
+/// Scene view navigation in the real editor, with pointer and keys, as in
+/// Unity: MMB pans, Alt + LMB orbits (the front of the scene follows the
+/// pointer), RMB held flies (WASD/QE with a soft start, the app's own
+/// shortcuts stand down), Alt + RMB zooms (right or down: in), the arrow
+/// keys walk, 5 switches the projection, and the axis widget looks from an
 /// axis, then from the opposite one.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
@@ -2778,6 +2867,49 @@ fn scene_view_pans_flies_dollies_and_flips_axes() {
     let moved = h.state().scene_view.cam.target - now.target;
     assert!(moved.dot(moved) > 1e-4, "Ctrl+MMB pans");
 
+    // Alt + LMB drag: orbit around the same target at the same distance.
+    // Dragging right takes the eye around to the left (what faces the
+    // viewer follows the pointer); nothing is picked or box-selected.
+    let cam = h.state().scene_view.cam;
+    let view = cam.camera().view();
+    let right = trino_core::Vec3::new(view.m[0][0], view.m[0][1], view.m[0][2]);
+    h.input_mut().modifiers = Modifiers::ALT;
+    drag(&mut h, PointerButton::Primary, egui::vec2(80.0, 0.0));
+    h.input_mut().modifiers = Modifiers::NONE;
+    let now = h.state().scene_view.cam;
+    assert!(
+        (now.eye() - cam.eye()).dot(right) < -0.1,
+        "the eye went left"
+    );
+    assert_eq!(now.target, cam.target, "an orbit keeps its pivot");
+    assert!((now.dist - cam.dist).abs() < 1e-4);
+    assert!(
+        h.state().doc.selected.is_none(),
+        "Alt + drag selects nothing"
+    );
+    // Ctrl + Alt + LMB drag pans instead.
+    h.input_mut().modifiers = Modifiers::ALT | Modifiers::COMMAND;
+    drag(&mut h, PointerButton::Primary, egui::vec2(50.0, 0.0));
+    h.input_mut().modifiers = Modifiers::NONE;
+    let panned = h.state().scene_view.cam;
+    let moved = panned.target - now.target;
+    assert!(moved.dot(moved) > 1e-4, "Ctrl+Alt+LMB pans");
+    assert!((panned.yaw - now.yaw).abs() < 1e-6);
+
+    // The arrow keys walk: Up along the view, Right sideways, with the
+    // flythrough's soft start and stop.
+    let cam = h.state().scene_view.cam;
+    h.hover_at(p);
+    h.key_down(Key::ArrowUp);
+    h.run_steps(4);
+    h.key_up(Key::ArrowUp);
+    h.run_steps(12);
+    let now = h.state().scene_view.cam;
+    let fwd = cam.target - cam.eye();
+    assert!((now.eye() - cam.eye()).dot(fwd) > 0.0, "Up walks forward");
+    assert_eq!(now.fly_velocity(), 0.0, "and comes to rest");
+    assert!(!h.state().scene_view.flying());
+
     // Hold RMB: fly. E rises (and doesn't switch the gizmo to rotate),
     // W moves forward, and Shift+A doesn't open the fake-object dialog.
     let cam = h.state().scene_view.cam;
@@ -2810,12 +2942,55 @@ fn scene_view_pans_flies_dollies_and_flips_axes() {
         "flying keeps the orbit distance"
     );
 
-    // Alt + RMB drag up: dolly in.
-    h.input_mut().modifiers = Modifiers::ALT;
-    drag(&mut h, PointerButton::Secondary, egui::vec2(0.0, -60.0));
+    // Shift + RMB flies too (faster), as in Unity: it no longer pans.
+    // (The flight above first coasts to a stop.)
+    h.run_steps(30);
+    assert_eq!(h.state().scene_view.cam.fly_velocity(), 0.0);
+    let cam = h.state().scene_view.cam;
+    h.input_mut().modifiers = Modifiers::SHIFT;
+    button(&h, PointerButton::Secondary, p, true);
+    h.run_steps(2);
+    assert!(h.state().scene_view.flying(), "Shift + RMB flies");
+    button(&h, PointerButton::Secondary, p, false);
     h.input_mut().modifiers = Modifiers::NONE;
+    h.run_steps(2);
+    assert_eq!(h.state().scene_view.cam.target, cam.target);
+    // The wheel while flying sets the speed (and shows it), not the zoom.
+    button(&h, PointerButton::Secondary, p, true);
+    h.run_steps(2);
+    let speed = h.state().scene_view.cam.fly_speed;
+    h.event(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, 120.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(4);
+    button(&h, PointerButton::Secondary, p, false);
+    h.run_steps(2);
+    assert!(
+        h.state().scene_view.cam.fly_speed > speed,
+        "the wheel sped up"
+    );
+    assert!((h.state().scene_view.cam.dist - cam.dist).abs() < 1e-3);
+    let now = h.state().scene_view.cam;
+
+    // Alt + RMB drag: zoom, immediately. Right or down zooms in, left or
+    // up zooms out (Unity's directions).
+    h.input_mut().modifiers = Modifiers::ALT;
+    drag(&mut h, PointerButton::Secondary, egui::vec2(0.0, 60.0));
     assert!(!h.state().scene_view.flying(), "Alt+RMB doesn't fly");
-    assert!(h.state().scene_view.cam.dist < now.dist * 0.9, "dollied in");
+    let near = h.state().scene_view.cam.dist;
+    assert!(near < now.dist * 0.9, "down zooms in: {near}");
+    drag(&mut h, PointerButton::Secondary, egui::vec2(60.0, 0.0));
+    let nearer = h.state().scene_view.cam.dist;
+    assert!(nearer < near * 0.9, "right zooms in: {nearer}");
+    drag(&mut h, PointerButton::Secondary, egui::vec2(-150.0, 0.0));
+    h.input_mut().modifiers = Modifiers::NONE;
+    assert!(
+        h.state().scene_view.cam.dist > nearer * 1.2,
+        "left zooms out"
+    );
 
     // 5 (with the view hovered): orthographic, and back; flying from an
     // orthographic view goes perspective.
@@ -3447,7 +3622,7 @@ fn shadows_panel_components_tiers_and_view_modes() {
 }
 
 /// The manifest table `[kind.name]` of `text`, up to the next table.
-fn manifest_table<'a>(text: &'a str, header: &str) -> &'a str {
+pub(crate) fn manifest_table<'a>(text: &'a str, header: &str) -> &'a str {
     text.split(header)
         .nth(1)
         .and_then(|t| t.split("\n[").next())
@@ -3456,7 +3631,7 @@ fn manifest_table<'a>(text: &'a str, header: &str) -> &'a str {
 
 /// Step until `done` (a worker finishing, the watcher rebaking), 30 s at
 /// most.
-fn wait_for(h: &mut Harness<'static, App>, what: &str, done: impl Fn(&App) -> bool) {
+pub(crate) fn wait_for(h: &mut Harness<'static, App>, what: &str, done: impl Fn(&App) -> bool) {
     let start = std::time::Instant::now();
     while !done(h.state()) {
         assert!(
@@ -3612,7 +3787,7 @@ fn texture_inspector_formats_quality_and_errors() {
 /// accessibility: no pointer, so a widget scrolled out of view, or one
 /// sharing its label with its row's caption ("Stream" the label and the
 /// checkbox), works.
-fn press(h: &mut Harness<'static, App>, role: egui::accesskit::Role, label: &str) {
+pub(crate) fn press(h: &mut Harness<'static, App>, role: egui::accesskit::Role, label: &str) {
     use egui_kittest::kittest::By;
     match h.query_by_role_and_label(role, label) {
         Some(n) => n.click_accesskit(),
@@ -3624,7 +3799,7 @@ fn press(h: &mut Harness<'static, App>, role: egui::accesskit::Role, label: &str
 }
 
 /// Pick `item` in the combo labeled `combo`, then close its list.
-fn pick(h: &mut Harness<'static, App>, combo: &str, item: &str) {
+pub(crate) fn pick(h: &mut Harness<'static, App>, combo: &str, item: &str) {
     use egui::accesskit::Role;
     press(h, Role::ComboBox, combo);
     press(h, Role::Button, item);
@@ -3633,7 +3808,7 @@ fn pick(h: &mut Harness<'static, App>, combo: &str, item: &str) {
 }
 
 /// Set a slider's or a drag value's number, as a screen reader does.
-fn set_value(h: &mut Harness<'static, App>, label: &str, value: f64) {
+pub(crate) fn set_value(h: &mut Harness<'static, App>, label: &str, value: f64) {
     use egui::accesskit::{Action, ActionData, ActionRequest};
     use egui_kittest::kittest::NodeT;
     let (target_node, target_tree) = h.get_by_label(label).accesskit_node().locate();

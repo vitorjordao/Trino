@@ -223,7 +223,7 @@ fn run_cmd(project: &Project, game: &str, args: &[&str]) -> Result<Report, Strin
     if project.is_engine {
         cmd.arg("trino-app-pc");
     } else {
-        cmd.arg(&project.pc_package);
+        cmd.arg(&project.pc_package).args(project.pc_bin_flag());
     }
     let inherited: Vec<String> = std::env::vars_os()
         .filter_map(|(k, _)| k.into_string().ok())

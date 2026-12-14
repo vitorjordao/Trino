@@ -26,7 +26,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 
 use trino_asset_pipeline::Platform;
 use trino_platform_web::pack::{self, Kind};
@@ -500,13 +500,29 @@ fn handle(mut stream: TcpStream, dir: &Path) -> std::io::Result<()> {
 
 /// Open `url` in the default browser.
 fn open_browser(url: &str) {
-    let status = if cfg!(windows) {
-        Command::new("cmd").args(["/C", "start", "", url]).status()
+    let mut cmd = if cfg!(windows) {
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", "start", "", url]);
+        cmd
     } else if cfg!(target_os = "macos") {
-        Command::new("open").arg(url).status()
+        let mut cmd = Command::new("open");
+        cmd.arg(url);
+        cmd
     } else {
-        Command::new("xdg-open").arg(url).status()
+        let mut cmd = Command::new("xdg-open");
+        cmd.arg(url);
+        cmd
     };
+    // The browser is the person's, not this run's: it keeps none of our
+    // pipes (whoever reads this command's output would wait on them) and,
+    // where an opener starts it as its own child, it is outside our
+    // process group (the editor's Stop ends that group).
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    let status = cmd.status();
     if !status.is_ok_and(|s| s.success()) {
         println!("[web] open {url} in a browser");
     }

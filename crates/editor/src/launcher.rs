@@ -22,6 +22,9 @@ use crate::theme::{self, c, icon};
 const MAX_WIDTH: f32 = 1040.0;
 /// From this column width on, recent projects sit beside open / create.
 const TWO_COLUMNS: f32 = 860.0;
+/// A recent row's buttons before they were ever measured (the first frame): a
+/// little more than they take, so that frame leaves a gap instead of overflowing.
+const BUTTONS_GUESS: f32 = 104.0;
 
 pub struct Launcher {
     pub recent: RecentProjects,
@@ -39,6 +42,10 @@ pub struct Launcher {
     pub create_error: Option<String>,
     /// Seconds since the epoch, for the "last opened" ages.
     pub now: u64,
+    /// Where this editor stands against the engine's branch.
+    pub update: crate::update::Updater,
+    /// The updated editor was started: this window closes.
+    pub quit: bool,
 }
 
 /// The engine checkout to scaffold from: `$TRINO_ENGINE`, else the one this
@@ -77,20 +84,69 @@ pub fn check_project(dir: &Path) -> Result<PathBuf, String> {
     Ok(abs)
 }
 
+/// Where "Create new project" starts. Beside a development checkout (never inside
+/// it). An installed editor's checkout sits in the installer's own folder
+/// (`~/.local/share/trino/engine`), where nobody looks for their games: it starts
+/// in the user's Documents folder, or their home without one.
+fn default_folder(
+    engine: Option<&Path>,
+    install: Option<&trino_install::Layout>,
+    home: Option<&Path>,
+    user_dirs: Option<&str>,
+) -> Option<PathBuf> {
+    let installed = matches!((engine, install), (Some(e), Some(l)) if e.starts_with(&l.data_dir));
+    if let (true, Some(home)) = (installed, home) {
+        return Some(documents_dir(home, user_dirs).unwrap_or_else(|| home.to_path_buf()));
+    }
+    engine.and_then(Path::parent).map(Path::to_path_buf)
+}
+
+/// The user's Documents folder, if they have one: the desktop's own name for it
+/// (`XDG_DOCUMENTS_DIR` in the text of `user-dirs.dirs`: a pt-BR desktop has
+/// `~/Documentos`), else `Documents` under their home.
+fn documents_dir(home: &Path, user_dirs: Option<&str>) -> Option<PathBuf> {
+    let named = user_dirs.and_then(|text| {
+        text.lines().find_map(|line| {
+            let value = line.trim().strip_prefix("XDG_DOCUMENTS_DIR=")?;
+            let value = value.trim().trim_matches('"');
+            let path = match value.strip_prefix("$HOME") {
+                Some(rest) => home.join(rest.trim_start_matches('/')),
+                None => PathBuf::from(value),
+            };
+            // "$HOME/" is how xdg-user-dirs writes a folder the user turned off.
+            (path.is_absolute() && path.as_path() != home).then_some(path)
+        })
+    });
+    named
+        .into_iter()
+        .chain([home.join("Documents")])
+        .find(|p| p.is_dir())
+}
+
 impl Launcher {
     pub fn new(recent_file: Option<PathBuf>, engine: Option<PathBuf>) -> Self {
         let recent = recent_file
             .as_deref()
             .map(RecentProjects::load)
             .unwrap_or_default();
-        // New projects go next to the engine checkout by default, not
-        // inside it.
-        let folder = engine
-            .as_ref()
-            .and_then(|e| e.parent().map(Path::to_path_buf))
-            .or_else(|| std::env::current_dir().ok())
-            .map(|p| p.display().to_string())
-            .unwrap_or_default();
+        let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        // The desktop's names for the user's folders (XDG; no such file elsewhere).
+        let user_dirs = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| home.as_ref().map(|h| h.join(".config")))
+            .and_then(|dir| std::fs::read_to_string(dir.join("user-dirs.dirs")).ok());
+        let folder = default_folder(
+            engine.as_deref(),
+            trino_install::Layout::for_user().as_ref(),
+            home.as_deref(),
+            user_dirs.as_deref(),
+        )
+        .or_else(|| std::env::current_dir().ok())
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
         Launcher {
             recent,
             recent_file,
@@ -102,6 +158,8 @@ impl Launcher {
             template: Template::Blank,
             create_error: None,
             now: recent::now(),
+            update: crate::update::Updater::new(crate::scenes::interactive()),
+            quit: false,
         }
     }
 
@@ -149,6 +207,17 @@ impl Launcher {
     /// Draw the launcher; the project to open, when one is picked.
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
         let mut open = None;
+        let ctx = ui.ctx().clone();
+        if self.update.busy() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+        self.update.poll();
+        if let Some(crate::update::Act::Restart) = crate::update::window(&mut self.update, &ctx) {
+            match self.update.restart(None) {
+                Ok(()) => self.quit = true,
+                Err(e) => self.open_error = Some(format!("restart: {e}")),
+            }
+        }
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
@@ -185,10 +254,12 @@ impl Launcher {
             );
         });
         ui.label(
-            RichText::new("Open a project, or start a new one for PC, N64 and 3DS.")
+            RichText::new("Open a project, or start a new one for PC, Web, N64 and 3DS.")
                 .color(c::TEXT_WEAK),
         );
-        ui.add_space(14.0);
+        ui.add_space(8.0);
+        self.about_row(ui);
+        ui.add_space(10.0);
         if width >= TWO_COLUMNS {
             ui.columns(2, |cols| {
                 if let Some(p) = self.recent_card(&mut cols[0]) {
@@ -213,6 +284,63 @@ impl Launcher {
         open
     }
 
+    /// Under the title: this editor's version and where it stands against
+    /// the engine's branch, the Updates window, the guide for Unity users.
+    fn about_row(&mut self, ui: &mut egui::Ui) {
+        use crate::update::{State, summary, version};
+        ui.horizontal_wrapped(|ui| {
+            let color = if self.update.available() {
+                c::WARN
+            } else {
+                c::TEXT_FAINT
+            };
+            let state = match &self.update.state {
+                State::Idle => String::new(),
+                s => format!(": {}", summary(s, self.update.managed)),
+            };
+            ui.label(
+                RichText::new(format!("Trino {}{state}", version()))
+                    .size(12.0)
+                    .color(color),
+            );
+            if ui
+                .small_button(format!("{}  Updates", icon::ARROWS_CLOCKWISE))
+                .on_hover_text(
+                    "Compare this editor with the engine's main branch; an installed \
+                     editor (cargo xtask install) updates itself here",
+                )
+                .clicked()
+            {
+                self.update.show = true;
+                // A scripted run asks the network only through the
+                // window's own Check Again.
+                if crate::scenes::interactive()
+                    && matches!(self.update.state, State::Idle | State::Failed(_))
+                {
+                    self.update.check(trino_install::Probe::Remote);
+                }
+            }
+            let guide = self
+                .engine
+                .as_deref()
+                .map(crate::unity::guide_path)
+                .filter(|p| p.is_file());
+            if ui
+                .add_enabled(
+                    guide.is_some(),
+                    egui::Button::new(format!("{}  Coming from Unity", icon::BOOK_OPEN)).small(),
+                )
+                .on_hover_text("The migration guide: docs/unity/README.md")
+                .on_disabled_hover_text("The guide is in the engine checkout (set TRINO_ENGINE)")
+                .clicked()
+                && let Some(guide) = guide
+                && let Err(e) = crate::app::open_with_system(&guide)
+            {
+                self.open_error = Some(e);
+            }
+        });
+    }
+
     fn recent_card(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
         let mut open = None;
         let mut forget = None;
@@ -226,6 +354,15 @@ impl Launcher {
                         .color(c::TEXT_FAINT),
                 );
             }
+            // What a row's two buttons took on the last frame, their gaps included.
+            // A guessed width was 3 px short: each row then ran past the card's edge
+            // and widened it for the rows below, so the buttons stepped to the right
+            // row by row and the card ran into the next column.
+            let buttons_id = ui.id().with("recent buttons");
+            let buttons_w = ui
+                .data(|d| d.get_temp::<f32>(buttons_id))
+                .unwrap_or(BUTTONS_GUESS);
+            let mut measured = buttons_w;
             for (i, entry) in self.recent.entries.iter().enumerate() {
                 if i > 0 {
                     ui.separator();
@@ -238,8 +375,8 @@ impl Launcher {
                 let exists = entry.path.is_dir();
                 ui.horizontal(|ui| {
                     // Room for the two buttons on the right.
-                    let text_w = (ui.available_width() - 96.0).max(40.0);
-                    ui.vertical(|ui| {
+                    let text_w = (ui.available_width() - buttons_w).max(40.0);
+                    let text = ui.vertical(|ui| {
                         ui.set_width(text_w);
                         ui.add(
                             egui::Label::new(
@@ -268,6 +405,7 @@ impl Launcher {
                             c::WARN
                         }));
                     });
+                    let text_right = text.response.rect.right();
                     let label = format!("Open {name}");
                     let b = ui
                         .add_enabled(exists, egui::Button::new("Open"))
@@ -281,7 +419,12 @@ impl Launcher {
                     if theme::named_icon_button(ui, icon::X, &format!("Forget {name}")).clicked() {
                         forget = Some(entry.path.clone());
                     }
+                    measured = ui.min_rect().right() - text_right;
                 });
+            }
+            if (measured - buttons_w).abs() > 0.25 {
+                ui.data_mut(|d| d.insert_temp(buttons_id, measured));
+                ui.ctx().request_repaint();
             }
         });
         if let Some(p) = forget {
@@ -474,5 +617,61 @@ mod tests {
         assert!(l.create().unwrap_err().contains("not empty"));
         let none = Launcher::new(None, None);
         assert!(none.create().unwrap_err().contains("TRINO_ENGINE"));
+    }
+
+    #[test]
+    fn new_projects_start_beside_a_checkout_but_never_in_the_installers_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let install = trino_install::Layout::at(&tmp.path().join("user"));
+        let home = tmp.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+
+        // A development checkout: beside it, wherever the installer lives.
+        let checkout = tmp.path().join("projects/Trino");
+        assert_eq!(
+            default_folder(Some(&checkout), Some(&install), Some(&home), None),
+            Some(tmp.path().join("projects"))
+        );
+        assert_eq!(
+            default_folder(Some(&checkout), None, None, None),
+            Some(tmp.path().join("projects"))
+        );
+
+        // The installed editor: the user's home, their Documents when there is one.
+        assert!(install.engine.starts_with(&install.data_dir));
+        let installed = |home: Option<&Path>, dirs: Option<&str>| {
+            default_folder(Some(&install.engine), Some(&install), home, dirs)
+        };
+        assert_eq!(installed(Some(&home), None), Some(home.clone()));
+        std::fs::create_dir_all(home.join("Documents")).unwrap();
+        assert_eq!(installed(Some(&home), None), Some(home.join("Documents")));
+        // The desktop's own name for the folder wins (a pt-BR desktop: Documentos).
+        std::fs::create_dir_all(home.join("Documentos")).unwrap();
+        let dirs = "# made by xdg-user-dirs\nXDG_DESKTOP_DIR=\"$HOME/Desktop\"\n\
+                    XDG_DOCUMENTS_DIR=\"$HOME/Documentos\"\n";
+        assert_eq!(
+            installed(Some(&home), Some(dirs)),
+            Some(home.join("Documentos"))
+        );
+        let elsewhere = tmp.path().join("disk/docs");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let dirs = format!("XDG_DOCUMENTS_DIR=\"{}\"\n", elsewhere.display());
+        assert_eq!(installed(Some(&home), Some(&dirs)), Some(elsewhere));
+        // Turned off ("$HOME/") or gone: the plain rule.
+        for dirs in [
+            "XDG_DOCUMENTS_DIR=\"$HOME/\"\n",
+            "XDG_DOCUMENTS_DIR=\"$HOME/Gone\"\n",
+        ] {
+            assert_eq!(
+                installed(Some(&home), Some(dirs)),
+                Some(home.join("Documents"))
+            );
+        }
+        // No home folder to offer: the old rule, better than nothing.
+        assert_eq!(installed(None, None), Some(install.data_dir.clone()));
+        assert_eq!(
+            default_folder(None, Some(&install), Some(&home), None),
+            None
+        );
     }
 }

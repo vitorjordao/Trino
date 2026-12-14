@@ -1,0 +1,15 @@
+[package]
+name = "trino-install"
+description = "A managed install of the Trino editor that follows the engine's main branch: clone, build, update check and self-update. Shared by `cargo xtask install|update|uninstall` and the editor."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# std only (it drives the system's `git` and `cargo`): the xtask and the
+# editor both link it.
+[dependencies]
+
+[dev-dependencies]
+tempfile = { workspace = true }

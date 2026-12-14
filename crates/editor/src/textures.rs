@@ -343,11 +343,67 @@ pub fn decode(
     }
 }
 
+/// `rgba` (`w` × `h`, unmultiplied) as an image no bigger than `max` a
+/// side: each `k` × `k` block becomes one texel, its color weighted by
+/// alpha. An image within `max` comes back as it is.
+///
+/// Previews go through it: a texture past the GPU's limit fails the upload
+/// (a 256×2776 font atlas on a 2048 adapter), and a grid of full-size
+/// thumbnails is video memory nobody sees.
+pub fn fit(max: usize, w: usize, h: usize, rgba: &[u8]) -> egui::ColorImage {
+    // (A buffer shorter than its size says: nothing to show, not a panic.)
+    let Some(rgba) = w
+        .checked_mul(h)
+        .and_then(|n| n.checked_mul(4))
+        .and_then(|bytes| rgba.get(..bytes))
+        .filter(|_| w > 0 && h > 0)
+    else {
+        return egui::ColorImage::filled([1, 1], egui::Color32::TRANSPARENT);
+    };
+    let k = w.max(h).div_ceil(max.max(1)).max(1);
+    if k == 1 {
+        return egui::ColorImage::from_rgba_unmultiplied([w, h], rgba);
+    }
+    let (nw, nh) = (w.div_ceil(k), h.div_ceil(k));
+    let mut out = Vec::with_capacity(nw * nh * 4);
+    for by in 0..nh {
+        for bx in 0..nw {
+            // (64 bits: a block of a very long strip sums past 32.)
+            let (mut c, mut a, mut n) = ([0u64; 3], 0u64, 0u64);
+            for y in (by * k)..((by + 1) * k).min(h) {
+                for x in (bx * k)..((bx + 1) * k).min(w) {
+                    let p = &rgba[(y * w + x) * 4..][..4];
+                    let alpha = u64::from(p[3]);
+                    for (sum, v) in c.iter_mut().zip(p) {
+                        *sum += u64::from(*v) * alpha;
+                    }
+                    a += alpha;
+                    n += 1;
+                }
+            }
+            let color = |sum: u64| (sum + a / 2).checked_div(a).unwrap_or(0) as u8;
+            out.extend([
+                color(c[0]),
+                color(c[1]),
+                color(c[2]),
+                ((a + n / 2) / n) as u8,
+            ]);
+        }
+    }
+    egui::ColorImage::from_rgba_unmultiplied([nw, nh], &out)
+}
+
+/// The longest side a preview texture may have on this GPU.
+pub fn max_side(ctx: &egui::Context) -> usize {
+    ctx.input(|i| i.max_texture_side)
+}
+
 fn upload(ctx: &egui::Context, insp: &Inspection) -> Shown {
+    let max = max_side(ctx);
     let image = |name: String, w: u32, h: u32, rgba: &[u8]| {
         ctx.load_texture(
             name,
-            egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], rgba),
+            fit(max, w as usize, h as usize, rgba),
             egui::TextureOptions::NEAREST,
         )
     };
@@ -450,6 +506,45 @@ mod tests {
         assert_eq!(bytes(512), "512 B");
         assert_eq!(bytes(1536), "1.5 KB");
         assert_eq!(bytes(3 * 1_048_576), "3.0 MB");
+    }
+
+    /// A preview never passes the GPU's side limit: a tall font atlas is
+    /// averaged down by whole blocks, transparent texels lending no color,
+    /// and an image within the limit is untouched.
+    #[test]
+    fn previews_fit_the_gpus_texture_limit() {
+        let (w, h) = (4usize, 8usize);
+        let mut rgba = vec![0u8; w * h * 4];
+        for (i, p) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            // Left half opaque red, right half transparent green.
+            let left = i % w < 2;
+            p.copy_from_slice(if left {
+                &[200, 0, 0, 255]
+            } else {
+                &[0, 255, 0, 0]
+            });
+        }
+        let same = fit(16, w, h, &rgba);
+        assert_eq!(same.size, [w, h]);
+        assert_eq!(
+            same,
+            egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba),
+            "untouched"
+        );
+        let small = fit(4, w, h, &rgba);
+        assert_eq!(small.size, [2, 4], "blocks of 2 x 2");
+        assert_eq!(small.pixels[0].to_srgba_unmultiplied(), [200, 0, 0, 255]);
+        assert_eq!(small.pixels[1].a(), 0, "nothing but transparent texels");
+        // A buffer shorter than its size, or no size at all: a blank
+        // texel, never a panic in the frame that draws it.
+        assert_eq!(fit(4, w, h, &rgba[..10]).size, [1, 1]);
+        assert_eq!(fit(4, 0, 8, &[]).size, [1, 1]);
+        assert_eq!(fit(4, usize::MAX, 8, &rgba).size, [1, 1]);
+        let one = fit(1, w, h, &rgba);
+        assert_eq!(one.size, [1, 1]);
+        let [r, g, _, a] = one.pixels[0].to_srgba_unmultiplied();
+        assert!(r >= 198 && g <= 2, "the opaque half's color, got {r},{g}");
+        assert!((126..=129).contains(&a), "half covered, got {a}");
     }
 
     #[test]

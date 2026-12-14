@@ -1,0 +1,253 @@
+# Coming from Unity
+
+Trino's editor keeps Unity's Scene view navigation, tools, windows and menu layout, so
+your hands already know it. What differs is underneath: every scene, prefab, material
+and screen is a text file, games are Rust, and one project runs on the PC, the Web, the
+Nintendo 64 and the Nintendo 3DS.
+
+This page is the migration path, in the order you will need it. The same tables are in
+the editor: **Help › Coming from Unity**.
+
+![The Trino editor: Hierarchy on the left, Scene view in the middle, Inspector on the right, Assets and Console below](media/editor-overview.png)
+
+## 1. Install and open a project (the Hub)
+
+```
+git clone https://github.com/vitorjordao/Trino && cd Trino
+cargo xtask install        # builds the editor, adds it to your applications menu
+```
+
+Start **Trino Editor** from the applications menu (or `cargo xtask editor` from a
+checkout). With no project it opens the launcher, Trino's Unity Hub: recent projects,
+**Open existing**, and **Create new project** from a template.
+
+![The launcher: recent projects, open a folder, create a project from a template](media/launcher.png)
+
+| In Unity | In Trino |
+|---|---|
+| Unity Hub | The launcher (also File › Open Project) |
+| Install an editor version | `cargo xtask install` (one editor, it follows `main`) |
+| Update the editor | Help › Check for Updates, or `cargo xtask update` |
+| New project from a template | Launcher › Create new project (blank, or based on a demo) |
+
+A project is a folder with `trino.toml`, `game/` (your Rust crate), `assets/`,
+`scenes/`, `prefabs/` and `ui/`. There is no `Library/` to rebuild and there are no
+`.meta` files: commit the folder as it is.
+
+## 2. Windows
+
+| In Unity | In Trino |
+|---|---|
+| Hierarchy | Hierarchy |
+| Inspector | Inspector |
+| Project window | Assets tab |
+| Console | Console tab |
+| Game view | Game tab (pick the console it simulates) |
+| Animator / Animation | Animation tab (Clips and Graph modes) |
+| Audio Mixer | Mixer tab |
+| Profiler | Profiler tab |
+| UI Toolkit / uGUI | UI tab (`ui/*.ui.ron` screens) |
+| Lighting / Environment | Edit › Scene Settings |
+| Project Settings / Build | Project tab, File › Build |
+| Unity Hub | The launcher (File › Open Project) |
+
+Every window is under **Window**. Tabs dock by drag, and **Window › Layouts › Default**
+puts them back.
+
+## 3. Move in the Scene view
+
+The keys and buttons are Unity's.
+
+![Orbit, pan, zoom, flythrough and Frame Selected in the Scene view](media/navigation.gif)
+
+([video](media/navigation.mp4))
+
+| Input (same as Unity) | What it does |
+|---|---|
+| Alt + left drag | Orbit around the pivot |
+| Middle drag | Pan (also Ctrl+Alt + left drag, or the View tool) |
+| Alt + right drag / wheel | Zoom |
+| Hold right button + WASD QE | Flythrough; Shift moves faster, the wheel sets the speed |
+| Arrow keys | Walk forward / back / sideways |
+| F | Frame the selection (it becomes the orbit pivot) |
+| Q W E R | View, Move, Rotate, Scale tools |
+| Hold Ctrl while dragging | Snap (the magnet button keeps it on) |
+| Scene gizmo (top right) | The axis widget: click an axis to look along it, the centre for orthographic |
+
+## 4. Select and edit objects
+
+![Click to select, the Move, Rotate and Scale tools, Duplicate, box select](media/tools.gif)
+
+([video](media/tools.mp4))
+
+- Click selects; Ctrl or Shift + click adds; a left drag on empty space box-selects.
+- Esc or Shift+D deselects, and the Inspector shows the scene's settings.
+- **GameObject** has Unity's entries: Create Empty (Ctrl+Shift+N), Create Empty Child
+  (Alt+Shift+N), Move To View (Ctrl+Alt+F), Align With View (Ctrl+Shift+F), Align View
+  to Selected.
+- Ctrl+K searches every command by name.
+
+| In Unity | In Trino |
+|---|---|
+| GameObject | Entity (a row of the Hierarchy) |
+| Component | Component (Inspector › Add component) |
+| Prefab / variant | `prefabs/<name>.prefab.ron` with per-instance overrides |
+| Main Camera | The scene's camera in Scene Settings (GameObject › Game Camera › Align With View) |
+| Tags | Tags on the entity (Inspector) |
+| Static / LOD Group | The LOD component: a chain of lighter meshes per platform |
+
+## 5. Scenes
+
+![Open Scene with its filter, scenes in tabs, Save As, Scene Settings](media/scenes.gif)
+
+([video](media/scenes.mp4))
+
+| In Unity | In Trino |
+|---|---|
+| Scene (.unity) | `scenes/<name>.scene.ron` (text; File › Open Scene lists every scene in the project) |
+| File › New Scene / Open Scene | The same entries (Ctrl+N, Ctrl+O); each open scene is a tab |
+| File › Save As | The same entry (Ctrl+Shift+S) |
+| Lighting window, skybox, fog | Edit › Scene Settings: camera, light, fog, shadows, post-processing |
+| Build Settings › Scenes in Build | Your game's code loads the scenes it wants |
+
+A scene is a text file. Edit it in the editor, in a text editor or with an AI agent: the
+editor follows the file while it is open, and never overwrites your unsaved edits (it
+tells you, and **File › Revert** loads the file's version).
+
+## 6. Materials and shaders
+
+There is no shader code and no Shader Graph. A material is a small text file whose
+fields the engine evaluates the same way on every target:
+
+![The Inspector editing a material: tint, shading model, texture, emissive, water](media/material.png)
+
+| In Unity | In Trino |
+|---|---|
+| Material + shader | `assets/materials/<name>.material.ron`; fixed shading models, no shader code |
+| Standard / URP Lit | `Gouraud` (smooth) or `Flat` shading, lit per vertex |
+| Unlit | `Unlit` |
+| Albedo color and map | `tint` and `texture` |
+| Emission | `emissive` |
+| Two Sided | `double_sided` |
+| Transparent / Additive | Tint alpha below 255, or `blend: Add` |
+| Smoothness | `gloss` (highlights from local lights) |
+| Detail map | `detail` |
+| Water shader | `water:` (flow, swell, ripples; a tier per platform) |
+
+Select an entity, open **Material** in the Inspector and edit it in place, or press the
+**+** beside it to create one. Vertex colors carry most of the look: paint them in
+Blender.
+
+## 7. Animation
+
+![The Animation tab in Graph mode: states, a blend space and transitions](media/animation.png)
+
+| In Unity | In Trino |
+|---|---|
+| Animation clips (FBX) | Clips in the model's `.glb`, listed in the Animation tab |
+| Animator Controller | Animation graph: `assets/anim/<name>.anim.ron` |
+| States, transitions, parameters | The same, in the Animation tab's Graph mode |
+| Blend Tree (1D, 2D) | `Blend1D` and `Blend2D` states |
+| Avatar Mask + layers | Layers with a joint mask (Override or Additive) |
+| Animation Events | Clip events in the manifest (the events lane in the tab) |
+| Root Motion | `root_motion` on the model |
+| Humanoid retargeting | None: clips belong to their model's skeleton (32 joints at most) |
+
+## 8. Scripts: MonoBehaviour becomes a Rust game
+
+| In Unity | In Trino |
+|---|---|
+| MonoBehaviour script | Rust game code (a crate on `trino-core`); scenes are data it loads |
+| `Update()` | `Game::update(input, audio, dt)` |
+| `OnGUI` / rendering callbacks | `Game::render(renderer)` |
+| `Input.GetButtonDown` | `input.just_pressed(&prev, Button::A)` |
+| `GameObject.Find`, `FindWithTag` | `EntityStore::find`, `with_tag` |
+| `Instantiate(prefab)` | `EntityStore::spawn_nodes` (a baked scene or prefab) |
+| ScriptableObject | A RON or blob asset the game reads |
+| Play mode | Play (Ctrl+P: your game, or the open scene, in its own window) or Play here (Ctrl+Shift+P) |
+
+Components carry data, not behaviour. Your game is one struct with an update and a
+render function:
+
+```rust
+use trino_core::{Audio, Button, Color, Game, InputState, Renderer, SoundId, SpriteId, SpriteParams, Vec2};
+
+const HERO: SpriteId = SpriteId::from_path("sprites/hero");
+const JUMP: SoundId = SoundId::from_path("sounds/jump");
+
+pub struct MyGame {
+    pos: Vec2,
+    prev: InputState,
+}
+
+impl Game for MyGame {
+    fn update(&mut self, input: &InputState, audio: &mut dyn Audio, dt: f32) {
+        self.pos.x += input.stick.x * 120.0 * dt;
+        if input.just_pressed(&self.prev, Button::A) {
+            audio.play_sound(JUMP);
+        }
+        self.prev = *input;
+    }
+
+    fn render(&mut self, renderer: &mut dyn Renderer) {
+        renderer.begin_frame(Color::rgb(24, 26, 40));
+        renderer.draw_sprite(HERO, self.pos, &SpriteParams::default());
+        renderer.end_frame();
+    }
+}
+```
+
+Save a source file while `cargo xtask watch pc` runs and the code swaps under the
+running game. Start with [LEARNING_PATH.md](../LEARNING_PATH.md) and the recipes in
+[COOKBOOK.md](../COOKBOOK.md).
+
+## 9. Assets, play and builds
+
+| In Unity | In Trino |
+|---|---|
+| Import by dropping a file | The same: drop a `.glb`, `.gltf` or `.png` on the editor |
+| Import settings | The asset's entry in `assets/manifest.toml` (Assets tab inspectors write it) |
+| .meta files / GUIDs | None: assets are named by their path |
+| Asset Store / packages | Files in `assets/` declared in `assets/manifest.toml` |
+| ProBuilder placeholders | Fake objects: GameObject › Create › Fake object (Shift+A) |
+| Build targets | PC, Web, Nintendo 64, Nintendo 3DS from one project |
+| Quality settings | Quality tab (PC and Web presets) |
+| Addressables | Asset groups (`groups = [..]` in the manifest, the Memory tab) |
+
+The **Game** tab draws the scene as each console will: pick PC, N64, 3DS or Web and
+watch the budget HUD. The N64 is the design ceiling, so what you author runs everywhere.
+
+## 10. Menus and shortcuts
+
+| Shortcut (same as Unity) | Command |
+|---|---|
+| Ctrl+N / Ctrl+O | New Scene / Open Scene |
+| Ctrl+S / Ctrl+Shift+S | Save / Save As |
+| Ctrl+Z / Ctrl+Y | Undo / Redo |
+| Ctrl+D / Delete / F2 | Duplicate / Delete / Rename |
+| Ctrl+Shift+N | GameObject › Create Empty |
+| Ctrl+Alt+F | GameObject › Move To View |
+| Ctrl+Shift+F | GameObject › Align With View |
+| Ctrl+P | Play / Stop |
+| Ctrl+K | Search every command (the command palette) |
+
+F1 lists every shortcut.
+
+## 11. What Trino does not have
+
+- **Shader code, Shader Graph, VFX Graph.** Materials are data; particles are
+  `*.particles.ron` effects.
+- **C# and per-object scripts.** One Rust game crate drives everything.
+- **A rigid-body solver.** Physics is a character controller, casts, overlaps and
+  triggers over boxes, ramps and mesh colliders.
+- **Humanoid retargeting, Timeline, NavMesh, Terrain tools.**
+- **An asset store or a package manager.**
+- **An orthographic game camera.** The Scene view's orthographic mode is an editor view.
+
+## 12. Working with AI agents
+
+Everything the editor writes is text, so an agent edits the same files you do, and the
+open editor follows them live. Copy an entity (Ctrl+C) and paste it into a chat: it is
+RON. Agents validate with `cargo xtask scene check` and `cargo xtask ui check`, and look
+at the result through the editor's screenshot hook. The reference for agents is
+[AGENTS.md](../../AGENTS.md).

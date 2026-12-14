@@ -44,6 +44,7 @@ mod audio;
 mod budget;
 mod dialogs;
 mod doc;
+mod game_process;
 mod gizmo;
 mod groups;
 mod launcher;
@@ -62,12 +63,23 @@ mod profiler;
 mod project;
 mod quality;
 mod recent;
+mod scenes;
 mod shipping;
 mod textures;
 mod theme;
 mod ui_screens;
 #[cfg(test)]
 mod ui_tests;
+#[cfg(test)]
+mod ui_tests_anim;
+#[cfg(test)]
+mod ui_tests_crawl;
+#[cfg(test)]
+mod ui_tests_inspector;
+#[cfg(test)]
+mod ui_tests_shell;
+mod unity;
+mod update;
 mod viewport;
 #[cfg(test)]
 mod widget_tests;
@@ -154,9 +166,70 @@ pub fn enter_project(dir: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Start a new editor process on `dir` (this one is about to close).
+fn respawn(dir: &std::path::Path) -> Result<(), String> {
+    // (A test records the project and starts nothing.)
+    if cfg!(test) {
+        return Ok(());
+    }
+    let exe = std::env::current_exe().map_err(|e| format!("cannot find the editor: {e}"))?;
+    std::process::Command::new(exe)
+        .arg(dir)
+        .stdin(std::process::Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("cannot start the editor on {}: {e}", dir.display()))
+}
+
 enum Screen {
     Launcher(Box<launcher::Launcher>),
+    /// A project is about to open: its name shows for a frame or two
+    /// before the bake blocks the window (minutes, for a big project's
+    /// first open).
+    Opening {
+        name: String,
+        frames: u32,
+    },
     Editor(Box<app::App>),
+}
+
+/// Frames the "opening" screen shows before the bake starts (the first
+/// is laid out, the second is on screen).
+const OPENING_FRAMES: u32 = 3;
+
+/// The screen while a project opens.
+fn opening_ui(ui: &mut egui::Ui, name: &str) {
+    use theme::c;
+    egui::CentralPanel::default()
+        .frame(egui::Frame::new().fill(c::BG0))
+        .show(ui, |ui| {
+            ui.vertical_centered(|ui| {
+                ui.add_space((ui.available_height() * 0.38).max(20.0));
+                ui.spinner();
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new(format!("Opening {name}"))
+                        .size(20.0)
+                        .family(theme::bold())
+                        .color(c::TEXT),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new(
+                        "Baking the project's assets. A big project takes a few minutes; \
+                         the window does not answer until it is done.",
+                    )
+                    .color(c::TEXT_WEAK),
+                );
+            });
+        });
+}
+
+/// The folder's name, as the opening screen shows it.
+fn folder_name(dir: &std::path::Path) -> String {
+    dir.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| dir.display().to_string())
 }
 
 /// The window's content: the launcher until a project opens, then the
@@ -169,25 +242,73 @@ struct Shell {
     smoke_frames: Option<u64>,
     screenshot: Option<(u64, std::path::PathBuf)>,
     screenshot_requested: bool,
+    /// This process already had a project open (File › Open Project led
+    /// back to the launcher): the next one opens in a new process.
+    had_project: bool,
+    /// The project a new editor process was started on (tests read it; a
+    /// test starts none).
+    #[cfg_attr(not(test), allow(dead_code))]
+    respawned: Option<std::path::PathBuf>,
 }
 
 impl eframe::App for Shell {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let launcher = match &mut self.screen {
-            Screen::Editor(app) => return app.ui(ui, frame),
+            Screen::Editor(app) => {
+                app.ui(ui, frame);
+                // File › Open Project: the editor is done (everything is
+                // saved or was let go), the launcher takes the window.
+                if app.close_project {
+                    eframe::App::on_exit(app.as_mut());
+                    self.had_project = true;
+                    self.screen = Screen::Launcher(Box::new(launcher::Launcher::from_env()));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Title("Trino Editor".into()));
+                    ctx.request_repaint();
+                }
+                return;
+            }
+            Screen::Opening { name, frames } => {
+                opening_ui(ui, name);
+                *frames += 1;
+                ctx.request_repaint();
+                if *frames >= OPENING_FRAMES {
+                    let app = app::App::open(&ctx, self.render_state.clone());
+                    self.screen = Screen::Editor(Box::new(app));
+                }
+                return;
+            }
             Screen::Launcher(l) => l,
         };
         if let Some(dir) = launcher.ui(ui) {
+            if self.had_project {
+                // A second project in this process would move the working
+                // directory under the first one's worker threads (bakes,
+                // memory plans, texture measurements read relative paths):
+                // it opens in a new editor process, and this one closes.
+                match launcher::check_project(&dir).and_then(|d| respawn(&d).map(|()| d)) {
+                    Ok(dir) => {
+                        self.respawned = Some(dir);
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    Err(e) => launcher.open_error = Some(e),
+                }
+                return;
+            }
             match launcher::check_project(&dir).and_then(|d| enter_project(&d).map(|()| d)) {
-                Ok(_) => {
-                    let app = app::App::open(&ctx, self.render_state.clone());
-                    self.screen = Screen::Editor(Box::new(app));
+                Ok(dir) => {
+                    self.screen = Screen::Opening {
+                        name: folder_name(&dir),
+                        frames: 0,
+                    };
                     ctx.request_repaint();
                     return;
                 }
                 Err(e) => launcher.open_error = Some(e),
             }
+        }
+        if launcher.quit {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         app::screenshot_hook(
             &ctx,
@@ -212,9 +333,30 @@ impl eframe::App for Shell {
     }
 }
 
+/// `TRINO_EDITOR_*` variables that set a preference instead of scripting
+/// a run: where the recent projects are kept, the launcher first, update
+/// checks off.
+const PREFERENCES: &[&str] = &[
+    "TRINO_EDITOR_RECENT",
+    "TRINO_EDITOR_LAUNCHER",
+    "TRINO_EDITOR_UPDATE",
+];
+
+/// Whether a script drives this run: any other `TRINO_EDITOR_*` variable
+/// is set (the hooks agents and tests use). A scripted run opens the same
+/// scene every time, whatever a person had open last, and never looks for
+/// updates.
+pub fn scripted(vars: impl Iterator<Item = String>) -> bool {
+    vars.into_iter()
+        .any(|k| k.starts_with("TRINO_EDITOR_") && !PREFERENCES.contains(&k.as_str()))
+}
+
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let start = start(&args, &|k| std::env::var(k).ok());
+    scenes::set_interactive(!scripted(
+        std::env::vars_os().map(|(k, _)| k.to_string_lossy().into_owned()),
+    ));
     if let Start::Project(dir) = &start {
         let entered = launcher::check_project(dir).and_then(|d| enter_project(&d));
         if let Err(e) = entered {
@@ -227,6 +369,7 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default()
             .with_title("Trino Editor")
             .with_app_id("trino-editor")
+            .with_icon(window_icon())
             .with_inner_size(window_size())
             .with_min_inner_size([960.0, 600.0]),
         ..Default::default()
@@ -236,6 +379,28 @@ fn main() -> eframe::Result {
         options,
         Box::new(move |cc| Ok(Box::new(Shell::new(cc, &start)))),
     )
+}
+
+/// The window's icon (`assets/icon.png`, which `cargo xtask install` also
+/// copies for the applications menu). Empty when it does not decode: the
+/// system then shows its default.
+fn window_icon() -> egui::IconData {
+    let decode = || -> Option<egui::IconData> {
+        let mut reader = png::Decoder::new(std::io::Cursor::new(
+            &include_bytes!("../assets/icon.png")[..],
+        ))
+        .read_info()
+        .ok()?;
+        let mut rgba = vec![0; reader.output_buffer_size()?];
+        let info = reader.next_frame(&mut rgba).ok()?;
+        (info.color_type == png::ColorType::Rgba && info.bit_depth == png::BitDepth::Eight)
+            .then_some(egui::IconData {
+                rgba,
+                width: info.width,
+                height: info.height,
+            })
+    };
+    decode().unwrap_or_default()
 }
 
 impl Shell {
@@ -251,6 +416,16 @@ impl Shell {
                 theme::install(&cc.egui_ctx);
                 Screen::Launcher(Box::new(launcher::Launcher::from_env()))
             }
+            // A person opening a project sees its name while it bakes; a
+            // scripted run (hooks count frames from the editor's first)
+            // opens at once, as it always did.
+            Start::Project(dir) if scenes::interactive() => {
+                theme::install(&cc.egui_ctx);
+                Screen::Opening {
+                    name: folder_name(dir),
+                    frames: 0,
+                }
+            }
             Start::Project(_) | Start::Cwd => {
                 Screen::Editor(Box::new(app::App::open(&cc.egui_ctx, render_state.clone())))
             }
@@ -264,6 +439,8 @@ impl Shell {
                 .and_then(|v| v.parse().ok()),
             screenshot: app::screenshot_from_env(),
             screenshot_requested: false,
+            had_project: false,
+            respawned: None,
         }
     }
 }
@@ -279,6 +456,26 @@ mod tests {
                 .find(|(n, _)| *n == k)
                 .map(|(_, v)| v.to_string())
         })
+    }
+
+    /// Hooks make a run scripted (the same scene every time, no update
+    /// check); preferences and unrelated variables don't.
+    #[test]
+    fn a_hook_makes_the_run_scripted() {
+        let run = |vars: &[&str]| scripted(vars.iter().map(|v| v.to_string()));
+        assert!(!run(&[]));
+        assert!(!run(&[
+            "PATH",
+            "TRINO_SIM",
+            "TRINO_EDITOR_RECENT",
+            "TRINO_EDITOR_UPDATE"
+        ]));
+        assert!(!run(&["TRINO_EDITOR_LAUNCHER"]));
+        assert!(run(&["TRINO_EDITOR_SCREENSHOT"]));
+        assert!(run(&["PATH", "TRINO_EDITOR_SMOKE_FRAMES"]));
+        for hook in EDITOR_HOOKS {
+            assert!(run(&[hook]), "{hook}");
+        }
     }
 
     /// No project: the launcher; a project argument opens it; the old

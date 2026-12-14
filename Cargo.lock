@@ -4444,6 +4444,7 @@ dependencies = [
  "egui-phosphor",
  "egui_dock",
  "egui_kittest",
+ "libc",
  "notify-debouncer-full 0.6.0",
  "png",
  "ron",
@@ -4451,6 +4452,7 @@ dependencies = [
  "tempfile",
  "trino-asset-pipeline",
  "trino-core",
+ "trino-install",
  "trino-net",
  "trino-platform-pc",
  "trino-scaffold",
@@ -4479,6 +4481,13 @@ name = "trino-game-api"
 version = "0.2.0-dev.1"
 dependencies = [
  "trino-core",
+]
+
+[[package]]
+name = "trino-install"
+version = "0.2.0-dev.1"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]
@@ -5778,6 +5787,7 @@ dependencies = [
  "trino-asset-pipeline",
  "trino-core",
  "trino-game-api",
+ "trino-install",
  "trino-net",
  "trino-platform-pc",
  "trino-platform-web",

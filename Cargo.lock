@@ -4451,6 +4451,7 @@ dependencies = [
  "tempfile",
  "trino-asset-pipeline",
  "trino-core",
+ "trino-install",
  "trino-net",
  "trino-platform-pc",
  "trino-scaffold",

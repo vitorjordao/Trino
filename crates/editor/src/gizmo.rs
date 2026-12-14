@@ -342,6 +342,7 @@ impl OrbitCam {
     /// forward) in -1..=1, forward along the view vector. Moves eye and
     /// target together. [`fly_step`](Self::fly_step) is the eased,
     /// accelerating one the Scene view drives.
+    #[cfg(test)]
     pub fn fly(&mut self, dir: Vec3, dt: f32, boost: bool) {
         self.settle();
         let (right, up, forward) = self.fly_axes();
@@ -388,6 +389,7 @@ impl OrbitCam {
     }
 
     /// The flythrough's speed right now, world units per second.
+    #[cfg(test)]
     pub fn fly_velocity(&self) -> f32 {
         self.fly_vel.dot(self.fly_vel).sqrt()
     }
@@ -1168,6 +1170,23 @@ fn m3_t(a: &M3) -> M3 {
     std::array::from_fn(|i| std::array::from_fn(|j| a[j][i]))
 }
 
+/// The local Euler rotation (degrees) that gives an entity under `parent`
+/// (its parent's world matrix) the world rotation `world_deg`, choosing the
+/// angles nearest `reference` (its current ones). The parent's scale is
+/// left out: only its rotation counts.
+pub fn local_rotation(parent: &Mat34, world_deg: [f32; 3], reference: [f32; 3]) -> [f32; 3] {
+    let mut p: M3 = std::array::from_fn(|i| std::array::from_fn(|j| parent.m[i][j]));
+    for j in 0..3 {
+        let len = (0..3).map(|i| p[i][j] * p[i][j]).sum::<f32>().sqrt();
+        if len > 1e-9 {
+            for row in &mut p {
+                row[j] /= len;
+            }
+        }
+    }
+    m3_euler(&m3_mul(&m3_t(&p), &euler_m3(world_deg)), reference)
+}
+
 /// R = Rz * Ry * Rx (the engine's Euler XYZ convention), degrees.
 fn euler_m3(deg: [f32; 3]) -> M3 {
     let [x, y, z] = deg.map(f32::to_radians);
@@ -1929,8 +1948,10 @@ mod tests {
     /// would show nothing).
     #[test]
     fn arrow_keys_pan_an_orthographic_view() {
-        let mut cam = OrbitCam::default();
-        cam.ortho = true;
+        let mut cam = OrbitCam {
+            ortho: true,
+            ..OrbitCam::default()
+        };
         let (eye, target) = (cam.eye(), cam.target);
         cam.pan_keys(Vec2::new(1.0, 0.0), 0.1, false);
         let moved = cam.target - target;

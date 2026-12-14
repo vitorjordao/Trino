@@ -268,6 +268,63 @@ fn re_picking_a_mesh_keeps_its_clip_and_a_missing_material_is_flagged() {
     leave_temp_project(&repo);
 }
 
+/// The Material row's "+": a material made for the entity is written,
+/// set on its model, and the entity stays selected (from the Assets panel
+/// the new material is what shows instead).
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_material_made_from_the_inspector_goes_on_the_entity() {
+    use crate::app::Cmd;
+    use crate::dialogs::Dialog;
+    let Some((mut h, tmp, repo)) = temp_project_app(egui::vec2(1600.0, 1000.0)) else {
+        return;
+    };
+    let path = find(&h.state().doc.scene, "loose-crate");
+    h.state_mut().cmds.push(Cmd::Select(Some(path.clone())));
+    h.state_mut()
+        .cmds
+        .push(Cmd::Open(Dialog::new_material_for(path.clone())));
+    h.run_steps(3);
+    h.get_by_label_contains("The selected entity's model takes the new material");
+    match &mut h.state_mut().dialog {
+        Some(Dialog::NewMaterial { name, def, .. }) => {
+            *name = "crate-skin".into();
+            def.tint = [200, 40, 40, 255];
+        }
+        _ => panic!("the new material dialog is open"),
+    }
+    h.run_steps(2);
+    click(&mut h, "Create");
+    h.run_steps(3);
+    let app = h.state();
+    assert!(app.dialog.is_none());
+    let model = app.doc.scene.get(&path).unwrap().model.clone().unwrap();
+    assert_eq!(model.material.as_deref(), Some("materials/crate-skin"));
+    assert_eq!(app.doc.selected.as_ref(), Some(&path), "still selected");
+    assert!(app.asset_sel.is_none(), "the entity shows, not the asset");
+    let file = tmp.path().join("assets/materials/crate-skin.material.ron");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        text.contains("200"),
+        "the dialog's tint is in the file: {text}"
+    );
+    assert!(app.doc.dirty(), "the scene has an edit to save");
+    // An entity without a model: the material is made and shown as an asset.
+    let empty = find(&h.state().doc.scene, "ground");
+    assert!(h.state().doc.scene.get(&empty).unwrap().model.is_none());
+    h.state_mut().cmds.push(Cmd::NewMaterial(
+        "no-model".into(),
+        trino_scene::MaterialDef::default(),
+        Some(empty),
+    ));
+    h.run_steps(3);
+    assert_eq!(
+        h.state().asset_sel,
+        Some(crate::app::AssetSel::Material("materials/no-model".into()))
+    );
+    leave_temp_project(&repo);
+}
+
 /// The new Inspector rows (shadows' soft growth and fade height, the missing
 /// material warning, the Light card) fit the window with every card open, at
 /// the minimum and a big size. (The whole-editor audit stops at an unrelated

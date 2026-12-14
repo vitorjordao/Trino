@@ -42,6 +42,9 @@ pub struct Widget {
     /// On a layer drawn over everything (a toast, a tooltip): it covers
     /// what is under it by design, so it never counts as an overlap.
     pub floating: bool,
+    /// On a layer above the panels (a window, a menu, a dialog): it covers
+    /// the panels by design, so it only overlaps other front widgets.
+    pub front: bool,
 }
 
 /// Every audited widget on screen (with a non-empty rect). With `ctx`,
@@ -54,14 +57,15 @@ where
 {
     // egui's own widget rects carry the clipped `interact_rect` and the
     // layer; match them to accessibility nodes by their (unclipped) rect.
-    let mut clipped: Vec<(egui::Rect, egui::Rect, bool)> = Vec::new();
+    let mut clipped: Vec<(egui::Rect, egui::Rect, bool, bool)> = Vec::new();
     if let Some(ctx) = ctx {
         ctx.viewport(|v| {
             for pass in [&v.prev_pass, &v.this_pass] {
                 for (layer, rects) in pass.widgets.layers() {
                     let floating = layer.order >= egui::Order::Tooltip;
+                    let front = layer.order > egui::Order::Background;
                     for w in rects {
-                        clipped.push((w.rect, w.interact_rect, floating));
+                        clipped.push((w.rect, w.interact_rect, floating, front));
                     }
                 }
             }
@@ -78,8 +82,8 @@ where
             let same = |a: egui::Rect| {
                 (a.min - rect.min).length() < 0.5 && (a.max - rect.max).length() < 0.5
             };
-            let found = clipped.iter().find(|(r, _, _)| same(*r));
-            let visible = found.map_or(rect, |(_, c, _)| rect.intersect(*c));
+            let found = clipped.iter().find(|(r, ..)| same(*r));
+            let visible = found.map_or(rect, |(_, c, ..)| rect.intersect(*c));
             (rect.width() > 0.5
                 && rect.height() > 0.5
                 && visible.width() > 0.5
@@ -91,6 +95,7 @@ where
                     rect,
                     visible,
                     floating: found.is_some_and(|f| f.2),
+                    front: found.is_some_and(|f| f.3),
                 })
         })
         .collect()
@@ -118,7 +123,10 @@ pub fn problems(widgets: &[Widget], size: egui::Vec2, scrolls: bool) -> Vec<Stri
         }
     }
     for (i, a) in widgets.iter().enumerate().filter(|(_, w)| !w.floating) {
-        for b in widgets[i + 1..].iter().filter(|w| !w.floating) {
+        for b in widgets[i + 1..]
+            .iter()
+            .filter(|w| !w.floating && w.front == a.front)
+        {
             let o = a.visible.intersect(b.visible);
             // Touching edges and 1-2 px antialias overlaps are fine.
             if o.width() > 2.0 && o.height() > 2.0 {
@@ -198,6 +206,7 @@ mod tests {
             rect,
             visible: rect,
             floating: false,
+            front: false,
         }
     }
 
@@ -210,6 +219,36 @@ mod tests {
         assert!(p[0].contains("`b` runs off") && p[1].contains("overlaps"));
     }
 
+    /// A window, a menu or a dialog covers the panels under it by design:
+    /// it overlaps only what is on the front layers with it.
+    #[test]
+    fn front_layers_only_overlap_each_other() {
+        let size = egui::vec2(100.0, 50.0);
+        let front = |label, x0, x1| Widget {
+            front: true,
+            ..w(label, x0, x1)
+        };
+        assert!(
+            problems(
+                &[w("panel", 0.0, 60.0), front("menu", 20.0, 90.0)],
+                size,
+                false
+            )
+            .is_empty()
+        );
+        let p = problems(
+            &[front("a", 0.0, 60.0), front("b", 50.0, 99.0)],
+            size,
+            false,
+        );
+        assert_eq!(p.len(), 1, "{p:?}");
+        // Off the window is flagged on any layer.
+        assert_eq!(
+            problems(&[front("wide", 10.0, 130.0)], size, false).len(),
+            1
+        );
+    }
+
     /// A toast or a tooltip covers the panel under it by design (GitHub
     /// #72: a rebake's error toasts over the Game view's toolbar failed
     /// the audit whenever the background bake finished in time).
@@ -218,6 +257,7 @@ mod tests {
         let size = egui::vec2(100.0, 50.0);
         let toast = Widget {
             floating: true,
+            front: true,
             ..w("toast", 10.0, 90.0)
         };
         assert!(problems(&[w("a", 0.0, 40.0), toast.clone()], size, false).is_empty());

@@ -312,7 +312,6 @@ impl AnimPanel {
 
     /// The selected state or transition of the open graph is removed
     /// (Delete in the tab): `true` when the key was handled.
-    #[allow(dead_code)] // reached from app.rs's Delete / Ctrl+Z hook
     pub fn delete_selected(&mut self) -> bool {
         if !self.wants_delete() {
             return false;
@@ -331,14 +330,12 @@ impl AnimPanel {
     /// Delete would remove something in the Graph mode (a state or a
     /// transition is selected): the app routes the key here, not to the
     /// scene's selection.
-    #[allow(dead_code)] // reached from app.rs's Delete / Ctrl+Z hook
     pub fn wants_delete(&self) -> bool {
         self.mode == AnimMode::Graph && self.graph.as_ref().is_some_and(|g| g.can_delete())
     }
 
     /// Undo the open graph's last write (Ctrl+Z in the tab): `true` when
     /// the key was handled.
-    #[allow(dead_code)] // reached from app.rs's Delete / Ctrl+Z hook
     pub fn undo_graph(&mut self) -> bool {
         if !self.wants_undo() {
             return false;
@@ -351,7 +348,6 @@ impl AnimPanel {
     }
 
     /// The Graph mode has an edit to take back.
-    #[allow(dead_code)] // reached from app.rs's Delete / Ctrl+Z hook
     pub fn wants_undo(&self) -> bool {
         self.mode == AnimMode::Graph && self.graph.as_ref().is_some_and(|g| g.can_undo())
     }

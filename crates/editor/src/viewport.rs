@@ -1343,7 +1343,11 @@ impl Viewport {
                     AxisEvent::Snap(axis) => {
                         self.cam.snap_to_axis(axis);
                     }
-                    AxisEvent::Orbit(delta) => self.cam.orbit(delta),
+                    // (The widget is small: it turns faster than a drag
+                    // in the view.)
+                    AxisEvent::Orbit(delta) => {
+                        self.cam.orbit_by(delta, crate::gizmo::WIDGET_ORBIT_PER_PX)
+                    }
                     AxisEvent::ToggleOrtho => self.cam.ortho = !self.cam.ortho,
                 }
                 ui.ctx().request_repaint();
@@ -2128,21 +2132,29 @@ impl Viewport {
                                 menu.response
                                     .on_hover_text(shadow_hover(self.shadow_view, &self.stats));
                             }
-                            ui.separator();
-                            if theme::icon_button(ui, icon::CROSSHAIR, "Frame selection (F)")
-                                .clicked()
-                            {
-                                match input.selected {
-                                    Some(sel) => self.focus_on(input, sel),
-                                    None => self.cam.focus(Vec3::new(0.0, 0.5, 0.0), 6.0),
+                            // The two view buttons, each while the bar has
+                            // room for it before the axis widget (a narrow
+                            // view: F, and GameObject › Game Camera › Look
+                            // Through).
+                            const BUTTON: f32 = 33.0;
+                            if ui.available_width() >= BUTTON + 10.0 {
+                                ui.separator();
+                                if theme::icon_button(ui, icon::CROSSHAIR, "Frame selection (F)")
+                                    .clicked()
+                                {
+                                    match input.selected {
+                                        Some(sel) => self.focus_on(input, sel),
+                                        None => self.cam.focus(Vec3::new(0.0, 0.5, 0.0), 6.0),
+                                    }
                                 }
                             }
-                            if theme::icon_button(
-                                ui,
-                                icon::VIDEO_CAMERA,
-                                "Align view to the game camera",
-                            )
-                            .clicked()
+                            if ui.available_width() >= BUTTON
+                                && theme::icon_button(
+                                    ui,
+                                    icon::VIDEO_CAMERA,
+                                    "Align view to the game camera",
+                                )
+                                .clicked()
                             {
                                 let cam = input.scene.environment.core_camera();
                                 self.cam.look_from(cam.eye, cam.target);

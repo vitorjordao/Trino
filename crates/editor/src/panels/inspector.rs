@@ -327,7 +327,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                         });
                 });
                 if theme::icon_button(ui, icon::PLUS, "New material for this entity").clicked() {
-                    cmds.push(Cmd::Open(Dialog::new_material()));
+                    cmds.push(Cmd::Open(Dialog::new_material_for(path.to_vec())));
                 }
             });
             // A name the library doesn't have (a typo in a hand-written file,

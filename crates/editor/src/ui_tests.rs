@@ -307,7 +307,11 @@ fn commands_edit_save_and_export_in_a_temp_project() {
     // Inspector page of every asset kind.
     cmd(
         &mut h,
-        Cmd::NewMaterial("probe-mat".into(), trino_scene::MaterialDef::default()),
+        Cmd::NewMaterial(
+            "probe-mat".into(),
+            trino_scene::MaterialDef::default(),
+            None,
+        ),
     );
     assert_eq!(
         h.state().asset_sel,
@@ -394,9 +398,19 @@ fn commands_edit_save_and_export_in_a_temp_project() {
         &mut h,
         Cmd::OpenScene(std::path::PathBuf::from("scenes/interior.scene.ron")),
     );
-    assert_eq!(h.state().open_docs.len(), 1);
-    cmd(&mut h, Cmd::SwitchScene(0));
+    // The showcase scene and the new one both stay open, in tabs.
+    let tabs = |h: &Harness<'static, App>| -> Vec<String> {
+        h.state()
+            .open_docs
+            .iter()
+            .map(|d| d.scene.name.clone())
+            .collect()
+    };
+    assert_eq!(tabs(&h), ["showcase", "probe-level"]);
+    cmd(&mut h, Cmd::SwitchScene(1));
     assert_eq!(h.state().doc.scene.name, "probe-level");
+    assert_eq!(tabs(&h), ["showcase", "interior"]);
+    cmd(&mut h, Cmd::CloseScene(1));
     cmd(&mut h, Cmd::CloseScene(0));
     assert!(h.state().open_docs.is_empty());
     let lines = cmd(&mut h, Cmd::NewScene("Bad Name".into()));
@@ -440,6 +454,18 @@ pub(crate) fn temp_project_app_with(
     size: egui::Vec2,
     setup: impl FnOnce(&std::path::Path, &std::path::Path),
 ) -> Option<(Harness<'static, App>, tempfile::TempDir, std::path::PathBuf)> {
+    // (kittest's own step: a quarter of a second, so animations settle in
+    // a few steps.)
+    temp_project_app_timed(size, 0.25, setup)
+}
+
+/// [`temp_project_app_with`] with the time one step takes: 1/60 s runs the
+/// editor as a person sees it (recordings).
+pub(crate) fn temp_project_app_timed(
+    size: egui::Vec2,
+    step_dt: f32,
+    setup: impl FnOnce(&std::path::Path, &std::path::Path),
+) -> Option<(Harness<'static, App>, tempfile::TempDir, std::path::PathBuf)> {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .canonicalize()
@@ -463,6 +489,7 @@ pub(crate) fn temp_project_app_with(
     let built = std::panic::catch_unwind(|| {
         Harness::builder()
             .with_size(size)
+            .with_step_dt(step_dt)
             .wgpu()
             .build_eframe(|cc| App::new(cc))
     });
@@ -524,6 +551,7 @@ pub(crate) fn click(h: &mut Harness<'static, App>, label: &str) {
                     rect,
                     visible,
                     floating: false,
+                    front: false,
                 }
             })
     };
@@ -2657,6 +2685,10 @@ fn launcher_lists_recent_projects_opens_and_creates() {
         h.get_by_label("Open old-game");
         h.get_by_label_contains("folder not found");
         h.get_by_label_contains("opened 1 h ago");
+        // This editor's version, the Updates window and the Unity guide.
+        h.get_by_label_contains(&format!("Trino {}", crate::update::version()));
+        h.get_by_label_contains("Coming from Unity");
+        h.get_by_label_contains("Updates");
         crate::layout_audit::assert_clean(
             &mut h,
             size,
@@ -2666,6 +2698,16 @@ fn launcher_lists_recent_projects_opens_and_creates() {
         last = Some(h);
     }
     let mut h = last.unwrap();
+
+    // Updates: a development checkout is reported on, never changed (and
+    // a test never asks the network).
+    h.get_by_label_contains("Updates").click();
+    h.run_steps(3);
+    assert!(launcher_mut(&mut h).update.show);
+    h.get_by_label_contains("development checkout");
+    crate::layout_audit::assert_clean(&mut h, egui::vec2(1600.0, 940.0), true, "launcher updates");
+    launcher_mut(&mut h).update.show = false;
+    h.run_steps(2);
 
     // Forget the missing project: gone from the list and the file.
     h.get_by_label("Forget gone-game").click();
@@ -2690,7 +2732,11 @@ fn launcher_lists_recent_projects_opens_and_creates() {
     h.get_by_label("Based on the showcase demo").click();
     h.run_steps(1);
     h.get_by_label("Create project").click();
-    h.run_steps(4);
+    // The project's name shows while its assets bake, then the editor.
+    h.run_steps(2);
+    h.get_by_label("Opening new-game");
+    assert!(matches!(h.state().screen, Screen::Opening { .. }));
+    h.run_steps(6);
     let made = tmp.path().join("new-game");
     match &h.state().screen {
         Screen::Editor(app) => {
@@ -2702,6 +2748,7 @@ fn launcher_lists_recent_projects_opens_and_creates() {
             assert!(!app.doc.scene.entities.is_empty(), "the demo scene opened");
         }
         Screen::Launcher(l) => panic!("still on the launcher: {:?}", l.create_error),
+        Screen::Opening { .. } => panic!("still opening"),
     }
     assert_eq!(std::env::current_dir().unwrap(), made);
     assert!(made.join("game/src/showcase_gen.rs").is_file());
@@ -2710,6 +2757,25 @@ fn launcher_lists_recent_projects_opens_and_creates() {
         file.lines().next().unwrap().ends_with("/new-game"),
         "newest first:\n{file}"
     );
+
+    // File › Open Project: back to the launcher. The next project opens in
+    // a new editor process (the working directory of this one still
+    // belongs to the first project's worker threads).
+    match &mut h.state_mut().screen {
+        Screen::Editor(app) => app.cmds.push(crate::app::Cmd::CloseProject),
+        _ => unreachable!(),
+    }
+    h.run_steps(3);
+    assert!(matches!(h.state().screen, Screen::Launcher(_)));
+    assert!(h.state().had_project);
+    h.get_by_label("Open new-game").click();
+    h.run_steps(2);
+    assert_eq!(h.state().respawned.as_deref(), Some(made.as_path()));
+    assert!(
+        matches!(h.state().screen, Screen::Launcher(_)),
+        "this process opened no second project"
+    );
+    assert_eq!(std::env::current_dir().unwrap(), made, "and stayed put");
     drop(h);
     std::env::set_current_dir(&repo).unwrap();
     // SAFETY: as above.
@@ -2721,7 +2787,7 @@ fn launcher_mut<'a>(
 ) -> &'a mut crate::launcher::Launcher {
     match &mut h.state_mut().screen {
         crate::Screen::Launcher(l) => l,
-        crate::Screen::Editor(_) => panic!("the editor opened"),
+        _ => panic!("the editor opened"),
     }
 }
 
@@ -2856,6 +2922,9 @@ fn scene_view_pans_flies_dollies_and_flips_axes() {
     );
 
     // Shift + RMB flies too (faster), as in Unity: it no longer pans.
+    // (The flight above first coasts to a stop.)
+    h.run_steps(30);
+    assert_eq!(h.state().scene_view.cam.fly_velocity(), 0.0);
     let cam = h.state().scene_view.cam;
     h.input_mut().modifiers = Modifiers::SHIFT;
     button(&h, PointerButton::Secondary, p, true);

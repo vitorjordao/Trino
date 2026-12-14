@@ -99,6 +99,9 @@ pub struct GraphEdit {
     pub def: AnimGraphDef,
     /// The text last written or read (an outside edit differs from it).
     saved: String,
+    /// The file's text does not parse (someone is editing it): the panel
+    /// shows the graph it last read and writes nothing over the file.
+    broken: bool,
     checked: Instant,
     pub issues: Vec<Issue>,
     /// The baked graph and its instance (`None` while the graph has errors).
@@ -171,6 +174,7 @@ impl GraphEdit {
             history: Vec::new(),
             def,
             saved,
+            broken: false,
             checked: Instant::now(),
             issues: Vec::new(),
             tang: None,
@@ -206,18 +210,40 @@ impl GraphEdit {
     /// The comment block that opens the file stays: the serializer would
     /// drop it, and a graph's header is where its author explains it.
     pub fn save(&mut self) -> Result<(), String> {
-        if self.def != self.last_def {
-            self.history.push(self.last_def.clone());
+        // The undo step is the graph as last written, and it is only a step
+        // once this write went through.
+        let step = (self.def != self.last_def).then(|| self.last_def.clone());
+        self.write_def()?;
+        if let Some(prev) = step {
+            self.history.push(prev);
             if self.history.len() > 64 {
                 self.history.remove(0);
             }
             self.last_def = self.def.clone();
         }
-        self.write_def()
+        Ok(())
     }
 
     fn write_def(&mut self) -> Result<(), String> {
         let previous = std::fs::read_to_string(&self.file).unwrap_or_else(|_| self.saved.clone());
+        // The file is the source of truth. Text someone left unparsable is
+        // theirs to fix, and an edit this panel has not read yet (an
+        // agent's, in the half second between two polls) comes first: the
+        // graph in memory is never written over either.
+        // (A refused write is said once: the edit is no longer pending, or
+        // the panel would try again, and say so again, on every frame.)
+        if self.broken {
+            self.unsaved = false;
+            return Err(
+                "the file does not parse: fix it in a text editor first (nothing was written)"
+                    .into(),
+            );
+        }
+        if previous != self.saved {
+            self.unsaved = false;
+            self.checked = Instant::now() - std::time::Duration::from_secs(2);
+            return Err("the file changed on disk: it was reloaded, nothing was written".into());
+        }
         let text = self.def.to_ron_with_header(&previous);
         // Never write what would not read back.
         match AnimGraphDef::from_ron(&text) {
@@ -237,15 +263,21 @@ impl GraphEdit {
 
     /// Step back to the graph as it was before the last write; `Ok(false)`
     /// with nothing to undo.
-    #[allow(dead_code)] // reached from app.rs's Delete / Ctrl+Z hook
     pub fn undo(&mut self) -> Result<bool, String> {
-        let Some(prev) = self.history.pop() else {
+        let Some(prev) = self.history.last().cloned() else {
             return Ok(false);
         };
+        let before = (self.def.clone(), self.last_def.clone());
         self.def = prev.clone();
         self.last_def = prev;
+        // A refused write (the file changed, or does not parse) undoes
+        // nothing: the graph shown and the step both stay.
+        if let Err(e) = self.write_def() {
+            (self.def, self.last_def) = before;
+            return Err(e);
+        }
+        self.history.pop();
         self.normalize();
-        self.write_def()?;
         Ok(true)
     }
 
@@ -336,8 +368,16 @@ impl GraphEdit {
             return false;
         }
         self.checked = Instant::now();
-        let Ok(text) = std::fs::read_to_string(&self.file) else {
-            return false;
+        let text = match std::fs::read_to_string(&self.file) {
+            Ok(text) => text,
+            Err(e) => {
+                // Deleted or moved away: there is no broken text left to
+                // protect, and the next write puts the graph back.
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    self.broken = false;
+                }
+                return false;
+            }
         };
         if text == self.saved {
             return false;
@@ -345,6 +385,10 @@ impl GraphEdit {
         self.saved = text.clone();
         match AnimGraphDef::from_ron(&text) {
             Ok(def) => {
+                self.broken = false;
+                // Undo steps back through this panel's own writes: one from
+                // before an outside edit would erase that edit.
+                self.history.clear();
                 self.last_def = def.clone();
                 self.def = def;
                 self.dirty = true;
@@ -357,6 +401,7 @@ impl GraphEdit {
                 true
             }
             Err(e) => {
+                self.broken = true;
                 self.issues = vec![Issue {
                     level: Level::Error,
                     at: "file".into(),
@@ -711,7 +756,6 @@ impl GraphEdit {
 
 impl GraphEdit {
     /// Whether a state or a transition is selected (what Delete removes).
-    #[allow(dead_code)] // reached from app.rs's Delete / Ctrl+Z hook
     pub fn can_delete(&self) -> bool {
         match self.selected {
             Some(Sel::State(i)) => i < states_in(&self.def, self.layer).len(),
@@ -721,14 +765,12 @@ impl GraphEdit {
     }
 
     /// There is a write to take back.
-    #[allow(dead_code)] // reached from app.rs's Delete / Ctrl+Z hook
     pub fn can_undo(&self) -> bool {
         !self.history.is_empty()
     }
 
     /// Remove the selected state (with its transitions) or transition.
     /// `true` when something was removed (save it).
-    #[allow(dead_code)] // reached from app.rs's Delete / Ctrl+Z hook
     pub fn delete_selected(&mut self) -> bool {
         if !self.can_delete() {
             return false;
@@ -2639,6 +2681,73 @@ mod tests {
         g.selected = Some(Sel::Transition(9));
         frame(&mut g);
         assert_eq!((g.layer, g.selected), (0, None));
+    }
+
+    /// Ctrl+Z steps back through the panel's own writes only: a step from
+    /// before an agent's edit would write the old graph over it. And a file
+    /// left unparsable, or changed since the last poll, is never written.
+    #[test]
+    fn undo_and_saves_never_write_over_an_outside_edit() {
+        let (_tmp, mut g) = project(LAYERS);
+        let poll = |g: &mut GraphEdit| {
+            g.checked = Instant::now() - std::time::Duration::from_secs(2);
+            g.poll_file()
+        };
+        // The panel's own edit: one undo step.
+        g.def.params.push(("mine".into(), ParamDef::Bool(false)));
+        g.save().unwrap();
+        assert!(g.can_undo());
+        // An agent rewrites the file; the panel reloads it.
+        let mut theirs = g.def.clone();
+        theirs.params.push(("theirs".into(), ParamDef::Bool(true)));
+        std::fs::write(&g.file, theirs.to_ron()).unwrap();
+        assert!(poll(&mut g));
+        assert!(!g.can_undo(), "no step back past the outside edit");
+        assert_eq!(g.undo(), Ok(false));
+        let on_disk = std::fs::read_to_string(&g.file).unwrap();
+        assert!(on_disk.contains("theirs"), "{on_disk}");
+
+        // An outside edit the panel has not read yet wins over a save.
+        let mut later = theirs.clone();
+        later.params.push(("later".into(), ParamDef::Bool(true)));
+        std::fs::write(&g.file, later.to_ron()).unwrap();
+        g.def.params.clear();
+        let e = g.save().unwrap_err();
+        assert!(e.contains("changed on disk"), "{e}");
+        assert!(std::fs::read_to_string(&g.file).unwrap().contains("later"));
+        assert!(g.poll_file(), "the refused save asked for a reload");
+        assert!(g.def.params.iter().any(|(n, _)| n == "later"));
+
+        // A file that does not parse is shown as an error and left alone.
+        let broken = "(model: \"models/strider\", states: [oops";
+        std::fs::write(&g.file, broken).unwrap();
+        assert!(!poll(&mut g));
+        g.def.params.clear();
+        g.unsaved = true;
+        let e = g.save().unwrap_err();
+        assert!(e.contains("does not parse"), "{e}");
+        assert!(!g.unsaved, "said once, not on every frame");
+        assert_eq!(std::fs::read_to_string(&g.file).unwrap(), broken);
+        // A refused undo keeps its step and the graph shown.
+        g.history.push(later.clone());
+        let shown = g.def.clone();
+        assert!(g.undo().is_err());
+        assert_eq!((g.history.len(), &g.def), (1, &shown));
+        g.history.clear();
+        // The broken file deleted: nothing left to protect, the panel's
+        // graph is written again.
+        std::fs::remove_file(&g.file).unwrap();
+        assert!(!poll(&mut g));
+        g.save().unwrap();
+        assert!(g.file.is_file());
+        std::fs::write(&g.file, broken).unwrap();
+        assert!(!poll(&mut g));
+        // Fixed outside: the panel reads it and writes again.
+        std::fs::write(&g.file, later.to_ron()).unwrap();
+        assert!(poll(&mut g));
+        g.def.params.push(("again".into(), ParamDef::Bool(false)));
+        g.save().unwrap();
+        assert!(std::fs::read_to_string(&g.file).unwrap().contains("again"));
     }
 
     #[test]

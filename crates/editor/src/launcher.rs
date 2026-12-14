@@ -39,6 +39,10 @@ pub struct Launcher {
     pub create_error: Option<String>,
     /// Seconds since the epoch, for the "last opened" ages.
     pub now: u64,
+    /// Where this editor stands against the engine's branch.
+    pub update: crate::update::Updater,
+    /// The updated editor was started: this window closes.
+    pub quit: bool,
 }
 
 /// The engine checkout to scaffold from: `$TRINO_ENGINE`, else the one this
@@ -102,6 +106,8 @@ impl Launcher {
             template: Template::Blank,
             create_error: None,
             now: recent::now(),
+            update: crate::update::Updater::new(crate::scenes::interactive()),
+            quit: false,
         }
     }
 
@@ -149,6 +155,17 @@ impl Launcher {
     /// Draw the launcher; the project to open, when one is picked.
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {
         let mut open = None;
+        let ctx = ui.ctx().clone();
+        if self.update.busy() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
+        }
+        self.update.poll();
+        if let Some(crate::update::Act::Restart) = crate::update::window(&mut self.update, &ctx) {
+            match self.update.restart(None) {
+                Ok(()) => self.quit = true,
+                Err(e) => self.open_error = Some(format!("restart: {e}")),
+            }
+        }
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
@@ -185,10 +202,12 @@ impl Launcher {
             );
         });
         ui.label(
-            RichText::new("Open a project, or start a new one for PC, N64 and 3DS.")
+            RichText::new("Open a project, or start a new one for PC, Web, N64 and 3DS.")
                 .color(c::TEXT_WEAK),
         );
-        ui.add_space(14.0);
+        ui.add_space(8.0);
+        self.about_row(ui);
+        ui.add_space(10.0);
         if width >= TWO_COLUMNS {
             ui.columns(2, |cols| {
                 if let Some(p) = self.recent_card(&mut cols[0]) {
@@ -211,6 +230,63 @@ impl Launcher {
             }
         }
         open
+    }
+
+    /// Under the title: this editor's version and where it stands against
+    /// the engine's branch, the Updates window, the guide for Unity users.
+    fn about_row(&mut self, ui: &mut egui::Ui) {
+        use crate::update::{State, summary, version};
+        ui.horizontal_wrapped(|ui| {
+            let color = if self.update.available() {
+                c::WARN
+            } else {
+                c::TEXT_FAINT
+            };
+            let state = match &self.update.state {
+                State::Idle => String::new(),
+                s => format!(": {}", summary(s, self.update.managed)),
+            };
+            ui.label(
+                RichText::new(format!("Trino {}{state}", version()))
+                    .size(12.0)
+                    .color(color),
+            );
+            if ui
+                .small_button(format!("{}  Updates", icon::ARROWS_CLOCKWISE))
+                .on_hover_text(
+                    "Compare this editor with the engine's main branch; an installed \
+                     editor (cargo xtask install) updates itself here",
+                )
+                .clicked()
+            {
+                self.update.show = true;
+                // A scripted run asks the network only through the
+                // window's own Check Again.
+                if crate::scenes::interactive()
+                    && matches!(self.update.state, State::Idle | State::Failed(_))
+                {
+                    self.update.check(trino_install::Probe::Remote);
+                }
+            }
+            let guide = self
+                .engine
+                .as_deref()
+                .map(crate::unity::guide_path)
+                .filter(|p| p.is_file());
+            if ui
+                .add_enabled(
+                    guide.is_some(),
+                    egui::Button::new(format!("{}  Coming from Unity", icon::BOOK_OPEN)).small(),
+                )
+                .on_hover_text("The migration guide: docs/unity/README.md")
+                .on_disabled_hover_text("The guide is in the engine checkout (set TRINO_ENGINE)")
+                .clicked()
+                && let Some(guide) = guide
+                && let Err(e) = crate::app::open_with_system(&guide)
+            {
+                self.open_error = Some(e);
+            }
+        });
     }
 
     fn recent_card(&mut self, ui: &mut egui::Ui) -> Option<PathBuf> {

@@ -50,6 +50,8 @@ pub struct Ship {
     pub crash_upload: String,
     pub steam_app_id: Option<u32>,
     pub itch_target: String,
+    /// `[pc] package`: the desktop host crate (empty: `<name>-pc`).
+    pub package: String,
 }
 
 pub fn path(root: &Path) -> PathBuf {
@@ -101,7 +103,21 @@ impl Ship {
                 .and_then(|v| v.as_integer())
                 .and_then(|v| u32::try_from(v).ok()),
             itch_target: s("itch", "target"),
+            package: s("pc", "package"),
         })
+    }
+
+    /// The desktop host crate `cargo run -p` takes: `[pc] package`, else
+    /// `<name>-pc` (what `cargo xtask run pc --project` runs). `None` when
+    /// the project has no name either.
+    pub fn pc_package(&self) -> Option<String> {
+        if !self.package.is_empty() {
+            Some(self.package.clone())
+        } else if !self.name.is_empty() {
+            Some(format!("{}-pc", self.name))
+        } else {
+            None
+        }
     }
 }
 
@@ -206,6 +222,20 @@ mod tests {
     use super::*;
 
     const SAMPLE: &str = "# My game\n[project]\nname = \"g\"\ntitle = \"G\"\n\n# The desktop host.\n[pc]\npackage = \"g-pc\"\n\n[n64]\npackage = \"g-n64\"\n";
+
+    /// The desktop crate Play and `run pc --project` use.
+    #[test]
+    fn the_pc_package_defaults_to_the_projects_name() {
+        assert_eq!(
+            Ship::parse(SAMPLE).unwrap().pc_package().as_deref(),
+            Some("g-pc")
+        );
+        let named = Ship::parse("[project]\nname = \"kart\"\n[pc]\npackage = \"desk\"\n").unwrap();
+        assert_eq!(named.pc_package().as_deref(), Some("desk"));
+        let plain = Ship::parse("[project]\nname = \"kart\"\n").unwrap();
+        assert_eq!(plain.pc_package().as_deref(), Some("kart-pc"));
+        assert_eq!(Ship::parse("").unwrap().pc_package(), None);
+    }
 
     #[test]
     fn set_keeps_comments_and_reads_back() {

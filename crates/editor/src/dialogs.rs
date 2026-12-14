@@ -22,12 +22,19 @@ pub enum Dialog {
     NewMaterial {
         name: String,
         def: MaterialDef,
+        /// The entity whose model takes the new material (the Inspector's
+        /// "+" beside Material); `None` from the Assets panel and the menus.
+        assign: Option<Vec<usize>>,
     },
     MakePrefab {
         path: Vec<usize>,
         name: String,
     },
     NewScene {
+        name: String,
+    },
+    /// File › Save As: the open scene under a new name.
+    SaveSceneAs {
         name: String,
     },
     Export {
@@ -67,6 +74,17 @@ impl Dialog {
         Dialog::NewMaterial {
             name: String::new(),
             def,
+            assign: None,
+        }
+    }
+
+    /// A new material for the entity at `path`: created, then set on its
+    /// model.
+    pub fn new_material_for(path: Vec<usize>) -> Self {
+        Dialog::NewMaterial {
+            name: String::new(),
+            def: MaterialDef::default(),
+            assign: Some(path),
         }
     }
 
@@ -98,6 +116,22 @@ impl Dialog {
         }
     }
 
+    /// Save As, starting from the scene's own name made a valid file name.
+    pub fn save_scene_as(scene: &str) -> Self {
+        let name: String = scene
+            .to_lowercase()
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '_' {
+                    c
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        Dialog::SaveSceneAs { name }
+    }
+
     pub fn export(scene: &str) -> Self {
         let slug: String = scene
             .to_lowercase()
@@ -115,6 +149,7 @@ impl Dialog {
             Dialog::NewMaterial { .. } => format!("{}  New material", icon::PALETTE),
             Dialog::MakePrefab { .. } => format!("{}  Create prefab", icon::PACKAGE),
             Dialog::NewScene { .. } => format!("{}  New scene", icon::FILE_PLUS),
+            Dialog::SaveSceneAs { .. } => format!("{}  Save scene as", icon::FLOPPY_DISK_BACK),
             Dialog::Export { .. } => format!("{}  Export scene to game code", icon::CODE),
             Dialog::Array { .. } => format!("{}  Array", icon::DOTS_THREE),
         }
@@ -163,8 +198,12 @@ impl Dialog {
                     crate::panels::inspector::primitive_editor(ui, prim);
                     valid(name)
                 }
-                Dialog::NewMaterial { name, def } => {
+                Dialog::NewMaterial { name, def, assign } => {
+                    if assign.is_some() {
+                        ui.label(RichText::new("The selected entity's model takes the new material.").size(12.0).color(c::TEXT_WEAK));
+                    }
                     name_field(ui, name, "stone");
+                    ui.label(RichText::new(format!("assets/materials/{name}.material.ron")).monospace().size(11.0).color(c::TEXT_FAINT));
                     ui.add_space(4.0);
                     crate::panels::inspector::material_editor(ui, def, &sprite_names);
                     valid(name)
@@ -176,7 +215,15 @@ impl Dialog {
                     valid(name)
                 }
                 Dialog::NewScene { name } => {
+                    ui.label(RichText::new("A new scene in its own tab; the one open stays open.").size(12.0).color(c::TEXT_WEAK));
                     name_field(ui, name, "level-2");
+                    ui.label(RichText::new(format!("scenes/{name}.scene.ron")).monospace().size(11.0).color(c::TEXT_FAINT));
+                    valid(name)
+                }
+                Dialog::SaveSceneAs { name } => {
+                    ui.label(RichText::new("Writes the scene to a new file and goes on editing that one; the old file stays as it was last saved.").size(12.0).color(c::TEXT_WEAK));
+                    name_field(ui, name, "level-2");
+                    ui.label(RichText::new(format!("scenes/{name}.scene.ron")).monospace().size(11.0).color(c::TEXT_FAINT));
                     valid(name)
                 }
                 Dialog::Array { count, step } => {
@@ -195,11 +242,21 @@ impl Dialog {
                     !out.trim().is_empty()
                 }
             };
+            // Why the last try failed (a name already taken): what was
+            // typed stays, to be corrected.
+            if let Some(e) = &app.dialog_error {
+                ui.add_space(4.0);
+                ui.label(RichText::new(format!("{}  {e}", icon::WARNING)).color(c::ERROR));
+            }
             ui.add_space(10.0);
+            let verb = match self {
+                Dialog::SaveSceneAs { .. } => "Save",
+                _ => "Create",
+            };
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    let ok = ui.add_enabled_ui(confirm, |ui| theme::primary_button(ui, "Create")).inner;
+                    let ok = ui.add_enabled_ui(confirm, |ui| theme::primary_button(ui, verb)).inner;
                     if confirm && (ok.clicked() || enter) {
                         outcome = Outcome::Run(Box::new(self.command()));
                     }
@@ -220,9 +277,12 @@ impl Dialog {
             Dialog::FakeObject {
                 name, prim, add, ..
             } => Cmd::CreateProxy(name.clone(), prim.clone(), *add),
-            Dialog::NewMaterial { name, def } => Cmd::NewMaterial(name.clone(), def.clone()),
+            Dialog::NewMaterial { name, def, assign } => {
+                Cmd::NewMaterial(name.clone(), def.clone(), assign.clone())
+            }
             Dialog::MakePrefab { path, name } => Cmd::MakePrefab(path.clone(), name.clone()),
             Dialog::NewScene { name } => Cmd::NewScene(name.clone()),
+            Dialog::SaveSceneAs { name } => Cmd::SaveSceneAs(name.clone()),
             Dialog::Export { out } => Cmd::Export(PathBuf::from(out.trim())),
             Dialog::Array { count, step } => Cmd::ArrayCopies {
                 count: *count,

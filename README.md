@@ -111,6 +111,11 @@ gizmo, LOD chains and impostor baking, particles, UI screens, localization, an a
 a memory planner, a profiler and an accessibility simulator. Every panel writes a text
 file, so `git diff` shows what changed and an AI agent can do anything you can.
 
+**Coming from Unity?** The Scene view navigation, the Q/W/E/R tools, the menus and the
+shortcuts are Unity's: the [migration guide](docs/unity/README.md) maps the rest, with
+pictures and short clips. `cargo xtask install` adds the editor to your applications
+menu and keeps it on `main` (Help › Check for Updates).
+
 ## Quickstart
 
 Three commands from a fresh clone to playing, editing and testing:
@@ -384,6 +389,8 @@ The ranked list is [docs/BACKLOG.md](docs/BACKLOG.md). In short:
   with pictures.
 - [docs/COOKBOOK.md](docs/COOKBOOK.md): which API to use for what, with recipes copied
   from the engine's own sources.
+- [docs/unity/README.md](docs/unity/README.md): coming from Unity: what is the same, what
+  each Unity concept is called here.
 - [docs/README.md](docs/README.md): the index of guides, ADRs and plans.
 - [AGENTS.md](AGENTS.md): the full guide for contributors and AI agents (Claude Code,
   Codex, Gemini CLI, Cursor, Copilot): repository map, rules, every command, pitfalls.

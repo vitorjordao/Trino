@@ -10,11 +10,70 @@ cargo xtask editor                    # the project launcher (= cargo run -p tri
 cargo xtask editor <dir>              # straight into the project at <dir>
 cargo xtask editor .                  # the engine's own content, as before the launcher
 cargo trino editor                    # inside a standalone project: that project
+cargo xtask install                   # a user's install: applications-menu entry, follows main
+cargo xtask update [--check]          # pull main and rebuild that install (Help › Check for Updates)
+cargo xtask uninstall
 ```
 
-A project opens on `scenes/showcase.scene.ron` (override:
-`TRINO_EDITOR_SCENE=scenes/x.scene.ron`); the editor works relative to the project
-folder, which becomes the working directory.
+The editor works relative to the project folder, which becomes the working directory.
+Which scene opens (`scenes::first`, unit-tested):
+
+1. `TRINO_EDITOR_SCENE=scenes/x.scene.ron`, when set;
+2. the scene last in front in this project (`target/editor/last-scene.txt`), **only in
+   a person's start**: a run with any `TRINO_EDITOR_*` hook is *scripted*
+   (`main.rs::scripted`) and skips this, so an agent's screenshot never depends on what
+   someone had open;
+3. `scenes/showcase.scene.ron` when the project has it (the engine's content);
+4. the project's first scene by name, else a new `scenes/main.scene.ron`.
+
+A scene that fails to parse is never bound to an empty document: the editor opens
+`scenes/untitled.scene.ron` (unsaved) and logs the error, so a save can't erase the
+broken file.
+
+## Unity-style shell (`app.rs`, `scenes.rs`, `unity.rs`, `update.rs`)
+
+The editor follows Unity's layout so a Unity user needs no relearning; the guide for
+them is `docs/unity/README.md` and **Help › Coming from Unity** shows the same tables
+(`unity::SECTIONS`; a test fails when a row is missing from the guide).
+
+- **Menus:** File (New Scene, Open Scene, Scenes in This Project, Save, Save As, Save
+  All, Revert, Build, Export, Open Project, Exit), Edit (undo, selection, clipboard,
+  Play, Scene Settings, Project Settings, palette, shortcuts), Assets (Create,
+  Show in File Manager), GameObject (Create Empty / Child, Create, Move To View, Align
+  With View, Align View to Selected, Game Camera, Arrange), Window (Layouts › Default,
+  every tab), View, Help (the Unity sheet, shortcuts, docs, updates). Every entry
+  pushes a `Cmd`, and the palette (Ctrl+K) lists them.
+- **Scenes:** each open scene is a tab with its own Scene view camera
+  (`App::scene_cams`). `Cmd::OpenScene` normalizes the path (one tab per file) and
+  parses before it changes anything. `Cmd::NewScene` keeps the scene in front in its
+  tab, unsaved edits included. `Cmd::SaveSceneAs` refuses an existing file, and the
+  dialog stays open with the reason (`App::dialog_error`). `Cmd::Revert` reloads the
+  file as one undo step. Scenes in background tabs follow their files too.
+- **Leaving:** Exit, Open Project and the window's close button go through
+  `App::leave`: with unsaved documents a modal lists them (Save / Don't Save /
+  Cancel). Closing a background tab with edits asks the same way (`Leave::Tab`),
+  never a silent save. While the question shows, the scene's shortcuts wait. Scripted
+  runs (`!scenes::interactive()`) are never held.
+- **One project per process:** File › Open Project goes back to the launcher, and the
+  project picked there opens in a new editor process (`main.rs::respawn`). The first
+  project's worker threads (bakes, memory plans) read paths relative to the working
+  directory, so it is never moved a second time.
+- **Play** (`app::play_command`, unit-tested): in the engine checkout `cargo run -p
+  trino-app-pc`; in a project the game is its desktop crate (`[pc] package`, default
+  `<name>-pc`) and a scene plays in the engine's scene player built with
+  `--manifest-path <engine>/Cargo.toml`, run in the project's folder.
+- **Updates** (`update.rs`, the `trino-install` crate): a managed install (`cargo xtask
+  install`) checks `main`, updates and restarts from Help › Check for Updates or the
+  launcher; a development checkout is only told that `origin/main` moved. A person's
+  start checks once with `git ls-remote`; scripted runs and tests never ask the
+  network; `TRINO_EDITOR_UPDATE=off` turns the automatic check off. The install's
+  record keeps `built`, the commit the binary was built from, written only after a
+  build succeeded: a checkout ahead of it (an update stopped while it built) reads
+  `UpdateState::NeedsBuild`, and the next update builds without a new commit.
+- **The guide's media** (`docs/unity/media/`): `docs/unity/media/make.sh` records them
+  from the real editor (`ui_tests_shell.rs::unity_guide_media`: stills, and clips with
+  a drawn pointer and caption) and encodes them with ffmpeg. Rerun it after a visible
+  change to the menus or the Scene view.
 
 ## Project launcher (`launcher.rs`, `recent.rs`)
 
@@ -44,6 +103,12 @@ folder, which becomes the working directory.
     `cargo xtask new --standalone --template`, then opens the result.
   - Templates come from `$TRINO_ENGINE` or the checkout the editor was built in.
     Without one the Create button is disabled and a warning says why.
+- **Under the title:** this editor's version with its update state, **Updates** (the
+  window of `update::window`) and **Coming from Unity** (opens the guide).
+- **Opening screen:** `Screen::Opening` shows "Opening <name>" for three frames
+  before `App::open` blocks on the asset bake (minutes for a big project's 3000
+  assets). A scripted start opens at once, so hooks count frames from the editor's
+  first, as before.
 - **Opening is in-process:** `enter_project` changes the working directory and
   records the recent entry, then `App::open(ctx, render_state)` builds the editor.
   `App::new(cc)` is a thin wrapper over it, which the kittest flows use. The
@@ -106,6 +171,7 @@ TRINO_EDITOR_SCREENSHOT=target/launcher.png TRINO_EDITOR_SCREENSHOT_FRAME=10 car
 | `TRINO_EDITOR_SMOKE_FRAMES=N` | close after N frames (CI smoke test; the launcher too) |
 | `TRINO_EDITOR_LAUNCHER=1` | show the project launcher even when a scene hook is set (screenshots) |
 | `TRINO_EDITOR_RECENT=<file>` | the launcher's recent-projects file (tests: never the user's own) |
+| `TRINO_EDITOR_UPDATE=off` | no automatic update check at start (a preference, like the two above: these three do not make a run scripted) |
 | `TRINO_ENGINE=<checkout>` | the engine checkout the launcher creates projects from |
 
 Example — look at an entity in the Game view, then read the PNG:
@@ -116,12 +182,17 @@ TRINO_EDITOR_SCREENSHOT=/tmp/shot.png TRINO_EDITOR_SCREENSHOT_FRAME=60 cargo run
 ```
 
 Keys worth knowing (F1 lists all):
-- Scene view navigation (Unity-style, `viewport.rs` › camera controls):
-  - MMB drag pans, with or without Ctrl/Cmd or Shift; Shift+RMB pans too.
-  - Alt+LMB orbits. Alt+RMB dollies (drag up = in). The wheel zooms.
-  - Hold RMB to fly: mouselook, WASD along the view, Q/E down/up, Shift ×2.5,
-    the wheel sets the speed. Flying switches an orthographic view back to
-    perspective.
+- Scene view navigation is Unity's (`viewport.rs` › camera controls, `gizmo::OrbitCam`):
+  - Alt+LMB orbits (0.003 rad per pixel; what faces you follows the pointer).
+  - MMB drag pans; so do Ctrl+Alt+LMB and a left drag with the View tool (Q).
+  - Alt+RMB zooms along the drag's longer axis (right or down: in). The wheel zooms.
+  - Hold RMB to fly: mouselook, WASD along the view, Q/E down/up, with a soft start,
+    acceleration while held and Shift faster; the wheel sets the speed (shown in the
+    view). Flying switches an orthographic view back to perspective. While flying the
+    editor's shortcuts stand down (W is forward, not the Move tool).
+  - The arrow keys walk; F frames the selection and makes it the orbit pivot.
+  - Q / W / E / R: View, Move, Rotate, Scale. A left drag on empty space box-selects
+    (entities whose origin shows inside the box; Shift or Ctrl adds).
   - Dropping an asset in an orthographic view: the ground hit is used only near
     the target, else the plane through the target facing the camera
     (`gizmo::drop_point`). A ray times a constant would land kilometres back.
@@ -139,8 +210,9 @@ Keys worth knowing (F1 lists all):
     snapping on (the magnet, or Ctrl), it also shows the notches it snaps to.
 - Ctrl+K: the command palette, with every menu action searchable.
 - Ctrl+Shift+P / Esc: start / stop Play here.
-- Ctrl/Shift+click and Shift+drag: multi-select and box select.
-- The **Arrange** menu: align, distribute, array, drop to surface.
+- Ctrl/Shift+click: multi-select. Esc or Shift+D: deselect (the Inspector shows the
+  scene's settings).
+- **GameObject › Arrange**: align, distribute, array, drop to surface.
 - Dropping a `.glb`, `.gltf` or `.png` on the window imports it and writes the
   manifest entry.
 
@@ -175,6 +247,9 @@ Live-edit check: start the editor with `TRINO_EDITOR_ECHO_LOG=1` in the backgrou
 | `main.rs` | start rule (`start`: launcher, project argument or the old hooks), `Shell` (launcher, then editor) |
 | `launcher.rs` | the project launcher: recent projects, open existing (validated), create from a template |
 | `recent.rs` | the recent-projects file (location, parse, save, ages) |
+| `scenes.rs` | which scene a project opens, the scene list (subfolders too), path normalization, the last-scene memory, the Open Scene filter |
+| `unity.rs` | Help › Coming from Unity: the cheat sheet's rows (kept equal to `docs/unity/README.md` by a test) |
+| `update.rs` | the updater's state and window over `trino-install` (Help menu, launcher) |
 | `app.rs` | state, `Cmd` queue (panels never mutate structure directly), menus, toolbar, status bar, file sync, shortcuts, undo commit |
 | `doc.rs` | the document (scene or prefab being edited) + snapshot undo/redo (auto-coalescing) |
 | `viewport.rs` | Scene/Game views through the real `PcRenderer`, overlays, picking, drag-and-drop |
@@ -196,6 +271,8 @@ Live-edit check: start the editor with `TRINO_EDITOR_ECHO_LOG=1` in the backgrou
 | `panels/platforms.rs` | Inspector › Platforms: per-platform variants (grid of PC/N64/3DS columns, stacked when narrow) |
 | `layout_audit.rs` | test helper: no widget off the window, none overlapping (accesskit rects); `assert_clean` first `settle`s (frames until two in a row lay out the same, ≤ 20) and leaves floating layers (toasts, tooltips: `Order::Tooltip` and up) out of the overlap check (GitHub #72) |
 | `ui_tests.rs` | headless UI flows with egui_kittest (real `App` + wgpu): drive panels by accessibility label |
+| `ui_tests_shell.rs` | the shell's flows: scenes in tabs, Save As, Revert, the leave question, the menus, box select and the View tool; `unity_guide_media` records the Unity guide's pictures and clips |
+| `ui_tests_anim.rs`, `ui_tests_inspector.rs` | the Animation tab's and the Inspector's regression flows |
 | `widget_tests.rs` | widget tests with egui_kittest and no renderer (no GPU, not ignored): inspector editors, Console |
 | `audio.rs` | audio measuring on a worker (`audio::encode`, like the bake), per-platform totals for the budgets, the preview player (an offline-capable `PcAudio`), the Mixer's `MixState` |
 | `panels/audio.rs` | Assets › Audio inspector: waveform + codec noise, Play per platform, bake settings, the Platforms grid; the budget lines; `name_slider` |
@@ -638,6 +715,34 @@ the modes too: a kittest click on "Deuteranopia" must pick the first match.
   don't audit a `Harness` you just stepped some other way, and keep overlays on a
   floating layer (`Order::Tooltip`). The `click` helper's `Widget`s need
   `floating: false`.
+- **Windows, menus and dialogs are front layers** (`Widget::front`: any layer above
+  `Order::Background`). They cover the panels by design, so the audit compares a front
+  widget only with other front widgets; an open menu or dialog can be audited
+  (`assert_clean` after `click(&mut h, "File")`).
+- **A new shortcut goes after the longer chords that contain it.** egui's
+  `consume_shortcut` matches when the pressed modifiers include the pattern's, so
+  Ctrl+S would take Ctrl+Shift+S: check Ctrl+Shift+S first (`App::shortcuts`).
+- **Nothing a person did may change a scripted run.** Remembered state (the last
+  scene, an update check) is read only when `scenes::interactive()`; a hook an agent
+  sets must give the same window on every machine. It is written only then too
+  (`scenes::remember`): a scripted run or a test leaves no trace in the project.
+- **A panel that owns a file checks the file before it writes.** The graph editor
+  (`GraphEdit::write_def`) refuses to write while the text on disk does not parse, or
+  differs from what it last read or wrote (an agent's edit between two polls: it
+  reloads instead), and an outside reload clears its undo history, so Ctrl+Z never
+  writes an older graph over someone's edit. Give any new file-backed panel the same
+  three rules.
+- **A kittest step is a quarter of a second** (egui_kittest's default `step_dt`), and
+  the Scene view clamps a frame to 0.1 s: a flight held for 36 steps covers 50 m.
+  Tests that only check a direction don't care; a recording or anything timed builds
+  its harness with `temp_project_app_timed(size, 1.0 / 60.0, ..)`.
+- **`OrbitCam::look_from` and Frame Selected set an eased goal.** Step the harness
+  (40 or more steps) before reading `cam.eye()`, or the test reads the old view.
+- **`click(&mut h, label)` needs a label only one widget has.** "Create Empty" also
+  matches "Create Empty Child": push the `Cmd`, or click the longer label.
+- **The Scene toolbar must fit before the axis widget at 960x600.** Its last buttons
+  show only while `available_width` has room; a new button needs the same guard or the
+  layout audit fails at the minimum size.
 - **Animate by egui's frame time, never `Instant::elapsed`.** The particle preview aged
   bursts by wall time, so a slow (loaded) frame killed particles between two test
   frames; `ui.input(|i| i.stable_dt).min(0.1)` is real time for a user and a fixed

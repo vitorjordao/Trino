@@ -34,7 +34,7 @@ platforms, hardware): `docs/README.md`. Historical plans the engine was first bu
 | `accessibility` | color vision through semantic palettes (`assets/palettes.ron`) and icons, captions, text scale and high contrast, motion/flash/hold helpers; `access check/shot`, the editor's Accessibility tab |
 | `ui-authoring` | menus, HUDs and dialogs as `ui/*.ui.ron` screens: layout per target, focus, string tables, `ui check/shot/export`, driving a screen from game code |
 | `localization` | languages as `assets/i18n/<lang>.ron`: plurals, number/money/date formats, fallback, glyph-subset fonts per language (TMEM), `i18n check/pseudo/export/import/fonts`, the Localization tab, `Localizer` in game code |
-| `editor` | running the editor, screenshot/selection/log hooks for agents, editor code map |
+| `editor` | running the editor, screenshot/selection/log hooks for agents, editor code map, the Unity-style shell (menus, scenes, navigation), the installed editor and its updates |
 | `build-n64` | ROM build via Docker, N64 pipeline troubleshooting |
 | `build-3ds` | .3dsx build via devkitPro, 3DS pipeline troubleshooting |
 | `build-web` | the browser build (wasm, WebGPU/WebGL2): build, run and test for the Web, the Playwright harness, KTX2, the WebGL2 limits |
@@ -69,8 +69,8 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
 - **Editor** (`cargo xtask editor`, `crates/editor`): dark themed dockable UI (Inter +
   Phosphor icons) — **Scene view** (real `PcRenderer` at panel resolution, orbit camera,
   z-buffered grid, click picking, move/rotate/scale **gizmo** with snapping, planar
-  handles and a view ring, Unity-style navigation (MMB pan, Alt+RMB dolly, RMB-held
-  WASD/QE fly), a Blender-style axis widget (drag to orbit, click an axis twice to flip,
+  handles and a view ring, Unity's navigation (Alt+LMB orbit, MMB pan, Alt+RMB zoom,
+  RMB-held WASD/QE fly, Q/W/E/R tools, box select), a Blender-style axis widget (drag to orbit, click an axis twice to flip,
   centre or `5` for a near-orthographic view), drag-and-drop from Assets), **Game view**
   (scene camera at N64/3DS/PC resolution and look), Hierarchy tree (parenting by drag,
   rename, visibility, prefab instances), Inspector (components, inline material editing,
@@ -294,6 +294,25 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
     opens a project directly; the scene hooks still open the working directory.
   - **Layout audit** (`layout_audit.rs`): no widget off the window or overlapping, over
     the whole editor at 960x600 and 1600x940.
+  - **Unity-style shell** (2026-12-13, the `editor` skill, `docs/unity/README.md` for
+    people coming from Unity, Help › Coming from Unity):
+    - Unity's menus (File, Edit, Assets, GameObject, Window, Help) and shortcuts.
+    - Scenes: New, Open Scene (a picker through subfolders), Save As, Save All and
+      Revert; each open scene is a tab with its own Scene view; a question before
+      leaving with unsaved edits.
+    - GameObject › Create Empty, Move To View, Align With View, the game camera to
+      and from the view.
+    - Play runs an external project's own desktop crate, or its scene in the engine's
+      scene player.
+    - A project opens its own scene (`scenes::first`); the scene last open is restored
+      only in a person's start, never under a `TRINO_EDITOR_*` hook.
+  - **Install and updates** (2026-12-13, `crates/install`): `cargo xtask install` puts a
+    managed clone of the engine and an applications-menu entry in the user's data
+    folder; `cargo xtask update` (or Help › Check for Updates, or the launcher)
+    fast-forwards it to `main` and rebuilds, rolling back when the build fails. The
+    record's `built` commit is written after a successful build, so an update stopped
+    while it built is finished by the next one (`UpdateState::NeedsBuild`). A
+    development checkout is only told that `origin/main` moved.
 - **Emulators in CI**:
   - The `n64` job boots the test ROM in the `trino-ares` image. Its golden frame
     matches on Mesa lavapipe too.
@@ -1438,6 +1457,7 @@ rebinding still works.
 | `crates/render-wgpu` | The wgpu renderer the PC and the Web share (profiles, strict mode, CPU/GPU T&L, WebGPU/WebGL2) |
 | `crates/net` | `trino-net`: rollback sessions over ggrs, `SimNet`, UDP, WebRTC, the lobby protocol (hosts use it; games only see `Platform::players`) |
 | `crates/editor` | egui editor (see the `editor` skill for its file map) |
+| `crates/install` | `trino-install`: the managed editor install that follows `main` (layout per OS, `git` with timeouts, check, fast-forward + rebuild with rollback); xtask and the editor's updater call it. No dependencies |
 | `crates/scene` | Scenes, prefabs, materials (RON), resolve → draw list, codegen |
 | `crates/runner-pc` | Ready-made PC host (window, renderer, audio, asset bake) for standalone projects |
 | `crates/trace` | Host-side trace tools (`trino-trace`): `TRINO_TRACE` logs → Perfetto/Chrome JSON, per-zone statistics and diffs (xtask and the editor) |
@@ -1453,7 +1473,7 @@ rebinding still works.
 | `templates/new-game/`, `templates/standalone/`, `templates/football/` | Scaffolds for `cargo xtask new` (in-repo crate / standalone project / the football template's overlay: console hosts with a scripted-match self-test, `trino.toml` gates, goldens, AGENTS.md) |
 | `docker/` | Toolchain/emulator images: `n64/` (libdragon), `ares/` (headless ares for tests) |
 | `tests/golden/` | Golden images: `pc/` (renderer), `n64/` (ares framebuffer) |
-| `docs/` | `README.md` (index), guides `ARCHITECTURE.md`, `ASSETS.md`, `PLATFORMS.md`, `HARDWARE.md`; `TESTING.md` (feature → test matrix) |
+| `docs/` | `README.md` (index), guides `ARCHITECTURE.md`, `ASSETS.md`, `PLATFORMS.md`, `HARDWARE.md`; `TESTING.md` (feature → test matrix); `unity/` (the migration guide for Unity users, its pictures and clips) |
 | `docs/adr/`, `docs/plans/` | Architecture decisions (0007: RSP T&L; 0009: platform-aware authoring; 0015: water tiers); execution plans for big items; `docs/BACKLOG.md` ranked next steps |
 | `.github/workflows/` | `ci.yml`, `release.yml` |
 
@@ -1501,6 +1521,10 @@ cargo xtask watch pc      # live-reload session (code dylib + assets)
                           #   --game <crate> picks the game dylib to rebuild
                           #   (default: castle64; must match apps/pc)
 cargo xtask editor        # launch the visual editor
+cargo xtask install [--channel <branch>] [--from <url|path>] [--no-desktop]   # a user's editor: managed clone + menu entry, follows main
+cargo xtask install status [--json]   # what is installed, from where, at which commit
+cargo xtask update [--check] [--json] # pull the channel and rebuild the installed editor (--check: only say what is new)
+cargo xtask uninstall [--keep-engine]
 cargo xtask gen-assets    # regenerate sample masters (dev utility)
 cargo xtask build n64     # ROM via Docker toolchain -> target/n64/trino.z64
 cargo xtask run n64       # build + open in ares (ares-v148/ at repo root)
@@ -1697,6 +1721,22 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **Editor state a person left must never reach a scripted run.** The scene last open
+  (`target/editor/last-scene.txt`) and the update check apply only when no
+  `TRINO_EDITOR_*` hook is set (`main.rs::scripted`, `scenes::interactive`): a hook run
+  opens the same scene and draws the same window on every machine. Gate any new
+  remembered state the same way.
+- **The editor's Unity cheat sheet and `docs/unity/README.md` are one table**
+  (`unity::SECTIONS`): a row added to one without the other fails
+  `every_cheat_sheet_row_is_in_the_migration_guide`. Paths with `<name>` in the guide's
+  tables go in backticks, or GitHub reads them as HTML tags and hides them.
+- **An editor panel that owns a file never writes over text it has not read.** The
+  Animation tab's graph editor once wrote its in-memory graph over an agent's edit (an
+  undo step from before it, or a save inside the half second between two polls) and
+  over a file left unparsable. `GraphEdit::write_def` compares the disk with what it
+  last read or wrote and refuses; an outside reload clears the undo history.
+- **egui shortcuts match when the held modifiers include the pattern's.** Ctrl+S also
+  fires on Ctrl+Shift+S: consume the longer chord first (`App::shortcuts`).
 - **`PcPlatform::new` reads the machine** (ADR 0050): the system language (`TRINO_LANG`,
   else the OS locale) and `TRINO_UNIX_TIME`, and its clock is the wall's. A host that must
   give the same frames everywhere sets them (`set_system_language`, `set_manual_clock(0)`

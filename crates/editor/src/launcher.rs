@@ -84,20 +84,44 @@ pub fn check_project(dir: &Path) -> Result<PathBuf, String> {
     Ok(abs)
 }
 
+/// Where "Create new project" starts. Beside a development checkout (never inside
+/// it). An installed editor's checkout sits in the installer's own folder
+/// (`~/.local/share/trino/engine`), where nobody looks for their games: it starts
+/// in the user's Documents folder, or their home without one.
+fn default_folder(
+    engine: Option<&Path>,
+    install: Option<&trino_install::Layout>,
+    home: Option<&Path>,
+) -> Option<PathBuf> {
+    let installed = matches!((engine, install), (Some(e), Some(l)) if e.starts_with(&l.data_dir));
+    if let (true, Some(home)) = (installed, home) {
+        let documents = home.join("Documents");
+        return Some(if documents.is_dir() {
+            documents
+        } else {
+            home.to_path_buf()
+        });
+    }
+    engine.and_then(Path::parent).map(Path::to_path_buf)
+}
+
 impl Launcher {
     pub fn new(recent_file: Option<PathBuf>, engine: Option<PathBuf>) -> Self {
         let recent = recent_file
             .as_deref()
             .map(RecentProjects::load)
             .unwrap_or_default();
-        // New projects go next to the engine checkout by default, not
-        // inside it.
-        let folder = engine
-            .as_ref()
-            .and_then(|e| e.parent().map(Path::to_path_buf))
-            .or_else(|| std::env::current_dir().ok())
-            .map(|p| p.display().to_string())
-            .unwrap_or_default();
+        let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from);
+        let folder = default_folder(
+            engine.as_deref(),
+            trino_install::Layout::for_user().as_ref(),
+            home.as_deref(),
+        )
+        .or_else(|| std::env::current_dir().ok())
+        .map(|p| p.display().to_string())
+        .unwrap_or_default();
         Launcher {
             recent,
             recent_file,
@@ -568,5 +592,42 @@ mod tests {
         assert!(l.create().unwrap_err().contains("not empty"));
         let none = Launcher::new(None, None);
         assert!(none.create().unwrap_err().contains("TRINO_ENGINE"));
+    }
+
+    #[test]
+    fn new_projects_start_beside_a_checkout_but_never_in_the_installers_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let install = trino_install::Layout::at(&tmp.path().join("user"));
+        let home = tmp.path().join("home");
+        std::fs::create_dir_all(&home).unwrap();
+
+        // A development checkout: beside it, wherever the installer lives.
+        let checkout = tmp.path().join("projects/Trino");
+        assert_eq!(
+            default_folder(Some(&checkout), Some(&install), Some(&home)),
+            Some(tmp.path().join("projects"))
+        );
+        assert_eq!(
+            default_folder(Some(&checkout), None, None),
+            Some(tmp.path().join("projects"))
+        );
+
+        // The installed editor: the user's home, their Documents when there is one.
+        assert!(install.engine.starts_with(&install.data_dir));
+        assert_eq!(
+            default_folder(Some(&install.engine), Some(&install), Some(&home)),
+            Some(home.clone())
+        );
+        std::fs::create_dir_all(home.join("Documents")).unwrap();
+        assert_eq!(
+            default_folder(Some(&install.engine), Some(&install), Some(&home)),
+            Some(home.join("Documents"))
+        );
+        // No home folder to offer: the old rule, better than nothing.
+        assert_eq!(
+            default_folder(Some(&install.engine), Some(&install), None),
+            Some(install.data_dir.clone())
+        );
+        assert_eq!(default_folder(None, Some(&install), Some(&home)), None);
     }
 }

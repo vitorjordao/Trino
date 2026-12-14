@@ -17,7 +17,9 @@ fn scratch(name: &str) -> PathBuf {
         .join(format!("install-cli-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
-    d.canonicalize().unwrap()
+    // Absolute, not canonical: Windows' canonical paths start with `\\?\`,
+    // and git reads a remote spelled that way as a host name.
+    std::path::absolute(&d).unwrap()
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {

@@ -263,11 +263,13 @@ fn write_desktop(layout: &Layout, progress: &mut dyn FnMut(&str)) -> Result<(), 
 }
 
 /// A local path becomes absolute (git runs from another folder); a URL stays.
+/// Absolute, not canonical: on Windows a canonical path starts with `\\?\`,
+/// which git reads as a host name ("hostname contains invalid characters").
 fn resolve_url(url: &str) -> String {
     let p = Path::new(url);
     if !url.contains("://")
         && p.exists()
-        && let Ok(abs) = p.canonicalize()
+        && let Ok(abs) = std::path::absolute(p)
     {
         return abs.to_string_lossy().into_owned();
     }
@@ -493,6 +495,23 @@ pub fn uninstall(layout: &Layout, keep_engine: bool) -> Result<Vec<PathBuf>, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `--from <folder>`: git gets an absolute path it can read as one (on
+    /// Windows a canonical path, `\\?\C:\...`, reads as a host name), and
+    /// a URL or a path that does not exist is handed on as written.
+    #[test]
+    fn a_local_source_is_an_absolute_path_git_can_read() {
+        let here = resolve_url(".");
+        assert!(Path::new(&here).is_absolute(), "{here}");
+        assert!(!here.starts_with(r"\\?\"), "{here}");
+        assert_eq!(
+            Path::new(&here),
+            std::env::current_dir().unwrap().join(".").as_path()
+        );
+        for url in ["https://example.com/trino.git", "no/such/folder/here"] {
+            assert_eq!(resolve_url(url), url);
+        }
+    }
 
     #[test]
     fn the_unix_launcher_quotes_its_paths() {

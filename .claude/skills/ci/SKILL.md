@@ -135,8 +135,13 @@ not in the repo. Rebuild them from the job definitions when needed.
 - **A 3DS run with no magic strings:** check `instant_debug_log` in the seeded
   config (`run-emulator`).
 - **Paths that only fail on Windows:** `canonicalize` returns `\\?\C:\…`, which
-  breaks cargo path dependencies and string comparisons. Use `std::path::absolute`
-  plus normalization (see `xtask/src/standalone.rs`).
+  breaks cargo path dependencies, string comparisons and git (as a remote it is read
+  as a host name: "hostname contains invalid characters"; `trino-install`'s
+  `resolve_url`, `xtask/tests/install_cli.rs`). Use `std::path::absolute` plus
+  normalization (see `xtask/src/standalone.rs`).
+- **One red test job can hide another failure:** `cargo test --workspace` stops at the
+  first failing test binary, so a fixed Windows failure showed the next one only in
+  the following run. Read the job's log to its end before calling the fix complete.
 - **Flaky tests:** look for tests that mutate the cwd or the environment, running
   in parallel (`engine-feature` › Tests).
 - **A test binary that exits with an odd code on Windows** (`exit code: 2173`, no

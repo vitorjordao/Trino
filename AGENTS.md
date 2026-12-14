@@ -302,8 +302,13 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
       leaving with unsaved edits.
     - GameObject › Create Empty, Move To View, Align With View, the game camera to
       and from the view.
-    - Play runs an external project's own desktop crate, or its scene in the engine's
-      scene player.
+    - Play runs an external project's own game (its desktop crate, the game's binary
+      named, the profile the project already builds), or its scene in the engine's
+      scene player; cargo's and the game's output go to the Console.
+    - Open Scene lists every `*.scene.ron` of the project, the ones outside `scenes/`
+      after it; the Animation tab follows the selected model.
+    - `crawl_a_project` (`TRINO_EDITOR_CRAWL=<dir>`) walks a real project in the
+      headless editor: every tab, scene, prefab, asset kind and clip.
     - A project opens its own scene (`scenes::first`); the scene last open is restored
       only in a person's start, never under a `TRINO_EDITOR_*` hook.
   - **Install and updates** (2026-12-13, `crates/install`): `cargo xtask install` puts a
@@ -1721,6 +1726,28 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **`cargo run -p <crate>` fails on a crate with several binaries** and no `default-run`
+  ("could not determine which binary to run"): a game's desktop crate often holds its
+  tools too. Whatever runs a project's game names the binary (`ship::pc_bin`,
+  `PcBin::run_args`; xtask's `Project::pc_bin_flag`).
+- **A process the editor starts has its output read and its exit judged**
+  (`game_process.rs`). Play once spawned cargo with inherited pipes and said "started":
+  a build that failed showed nothing, in a window nobody had open.
+- **Killing a child kills only that child.** Stop on a `cargo run` left its compiler
+  jobs running mid-build, and on Windows the game itself (cargo starts it as a child
+  there). A process the editor starts leads its own process group and is ended as a
+  group, on Stop and on drop (`game_process::kill_tree`). What it opens for the person
+  (xtask's browser) is started outside that group and without its pipes.
+- **Nothing a frame calls waits on a pipe or walks the project.** A reader thread ends
+  only when every holder of the pipe exits, so "wait for the last lines" blocked the
+  UI for as long as a grandchild lived; `GameProcess::poll` reads what is there and
+  reports the end after a bounded number of frames. A tooltip's text is built every
+  frame, hovered or not: it read `trino.toml` and the workspace's manifests on every frame
+  drawn (`App::game_command` caches it; `scenes::list_cached` refreshes on a thread).
+- **The engine's own content hides editor bugs.** A game project had a 256×2776 font
+  atlas (past the texture limit: egui asserts), no scene at all, scenes kept in `docs/`,
+  a desktop crate with three binaries and no N64 target. Run the crawl on a project
+  outside the repo before calling editor work done (the `editor` skill › Rules).
 - **Editor state a person left must never reach a scripted run.** The scene last open
   (`target/editor/last-scene.txt`) and the update check apply only when no
   `TRINO_EDITOR_*` hook is set (`main.rs::scripted`, `scenes::interactive`): a hook run

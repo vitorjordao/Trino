@@ -4444,6 +4444,7 @@ dependencies = [
  "egui-phosphor",
  "egui_dock",
  "egui_kittest",
+ "libc",
  "notify-debouncer-full 0.6.0",
  "png",
  "ron",

@@ -65,6 +65,13 @@ pub enum Tab {
 }
 
 impl Tab {
+    /// Whether the project has anything for this tab: the Level tab paints
+    /// the engine's own 2D platformer level, a file no other project has
+    /// (there it only showed "No such file").
+    pub fn offered(self) -> bool {
+        self != Tab::Level || Path::new(LEVEL_PATH).is_file()
+    }
+
     /// Every tab, in the Window menu's order.
     pub const ALL: [Tab; 18] = [
         Tab::Scene,
@@ -461,9 +468,13 @@ pub fn open_with_system(target: &Path) -> Result<(), String> {
         .map_err(|e| format!("cannot open {}: {opener}: {e}", target.display()))
 }
 
+/// The longest side of a sprite's thumbnail (the Assets grid, the
+/// Inspector's header).
+const SPRITE_THUMB: usize = 256;
+
 /// What Play runs: `cargo`'s arguments (run in the project's folder) and
 /// the name the menu shows.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlayCommand {
     pub args: Vec<String>,
     pub label: String,
@@ -476,8 +487,10 @@ pub struct PlayCommand {
 ///   engine's tree (`engine`) and run in the project's folder, so it
 ///   plays the project's scenes with the project's assets.
 /// - the game: the engine's demo in its own checkout, else the project's
-///   desktop crate (`[pc] package`, default `<name>-pc`): what `cargo
-///   xtask run pc --project` runs.
+///   desktop crate (`[pc] package`, default `<name>-pc`) and in it the
+///   game's binary: what `cargo xtask run pc --project` runs. It takes the
+///   profile the project builds its game with ([`built_in_release`]), so
+///   Play starts from that build instead of compiling the game anew.
 pub fn play_command(
     root: &Path,
     engine: &Path,
@@ -503,11 +516,18 @@ pub fn play_command(
         ]);
         "the scene player".to_string()
     } else {
-        let package = pipeline::ship::Ship::load(root)?.pc_package().ok_or(
+        let ship = pipeline::ship::Ship::load(root)?;
+        let package = ship.pc_package().ok_or(
             "trino.toml names no [project] name or [pc] package: which crate is the game?",
         )?;
-        args.extend(["-p".into(), package.clone()]);
-        package
+        // A crate with the game beside its tools: cargo needs the game named.
+        let bin = pipeline::ship::pc_bin(root, &package, &ship.name);
+        let name = bin.as_ref().map_or(package.clone(), |b| b.name.clone());
+        if built_in_release(root, &name) {
+            args.push("--release".into());
+        }
+        args.extend(pipeline::ship::PcBin::run_args(bin.as_ref(), &package));
+        name
     };
     // The engine's zones are a feature of the engine's own app; a project's
     // crate decides its own (`cargo trino run pc --trace`).
@@ -515,6 +535,56 @@ pub fn play_command(
         args.extend(["--features".into(), "trino-core/trace".into()]);
     }
     Ok(PlayCommand { args, label })
+}
+
+/// Whether the project at `root` builds `bin` in the release profile: its
+/// `target/release` holds the game and `target/debug` holds none, or an
+/// older one. (A project whose own run script builds with `--release`
+/// would otherwise wait minutes for a second, unoptimized build.)
+pub fn built_in_release(root: &Path, bin: &str) -> bool {
+    // Where the child cargo will build: the editor's own `CARGO_TARGET_DIR`
+    // reaches it too (an editor started by `cargo xtask editor`).
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map_or_else(|| root.join("target"), |dir| root.join(dir));
+    let built = |profile: &str| {
+        let exe = format!("{bin}{}", std::env::consts::EXE_SUFFIX);
+        std::fs::metadata(target.join(profile).join(exe))
+            .and_then(|m| m.modified())
+            .ok()
+    };
+    match (built("release"), built("debug")) {
+        (Some(release), Some(debug)) => release > debug,
+        (release, _) => release.is_some(),
+    }
+}
+
+/// Whether the project at `root` has a game of its own to run: a desktop
+/// crate in its workspace. Play then runs the game, as its player would
+/// start it (a game that builds its world in code has no scene to play).
+pub fn has_game(root: &Path) -> bool {
+    pipeline::ship::Ship::load(root).is_ok_and(|ship| {
+        root.join("trino.toml").is_file()
+            && ship
+                .pc_package()
+                .is_some_and(|p| pipeline::ship::pc_bin(root, &p, &ship.name).is_some())
+    })
+}
+
+/// The platform the Game view starts on: the N64 (the design ceiling), or
+/// a project's first platform when it leaves the N64 out. A PC-only game
+/// then previews, and plays, with the PC's look.
+pub fn start_profile(root: &Path) -> (SimProfile, trino_core::HwTier) {
+    let n64 = (SimProfile::N64, trino_core::HwTier::Base);
+    let platforms = pipeline::ship::Ship::load(root)
+        .map(|s| s.platforms)
+        .unwrap_or_default();
+    if platforms.iter().any(|p| p == "n64") {
+        return n64;
+    }
+    platforms
+        .iter()
+        .find_map(|p| SimProfile::parse_tier(p))
+        .unwrap_or(n64)
 }
 
 /// The engine this editor was built from (its checkout: the scene player
@@ -599,13 +669,29 @@ pub struct App {
     rev_scene: Option<Scene>,
     lib_rev: u64,
     seen_lib_rev: u64,
-    play: Option<Child>,
+    pub(crate) play: Option<crate::game_process::GameProcess>,
+    /// What the Play button runs: the open scene in the scene player
+    /// (`Some(true)`), the project's game (`Some(false)`), or, until the
+    /// person picks one in its menu, the game where the project has one.
+    pub play_scene: Option<bool>,
+    /// The project has a desktop crate of its own ([`has_game`]).
+    pub has_game: bool,
+    /// The platforms the project ships on: what its cost readouts show.
+    pub ships: crate::budget::Ships,
+    /// What "Play the game" runs, as last read from the project's files
+    /// ([`App::game_command`]).
+    game_cmd: Option<(std::time::Instant, Result<PlayCommand, String>)>,
     /// A Web export running (`Cmd::ExportWeb`) and where it writes.
     export: Option<(Child, PathBuf)>,
     asset_events: Receiver<Vec<u32>>,
     _asset_watcher: Box<dyn std::any::Any>,
     file_events: Receiver<Vec<PathBuf>>,
-    _file_watcher: Box<dyn std::any::Any>,
+    /// The text files' watcher, asked to follow one more folder (a scene
+    /// opened from outside `scenes/`). It owns the watcher.
+    watch_folder: Box<dyn FnMut(&Path) -> bool>,
+    /// What the file watcher follows: what `App::new` registered, and the
+    /// folders [`App::watch_folder`] added since.
+    watched: crate::scenes::Watched,
     /// Last known text per watched file — our own writes and what we
     /// loaded (echo guard + "did the content actually change" filter).
     written: std::collections::HashMap<PathBuf, String>,
@@ -880,7 +966,7 @@ impl App {
         let (game_profile, game_tier) = std::env::var("TRINO_EDITOR_GAME")
             .ok()
             .and_then(|v| SimProfile::parse_tier(&v))
-            .unwrap_or((SimProfile::N64, trino_core::HwTier::Base));
+            .unwrap_or_else(|| start_profile(Path::new("")));
         let mut game_view = Viewport::new(render_state.clone(), ViewKind::Game, game_profile);
         game_view.set_tier(game_tier);
         // Dev hook: TRINO_EDITOR_QUALITY=low|medium|high|ultra[,dynres|,fixed]
@@ -988,9 +1074,11 @@ impl App {
         use notify_debouncer_full::notify::RecursiveMode;
         // The project mix (`assets/audio.toml`): the assets folder itself,
         // not its subfolders (the pipeline watcher has those).
+        let mut watched = crate::scenes::Watched::default();
         if let Err(e) = file_watcher.watch(project.assets_dir(), RecursiveMode::NonRecursive) {
             log.warn(format!("cannot watch the assets folder: {e}"));
         }
+        watched.folders.push(project.assets_dir());
         for dir in [
             "scenes",
             "prefabs",
@@ -1000,6 +1088,8 @@ impl App {
             "assets/shared/particles",
             "examples/platformer/src",
         ] {
+            // (`scenes::folder_to_watch` reads `watched`: a folder inside
+            // one of these is never watched a second time.)
             // The editor's own content folders are created on first use;
             // the platformer level is the engine's, watched only where it
             // exists (a game project has none, and gets no stray folder).
@@ -1010,6 +1100,7 @@ impl App {
             if let Err(e) = file_watcher.watch(Path::new(dir), RecursiveMode::Recursive) {
                 log.warn(format!("cannot watch {dir}: {e}"));
             }
+            watched.trees.push(PathBuf::from(dir));
         }
         // trino.toml (the Project tab's Packaging page, issue #61).
         let toml = Path::new("trino.toml");
@@ -1020,10 +1111,11 @@ impl App {
         }
         // The UI's string tables, where the project has them.
         let i18n = Path::new("assets/i18n");
-        if i18n.is_dir()
-            && let Err(e) = file_watcher.watch(i18n, RecursiveMode::NonRecursive)
-        {
-            log.warn(format!("cannot watch {}: {e}", i18n.display()));
+        if i18n.is_dir() {
+            if let Err(e) = file_watcher.watch(i18n, RecursiveMode::NonRecursive) {
+                log.warn(format!("cannot watch {}: {e}", i18n.display()));
+            }
+            watched.folders.push(i18n.to_path_buf());
         }
 
         let screenshot = screenshot_from_env();
@@ -1079,11 +1171,24 @@ impl App {
             lib_rev: 0,
             seen_lib_rev: 0,
             play: None,
+            play_scene: None,
+            has_game: has_game(Path::new("")),
+            ships: crate::budget::Ships::of(Path::new("")),
+            game_cmd: None,
             export: None,
             asset_events,
             _asset_watcher: Box::new(watcher),
             file_events,
-            _file_watcher: Box::new(file_watcher),
+            watch_folder: Box::new(move |dir: &Path| {
+                // (The project's root is the working directory.)
+                let dir = if dir.as_os_str().is_empty() {
+                    Path::new(".")
+                } else {
+                    dir
+                };
+                file_watcher.watch(dir, RecursiveMode::NonRecursive).is_ok()
+            }),
+            watched,
             written: Default::default(),
             clipboard_note: None,
             frames: 0,
@@ -1238,6 +1343,7 @@ impl App {
             quality: Some(&self.quality.table),
             memory: self.groups.ready_plans(),
             stereo_preview: self.game_view.stereo_view != trino_platform_pc::StereoView::Off,
+            ships: self.ships,
             scene_path: &self.doc.path,
             physics_cells: self.physics_cells,
             access: self.access.view(),
@@ -1339,7 +1445,7 @@ impl App {
             std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let out = trino_asset_pipeline::ship::set(&text, key, value)?;
         self.write_echo(path, out)?;
-        self.shipping.reload_ship(&self.project.root);
+        self.project_settings_changed();
         Ok(())
     }
 
@@ -1421,6 +1527,22 @@ impl App {
     }
 
     fn sync_files(&mut self) {
+        // A scene opened from outside `scenes/` (found by Open Scene in
+        // `docs/`, say) follows its file like any other.
+        let folders: Vec<PathBuf> = std::iter::once(&self.doc)
+            .chain(&self.open_docs)
+            .chain(&self.parked)
+            .filter_map(|d| crate::scenes::folder_to_watch(&d.path, &self.watched))
+            .collect();
+        for folder in folders {
+            if self.watched.folders.contains(&folder) {
+                continue;
+            }
+            if !(self.watch_folder)(&folder) {
+                self.log.warn(format!("cannot watch {}", folder.display()));
+            }
+            self.watched.folders.push(folder);
+        }
         // Assets (rebaked by the pipeline watcher).
         let mut changed_ids: Vec<u32> = Vec::new();
         while let Ok(ids) = self.asset_events.try_recv() {
@@ -1546,7 +1668,7 @@ impl App {
                 self.shipping.reload_lock(&self.project.root);
             } else if p == trino_asset_pipeline::ship::path(&self.project.root) {
                 // trino.toml (`cargo xtask package config set`, a text editor).
-                self.shipping.reload_ship(&self.project.root);
+                self.project_settings_changed();
             } else if p == self.quality.path(&self.project.root) {
                 // The quality presets, edited outside (`cargo xtask quality
                 // set`, an agent, a text editor).
@@ -2547,7 +2669,7 @@ impl App {
                 if self.game_view.play.is_some() {
                     self.stop_play_here();
                 } else {
-                    self.toggle_play(!self.doc.is_prefab());
+                    self.toggle_play(self.play_runs_scene());
                 }
             }
             Cmd::Export(out) => {
@@ -2827,7 +2949,7 @@ impl App {
                     self.cmds.push(Cmd::PickScene);
                 }
                 ui.menu_button(format!("{}  Scenes in This Project", icon::LIST), |ui| {
-                    let scenes = crate::scenes::list(&self.project.root);
+                    let scenes = crate::scenes::list_cached(&self.project.root);
                     egui::ScrollArea::vertical()
                         .max_height(360.0)
                         .show(ui, |ui| {
@@ -3139,7 +3261,7 @@ impl App {
                     }
                 });
                 ui.separator();
-                for tab in Tab::ALL {
+                for tab in Tab::ALL.into_iter().filter(|t| t.offered()) {
                     if ui.button(tab.title()).clicked() {
                         self.cmds.push(Cmd::FocusTab(tab));
                     }
@@ -3222,6 +3344,7 @@ impl App {
             ui.spacing_mut().item_spacing.x = 4.0;
             // Play / Stop.
             let playing = self.play.is_some() || self.game_view.play.is_some();
+            let game = self.game_command();
             let t = ui
                 .ctx()
                 .animate_bool_with_time(egui::Id::new("play-anim"), playing, 0.25);
@@ -3242,17 +3365,28 @@ impl App {
                     .stroke(Stroke::new(1.0, color.gamma_multiply(0.6)))
                     .min_size(Vec2::new(84.0, 28.0)),
                 )
-                .on_hover_text(if self.doc.is_prefab() {
-                    "Run the game in a separate process (Ctrl+P)"
+                .on_hover_text(if playing {
+                    "Stop (Ctrl+P)".to_string()
+                } else if self.play_runs_scene() {
+                    "Play this scene in its own window: it live-reloads as you edit (Ctrl+P). \
+                     The arrow beside it has the other ways to play"
+                        .to_string()
                 } else {
-                    "Play this scene in a separate process — it live-reloads as you edit (Ctrl+P)"
+                    match &game {
+                        Ok(game) => format!(
+                            "Play the game ({}) in its own window, as cargo runs it (Ctrl+P). \
+                             The arrow beside it has the other ways to play",
+                            game.label
+                        ),
+                        Err(e) => e.clone(),
+                    }
                 })
                 .clicked()
             {
                 if self.game_view.play.is_some() {
                     self.stop_play_here();
                 } else {
-                    self.toggle_play(!self.doc.is_prefab());
+                    self.toggle_play(self.play_runs_scene());
                 }
             }
             if !playing {
@@ -3306,26 +3440,44 @@ impl App {
                             }
                         });
                     }
+                    let runs_scene = self.play_runs_scene();
+                    let mark = |on: bool| if on { "  (the Play button)" } else { "" };
                     if ui
-                        .button(format!("{}  Play this scene", icon::CUBE_TRANSPARENT))
+                        .add_enabled(
+                            !self.doc.is_prefab(),
+                            egui::Button::new(format!(
+                                "{}  Play this scene{}",
+                                icon::CUBE_TRANSPARENT,
+                                mark(runs_scene)
+                            )),
+                        )
+                        .on_hover_text(
+                            "The open scene in the engine's scene player, in its own window: \
+                             it live-reloads as you edit",
+                        )
                         .clicked()
                     {
+                        self.play_scene = Some(true);
                         self.toggle_play(true);
                     }
-                    let game = play_command(&self.project.root, &engine_dir(), false, false);
                     if ui
                         .add_enabled(
                             game.is_ok(),
                             egui::Button::new(format!(
-                                "{}  Play the game ({})",
+                                "{}  Play the game ({}){}",
                                 icon::GAME_CONTROLLER,
-                                game.as_ref().map_or("no PC crate", |g| g.label.as_str())
+                                game.as_ref().map_or("no PC crate", |g| g.label.as_str()),
+                                mark(!runs_scene)
                             )),
                         )
-                        .on_hover_text("cargo run -p <the project's PC crate>, in its folder")
+                        .on_hover_text(match &game {
+                            Ok(g) => format!("cargo {}, in the project's folder", g.args.join(" ")),
+                            Err(_) => String::new(),
+                        })
                         .on_disabled_hover_text(game.as_ref().err().cloned().unwrap_or_default())
                         .clicked()
                     {
+                        self.play_scene = Some(false);
                         self.toggle_play(false);
                     }
                     ui.separator();
@@ -3355,11 +3507,19 @@ impl App {
             }
             if playing {
                 let pulse = (self.time() * 3.0).sin() * 0.5 + 0.5;
+                // cargo compiles before the window opens: say so, or a
+                // first Play looks like nothing happened.
+                let building = self.play.as_ref().is_some_and(|p| p.building);
+                let (glyph, state, color) = if building {
+                    (icon::HAMMER, "building", c::WARN)
+                } else {
+                    (icon::LIGHTNING, "running", c::PLAY)
+                };
                 theme::pill(
                     ui,
-                    &format!("{} running", icon::LIGHTNING),
-                    c::PLAY,
-                    c::PLAY.gamma_multiply(0.12 + 0.1 * pulse),
+                    &format!("{glyph} {state}"),
+                    color,
+                    color.gamma_multiply(0.12 + 0.1 * pulse),
                 );
                 ui.ctx().request_repaint();
             }
@@ -3413,17 +3573,53 @@ impl App {
                 ui.label(RichText::new("●").color(c::WARN.gamma_multiply(t)))
                     .on_hover_text("Unsaved changes");
             }
-            // Other open scenes (tabs): click to switch, × to close.
-            for (i, d) in self.open_docs.iter().enumerate() {
-                ui.add_space(6.0);
-                let label = format!(
+            // Other open scenes (tabs): click to switch, × to close. As many
+            // as the bar has room for; the rest wait in a menu (a project
+            // with dozens of scenes open ran off the window).
+            let tab_label = |d: &Doc| {
+                format!(
                     "{} {}{}",
                     icon::CUBE_TRANSPARENT,
                     d.scene.name,
                     if d.dirty() { " ●" } else { "" }
-                );
+                )
+            };
+            let shown = {
+                let font = egui::TextStyle::Button.resolve(ui.style());
+                let pad = ui.spacing().button_padding.x * 2.0;
+                let gap = ui.spacing().item_spacing.x;
+                let width = |text: &str, font: &egui::FontId| {
+                    ui.painter()
+                        .layout_no_wrap(text.to_string(), font.clone(), egui::Color32::WHITE)
+                        .size()
+                        .x
+                };
+                // A tab: the space before it, its button, its ×.
+                let close = width(icon::X, &egui::FontId::proportional(10.0)) + pad + gap;
+                let more =
+                    width(&format!("{} 99 more ●", icon::CARET_DOWN), &font) + pad + gap + 6.0;
+                // (The path on the right elides itself; leave it a start.)
+                let mut room = ui.available_width() - 48.0;
+                let mut shown = 0;
+                for (i, d) in self.open_docs.iter().enumerate() {
+                    let tab = 6.0 + width(&tab_label(d), &font) + pad + gap + close;
+                    let rest = if i + 1 < self.open_docs.len() {
+                        more
+                    } else {
+                        0.0
+                    };
+                    if tab + rest > room {
+                        break;
+                    }
+                    room -= tab;
+                    shown += 1;
+                }
+                shown
+            };
+            for (i, d) in self.open_docs.iter().enumerate().take(shown) {
+                ui.add_space(6.0);
                 if ui
-                    .add(egui::Button::new(RichText::new(label).color(c::TEXT_WEAK)).small())
+                    .add(egui::Button::new(RichText::new(tab_label(d)).color(c::TEXT_WEAK)).small())
                     .on_hover_text(format!("{} — switch to this scene", d.path.display()))
                     .clicked()
                 {
@@ -3440,6 +3636,48 @@ impl App {
                 {
                     self.cmds.push(Cmd::CloseScene(i));
                 }
+            }
+            if shown < self.open_docs.len() {
+                ui.add_space(6.0);
+                let hidden = self.open_docs.len() - shown;
+                let dirty = self.open_docs[shown..].iter().any(Doc::dirty);
+                let title = format!(
+                    "{} {hidden} more{}",
+                    icon::CARET_DOWN,
+                    if dirty { " ●" } else { "" }
+                );
+                let menu = ui.menu_button(RichText::new(title).color(c::TEXT_WEAK), |ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(420.0)
+                        .show(ui, |ui| {
+                            for (i, d) in self.open_docs.iter().enumerate().skip(shown) {
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(RichText::new(icon::X).size(10.0))
+                                                .small()
+                                                .frame(false),
+                                        )
+                                        .on_hover_text(
+                                            "Close (asks first when it has unsaved edits)",
+                                        )
+                                        .clicked()
+                                    {
+                                        self.cmds.push(Cmd::CloseScene(i));
+                                    }
+                                    if ui
+                                        .button(tab_label(d))
+                                        .on_hover_text(d.path.display().to_string())
+                                        .clicked()
+                                    {
+                                        self.cmds.push(Cmd::SwitchScene(i));
+                                        ui.close();
+                                    }
+                                });
+                            }
+                        });
+                });
+                menu.response.on_hover_text("The other open scenes");
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 // The file name matters most: elide the path's start to fit.
@@ -3711,7 +3949,7 @@ impl App {
             }
             add("Frame selection".into(), "F", Cmd::Focus(sel.clone()));
         }
-        for tab in Tab::ALL {
+        for tab in Tab::ALL.into_iter().filter(|t| t.offered()) {
             let title = tab.title();
             // (The tab's title starts with its icon.)
             let name = title
@@ -3728,7 +3966,7 @@ impl App {
             };
             add(name.into(), "5", Cmd::ToggleOrtho);
         }
-        let scenes = crate::scenes::list(&self.project.root);
+        let scenes = crate::scenes::list_cached(&self.project.root);
         for s in scenes {
             add(
                 format!("Open scene {}", s.display()),
@@ -4050,9 +4288,12 @@ impl App {
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
         let args = Self::web_command(&self.project.root, "run", None);
         self.log.info(format!("$ cargo {}", args.join(" ")));
-        match Command::new(cargo).args(&args).spawn() {
+        let mut cmd = Command::new(cargo);
+        cmd.args(&args);
+        match crate::game_process::GameProcess::spawn(cmd, "the Web build") {
             Ok(child) => {
-                self.play = Some(child);
+                // (cargo starts xtask long before the build is served.)
+                self.play = Some(child.ready_at("[web] serving"));
                 self.log.toast(
                     Level::Ok,
                     format!(
@@ -4091,15 +4332,97 @@ impl App {
         }
     }
 
+    /// What "Play the game" runs, for the toolbar's texts: read from the
+    /// project's files every two seconds at most (a tooltip and a menu ask
+    /// every frame; `toggle_play` reads them when it starts one).
+    fn game_command(&mut self) -> Result<PlayCommand, String> {
+        if let Some((at, cmd)) = &self.game_cmd
+            && at.elapsed() < std::time::Duration::from_secs(2)
+        {
+            return cmd.clone();
+        }
+        let cmd = play_command(&self.project.root, &engine_dir(), false, false);
+        self.game_cmd = Some((std::time::Instant::now(), cmd.clone()));
+        cmd
+    }
+
+    /// `trino.toml` changed (the Project tab, a text editor, an agent):
+    /// what follows from it is read again.
+    fn project_settings_changed(&mut self) {
+        self.shipping.reload_ship(&self.project.root);
+        self.has_game = has_game(&self.project.root);
+        self.ships = crate::budget::Ships::of(&self.project.root);
+        self.game_cmd = None;
+    }
+
+    /// Whether `tab` is docked somewhere (tests).
+    #[cfg(test)]
+    pub(crate) fn has_tab(&self, tab: Tab) -> bool {
+        self.dock
+            .as_ref()
+            .is_some_and(|d| d.find_tab(&tab).is_some())
+    }
+
+    /// What the Play button (and Ctrl+P) runs: the open scene in the scene
+    /// player, or the game. A project with a desktop crate of its own plays
+    /// its game until the person picks the scene in the button's menu.
+    pub fn play_runs_scene(&self) -> bool {
+        !self.doc.is_prefab() && self.play_scene.unwrap_or(!self.has_game)
+    }
+
+    /// What the running game or scene player printed since the last frame,
+    /// into the Console, and its end, with the reason when it failed.
+    fn poll_play(&mut self) {
+        let Some(play) = &mut self.play else { return };
+        let polled = play.poll();
+        let label = play.label.clone();
+        for line in polled.lines {
+            let said = line.trim_start();
+            if said.starts_with("error") || said.contains("panicked at") {
+                self.log
+                    .output(Level::Error, format!("{label}: {}", line.trim_end()));
+            } else {
+                self.log.output(Level::Info, line.trim_end());
+            }
+        }
+        if polled.skipped > 0 {
+            self.log.output(
+                Level::Info,
+                format!("... and {} more line(s) from {label}", polled.skipped),
+            );
+        }
+        if let Some(exit) = polled.exit {
+            self.play = None;
+            if exit.ok {
+                self.log.info(format!("{label} ended"));
+            } else {
+                self.log.toast(
+                    Level::Error,
+                    format!(
+                        "{label} did not run ({}). The Console has the rest.",
+                        exit.summary
+                    ),
+                );
+            }
+        }
+    }
+
     /// Start/stop play mode. `scene`: play the open scene (`TRINO_SCENE`,
     /// live-reloading) instead of the game crate linked into the PC app.
     fn toggle_play(&mut self, scene: bool) {
-        if let Some(mut child) = self.play.take() {
-            let _ = child.kill();
-            self.log.info("play stopped");
+        if let Some(child) = self.play.take() {
+            let label = child.label.clone();
+            child.stop();
+            self.log.info(format!("{label} stopped"));
             return;
         }
+        // The scene player reads the scene's file, so what is open is saved
+        // first. Running the game never creates a scene file: a project
+        // whose game builds its world in code has none, and opening it in
+        // the editor must not leave one behind.
+        let on_disk = self.project.root.join(&self.doc.path).is_file();
         if self.doc.dirty()
+            && (scene || on_disk)
             && let Err(e) = self.save_doc()
         {
             self.log.error(e);
@@ -4136,19 +4459,23 @@ impl App {
             cmd.env("TRINO_TRACE", &log);
             self.profiler.follow(log);
         }
-        match cmd.spawn() {
+        match crate::game_process::GameProcess::spawn(cmd, play.label.clone()) {
             Ok(child) => {
                 self.play = Some(child);
                 self.log.toast(
                     Level::Ok,
                     format!(
-                        "{} {} started (separate process; the first build takes a while)",
+                        "{} {}: building, then it opens in its own window (the Console \
+                         shows the build; the first one takes a while)",
                         icon::PLAY,
                         play.label
                     ),
                 );
             }
-            Err(e) => self.log.toast(Level::Error, format!("play failed: {e}")),
+            Err(e) => self.log.toast(
+                Level::Error,
+                format!("play: cargo did not start ({e}). Is Rust installed and on the PATH?"),
+            ),
         }
     }
 
@@ -4632,8 +4959,12 @@ impl App {
             .values_mut()
             .filter(|s| s.thumb.is_none())
         {
-            let img = egui::ColorImage::from_rgba_unmultiplied(
-                [s.width as usize, s.height as usize],
+            // A thumbnail, not the sprite: the texture inspector uploads
+            // the texels themselves.
+            let img = crate::textures::fit(
+                SPRITE_THUMB.min(crate::textures::max_side(ctx)),
+                s.width as usize,
+                s.height as usize,
                 &s.rgba,
             );
             s.thumb = Some(ctx.load_texture(
@@ -4917,12 +5248,7 @@ impl eframe::App for App {
                 self.start_play_here();
             }
         }
-        if let Some(child) = &mut self.play
-            && let Ok(Some(status)) = child.try_wait()
-        {
-            self.log.info(format!("game exited: {status}"));
-            self.play = None;
-        }
+        self.poll_play();
         if let Some((child, what)) = &mut self.shipping.job
             && let Ok(Some(status)) = child.try_wait()
         {
@@ -5138,8 +5464,8 @@ impl eframe::App for App {
 
     fn on_exit(&mut self) {
         self.flush_pending();
-        if let Some(mut child) = self.play.take() {
-            let _ = child.kill();
+        if let Some(child) = self.play.take() {
+            child.stop();
         }
     }
 }
@@ -5193,6 +5519,7 @@ fn default_dock(width: f32) -> egui_dock::DockState<Tab> {
             Tab::Profiler,
         ],
     };
+    let tabs = tabs.into_iter().filter(|t| t.offered()).collect();
     let mut dock = egui_dock::DockState::new(tabs);
     let surface = dock.main_surface_mut();
     let width = width.max(1.0);
@@ -5324,6 +5651,7 @@ impl egui_dock::TabViewer for TabView<'_> {
                     quality: Some(&app.quality.table),
                     memory: app.groups.ready_plans(),
                     stereo_preview: app.game_view.stereo_view != trino_platform_pc::StereoView::Off,
+                    ships: app.ships,
                     scene_path: &app.doc.path,
                     physics_cells: app.physics_cells,
                     access: app.access.view(),
@@ -5543,6 +5871,67 @@ mod tests {
         let e = play_command(dir.path(), engine, false, false).unwrap_err();
         assert!(e.contains("[pc] package"), "{e}");
         assert!(play_command(dir.path(), engine, true, false).is_ok());
+        assert!(!has_game(dir.path()), "no crate to run");
+        assert_eq!(start_profile(dir.path()).0, SimProfile::N64);
+        // No platforms named: the PC and the consoles (the Web is listed
+        // by name); the engine's own content, every one.
+        let ships = crate::budget::Ships::of(dir.path());
+        assert!(ships.n64 && ships.n3ds && !ships.web, "{ships:?}");
+        assert_eq!(
+            crate::budget::Ships::of(&dir.path().join("no-project-here")),
+            crate::budget::Ships::ALL
+        );
+
+        // A desktop crate with the game beside two tools: the game by name
+        // (cargo can't choose), and the label is what will show running.
+        let root = dir.path();
+        let write = |rel: &str, text: &str| {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "trino.toml",
+            "[project]\nname = \"cooked\"\nplatforms = [\"pc\"]\n[pc]\npackage = \"cooked-pc\"\n",
+        );
+        write("Cargo.toml", "[workspace]\nmembers = [\"game\", \"pc\"]\n");
+        write(
+            "pc/Cargo.toml",
+            "[package]\nname = \"cooked-pc\"\n\
+             [[bin]]\nname = \"cooked-shots\"\npath = \"src/bin/shots.rs\"\n\
+             [[bin]]\nname = \"cooked\"\npath = \"src/main.rs\"\n\
+             [[bin]]\nname = \"cooked-bench\"\npath = \"src/bin/bench.rs\"\n",
+        );
+        let game = play_command(root, engine, false, false).unwrap();
+        assert_eq!(strs(&game), "run -p cooked-pc --bin cooked");
+        assert_eq!(game.label, "cooked");
+        assert!(has_game(root));
+        // A PC-only game previews and plays with the PC's look, and is
+        // shown no N64 cost.
+        assert_eq!(start_profile(root).0, SimProfile::Native);
+        let ships = crate::budget::Ships::of(root);
+        assert!(!ships.n64 && !ships.n3ds && !ships.web, "{ships:?}");
+        // The project builds its game in release (its own run script):
+        // Play starts from that build, until a debug build is newer.
+        assert!(!built_in_release(root, "cooked"));
+        let exe =
+            |profile: &str| format!("target/{profile}/cooked{}", std::env::consts::EXE_SUFFIX);
+        write(&exe("release"), "");
+        assert!(built_in_release(root, "cooked"));
+        let game = play_command(root, engine, false, false).unwrap();
+        assert_eq!(strs(&game), "run --release -p cooked-pc --bin cooked");
+        write(&exe("debug"), "");
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(root.join(exe("debug")))
+            .unwrap()
+            .set_modified(later)
+            .unwrap();
+        assert!(!built_in_release(root, "cooked"));
+        // The scene player is the engine's, whatever the game's profile.
+        let scene = play_command(root, engine, true, false).unwrap();
+        assert!(!strs(&scene).contains("--release"));
     }
 
     /// The window title's project name, and the name a new unsaved scene

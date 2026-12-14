@@ -43,6 +43,9 @@ pub struct Entry {
     /// A button beside the entry (issue #68: a damaged baked asset offers
     /// to re-bake it).
     pub action: Option<Action>,
+    /// A line a process the editor runs printed (Play's build, the game's
+    /// log): kept apart from the editor's own entries ([`OUTPUT_ENTRIES`]).
+    pub output: bool,
 }
 
 /// What an entry's button does; the app runs it ([`Log::take_action`]).
@@ -69,6 +72,10 @@ struct Toast {
 
 const TOAST_SECS: f32 = 3.2;
 const MAX_ENTRIES: usize = 2000;
+/// Lines of a running process the Console keeps at most: a game that logs
+/// every frame pushes its own old lines out, never the editor's entries
+/// (the error a person scrolled up for).
+const OUTPUT_ENTRIES: usize = 1200;
 
 pub struct Log {
     pub entries: VecDeque<Entry>,
@@ -77,6 +84,8 @@ pub struct Log {
     pub filter: [bool; 4],
     pub search: String,
     echo: bool,
+    /// How many entries are a process's output.
+    outputs: usize,
     /// An entry's button clicked this frame.
     clicked: Option<Action>,
 }
@@ -90,12 +99,28 @@ impl Log {
             filter: [true; 4],
             search: String::new(),
             clicked: None,
+            outputs: 0,
             echo: std::env::var("TRINO_EDITOR_ECHO_LOG").is_ok_and(|v| v == "1"),
         }
     }
 
     pub fn push(&mut self, level: Level, text: impl Into<String>) {
         self.push_with(level, text, None);
+    }
+
+    /// A line a process the editor runs printed ([`Entry::output`]).
+    pub fn output(&mut self, level: Level, text: impl Into<String>) {
+        if self.outputs >= OUTPUT_ENTRIES
+            && let Some(oldest) = self.entries.iter().position(|e| e.output)
+        {
+            self.entries.remove(oldest);
+            self.outputs -= 1;
+        }
+        self.push(level, text);
+        if let Some(e) = self.entries.back_mut() {
+            e.output = true;
+            self.outputs += 1;
+        }
     }
 
     /// An entry with a button ([`Action`]).
@@ -106,14 +131,18 @@ impl Log {
         if self.echo {
             eprintln!("[{level:?}] {text}");
         }
-        if self.entries.len() >= MAX_ENTRIES {
-            self.entries.pop_front();
+        if self.entries.len() >= MAX_ENTRIES
+            && let Some(old) = self.entries.pop_front()
+            && old.output
+        {
+            self.outputs -= 1;
         }
         self.entries.push_back(Entry {
             at: Instant::now(),
             level,
             text,
             action,
+            output: false,
         });
     }
 
@@ -164,6 +193,13 @@ impl Log {
             .filter(|e| e.level == Level::Error)
             .count();
         (warns, errors)
+    }
+
+    /// Drop the toasts on screen (tests: a toast is a floating layer, and
+    /// at the smallest window it covers the lower rows of an open menu).
+    #[cfg(test)]
+    pub fn dismiss_toasts(&mut self) {
+        self.toasts.clear();
     }
 
     /// Paint live toasts; returns true while any is animating.
@@ -238,6 +274,7 @@ impl Log {
             });
             if theme::icon_button(ui, icon::BROOM, "Clear console").clicked() {
                 self.entries.clear();
+                self.outputs = 0;
             }
             if theme::icon_button(ui, icon::COPY, "Copy all").clicked() {
                 let text: Vec<String> = self.entries.iter().map(|e| e.text.clone()).collect();
@@ -302,5 +339,36 @@ impl Log {
         if clicked.is_some() {
             self.clicked = clicked;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A game that logs every frame pushes its own old lines out of the
+    /// Console, never what the editor itself said.
+    #[test]
+    fn a_process_never_pushes_the_editors_entries_out() {
+        let mut log = Log::new();
+        log.error("the scene did not save");
+        for i in 0..OUTPUT_ENTRIES * 3 {
+            log.output(Level::Info, format!("frame {i}"));
+        }
+        log.info("saved");
+        assert_eq!(log.entries.len(), OUTPUT_ENTRIES + 2);
+        assert_eq!(log.entries[0].text, "the scene did not save");
+        assert_eq!(log.entries[1].text, format!("frame {}", OUTPUT_ENTRIES * 2));
+        assert_eq!(log.entries.back().unwrap().text, "saved");
+        assert_eq!(log.entries.iter().filter(|e| e.output).count(), log.outputs);
+        // The whole log still has its own bound, and the count follows it.
+        for i in 0..MAX_ENTRIES {
+            log.info(format!("edit {i}"));
+        }
+        assert_eq!(log.entries.len(), MAX_ENTRIES);
+        assert_eq!(log.entries.iter().filter(|e| e.output).count(), log.outputs);
+        assert_eq!(log.outputs, 0);
+        log.output(Level::Info, "frame");
+        assert_eq!(log.outputs, 1);
     }
 }

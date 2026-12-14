@@ -44,6 +44,7 @@ mod audio;
 mod budget;
 mod dialogs;
 mod doc;
+mod game_process;
 mod gizmo;
 mod groups;
 mod launcher;
@@ -71,6 +72,8 @@ mod ui_screens;
 mod ui_tests;
 #[cfg(test)]
 mod ui_tests_anim;
+#[cfg(test)]
+mod ui_tests_crawl;
 #[cfg(test)]
 mod ui_tests_inspector;
 #[cfg(test)]

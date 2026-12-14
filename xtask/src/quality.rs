@@ -279,6 +279,7 @@ fn bench(project: &Project, json: bool) -> Result<(), String> {
         cmd.args(["--manifest-path", &manifest]);
     }
     cmd.args(["-p", &project.pc_package])
+        .args(project.pc_bin_flag())
         .env("TRINO_SIM", "native")
         .env("TRINO_QUALITY_BENCH", "1")
         .env("TRINO_WINDOWED", "1")

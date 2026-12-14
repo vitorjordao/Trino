@@ -970,6 +970,12 @@ fn build_pc_with(
         cmd.extend(["--manifest-path", manifest.as_ref()]);
     }
     cmd.extend(["-p", project.pc_package.as_str()]);
+    // `cargo run` on a crate with the game beside its tools needs the game
+    // named; `build` and `check` take the whole crate.
+    let bin = project.pc_bin_flag();
+    if verb == "run" {
+        cmd.extend(bin.iter().map(String::as_str));
+    }
     cmd.extend(extra);
     cargo(&cmd, envs)
 }

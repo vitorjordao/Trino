@@ -463,7 +463,7 @@ fn run_window(
             cmd.env("TRINO_GAME", name);
         }
     } else {
-        cmd.arg(&project.pc_package);
+        cmd.arg(&project.pc_package).args(project.pc_bin_flag());
     }
     cmd.env("TRINO_REPLAY", file);
     if headless {

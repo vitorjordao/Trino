@@ -231,7 +231,12 @@ fn local(project: &Project, args: &[&str]) -> Result<bool, String> {
     let exe = if project.is_engine {
         project.root.join("target/debug/trino-pc")
     } else {
-        project.root.join("target/debug").join(&project.pc_package)
+        // The game's binary: named like the crate unless the crate says
+        // otherwise.
+        let bin = project
+            .pc_bin()
+            .map_or_else(|| project.pc_package.clone(), |b| b.name);
+        project.root.join("target/debug").join(bin)
     };
     let out = project.root.join("target/net-local");
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;

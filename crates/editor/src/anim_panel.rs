@@ -59,6 +59,12 @@ pub struct AnimPanel {
     pub graph_hook: Option<GraphHook>,
     /// Logical path of the previewed model (`models/robot`).
     pub model: Option<String>,
+    /// The selection the tab last followed (which entity or asset, and its
+    /// animated model): a new selection brings its model here, and the
+    /// tab's own picker holds until the selection changes again.
+    followed: Option<String>,
+    /// What is typed in the model picker's search box.
+    model_filter: String,
     pub clip: Option<String>,
     /// Clips mode is playing.
     pub playing: bool,
@@ -127,6 +133,8 @@ impl Default for AnimPanel {
             graph_failed: None,
             graph_hook: None,
             model: None,
+            followed: None,
+            model_filter: String::new(),
             clip: None,
             playing: true,
             graph_playing: true,
@@ -400,6 +408,9 @@ fn ghost_time(time: f32, back: f32, duration: f32, looping: bool) -> f32 {
     }
 }
 
+/// The model picker gets a search box from this many animated models.
+const MODEL_SEARCH_FROM: usize = 12;
+
 /// Models with a skeleton and clips, by logical path.
 fn animated(app: &App) -> Vec<String> {
     app.project
@@ -421,16 +432,36 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         );
         return;
     }
-    // Follow the selected entity's model when it is animated.
-    let selected_model = app
-        .doc
-        .selected
-        .as_ref()
-        .and_then(|p| app.doc.scene.get(p))
-        .and_then(|e| e.model.as_ref())
-        .map(|m| m.path.clone())
-        .filter(|m| models.contains(m));
+    // Follow what is selected when it is animated: the entity's model, or
+    // the model picked in Assets.
+    let (selected_model, selection) = match &app.asset_sel {
+        Some(crate::app::AssetSel::Model(m)) => (Some(m.clone()), "asset".to_string()),
+        Some(_) => (None, String::new()),
+        None => (
+            app.doc
+                .selected
+                .as_ref()
+                .and_then(|p| app.doc.scene.get(p))
+                .and_then(|e| e.model.as_ref())
+                .map(|m| m.path.clone()),
+            format!("{:?}", app.doc.selected),
+        ),
+    };
+    let selected_model = selected_model.filter(|m| models.contains(m));
+    // (Another entity with the same model is a new selection too.)
+    let following = selected_model.as_ref().map(|m| format!("{selection} {m}"));
     let a = &mut app.anim;
+    if following != a.followed {
+        a.followed = following;
+        if let Some(m) = &selected_model
+            && a.model.as_ref() != Some(m)
+        {
+            a.model = Some(m.clone());
+            a.clip = None;
+            a.blend = None;
+            a.time = 0.0;
+        }
+    }
     if a.model.as_ref().is_none_or(|m| !models.contains(m)) {
         a.model = selected_model.clone().or_else(|| models.first().cloned());
         a.clip = None;
@@ -499,16 +530,57 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 .selected_text(&model)
                 .width(w)
                 .truncate()
+                .height(360.0)
+                // The search box takes clicks: only a pick closes the list.
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .show_ui(ui, |ui| {
+                    ui.set_min_width(260.0);
+                    // A project with dozens of characters: type to find one.
+                    if models.len() > MODEL_SEARCH_FROM {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut a.model_filter)
+                                .hint_text(format!("{} Search models...", icon::MAGNIFYING_GLASS))
+                                .desired_width(f32::INFINITY),
+                        )
+                        .widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::WidgetType::TextEdit,
+                                true,
+                                "Search animated models",
+                            )
+                        });
+                    } else {
+                        a.model_filter.clear();
+                    }
+                    let words: Vec<String> = a
+                        .model_filter
+                        .split_whitespace()
+                        .map(str::to_lowercase)
+                        .collect();
+                    let mut shown = 0;
                     for m in &models {
+                        let lower = m.to_lowercase();
+                        if !words.iter().all(|w| lower.contains(w)) {
+                            continue;
+                        }
+                        shown += 1;
                         if ui.selectable_label(*m == model, m).clicked() {
                             a.model = Some(m.clone());
                             a.clip = None;
                             a.blend = None;
+                            a.model_filter.clear();
+                            ui.close();
                         }
+                    }
+                    if shown == 0 {
+                        ui.weak("No animated model with that name");
                     }
                 })
                 .response
+                .on_hover_text(format!(
+                    "{model}\nThe tab follows the model you select: an entity in the \
+                     Hierarchy or a model in Assets"
+                ))
                 .widget_info(|| {
                     egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Animated model")
                 });

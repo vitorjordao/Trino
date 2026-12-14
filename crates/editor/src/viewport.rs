@@ -129,6 +129,8 @@ pub struct ViewInput<'a> {
     /// The Game view previews stereo (issue #63): the Scene view shows the
     /// convergence plane even when the scene sets no stereo of its own.
     pub stereo_preview: bool,
+    /// The platforms the project ships on (the HUD's lines).
+    pub ships: crate::budget::Ships,
     /// The scene's file (the consoles' bake grades it when the manifest
     /// says `bake_grading`: the Game view previews that, issue #64).
     pub scene_path: &'a std::path::Path,
@@ -1401,7 +1403,7 @@ impl Viewport {
             let lines = self.budget_overlay(
                 &ui.painter_at(avail),
                 avail,
-                input.budgets,
+                input.budgets.map(|b| (b, input.ships)),
                 input.tmem,
                 input.audio,
                 input.memory.map(|m| (m, input.scene)),
@@ -1489,12 +1491,14 @@ impl Viewport {
         &self,
         painter: &egui::Painter,
         avail: Rect,
-        budgets: Option<&crate::budget::Budgets>,
+        budgets: Option<(&crate::budget::Budgets, crate::budget::Ships)>,
         tmem: Option<&std::collections::BTreeMap<u32, Option<u32>>>,
         audio: Option<&crate::audio::Totals>,
         memory: Option<(&[trino_asset_pipeline::memory::MemoryPlan], &Scene)>,
         collision: Option<(String, crate::budget::Level)>,
     ) -> Option<Rect> {
+        let ships = budgets.map_or(crate::budget::Ships::ALL, |b| b.1);
+        let budgets = budgets.map(|b| b.0);
         let caps = *self.renderer.caps();
         let mut rows = crate::budget::rows(&self.stats.frame, &caps, &self.stats.lod);
         // The scene budget is the scene camera's: not while playing.
@@ -1608,7 +1612,7 @@ impl Viewport {
             .chain(stereo)
             .chain(
                 budgets
-                    .map(|b| crate::budget::platform_lines_on(b, &tmem, self.target()))
+                    .map(|b| crate::budget::platform_lines_on(b, &tmem, self.target(), ships))
                     .unwrap_or_default(),
             )
             .chain(collision.filter(|_| self.play.is_none()))

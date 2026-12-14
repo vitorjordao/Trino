@@ -33,6 +33,11 @@ notify-debouncer-full = { workspace = true }
 ron = { workspace = true }
 png = { workspace = true }
 
+# Play: the game runs in its own process group, so Stop ends everything it
+# started (`game_process.rs`).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 tempfile = { workspace = true }
 # Headless panel-flow tests (the egui 0.35 line).

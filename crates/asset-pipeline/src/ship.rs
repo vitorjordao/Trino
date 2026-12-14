@@ -52,6 +52,9 @@ pub struct Ship {
     pub itch_target: String,
     /// `[pc] package`: the desktop host crate (empty: `<name>-pc`).
     pub package: String,
+    /// `[project] platforms` as written (`pc`, `n64`, `3ds`, `web`); empty
+    /// when the field is missing (the project then targets pc, n64 and 3ds).
+    pub platforms: Vec<String>,
 }
 
 pub fn path(root: &Path) -> PathBuf {
@@ -87,7 +90,18 @@ impl Ship {
                     .collect()
             })
             .unwrap_or_default();
+        let platforms = doc
+            .get("project")
+            .and_then(|t| t.get("platforms"))
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default();
         Ok(Ship {
+            platforms,
             name: s("project", "name"),
             title: s("project", "title"),
             icon: s("pc", "icon"),
@@ -119,6 +133,155 @@ impl Ship {
             None
         }
     }
+}
+
+/// The game's binary in a project's desktop crate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PcBin {
+    pub name: String,
+    /// `cargo run -p <package>` can't pick it alone: the crate has several
+    /// binaries and no `default-run` (a game beside its screenshot and
+    /// video tools), so the command needs `--bin <name>`.
+    pub needs_flag: bool,
+}
+
+impl PcBin {
+    /// `-p <package>` and, when cargo needs it, `--bin <name>`.
+    pub fn run_args(bin: Option<&PcBin>, package: &str) -> Vec<String> {
+        let mut args = vec!["-p".to_string(), package.to_string()];
+        if let Some(b) = bin.filter(|b| b.needs_flag) {
+            args.extend(["--bin".to_string(), b.name.clone()]);
+        }
+        args
+    }
+}
+
+/// The binary that is the game in the desktop crate `package` of the
+/// project at `root`: `default-run`, else the only binary, else the one
+/// built from `src/main.rs`, else the one named like the project or the
+/// crate. `None` when the crate's manifest was not found (cargo then
+/// reports what is wrong).
+pub fn pc_bin(root: &Path, package: &str, project: &str) -> Option<PcBin> {
+    let manifest = package_manifest(root, package)?;
+    let doc: toml::Table = std::fs::read_to_string(&manifest).ok()?.parse().ok()?;
+    let pkg = doc.get("package")?.as_table()?;
+    if let Some(name) = pkg.get("default-run").and_then(|v| v.as_str()) {
+        return Some(PcBin {
+            name: name.to_string(),
+            needs_flag: false,
+        });
+    }
+    let dir = manifest.parent()?;
+    let main = Path::new("src/main.rs");
+    // (name, path): the declared binaries, then the ones cargo finds.
+    let mut bins: Vec<(String, PathBuf)> = Vec::new();
+    for bin in doc
+        .get("bin")
+        .and_then(|b| b.as_array())
+        .into_iter()
+        .flatten()
+    {
+        let name = bin.get("name").and_then(|n| n.as_str()).unwrap_or(package);
+        let path = match bin.get("path").and_then(|p| p.as_str()) {
+            // (`./src/main.rs` is `src/main.rs`: compared by components.)
+            Some(p) => Path::new(p)
+                .components()
+                .filter(|c| !matches!(c, std::path::Component::CurDir))
+                .collect(),
+            None if name == package => main.to_path_buf(),
+            None => PathBuf::from(format!("src/bin/{name}.rs")),
+        };
+        bins.push((name.to_string(), path));
+    }
+    if pkg
+        .get("autobins")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true)
+    {
+        let mut found: Vec<(String, PathBuf)> = Vec::new();
+        if dir.join(main).is_file() {
+            found.push((package.to_string(), main.to_path_buf()));
+        }
+        let mut extra: Vec<(String, PathBuf)> = std::fs::read_dir(dir.join("src/bin"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let path = e.path();
+                let name = path.file_stem()?.to_str()?.to_string();
+                if path.is_file() && path.extension().is_some_and(|x| x == "rs") {
+                    Some((name.clone(), PathBuf::from(format!("src/bin/{name}.rs"))))
+                } else if path.join("main.rs").is_file() {
+                    Some((
+                        name.clone(),
+                        PathBuf::from(format!("src/bin/{name}/main.rs")),
+                    ))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        extra.sort();
+        found.extend(extra);
+        for (name, path) in found {
+            if !bins.iter().any(|(n, p)| *n == name || *p == path) {
+                bins.push((name, path));
+            }
+        }
+    }
+    let named = |want: &str| bins.iter().find(|(n, _)| n == want);
+    let game = bins
+        .iter()
+        .find(|(_, p)| p == main)
+        .or_else(|| named(project))
+        .or_else(|| named(package))
+        .or_else(|| named(package.strip_suffix("-pc").unwrap_or(package)))
+        .or(bins.first())?;
+    Some(PcBin {
+        name: game.0.clone(),
+        needs_flag: bins.len() > 1,
+    })
+}
+
+/// `Cargo.toml` of the crate named `package`: the project's own, or one of
+/// its workspace members (`dir/*` patterns too).
+fn package_manifest(root: &Path, package: &str) -> Option<PathBuf> {
+    let named = |manifest: &Path| -> bool {
+        std::fs::read_to_string(manifest)
+            .ok()
+            .and_then(|t| t.parse::<toml::Table>().ok())
+            .and_then(|d| Some(d.get("package")?.get("name")?.as_str()? == package))
+            .unwrap_or(false)
+    };
+    let top = root.join("Cargo.toml");
+    if named(&top) {
+        return Some(top);
+    }
+    let doc: toml::Table = std::fs::read_to_string(&top).ok()?.parse().ok()?;
+    let members = doc.get("workspace")?.get("members")?.as_array()?;
+    for member in members.iter().filter_map(|m| m.as_str()) {
+        let dirs: Vec<PathBuf> = match member.strip_suffix("/*") {
+            Some(parent) => {
+                let mut dirs: Vec<PathBuf> = std::fs::read_dir(root.join(parent))
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .map(|e| e.path())
+                    .collect();
+                dirs.sort();
+                dirs
+            }
+            None => vec![root.join(member)],
+        };
+        if let Some(found) = dirs
+            .into_iter()
+            .map(|d| d.join("Cargo.toml"))
+            .find(|m| named(m))
+        {
+            return Some(found);
+        }
+    }
+    None
 }
 
 /// Why `value` can't be `key` (the same checks `cargo xtask package` makes
@@ -235,6 +398,72 @@ mod tests {
         let plain = Ship::parse("[project]\nname = \"kart\"\n").unwrap();
         assert_eq!(plain.pc_package().as_deref(), Some("kart-pc"));
         assert_eq!(Ship::parse("").unwrap().pc_package(), None);
+    }
+
+    /// A desktop crate with the game beside its tools: `cargo run -p`
+    /// refuses to choose, so Play names the game's binary.
+    #[test]
+    fn the_games_binary_is_named_when_cargo_cannot_choose() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let write = |rel: &str, text: &str| {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "Cargo.toml",
+            "[workspace]\nmembers = [\"game\", \"hosts/*\"]\n",
+        );
+        write("game/Cargo.toml", "[package]\nname = \"kart\"\n");
+        // One binary: cargo picks it; its name is still known.
+        write(
+            "hosts/pc/Cargo.toml",
+            "[package]\nname = \"kart-pc\"\n[[bin]]\nname = \"kart\"\npath = \"src/main.rs\"\n",
+        );
+        write("hosts/pc/src/main.rs", "fn main() {}\n");
+        let one = pc_bin(root, "kart-pc", "kart").unwrap();
+        assert_eq!((one.name.as_str(), one.needs_flag), ("kart", false));
+        assert_eq!(PcBin::run_args(Some(&one), "kart-pc"), ["-p", "kart-pc"]);
+        // The game and two tools: the one from src/main.rs.
+        write(
+            "hosts/pc/Cargo.toml",
+            "[package]\nname = \"kart-pc\"\n\
+             [[bin]]\nname = \"kart-shots\"\npath = \"src/bin/shots.rs\"\n\
+             [[bin]]\nname = \"kart\"\npath = \"src/main.rs\"\n",
+        );
+        write("hosts/pc/src/bin/shots.rs", "fn main() {}\n");
+        write("hosts/pc/src/bin/video.rs", "fn main() {}\n");
+        let game = pc_bin(root, "kart-pc", "kart").unwrap();
+        assert_eq!((game.name.as_str(), game.needs_flag), ("kart", true));
+        assert_eq!(
+            PcBin::run_args(Some(&game), "kart-pc"),
+            ["-p", "kart-pc", "--bin", "kart"]
+        );
+        // A path spelled `./src/main.rs` is the same file: the game is not
+        // listed a second time under the crate's name.
+        write(
+            "hosts/pc/Cargo.toml",
+            "[package]\nname = \"kart-pc\"\n\
+             [[bin]]\nname = \"kart-shots\"\npath = \"./src/bin/shots.rs\"\n\
+             [[bin]]\nname = \"kart\"\npath = \"./src/main.rs\"\n",
+        );
+        let dotted = pc_bin(root, "kart-pc", "kart").unwrap();
+        assert_eq!((dotted.name.as_str(), dotted.needs_flag), ("kart", true));
+        // Undeclared binaries count too (cargo finds src/bin/*.rs).
+        write("hosts/pc/Cargo.toml", "[package]\nname = \"kart-pc\"\n");
+        let auto = pc_bin(root, "kart-pc", "kart").unwrap();
+        assert_eq!((auto.name.as_str(), auto.needs_flag), ("kart-pc", true));
+        // `default-run` settles it for cargo.
+        write(
+            "hosts/pc/Cargo.toml",
+            "[package]\nname = \"kart-pc\"\ndefault-run = \"video\"\n",
+        );
+        let chosen = pc_bin(root, "kart-pc", "kart").unwrap();
+        assert_eq!((chosen.name.as_str(), chosen.needs_flag), ("video", false));
+        // A crate that is not in the workspace: cargo says so itself.
+        assert_eq!(pc_bin(root, "nobody-pc", "kart"), None);
+        assert_eq!(PcBin::run_args(None, "nobody-pc"), ["-p", "nobody-pc"]);
     }
 
     #[test]

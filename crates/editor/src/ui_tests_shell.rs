@@ -1064,3 +1064,262 @@ fn unity_guide_media() {
     leave_temp_project(&repo);
     drop(tmp);
 }
+
+/// A project with a game of its own (a desktop crate, here with the game
+/// beside a tool): Play runs the game, naming its binary; the Game view
+/// starts on the project's platform, and Play passes that look on; the
+/// Console gets what cargo and the game print; the toolbar says building,
+/// then running; a build that fails says why. The engine's platformer
+/// Level tab is not offered where its level file is not.
+#[cfg(unix)]
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn play_runs_the_projects_game_and_says_how_it_went() {
+    use std::os::unix::fs::PermissionsExt;
+    let size = egui::vec2(1600.0, 1000.0);
+    let Some((mut h, tmp, repo)) = temp_project_app_with(size, |_, p| {
+        std::fs::remove_dir_all(p.join("examples")).unwrap();
+        let write = |rel: &str, text: &str| {
+            let path = p.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "trino.toml",
+            "[project]\nname = \"kart\"\nplatforms = [\"pc\", \"web\"]\n",
+        );
+        write("Cargo.toml", "[workspace]\nmembers = [\"pc\"]\n");
+        write(
+            "pc/Cargo.toml",
+            "[package]\nname = \"kart-pc\"\n\
+             [[bin]]\nname = \"kart\"\npath = \"src/main.rs\"\n\
+             [[bin]]\nname = \"kart-shots\"\npath = \"src/bin/shots.rs\"\n",
+        );
+        write("pc/src/main.rs", "fn main() {}\n");
+        write("pc/src/bin/shots.rs", "fn main() {}\n");
+        // cargo, played by a script: it notes how it was called, builds
+        // (or fails to, when `fail` exists), then "runs the game".
+        write(
+            "fake-cargo.sh",
+            "#!/bin/sh\n\
+             echo \"$@\" > cargo-args.txt\n\
+             echo \"sim=$TRINO_SIM scene=$TRINO_SCENE\" >> cargo-args.txt\n\
+             echo '   Compiling kart-pc v0.1.0' >&2\n\
+             if [ -f fail ]; then\n\
+             \x20 echo 'error: could not compile `kart-pc` (bin \"kart\")' >&2\n\
+             \x20 exit 101\n\
+             fi\n\
+             echo '     Running `target/debug/kart`' >&2\n\
+             echo 'TRINO_HELLO from the game'\n\
+             exec sleep 600\n",
+        );
+        std::fs::set_permissions(
+            p.join("fake-cargo.sh"),
+            std::fs::Permissions::from_mode(0o755),
+        )
+        .unwrap();
+    }) else {
+        return;
+    };
+    let cargo = std::env::var_os("CARGO");
+    // SAFETY: --ignored --test-threads=1 only (module docs).
+    unsafe { std::env::set_var("CARGO", tmp.path().join("fake-cargo.sh")) };
+    let said = |h: &Harness<'static, App>, text: &str| {
+        h.state().log.entries.iter().any(|e| e.text.contains(text))
+    };
+    let called = |tmp: &Path| std::fs::read_to_string(tmp.join("cargo-args.txt")).unwrap();
+
+    {
+        let app = h.state();
+        assert!(app.has_game, "a desktop crate in the workspace");
+        assert!(!app.play_runs_scene(), "Play runs the game");
+        assert_eq!(
+            app.game_view.profile,
+            trino_platform_pc::SimProfile::Native,
+            "a PC and Web project previews the PC, not the N64"
+        );
+        assert!(!Tab::Level.offered() && !app.has_tab(Tab::Level));
+        assert!(app.has_tab(Tab::Scene) && app.has_tab(Tab::Animation));
+    }
+
+    // Play: the game's binary by name, with the look the Game view shows.
+    run(&mut h, Cmd::TogglePlay);
+    assert!(h.state().play.as_ref().is_some_and(|p| p.label == "kart"));
+    wait_for(&mut h, "the game to run", |a| {
+        a.play.as_ref().is_some_and(|p| !p.building)
+    });
+    assert_eq!(
+        called(tmp.path()),
+        "run -p kart-pc --bin kart\nsim=native scene=\n"
+    );
+    wait_for(&mut h, "the game's output", |a| {
+        a.log
+            .entries
+            .iter()
+            .any(|e| e.text.contains("TRINO_HELLO from the game"))
+    });
+    assert!(said(&h, "Compiling kart-pc"), "the build shows too");
+    assert!(h.query_by_label_contains("running").is_some());
+    crate::layout_audit::assert_clean(&mut h, size, true, "the game running");
+    // Stop ends it.
+    run(&mut h, Cmd::TogglePlay);
+    assert!(h.state().play.is_none());
+    assert!(said(&h, "kart stopped"));
+    assert_eq!(errors(&h), 0);
+
+    // A build that fails: the reason, not a silent "started".
+    std::fs::write(tmp.path().join("fail"), "").unwrap();
+    run(&mut h, Cmd::TogglePlay);
+    wait_for(&mut h, "the failed build", |a| a.play.is_none());
+    assert!(
+        h.state().log.entries.iter().any(|e| {
+            e.level == crate::log::Level::Error
+                && e.text.contains("kart did not run")
+                && e.text.contains("could not compile `kart-pc`")
+        }),
+        "the toast says why"
+    );
+    std::fs::remove_file(tmp.path().join("fail")).unwrap();
+
+    // The scene player is one pick away, and the button then repeats it.
+    h.state_mut().play_scene = Some(true);
+    assert!(h.state().play_runs_scene());
+    run(&mut h, Cmd::TogglePlay);
+    wait_for(&mut h, "the scene player", |a| {
+        a.play.as_ref().is_some_and(|p| !p.building)
+    });
+    let call = called(tmp.path());
+    assert!(
+        call.starts_with("run --manifest-path ") && call.contains("-p trino-app-pc\n"),
+        "{call}"
+    );
+    assert!(
+        call.ends_with("scene=scenes/showcase.scene.ron\n"),
+        "{call}"
+    );
+    run(&mut h, Cmd::TogglePlay);
+    assert!(h.state().play.is_none());
+
+    // SAFETY: as above.
+    unsafe {
+        match cargo {
+            Some(c) => std::env::set_var("CARGO", c),
+            None => std::env::remove_var("CARGO"),
+        }
+    }
+    leave_temp_project(&repo);
+}
+
+/// A scene kept outside `scenes/` (a game's `docs/`) is in Open Scene's
+/// list after the project's own, opens in a tab, follows its file like any
+/// other, and is never what a project opens by itself. A project whose
+/// only scenes are elsewhere says so in the empty Hierarchy.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn scenes_outside_the_scenes_folder_are_found_opened_and_followed() {
+    let size = egui::vec2(1600.0, 1000.0);
+    let extra = PathBuf::from("docs/shots/evidence.scene.ron");
+    let Some((mut h, tmp, repo)) = temp_project_app_with(size, |_, p| {
+        scene_copy(p, "docs/shots/evidence.scene.ron", "evidence");
+        // Not the project's: a build tree's copy.
+        scene_copy(p, "target/old/scenes/stale.scene.ron", "stale");
+    }) else {
+        return;
+    };
+    run(&mut h, Cmd::PickScene);
+    {
+        let pick = h.state().scene_picker.as_ref().expect("the picker shows");
+        assert_eq!(
+            pick.scenes.last(),
+            Some(&extra),
+            "after the ones in scenes/"
+        );
+        assert!(pick.scenes[0].starts_with("scenes"));
+        assert!(!pick.scenes.iter().any(|s| s.starts_with("target")));
+    }
+    h.state_mut().scene_picker = None;
+    run(&mut h, Cmd::OpenScene(extra.clone()));
+    assert_eq!(h.state().doc.path, extra);
+    assert_eq!(h.state().doc.scene.name, "evidence");
+    assert_eq!(h.state().open_docs.len(), 1, "the showcase keeps its tab");
+    // An outside edit to it (an agent, a text editor) shows up.
+    h.run_steps(4);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let file = tmp.path().join(&extra);
+    let mut scene = trino_scene::Scene::from_ron(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    scene.entities.truncate(1);
+    scene.entities[0].name = "renamed-outside".into();
+    std::fs::write(&file, scene.to_ron()).unwrap();
+    wait_for(&mut h, "the outside edit", |a| {
+        a.doc
+            .scene
+            .entities
+            .first()
+            .is_some_and(|e| e.name == "renamed-outside")
+    });
+    assert_eq!(h.state().doc.scene.entities.len(), 1);
+    assert_eq!(errors(&h), 0);
+
+    // Emptied: the Hierarchy offers the project's other scenes.
+    h.state_mut().doc.scene.entities.clear();
+    h.run_steps(4);
+    assert!(h.query_by_label_contains("Open Scene... (").is_some());
+    crate::layout_audit::assert_clean(&mut h, size, true, "an empty scene's Hierarchy");
+    leave_temp_project(&repo);
+}
+
+/// A project with many scenes open at once (a game's two dozen evidence
+/// scenes): the toolbar shows the tabs it has room for and keeps the rest
+/// in a menu, at the editor's smallest window too. Nothing leaves the
+/// window, and every scene stays one click away.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn many_open_scenes_stay_inside_the_toolbar() {
+    const SCENES: usize = 16;
+    let rel = |i: usize| PathBuf::from(format!("scenes/many/cena_deserto_neve_{i:02}.scene.ron"));
+    for size in [egui::vec2(1600.0, 1000.0), egui::vec2(960.0, 600.0)] {
+        let Some((mut h, _tmp, repo)) = temp_project_app_with(size, |_, p| {
+            for i in 0..SCENES {
+                scene_copy(
+                    p,
+                    &rel(i).to_string_lossy(),
+                    &format!("cena_deserto_neve_{i:02}"),
+                );
+            }
+        }) else {
+            return;
+        };
+        for i in 0..SCENES {
+            run(&mut h, Cmd::OpenScene(rel(i)));
+        }
+        assert_eq!(h.state().open_docs.len(), SCENES, "a tab each");
+        assert_eq!(h.state().doc.path, rel(SCENES - 1));
+        crate::layout_audit::assert_clean(&mut h, size, true, "sixteen scenes open");
+        // The ones without room wait in the menu, by name. (The toasts of
+        // sixteen opens would cover its lower rows at the smallest window.)
+        h.state_mut().log.dismiss_toasts();
+        h.run_steps(2);
+        click(&mut h, " more");
+        crate::layout_audit::assert_clean(&mut h, size, true, "the other scenes' menu");
+        // The scene opened just before the one in front is the last in the
+        // list.
+        let pick = SCENES - 2;
+        click(
+            &mut h,
+            &format!(
+                "{} cena_deserto_neve_{pick:02}",
+                crate::theme::icon::CUBE_TRANSPARENT
+            ),
+        );
+        h.run_steps(4);
+        assert_eq!(h.state().doc.path, rel(pick), "switched from the menu");
+        assert_eq!(h.state().open_docs.len(), SCENES);
+        // Closing them all leaves a clean bar.
+        while !h.state().open_docs.is_empty() {
+            run(&mut h, Cmd::CloseScene(0));
+        }
+        crate::layout_audit::assert_clean(&mut h, size, true, "one scene left");
+        assert_eq!(errors(&h), 0);
+        leave_temp_project(&repo);
+    }
+}

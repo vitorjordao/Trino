@@ -49,6 +49,27 @@ them is `docs/unity/README.md` and **Help › Coming from Unity** shows the same
   tab, unsaved edits included. `Cmd::SaveSceneAs` refuses an existing file, and the
   dialog stays open with the reason (`App::dialog_error`). `Cmd::Revert` reloads the
   file as one undo step. Scenes in background tabs follow their files too.
+- **Finding scenes:** `scenes::list` returns the project's `scenes/**` first, then
+  every other `*.scene.ron` in the project (a game's `docs/`, fixtures), skipping
+  `target`, hidden folders, `node_modules`, `dist` and an engine checked out as
+  `engine/`; a linked folder is not walked (someone else's tree, maybe a loop), but
+  for a linked `scenes/`. Open Scene, File › Scenes in This Project and the palette
+  show them all. Anything asked every frame calls `list_cached`: the list as last
+  walked, refreshed by a thread a second later, so a frame never waits on the disk. A
+  project never opens a scene outside `scenes/` by itself (`scenes::first`). A scene
+  opened from elsewhere gets its folder watched (`scenes::folder_to_watch` over
+  `App::watched`, what the watcher really registered; the project's root for a scene
+  there), so it follows outside edits like the rest. An empty scene's Hierarchy
+  offers the project's other scenes and says when Play runs the game instead.
+- **Scene tabs fit the toolbar:** it shows the open scenes it has room for (measured,
+  `App::toolbar`) and keeps the rest in a "N more" menu; a project with 25 scenes
+  open used to push them off the window. Anything new in that row must leave them
+  room, or be measured the same way.
+- **Costs follow the project's platforms:** `App::ships` (`budget::Ships::of`,
+  `[project] platforms`) hides a console's cost where the project does not ship on
+  it: a model's "N64 µs/draw" row, and the Game view HUD's N64, 3DS and Web lines
+  (`budget::platform_lines_on`), which come back while the Game view previews that
+  console. The Inspector's Platform budget section still lists every platform.
 - **Leaving:** Exit, Open Project and the window's close button go through
   `App::leave`: with unsaved documents a modal lists them (Save / Don't Save /
   Cancel). Closing a background tab with edits asks the same way (`Leave::Tab`),
@@ -62,6 +83,44 @@ them is `docs/unity/README.md` and **Help › Coming from Unity** shows the same
   trino-app-pc`; in a project the game is its desktop crate (`[pc] package`, default
   `<name>-pc`) and a scene plays in the engine's scene player built with
   `--manifest-path <engine>/Cargo.toml`, run in the project's folder.
+  - **The game's binary is named** when the crate has several (`ship::pc_bin`,
+    `PcBin::run_args`: the `[[bin]]` at `src/main.rs`, else the one named like the
+    project or the package): `cargo run -p x-pc` alone fails with "could not determine
+    which binary to run". xtask's `run pc`, `headless run`, `replay run`, `quality
+    bench` and `net local` use the same rule (`Project::pc_bin_flag`).
+  - **What the button runs** (`App::play_runs_scene`): the game where the project has
+    one (`App::has_game`), the open scene otherwise; the caret menu's "Play this
+    scene" / "Play the game" pick the other and the button repeats the pick.
+  - **The run is a `GameProcess`** (`game_process.rs`): its stdout and stderr go to
+    the Console (cargo's build lines too), the toolbar says `building` until cargo's
+    `Running` line (`ready_at` names another line: Run in Browser waits for `[web]
+    serving`), and an exit that is not a success raises a toast with the first `error`
+    line. Never spawn Play with inherited or null pipes again: a build that failed
+    used to say "started" and nothing else.
+    - It leads its own process group, and Stop (or dropping it) ends the whole
+      group: cargo's compiler jobs when stopped mid-build, a helper the game
+      started. On Windows `taskkill /T` does it (cargo starts the game as a child
+      there; not run in CI). On Linux it also dies with the editor.
+    - `poll` never waits (a frame calls it): after the exit it reads the last lines
+      for up to half a second of frames, then reports the end even if something
+      still holds the pipes.
+    - It runs with `CARGO_TERM_COLOR=never`, and color codes are stripped anyway.
+    - The Console shows up to 120 of its lines a second (errors always) and counts
+      the rest; a process's lines are `Log::output` entries, capped apart, so a
+      game that logs every frame never pushes the editor's own entries out.
+  - **The toolbar's texts read `App::game_command`** (what Play would run, read from
+    the project's files at most every two seconds), never `play_command` in a frame;
+    `App::project_settings_changed` refreshes it, `has_game` and `ships` when
+    `trino.toml` changes.
+  - **The Game view starts on the project's platform** (`app::start_profile`:
+    `[project] platforms` without `n64` starts on its first one), and Play passes the
+    Game view's look as `TRINO_SIM`.
+- **Tabs a project has nothing for are not offered** (`Tab::offered`): the Level tab
+  paints `examples/platformer/src/level1.txt`, which only the engine checkout has.
+- **The Animation tab follows the selection** (`anim_panel.rs`, `AnimPanel::followed`):
+  an animated model selected in the Hierarchy or in Assets becomes the tab's model
+  each time the selection changes; the tab's own picker (searchable past 12 models)
+  holds until the next change; a selection with nothing to animate leaves it alone.
 - **Updates** (`update.rs`, the `trino-install` crate): a managed install (`cargo xtask
   install`) checks `main`, updates and restarts from Help › Check for Updates or the
   launcher; a development checkout is only told that `origin/main` moved. A person's
@@ -738,6 +797,25 @@ the modes too: a kittest click on "Deuteranopia" must pick the first match.
   its harness with `temp_project_app_timed(size, 1.0 / 60.0, ..)`.
 - **`OrbitCam::look_from` and Frame Selected set an eased goal.** Step the harness
   (40 or more steps) before reading `cam.eye()`, or the test reads the old view.
+- **Validate on a real project, not only the engine's content.** `cargo test -p
+  trino-editor crawl_a_project -- --ignored --test-threads=1` with
+  `TRINO_EDITOR_CRAWL=<project dir>` opens that project in the headless editor and
+  walks it: every tab, every scene (open, select, switch, close), every prefab (enter,
+  leave), an asset of each kind, every animated model and its clips, Play here, and
+  what Play would run. It fails on a Console error or a layout problem and writes
+  `report.txt` and a picture per step to `target/evidence/crawl/<project>/`
+  (`TRINO_EDITOR_CRAWL_OUT`). `TRINO_EDITOR_CRAWL_PLAY=<seconds>` also presses Play
+  for real: it waits for the build, holds the game to still be running after that
+  long, and stops it (run it inside `gamescope --backend headless` with a null ALSA
+  device, so no window or sound reaches the desktop). The project's content is not
+  changed; as whenever the editor opens a project, its bake goes to the project's
+  `target/` and missing content folders are created empty. Without the variable it
+  crawls a temp copy of the engine's content. It found what the engine's own scenes never showed: a 256×2776
+  font atlas past the texture limit, the Animation tab ignoring a new selection, a
+  Level tab with a "No such file" error.
+- **A preview texture is fitted before upload** (`textures::fit`): a thumbnail to 256
+  px, an inspector preview to the GPU's largest side. A game's atlas can be taller
+  than a texture may be, and egui asserts on it.
 - **`click(&mut h, label)` needs a label only one widget has.** "Create Empty" also
   matches "Create Empty Child": push the `Cmd`, or click the longer label.
 - **The Scene toolbar must fit before the axis widget at 960x600.** Its last buttons

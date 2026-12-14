@@ -145,6 +145,42 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 "Empty scene",
                 "Create something with + or Shift+A",
             );
+            // A game that builds its world in code opens here with nothing
+            // to show: say where the game and the other scenes are.
+            if !app.doc.is_prefab() {
+                let open = app.doc.path.clone();
+                let others = crate::scenes::list_cached(&app.project.root)
+                    .into_iter()
+                    .filter(|s| *s != open)
+                    .count();
+                ui.vertical_centered(|ui| {
+                    // (Only while it is true: the Play menu can pick the
+                    // scene instead.)
+                    if app.has_game && !app.play_runs_scene() {
+                        ui.add_space(10.0);
+                        ui.label(
+                            RichText::new(
+                                "Play runs this project's game, not this scene: \
+                                 a game can build its world in code.",
+                            )
+                            .size(12.0)
+                            .color(c::TEXT_FAINT),
+                        );
+                    }
+                    if others > 0 {
+                        ui.add_space(8.0);
+                        if ui
+                            .button(format!(
+                                "{}  Open Scene... ({others} in this project)",
+                                icon::FOLDER_OPEN
+                            ))
+                            .clicked()
+                        {
+                            app.cmds.push(Cmd::PickScene);
+                        }
+                    }
+                });
+            }
         } else {
             theme::empty_state(ui, icon::MAGNIFYING_GLASS, "No matches", "Try another name");
         }

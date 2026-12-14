@@ -104,7 +104,7 @@ The keys and buttons are Unity's.
 
 | In Unity | In Trino |
 |---|---|
-| Scene (.unity) | `scenes/<name>.scene.ron` (text; File › Open Scene) |
+| Scene (.unity) | `scenes/<name>.scene.ron` (text; File › Open Scene lists every scene in the project) |
 | File › New Scene / Open Scene | The same entries (Ctrl+N, Ctrl+O); each open scene is a tab |
 | File › Save As | The same entry (Ctrl+Shift+S) |
 | Lighting window, skybox, fog | Edit › Scene Settings: camera, light, fog, shadows, post-processing |
@@ -164,7 +164,7 @@ Blender.
 | `GameObject.Find`, `FindWithTag` | `EntityStore::find`, `with_tag` |
 | `Instantiate(prefab)` | `EntityStore::spawn_nodes` (a baked scene or prefab) |
 | ScriptableObject | A RON or blob asset the game reads |
-| Play mode | Play (Ctrl+P, a separate process) or Play here (Ctrl+Shift+P) |
+| Play mode | Play (Ctrl+P: your game, or the open scene, in its own window) or Play here (Ctrl+Shift+P) |
 
 Components carry data, not behaviour. Your game is one struct with an update and a
 render function:

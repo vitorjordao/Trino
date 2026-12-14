@@ -495,3 +495,86 @@ fn animation_tab_layout_is_clean_in_both_modes_at_960() {
     crate::layout_audit::assert_clean(&mut h, size, true, "Animation graph at 960x600");
     leave_temp_project(&repo);
 }
+
+/// The tab shows the animated model that is selected, each time the
+/// selection changes: an entity in the Hierarchy, a model in Assets. Its
+/// own picker holds until then, and a selection with nothing to animate
+/// leaves the tab as it is. (It used to follow the first selection only.)
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn animation_tab_follows_what_is_selected() {
+    use crate::app::AssetSel;
+    let size = egui::vec2(1600.0, 1000.0);
+    let Some((mut h, _tmp, repo)) = temp_project_app(size) else {
+        return;
+    };
+    let run = |h: &mut Harness<'static, App>, cmd: Cmd| {
+        h.state_mut().cmds.push(cmd);
+        h.run_steps(4);
+    };
+    let shown = |h: &Harness<'static, App>| h.state().anim.model.clone().unwrap_or_default();
+    run(&mut h, Cmd::FocusTab(Tab::Animation));
+    // A model picked in Assets.
+    run(
+        &mut h,
+        Cmd::SelectAsset(AssetSel::Model("models/strider".into())),
+    );
+    assert_eq!(shown(&h), "models/strider");
+    // An entity in the scene: the tab moves to its model.
+    let walker = crate::ui_tests::find(&h.state().doc.scene, "robot-walker");
+    run(&mut h, Cmd::Select(Some(walker.clone())));
+    assert_eq!(shown(&h), "models/robot", "the selected entity's model");
+    assert_eq!(
+        h.state().anim.clip.as_deref(),
+        Some("idle"),
+        "its first clip"
+    );
+    // The tab's own picker holds while the selection stays.
+    pick(&mut h, "Animated model", "models/strider");
+    h.run_steps(4);
+    assert_eq!(shown(&h), "models/strider", "picked in the tab");
+    h.run_steps(8);
+    assert_eq!(shown(&h), "models/strider", "the selection did not change");
+    // Nothing to animate in the selection: the tab stays.
+    run(
+        &mut h,
+        Cmd::SelectAsset(AssetSel::Model("models/crate".into())),
+    );
+    assert_eq!(shown(&h), "models/strider");
+    run(&mut h, Cmd::Select(None));
+    assert_eq!(shown(&h), "models/strider");
+    // The same entity again is a new selection.
+    run(&mut h, Cmd::Select(Some(walker.clone())));
+    assert_eq!(shown(&h), "models/robot");
+    // So is another entity with the same model, after the picker moved on.
+    h.state_mut().anim.model = Some("models/strider".into());
+    h.run_steps(4);
+    assert_eq!(shown(&h), "models/strider", "the picker holds");
+    let other = {
+        let mut found = None;
+        h.state().doc.scene.walk(|p, e| {
+            let robot = e.model.as_ref().is_some_and(|m| m.path == "models/robot");
+            if robot && p != walker.as_slice() && found.is_none() {
+                found = Some(p.to_vec());
+            }
+        });
+        found.expect("the showcase has two robots")
+    };
+    run(&mut h, Cmd::Select(Some(other)));
+    assert_eq!(
+        shown(&h),
+        "models/robot",
+        "another robot is a new selection"
+    );
+    // Hidden while the selection changes: it catches up when shown.
+    run(&mut h, Cmd::FocusTab(Tab::Scene));
+    run(
+        &mut h,
+        Cmd::SelectAsset(AssetSel::Model("models/strider".into())),
+    );
+    run(&mut h, Cmd::FocusTab(Tab::Animation));
+    assert_eq!(shown(&h), "models/strider");
+    assert_eq!(h.state().log.counts().1, 0, "no errors");
+    crate::layout_audit::assert_clean(&mut h, size, true, "Animation tab after following");
+    leave_temp_project(&repo);
+}

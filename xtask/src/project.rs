@@ -539,6 +539,25 @@ fn strip_verbatim(p: PathBuf) -> PathBuf {
 }
 
 impl Project {
+    /// The game's binary in the project's desktop crate, when that is known
+    /// (the engine's own app is `trino-pc`).
+    pub fn pc_bin(&self) -> Option<trino_asset_pipeline::ship::PcBin> {
+        if self.is_engine {
+            return None;
+        }
+        trino_asset_pipeline::ship::pc_bin(&self.root, &self.pc_package, &self.name)
+    }
+
+    /// `--bin <name>` for `cargo run -p <the desktop crate>` when the crate
+    /// has several binaries (the game beside its tools) and cargo can't
+    /// choose; nothing otherwise.
+    pub fn pc_bin_flag(&self) -> Vec<String> {
+        match self.pc_bin() {
+            Some(bin) if bin.needs_flag => vec!["--bin".into(), bin.name],
+            _ => Vec::new(),
+        }
+    }
+
     /// The cargo arguments of a `--trace` build: the engine's zones compiled
     /// in through `trino-core`'s feature (every game and host links it).
     pub fn trace_features(&self) -> Vec<String> {

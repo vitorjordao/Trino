@@ -67,7 +67,7 @@ pub const SECTIONS: &[Section] = &[
             ("Component", "Component (Inspector › Add component)"),
             (
                 "Scene (.unity)",
-                "scenes/<name>.scene.ron (text; File › Open Scene)",
+                "scenes/<name>.scene.ron (text; File › Open Scene lists every scene in the project)",
             ),
             (
                 "Prefab / variant",
@@ -88,7 +88,7 @@ pub const SECTIONS: &[Section] = &[
             ),
             (
                 "Play mode",
-                "Play (Ctrl+P, a separate process) or Play here (Ctrl+Shift+P)",
+                "Play (Ctrl+P: your game, or the open scene, in its own window) or Play here (Ctrl+Shift+P)",
             ),
             (
                 "Build targets",

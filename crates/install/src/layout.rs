@@ -185,13 +185,19 @@ mod tests {
             Path::new("/home/u/.local/share/icons/hicolor/256x256/apps/trino-editor.png")
         );
 
+        // (An absolute path on the machine running the test: `/data` is
+        // relative on Windows, and a relative XDG_DATA_HOME is ignored.)
+        let data = if cfg!(windows) { "C:\\data" } else { "/data" };
         let x = Layout::resolve(
             Os::Linux,
-            &env(&[("HOME", "/home/u"), ("XDG_DATA_HOME", "/data")]),
+            &env(&[("HOME", "/home/u"), ("XDG_DATA_HOME", data)]),
         )
         .unwrap();
-        assert_eq!(x.data_dir, Path::new("/data/trino"));
-        assert_eq!(x.applications_dir.unwrap(), Path::new("/data/applications"));
+        assert_eq!(x.data_dir, Path::new(data).join("trino"));
+        assert_eq!(
+            x.applications_dir.unwrap(),
+            Path::new(data).join("applications")
+        );
         assert_eq!(x.launcher, Path::new("/home/u/.local/bin/trino-editor"));
 
         // A relative XDG_DATA_HOME is ignored; no home, no layout.

@@ -1,12 +1,16 @@
 //! Which scenes a project has and which one the editor opens: the rules
 //! behind File › Open Scene, File › Save As and a project's first open.
 //!
-//! Scenes are `scenes/**/*.scene.ron` under the project root (the working
-//! directory). Paths are relative to it and carry no `./` prefix, so they
-//! compare equal to the file watcher's.
+//! Scenes are the `*.scene.ron` files of the project (the working
+//! directory): `scenes/` is where new ones go and what is listed first,
+//! and a scene kept anywhere else (a game's `docs/`, a tool's fixtures) is
+//! found too. Paths are relative to the root and carry no `./` prefix, so
+//! they compare equal to the file watcher's.
 
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 /// The scene the engine's own checkout opens with.
 pub const ENGINE_DEFAULT: &str = "scenes/showcase.scene.ron";
@@ -15,8 +19,17 @@ pub const ENGINE_DEFAULT: &str = "scenes/showcase.scene.ron";
 const LAST_SCENE: &str = "target/editor/last-scene.txt";
 const SUFFIX: &str = ".scene.ron";
 
-/// Every scene under `root/scenes`, subfolders included, sorted; relative
-/// to `root`.
+/// Folders that hold no scene of the project's: build trees, hidden
+/// folders (`.git`), dependencies.
+fn skipped(name: &str) -> bool {
+    name.starts_with('.') || matches!(name, "target" | "node_modules" | "dist")
+}
+
+/// Every scene of the project at `root`, relative to it: the ones under
+/// `scenes/` first (subfolders included, sorted), then the ones kept
+/// anywhere else (sorted). Build trees, hidden folders and an engine
+/// checked out inside the project (`engine/`, its own demo scenes) are
+/// left out.
 pub fn list(root: &Path) -> Vec<PathBuf> {
     fn walk(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>, depth: usize) {
         let Ok(entries) = std::fs::read_dir(dir) else {
@@ -24,21 +37,106 @@ pub fn list(root: &Path) -> Vec<PathBuf> {
         };
         for e in entries.flatten() {
             let name = e.file_name();
+            let text = name.to_string_lossy();
             let (path, rel) = (e.path(), rel.join(&name));
-            if path.is_dir() {
-                // Deep enough for any project; a symlink loop stops here.
-                if depth < 8 {
+            let Ok(kind) = e.file_type() else { continue };
+            // A link to a folder is someone else's tree (an art library, a
+            // shared checkout): not walked, but for a linked `scenes/`.
+            let folder = kind.is_dir()
+                || (kind.is_symlink() && depth == 0 && text == "scenes" && path.is_dir());
+            if folder {
+                let engine = depth == 0 && text == "engine" && path.join("crates/core").is_dir();
+                // Deep enough for any project.
+                if depth < 8 && !skipped(&text) && !engine {
                     walk(&path, &rel, out, depth + 1);
                 }
-            } else if name.to_string_lossy().ends_with(SUFFIX) {
+            } else if text.ends_with(SUFFIX) && (kind.is_file() || path.is_file()) {
                 out.push(rel);
             }
         }
     }
     let mut out = Vec::new();
-    walk(&root.join("scenes"), Path::new("scenes"), &mut out, 0);
-    out.sort();
+    // (The editor's root is the working directory, spelled as an empty
+    // path: nothing to open by that name.)
+    let start = if root.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        root
+    };
+    walk(start, Path::new(""), &mut out, 0);
+    // `scenes/` first: where a project's own scenes live.
+    out.sort_by_key(|p| (!p.starts_with("scenes"), p.clone()));
     out
+}
+
+/// What [`list_cached`] keeps: a project's scenes as last walked.
+struct Listed {
+    /// The project's folder, absolute (the editor's root is the working
+    /// directory, and the next project's is another).
+    root: PathBuf,
+    at: Instant,
+    scenes: Vec<PathBuf>,
+    /// A thread is walking the project again.
+    refreshing: bool,
+}
+
+static LISTED: Mutex<Option<Listed>> = Mutex::new(None);
+
+/// [`list`] for what asks every frame (a menu, the Hierarchy's hint): the
+/// list as last walked. The first ask for a project walks it; after that
+/// a thread walks it again, a second after the last time, so a frame
+/// never waits on the disk.
+pub fn list_cached(root: &Path) -> Vec<PathBuf> {
+    let absolute = if root.as_os_str().is_empty() {
+        std::env::current_dir()
+    } else {
+        std::path::absolute(root)
+    }
+    .unwrap_or_else(|_| root.to_path_buf());
+    let mut listed = LISTED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(l) = listed.as_mut().filter(|l| l.root == absolute) {
+        if l.at.elapsed() >= Duration::from_secs(1) && !l.refreshing {
+            l.refreshing = true;
+            std::thread::spawn(move || {
+                let scenes = list(&absolute);
+                let mut listed = LISTED.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(l) = listed.as_mut().filter(|l| l.root == absolute) {
+                    (l.scenes, l.at, l.refreshing) = (scenes, Instant::now(), false);
+                }
+            });
+        }
+        return l.scenes.clone();
+    }
+    let scenes = list(&absolute);
+    *listed = Some(Listed {
+        root: absolute,
+        at: Instant::now(),
+        scenes: scenes.clone(),
+        refreshing: false,
+    });
+    scenes
+}
+
+/// What the editor's file watcher follows ([`folder_to_watch`]).
+#[derive(Debug, Default)]
+pub struct Watched {
+    /// Whole trees (`scenes/`, `prefabs/`, ...).
+    pub trees: Vec<PathBuf>,
+    /// Single folders, their subfolders left out (`assets/`, and what
+    /// scenes opened from elsewhere added).
+    pub folders: Vec<PathBuf>,
+}
+
+/// The folder of a scene opened from outside what the file watcher
+/// follows, for the watcher to follow it too (the project's root is the
+/// empty path). `None` where it is watched already: asking again for a
+/// folder inside a watched tree would turn that tree's watch into a single
+/// folder's.
+pub fn folder_to_watch(scene: &Path, watched: &Watched) -> Option<PathBuf> {
+    let folder = scene.parent().unwrap_or(Path::new(""));
+    let known = watched.trees.iter().any(|t| folder.starts_with(t))
+        || watched.folders.iter().any(|f| folder == f);
+    (!known).then(|| folder.to_path_buf())
 }
 
 /// `path` as the editor keeps scene paths: relative to `root` when it is
@@ -129,9 +227,10 @@ pub fn interactive() -> bool {
 
 /// The scene a project opens with: the `hook` (`TRINO_EDITOR_SCENE`) when
 /// set; else, when `last` (an interactive start), the one it had open
-/// last; else the engine's showcase where it exists, else the project's
-/// first scene, else a new `scenes/main.scene.ron` (not written until the
-/// first save).
+/// last; else the engine's showcase where it exists, else the first scene
+/// under the project's `scenes/`, else a new `scenes/main.scene.ron` (not
+/// written until the first save). A scene kept elsewhere is never opened
+/// unasked: Open Scene lists it.
 pub fn first(root: &Path, hook: Option<&str>, last: bool) -> PathBuf {
     if let Some(h) = hook.filter(|h| !h.is_empty()) {
         return normalize(root, Path::new(h));
@@ -144,7 +243,7 @@ pub fn first(root: &Path, hook: Option<&str>, last: bool) -> PathBuf {
     }
     list(root)
         .into_iter()
-        .next()
+        .find(|p| p.starts_with("scenes"))
         .unwrap_or_else(|| path_for("main"))
 }
 
@@ -203,6 +302,104 @@ mod tests {
             ]
         );
         assert!(list(&tmp.path().join("nowhere")).is_empty());
+        // Scenes kept elsewhere are found, after the ones in `scenes/`;
+        // build trees, hidden folders and an engine checkout are not walked.
+        let root = tmp.path();
+        for rel in [
+            "docs/evidence/kart.scene.ron",
+            "assets/arena.scene.ron",
+            "target/test-projects/x/scenes/t.scene.ron",
+            ".git/s.scene.ron",
+            "node_modules/pkg/n.scene.ron",
+            "engine/scenes/showcase.scene.ron",
+        ] {
+            touch(root, rel);
+        }
+        std::fs::create_dir_all(root.join("engine/crates/core")).unwrap();
+        let all: Vec<String> = list(root)
+            .iter()
+            .map(|p| p.to_string_lossy().replace('\\', "/"))
+            .collect();
+        assert_eq!(
+            all,
+            [
+                "scenes/a.scene.ron",
+                "scenes/b.scene.ron",
+                "scenes/levels/world-1/c.scene.ron",
+                "assets/arena.scene.ron",
+                "docs/evidence/kart.scene.ron"
+            ]
+        );
+        assert_eq!(list_cached(root), list(root));
+        // The cached list follows the disk without a frame walking it: a
+        // thread does, a second after the last walk.
+        touch(root, "scenes/later.scene.ron");
+        assert_eq!(list_cached(root).len(), 5, "as last walked");
+        std::thread::sleep(Duration::from_millis(1100));
+        let asked = Instant::now();
+        while list_cached(root).len() != 6 {
+            assert!(asked.elapsed() < Duration::from_secs(10), "never refreshed");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::fs::remove_file(root.join("scenes/later.scene.ron")).unwrap();
+        // A linked folder is someone else's tree (and may loop): only a
+        // linked `scenes/` is the project's own.
+        #[cfg(unix)]
+        {
+            let elsewhere = project();
+            touch(elsewhere.path(), "library/far.scene.ron");
+            touch(elsewhere.path(), "own/linked.scene.ron");
+            use std::os::unix::fs::symlink;
+            symlink(
+                elsewhere.path().join("library"),
+                root.join("assets/library"),
+            )
+            .unwrap();
+            symlink(root, root.join("docs/loop")).unwrap();
+            assert_eq!(list(root).len(), 5, "links are not walked");
+            let other = project();
+            symlink(elsewhere.path().join("own"), other.path().join("scenes")).unwrap();
+            assert_eq!(list(other.path()), [Path::new("scenes/linked.scene.ron")]);
+            std::fs::remove_file(root.join("assets/library")).unwrap();
+            std::fs::remove_file(root.join("docs/loop")).unwrap();
+        }
+        // What the watcher follows from the editor's start.
+        let mut watched = Watched {
+            trees: ["scenes", "prefabs", "assets/materials"]
+                .map(PathBuf::from)
+                .to_vec(),
+            folders: vec![PathBuf::from("assets")],
+        };
+        let ask = |scene: &str, watched: &Watched| folder_to_watch(Path::new(scene), watched);
+        assert_eq!(
+            ask("docs/evidence/kart.scene.ron", &watched),
+            Some(PathBuf::from("docs/evidence"))
+        );
+        // Watched already: the content trees, `assets/` itself.
+        for known in [
+            "scenes/levels/c.scene.ron",
+            "prefabs/parts/p.prefab.ron",
+            "assets/arena.scene.ron",
+            "assets/materials/m.scene.ron",
+        ] {
+            assert_eq!(ask(known, &watched), None, "{known}");
+        }
+        // A subfolder of a single folder is not: `assets/` is watched
+        // without its subfolders.
+        assert_eq!(
+            ask("assets/levels/l.scene.ron", &watched),
+            Some(PathBuf::from("assets/levels"))
+        );
+        // A scene in the project's root: the root itself, once.
+        assert_eq!(ask("loose.scene.ron", &watched), Some(PathBuf::new()));
+        watched.folders.push(PathBuf::new());
+        assert_eq!(ask("loose.scene.ron", &watched), None);
+        // (A tree the engine's checkout has and a game project does not is
+        // not in the list there: its folder is asked for.)
+        assert_eq!(
+            ask("examples/platformer/src/x.scene.ron", &watched),
+            Some(PathBuf::from("examples/platformer/src"))
+        );
         assert_eq!(stem(Path::new("scenes/levels/world-1/c.scene.ron")), "c");
         assert_eq!(path_for("level-2"), Path::new("scenes/level-2.scene.ron"));
     }
@@ -213,6 +410,10 @@ mod tests {
         let root = tmp.path();
         // Nothing yet: a new main scene, named after its file.
         assert_eq!(first(root, None, true), Path::new("scenes/main.scene.ron"));
+        // A scene kept outside `scenes/` is listed, never opened unasked.
+        touch(root, "docs/shots/evidence.scene.ron");
+        assert_eq!(first(root, None, true), Path::new("scenes/main.scene.ron"));
+        assert_eq!(list(root), [Path::new("docs/shots/evidence.scene.ron")]);
         // Its only scene, whatever it is called.
         touch(root, "scenes/level1.scene.ron");
         touch(root, "scenes/zone/level2.scene.ron");

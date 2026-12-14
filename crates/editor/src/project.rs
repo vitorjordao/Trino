@@ -192,13 +192,33 @@ impl Project {
 
     /// Bake everything and load it. Returns log lines.
     pub fn bake_and_load(&mut self) -> Vec<Result<String, String>> {
+        self.bake_and_load_with(true)
+    }
+
+    /// Opening a project: bake only when something the bake reads changed
+    /// since the last one (a real project's bake takes a minute, and it
+    /// used to run on every start), then load.
+    pub fn open_assets(&mut self) -> Vec<Result<String, String>> {
+        self.bake_and_load_with(false)
+    }
+
+    fn bake_and_load_with(&mut self, force: bool) -> Vec<Result<String, String>> {
+        use pipeline::Baked;
         let mut log = Vec::new();
-        match pipeline::bake_all(
-            &self.assets_dir(),
-            pipeline::Platform::Pc,
-            &self.baked_dir(),
-        ) {
-            Ok(report) => log.push(Ok(format!("baked {} asset(s)", report.entries.len()))),
+        let (assets, baked) = (self.assets_dir(), self.baked_dir());
+        let pc = pipeline::Platform::Pc;
+        let result = if force {
+            pipeline::bake_and_stamp(&assets, pc, &baked).map(Baked::Rebuilt)
+        } else {
+            pipeline::bake_if_stale(&assets, pc, &baked)
+        };
+        match result {
+            Ok(Baked::Rebuilt(report)) => {
+                log.push(Ok(format!("baked {} asset(s)", report.entries.len())));
+            }
+            Ok(Baked::UpToDate { files }) => log.push(Ok(format!(
+                "assets are up to date ({files} baked file(s) kept; Assets › Reimport All bakes again)"
+            ))),
             Err(e) => log.push(Err(format!("bake failed:\n{e}"))),
         }
         match self.reload(None) {

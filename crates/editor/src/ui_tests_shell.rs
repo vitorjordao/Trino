@@ -1323,3 +1323,565 @@ fn many_open_scenes_stay_inside_the_toolbar() {
         leave_temp_project(&repo);
     }
 }
+
+/// Step until the editor puts text on the clipboard (a frame's output).
+fn copied(h: &mut Harness<'static, App>) -> Option<String> {
+    for _ in 0..6 {
+        h.step();
+        for c in &h.output().platform_output.commands {
+            if let egui::OutputCommand::CopyText(t) = c {
+                return Some(t.clone());
+            }
+        }
+    }
+    None
+}
+
+fn entity_count(h: &Harness<'static, App>) -> usize {
+    let mut n = 0;
+    h.state().doc.scene.walk(|_, _| n += 1);
+    n
+}
+
+/// A real keyboard's Ctrl+C, Ctrl+X and Ctrl+V never reach the editor as
+/// keys: the window layer (egui-winit) hands them over as Copy, Cut and
+/// Paste events. The scene's shortcuts read those events (they used to
+/// match the keys only, which a test can send and a keyboard can't, so
+/// copy and paste did nothing for a person), and leave them alone while a
+/// text field or a dialog has the keyboard.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn clipboard_events_copy_cut_and_paste_entities() {
+    let Some((mut h, _tmp, repo)) = temp_project_app(egui::vec2(1280.0, 800.0)) else {
+        return;
+    };
+    let walker = find(&h.state().doc.scene, "robot-walker");
+    run(&mut h, Cmd::Select(Some(walker.clone())));
+    let before = entity_count(&h);
+
+    // Copy: the entity's RON is on the clipboard, the scene is untouched.
+    h.event(egui::Event::Copy);
+    let text = copied(&mut h).expect("the Copy event copies the selection");
+    let entity: trino_scene::Entity = ron::from_str(&text).expect("an entity as RON");
+    assert_eq!(entity.name, "robot-walker");
+    assert_eq!(entity_count(&h), before);
+    assert!(!h.state().doc.dirty(), "a copy edits nothing");
+
+    // Paste: what the keyboard's Ctrl+V delivers, with no menu click before.
+    h.event(egui::Event::Paste(text.clone()));
+    h.run_steps(4);
+    assert_eq!(entity_count(&h), before + 1, "the Paste event pastes");
+    assert!(h.state().doc.dirty());
+    // Once: the event is not read again by a later frame.
+    h.run_steps(4);
+    assert_eq!(entity_count(&h), before + 1);
+
+    // Cut: copied, then deleted; undo brings it back.
+    let pasted = h
+        .state()
+        .doc
+        .selected
+        .clone()
+        .expect("the paste is selected");
+    assert_ne!(pasted, walker, "the paste is a new entity");
+    h.event(egui::Event::Cut);
+    let cut = copied(&mut h).expect("the Cut event copies the selection");
+    h.run_steps(3);
+    assert!(ron::from_str::<trino_scene::Entity>(&cut).is_ok());
+    assert_eq!(entity_count(&h), before, "and deletes it");
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(3);
+    assert_eq!(entity_count(&h), before + 1, "undo");
+
+    // Text that is no entity: said, nothing created.
+    let (warns, _) = h.state().log.counts();
+    h.event(egui::Event::Paste("just some words".into()));
+    h.run_steps(3);
+    assert_eq!(entity_count(&h), before + 1);
+    assert_eq!(h.state().log.counts().0, warns + 1, "a warning says so");
+
+    // While the command palette has the keyboard, a paste is its text.
+    run(&mut h, Cmd::Select(Some(walker.clone())));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(3);
+    assert!(h.state().palette.is_some(), "Ctrl+K opens the palette");
+    let n = entity_count(&h);
+    h.event(egui::Event::Paste(text.clone()));
+    h.run_steps(3);
+    assert_eq!(entity_count(&h), n, "a paste into a text field");
+    h.event(egui::Event::Copy);
+    assert!(
+        copied(&mut h).is_none_or(|t| ron::from_str::<trino_scene::Entity>(&t).is_err()),
+        "a copy there is not the entity's"
+    );
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.state().palette.is_none());
+
+    // Edit › Cut does what the keys do.
+    run(&mut h, Cmd::Select(Some(walker.clone())));
+    let n = entity_count(&h);
+    click(&mut h, "Edit");
+    click(&mut h, "Cut");
+    h.run_steps(3);
+    assert_eq!(entity_count(&h), n - 1, "Edit › Cut");
+    assert_eq!(errors(&h), 0);
+    leave_temp_project(&repo);
+}
+
+/// Esc closes the shortcut list (F1) before it reaches the selection; a
+/// model dropped left of the origin is placed at 0, never at -0.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn escape_closes_the_shortcut_list_first() {
+    let Some((mut h, _tmp, repo)) = temp_project_app(egui::vec2(1280.0, 800.0)) else {
+        return;
+    };
+    let walker = find(&h.state().doc.scene, "robot-walker");
+    run(&mut h, Cmd::Select(Some(walker.clone())));
+    h.key_press(egui::Key::F1);
+    h.run_steps(3);
+    assert!(h.state().show_shortcuts);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(!h.state().show_shortcuts, "Esc closes the list");
+    assert_eq!(
+        h.state().doc.selected.as_ref(),
+        Some(&walker),
+        "and the selection stays"
+    );
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.state().doc.selected.is_none(), "the next Esc deselects");
+    assert_eq!(errors(&h), 0);
+    leave_temp_project(&repo);
+}
+
+/// Opening a project bakes only when something the bake reads changed
+/// since the last one (a real project's bake is a minute; it ran on every
+/// start). Assets › Reimport All bakes whatever the stamp says.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_second_opening_keeps_the_baked_assets_and_reimport_all_bakes() {
+    let Some((h, tmp, repo)) = temp_project_app(egui::vec2(1280.0, 800.0)) else {
+        return;
+    };
+    // ("baked N asset(s)" is the bake's own line.)
+    let said = |h: &Harness<'static, App>, what: &str| {
+        h.state()
+            .log
+            .entries
+            .iter()
+            .any(|e| e.text.starts_with(what))
+    };
+    assert!(said(&h, "baked "), "the first opening bakes");
+    assert!(!said(&h, "assets are up to date"));
+    let models = h.state().project.models.len();
+    let sprites = h.state().project.sprites.len();
+    assert!(models > 0 && sprites > 0);
+    drop(h);
+
+    // The same project again: nothing changed, nothing is baked, and the
+    // same assets are loaded.
+    let open = || {
+        let mut h = Harness::builder()
+            .with_size(egui::vec2(1280.0, 800.0))
+            .wgpu()
+            .build_eframe(|cc| App::new(cc));
+        h.run_steps(4);
+        h
+    };
+    let mut h = open();
+    assert!(said(&h, "assets are up to date"), "the second opening");
+    assert!(!said(&h, "baked "));
+    assert_eq!(h.state().project.models.len(), models);
+    assert_eq!(h.state().project.sprites.len(), sprites);
+    assert_eq!(errors(&h), 0);
+
+    // Reimport All bakes everything again.
+    // (The menu, not the Assets tab of the same name: the topmost one.)
+    let menu = h
+        .query_all_by_label("Assets")
+        .min_by(|a, b| a.rect().min.y.total_cmp(&b.rect().min.y))
+        .expect("the Assets menu");
+    menu.click();
+    h.run_steps(3);
+    click(&mut h, "Reimport All");
+    h.run_steps(3);
+    assert!(said(&h, "baked "), "Reimport All bakes");
+    assert_eq!(h.state().project.models.len(), models);
+    assert_eq!(errors(&h), 0);
+    drop(h);
+
+    // A master edited while the editor was closed: the next opening bakes.
+    let manifest = tmp.path().join("assets/manifest.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(&manifest, format!("{text}\n# edited outside\n")).unwrap();
+    let mut h = open();
+    assert!(said(&h, "baked "), "a changed input bakes again");
+    assert_eq!(errors(&h), 0);
+
+    // A Reimport All whose bake fails says so (it said "reimported", in
+    // green, over a Console full of the bake's error).
+    let broken = format!("{text}\n[sprites.no-such]\nfile = \"sprites/no-such.png\"\n");
+    std::fs::write(&manifest, broken).unwrap();
+    let count = |h: &Harness<'static, App>, what: &str| {
+        let log = &h.state().log;
+        log.entries.iter().filter(|e| e.text.contains(what)).count()
+    };
+    let ok_before = count(&h, "reimported every asset");
+    assert_eq!(count(&h, "the bake failed"), 0);
+    run(&mut h, Cmd::ReimportAll);
+    assert_eq!(count(&h, "the bake failed"), 1, "the failure is said");
+    assert_eq!(count(&h, "reimported every asset"), ok_before);
+    leave_temp_project(&repo);
+}
+
+/// Unity opens a prefab when it is double-clicked in the Project window.
+/// (Here it used to add one more instance to the scene, as for a model, so
+/// a person looking for the way into a prefab edited the scene instead.)
+/// A model's double-click still adds it.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn double_clicking_a_prefab_opens_it() {
+    // (Frames of 1/60 s: two clicks a quarter of a second apart each, the
+    // default step, are not a double click.)
+    let size = egui::vec2(1600.0, 1000.0);
+    let Some((mut h, _tmp, repo)) = temp_project_app_timed(size, 1.0 / 60.0, |_, _| {}) else {
+        return;
+    };
+    // On the tile's picture, above its name.
+    let double_click = |h: &mut Harness<'static, App>, name: egui::Rect| {
+        let at = name.center() - egui::vec2(0.0, 40.0);
+        h.event(egui::Event::PointerMoved(at));
+        h.run_steps(3);
+        for pressed in [true, false, true, false] {
+            h.event(egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+            h.run_steps(2);
+        }
+        h.run_steps(6);
+    };
+    let before = entity_count(&h);
+    h.state_mut().assets_tab = crate::panels::assets::AssetTab::Prefabs;
+    h.run_steps(3);
+    // (A search typed in the scene's Hierarchy must not follow into the
+    // prefab: "tree" would hide the prefab's own parts.)
+    h.state_mut().hierarchy_filter = "tree".into();
+    h.run_steps(3);
+    assert!(h.query_by_label("trunk").is_none());
+    let tree = crate::ui_tests::assets_label(&h, "tree");
+    double_click(&mut h, tree);
+    assert!(h.state().doc.is_prefab(), "the prefab is open");
+    assert_eq!(h.state().doc.path, Path::new("prefabs/tree.prefab.ron"));
+    assert_eq!(h.state().hierarchy_filter, "", "the search was the scene's");
+    h.get_by_label("trunk");
+    h.get_by_label("leaves");
+    run(&mut h, Cmd::ExitPrefab);
+    assert!(!h.state().doc.is_prefab());
+    assert_eq!(
+        entity_count(&h),
+        before,
+        "and the scene has no new instance"
+    );
+    assert!(!h.state().doc.dirty());
+
+    // A model: added to the scene, as before.
+    // (A second apart from the clicks above, or these count as a third
+    // and a fourth click of the same series.)
+    h.state_mut().assets_tab = crate::panels::assets::AssetTab::Models;
+    h.run_steps(90);
+    let model = crate::ui_tests::assets_label(&h, "bridge");
+    double_click(&mut h, model);
+    assert!(!h.state().doc.is_prefab());
+    assert_eq!(entity_count(&h), before + 1, "a model is added");
+    assert_eq!(errors(&h), 0);
+    leave_temp_project(&repo);
+}
+
+/// Unity's tool keys (Q W E R) and F work wherever the pointer is: a
+/// person selects in the Hierarchy and presses a key without taking the
+/// mouse back to the Scene view. (They used to work only while the view
+/// was hovered.) Not while the command palette has the keyboard.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn tool_keys_and_frame_work_with_the_pointer_over_another_panel() {
+    use crate::gizmo::GizmoMode;
+    let Some((mut h, _tmp, repo)) = temp_project_app(egui::vec2(1280.0, 800.0)) else {
+        return;
+    };
+    let walker = find(&h.state().doc.scene, "robot-walker");
+    run(&mut h, Cmd::Select(Some(walker.clone())));
+    // Over the Hierarchy, far from the Scene view.
+    h.hover_at(egui::pos2(90.0, 500.0));
+    h.run_steps(2);
+    for (key, mode) in [
+        (egui::Key::E, GizmoMode::Rotate),
+        (egui::Key::R, GizmoMode::Scale),
+        (egui::Key::W, GizmoMode::Translate),
+    ] {
+        h.key_press(key);
+        h.run_steps(2);
+        assert_eq!(h.state().scene_view.gizmo, mode, "{key:?}");
+        assert!(!h.state().scene_view.hand);
+    }
+    h.key_press(egui::Key::Q);
+    h.run_steps(2);
+    assert!(h.state().scene_view.hand, "Q: the View tool");
+    h.key_press(egui::Key::W);
+    h.run_steps(2);
+    assert!(!h.state().scene_view.hand);
+
+    // F frames the selection: the camera's pivot goes to the entity.
+    let at = h.state().doc.scene.get(&walker).unwrap().transform.pos;
+    let at = trino_core::Vec3::new(at[0], at[1], at[2]);
+    let far = |h: &Harness<'static, App>| {
+        let d = h.state().scene_view.cam.target - at;
+        d.dot(d).sqrt()
+    };
+    let before = far(&h);
+    assert!(before > 2.0, "the walker is not framed yet ({before})");
+    h.key_press(egui::Key::F);
+    h.run_steps(60);
+    assert!(far(&h) < 1.5, "F framed it: {} m away", far(&h));
+
+    // A chord is not a tool key (Ctrl+R is nothing; Shift+D deselects).
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::R);
+    h.run_steps(2);
+    assert_eq!(h.state().scene_view.gizmo, GizmoMode::Translate);
+    // While the palette has the keyboard, a letter is its text.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::K);
+    h.run_steps(3);
+    assert!(h.state().palette.is_some());
+    h.key_press(egui::Key::E);
+    h.run_steps(2);
+    assert_eq!(h.state().scene_view.gizmo, GizmoMode::Translate);
+    assert_eq!(errors(&h), 0);
+    leave_temp_project(&repo);
+}
+
+/// A rename in the Hierarchy (F2) ends: Enter and a click elsewhere keep
+/// the new name, Esc keeps the old one and the selection. (The field asked
+/// for the focus on every frame, so no key and no click ever ended it: a
+/// real keyboard found it, no test had renamed by keys.) The name starts
+/// selected whole, as in Unity: typing replaces it.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_hierarchy_rename_ends_with_enter_escape_or_a_click() {
+    let Some((mut h, _tmp, repo)) = temp_project_app(egui::vec2(1280.0, 800.0)) else {
+        return;
+    };
+    let walker = find(&h.state().doc.scene, "robot-walker");
+    // (Its row at the top of the list, whatever the scene's length; every
+    // name below still matches the search.)
+    h.state_mut().hierarchy_filter = "walker".into();
+    run(&mut h, Cmd::Select(Some(walker.clone())));
+    let name = |h: &Harness<'static, App>| h.state().doc.scene.get(&walker).unwrap().name.clone();
+    let rename = |h: &mut Harness<'static, App>, text: &str| {
+        h.key_press(egui::Key::F2);
+        h.run_steps(3);
+        assert!(h.state().renaming.is_some(), "F2 starts a rename");
+        h.event(egui::Event::Text(text.into()));
+        h.run_steps(2);
+    };
+
+    rename(&mut h, "walker-b");
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    assert!(h.state().renaming.is_none(), "Enter ends the rename");
+    assert_eq!(name(&h), "walker-b", "the typed name replaced the old one");
+    assert_eq!(h.state().doc.selected, Some(walker.clone()));
+
+    rename(&mut h, "never");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.state().renaming.is_none(), "Esc ends it");
+    assert_eq!(name(&h), "walker-b", "and keeps the old name");
+    assert_eq!(
+        h.state().doc.selected,
+        Some(walker.clone()),
+        "Esc was the field's: the entity stays selected"
+    );
+
+    // A click elsewhere (the status bar) keeps what was typed.
+    rename(&mut h, "walker-c");
+    let elsewhere = egui::pos2(640.0, 792.0);
+    h.event(egui::Event::PointerMoved(elsewhere));
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos: elsewhere,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(2);
+    }
+    assert!(h.state().renaming.is_none(), "a click elsewhere ends it");
+    assert_eq!(name(&h), "walker-c");
+
+    // One undo step per rename.
+    run(&mut h, Cmd::Undo);
+    assert_eq!(name(&h), "walker-b");
+
+    // A row the search hides has no field: the rename is dropped instead
+    // of waiting to take the keyboard when the row comes back.
+    run(&mut h, Cmd::Select(Some(walker.clone())));
+    h.state_mut().hierarchy_filter = "no such entity".into();
+    h.run_steps(2);
+    h.key_press(egui::Key::F2);
+    h.run_steps(4);
+    assert!(h.state().renaming.is_none());
+    // Under a collapsed group, F2 opens the group to show the field.
+    h.state_mut().hierarchy_filter.clear();
+    let tile = find(&h.state().doc.scene, "tile-0-0-4");
+    assert!(tile.len() > 1, "a child of the ground group");
+    h.state_mut().collapsed.insert(tile[..1].to_vec());
+    run(&mut h, Cmd::Select(Some(tile.clone())));
+    h.key_press(egui::Key::F2);
+    h.run_steps(4);
+    assert!(h.state().renaming.is_some(), "the field is there");
+    assert!(!h.state().collapsed.contains(&tile[..1]));
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    assert!(h.state().renaming.is_none());
+    assert_eq!(errors(&h), 0);
+    leave_temp_project(&repo);
+}
+
+/// A dialog's Name field takes the keyboard when it opens, and lets it go:
+/// Tab (or a click into a size) moves to the dialog's other fields. (The
+/// name asked for the focus on every frame, so a value typed into a fake
+/// object's size or a material's field went into the name.)
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_dialogs_other_fields_can_take_the_keyboard() {
+    let Some((mut h, _tmp, repo)) = temp_project_app(egui::vec2(1280.0, 800.0)) else {
+        return;
+    };
+    let name = |h: &Harness<'static, App>| match &h.state().dialog {
+        Some(Dialog::FakeObject { name, .. }) => name.clone(),
+        _ => panic!("the fake object dialog is open"),
+    };
+    let dialog = Dialog::fake_object(&h.state().project);
+    run(&mut h, Cmd::Open(dialog));
+    let first = name(&h);
+    // The keyboard starts in the name.
+    h.event(egui::Event::Text("-a".into()));
+    h.run_steps(2);
+    assert_eq!(name(&h), format!("{first}-a"));
+    // Tab leaves it, for good: what is typed next is not the name's.
+    h.key_press(egui::Key::Tab);
+    h.run_steps(3);
+    h.event(egui::Event::Text("9".into()));
+    h.run_steps(3);
+    assert_eq!(name(&h), format!("{first}-a"), "the name let the focus go");
+    assert!(
+        h.ctx.memory(|m| m.focused().is_some()),
+        "another field holds it"
+    );
+    // Enter there is that field's (it ends a typed size): nothing is
+    // created. From the name, Enter creates.
+    let models = h.state().project.models.len();
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert!(h.state().dialog.is_some(), "the dialog is still open");
+    assert_eq!(h.state().project.models.len(), models);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    if h.state().dialog.is_none() {
+        let dialog = Dialog::fake_object(&h.state().project);
+        run(&mut h, Cmd::Open(dialog));
+    }
+    // (Esc dropped the focus: the name takes the keyboard again.)
+    h.run_steps(3);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(8);
+    assert!(h.state().dialog.is_none(), "Enter in the name creates");
+    assert_eq!(errors(&h), 0);
+    leave_temp_project(&repo);
+}
+
+/// The Hierarchy follows a selection made anywhere else (a click in the
+/// Scene view, the palette): the row scrolls into view and the groups above
+/// it open, as in Unity. (In a scene of hundreds of entities the selected
+/// row stayed wherever the list was scrolled.) Once per selection: a group
+/// the person closes afterwards stays closed.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_hierarchy_shows_what_was_selected_elsewhere() {
+    let Some((mut h, _tmp, repo)) = temp_project_app(egui::vec2(1280.0, 800.0)) else {
+        return;
+    };
+    // A row of the Hierarchy (the left column), by its name.
+    let row = |h: &Harness<'static, App>, name: &str| {
+        h.query_all_by_label(name)
+            .map(|n| n.rect())
+            .find(|r| r.max.x < 400.0)
+            .unwrap_or_else(|| panic!("no `{name}` row"))
+    };
+    let seen = |r: egui::Rect| r.min.y > 90.0 && r.max.y < 790.0;
+    let last = h.state().doc.scene.entities.len() - 1;
+    let name = h.state().doc.scene.entities[last].name.clone();
+    h.run_steps(2);
+    assert!(!seen(row(&h, &name)), "the last entity starts out of view");
+    run(&mut h, Cmd::Select(Some(vec![last])));
+    h.run_steps(4);
+    assert!(seen(row(&h, &name)), "its row scrolled into view");
+
+    // A child of a closed group: the group opens.
+    let tile = find(&h.state().doc.scene, "tile-0-0-4");
+    assert!(tile.len() > 1);
+    h.state_mut().collapsed.insert(tile[..1].to_vec());
+    h.run_steps(2);
+    run(&mut h, Cmd::Select(Some(tile.clone())));
+    h.run_steps(4);
+    assert!(
+        !h.state().collapsed.contains(&tile[..1]),
+        "the group opened"
+    );
+    assert!(seen(row(&h, "tile-0-0-4")));
+    // Closed by hand with the child still selected: it stays closed.
+    h.state_mut().collapsed.insert(tile[..1].to_vec());
+    h.run_steps(4);
+    assert!(h.state().collapsed.contains(&tile[..1]));
+
+    // An entity under a prefab instance: an instance starts closed (its
+    // parts are a preview) and opens another way. Its child is shown too,
+    // and can be renamed (F2 found no row, and did nothing).
+    let tree = find(&h.state().doc.scene, "tree-1");
+    assert!(h.state().doc.scene.get(&tree).unwrap().prefab.is_some());
+    h.state_mut()
+        .doc
+        .scene
+        .get_mut(&tree)
+        .unwrap()
+        .children
+        .push(trino_scene::Entity::new("nest"));
+    let nest = [tree.clone(), vec![0]].concat();
+    h.run_steps(2);
+    assert!(!h.state().expanded.contains(&tree), "closed at first");
+    run(&mut h, Cmd::Select(Some(nest.clone())));
+    h.run_steps(4);
+    assert!(h.state().expanded.contains(&tree), "the instance opened");
+    assert!(seen(row(&h, "nest")));
+    h.key_press(egui::Key::F2);
+    h.run_steps(4);
+    assert!(h.state().renaming.is_some(), "its rename field is there");
+    h.key_press(egui::Key::Escape);
+    h.run_steps(3);
+    // Hidden by the search, a selection is still tried once only: the
+    // group above it can be closed and stays closed.
+    h.state_mut().hierarchy_filter = "no such entity".into();
+    run(&mut h, Cmd::Select(Some(tile.clone())));
+    h.run_steps(3);
+    h.state_mut().hierarchy_filter.clear();
+    h.state_mut().collapsed.insert(tile[..1].to_vec());
+    h.run_steps(4);
+    assert!(h.state().collapsed.contains(&tile[..1]));
+    assert_eq!(errors(&h), 0);
+    leave_temp_project(&repo);
+}

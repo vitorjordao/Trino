@@ -447,6 +447,15 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             format!("{:?}", app.doc.selected),
         ),
     };
+    // A selected model with nothing to play (no skeleton or no clips): the
+    // tab keeps the last animated model and says so, or it reads as "the
+    // tab shows another model than the one I picked".
+    let still = selected_model.clone().filter(|m| !models.contains(m));
+    // (A model the project could not load has another reason.)
+    let still_loaded = still
+        .as_ref()
+        .is_some_and(|m| app.project.models.contains_key(m));
+    let still_models = app.project.models.len().saturating_sub(models.len());
     let selected_model = selected_model.filter(|m| models.contains(m));
     // (Another entity with the same model is a new selection too.)
     let following = selected_model.as_ref().map(|m| format!("{selection} {m}"));
@@ -575,6 +584,14 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                     if shown == 0 {
                         ui.weak("No animated model with that name");
                     }
+                    if still_models > 0 {
+                        ui.separator();
+                        ui.weak(format!(
+                            "{still_models} more model{} without clips {} not listed",
+                            if still_models == 1 { "" } else { "s" },
+                            if still_models == 1 { "is" } else { "are" },
+                        ));
+                    }
                 })
                 .response
                 .on_hover_text(format!(
@@ -586,6 +603,22 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 });
         });
     });
+    if let Some(still) = &still {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(icon::INFO).color(c::WARN));
+            let why = if still_loaded {
+                "has no animation clips (its file has no skeleton or node animation)"
+            } else {
+                "is not loaded (not baked yet, or damaged: see the Console)"
+            };
+            ui.label(
+                RichText::new(format!(
+                    "The selected model, {still}, {why}. Showing {model}."
+                ))
+                .color(c::WARN),
+            );
+        });
+    }
     if a.mode == AnimMode::Graph {
         let project_root = app.project.root.clone();
         let sounds = app.project.sounds.clone();

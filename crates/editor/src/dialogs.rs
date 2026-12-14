@@ -164,10 +164,23 @@ impl Dialog {
             ui.label(RichText::new(title).heading());
             ui.add_space(8.0);
             let valid = |s: &str| trino_asset_pipeline::manifest::edit::valid_name(s);
+            // Enter confirms the dialog from its name (or with no field
+            // active). In another field of a dialog that has a name, Enter
+            // ends that field's edit: a size typed into a fake object must
+            // not create it.
+            let focus_at_start = ui.memory(|m| m.focused());
+            let name_id = std::cell::Cell::new(None);
             let name_field = |ui: &mut egui::Ui, name: &mut String, hint: &str| {
                 theme::prop(ui, "Name", |ui| {
                     let r = ui.add(egui::TextEdit::singleline(name).hint_text(hint).desired_width(f32::INFINITY));
-                    r.request_focus();
+                    name_id.set(Some(r.id));
+                    // The keyboard starts in the name, and comes back to it
+                    // when nothing else holds it. (Asked for on every frame,
+                    // it took the focus from the dialog's other fields: a
+                    // size typed into a fake object went into its name.)
+                    if ui.memory(|m| m.focused().is_none()) {
+                        r.request_focus();
+                    }
                 });
                 if !name.is_empty() && !valid(name) {
                     ui.label(RichText::new("lowercase letters, digits, - and _ only").size(11.5).color(c::ERROR));
@@ -255,7 +268,8 @@ impl Dialog {
             };
             ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    let from_name = name_id.get().is_none_or(|id| focus_at_start.is_none_or(|f| f == id));
+                    let enter = from_name && ui.input(|i| i.key_pressed(egui::Key::Enter));
                     let ok = ui.add_enabled_ui(confirm, |ui| theme::primary_button(ui, verb)).inner;
                     if confirm && (ok.clicked() || enter) {
                         outcome = Outcome::Run(Box::new(self.command()));

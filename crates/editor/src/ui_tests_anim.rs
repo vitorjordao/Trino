@@ -535,14 +535,32 @@ fn animation_tab_follows_what_is_selected() {
     assert_eq!(shown(&h), "models/strider", "picked in the tab");
     h.run_steps(8);
     assert_eq!(shown(&h), "models/strider", "the selection did not change");
-    // Nothing to animate in the selection: the tab stays.
+    // Nothing to animate in the selection: the tab stays, and says why it
+    // shows another model than the selected one (silent, it read as "the
+    // tab ignores what I pick": most models of a project have no clips).
+    let notice = "has no animation clips";
+    assert!(h.query_by_label_contains(notice).is_none());
     run(
         &mut h,
         Cmd::SelectAsset(AssetSel::Model("models/crate".into())),
     );
     assert_eq!(shown(&h), "models/strider");
+    // It names both: the model picked and the one on screen.
+    h.get_by_label_contains("The selected model, models/crate, has no animation clips");
+    h.get_by_label_contains("Showing models/strider.");
+    crate::layout_audit::assert_clean(&mut h, size, true, "Animation tab with the notice");
     run(&mut h, Cmd::Select(None));
     assert_eq!(shown(&h), "models/strider");
+    // (The asset stays selected in Assets, and so does the notice, until
+    // the selection moves to something that animates.)
+    run(
+        &mut h,
+        Cmd::SelectAsset(AssetSel::Model("models/strider".into())),
+    );
+    assert!(
+        h.query_by_label_contains(notice).is_none(),
+        "an animated model"
+    );
     // The same entity again is a new selection.
     run(&mut h, Cmd::Select(Some(walker.clone())));
     assert_eq!(shown(&h), "models/robot");

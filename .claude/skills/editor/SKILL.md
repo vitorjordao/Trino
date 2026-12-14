@@ -120,7 +120,32 @@ them is `docs/unity/README.md` and **Help › Coming from Unity** shows the same
 - **The Animation tab follows the selection** (`anim_panel.rs`, `AnimPanel::followed`):
   an animated model selected in the Hierarchy or in Assets becomes the tab's model
   each time the selection changes; the tab's own picker (searchable past 12 models)
-  holds until the next change; a selection with nothing to animate leaves it alone.
+  holds until the next change. A selected model with no skeleton or no clips leaves
+  the tab on the last animated one, and a notice names both: silent, it read as "the
+  tab ignores what I pick" (a real project had 2 animated models in 42). The picker
+  says how many models it leaves out.
+- **Opening a project bakes only what changed** (`Project::open_assets`, the
+  pipeline's `bake_if_stale`, `crates/asset-pipeline/src/stamp.rs`): a stamp beside
+  the baked folder (`target/assets/pc.trino-stamp`) records the bake's inputs
+  (`assets/`, `ui/`, `trino.toml`; `scenes/`, `prefabs/` and materials only for a
+  project with `[scenes.*]`), the baked files and the program that baked. All three
+  unchanged: the folder is loaded as it is ("assets are up to date" in the Console).
+  The watcher's rebakes keep the stamp current; **Assets › Reimport All** and the
+  Console's Re-bake always bake, and say so when the bake fails ("the bake failed: see
+  the Console"). A manifest path with a `..` step or an absolute one turns the skip
+  off for that project; a `.gltf` whose own `uri` leaves `assets/` is not seen
+  (Reimport All). A real project opened in 77 s every time before
+  (29 font sizes measured one after the other; fonts now bake on the workers too).
+  A new file a bake reads outside those folders goes into `stamp::inputs`, or its
+  edit while the editor is closed is not seen until the next change.
+- **The clipboard keys are events, not keys.** The window layer (egui-winit) turns
+  Ctrl+C, Ctrl+X and Ctrl+V into `Event::Copy`, `Event::Cut` and `Event::Paste(text)`
+  and never sends the key, so `consume_shortcut(COMMAND, Key::C)` only ever matched a
+  test's injected key: copy and paste did nothing for a person until a real keyboard
+  was tried. `App::shortcuts` reads the events (`clipboard_keys`; not while a label's
+  text is selected), `handle_paste` takes a typed Paste outside a text field, a dialog
+  or the palette. Test such a shortcut with `h.event(egui::Event::Copy)`, not
+  `key_press_modifiers`.
 - **Updates** (`update.rs`, the `trino-install` crate): a managed install (`cargo xtask
   install`) checks `main`, updates and restarts from Help › Check for Updates or the
   launcher; a development checkout is only told that `origin/main` moved. A person's
@@ -298,6 +323,33 @@ The Scene view draws collider, cell and portal wireframes.
 
 Live-edit check: start the editor with `TRINO_EDITOR_ECHO_LOG=1` in the background, edit a
 `.material.ron` / `.prefab.ron` / scene, and watch for `… updated` / `… reloaded` lines.
+
+### Real input without a desktop
+
+The hooks and kittest never press a key the way a person does. For that, run the
+editor in a compositor nobody sees and feed it a real pointer and keyboard:
+
+```sh
+# a headless Wayland session (its own XDG_RUNTIME_DIR), a VNC server into it
+export XDG_RUNTIME_DIR=$scratch/run WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1
+sway -c sway.conf &            # output HEADLESS-1 resolution 1600x940; xwayland disable
+WAYLAND_DISPLAY=wayland-1 wayvnc --unix-socket $XDG_RUNTIME_DIR/vnc.sock &
+WAYLAND_DISPLAY=wayland-1 ALSA_CONFIG_PATH=null.conf trino-editor <project copy> &
+WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
+```
+
+- Input goes in over the VNC socket (an RFB client: absolute pointer, button down/up,
+  key down/up). Keep **one connection open** for the whole session: the first key of
+  each new connection was lost, which looked like "Esc does nothing".
+- Start the editor **without** `TRINO_EDITOR_*` hooks (only the preferences
+  `TRINO_EDITOR_RECENT`, `_UPDATE`, `_LAUNCHER`): a hook makes the run scripted, and a
+  scripted run never asks about unsaved edits, restores a scene or checks updates.
+- `swaymsg` closes a window politely (`kill`), and moves a game's fullscreen window
+  out of the way (`[title="..."] fullscreen disable, resize set 640 376`).
+- Work on a copy of the project (`cp -a --reflink=auto`), with a null ALSA device.
+- Never name a shell helper after a command it calls (`tr() { ... tr ...; }` forks
+  without end), and match processes by exact name (`pgrep -x`), not by a pattern your
+  own command line contains.
 
 ## What's where (crates/editor/src)
 
@@ -818,6 +870,45 @@ the modes too: a kittest click on "Deuteranopia" must pick the first match.
   than a texture may be, and egui asserts on it.
 - **`click(&mut h, label)` needs a label only one widget has.** "Create Empty" also
   matches "Create Empty Child": push the `Cmd`, or click the longer label.
+- **Kittest input is not a person's input.** It injects egui events; a keyboard and a
+  mouse go through the window layer first (clipboard keys become events, a compositor
+  may take a chord). Before calling an input flow done, drive the built editor with
+  real input in a headless compositor (below, "Real input without a desktop").
+- **`Response::lost_focus()` reads the memory when it is called.** A field that calls
+  `request_focus()` on every frame takes the focus back before the check: the
+  Hierarchy's rename never ended (Enter, Esc and a click all dropped the focus, and the
+  next line took it again), and the dialogs' Name field kept the keyboard from their
+  other fields (a size typed into a fake object went into its name). Ask for the focus
+  once (when nothing holds it, or on the field's first frame) and read `lost_focus()`
+  first. A field that ends on a key consumes it (`consume_key`), or Esc goes on to
+  deselect.
+- **A shortcut a person uses after a click elsewhere belongs in `App::shortcuts`, not
+  in a view's "while hovered" block.** Q W E R and F worked only with the pointer over
+  the Scene view; someone who had just clicked a Hierarchy row pressed E and nothing
+  happened. The view keeps its own copy (same result); `shortcuts` returns early in a
+  flight, in a text field and while the window is closing.
+- **State typed in one document must not follow into another.** The Hierarchy's search
+  stayed when a prefab opened: "tree" hid the tree prefab's own parts behind an arrow
+  that opened onto nothing. It is cleared when `doc.path` changes
+  (`hierarchy_filter_doc`).
+- **A double-click on a prefab opens it** (Unity's Prefab Mode), on any other asset
+  adds it to the scene; the tile's tooltip says which.
+- **The Hierarchy follows the selection, once.** A selection made in a view, the
+  palette or a budget's reason scrolls its row into view and opens the groups above it
+  (`hierarchy_revealed`, `App::open_ancestors`: a prefab instance opens through
+  `expanded`, any other group through `collapsed`); a group the person closes
+  afterwards stays closed, and a row the search hides is not tried again. In a scene
+  of hundreds of entities the selected row used to stay wherever the list was.
+- **Enter confirms a dialog from its name only.** In a dialog with a Name field, Enter
+  in another field (a size being typed) ends that field's edit; from the name, or with
+  no field active, it creates (`dialogs.rs`, `focus_at_start`).
+- **A real keyboard's Shift+A is the keysym `A`.** A harness that sends Shift + `a`
+  may get a plain `a` through the VNC server; send the uppercase letter in chords with
+  Shift (`chord shift+A`, `chord ctrl+shift+P`).
+- **Two clicks in a kittest test are a double click only with real-time frames**
+  (`temp_project_app_timed(size, 1.0 / 60.0, ..)`: the default step is 0.25 s, past
+  egui's double-click window), and two double clicks need a second between them or the
+  second pair counts as a third and a fourth click.
 - **The Scene toolbar must fit before the axis widget at 960x600.** Its last buttons
   show only while `available_width` has room; a new button needs the same guard or the
   layout audit fails at the minimum size.

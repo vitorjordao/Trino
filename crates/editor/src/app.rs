@@ -153,6 +153,9 @@ pub enum Cmd {
     Focus(Vec<usize>),
     Copy(Vec<usize>),
     Paste,
+    /// Bake every asset again, whatever the bake's stamp says (Unity's
+    /// Assets › Reimport All).
+    ReimportAll,
     Open(Dialog),
     AddAsset(AssetPayload, Option<Vec3>),
     /// Asset dropped on a hierarchy row: create it as that entity's child,
@@ -344,8 +347,8 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
             ("Ctrl+D", "Duplicate"),
             (
-                "Ctrl+C / Ctrl+V",
-                "Copy / paste an entity as RON text (works with AI chats)",
+                "Ctrl+C / Ctrl+X / Ctrl+V",
+                "Copy / cut / paste an entity as RON text (works with AI chats)",
             ),
             ("Del", "Delete"),
             ("F2", "Rename"),
@@ -658,6 +661,12 @@ pub struct App {
     pub expanded: HashSet<Vec<usize>>,
     pub renaming: Option<(Vec<usize>, String)>,
     pub hierarchy_filter: String,
+    /// The document the Hierarchy's search was typed in (it is cleared
+    /// when another scene or a prefab comes to the front).
+    pub hierarchy_filter_doc: PathBuf,
+    /// The selection the Hierarchy last scrolled to and opened the groups
+    /// above (it follows a selection made anywhere, once).
+    pub hierarchy_revealed: Option<Vec<usize>>,
     pub assets_tab: crate::panels::assets::AssetTab,
     pub assets_filter: String,
     /// The manifest's asset groups and the Memory tab's plans (issue #56).
@@ -814,7 +823,7 @@ impl App {
         let root = PathBuf::new();
         let mut log = Log::new();
         let mut project = Project::new(root.clone());
-        for line in project.bake_and_load() {
+        for line in project.open_assets() {
             match line {
                 Ok(l) => log.info(l),
                 Err(e) => log.error(e),
@@ -1160,6 +1169,8 @@ impl App {
             expanded: HashSet::new(),
             renaming: None,
             hierarchy_filter: String::new(),
+            hierarchy_filter_doc: PathBuf::new(),
+            hierarchy_revealed: None,
             assets_tab,
             assets_filter: String::new(),
             groups: crate::groups::Groups::new(asset_group),
@@ -1479,12 +1490,36 @@ impl App {
 
     /// Bake every asset again and reload them all (a Console entry's
     /// Re-bake): a damaged baked file is rewritten from its master.
+    /// Open every row above `path` in the Hierarchy, so its own row is
+    /// drawn. (A prefab instance starts closed and opens through
+    /// `expanded`; any other group starts open and closes through
+    /// `collapsed`.)
+    pub(crate) fn open_ancestors(&mut self, path: &[usize]) {
+        for depth in 1..path.len() {
+            let above = &path[..depth];
+            let instance = self
+                .doc
+                .scene
+                .get(above)
+                .is_some_and(|e| e.prefab.is_some());
+            if instance {
+                self.expanded.insert(above.to_vec());
+            } else {
+                self.collapsed.remove(above);
+            }
+        }
+    }
+
     pub(crate) fn rebake(&mut self, logical: &str) {
         self.log.info(format!("re-baking (asked for {logical})"));
+        let mut failed = false;
         for line in self.project.bake_and_load() {
             match line {
                 Ok(l) => self.log.info(l),
-                Err(e) => self.log.error(e),
+                Err(e) => {
+                    failed = true;
+                    self.log.error(e);
+                }
             }
         }
         let all: Vec<String> = self
@@ -1497,7 +1532,12 @@ impl App {
         self.scene_view.upload(&self.project, &all);
         self.game_view.upload(&self.project, &all);
         self.lib.model_bounds = self.project.model_bounds();
-        if self
+        if failed {
+            // (The reason is the Console's last error: a missing master, a
+            // manifest that does not parse.)
+            self.log
+                .toast(Level::Error, "the bake failed: see the Console");
+        } else if self
             .project
             .load_errors
             .iter()
@@ -1508,10 +1548,15 @@ impl App {
                 format!("{logical} is still damaged after a bake"),
             );
         } else {
-            self.log.toast(
-                Level::Ok,
-                format!("{} re-baked {logical}", icon::ARROWS_CLOCKWISE),
-            );
+            // (A Console entry's Re-bake names its asset; Reimport All
+            // names the command.)
+            let what = if logical == REIMPORT_ALL {
+                "reimported every asset".to_string()
+            } else {
+                format!("re-baked {logical}")
+            };
+            self.log
+                .toast(Level::Ok, format!("{} {what}", icon::ARROWS_CLOCKWISE));
         }
         log_load_errors(&mut self.log, &self.project);
     }
@@ -1567,18 +1612,29 @@ impl App {
                     if logicals.len() < n {
                         let _ = self.project.reload(None);
                     }
-                    self.log.toast(
-                        Level::Ok,
-                        format!(
-                            "{} {}",
-                            icon::ARROWS_CLOCKWISE,
-                            if logicals.len() == 1 {
-                                format!("reloaded {}", logicals[0])
-                            } else {
-                                format!("reloaded {} assets", logicals.len().max(n))
-                            }
-                        ),
-                    );
+                    // A rebake that changed only what no view shows (a baked
+                    // scene's blob after a prefab was saved) is a line in the
+                    // Console, not a "reloaded 0 assets" toast.
+                    let count = logicals.len().max(n);
+                    if count == 0 {
+                        self.log.info(format!(
+                            "rebaked {} file(s) the views don't draw",
+                            changed_ids.len()
+                        ));
+                    } else {
+                        self.log.toast(
+                            Level::Ok,
+                            format!(
+                                "{} {}",
+                                icon::ARROWS_CLOCKWISE,
+                                if logicals.len() == 1 {
+                                    format!("reloaded {}", logicals[0])
+                                } else {
+                                    format!("reloaded {count} assets")
+                                }
+                            ),
+                        );
+                    }
                 }
                 Err(e) => self
                     .log
@@ -2154,6 +2210,7 @@ impl App {
                     format!("{} copied {} as RON", icon::COPY, e.name),
                 );
             }
+            Cmd::ReimportAll => self.rebake(REIMPORT_ALL),
             Cmd::Paste => {
                 self.clipboard_note = Some(String::new());
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
@@ -2661,6 +2718,9 @@ impl App {
                         .get(&sel)
                         .map(|e| e.name.clone())
                         .unwrap_or_default();
+                    // Its row must be drawn to hold the field: open the
+                    // groups above it.
+                    self.open_ancestors(&sel);
                     self.renaming = Some((sel, name));
                     self.focus_tab = Some(Tab::Hierarchy);
                 }
@@ -2889,7 +2949,19 @@ impl App {
     }
 
     fn handle_paste(&mut self, ctx: &egui::Context) {
-        if self.clipboard_note.is_none() {
+        // Edit › Paste asks the window for the clipboard (the note). A real
+        // Ctrl+V arrives as the Paste event itself, with no key to match:
+        // outside a text field, a dialog or a flight it is an entity for
+        // the scene.
+        let flying = self.scene_view.flying() && ctx.input(|i| i.pointer.secondary_down());
+        // (Play here: the keyboard is the game's.)
+        let typed = !ctx.egui_wants_keyboard_input()
+            && !flying
+            && self.closing.is_none()
+            && self.dialog.is_none()
+            && self.palette.is_none()
+            && self.game_view.play.is_none();
+        if self.clipboard_note.is_none() && !typed {
             return;
         }
         let pasted = ctx.input(|i| {
@@ -3071,6 +3143,10 @@ impl App {
                 if item(ui, sel.is_some(), icon::CODE, "Copy as RON", "Ctrl+C") {
                     self.cmds.push(Cmd::Copy(sel.clone().unwrap()));
                 }
+                if item(ui, sel.is_some(), icon::SCISSORS, "Cut", "Ctrl+X") {
+                    self.cmds.push(Cmd::Copy(sel.clone().unwrap()));
+                    self.cmds.push(Cmd::Delete(sel.clone().unwrap()));
+                }
                 if item(ui, true, icon::DOWNLOAD_SIMPLE, "Paste", "Ctrl+V") {
                     self.cmds.push(Cmd::Paste);
                 }
@@ -3184,6 +3260,17 @@ impl App {
                     .clicked()
                 {
                     self.cmds.push(Cmd::FocusTab(Tab::Assets));
+                }
+                ui.separator();
+                if ui
+                    .button(format!("{}  Reimport All", icon::ARROWS_CLOCKWISE))
+                    .on_hover_text(
+                        "Bake every asset again. Opening a project bakes only when a \
+                         file the bake reads changed since the last one",
+                    )
+                    .clicked()
+                {
+                    self.cmds.push(Cmd::ReimportAll);
                 }
             });
             ui.menu_button("GameObject", |ui| {
@@ -4715,7 +4802,9 @@ impl App {
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new("scenes/**/*.scene.ron")
+                    // (Every scene of the project is listed, the ones
+                    // outside `scenes/` after it.)
+                    RichText::new("every *.scene.ron in the project")
                         .monospace()
                         .size(11.0)
                         .color(c::TEXT_FAINT),
@@ -4792,6 +4881,43 @@ impl App {
         let sc = |m: Modifiers, k: Key| {
             ctx.input_mut(|i| i.consume_shortcut(&KeyboardShortcut::new(m, k)))
         };
+        // Unity's tool keys and F work wherever the pointer is: a person
+        // selects in the Hierarchy and presses W, E, R or F without taking
+        // the mouse back to the Scene view. (The view reads them itself
+        // while hovered, with the same result; Play here sends the keys to
+        // the game instead; a flight, where W A S D Q E steer the camera,
+        // returned above.)
+        if self.game_view.play.is_none() && self.dialog.is_none() && self.palette.is_none() {
+            use crate::gizmo::GizmoMode;
+            let plain = |k: Key| ctx.input(|i| i.modifiers.is_none() && i.key_pressed(k));
+            if plain(Key::Q) {
+                self.scene_view.hand = true;
+            }
+            for (key, mode) in [
+                (Key::W, GizmoMode::Translate),
+                (Key::E, GizmoMode::Rotate),
+                (Key::R, GizmoMode::Scale),
+            ] {
+                if plain(key) {
+                    self.scene_view.gizmo = mode;
+                    self.scene_view.hand = false;
+                }
+            }
+            if plain(Key::F)
+                && let Some(sel) = self.doc.selected.clone()
+            {
+                self.cmds.push(Cmd::Focus(sel));
+            }
+        }
+        // A real keyboard's Ctrl+C / Ctrl+X never arrive as keys: the window
+        // layer (egui-winit) turns them into Copy / Cut events, and Ctrl+V
+        // into the Paste event `handle_paste` reads. Text selected in a
+        // label (the Console) keeps its own copy.
+        let (copy, cut) = clipboard_keys(ctx);
+        let (copy, cut) = (
+            copy || sc(Modifiers::COMMAND, Key::C),
+            cut || sc(Modifiers::COMMAND, Key::X),
+        );
         // Longer chords first: `consume_shortcut` matches a chord's keys
         // whatever else is held.
         if sc(Modifiers::COMMAND | Modifiers::SHIFT, Key::S) {
@@ -4854,6 +4980,10 @@ impl App {
         if self.game_view.play.is_some() && sc(Modifiers::NONE, Key::Escape) {
             self.stop_play_here();
         }
+        // The shortcut list is closed before Esc reaches the selection.
+        if self.show_shortcuts && sc(Modifiers::NONE, Key::Escape) {
+            self.show_shortcuts = false;
+        }
         if sc(Modifiers::COMMAND, Key::P) {
             self.cmds.push(Cmd::TogglePlay);
         }
@@ -4873,8 +5003,12 @@ impl App {
             if sc(Modifiers::NONE, Key::End) {
                 self.cmds.push(Cmd::DropToSurface);
             }
-            if sc(Modifiers::COMMAND, Key::C) {
+            if copy || cut {
                 self.cmds.push(Cmd::Copy(sel.clone()));
+            }
+            // (The entity that was copied, not a whole multi-selection.)
+            if cut {
+                self.cmds.push(Cmd::Delete(sel.clone()));
             }
             if sc(Modifiers::NONE, Key::Delete) {
                 self.cmds.push(Cmd::DeleteSelection);
@@ -5199,8 +5333,31 @@ fn relative_to(abs: &Path, cwd: &Path, cwd_canon: &Path) -> PathBuf {
         .unwrap_or_else(|| abs.to_path_buf())
 }
 
+/// What Assets › Reimport All asks the bake for (no asset has this name).
+const REIMPORT_ALL: &str = "Reimport All";
+
+/// Whether this frame holds a Copy and a Cut event that are the scene's to
+/// answer (see `App::shortcuts`): not while text selected in a label will
+/// take them.
+fn clipboard_keys(ctx: &egui::Context) -> (bool, bool) {
+    let label_text = ctx
+        .with_plugin::<egui::text_selection::LabelSelectionState, _>(|s| s.has_selection())
+        .unwrap_or(false);
+    if label_text {
+        return (false, false);
+    }
+    ctx.input(|i| {
+        (
+            i.events.iter().any(|e| matches!(e, egui::Event::Copy)),
+            i.events.iter().any(|e| matches!(e, egui::Event::Cut)),
+        )
+    })
+}
+
+/// To the half unit. (`+ 0.0`: a small negative value rounds to `-0.0`,
+/// which the Inspector then shows and the scene file keeps as `-0.0`.)
 fn snap_half(v: f32) -> f32 {
-    (v * 2.0).round() / 2.0
+    (v * 2.0).round() / 2.0 + 0.0
 }
 
 impl eframe::App for App {
@@ -5820,6 +5977,21 @@ pub(crate) fn log_load_errors(log: &mut Log, project: &Project) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A drop just left of the origin snaps to 0, not to the `-0.0` the
+    /// Inspector then shows as "-0.00" and the scene file keeps.
+    #[test]
+    fn snapping_never_gives_a_negative_zero() {
+        for v in [-0.2, -0.0, 0.0, 0.2] {
+            let s = snap_half(v);
+            assert_eq!(s, 0.0);
+            assert!(s.is_sign_positive(), "{v} snapped to {s:?}");
+            assert_eq!(format!("{s:?}"), "0.0");
+        }
+        assert_eq!(snap_half(-0.3), -0.5);
+        assert_eq!(snap_half(0.74), 0.5);
+        assert_eq!(snap_half(0.76), 1.0);
+    }
 
     /// Play runs the engine's app in its own checkout; in a project
     /// outside it, the project's desktop crate for the game and the

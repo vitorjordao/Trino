@@ -122,6 +122,30 @@ fn collect(app: &App, filter: &str) -> Vec<Row> {
 }
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
+    // A search belongs to the document it was typed in. Kept across a
+    // prefab's opening, "tree" hid the tree prefab's own parts: its root
+    // had an arrow that opened onto nothing.
+    if app.hierarchy_filter_doc != app.doc.path {
+        app.hierarchy_filter_doc = app.doc.path.clone();
+        app.hierarchy_filter.clear();
+        app.hierarchy_revealed = None;
+    }
+    // The selection is shown wherever it was made (a click in a view, the
+    // palette, a budget's reason): the groups above it open and its row
+    // scrolls into view, as Unity's Hierarchy follows the Scene view. Once
+    // per selection: a group closed by hand afterwards stays closed.
+    let reveal = app
+        .doc
+        .selected
+        .clone()
+        .filter(|s| app.hierarchy_revealed.as_ref() != Some(s));
+    if let Some(sel) = &reveal {
+        app.open_ancestors(sel);
+    }
+    // One try per selection, whether or not its row is drawn (the search
+    // may hide it): a second one would reopen, on every frame, a group the
+    // person closes.
+    app.hierarchy_revealed = app.doc.selected.clone();
     ui.horizontal(|ui| {
         let w = ui.available_width() - 34.0;
         ui.allocate_ui(Vec2::new(w, 26.0), |ui| {
@@ -192,6 +216,11 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let selected = app.doc.selected.clone();
     let extra = app.doc.extra.clone();
     let row_h = 24.0;
+    // A rename whose row is not drawn (filtered out by the search) has no
+    // field to end it: it is dropped below, or the field would appear and
+    // take the keyboard whenever the row came back.
+    let was_renaming = app.renaming.is_some();
+    let mut rename_shown = false;
     for row in &rows {
         let (rect, resp) = ui.allocate_exact_size(
             Vec2::new(ui.available_width(), row_h),
@@ -199,6 +228,9 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         );
         let is_sel =
             !row.ghost && (selected.as_ref() == Some(&row.path) || extra.contains(&row.path));
+        if !row.ghost && reveal.as_ref() == Some(&row.path) {
+            ui.scroll_to_rect(rect, None);
+        }
         // Painted by hand below: tell accessibility (screen readers, the
         // kittest UI tests) what the row is.
         resp.widget_info(|| {
@@ -282,6 +314,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             .is_some();
         let text_x = x0 + 40.0;
         if renaming {
+            rename_shown = true;
             let edit_rect = Rect::from_min_max(
                 Pos2::new(text_x - 4.0, rect.min.y + 2.0),
                 Pos2::new(rect.max.x - 30.0, rect.max.y - 2.0),
@@ -291,13 +324,30 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 edit_rect,
                 egui::TextEdit::singleline(buf).margin(Vec2::new(4.0, 1.0)),
             );
-            r.request_focus();
+            // Enter, Esc and a click elsewhere end the rename by dropping
+            // the field's focus. (Asked for on every frame, the focus came
+            // back before `lost_focus` read it: the rename never ended.)
             if r.lost_focus() {
-                let cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
+                // The key that ended it is the field's: Esc must not go on
+                // to deselect the entity being renamed.
+                let cancel = ui.input_mut(|i| {
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::Enter);
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+                });
                 if !cancel {
                     rename_commit = Some((row.path.clone(), buf.clone()));
                 }
                 app.renaming = None;
+            } else if !r.has_focus() {
+                // The field's first frame: the keyboard is its own, with
+                // the whole name selected, as Unity's rename starts.
+                r.request_focus();
+                if let Some(mut state) = egui::text_edit::TextEditState::load(ui.ctx(), r.id) {
+                    use egui::text::{CCursor, CCursorRange};
+                    let all = CCursorRange::two(CCursor::new(0), CCursor::new(buf.chars().count()));
+                    state.cursor.set_char_range(Some(all));
+                    state.store(ui.ctx(), r.id);
+                }
             }
         } else {
             let color = if row.ghost {
@@ -444,6 +494,9 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             app.collapsed.insert(p);
         }
         _ => {}
+    }
+    if was_renaming && !rename_shown {
+        app.renaming = None;
     }
     if let Some((p, name)) = rename_commit
         && let Some(e) = app.doc.scene.get_mut(&p)

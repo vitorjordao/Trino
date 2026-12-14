@@ -92,17 +92,35 @@ fn default_folder(
     engine: Option<&Path>,
     install: Option<&trino_install::Layout>,
     home: Option<&Path>,
+    user_dirs: Option<&str>,
 ) -> Option<PathBuf> {
     let installed = matches!((engine, install), (Some(e), Some(l)) if e.starts_with(&l.data_dir));
     if let (true, Some(home)) = (installed, home) {
-        let documents = home.join("Documents");
-        return Some(if documents.is_dir() {
-            documents
-        } else {
-            home.to_path_buf()
-        });
+        return Some(documents_dir(home, user_dirs).unwrap_or_else(|| home.to_path_buf()));
     }
     engine.and_then(Path::parent).map(Path::to_path_buf)
+}
+
+/// The user's Documents folder, if they have one: the desktop's own name for it
+/// (`XDG_DOCUMENTS_DIR` in the text of `user-dirs.dirs`: a pt-BR desktop has
+/// `~/Documentos`), else `Documents` under their home.
+fn documents_dir(home: &Path, user_dirs: Option<&str>) -> Option<PathBuf> {
+    let named = user_dirs.and_then(|text| {
+        text.lines().find_map(|line| {
+            let value = line.trim().strip_prefix("XDG_DOCUMENTS_DIR=")?;
+            let value = value.trim().trim_matches('"');
+            let path = match value.strip_prefix("$HOME") {
+                Some(rest) => home.join(rest.trim_start_matches('/')),
+                None => PathBuf::from(value),
+            };
+            // "$HOME/" is how xdg-user-dirs writes a folder the user turned off.
+            (path.is_absolute() && path.as_path() != home).then_some(path)
+        })
+    });
+    named
+        .into_iter()
+        .chain([home.join("Documents")])
+        .find(|p| p.is_dir())
 }
 
 impl Launcher {
@@ -114,10 +132,17 @@ impl Launcher {
         let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
             .filter(|v| !v.is_empty())
             .map(PathBuf::from);
+        // The desktop's names for the user's folders (XDG; no such file elsewhere).
+        let user_dirs = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| home.as_ref().map(|h| h.join(".config")))
+            .and_then(|dir| std::fs::read_to_string(dir.join("user-dirs.dirs")).ok());
         let folder = default_folder(
             engine.as_deref(),
             trino_install::Layout::for_user().as_ref(),
             home.as_deref(),
+            user_dirs.as_deref(),
         )
         .or_else(|| std::env::current_dir().ok())
         .map(|p| p.display().to_string())
@@ -604,30 +629,49 @@ mod tests {
         // A development checkout: beside it, wherever the installer lives.
         let checkout = tmp.path().join("projects/Trino");
         assert_eq!(
-            default_folder(Some(&checkout), Some(&install), Some(&home)),
+            default_folder(Some(&checkout), Some(&install), Some(&home), None),
             Some(tmp.path().join("projects"))
         );
         assert_eq!(
-            default_folder(Some(&checkout), None, None),
+            default_folder(Some(&checkout), None, None, None),
             Some(tmp.path().join("projects"))
         );
 
         // The installed editor: the user's home, their Documents when there is one.
         assert!(install.engine.starts_with(&install.data_dir));
-        assert_eq!(
-            default_folder(Some(&install.engine), Some(&install), Some(&home)),
-            Some(home.clone())
-        );
+        let installed = |home: Option<&Path>, dirs: Option<&str>| {
+            default_folder(Some(&install.engine), Some(&install), home, dirs)
+        };
+        assert_eq!(installed(Some(&home), None), Some(home.clone()));
         std::fs::create_dir_all(home.join("Documents")).unwrap();
+        assert_eq!(installed(Some(&home), None), Some(home.join("Documents")));
+        // The desktop's own name for the folder wins (a pt-BR desktop: Documentos).
+        std::fs::create_dir_all(home.join("Documentos")).unwrap();
+        let dirs = "# made by xdg-user-dirs\nXDG_DESKTOP_DIR=\"$HOME/Desktop\"\n\
+                    XDG_DOCUMENTS_DIR=\"$HOME/Documentos\"\n";
         assert_eq!(
-            default_folder(Some(&install.engine), Some(&install), Some(&home)),
-            Some(home.join("Documents"))
+            installed(Some(&home), Some(dirs)),
+            Some(home.join("Documentos"))
         );
+        let elsewhere = tmp.path().join("disk/docs");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let dirs = format!("XDG_DOCUMENTS_DIR=\"{}\"\n", elsewhere.display());
+        assert_eq!(installed(Some(&home), Some(&dirs)), Some(elsewhere));
+        // Turned off ("$HOME/") or gone: the plain rule.
+        for dirs in [
+            "XDG_DOCUMENTS_DIR=\"$HOME/\"\n",
+            "XDG_DOCUMENTS_DIR=\"$HOME/Gone\"\n",
+        ] {
+            assert_eq!(
+                installed(Some(&home), Some(dirs)),
+                Some(home.join("Documents"))
+            );
+        }
         // No home folder to offer: the old rule, better than nothing.
+        assert_eq!(installed(None, None), Some(install.data_dir.clone()));
         assert_eq!(
-            default_folder(Some(&install.engine), Some(&install), None),
-            Some(install.data_dir.clone())
+            default_folder(None, Some(&install), Some(&home), None),
+            None
         );
-        assert_eq!(default_folder(None, Some(&install), Some(&home)), None);
     }
 }

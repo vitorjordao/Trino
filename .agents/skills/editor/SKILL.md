@@ -347,6 +347,16 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 - `swaymsg` closes a window politely (`kill`), and moves a game's fullscreen window
   out of the way (`[title="..."] fullscreen disable, resize set 640 376`).
 - Work on a copy of the project (`cp -a --reflink=auto`), with a null ALSA device.
+- **One input client per session.** A second one left over from an earlier session
+  takes every other command: sequences arrive in pieces (letters of a typed name land
+  outside the field and switch tools) and every picture looks one step behind. A
+  `setsid ... &` gives the wrapper's pid, not the client's: find it with `pgrep -f`.
+- **Measure the CPU too**: `awk '{print $14+$15}' /proc/<pid>/stat` twice, five
+  seconds apart (100 ticks a second per core), with the window shown and on another
+  workspace (`swaymsg workspace 2`). That is how the event loop's spin was found.
+- **X11 in the same session:** `Xwayland :77 -geometry 1600x940 -noreset` as a client
+  of the headless sway, then the editor with `DISPLAY=:77` and no `WAYLAND_DISPLAY`
+  (CI's smoke runs are X11, under `xvfb-run`).
 - Never name a shell helper after a command it calls (`tr() { ... tr ...; }` forks
   without end), and match processes by exact name (`pgrep -x`), not by a pattern your
   own command line contains.
@@ -356,6 +366,7 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | File | Role |
 |---|---|
 | `main.rs` | start rule (`start`: launcher, project argument or the old hooks), `Shell` (launcher, then editor) |
+| `pacing.rs` | the event loop's wait: eframe's handler wrapped so a redraw is awaited in short waits, not a spin (`Pace`, `Paced`) |
 | `launcher.rs` | the project launcher: recent projects, open existing (validated), create from a template |
 | `recent.rs` | the recent-projects file (location, parse, save, ages) |
 | `scenes.rs` | which scene a project opens, the scene list (subfolders too), path normalization, the last-scene memory, the Open Scene filter |
@@ -874,6 +885,17 @@ the modes too: a kittest click on "Deuteranopia" must pick the first match.
   mouse go through the window layer first (clipboard keys become events, a compositor
   may take a chord). Before calling an input flow done, drive the built editor with
   real input in a headless compositor (below, "Real input without a desktop").
+- **The event loop waits for a frame without spinning** (`pacing.rs`, `main.rs`).
+  eframe sets `ControlFlow::Poll` after asking for a redraw; on Wayland the redraw
+  comes with the frame callback, so the loop turned without rest: one core at 100 %
+  for as long as the editor was open, hidden and locked included. `main` runs eframe
+  through `eframe::create_native` and `pacing::Paced`, which forwards every event and,
+  before each wait, turns a poll into `WaitUntil` 2 ms ahead (100 ms once no redraw was
+  delivered for 250 ms). An event still wakes the loop at once. `Pace` holds the rule
+  and is unit-tested without a window. Measured: 99 → 34 % of a core shown (61 fps
+  before and after), 99 → 0 % hidden, Ctrl+S to the file 61 vs 59 ms; X11 unchanged
+  (37 %, it never span). A change to `main`'s run path needs the three smoke runs on
+  Wayland and on X11.
 - **`Response::lost_focus()` reads the memory when it is called.** A field that calls
   `request_focus()` on every frame takes the focus back before the check: the
   Hierarchy's rename never ended (Enter, Esc and a click all dropped the focus, and the

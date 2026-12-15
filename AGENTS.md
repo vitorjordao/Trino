@@ -1771,6 +1771,15 @@ cargo test --workspace
   (2026-12-14). Read the events (`app.rs::clipboard_keys`, `handle_paste`) and test
   with `h.event(egui::Event::Copy)`. The `editor` skill › Real input without a desktop
   has the harness that found it.
+- **eframe polls the event loop while it waits for a redraw** (`ControlFlow::Poll`
+  after `request_redraw`). On Wayland the redraw comes with the compositor's frame
+  callback, so the loop span until then: an open editor held one core at 100 %, and
+  kept it with the window hidden or the session locked (4 h 30 min of CPU in a
+  4 h 30 min session; no test measures CPU). `crates/editor/src/pacing.rs` wraps
+  eframe's handler (`eframe::create_native`) and turns the poll into 2 ms waits, 100 ms
+  once no redraw came for 250 ms: 99 → 34 % visible at the same 61 fps, 99 → 0 %
+  hidden, input latency unchanged. Measure a window's CPU (`/proc/<pid>/stat`), shown
+  and hidden, before calling GUI work done.
 - **egui's `Response::lost_focus()` reads the focus when it is called, not when the
   widget was drawn.** A field that calls `request_focus()` on every frame and then
   checks `lost_focus()` never ends: the Hierarchy's rename ignored Enter, Esc and

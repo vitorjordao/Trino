@@ -26,6 +26,8 @@ trino-install = { workspace = true }
 trino-trace = { workspace = true }
 trino-asset-pipeline = { workspace = true, features = ["watch"] }
 eframe = { workspace = true }
+# (The event loop eframe runs on: `pacing`.)
+winit = { workspace = true }
 egui_dock = { workspace = true }
 egui-phosphor = { workspace = true }
 wgpu = { workspace = true }

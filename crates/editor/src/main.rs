@@ -55,6 +55,7 @@ mod localization;
 mod log;
 mod net;
 mod ops;
+mod pacing;
 mod palette;
 mod panels;
 mod play;
@@ -374,11 +375,20 @@ fn main() -> eframe::Result {
             .with_min_inner_size([960.0, 600.0]),
         ..Default::default()
     };
-    eframe::run_native(
+    // eframe's own loop (`eframe::run_native`) with a paced wait around it:
+    // see `pacing`.
+    let event_loop = winit::event_loop::EventLoop::<eframe::UserEvent>::with_user_event()
+        .build()
+        .map_err(eframe::Error::WinitEventLoop)?;
+    let app = eframe::create_native(
         "Trino Editor",
         options,
         Box::new(move |cc| Ok(Box::new(Shell::new(cc, &start)))),
-    )
+        &event_loop,
+    );
+    event_loop
+        .run_app(&mut pacing::Paced::new(app))
+        .map_err(eframe::Error::WinitEventLoop)
 }
 
 /// The window's icon (`assets/icon.png`, which `cargo xtask install` also

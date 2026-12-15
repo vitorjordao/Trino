@@ -225,6 +225,9 @@ watch the budget HUD. The N64 is the design ceiling, so what you author runs eve
 | Ctrl+S / Ctrl+Shift+S | Save / Save As |
 | Ctrl+Z / Ctrl+Y | Undo / Redo |
 | Ctrl+D / Delete / F2 | Duplicate / Delete / Rename |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / Cut / Paste an entity (as RON text) |
+| Double-click a prefab | Opens it (Prefab Mode); the breadcrumb goes back to the scene |
+| Assets › Reimport All | The same (a project opens without rebaking unchanged assets) |
 | Ctrl+Shift+N | GameObject › Create Empty |
 | Ctrl+Alt+F | GameObject › Move To View |
 | Ctrl+Shift+F | GameObject › Align With View |
@@ -248,6 +251,6 @@ F1 lists every shortcut.
 
 Everything the editor writes is text, so an agent edits the same files you do, and the
 open editor follows them live. Copy an entity (Ctrl+C) and paste it into a chat: it is
-RON. Agents validate with `cargo xtask scene check` and `cargo xtask ui check`, and look
+RON, and RON an agent wrote pastes back into the scene (Ctrl+V). Agents validate with `cargo xtask scene check` and `cargo xtask ui check`, and look
 at the result through the editor's screenshot hook. The reference for agents is
 [AGENTS.md](../../AGENTS.md).

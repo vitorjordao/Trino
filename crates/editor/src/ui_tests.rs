@@ -2917,7 +2917,9 @@ fn scene_view_pans_flies_dollies_and_flips_axes() {
     button(&h, PointerButton::Secondary, p, true);
     h.run_steps(2);
     assert!(h.state().scene_view.flying(), "RMB held flies");
-    for key in [Key::E, Key::W] {
+    // (E last: a tool key that leaked would leave the rotate tool on.
+    // `App::shortcuts` returns before its tool keys while flying.)
+    for key in [Key::W, Key::E] {
         h.key_down(key);
         h.run_steps(6);
         h.key_up(key);

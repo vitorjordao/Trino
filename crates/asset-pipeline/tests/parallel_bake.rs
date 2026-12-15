@@ -11,6 +11,10 @@ use common::*;
 use trino_asset_pipeline::loader::{BundleLoad, LoadedAssets};
 use trino_asset_pipeline::{Platform, bake_all_with};
 
+/// A font and a sprite whose masters don't exist.
+const BROKEN: &str = "\n[fonts.gone]\nfile = \"fonts/nope.png\"\ncell = [4, 6]\nchars = \"A\"\n\
+    \n[sprites.missing]\nfile = \"sprites/nope.png\"\n";
+
 fn project(root: &Path) {
     let mut manifest = String::from("version = 1\n");
     for i in 0..12u32 {
@@ -38,8 +42,26 @@ fn project(root: &Path) {
         write_triangle_gltf(&root.join(format!("shared/models/m{i}.gltf")));
         manifest.push_str(&format!("\n[models.m{i}]\nfile = \"models/m{i}.gltf\"\n"));
     }
-    // A broken asset in the middle: its error keeps its place.
-    manifest.push_str("\n[sprites.missing]\nfile = \"sprites/nope.png\"\n");
+    // Fonts bake on the workers too (an atlas each; one of them broken).
+    for i in 0..5u32 {
+        write_png_with(
+            &root.join(format!("shared/fonts/f{i}.png")),
+            12,
+            6,
+            |x, y| {
+                if (x + y + i) % 3 == 0 {
+                    [255, 255, 255, 255]
+                } else {
+                    [0, 0, 0, 0]
+                }
+            },
+        );
+        manifest.push_str(&format!(
+            "\n[fonts.f{i}]\nfile = \"fonts/f{i}.png\"\ncell = [4, 6]\nchars = \"AB?\"\n"
+        ));
+    }
+    // Broken assets in the middle: their errors keep their places.
+    manifest.push_str(BROKEN);
     std::fs::write(root.join("manifest.toml"), manifest).unwrap();
 }
 
@@ -82,11 +104,7 @@ fn a_parallel_bake_matches_the_serial_one_byte_for_byte() {
     }
     // Without the broken asset, the reports are equal too.
     let manifest = std::fs::read_to_string(root.join("manifest.toml")).unwrap();
-    std::fs::write(
-        root.join("manifest.toml"),
-        manifest.replace("\n[sprites.missing]\nfile = \"sprites/nope.png\"\n", ""),
-    )
-    .unwrap();
+    std::fs::write(root.join("manifest.toml"), manifest.replace(BROKEN, "")).unwrap();
     let a = bake_all_with(&root, Platform::Pc, &tmp.path().join("ok-1"), 1).unwrap();
     let b = bake_all_with(&root, Platform::Pc, &tmp.path().join("ok-8"), 8).unwrap();
     let key = |r: &trino_asset_pipeline::BakeReport| {
@@ -119,7 +137,7 @@ fn a_group_decodes_the_same_on_any_thread_count() {
     let manifest = std::fs::read_to_string(root.join("manifest.toml")).unwrap();
     // Everything but the broken sprite in one streamed group.
     let manifest = manifest
-        .replace("\n[sprites.missing]\nfile = \"sprites/nope.png\"\n", "")
+        .replace(BROKEN, "")
         .replace(".png\"\n", ".png\"\ngroups = [\"level\"]\n")
         .replace(".wav\"\n", ".wav\"\ngroups = [\"level\"]\n")
         .replace(".gltf\"\n", ".gltf\"\ngroups = [\"level\"]\n")
@@ -142,7 +160,11 @@ fn a_group_decodes_the_same_on_any_thread_count() {
         (all, steps)
     };
     let (serial, serial_steps) = load(1);
-    assert_eq!(serial.len(), 24, "12 sprites, 6 sounds, 6 models");
+    assert_eq!(
+        serial.len(),
+        29,
+        "12 sprites and 5 font atlases, 6 sounds, 6 models"
+    );
     let (parallel, steps) = load(8);
     assert_eq!(parallel, serial, "same assets, same order");
     assert!(steps < serial_steps, "{steps} steps vs {serial_steps}");

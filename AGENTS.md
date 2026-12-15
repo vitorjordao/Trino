@@ -1764,6 +1764,41 @@ cargo test --workspace
   last read or wrote and refuses; an outside reload clears the undo history.
 - **egui shortcuts match when the held modifiers include the pattern's.** Ctrl+S also
   fires on Ctrl+Shift+S: consume the longer chord first (`App::shortcuts`).
+- **egui-winit turns Ctrl+C, Ctrl+X and Ctrl+V into `Event::Copy`, `Cut` and
+  `Paste(text)` and never sends the key.** A shortcut matched on `Key::C`/`Key::V`
+  passes every kittest test (which injects the key) and does nothing for a person:
+  the editor's copy and paste of entities were dead until a real keyboard was tried
+  (2026-12-14). Read the events (`app.rs::clipboard_keys`, `handle_paste`) and test
+  with `h.event(egui::Event::Copy)`. The `editor` skill › Real input without a desktop
+  has the harness that found it.
+- **eframe polls the event loop while it waits for a redraw** (`ControlFlow::Poll`
+  after `request_redraw`). On Wayland the redraw comes with the compositor's frame
+  callback, so the loop span until then: an open editor held one core at 100 %, and
+  kept it with the window hidden or the session locked (4 h 30 min of CPU in a
+  4 h 30 min session; no test measures CPU). `crates/editor/src/pacing.rs` wraps
+  eframe's handler (`eframe::create_native`) and turns the poll into 2 ms waits, 100 ms
+  once no redraw came for 250 ms: 99 → 34 % visible at the same 61 fps, 99 → 0 %
+  hidden, input latency unchanged. Measure a window's CPU (`/proc/<pid>/stat`), shown
+  and hidden, before calling GUI work done.
+- **A test's processes are stopped by PID, never by name.** `pkill -x Xwayland`, meant
+  for a test X server, also ended the desktop's own, and every X11 application of the
+  person's session died with it (2026-12-14, twice). Keep `$!`, or run the test session
+  in its own cgroup and end only what lives there (the `editor` skill › Real input
+  without a desktop).
+- **egui's `Response::lost_focus()` reads the focus when it is called, not when the
+  widget was drawn.** A field that calls `request_focus()` on every frame and then
+  checks `lost_focus()` never ends: the Hierarchy's rename ignored Enter, Esc and
+  clicks, and the dialogs' Name field took the keyboard back from every other field
+  (2026-12-14, found with a real keyboard; no test had typed a rename). Ask for the
+  focus once, and check `lost_focus()` before asking.
+- **A bake measures every texture format, so it is slow, and it ran on every start.**
+  A project with 263 assets (29 sizes of one font) opened in 77 s each time, most of
+  it font atlases measured one by one. Fonts bake on the workers now, and the editor
+  opens through `bake_if_stale` (a stamp of inputs, outputs and the baking program,
+  `asset-pipeline/src/stamp.rs`). A new input the bake reads outside `assets/`, `ui/`,
+  `scenes/`, `prefabs/` and `trino.toml` must be added to `stamp::inputs`. A manifest
+  path with a `..` step or an absolute one turns the skip off; a `.gltf` whose own `uri`
+  leaves `assets/` is not seen (Assets › Reimport All forces the bake).
 - **`PcPlatform::new` reads the machine** (ADR 0050): the system language (`TRINO_LANG`,
   else the OS locale) and `TRINO_UNIX_TIME`, and its clock is the wall's. A host that must
   give the same frames everywhere sets them (`set_system_language`, `set_manual_clock(0)`

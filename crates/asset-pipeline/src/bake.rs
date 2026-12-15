@@ -523,6 +523,10 @@ pub fn bake_all_with(
         }
     }
 
+    // Fonts bake on the workers too: choosing an atlas's format measures
+    // every candidate (ETC1 among them), and a project with thirty sizes
+    // of a font spent most of its bake here, one atlas at a time.
+    let mut fonts = Vec::new();
     for (name, decl) in &manifest.fonts {
         let logical = format!("fonts/{name}");
         let id = asset_id(&logical);
@@ -530,7 +534,11 @@ pub fn bake_all_with(
             errors.push(format!("hash collision between `{other}` and `{logical}`"));
             continue;
         }
-        let result = (|| -> Result<Vec<BakedEntry>, String> {
+        fonts.push((logical, id, decl));
+    }
+    let baked = crate::par::map_ordered(threads, &fonts, |(logical, id, decl)| {
+        let (logical, id) = (logical.clone(), *id);
+        (|| -> Result<Vec<BakedEntry>, String> {
             let source = resolve_source(assets_root, platform, &decl.file)?;
             let font = crate::font::bake_font(&source, decl)
                 .map_err(|e| format!("font `{logical}`: {e}"))?;
@@ -580,7 +588,9 @@ pub fn bake_all_with(
                     groups: Vec::new(),
                 },
             ])
-        })();
+        })()
+    });
+    for result in baked {
         match result {
             Ok(entries) => report.entries.extend(entries),
             Err(e) => errors.push(e),

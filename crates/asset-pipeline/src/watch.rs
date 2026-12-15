@@ -12,8 +12,8 @@ use std::time::Duration;
 use notify_debouncer_full::notify::{EventKind, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, new_debouncer};
 
-use crate::bake::bake_all;
 use crate::manifest::Platform;
+use crate::stamp::bake_and_stamp;
 
 /// Watch `assets_root`, rebaking into `out_dir` on change. Returns a guard —
 /// dropping it stops watching. `on_change` runs on the watcher thread with
@@ -66,7 +66,9 @@ pub fn watch(
                         })
                 }) =>
             {
-                match bake_all(&assets_root, platform, &out_dir) {
+                // The stamp follows every rebake, so the next start of a tool
+                // that asks (`bake_if_stale`) finds the baked folder current.
+                match bake_and_stamp(&assets_root, platform, &out_dir) {
                     Ok(report) => {
                         let changed = report.changed_ids();
                         if !changed.is_empty() {

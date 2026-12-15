@@ -111,6 +111,18 @@ pub const SECTIONS: &[Section] = &[
             ("Ctrl+S / Ctrl+Shift+S", "Save / Save As"),
             ("Ctrl+Z / Ctrl+Y", "Undo / Redo"),
             ("Ctrl+D / Delete / F2", "Duplicate / Delete / Rename"),
+            (
+                "Ctrl+C / Ctrl+X / Ctrl+V",
+                "Copy / Cut / Paste an entity (as RON text)",
+            ),
+            (
+                "Double-click a prefab",
+                "Opens it (Prefab Mode); the breadcrumb goes back to the scene",
+            ),
+            (
+                "Assets › Reimport All",
+                "The same (a project opens without rebaking unchanged assets)",
+            ),
             ("Ctrl+Shift+N", "GameObject › Create Empty"),
             ("Ctrl+Alt+F", "GameObject › Move To View"),
             ("Ctrl+Shift+F", "GameObject › Align With View"),

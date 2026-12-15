@@ -1,6 +1,7 @@
 //! Assets browser: models (real + fake objects), prefabs, materials,
 //! sprites and audio as a searchable tile grid with rendered thumbnails.
-//! Click to inspect, double-click to add to the scene, drag onto a view to
+//! Click to inspect, double-click to add to the scene (a prefab: to open
+//! it, as in Unity), drag onto a view to
 //! place it where you drop.
 //!
 //! Asset groups (issue #56): the chips above the grid filter it by group;
@@ -497,22 +498,34 @@ fn tile(app: &mut App, ui: &mut egui::Ui, t: &Tile, size: Vec2) {
         c::TEXT_FAINT,
     );
 
-    let resp = resp.on_hover_text(match &t.payload {
-        Some(_) => format!(
+    // Unity opens a prefab on a double-click (Prefab Mode); anything else
+    // a scene can hold is added to it.
+    let prefab = match &t.sel {
+        Some(AssetSel::Prefab(l)) => Some(l.clone()),
+        _ => None,
+    };
+    let resp = resp.on_hover_text(match (&t.payload, &prefab) {
+        (_, Some(_)) => format!(
+            "{}\nDouble-click to open · drag onto a view to place",
+            t.name
+        ),
+        (Some(_), None) => format!(
             "{}\nDouble-click to add · drag onto a view to place",
             t.name
         ),
-        None => t.name.clone(),
+        (None, None) => t.name.clone(),
     });
     if resp.clicked()
         && let Some(s) = &t.sel
     {
         app.cmds.push(Cmd::SelectAsset(s.clone()));
     }
-    if resp.double_clicked()
-        && let Some(p) = &t.payload
-    {
-        app.cmds.push(Cmd::AddAsset(p.clone(), None));
+    if resp.double_clicked() {
+        if let Some(l) = prefab {
+            app.cmds.push(Cmd::EditPrefab(l));
+        } else if let Some(p) = &t.payload {
+            app.cmds.push(Cmd::AddAsset(p.clone(), None));
+        }
     }
     if resp.drag_started() {
         match (&t.payload, &t.logical) {

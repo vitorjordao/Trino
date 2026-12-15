@@ -350,16 +350,25 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 - **One input client per session.** A second one left over from an earlier session
   takes every other command: sequences arrive in pieces (letters of a typed name land
   outside the field and switch tools) and every picture looks one step behind. A
-  `setsid ... &` gives the wrapper's pid, not the client's: find it with `pgrep -f`.
+  `setsid ... &` gives the wrapper's pid, not the client's: start it without `setsid`
+  and keep `$!`.
 - **Measure the CPU too**: `awk '{print $14+$15}' /proc/<pid>/stat` twice, five
   seconds apart (100 ticks a second per core), with the window shown and on another
   workspace (`swaymsg workspace 2`). That is how the event loop's spin was found.
 - **X11 in the same session:** `Xwayland :77 -geometry 1600x940 -noreset` as a client
   of the headless sway, then the editor with `DISPLAY=:77` and no `WAYLAND_DISPLAY`
   (CI's smoke runs are X11, under `xvfb-run`).
+- **Stop what you started by its PID, never by name.** `pkill -x Xwayland`, meant for
+  the test X server, also ended the desktop's own: every X11 application of the
+  person's session died with it, the tool this agent ran in included (twice,
+  2026-12-14). Keep `$!` of each process and unset `DISPLAY` in the session. Better,
+  run the session in its own cgroup (`systemd-run --user --scope --slice=<name>.slice
+  -- <cmd>`) and end only PIDs whose `/proc/<pid>/cgroup` names that slice; on a
+  machine somebody is working on, the slice also takes `CPUQuota=` and `MemoryMax=`
+  (`systemctl --user set-property --runtime <name>.slice ...`).
 - Never name a shell helper after a command it calls (`tr() { ... tr ...; }` forks
-  without end), and match processes by exact name (`pgrep -x`), not by a pattern your
-  own command line contains.
+  without end). To look for a process, match its exact name (`pgrep -x`), not a
+  pattern your own command line contains.
 
 ## What's where (crates/editor/src)
 

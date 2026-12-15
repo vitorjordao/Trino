@@ -1780,6 +1780,11 @@ cargo test --workspace
   once no redraw came for 250 ms: 99 → 34 % visible at the same 61 fps, 99 → 0 %
   hidden, input latency unchanged. Measure a window's CPU (`/proc/<pid>/stat`), shown
   and hidden, before calling GUI work done.
+- **A test's processes are stopped by PID, never by name.** `pkill -x Xwayland`, meant
+  for a test X server, also ended the desktop's own, and every X11 application of the
+  person's session died with it (2026-12-14, twice). Keep `$!`, or run the test session
+  in its own cgroup and end only what lives there (the `editor` skill › Real input
+  without a desktop).
 - **egui's `Response::lost_focus()` reads the focus when it is called, not when the
   widget was drawn.** A field that calls `request_focus()` on every frame and then
   checks `lost_focus()` never ends: the Hierarchy's rename ignored Enter, Esc and

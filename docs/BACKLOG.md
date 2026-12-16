@@ -338,6 +338,16 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — 128 asset groups a build (2026-12-15, branch `feat/more-asset-groups`, Bongo-Kart #13)
+
+- `trino_core::group::MAX_GROUPS` 32 → 128 (the table is 16 bytes a slot: 2 KiB on every
+  platform). Bongo Kart's long tracks stream in sub-groups (four per track) and 31 groups were
+  already taken by 21 tracks, their mirrors and two long tracks.
+- A manifest that declares more groups than the table holds is a load error
+  (`check_groups`, `bad_groups_are_load_errors`); before, the extra group was dropped
+  silently and read `Failed` for good, and on the PC *which* one depended on the order
+  `read_dir` listed the bundles. The PC host also warns if it is handed more.
+
 ## Done — the entity and gameplay-state model, measured; documentation guides (2026-12-08, branch `docs/entity-model-and-guides`, ADR 0049)
 
 - **Decision:** no dynamic ECS. A game's state is plain data it owns (`docs/ENTITIES.md`,

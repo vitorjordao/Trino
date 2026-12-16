@@ -253,6 +253,14 @@ impl Manifest {
                 }
             }
         }
+        let declared = 1 + self.groups.keys().filter(|n| n.as_str() != BOOT).count();
+        if declared > trino_core::group::MAX_GROUPS {
+            return Err(format!(
+                "{declared} asset groups (boot included): a build holds at most {} \
+                 (trino_core::group::MAX_GROUPS); the ones past it would read Failed",
+                trino_core::group::MAX_GROUPS
+            ));
+        }
         if !self
             .declared_groups(trino_core::MixerConfig::LOGICAL)
             .is_empty()
@@ -612,6 +620,17 @@ mod tests {
         assert!(bad.unwrap_err().contains("lowercase"));
         let bad = manifest("version = 1\n[groups.l]\ncompression = { gc = \"lz4\" }\n");
         assert!(bad.unwrap_err().contains("unknown platform `gc`"));
+        // Every group fits in the engine's table, boot included: one more fails.
+        let max = trino_core::group::MAX_GROUPS;
+        let groups = |n: usize| {
+            let mut t = String::from("version = 1\n");
+            for i in 0..n {
+                t.push_str(&format!("[groups.g{i}]\n"));
+            }
+            t
+        };
+        assert!(manifest(&groups(max - 1)).is_ok());
+        assert!(manifest(&groups(max)).unwrap_err().contains("at most"));
     }
 
     #[test]

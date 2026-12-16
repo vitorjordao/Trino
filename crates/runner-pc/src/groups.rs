@@ -81,6 +81,12 @@ impl GroupLoader {
                     let id = GroupId::from_name(name);
                     if platform.groups_mut().add(id) {
                         names.insert(id, name.to_string());
+                    } else {
+                        eprintln!(
+                            "[trino] asset group `{name}` does not fit: a build holds at most {} \
+                             groups (boot included); loading it will fail",
+                            trino_core::group::MAX_GROUPS
+                        );
                     }
                 }
             }

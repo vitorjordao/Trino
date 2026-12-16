@@ -23,6 +23,7 @@ pub mod actions;
 pub mod anim;
 pub mod ao;
 pub mod asset;
+pub mod atmosphere;
 pub mod audio;
 pub mod bundle;
 pub mod caps;
@@ -37,6 +38,7 @@ pub mod i18n;
 pub mod image;
 pub mod impostor;
 pub mod input;
+pub mod layers;
 pub mod light;
 pub mod lockstep;
 pub mod lz4;
@@ -86,6 +88,7 @@ pub use actions::{ActionBinding, ActionMap, pressed_button, pressed_key};
 pub use anim::{AnimEvent, AnimGraph, AnimGraphInstance, EventBuf, EventId, GraphBlob, RootDelta};
 pub use ao::{AmbientOcclusion, AoQuality, AoTier};
 pub use asset::asset_id;
+pub use atmosphere::Atmosphere;
 
 pub use audio::{
     Ambience, Audio, AudioFeatures, AudioStats, Bus, BusFilter, BusMixer, BusSet, BusSettings,
@@ -104,6 +107,7 @@ pub use i18n::{Arg, LangId, LangTag, Localizer, StrKey};
 pub use image::RgbaImage;
 pub use impostor::Impostor;
 pub use input::{Button, Input, InputState, Key, KeySet, PointerButton};
+pub use layers::{LayerBlend, LayersId, SurfaceLayer, SurfaceLayers};
 pub use light::{
     GroundPool, LightKind, LightList, LightTier, LocalLight, MAX_LOCAL_LIGHTS, MAX_VERTEX_LIGHTS,
     ground_pool,

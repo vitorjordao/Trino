@@ -303,7 +303,9 @@ fn fs_mesh(in: MeshOut) -> @location(0) vec4<f32> {
 fn mesh_color(in: MeshOut) -> vec4<f32> {
     // Sampled unconditionally: textureSample requires uniform control flow.
     let detail = detail_factor(in.uv, in.params.y);
-    let texel = textureSample(t_sprite, s_sprite, in.uv);
+    // The draw's surface layers over its texture (layers.wgsl).
+    let base = textureSample(t_sprite, s_sprite, in.uv);
+    let texel = vec4<f32>(layered(in.uv, base).rgb, base.a);
     var c = in.color;
     if in.params.x > 0.5 {
         c = in.color_w / in.view_z;

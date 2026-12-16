@@ -235,6 +235,18 @@ pub struct Caps {
     pub max_target_texels: u32,
     /// Most targets one frame draws (each is a render pass of its own).
     pub max_targets: u8,
+    /// Does a draw's [`crate::ModelParams::layers`] blend (Bongo-Kart #82,
+    /// [`crate::layers`])? The PC's native profile and the Web: up to three
+    /// textures over the base, weighed by a control texture and blended by
+    /// height, with relief on the per-pixel tier. `false` on the consoles
+    /// and the PC's console profiles, which draw the base alone.
+    pub surface_layers: bool,
+    /// Does [`crate::Renderer::set_atmosphere`] draw (Bongo-Kart #84, #91,
+    /// [`crate::atmosphere`])? The PC's native profile and the Web: a
+    /// full-screen pass of height fog lit by the sun, and sun shafts, over
+    /// the finished 3D. `false` on the consoles and the PC's console
+    /// profiles, whose air is the per-vertex [`crate::render3d::Fog`].
+    pub atmosphere: bool,
 }
 
 /// How a texture's texels sit in texture memory: the N64 formats the
@@ -367,6 +379,8 @@ impl Caps {
         mipmaps: false,
         max_target_texels: 0,
         max_targets: 0,
+        surface_layers: false,
+        atmosphere: false,
     };
 
     /// An N64 with the Expansion Pak: [`Caps::N64`] with 8 MiB of RDRAM.
@@ -429,6 +443,8 @@ impl Caps {
         mipmaps: false,
         max_target_texels: 0,
         max_targets: 0,
+        surface_layers: false,
+        atmosphere: false,
     };
 
     /// A New Nintendo 3DS (or New 2DS XL) with the speedup on: 804 MHz, the
@@ -490,6 +506,8 @@ impl Caps {
         mipmaps: true,
         max_target_texels: 1 << 20,
         max_targets: 4,
+        surface_layers: true,
+        atmosphere: true,
     };
 
     /// A web browser (WebGPU, or WebGL2 where there is none; issue #47):
@@ -541,6 +559,8 @@ impl Caps {
         mipmaps: true,
         max_target_texels: 1 << 20,
         max_targets: 4,
+        surface_layers: true,
+        atmosphere: true,
     };
 
     /// The same console's table for `tier`: [`Caps::N64`] ↔

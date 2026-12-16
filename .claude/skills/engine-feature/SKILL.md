@@ -229,6 +229,17 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   CPU reference over a whole frame (`speed_blur_streaks_toward_the_center_like_the_cpu_reference`,
   with a mirrored-center reference that must miss). Measure its cost with the post
   bench's paired blocks (`post_bench::speed_blur_cost_and_shots`).
+- **A full-screen pass that reads the depth** (the atmosphere, ADR 0048) rides the AO's
+  split (`keep_depth`, the multisampled depth's first sample, WebGL2's nearest sampler
+  through `depth_as_float`) and is held to a no_std CPU reference per pixel on both T&L
+  paths. On the iGPU such a pass is bound by the blend's read and write, not its math:
+  `discard` the pixels it would not change. Time it with the trace's GPU zones (a
+  `zone` mark per pass, `--features trino-core/trace`) and keep the GPU busy while you
+  do (a wait every third frame): an iGPU idle between frames drops its clock and doubles
+  every pass. A blur toward a point (sun shafts) needs a defined value for its samples
+  off the picture, or a blocker crossing the edge flickers every ray; reduce such a blur's
+  resolution by the 3D's allocation (`scene_extent`), never the size in use, so dynamic
+  resolution doesn't switch it mid-run.
 
 - **A feature whose output is a value the backends already consume needs no backend
   code** (issue #65, ADR 0034): an animation graph hands them an `AnimRef`, foot IK rides

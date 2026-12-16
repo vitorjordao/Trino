@@ -17,8 +17,8 @@ use trino_core::CvdMode;
 use super::cvd::CvdKind;
 use super::{MSAA_SAMPLES, WaterGpu, scene_pipelines, upscale};
 use super::{
-    OFFSCREEN_FORMAT, SceneSources, StereoView, ao, cvd, depth_blit, gpu_tnl, post, shadow,
-    shadow_map, stereo,
+    OFFSCREEN_FORMAT, SceneSources, StereoView, ao, atmosphere, cvd, depth_blit, gpu_tnl, post,
+    shadow, shadow_map, stereo,
 };
 use web_time::Instant;
 
@@ -33,6 +33,9 @@ pub(crate) enum JobKind {
     Ao(bool),
     /// The shadow map's light and composite pipelines (`true`: MSAA).
     ShadowMap(bool),
+    /// The atmosphere's passes (ADR 0048): over the HDR scene (first
+    /// `true`) or the 8-bit one, over the multisampled depth (second).
+    Atmosphere(bool, bool),
     /// The render-scale upscale + sharpen.
     Upscale,
     /// WebGL2's depth copy by drawing.
@@ -62,6 +65,7 @@ pub(crate) enum Built {
     ShadowPipes(u32, Box<shadow::ShadowPipes>),
     Ao(bool, Box<ao::AoPass>),
     ShadowMap(bool, Box<shadow_map::MapPass>),
+    Atmosphere(bool, bool, Box<atmosphere::AtmosPass>),
     Upscale(Box<upscale::Upscale>),
     DepthBlit(Box<depth_blit::DepthBlit>),
     Cvd(CvdMode, CvdKind, wgpu::RenderPipeline),
@@ -128,6 +132,21 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
                 OFFSCREEN_FORMAT,
                 ms,
                 i.webgl2 && !ms,
+            )),
+        ),
+        JobKind::Atmosphere(hdr, ms) => Built::Atmosphere(
+            hdr,
+            ms,
+            Box::new(atmosphere::AtmosPass::new(
+                d,
+                if hdr {
+                    post::HDR_FORMAT
+                } else {
+                    OFFSCREEN_FORMAT
+                },
+                ms,
+                i.webgl2 && !ms,
+                i.hdr,
             )),
         ),
         JobKind::Upscale => Built::Upscale(Box::new(upscale::Upscale::new(d))),

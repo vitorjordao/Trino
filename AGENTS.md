@@ -650,6 +650,50 @@ since #122.
     download on the Web, `Unsupported` on the consoles.
   - Tests: `crates/core/tests/actions.rs`, `crates/platform-pc/tests/clock_rumble_keys.rs`,
     the Web's `keys.rs` tests, the `clock rumble input` step.
+- **Atmosphere (2026-12-05, ADR 0048, Bongo-Kart #84, #91):** exponential height fog lit
+  by the sun over the finished 3D (aerial perspective, valley mist, the sky's halo), and
+  sun shafts.
+  - **API:** `r.set_atmosphere(Some(&Atmosphere { shafts: 0.4, ..Atmosphere::DUSK }))`
+    every frame (cleared at `begin_frame`), after `set_camera`/`set_light`: the sun is
+    toward `−Light::dir`, or a painted disc's direction: `.with_sun(dir)`. Presets
+    `DEFAULT`, `DUSK`, `VALLEY_MIST`. A world drawn turned
+    around the camera gives the real up and the eye's height: `.with_frame(up, eye_h)`.
+    A painted sky (a dome drawn as geometry: count its radius past `sky_distance` or not)
+    keeps its art with a low `sky_opacity`. `Atmosphere::apply` is the CPU reference.
+  - **Where:** PC native and Web (`Caps::atmosphere`); the N64, the 3DS and the PC's
+    console profiles ignore it (keep `Fog` for them). Not in render targets, not with
+    the AO's mask view.
+  - **PC/Web:** at the AO's split, after the AO and before post (`renderer/atmosphere.rs`,
+    `atmosphere.wgsl`): one composite reading the depth, plus three shaft passes at half
+    resolution (a quarter above 540 lines) while the sun is near the screen. Off or
+    faded to 0, nothing runs: the frame is byte for byte the old one.
+  - **Cost** (Renoir iGPU, 1080p, ADR 0048 §5): about 1 ms for the fog, plus about
+    0.5–0.8 ms for the shafts. Measure with `atmosphere_cost_at_1080p` built with
+    `--features trino-core/trace` (the GPU zones `atmosphere`, `sun shafts`).
+  - **Tests:** `crates/platform-pc/tests/atmosphere.rs` (both paths against `apply`),
+    the core unit tests.
+- **Surface layers (2026-12-05, ADR 0047, Bongo-Kart #82):** up to three textures over a
+  draw's texture, weighed by a control texture (R, G, B), blended by height, overlay or
+  multiply; the base untiled by a second turned sample where the control's A says; the
+  blended height tilting the normal on the per-pixel tier (relief).
+  - **API:** `static S: SurfaceLayers = SurfaceLayers::new(mask, span).with(0,
+    SurfaceLayer::new(sprite, scale, LayerBlend::Height { sharpness })).untiled()
+    .with_relief(mm);` then `ModelParams { layers: r.surface_layers(&S), .. }`. The field is
+    a `LayersId(u16)` (`NONE` = 0) in `ModelParams`'s padding; `Renderer::surface_layers`
+    interns by value on the PC and returns `NONE` by default (consoles, console profiles).
+    Never put the set, a pointer or a slot back in `ModelParams` beyond its padding or in the
+    core's `TexBind`: the base N64 runs out of heap (a pointer did: 1.5 KB) and the 3DS's
+    stack overflows (the emulator self-tests; ADR 0047 §1).
+  - **Key:** the PC renderer's own `batch::TexKey` = the core's `TexBind` + the `LayersId`
+    slot in its interned `layer_sets`; the bind group is cached by it.
+  - **Where:** PC native and Web (`Caps::surface_layers`); the N64, the 3DS and the PC's
+    console profiles draw the base alone. `MemoKey` excludes it.
+  - **PC/Web:** group 1 bindings 4–9 (`layers.wgsl`, `renderer/layers.rs`); a draw without
+    layers binds white views and a zero uniform (`head.x = 0`: the base). Relief makes the
+    draw lit (like `gloss`). Call `layered()`/`layer_relief()` at the top of a fragment
+    (uniform control flow for the samples and derivatives).
+  - **Tests:** `crates/platform-pc/tests/surface_layers.rs` (both paths against
+    `layers::shade`), the core unit tests.
 - **Render targets (2026-11-24, ADR 0046, Bongo-Kart #184):** a small scene drawn into a
   texture that a sprite or a model then samples (mirrors, monitors, stadium screens).
   - **API:** `RenderTarget::new("targets/mirror", w, h)` names it, and its `sprite` handle
@@ -1263,7 +1307,8 @@ since #122.
   - **Zones:** the N64, 3DS and PC renderers' stage sites (begin, draw, sort, submit,
     `rsp queue`, 2D, end, present, encode, queue submit) and the hosts' update/render/audio;
     counters per frame (draws, tris, RSP/GPU draws); the PC's GPU passes from timestamp
-    queries (`renderer/gpu_zones.rs`: scene, shadow map, AO, upscale, 2D, VI, CVD).
+    queries (`renderer/gpu_zones.rs`: scene, shadow map, AO, sun shafts, atmosphere, post,
+    upscale, 2D, VI, CVD).
   - **Tools:** the host crate `trino-trace` (collect, Chrome/Perfetto JSON both ways,
     `SessionStats`, `Diff`); `cargo xtask trace collect|report|diff [--json]`; `test
     n64|3ds|web` write `target/traces/<platform>.json` (+ `.log`); `--trace` on `run pc`
@@ -1840,7 +1885,8 @@ cargo test --workspace
   of the run): the `audio control` step's two extra voice channels and its code took the
   base console's top block from 59 816 to 31 528 bytes and failed a 16 KB allocation at the
   palette meshes. Steps that play on new channels run last on the N64. The audio's ~13 KB
-  of code still left 46.7 KB there and failed: the base memo went 640 → 576 slots.
+  of code still left 46.7 KB there and failed: the base memo went 640 → 576 slots. The
+  surface layers (ADR 0047) took 320 bytes more (54 888 → 54 568, failed): 576 → 568.
 - **A GPU copy keyed by model id must follow every rewrite of its blob.** The PC
   renderer uploads a model's GPU stream at its first GPU draw and keeps it; a blob
   rewritten while the GPU path is off (`TRINO_PC_TNL=cpu`, `set_hw_tnl(false)`) and drawn
@@ -2159,7 +2205,7 @@ cargo test --workspace
   no hole for their 79 KB triangle batch (`memory allocation of 90112 bytes failed`,
   then `display_init` asserts and the run stalls) although 250 KB were free. Read
   `TRINO_HEAP … top=`, not the free bytes; the draw memo is the biggest boot allocation
-  (576 slots on the base tier since ADR 0044), and big batches are sized once with
+  (568 slots on the base tier since ADR 0047), and big batches are sized once with
   `N64Renderer::reserve_batch` (build-n64 skill › assets).
 - **The PC `gamepad` feature is on in workspace builds, off in `-p` builds.** `apps/pc`
   enables it by default, so `cargo test --workspace` unifies it into

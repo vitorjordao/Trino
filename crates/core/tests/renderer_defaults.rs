@@ -52,12 +52,21 @@ fn provided_renderer_methods_are_harmless_defaults() {
     });
     dyn_r.set_local_lights(&[trino_core::LocalLight::point(Vec3::ZERO, Color::WHITE, 2.0)]);
     dyn_r.set_wetness(0.5);
+    // A target without surface layers hands out none: the draw is the base.
+    let layers = trino_core::SurfaceLayers::new(trino_core::SpriteId(1), 8.0);
+    assert_eq!(dyn_r.surface_layers(&layers), trino_core::LayersId::NONE);
     dyn_r.set_ambient_occlusion(Some(&trino_core::AmbientOcclusion::DEFAULT));
     dyn_r.set_ambient_occlusion(None);
     dyn_r.set_post(Some(&trino_core::PostSettings::FILMIC));
     dyn_r.set_post(None);
     dyn_r.set_speed_blur(Some(&trino_core::SpeedBlur::new(0.5)));
     dyn_r.set_speed_blur(None);
+    // The atmosphere (ADR 0048): the consoles ignore it by default.
+    dyn_r.set_atmosphere(Some(&trino_core::Atmosphere {
+        shafts: 0.5,
+        ..trino_core::Atmosphere::DUSK
+    }));
+    dyn_r.set_atmosphere(None);
     dyn_r.set_shadows(Some(&trino_core::ShadowSettings::DEFAULT));
     dyn_r.set_shadow_receivers(&[trino_core::ShadowPlane::ground(0.0)]);
     dyn_r.set_shadows(None);

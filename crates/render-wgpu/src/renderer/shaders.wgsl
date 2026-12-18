@@ -240,7 +240,11 @@ fn fs_tri_clamp(in: TriOut) -> @location(0) vec4<f32> {
 fn tri_color(in: TriOut) -> vec4<f32> {
     // Sampled unconditionally: textureSample requires uniform control flow.
     let detail = detail_texel(in.uv, in.tex);
-    let plain = textureSample(t_sprite, s_sprite, in.uv) * in.color * detail;
+    // The draw's surface layers over its texture (layers.wgsl; the base
+    // alone without them, and always on the console looks).
+    let base = textureSample(t_sprite, s_sprite, in.uv);
+    let surf = layered(in.uv, base);
+    let plain = vec4<f32>(surf.rgb, base.a) * in.color * detail;
     if globals.look == 1u {
         let point = in.tex.x > 0.5;
         var d = vec4<f32>(1.0);
@@ -396,18 +400,21 @@ fn specular(n: vec3<f32>, l: vec3<f32>, v: vec3<f32>, gloss: f32) -> f32 {
     return pow(max(dot(n, h), 0.0), e) * gloss * (e + 8.0) / 64.0;
 }
 
-fn shade_lit(in: LitOut, texel: vec4<f32>) -> vec4<f32> {
+// `nr`: the normal the relief tilted (`layer_relief`; the interpolated one
+// without relief), `gain`: the sun's diffuse it gains over the flat normal.
+fn shade_lit(in: LitOut, texel: vec4<f32>, nr: vec3<f32>, gain: f32) -> vec4<f32> {
     var c = in.color * texel;
     if dot(in.normal, in.normal) < 1e-8 {
         return c; // unlit draw
     }
+    c = vec4<f32>(c.rgb * gain, c.a);
     // The set index and the mask of the lights that reach this draw.
     let packed = u32(in.params.y + 0.5);
     // Pointers, never `let` copies: a copied set puts its lights in private
     // memory, which a dynamic index then reads back from scratch per pixel.
     let lset = &light_sets.sets[packed & 7u];
     let mask = packed >> 3u;
-    let n = normalize(in.normal);
+    let n = normalize(nr);
     let albedo = in.base.rgb * texel.rgb;
     let v = normalize((*lset).eye.xyz - in.world);
     // Wet: surfaces facing up darken and turn glossy.
@@ -454,8 +461,14 @@ fn shade_lit(in: LitOut, texel: vec4<f32>) -> vec4<f32> {
 @fragment
 fn fs_tri_lit(in: LitOut) -> @location(0) vec4<f32> {
     // Sampled unconditionally: textureSample requires uniform control flow.
-    let texel = textureSample(t_sprite, s_sprite, in.uv) * detail_texel(in.uv, in.tex);
-    let c = shade_lit(in, texel);
+    let base = textureSample(t_sprite, s_sprite, in.uv);
+    let surf = layered(in.uv, base);
+    let texel = vec4<f32>(surf.rgb, base.a) * detail_texel(in.uv, in.tex);
+    // The relief (derivatives: uniform control flow too).
+    let nr = layer_relief(in.normal, in.world, surf.w);
+    let lset = &light_sets.sets[u32(in.params.y + 0.5) & 7u];
+    let gain = layer_relief_gain(in.normal, nr, -normalize((*lset).sun_dir.xyz), (*lset).sun_dir.w);
+    let c = shade_lit(in, texel, nr, gain);
     if globals.look == 1u {
         return quantize_5551(c, vec2<u32>(in.clip.xy));
     }

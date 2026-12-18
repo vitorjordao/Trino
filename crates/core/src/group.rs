@@ -80,8 +80,12 @@ impl LoadState {
     }
 }
 
-/// How many groups a build can hold (boot included).
-pub const MAX_GROUPS: usize = 32;
+/// How many groups a build can hold (boot included). A slot is 16 bytes, so
+/// the table is 2 KiB on every platform; a lookup scans it linearly, a few
+/// times a frame at most. The asset pipeline refuses a manifest that
+/// declares more (`check_groups`), and a host that is handed more warns: a
+/// group past the table reads [`LoadState::Failed`] for good.
+pub const MAX_GROUPS: usize = 128;
 
 #[derive(Clone, Copy, Debug)]
 struct Slot {

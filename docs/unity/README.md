@@ -8,6 +8,10 @@ Nintendo 64 and the Nintendo 3DS.
 This page is the migration path, in the order you will need it. The same tables are in
 the editor: **Help › Coming from Unity**.
 
+Bringing over a game that already exists in Unity (its scenes, models, shaders, code and
+tests) is a project of its own: [MIGRATING.md](MIGRATING.md) is the step by step, and
+says which steps the engine cannot do yet.
+
 ![The Trino editor: Hierarchy on the left, Scene view in the middle, Inspector on the right, Assets and Console below](media/editor-overview.png)
 
 ## 1. Install and open a project (the Hub)

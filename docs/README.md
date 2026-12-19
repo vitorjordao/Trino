@@ -13,6 +13,7 @@ explain the engine by topic and link the detailed material instead of repeating 
 | [FEATURES.md](FEATURES.md) | you want to know what exists: every feature area, the API or file you touch, what each platform gets, pictures, links to the skill and the ADR |
 | [COOKBOOK.md](COOKBOOK.md) | you know what you want and need the API: decision tables and recipes whose code is copied from the engine's sources (a test keeps them equal) |
 | [unity/README.md](unity/README.md) | you come from Unity: what is the same in the editor (navigation, tools, menus), what each Unity concept is called here, with pictures and short clips |
+| [unity/MIGRATING.md](unity/MIGRATING.md) | you have a game in Unity and want it here as it is: the steps (record references, bring the content, port the code and the tests, prove parity), what works today and what is an open issue |
 | [ENTITIES.md](ENTITIES.md) | you are deciding where gameplay state lives: fixed game structs, `EntityStore`, scenes as nodes, rollback and hot reload, why there is no dynamic ECS |
 
 ## Guides

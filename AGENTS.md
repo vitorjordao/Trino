@@ -1523,7 +1523,7 @@ rebinding still works.
 | `templates/new-game/`, `templates/standalone/`, `templates/football/` | Scaffolds for `cargo xtask new` (in-repo crate / standalone project / the football template's overlay: console hosts with a scripted-match self-test, `trino.toml` gates, goldens, AGENTS.md) |
 | `docker/` | Toolchain/emulator images: `n64/` (libdragon), `ares/` (headless ares for tests) |
 | `tests/golden/` | Golden images: `pc/` (renderer), `n64/` (ares framebuffer) |
-| `docs/` | `README.md` (index), guides `ARCHITECTURE.md`, `ASSETS.md`, `PLATFORMS.md`, `HARDWARE.md`; `TESTING.md` (feature → test matrix); `unity/` (the migration guide for Unity users, its pictures and clips) |
+| `docs/` | `README.md` (index), guides `ARCHITECTURE.md`, `ASSETS.md`, `PLATFORMS.md`, `HARDWARE.md`; `TESTING.md` (feature → test matrix); `unity/` (the migration guide for Unity users, its pictures and clips; `MIGRATING.md`, the step by step for porting an existing Unity game, whose "not yet" steps name their issues) |
 | `docs/adr/`, `docs/plans/` | Architecture decisions (0007: RSP T&L; 0009: platform-aware authoring; 0015: water tiers); execution plans for big items; `docs/BACKLOG.md` ranked next steps |
 | `.github/workflows/` | `ci.yml`, `release.yml` |
 

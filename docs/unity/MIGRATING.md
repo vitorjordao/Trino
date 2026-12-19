@@ -1,0 +1,609 @@
+# Migrating a Unity game to Trino
+
+[README.md](README.md) is for your hands: what the editor shares with Unity and what each
+Unity concept is called here. This page is for a project: how to bring a game that
+already exists in Unity over to Trino **as it is**, with the same levels, the same feel
+and the same look.
+
+It comes from a study of a shipped Unity 6 (URP) platformer of about 327 thousand lines
+of C#, 7 scenes and 16 custom shaders ([#170](https://github.com/vitorjordao/Trino/issues/170)).
+Nothing in it is specific to that game.
+
+**Read this first.** Part of the path does not exist yet. Each step says what works
+today and what is missing, with the issue that tracks it:
+
+| Mark | Meaning |
+|---|---|
+| **Today** | The engine does this now |
+| **By hand** | No tool: you write or convert it yourself, and the step says how |
+| **Not yet** | Needs an engine feature that is an open issue; the step says what to do meanwhile |
+
+## The path at a glance
+
+| # | Step | What you get |
+|---|---|---|
+| 0 | [Decide what "the same" means](#0-decide-what-the-same-means) | Targets, tolerances, a go/no-go point |
+| 1 | [Freeze Unity and record references](#1-freeze-unity-and-record-references) | Numbers and pictures to compare against, while the Editor still runs |
+| 2 | [Create the Trino project](#2-create-the-trino-project) | A project that builds for the PC and the Web, pinned to an engine commit |
+| 3 | [Bring the content over](#3-bring-the-content-over) | Scenes, models, clips, materials, lights, colliders, audio, text |
+| 4 | [Port the code](#4-port-the-code) | The game logic in Rust, rules first |
+| 5 | [Port the tests](#5-port-the-tests) | The Unity suites as plain `cargo test` |
+| 6 | [Prove parity](#6-prove-parity) | A report that says where the port differs and by how much |
+| 7 | [Ship](#7-ship) | Packages for the PC and the Web |
+
+Do steps 0 to 2 in a day. Then build **one vertical slice** (the player in one short
+stretch of one level, with its camera, HUD and sound) through steps 3 to 6 before
+porting anything else. The slice tells you the two numbers no study can: how fast your
+code translates, and how far the result is from the original.
+
+## What ports and what does not
+
+| In your Unity project | In Trino | State |
+|---|---|---|
+| Pure C# rules (no `Transform`, no `Time`) and their EditMode tests | Rust modules and `#[test]` | **Today** |
+| Scenes and prefabs | `scenes/*.scene.ron`, `prefabs/*.prefab.ron` | **Not yet** as a tool ([#172](https://github.com/vitorjordao/Trino/issues/172), [#173](https://github.com/vitorjordao/Trino/issues/173)); **by hand** for small scenes |
+| Inspector fields on scene objects | Tags and `Entity::user` | **Not yet** for real data ([#174](https://github.com/vitorjordao/Trino/issues/174)); a side table meanwhile |
+| FBX models | glTF baked to TMDL | **Today**, one material per model ([#177](https://github.com/vitorjordao/Trino/issues/177)) and mirrored unless you flip X ([#171](https://github.com/vitorjordao/Trino/issues/171)) |
+| Skinned characters | Rigid skeleton, or smooth skinning with 2 weights | **Today** up to 32 joints; more is **not yet** ([#178](https://github.com/vitorjordao/Trino/issues/178)) |
+| Animator Controllers | `assets/anim/*.anim.ron` graphs | **By hand** |
+| Humanoid clips | Clips of the model's own skeleton | **By hand**: sample the bones in Unity (step 3.4) |
+| Bones moved from code, arm IK | Foot IK only | **Not yet** ([#179](https://github.com/vitorjordao/Trino/issues/179)) |
+| URP Lit / Unlit materials | `*.material.ron` | **Today**, lit per vertex; per-pixel linear light is **not yet** ([#185](https://github.com/vitorjordao/Trino/issues/185)) |
+| Custom shaders, Shader Graph | Material fields, or baked textures | **By hand**, case by case (step 3.5) |
+| Baked lighting, light probes | None | Redo with vertex colors, or keep the look real time |
+| Point and spot lights in scenes | `set_local_lights` from code | Scene component and spots are **not yet** ([#176](https://github.com/vitorjordao/Trino/issues/176)) |
+| Box, sphere, capsule, mesh colliders | The same shapes | **Today**; a rotated box collides as its bounding box ([#181](https://github.com/vitorjordao/Trino/issues/181)) |
+| Rigidbody player | A character controller (a box), or your own mover over shape casts | **Today** |
+| Rigidbody dynamics, joints, cloth | None | Simulate the few you need in the game |
+| Coroutines | Timers and sequences in your state | **By hand** (step 4.5) |
+| ScriptableObjects | RON or blob assets the game reads | **By hand**; typed tables are **not yet** ([#184](https://github.com/vitorjordao/Trino/issues/184)) |
+| uGUI built in scenes | `ui/*.ui.ron` screens | **By hand** |
+| uGUI built from code, animated | Draw calls from your game | **Today**; per-glyph text and clipping are **not yet** ([#196](https://github.com/vitorjordao/Trino/issues/196)) |
+| TextMeshPro / dynamic fonts | Bitmap fonts baked at one size | **Today**; scalable fonts are **not yet** ([#195](https://github.com/vitorjordao/Trino/issues/195)) |
+| AudioClips | WAV masters in the manifest | **Today**, mono; stereo is **not yet** ([#197](https://github.com/vitorjordao/Trino/issues/197)) |
+| Audio synthesized at run time | None | Render each sound to a WAV once, in Unity or outside it |
+| Localization tables | `assets/i18n/<lang>.ron` | **By hand**: one small converter |
+| PlayerPrefs | Versioned saves | **By hand**: write a new format |
+| PlayMode tests and bots | The headless test mode | **Today** |
+| Timeline, NavMesh, Terrain | None | Not planned |
+| Touch controls with several fingers | One pointer | **Not yet** ([#199](https://github.com/vitorjordao/Trino/issues/199)) |
+| WebGL build with your own page | The engine's page | **Not yet** ([#201](https://github.com/vitorjordao/Trino/issues/201)) |
+
+## 0. Decide what "the same" means
+
+Three decisions shape everything after them.
+
+**Targets.** Trino runs on the PC, the Web, the Nintendo 64 and the Nintendo 3DS, and the
+N64 is the design ceiling. A Unity game was not designed under that ceiling. Port it to
+the PC and the Web: your game crate may then use `std`, `Vec` and whatever layer keeps
+the code close to the original. A console version is a second project, after parity.
+
+**Tolerances.** The port cannot be bit-identical: Unity's contacts come from PhysX, its
+`Mathf` trigonometry is computed in double precision, and its light model is different.
+Agree on numbers before you start, or "it does not feel the same" never ends. The ones
+the study proposes:
+
+| What | How it is measured | Tolerance |
+|---|---|---|
+| Tuning numbers | Diff of the exported tables | Empty |
+| Positions | World position of every imported entity | 1 mm |
+| Math | Vectors recorded in Unity (step 1) | Same bits for algebra, 1 ULP for trigonometry |
+| Movement in the air | Trajectory per fixed step, same scripted input | 1 mm per step |
+| Movement in contact | The same | 2 cm |
+| Camera | Pose per frame | 1 cm and 0.1° |
+| Timing of events | Frame of a jump, a landing, a death | 1 frame |
+| Image | ΔE2000 and SSIM of the same camera | Per level (step 6) |
+
+**A go/no-go point.** The vertical slice. Write down now what result would make you stop.
+
+## 1. Freeze Unity and record references
+
+Everything here needs the Unity Editor running, so it has a deadline: the day the
+Editor version is uninstalled, or the project stops opening, the references can no
+longer be recorded. Tag the commit you record from.
+
+1. **A baseline.** Frame time, draw calls, triangles, memory, load time and package size
+   per level, on the machines you ship for.
+2. **Math vectors.** An EditMode test that writes inputs and outputs of every engine
+   function your rules call (`Mathf.SmoothDamp`, `Quaternion.Euler`, `AnimationCurve.
+   Evaluate`, `System.Random`…) to JSON. This is how you validate step 4.2 without
+   reading Unity's source.
+3. **Trajectories.** A PlayMode test that drives the player with scripted input through
+   a list of manoeuvres and writes position, velocity and state per `FixedUpdate`, and
+   the camera per frame.
+4. **Pictures and sound.** Fixed camera posts per level, a card of every material, every
+   UI screen in every language, the audio output in a few fixed situations.
+5. **Bot timelines.** If you have bots that finish a level or a boss fight, record what
+   they did and when.
+6. **The content export** (step 3).
+
+Commit the references to the new repository. From here on nothing in CI needs Unity.
+
+## 2. Create the Trino project
+
+```
+cargo xtask new my-game --standalone ~/games/my-game \
+    --git https://github.com/vitorjordao/Trino --rev <commit>
+```
+
+A standalone project depends on the engine at one commit. Move the commit on purpose,
+never by accident: a port compares against recorded numbers, and an engine change under
+it looks like a regression of yours.
+
+Inside the project `cargo trino <command>` runs the engine's tools on it (`cargo trino
+scene check`, `cargo trino build web`). [LEARNING_PATH.md](../LEARNING_PATH.md) walks
+through the rest.
+
+A layout that worked for the study's plan, for a large port:
+
+| Crate | Holds | Depends on |
+|---|---|---|
+| `umath` | Math with Unity's exact meaning (step 4.2) | `trino-core` |
+| `rules` | The pure rules and their tests, one module per C# file | `umath` |
+| `data` | Tuning tables converted from ScriptableObjects | `umath` |
+| `ukit` | Objects with a lifecycle, a transform hierarchy, the frame loop (steps 4.3, 4.4) | `umath` |
+| `play`, `shell` | Behaviours; services, UI, save, audio | the four above |
+| `game` | `impl Game`, scene changes | `play`, `shell` |
+
+One crate also works. Check early that the PC's hot reload accepts your layout.
+
+## 3. Bring the content over
+
+### 3.1 Coordinates
+
+Unity and Trino use the same frame: **Y up, metres, +Z forward, +X right, left-handed**.
+(`Camera3`'s doc comment says right-handed; the code does not agree, see
+[#171](https://github.com/vitorjordao/Trino/issues/171).)
+
+- **Positions and scales copy.** No axis swap, no sign change. Keep the hierarchy: both
+  engines compose `T·R·S` down the tree, so a non-uniform parent gives the same shear.
+- **Rotations change representation.** Unity stores a quaternion and shows Euler angles
+  applied Z, then X, then Y. A scene's `rot` is Euler degrees with `R = Rz·Ry·Rx`. Never
+  copy Unity's Euler angles: they match only for a rotation about one axis. From Unity's
+  local quaternion `(x, y, z, w)`:
+
+```
+m00 = 1 − 2(y² + z²)    m10 = 2(xy + zw)    m20 = 2(xz − yw)
+m21 = 2(yz + xw)        m22 = 1 − 2(x² + y²)
+m11 = 1 − 2(x² + z²)    m12 = 2(yz − xw)
+
+b = asin(clamp(−m20, −1, 1))
+if |m20| < 0.99999:   a = atan2(m21, m22)     c = atan2(m10, m00)
+else:                 a = atan2(−m12, m11)    c = 0
+rot = degrees(a, b, c)
+```
+
+- **Cameras:** `eye` is the position, `target` is the position plus the rotated +Z, `fov`
+  is vertical degrees in both engines.
+- **Directional lights:** `dir` is the rotated +Z (where the light points).
+- **Audit, do not trust.** After writing a scene, load it back, compute every entity's
+  world matrix and compare with Unity's `localToWorldMatrix`. One millimetre, or the
+  conversion has a bug.
+
+### 3.2 Scenes and prefabs
+
+The saved scene is the reference, not the editor script that generated it: a generated
+scene has usually been fixed by hand since.
+
+**Not yet:** the path is a pair of tools. A Unity Editor script exports, in batch mode,
+what only the Editor can resolve (prefab instances with their overrides, meshes built
+from code, clips, every serialized field) into a neutral format
+([#172](https://github.com/vitorjordao/Trino/issues/172)). `cargo xtask unity import`
+turns that into scenes, prefabs, models, materials and clips, and audits the result
+([#173](https://github.com/vitorjordao/Trino/issues/173)).
+
+Why not read the `.unity` YAML directly: it works for a flat scene of imported models. It
+does not for prefab overrides (a list of property paths against another file), for
+procedural meshes stored in `.asset` files, or for Humanoid clips.
+
+**By hand, today,** for a small scene: write the `.scene.ron` from a list of objects
+your own Editor script prints (name, parent, local position, quaternion, scale, model),
+converting rotations as above. The format is in [ASSETS.md](../ASSETS.md), and
+`cargo trino scene check` validates it.
+
+What a prefab instance can override is narrower than in Unity: `material`, `tint` and
+`visible` ([#175](https://github.com/vitorjordao/Trino/issues/175) adds child
+transforms, colliders and `props`). Unpack an instance that overrides more.
+
+### 3.3 Models
+
+1. Export each model to glTF (`.glb`). From an FBX, Blender is the usual route.
+2. **Mirror X before the bake.** Trino copies glTF's right-handed coordinates into its
+   left-handed world, so a model comes out mirrored. Unity's FBX importer negates X for
+   the same reason. Until the bake has the option
+   ([#171](https://github.com/vitorjordao/Trino/issues/171)), mirror the `.glb` with a
+   script (positions, normals, skeleton, clips, and the triangle winding).
+3. Declare it in `assets/manifest.toml` (`[models.<name>] file = "models/<name>.glb"`)
+   and check it: `cargo trino model inspect assets/models/<name>.glb`.
+
+Limits to plan for:
+
+| Unity | Trino today | Do |
+|---|---|---|
+| Several materials on one mesh | One texture and one material per model | Split the mesh per material ([#177](https://github.com/vitorjordao/Trino/issues/177)) |
+| 4 bone weights, any bone count | 32 joints; each vertex follows one, or 2 with `skinning = "smooth"` | Reduce the rig, or wait for the PC/Web tier ([#178](https://github.com/vitorjordao/Trino/issues/178)) |
+| Meshes built from code in the Editor | Nothing reads them | Export them from Unity as geometry ([#172](https://github.com/vitorjordao/Trino/issues/172)) |
+| Empties used as sockets | Lost at the bake | Keep their offsets in a table ([#180](https://github.com/vitorjordao/Trino/issues/180)) |
+| Blend shapes | None | Bake to clips, or drop |
+
+### 3.4 Animation
+
+- **Clips** travel in the model's `.glb`. A Unity **Humanoid** clip is stored as muscle
+  curves that only Unity evaluates: sample every bone's local transform per frame in the
+  Editor (`AnimationMode.SampleAnimationClip`) and export that. The skeleton is the same,
+  so there is no retargeting.
+- **Animator Controllers** become animation graphs (`assets/anim/<name>.anim.ron`):
+  states, parameters, transitions, 1D and 2D blends, layers with masks, clip events.
+  Rewrite them by hand and run `cargo trino anim check`. A controller that is only a
+  set of states played by name from code ports in minutes.
+- **Bones written from code** (a jaw, wings, squash and stretch, arms reaching a grip)
+  have no equivalent yet ([#179](https://github.com/vitorjordao/Trino/issues/179)).
+  Until then, draw a rigid character as separate models your game places, one per part.
+
+### 3.5 Materials and shaders
+
+There is no shader code. A material is a `*.material.ron` file whose fields every target
+evaluates. Start with the built-in shaders, which are most of a project:
+
+| URP Lit / Unlit property | Field | State |
+|---|---|---|
+| Base color, base map | `tint`, `texture` | **Today** |
+| Unlit | shading `Unlit` | **Today** |
+| Smoothness | `gloss` (highlights from local lights) | **Today** |
+| Emission up to 1 | `emissive` | **Today** |
+| Emission above 1 (HDR, feeding bloom) | — | **Not yet** ([#186](https://github.com/vitorjordao/Trino/issues/186)) |
+| Metallic | — | **Not yet** ([#186](https://github.com/vitorjordao/Trino/issues/186)) |
+| Tiling and offset | In the mesh's UVs | Bake into the mesh |
+| Scrolling UVs from a script | Water only | **Not yet** on other materials ([#186](https://github.com/vitorjordao/Trino/issues/186)) |
+| Normal map | — | Not planned; bake the detail into the texture or use `detail` |
+| Transparent, additive | Tint alpha below 255, `blend: Add` | **Today** |
+| Two sided | `double_sided` | **Today** |
+
+Then take each custom shader and ask, in this order:
+
+1. **Does an existing feature draw it?** A sky gradient is an `Unlit` dome with the
+   gradient in vertex colors. A flag in the wind is a dynamic mesh your game moves. A
+   light shaft is an additive cone. A bubble whose look does not depend on the view angle
+   is a billboard. Water is `water:`. Blended ground is surface layers. Fog bands are the
+   atmosphere.
+2. **Is it a material feature other games would want?** Then it is a named field with a
+   tier per platform, and an issue. The study produced these: flat-toned water
+   ([#189](https://github.com/vitorjordao/Trino/issues/189)), layers weighted by vertex
+   colors with world and triplanar projection ([#188](https://github.com/vitorjordao/Trino/issues/188)),
+   a silhouette behind a waterfall ([#190](https://github.com/vitorjordao/Trino/issues/190)),
+   a CRT screen ([#194](https://github.com/vitorjordao/Trino/issues/194)).
+3. **Does the result depend only on where the piece sits?** Then bake it: compute the
+   shader's UVs and masks once per placed piece and write them into the mesh and a
+   texture ([#191](https://github.com/vitorjordao/Trino/issues/191)).
+
+In the study 8 of 16 shaders fell in the first group, 6 in the second and 2 in the third.
+
+### 3.6 Light and post-processing
+
+This is where a URP game differs most, so measure it first.
+
+- **The model.** Trino computes the sun and the ambient per vertex, into 8-bit colors.
+  URP computes them per pixel in linear light, in HDR. A flat-shaded, vertex-colored
+  game looks the same; a game of large lit surfaces and bright emissives does not. A
+  per-pixel linear tier for the PC and the Web is [#185](https://github.com/vitorjordao/Trino/issues/185).
+  Until it lands, aim for "the same to a trained eye" and say so in step 0.
+- **Ambient.** Unity's gradient ambient has three colors; the scene's light has two (sky
+  and ground). A third is in [#187](https://github.com/vitorjordao/Trino/issues/187).
+- **Local lights** are set by the game each frame (8 on the PC and the Web), not placed
+  in the scene. Keep your lamps in a table, pick the nearest each frame, and add
+  hysteresis so none flickers at the edge of the budget. A scene component, spot lights
+  and the selection are [#176](https://github.com/vitorjordao/Trino/issues/176).
+- **Baked lightmaps and probes** do not exist. Bake the light into vertex colors in
+  Blender, or keep the scene real time.
+- **Post-processing** lives in the scene's settings: bloom, vignette, color grading by
+  LUT, SSAO and a tonemap (`Reinhard`, `Aces` or `AgX`). Unity's Neutral curve is in
+  [#187](https://github.com/vitorjordao/Trino/issues/187).
+
+### 3.7 Colliders
+
+| Unity | Scene collider | Notes |
+|---|---|---|
+| `BoxCollider` | `Box(size: ..)`, `offset` | `size` is the full size and `offset` the center, as in Unity |
+| `SphereCollider`, `CapsuleCollider` | The same shapes | A capsule stands on Y |
+| `MeshCollider` | `Mesh("models/<name>")` | With `collision = "visual"` or `"auto-hull"` on the model |
+| A slope made of a rotated box | `Ramp` | |
+| `isTrigger` | `trigger: true` on the collider, read with `TriggerTracker` | |
+| Layers and the collision matrix | Layers (`cargo trino physics layers`) | |
+
+A **rotated box** collides as its world bounding box today
+([#181](https://github.com/vitorjordao/Trino/issues/181)). Convert it to a ramp when it
+is one, or to a mesh collider of 12 triangles.
+
+Then prove the floor is the floor: cast rays down on a 0.5 m grid along each level in
+both engines and compare the heights. A 5 mm step changes a jump.
+
+### 3.8 Audio
+
+- Every sound and track is a **WAV master** declared in the manifest (`[sounds.*]`,
+  `[music.*]`). Stereo is averaged to mono ([#197](https://github.com/vitorjordao/Trino/issues/197)).
+- If the Unity project only has Ogg or MP3, go back to the originals: decoding and
+  encoding again loses quality twice.
+- Sounds your game **synthesizes at run time** must become files. Run the synthesis code
+  once, outside the game, and write one WAV per sound and variant.
+- Mixer groups map to buses (music, sfx, voice, ambience, ui) with ducking and a
+  low-pass. A high-pass, pausing one bus and panning music are in
+  [#198](https://github.com/vitorjordao/Trino/issues/198).
+
+### 3.9 UI
+
+- A UI laid out in scenes ports to `ui/*.ui.ron` screens: overlays, stacks, grids, lists
+  and scroll boxes, focus navigation, safe areas, text keys. Check with `cargo trino ui
+  check` and look with `cargo trino ui shot`.
+- A UI **built from code** with its own animation (springs, tilted letters, comic
+  panels) ports better as code: draw it from your game with sprites and text, and keep
+  the layout math, which is pure and portable. Shapes Unity generated into textures at
+  run time become PNGs a tool bakes with the same math.
+- Text bakes at one pixel size and draws crisp at integer scales. For a UI with a
+  continuous scale, bake the sizes you use, until scalable fonts
+  ([#195](https://github.com/vitorjordao/Trino/issues/195)). Outlines and per-letter
+  transforms are in [#196](https://github.com/vitorjordao/Trino/issues/196).
+- Unity's built-in font (`LegacyRuntime.ttf`) belongs to Unity. Replace it.
+
+### 3.10 Localization and saves
+
+- Convert your string tables to `assets/i18n/<lang>.ron` with stable ids. If your tables
+  are keyed by the source-language text, generate the ids and keep a map for the code
+  translation. `cargo trino i18n check` finds missing keys and glyphs.
+- `PlayerPrefs` has no equivalent. Write a versioned save struct with a migration path,
+  and give checkpoints and collectibles stable ids (a hierarchy path does not survive
+  the import).
+
+### 3.11 Inspector fields
+
+A Unity level is geometry plus hundreds of numbers typed into Inspectors: this patrol's
+speed, that vine's length, which door this key opens. A scene entity carries a name,
+tags and one `u32`.
+
+**Not yet:** typed game data on entities, with references between them and an Inspector
+generated from a schema ([#174](https://github.com/vitorjordao/Trino/issues/174),
+[#175](https://github.com/vitorjordao/Trino/issues/175)).
+
+**Meanwhile:** export the fields to a side file per scene, keyed by entity name, and
+load it next to the scene. Keep entity names unique. The editor will not show the
+values, so plan to move them once the feature lands.
+
+## 4. Port the code
+
+### 4.1 Rules first
+
+Port, do not rewrite. Keep one Rust file per C# file, with the same names in
+`snake_case`, so a reviewer reads the two side by side.
+
+Start with the classes that touch no `Transform`, no `GameObject`, no physics and no
+`Time`: jump arcs, pendulums, patrol brains, boss patterns, layout math. They port
+almost mechanically, their EditMode tests port with them (step 5), and they carry the
+game's balance. In the study that was 253 files with 1,501 test cases.
+
+When a ported test fails, the difference is real: fix the port or write down why the
+expected value changed. Never change it silently.
+
+### 4.2 A math layer that means what Unity means
+
+Do not map `Mathf` to the nearest function with the same name. Write a small crate with
+Unity's meaning and validate it against the vectors of step 1:
+
+| Unity | What bites |
+|---|---|
+| `Mathf.Lerp`, `Vector3.Lerp`, `Quaternion.Slerp` | `t` is clamped to 0..1; the `Unclamped` variants are not |
+| `Mathf.SmoothStep(a, b, t)` | Clamps `t`, then interpolates |
+| `Mathf.Sign(0)` | 1, not 0 |
+| `Mathf.RoundToInt` | Rounds half to even |
+| `Mathf.SmoothDamp` | A critically damped spring with its own approximation of `exp`, a speed cap and an overshoot guard |
+| `Mathf.Sin`, `Cos`, `Atan2`… | Computed in double precision and converted; the core's fast approximations differ |
+| `Quaternion.Euler` | Z, then X, then Y, in degrees |
+| `Vector3.normalized` | Returns zero below a length of 1e-5 |
+| `AnimationCurve.Evaluate` | Cubic Hermite, tangents scaled by the key interval, weighted keys, wrap modes |
+| `System.Random(seed)` | .NET's subtractive generator: a level generated from a seed needs the same one |
+
+Use `Vec2` and `Vec3` from `trino-core` so nothing converts at the renderer's border.
+General-purpose helpers are planned for the core
+([#183](https://github.com/vitorjordao/Trino/issues/183)); they will not promise Unity's
+bits, so a port keeps its own layer.
+
+**Write these functions from their published definitions and your recorded vectors,
+never from Unity's source** (see [Licenses](#licenses)).
+
+### 4.3 The frame loop
+
+`Game::update(input, audio, dt)` runs once a frame with the measured `dt`. Unity runs
+`FixedUpdate` at a fixed step (0.02 s by default), then `Update`, then coroutines, then
+animation, then `LateUpdate`. If your movement integrates in `FixedUpdate`, every jump
+distance in your level design was measured with that step: keep it.
+
+```
+frame(dt_real):
+    unscaled_dt = min(dt_real, max_step)
+    dt = unscaled_dt * time_scale
+    apply pending spawns: awake, on_enable, then start
+    acc += dt
+    while acc >= fixed_dt:
+        fixed_update of every behaviour, in execution order; move bodies; triggers
+        acc -= fixed_dt
+    update, in order
+    coroutines
+    animation
+    late_update, in order
+    apply pending disables and destroys
+render: read the state, interpolate bodies by acc / fixed_dt, change nothing
+```
+
+Pause and hit-stop stay what they were (writes to the time scale), and whatever read
+`Time.unscaledDeltaTime` reads `unscaled_dt`. A `FixedStep` helper for the accumulator
+is planned ([#182](https://github.com/vitorjordao/Trino/issues/182)).
+
+### 4.4 MonoBehaviours
+
+Trino has no components with behaviour, and will not grow them
+([ENTITIES.md](../ENTITIES.md) explains why). You choose per system:
+
+- **A compatibility layer in your game** when you want the code to keep its shape: a
+  `World` of objects with a generational id, one `Vec<T>` per behaviour type, active
+  flags, a transform hierarchy, creation and destruction applied at fixed points of the
+  frame, and an execution order generated from your `[DefaultExecutionOrder]`
+  attributes. `EntityStore` stays what draws and collides, linked by `Entity::user`.
+  This costs a few thousand lines once and makes the rest a translation.
+- **Idiomatic state** when a system is small or you want it on a console later: one
+  struct, arrays, an explicit update. [COOKBOOK.md](../COOKBOOK.md) has the patterns.
+
+| Unity | In the port |
+|---|---|
+| `Awake`, `OnEnable`, `Start`, `OnDisable`, `OnDestroy` | Methods your layer calls at the same points |
+| `GetComponent<T>()`, `FindObjectsOfType<T>()` | A lookup in the per-type tables |
+| `Instantiate`, `Destroy` | Queued, applied at the frame's fixed points |
+| `transform.position`, `localPosition`, `Rotate` | Your layer's transform, same meaning |
+| `UnityEvent`, C# events | A typed event queue drained at one point of the frame |
+| `DontDestroyOnLoad`, singletons, statics | Fields of a `Services` struct that outlives a scene change |
+| `[RuntimeInitializeOnLoadMethod]`, `sceneLoaded` | Explicit calls, in a fixed order, when you change scene |
+| `SceneManager.LoadScene` | Drop the world, ask for the level's asset group, rebuild from the scene |
+
+### 4.5 Coroutines
+
+There are two ways, and a large project should try both on two real coroutines before
+choosing:
+
+| | Phased sequences | `async fn` on a tiny executor in the game |
+|---|---|---|
+| Shape | A table of steps `(duration, action)` and a cursor in your state | Almost the C# line for line; `yield return null` becomes `next_frame().await` |
+| Snapshots, replays, state hash | Yes: the cursor is plain data | No: the future is opaque |
+| Hot reload | Keeps running | Restarts the scene |
+| Cost | Rewriting each routine | Writing the executor once |
+
+A fight or a cutscene that must replay from a recording wants the first. A long scripted
+death scene that nothing else depends on may take the second.
+
+### 4.6 ScriptableObjects
+
+Convert each `.asset` to a RON file and generate Rust constants from it. Derive field
+names one to one (`_fallSpeed` becomes `fall_speed`) and make the converter fail on a
+field with no destination. Carry the asset's version; refuse an old one instead of
+porting its upgrade code. The proof is a field-by-field diff against the YAML.
+
+A manifest kind for typed tables, with a `diff` for pull requests and live tuning on the
+PC, is [#184](https://github.com/vitorjordao/Trino/issues/184).
+
+### 4.7 Physics and the player
+
+Trino has no rigid-body solver. What it has is deterministic: a static world, rays,
+shape casts (sphere, capsule, box), overlaps, triggers and a character controller.
+
+- A **`CharacterController`-based player** ports to the engine's controller if its feel
+  can change a little: the body is a box and the rules are the engine's.
+- A **Rigidbody player whose velocity your code writes** should keep your code. Build a
+  kinematic mover in the game: sweep a capsule with `shape_cast`, slide, probe the
+  ground the way your motor did, add the velocity of the platform underfoot. Then your
+  motor's math ports unchanged and the trajectories of step 1 decide when it is right.
+  Getting out of a solid that moved into the body needs a penetration query that is
+  [#181](https://github.com/vitorjordao/Trino/issues/181).
+- **Kinematic bodies moved by script** (platforms, doors, most enemies) are positions
+  your code already computes.
+- **Truly dynamic bodies** are usually few. A rolling boulder is a sphere on a path with
+  gravity and a calibrated bounce; a falling platform is a timer and an acceleration.
+- `OnTriggerEnter` and `OnCollisionEnter` become events your mover and `TriggerTracker`
+  publish.
+
+### 4.8 Input
+
+Declare your actions with the engine's action map, keep the bindings, and use the pad
+family for button glyphs in text. Vibration patterns are a small sequencer over the
+platform's rumble. More than one finger on a touch screen is
+[#199](https://github.com/vitorjordao/Trino/issues/199).
+
+## 5. Port the tests
+
+| Unity | Trino |
+|---|---|
+| EditMode `[Test]`, `[TestCase]` | `#[test]` beside the rule it checks |
+| PlayMode `[UnityTest]` | The headless test mode: `trino_runner_pc::headless::Headless` steps your game with no window, a manual clock and offline audio |
+| `Time.captureDeltaTime`, time scale tricks | A fixed `dt` per step |
+| A bot that calls the player's motor | A function that reads the game's state and returns input, stepped by `Headless` |
+| `-batchmode -runTests` | `cargo test`, or `cargo trino headless run` |
+| A screenshot or video recorder | The headless recorder (PNG frames, GIF, WAV) |
+| A recorded session | A `TREC` input recording, checked by state hash (`cargo trino replay check`) |
+
+Notes from the study:
+
+- A PlayMode suite that took hours runs in minutes: nothing waits for a wall clock.
+- Drive the bot through **input**, not through the motor's internals, and you also test
+  the path from a button to an action, which the Unity bots skipped.
+- Hash only what decides the simulation (bodies, timers, the random generator), field by
+  field, and keep one green recording per level and per fight as a regression test.
+- Generate a list of every Unity test with its state (ported, in progress, not
+  applicable and why), and let CI hold it.
+- Comparing a frame with a committed image from a game's own test needs helpers that
+  live in the engine's tools today ([#202](https://github.com/vitorjordao/Trino/issues/202)).
+
+## 6. Prove parity
+
+Build the comparison once, in the new repository, and let `cargo test` run it against
+the references of step 1.
+
+1. **Tables:** tuning and text, by diff.
+2. **Positions:** the audit of step 3.1.
+3. **Trajectories:** replay the scripted input headless and compare per step. Plot the
+   error over time: a constant offset is a setup bug, a growing one is integration, a
+   jump is a contact.
+4. **Timelines:** the bots finish under the same limits (total time, longest quiet gap).
+5. **Images**, in levels, so a failure names its cause:
+
+| Level | What is compared | It isolates |
+|---|---|---|
+| A | One material on a sphere and a plane | The material conversion |
+| B | One camera post, flat materials | Geometry and placement |
+| C | The same post with materials, light and post-processing | The light model |
+| D | A whole level, by eye, side by side | Everything |
+
+Keep a list of what differs on purpose. When the port is done that list, with the
+numbers, is the proof.
+
+## 7. Ship
+
+- **PC:** `cargo trino package pc` builds the Linux, Windows and macOS packages, with
+  `--itch` and `--steam` ([SHIPPING.md](../SHIPPING.md)).
+- **Web:** `cargo trino build web` writes a folder to serve, WebGPU with a WebGL2
+  fallback. A page of your own, a zip for itch.io and a demo that packs only some levels
+  are [#201](https://github.com/vitorjordao/Trino/issues/201).
+- **Phones in the browser** need multi-touch
+  ([#199](https://github.com/vitorjordao/Trino/issues/199)) and the display density
+  ([#200](https://github.com/vitorjordao/Trino/issues/200)).
+- Measure against the baseline of step 1 before you announce anything.
+
+## What belongs to the engine and what stays in your game
+
+When the port needs something Trino lacks, ask who else would use it.
+
+- **To the engine:** what any game wants and every target can answer, even if the answer
+  on a console is "no effect" (a material field, a collider shape, an input source, a
+  tool). Open an issue with the tier per platform.
+- **In your game:** what only a Unity port wants (the component lifecycle, coroutines,
+  `Mathf`'s quirks, .NET's random generator). It is the debt of where the code came
+  from, and it can be retired system by system after parity.
+
+## Licenses
+
+- Your content is yours: scenes, models, textures, audio and the C# you wrote.
+- Unity's packages are licensed for use with Unity. Do not copy code, shaders, fonts or
+  textures from the engine, URP or any package into the port. That includes
+  `LegacyRuntime.ttf`, the default materials and textures, and sample assets.
+- Unity's C# reference source is published for reading only. Write the functions you
+  need from the public documentation and from values you recorded in your own project.
+- Check every third-party asset again: a license bought for a Unity project may not
+  cover another engine.
+
+## Checklist
+
+- [ ] Targets, tolerances and the stop condition are written down
+- [ ] The Unity commit is tagged; baseline, vectors, trajectories, pictures and bot
+      timelines are recorded and committed
+- [ ] The project builds for the PC and the Web at a pinned engine commit, with CI
+- [ ] The math layer passes every recorded vector
+- [ ] The pure rules and their tests are ported
+- [ ] One scene imports with every entity within 1 mm
+- [ ] The vertical slice runs, with a parity report, and the decision to go on is made
+- [ ] Each level: content, mechanics, tests, a green recording, pictures at the agreed level
+- [ ] Performance is at or above the baseline
+- [ ] Packages built from the port; the list of intended differences is published

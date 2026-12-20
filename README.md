@@ -389,6 +389,8 @@ The ranked list is [docs/BACKLOG.md](docs/BACKLOG.md). In short:
   with pictures.
 - [docs/COOKBOOK.md](docs/COOKBOOK.md): which API to use for what, with recipes copied
   from the engine's own sources.
+- [docs/unity/MIGRATING.md](docs/unity/MIGRATING.md): porting a game that already exists
+  in Unity, step by step, with what the engine cannot do yet.
 - [docs/unity/README.md](docs/unity/README.md): coming from Unity: what is the same, what
   each Unity concept is called here.
 - [docs/README.md](docs/README.md): the index of guides, ADRs and plans.

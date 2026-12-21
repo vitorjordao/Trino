@@ -1268,7 +1268,10 @@ since #122.
     bounding box, a ramp turned off the axes as its nearest direction.
   - **Penetration:** `penetration` on `Solid`, `StaticWorld`, `World`, `CellWorld` and
     `MeshInstance` (`penetration_meshes`), `deepest`: the unit normal out and the depth
-    (`docs/COOKBOOK.md` › push a body out). `ShapeHit` did not change.
+    (`docs/COOKBOOK.md` › push a body out; a mesh's contact is the deepest triangle the
+    body is in front of, else the nearest way out, so a thin closed slab pushes out the
+    face the body came from). `ShapeHit` did not change. A cast that starts in exact
+    contact hits only when it moves into the face (aligned and turned alike, ADR §18).
   - **The controller still collides with the bounds** (both scalars); nothing is new in
     `Fx`.
   - **TSCN v10:** the physics section stores each turned box's axis and halves; v9 and v8
@@ -1278,8 +1281,8 @@ since #122.
     editor draws turned prisms and words the path in the Inspector.
   - **Self-test:** the `physics` step's turned venue (`PHYSICS_YAW_HASH`, the
     `TRINO_PHYSICS_YAW_COST:` line) and the `physics casts` step's turned casts
-    (`PHYSICS_YAW_CAST_HASH`, not on the N64). Pinned from the PC run; the five older
-    hashes did not move.
+    (`PHYSICS_YAW_CAST_HASH`, not computed on the N64: assigned there, and the log says so).
+    Pinned from the PC run; the five older hashes did not move.
 
 - **Gamepad families (2026-10-19, #86 item 7, ADR 0028):** `trino_core::pad` —
   `PadFamily { Xbox, PlayStation, Nintendo, EightBitDo, Generic }` detected from USB ids

@@ -383,8 +383,10 @@ let pinched = world.penetration(shape, at, LAYER_ALL, &mut []) > 0;
 ```
 
 Move by the depth plus a small skin (a move of exactly `depth` only touches). A
-one-way box never pushes. Against a mesh use `penetration_meshes` (the deepest triangle
-of each mesh; it pushes toward the triangle's front). `cargo xtask physics query <scene>
+one-way box never pushes. Against a mesh use `penetration_meshes` (one contact per
+mesh: the deepest triangle the body is in front of, so a thin closed slab pushes the body
+out of the face it came from; a body behind every triangle, under a one-sided floor or
+inside a closed mesh, takes the shallowest, the nearest way out). `cargo xtask physics query <scene>
 --penetration capsule:0.3,1.2 x,y,z` prints the contacts and the deepest from the shell.
 
 ### Play an animation graph

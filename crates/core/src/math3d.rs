@@ -17,8 +17,10 @@ pub fn sin(x: f32) -> f32 {
     } else if r < -PI {
         r += TAU;
     }
-    // Parabolic approximation refined with a quartic term
-    // (max error ~1e-4 over the range).
+    // Parabolic approximation refined with a quartic term (max error
+    // 1.09e-3 over the range, measured on a 360 000-angle sweep; the
+    // `(sin, cos)` pair is up to 1.0e-3 off unit length; see
+    // docs/adr/0035-physics-2.md §17).
     const B: f32 = 4.0 / PI;
     const C: f32 = -4.0 / (PI * PI);
     let y = B * r + C * r * if r < 0.0 { -r } else { r };

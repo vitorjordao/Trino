@@ -461,7 +461,8 @@ Measured before deciding:
   record (a box and nothing else).
 - **A turn about Y written alone gives exact zeros** in the matrix
   (`Mat34::from_rotation_scale_translation` skips sin/cos for a `+0.0` angle), and the
-  core's `sin` gives ~1e-6 at a quarter turn (its error is ~1e-4 elsewhere).
+  core's `sin` gives ~1e-6 at a quarter turn (its error is up to 1.09e-3 elsewhere,
+  measured over the whole circle: §17's table).
 - **Who reads `Solid::aabb` as "the box":** the grid (`span`, `grid_shape`,
   `grid_cell_size`), `Probe::Bounds`, the controller (`From<&Solid> for Surface<f32>`),
   `CellWorld::cells_under`, `physics check`, the editor's gizmos, castle64.
@@ -505,10 +506,35 @@ Measured before deciding:
 - **From code:** `Solid::yawed(center, half, yaw_radians, layer)` for a game's moving
   solids (the same sense as `transform.rot.y`), and `Solid::with_yaw` (a ramp and
   `Yaw::NONE` leave the solid as it is). The core's `sin` and `cos` are polynomials
-  (~1e-3 off, `sin(π)` is ~1e-6, not 0): hence the `1e-4` tolerance above, and tests
-  against analytic numbers use 2e-3 (5e-3 for halves under a scale), while tests that
-  compare two engine paths (grid against scan, BVH against brute force, baked against
-  gathered) stay `==`.
+  (up to 1.09e-3 off, `sin(π)` is ~1e-6, not 0): hence the `1e-4` tolerance above, and
+  tests against analytic numbers use 2e-3 (5e-3 for halves under a scale), while tests
+  that compare two engine paths (grid against scan, BVH against brute force, baked
+  against gathered) stay `==`.
+- **What the approximations cost (measured).** The core's `sin` and `cos` are a
+  polynomial, and `sqrt` is a bit-trick plus Newton steps. Over the whole circle (360 000
+  angles) and `sqrt` over 1e-4..20:
+
+  | | worst case |
+  |---|---|
+  | `\|sin − sin_exact\|`, `\|cos − cos_exact\|` | **1.09e-3** (not ~1e-4: `math3d.rs` and this ADR said so until a review measured it) |
+  | `\|(sin, cos)\| − 1` | up to 1.0e-3 |
+  | the angle a stored `(ax, az)` encodes, in the folded range ±45° | up to **0.063°**: 1.1 cm at the tip of a box 10 m long on each side of its centre |
+  | `sqrt`, relative | 4.75e-6 (a "unit" normal is unit to ~5e-6) |
+
+  `Yaw` folds and renormalises the direction it is given (`Yaw::new`), so a stored
+  direction is unit up to the `sqrt`'s 5e-6 whatever the polynomial returned; what the
+  polynomial costs is the *angle*, not the length. Two ways to build a turn differ in
+  the halves: `Solid::yawed` (a game's own solids) renormalises, so a 2 m half stays
+  2.000; `box_turn` (an entity's matrix) multiplies the halves by the matrix columns'
+  length so the box matches what the renderer draws with the same matrix, and a matrix
+  built by `Mat34::from_rotation_scale_translation` has columns up to 1.001 long at 45°
+  (`sin² + cos² = 1.002` there): a 2 m half becomes 2.002 and the 0.5 m half 0.5005. The
+  same box authored as a scene entity is up to 2 mm longer per 2 m half than the one a
+  game builds with `Solid::yawed`; neither is "more right" than the 1.1 cm the angle can
+  be off at 10 m. The turned *tests* are exact for the numbers they store (the same box
+  in `overlaps_shape`, `penetration`, casts and rays); what is approximate is which box
+  that is. Tests of the engine's answers against analytic numbers therefore use 2e-3
+  (5e-3 for halves under a scale); tests that compare two engine paths use `==`.
 - **Ramps, spheres and capsules as level solids** are untouched: a ramp turns to the
   nearest world direction (§4), round colliders are their box (the module's rule).
 - **The controller** converts a `Solid` by its bounds, as before, on both scalars. Its
@@ -532,7 +558,24 @@ Y-capsule's axis are unchanged.
 | Box cast | swept separating axes over five axes: X, Y, Z (the cast box's faces, the order of the aligned cast), `(ax, az)`, `(−az, ax)`. Two boxes that share the Y axis have no other: the edge cross products are these five. The radii along X, Y and Z are the cast box's plus the solid's bounds' halves, so the test agrees with the bounds cut. Entry is the latest over the axes, the normal that axis against the motion; ties keep the first axis in that order. A cast that starts overlapping (`overlaps_shape`) is `inside` | ~30 products, 5 quotients; cheaper than the round shapes |
 | `overlaps_aabb` (and every `Probe::Aabb`) | the bounds test already separates on X, Y and Z; then the two turned axes | 12 products |
 | `overlaps_shape` | box: as above; round: the closest-point test in the local frame | 4–12 products |
-| Triggers | `TriggerTracker::track`, `CellWorld::track` call `Solid::overlaps_aabb` (they compared bounds); `track_in` already did | as `overlaps_aabb` |
+| Triggers | `TriggerTracker::track`, `CellWorld::track` call `Solid::overlaps_zone`: the box, whatever its kind (a ramp-kind solid used as a zone is its box, as before turned boxes), exact when the box is turned. `track_in` goes through the grid's `overlap_aabb`, which has always taken a ramp's wedge | as `overlaps_aabb` |
+
+- **A cast that starts in exact contact (one rule, both paths).** A cast hits where the
+  swept shape's *open interior* meets the solid's: a shape that rests exactly on a face
+  and moves along it or away from it has an exit time of 0 and never enters, so it is
+  free; one that moves into the face is `t = 0` with that face's normal (and `inside`
+  false: touching is not overlapping, §2). This holds for the aligned slab test
+  (`sweep_open`, which the sphere's face slabs use as well) and for the turned box's five
+  axes alike, for every shape. Before, the aligned test accepted a start on the boundary
+  (a box sliding on an aligned box was blocked at `t = 0` with no normal), and the turned
+  one took an exit time of exactly 0 as a hit with the first axis's normal (a box
+  leaving a turned box's top diagonally was blocked at `t = 0` by a side face it did not
+  touch). A sphere that only grazes an edge cylinder or a corner (a chord under 1e-4 r)
+  is not a contact either. `PHYSICS_CAST_HASH` did not move: the self-test's casts do
+  not start in contact. Tests: `a_cast_from_exact_contact_slides_and_leaves_at_every_yaw`
+  (yaw 0, 0.57° and 30°; box, sphere and capsule; sliding, leaving, entering),
+  `casts_from_contact_are_the_same_in_the_grid`, and the turned-crate jump-off.
+  Mesh casts (triangles, §10) keep their own contact rule and are not changed here.
 
 - **Y-capsules need no new algorithm** because of §17's yaw-only decision. Under a
   full orientation the capsule tilts in the box's frame: the sum of a box and a tilted
@@ -577,8 +620,14 @@ Y-capsule's axis are unchanged.
   "Touches" is exact in the arithmetic, not in `f32`: the normal comes from the core's
   `sqrt` (a unit vector within 1e-5) and a shape moved by exactly `depth` can still
   overlap by a rounding (~1e-6). A game moves by `depth` plus its contact skin (`SKIN`),
-  as the controller does; the tests move by `depth + 1e-4` (`2e-3` for a turned box,
-  whose `sin` and `cos` are the core's).
+  as the controller does. The tests move by `depth + 2e-6` and require the body to
+  overlap at `depth − 1e-4` and along every sampled direction at that distance: over
+  4 000 random solids (aligned, turned and ramps, three round and box shapes) the extra
+  move that frees the body was at most 1.8e-7 and at least −1.3e-5, so the window is a
+  few ulp of 5 above and 7× the sqrt's error below. (An earlier version allowed 2e-3 for
+  a turned box on the ground that its `sin` and `cos` are the core's; that was wrong:
+  `penetration` and `overlaps_shape` read the same stored `Yaw`, the polynomial changes
+  *which* box it is and not how the two agree.)
   The world queries follow `overlap_shape`: ascending by index, the lowest kept in a
   short buffer, the count returned, grid equal to scan. `Some` exactly when
   `overlaps_shape` is true (the query calls it first), except one-way boxes.
@@ -606,8 +655,27 @@ Y-capsule's axis are unchanged.
   inside, the first face in the polytope's list on ties; a box by the smallest overlap
   over `Convex::axes` (the same axes as §10's box cast).
 - **One-way boxes report none.** A body passing up through one overlaps it on purpose.
-- **Meshes: one contact per mesh, the deepest triangle's** (the lowest triangle on
-  ties; the BVH equals the brute force). Per triangle, with `n` its winding normal,
+- **Meshes: one contact per mesh, a front triangle's, else the nearest way out.** A
+  triangle is a *front* contact when the centre is in front of its plane (`s >= 0`) and a
+  *behind* contact otherwise. The contact is the **deepest front** one (the lowest
+  triangle on ties; the BVH equals the brute force); with no front contact, the
+  **shallowest behind** one. Taking the deepest triangle regardless picked the far
+  face of a thin closed mesh: a sphere of r 0.5 centred 0.3 above the top of a closed
+  slab 0.05 thick has the top face 0.20 deep (up) and the bottom face 0.85 deep (down),
+  and was pushed down through the slab. Now:
+  - a closed mesh, centre outside it: the face it came from is in front, the far faces
+    are behind it, so the near face wins at any thickness (a 1 cm plank, from above or
+    from below);
+  - a one-sided floor and a centre that sank under it: no front contact, the behind one
+    pushes it back up (the old behaviour, kept);
+  - the centre *inside* a closed mesh: every face is behind, and the shallowest is the
+    nearest face, the shortest way out;
+  - a concave corner of one mesh (floor and wall): both are front contacts, the deepest
+    wins and the loop's next round takes the other (ties: the lowest triangle);
+  - across meshes (`penetration_meshes`): a front contact beats a behind one, then the
+    deepest front or the shallowest behind, the lowest mesh on ties.
+
+  Per triangle, with `n` its winding normal,
   `s` the centre's signed distance from its plane and `e = seg·|n.y|`:
   - the centre in front of its closest point `q` on the triangle (extruded by the
     capsule's half segment): `normal = (c − q)/|c − q|`, `depth = r − |c − q|`;
@@ -641,10 +709,19 @@ Y-capsule's axis are unchanged.
   are refused.
 - **A scene without a turned box bakes the same bytes as v9 but for the version
   word.** A test pins the interior scene's section (its FNV from before the change).
-- **Validation at parse:** the table fits, indices ascend and are in range, the four
-  floats are finite (`SectionError::BadYaw` otherwise). The bake refuses more than
-  65 535 turned boxes (`SectionError::Buffer`), the header's `u16`. A damaged record cannot index anything: the tests are arithmetic.
-  The existing fuzz target (`physics_section`) covers it and calls the new queries.
+- **Validation at parse**, each with its own `SectionError`: the table fits and indices
+  ascend and are in range, the four floats are finite (`BadYaw`); the direction is a unit
+  vector, `|ax² + az² − 1| <= 1e-4` (`YawNotUnit`: the core's `sqrt` leaves a baked
+  direction unit to ~1e-5, a larger error would scale the box's halves and bounds);
+  canonical, `ax > 0` and `−ax < az <= ax` (`YawNotCanonical`: equal boxes have equal
+  bits, and the queries assume `ax >= 0.707`); the halves are not negative
+  (`YawNegativeHalf`); and the record's solid is not a ramp (`YawOnRamp`: a ramp's slope
+  goes to a world direction, §4; the writer refuses a turned ramp with the same error).
+  The bake refuses more than 65 535 turned boxes (`SectionError::Buffer`), the header's
+  `u16`. A damaged record cannot index anything: the tests are arithmetic. The existing
+  fuzz target (`physics_section`) covers it and calls the new queries; the seeds
+  `turned_v10_not_unit`, `_not_canonical`, `_negative_half` and `_on_ramp` are the
+  damaged copies, and `scene_nodes.rs` pins that each is refused.
 
 ### 21. Determinism and the contracts
 
@@ -667,14 +744,29 @@ Y-capsule's axis are unchanged.
     and penetrations against turned boxes, a ramp and the rock. It runs where §15's
     casts run (PC, the Web, Azahar). On the N64 it is left out for the same reason
     unless the base console's heap gate still passes with it.
-  Both are pinned from the PC's run (`0x3c33356c`, `0x55304d43`). They are claimed for
-  other targets only where an emulator has printed them (§23).
+  Both are pinned from the PC's run (`0x3c33356c`, `0x09a01739`). They are claimed for
+  other targets only where an emulator has printed them (§23). `PHYSICS_YAW_CAST_HASH`
+  was first pinned as `0x55304d43`, before the mesh penetration rule of §19 (a front
+  contact before a deeper one behind): the rock's penetrations are in that hash and the
+  rule changes which triangle a body that is deep in the rock meets, so it moved to
+  `0x09a01739` (the 31 turned-box hits did not change). It is new in this change and
+  was never on `main`; the five older hashes did not move with either rule.
+- **On the N64 `PHYSICS_YAW_CAST_HASH` (and `PHYSICS_CAST_HASH`) are assigned, not
+  computed:** the `physics casts` step leaves the casts out there (their code is heap on
+  the base console, §15), so `p.yaw_cast_hash = PHYSICS_YAW_CAST_HASH` and the
+  comparison with the constant proves nothing about the casts on that target. The
+  self-test's log says so (`TRINO_STEP:physics casts: ... hash and yaw below are the
+  pinned values, not computed here`). `PHYSICS_YAW_HASH` is computed on every target.
 - **`f32` against `Fx`:** nothing new to compare (§18).
 
 ### 22. Tools and the editor
 
 - **`physics check`** lists, per collider, the path it takes: `box`, `yawed` (with its
-  angle), `one-way`, `wedge`, `mesh`, `trigger`, or `bounds` with the reason (`tilted`,
+  angle as authored; a box repeats every 90°, so the engine stores the turn folded to
+  ±45° and a box turned 60° is stored as −30°: the check shows `60.0° (stored as
+  −30.0°: ...)` when folding changed it, and `--json` carries `yaw_deg` and
+  `yaw_stored_deg`; the authored angle is read from the world matrix, built with the
+  core's `sin` and `cos`, so it is good to ~0.07°), `one-way`, `wedge`, `mesh`, `trigger`, or `bounds` with the reason (`tilted`,
   `sheared`, `round`, `ramp turned off the axes`), and counts them (`paths` in
   `--json`). `bounds: tilted` and `sheared` are warnings that name the fix (a `Ramp`,
   or a `Mesh` prism). A `yawed` solid carries the note that the engine's controller
@@ -687,11 +779,11 @@ Y-capsule's axis are unchanged.
   joint.
 - **`physics query`**: `--ray`, `--cast` and `--overlap` answer with turned boxes (a
   turned solid is `"kind": "yawed"`, a turned trigger answers by its footprint);
-  `--penetration <shape> x,y,z` lists the contacts (solids by grid order, then the
-  deepest triangle of each mesh) and the deepest.
+  `--penetration <shape> x,y,z` lists the contacts (solids by grid order, then
+  each mesh's contact, §19) and the deepest.
 - **The editor** draws a turned collider as its turned box and a `bounds` one as its
   bounding box in the warning colour (it drew world boxes). The Inspector shows the
-  path under Collider.
+  path under Collider, with the same authored angle and its stored one when they differ.
 
 ### 23. Measurements (the implementing PR fills the table; these are the budgets)
 
@@ -706,6 +798,16 @@ Y-capsule's axis are unchanged.
   - the base console's heap gate (`check_heap`, 128 KB) passes.
 - **Also reported:** `size_of::<Solid>()`, the self-test ELF's `.text` against main's,
   the cast and penetration times on Azahar.
+
+- **The N64 stack.** The step's `[Solid; 500]` is on `physics`'s frame, as before (the
+  turned venue reuses it in place): 22 000 B now (14 000 B at 28 bytes a solid), with the
+  grid's `starts` and `refs` 26.9 KB in all, 7.4 KB more than before the turn. The main
+  stack is 64 KB and `check_stack` fails the self-test above 60 KB; the documented peak
+  of the self-test is 47.6 KB (ADR 0006 §7), so even if this step were that peak it
+  would sit at 55 KB. This was not measured on the console (no N64 toolchain here): the
+  `TRINO_STACK` lines of the next ares run are the check, and a bigger venue (or a
+  larger `Solid`) must move the array off the frame, not into a `Box` (which still builds
+  it on the stack first).
 
 **The table.** Times are microseconds for 64 rays (scanned, gridded) and 64 box overlaps
 over the 500-solid venue; `Solid` is 44 bytes (28 before). The PC column is one run on

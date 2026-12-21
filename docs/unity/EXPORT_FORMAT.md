@@ -13,7 +13,7 @@ The neutral format between the two halves of the Unity import path:
 [MIGRATING.md](MIGRATING.md) says where this sits in a port. This page is the contract:
 an exporter and an importer written from it, by people who never talk, must agree.
 
-Format name `trino-unity-export`, **version 1**.
+Format name `trino-unity-export`, **version 2** (§1.1 says what changed from 1).
 
 `cargo xtask unity check-export <dir>` validates an export against this page (§12.2).
 `tools/unity/fixture-export/` is a real one, written by the exporter from the fixture
@@ -45,6 +45,25 @@ which the importer shares.
 |---|---|
 | A new optional field, a new section, a new binary stream tag, a new `kind` value | `format_revision` goes up. Readers ignore unknown fields, sections and tags; an unknown `kind` is skipped and reported |
 | A field removed or renamed, a meaning or unit changed, a binary layout changed | `format_version` goes up. A reader refuses a version above the one it knows |
+
+**Version 2** (revision 0) is version 1 with these changes, which is why the version rose
+instead of the revision: a version 1 reader would misread or refuse each.
+
+- `manifest.build_target` is required (§4.1).
+- `instance.orphan_modifications` is required, and a modification's `target` is never
+  `null` (§6.2). Version 1 wrote an override of a deleted object with `target: null`,
+  which reads as an override of the root.
+- A controller's layer has `state_overrides`; a synced layer's `machine` is `null`; every
+  machine has `exit_transitions` and `behaviours`; every state has `behaviours` (§8.3).
+  Version 1 had a synced layer with the source's machine and lost what it overrides.
+- A path in `to_state`, `to_machine` and a layer's state overrides is escaped as in §5.1
+  (version 1 wrote the raw names).
+- Texture and audio entries are "as imported for `build_target`", with a
+  `platform_override` note; a sprite's `rect`, `pivot` and `border` are in the pixels of
+  the source image, not of the imported one (§9.2).
+- A field of kind `exposed_ref` exists, where version 1 wrote `ref` (§6.3).
+- The validator checks the shape of every typed field of this page (§12.2), where
+  version 1 only checked the ones its other checks read.
 
 Any JSON object may carry an `ext` member: an object whose keys are
 `"<namespace>.<name>"`. The exporter uses `unity.` for raw data outside this page; a
@@ -144,8 +163,13 @@ Numbers:
 | `f32` | A decimal that parses back to the same bits, with at most 9 significant digits: C# `v.ToString("R", CultureInfo.InvariantCulture)`. Exponents (`1E-05`) and `-0` are kept as produced. The text has one of three shapes: an integer (`190`), a decimal without a trailing zero (`15.707963`), or one digit, an optional fraction, `E`, a sign and at least two digits (`4.235251E-08`). Never `1.0`, `0.50` or `1e5` |
 | `f64` | The same with `double` (at most 17 digits) |
 | Non-finite | The strings `"NaN"`, `"Infinity"`, `"-Infinity"` (a constant curve tangent is an infinity) |
-| `i32`, `u32`, `i64` | Plain integers. A reader must keep 64 bits |
+| `i32`, `u32`, `i64`, `u64` | Plain integers. A reader must keep 64 bits. `u64` appears only in a field dump's `int` (a `ulong` above `i64::MAX` is written as the plain unsigned number) and in sizes |
 | A number of a field dump (§6.3) | Its `kind` and `type` say which of the above it is |
+
+An `f32` with more than 9 significant digits, or an `f64` with more than 17, is not
+canonical: the validator refuses it in a field it knows to be one (`bad_field`). A string that holds an unpaired
+UTF-16 surrogate (a name from the project) is written with U+FFFD in its place, because UTF-8
+cannot hold it; two names that differed only there read as one.
 | ids, file ids, hashes | Always strings |
 
 Types used in the tables:
@@ -208,13 +232,14 @@ because .NET has it built in; on the Rust side `trino-unity` has its own
 | Field | Type | | Meaning |
 |---|---|---|---|
 | `format` | str | R | `"trino-unity-export"` |
-| `format_version`, `format_revision` | u32 | R | `1`, `0` |
+| `format_version`, `format_revision` | u32 | R | `2`, `0` |
 | `exporter_version` | str | R | The exporter script's own version |
 | `unity_version` | str | R | `Application.unityVersion` (`"6000.3.24f1"`) |
+| `build_target` | str | R | `EditorUserBuildSettings.activeBuildTarget` (`"StandaloneLinux64"`). The "as imported" fields of textures and audio (§9.2, §9.3) are those of this target: a machine on another target would write other formats and sizes, so the target is part of what the export says |
 | `product_name` | str | R | `PlayerSettings.productName` |
 | `commit` | str or `null` | R | The `HEAD` commit of the repository whose `.git` is in the project folder (a parent folder's is not read); `null` otherwise |
 | `roots` | [str] | R | The configured asset roots |
-| `scenes` | [obj] | R | The scenes of the build first, in build order, then the others by `path`: `guid`, `path`, `file`, `build_index` (i32: the index among the enabled build scenes, −1 for a scene outside the build), `name` |
+| `scenes` | [obj] | R | The scenes of the build first, in build order, then the others by `path`. A scene the Build Settings list as enabled but whose file is gone is skipped with a `missing_scene` warning and takes no index: `guid`, `path`, `file`, `build_index` (i32: the index among the enabled build scenes, −1 for a scene outside the build), `name` |
 | `assets` | [obj] | R | Sorted by `path`: `guid`, `path`, `file` (relative to the export), `kind` (the directory name), `main` (`fid` of the main object; `"0"` for Unity's built-in containers, which have none), `main_type` (C# full name; `"UnityEngine.Object"` for those) |
 | `external` | [obj] | R | Referenced but not exported, sorted by `guid` then `file_id` (both as text): `guid`, `file_id`, `path`, `type`, `name`. Scripts are here (`type` `"UnityEditor.MonoScript"`): the `script` of a component or a ScriptableObject (§6.3) names a pair of this list |
 | `bins` | [obj] | R | Sorted by `hash`: `hash`, `kind` (`"mesh"`, `"clip"`), `bytes` (u64) |
@@ -231,7 +256,14 @@ Diagnostic codes: `missing_script`, `missing_reference`, `unreadable_mesh`,
 `clip_not_sampled` (a rig that was gone when its clips were sampled, §8.2),
 `missing_scene` (a scene the Build Settings list as enabled whose file is gone: skipped),
 `platform_override` (`info`: a texture or an audio clip has import settings of its own for the
-active build target, §9.2), `id_collision` (an error).
+active build target, §9.2, §9.3), `id_collision` (an error: one id names two objects or
+components of a document, §5.1), `orphan_override` (an override of a prefab instance whose
+target is gone from the asset, §6.2), `missing_managed_type` (a `[SerializeReference]` whose
+class was renamed or deleted, §6.3), `optimized_hierarchy` (a skinned renderer with no bones
+because the model was imported with its hierarchy optimized, §7.2), `unweighted_vertex`
+(a vertex with no bone influence, §7.1), `bad_synced_layer` (a layer that syncs with
+something that is not another layer, §8.3), `rig_instance_differs` (a joint of a rig with
+no counterpart in the copy used to sample it, §8.2).
 An export with an `error` is not valid: the exporter exits with a failure and the
 validator refuses it.
 
@@ -240,7 +272,7 @@ validator refuses it.
 | Field | Type | | Meaning |
 |---|---|---|---|
 | `color_space` | str | R | `"linear"` or `"gamma"` |
-| `render_pipeline` | obj | R | `name` (the pipeline asset's C# type, `"builtin"` when none), `asset` (`ref`: the pipeline asset, exported under `data/`) |
+| `render_pipeline` | obj | R | `name` (the pipeline asset's C# type, `"builtin"` when none), `asset` (`ref`: the pipeline asset, exported under `data/` when it is inside an asset root, else listed in `manifest.external`). It is the pipeline of the active quality level (`QualitySettings.renderPipeline`), or the project's default (`GraphicsSettings.defaultRenderPipeline`) when that level has none; each level's own is `quality.levels[].render_pipeline` |
 | `physics` | obj | R | `gravity` (vec3, m/s²), `default_solver_iterations` (i32), `default_contact_offset` (f32, m), `bounce_threshold` (f32), `sleep_threshold` (f32), `queries_hit_triggers` (bool), `auto_sync_transforms` (bool), `simulation_mode` (`"fixed_update"`, `"update"`, `"script"`) |
 | `time` | obj | R | `fixed_timestep` (f32, s), `maximum_allowed_timestep` (f32, s), `time_scale` (f32). As `Time` returns them: Unity 6 keeps the fixed step as a count of 1/141,120,000 s, so a project set to 0.02 exports `0.0199999921` |
 | `layers` | [str; 32] | R | Layer names by index, `""` for unnamed |
@@ -248,6 +280,11 @@ validator refuses it.
 | `tags` | [str] | R | The project's tags, in order, built-ins included |
 | `sorting_layers` | [obj] | R | `name`, `unique_id` (i32), in order |
 | `quality` | obj | R | `current` (u32), `levels`: `name`, `render_pipeline` (`ref`), `fields` (§6.3 dump of the level) |
+
+Not exported: `Physics2D` (its gravity and collision matrix), because the format has no 2D
+colliders or bodies. A project that uses them says so by its components, which are `other`
+dumps. The quality levels' `fields` carry what Unity keeps per level, among it `skinWeights`
+(the bones per vertex the player uses, which a mesh's weights are cut to, §7.1).
 
 Per-scene settings (ambient, fog, sky, sun) are in the scene's document. URP volumes are
 ordinary components and assets: a `Volume` is a script component whose dump references a
@@ -263,12 +300,12 @@ Tonemapping…).
 | Asset documents (prefabs, models) | The local file id: `AssetDatabase.TryGetGUIDAndLocalFileIdentifier`, as a `fid` (`"942223618672288476"`) |
 | Scene documents | From `GlobalObjectId` (`GetGlobalObjectIdsSlow`, one call per scene): `"<targetObjectId>-<targetPrefabId>"`, both unsigned 64-bit in decimal (`"1100485743-0"`; inside a prefab instance `"942223618672288476-1580642"`). File ids are signed and these are not: never compare the two as numbers; `prefab.source` (§6.2) is the link from an instance's object to the asset's |
 | Sub-assets (meshes, materials, clips, avatars, sprites, ScriptableObjects, native objects) | The local file id, as `file_id` |
-| A mesh or a material stored in a scene file (§7.1, `origin: "scene"`) | Unity gives these no public id. They are numbered `"1"`, `"2"`… in the order the scene's objects first reference them (objects depth first, each one's components in order), meshes and materials sharing one counter. Stable while that order is |
+| A mesh or a material stored in a scene file (§7.1, `origin: "scene"`) | Unity gives these no public id. They are numbered `"1"`, `"2"`… in the order the scene's objects first reference them (objects depth first, each one's components in order), meshes and materials sharing one counter. Stable while that order is: the order is that of the exporter's calls that make a reference, which are the scene's `render_settings` (the sky, the sun and the reflection first), then each object depth first with its components in order, and, for an instance's modifications, their `object` references |
 
 These are what Unity writes in its own files, so they survive renaming, reordering and
 reparenting, and a reimport of the Library. The exporter loads scenes from disk and
-never exports an unsaved object. Two objects of a document with the same id are an
-`id_collision` error.
+never exports an unsaved object. Two objects of a document with the same id, a GameObject
+and a component, or two of either, are an `id_collision` error.
 
 A hierarchy path was rejected as the id: renaming one parent would change the id of
 every descendant and every reference to them. The path is still exported, for names:
@@ -288,6 +325,11 @@ before it.
 | A component of the same document | `{"component": id, "object": id, "type": "<C# full name>"}` (`object` is the owner) |
 | An asset or sub-asset, a prefab, or an object inside another prefab or model | `{"file_id": fid, "guid": guid, "type": "<C# full name>"}`. For a Transform in another document, `file_id` is its GameObject's and `type` stays the transform's |
 | A reference Unity cannot resolve | `{"missing": true}`, with a `missing_reference` diagnostic |
+
+The `file_id` of the asset form is an id of §5.1: usually an `fid` (a signed 64-bit
+decimal), but the id of a scene object, or of an object inside a prefab instance in an
+asset document, is `"<u64>-<u64>"`. **A reader must not parse every `file_id` as an
+integer**: it matches the string against the target document's ids, as text.
 
 The local forms are used whenever the target is a GameObject or component of the
 document being written, in asset documents too. An asset reference resolves through
@@ -338,7 +380,7 @@ always comes before its children.
 | `active` | bool | O | `activeSelf`. Default `true` |
 | `layer` | u32 | O | Default 0 |
 | `tag` | str | O | Default `"Untagged"` |
-| `static_flags` | u32 | O | `StaticEditorFlags` bits (1 contribute GI, 2 occluder, 4 batching, 16 occludee, 64 reflection probe). Default 0 |
+| `static_flags` | u32 | O | `StaticEditorFlags` bits (1 contribute GI, 2 occluder, 4 batching, 16 occludee, 64 reflection probe). Default 0. Bits 8 (navigation static) and 32 (off-mesh link), which Unity 6 keeps only for old scenes, are written as they are: an importer ignores bits it does not know |
 | `prefab` | obj | O | A member of a prefab instance (§6.2) |
 | `instance` | obj | O | The root of a prefab instance (§6.2) |
 | `components` | [obj] | O | In `GetComponents` order, without the Transform (§6.3) |
@@ -370,11 +412,14 @@ On the instance root:
 |---|---|---|---|
 | `asset` | ref | R | The source asset's root GameObject |
 | `asset_kind` | str | R | What the asset is (`PrefabUtility.GetPrefabAssetType`): `"prefab"`, `"variant"` (a prefab whose own root is an instance, of a prefab or of a model), `"model"` (an imported file) or `"missing"`. So an instance of a "model prefab" is a `"variant"` in the scene, and that prefab's own root is an instance with `"model"` |
-| `modifications` | [obj] | R | `PrefabUtility.GetPropertyModifications`, in Unity's order: `target` (ref to the object in the asset), `target_path` (the `path` of the target's GameObject in the asset's document without its first segment, so with the same escapes and `#n` suffixes; `""` for the root), `property` (the property path, `"m_LocalPosition.x"`), `value` (str, as Unity stores it), `object` (ref) |
+| `modifications` | [obj] | R | `PrefabUtility.GetPropertyModifications`, in Unity's order, for the overrides whose target is a GameObject or a component of the asset: `target` (ref to the object in the asset, never `null`), `target_path` (the `path` of the target's GameObject in the asset's document without its first segment, so with the same escapes and `#n` suffixes; `""` for the root), `property` (the property path, `"m_LocalPosition.x"`), `value` (str, as Unity stores it), `object` (ref) |
+| `orphan_modifications` | [obj] | R | The overrides Unity still stores whose target is gone from the asset (a component or object deleted from the prefab after the instance was made): `property`, `value`, `object`, in Unity's order, with no `target`. They affect nothing, and have no place in `modifications` (where a `null` target would read as an override of the root). One `orphan_override` warning per instance. `[]` when there are none |
 | `added_objects` | [id] | R | GameObjects added under the instance |
 | `added_components` | [id] | R | Components added to its objects |
 | `removed_components` | [obj] | R | `target` (ref into the asset), `target_path` |
 | `removed_objects` | [obj] | R | The same |
+
+An instance whose prefab asset is gone has `asset_kind` `"missing"` and `asset` `{"missing": true}`, with a `missing_reference` diagnostic that gives the GUID and file id the instance still stores when Unity can say them; all its overrides are then orphans (there is no asset to be a target in).
 
 Every modification is listed, Unity's default ones included (the root's name, position
 and rotation): the importer decides which fit what a Trino instance can override.
@@ -389,7 +434,7 @@ and rotation): the importer decides which fit what a Trino instance can override
 | `type` | str | R | C# full name (`"UnityEngine.BoxCollider"`, `"Game.Level.CurvedTrack"`) |
 | `enabled` | bool | O | For types that have it. Default `true` |
 | `source` | fid | O | §6.2 |
-| `script` | obj | O | `kind: "script"`: `guid`, `file_id`, `class` (full name), `assembly`, `path` |
+| `script` | obj | O | `kind: "script"`: `guid`, `file_id`, `class` (full name), `assembly`, `path`. When the object exists but Unity cannot load its script, `guid`, `file_id` and `path` are `""`, with a `missing_script` warning |
 | `props` | obj | O | The typed values of the kind (tables below) |
 | `fields` | [field] | O | The generic dump (below) |
 
@@ -485,10 +530,10 @@ name: `"float"`, `"PPtr<$Transform>"`, `"Section"`), and `kind` decides the shap
 
 | `kind` | `value` |
 |---|---|
-| `int`, `char` | Integer (`type` tells `int`, `long`, `uint`, `byte`…) |
+| `int`, `char` | Integer (`type` tells `int`, `long`, `uint`, `byte`…). A `ulong` above `i64::MAX` is the plain unsigned number: a reader keeps 64 bits and tells it by `type` `"ulong"` |
 | `bool`, `string` | `true`/`false`; a string |
 | `float` | `f32`, or `f64` when `type` is `"double"` |
-| `enum` | `{"name": str or null, "value": i32}`. `name` is the declared name, `null` for a flags combination or an undeclared value |
+| `enum` | `{"name": str or null, "value": i32}`. `name` is the declared name, `null` for a flags combination or an undeclared value. The field's `type` is always `"Enum"`; the C# enum's full name is the field's optional `enum_type`, written when the declared type is found |
 | `layer_mask` | `u32` |
 | `vec2`, `vec3`, `vec4`, `quat`, `color` | As in §3.1 |
 | `vec2i`, `vec3i` | `[i32; n]` |
@@ -496,12 +541,13 @@ name: `"float"`, `"PPtr<$Transform>"`, `"Section"`), and `kind` decides the shap
 | `bounds` | bounds; `boundsi`: `{"position": [i32; 3], "size": [i32; 3]}` |
 | `hash128` | 32 hex digits |
 | `ref` | A reference (§5.2) |
+| `exposed_ref` | `ExposedReference<T>`, a reference resolved by name through a table the owner provides (a Timeline's director): `{"default": ref, "exposed_name": str}`. What the asset stores is exported; the table's answer is in the scene that has the table |
 | `curve` | `{"keys": [[time, value, in_tangent, out_tangent, in_weight, out_weight, weighted_mode], …], "post_wrap": i32, "pre_wrap": i32}`: `Keyframe`'s fields and `WrapMode`'s numbers |
 | `gradient` | `{"alpha_keys": [[time, a], …], "color_keys": [[time, r, g, b], …], "color_space": i32, "mode": i32}` |
 | `struct` | An array of fields (a nested `[Serializable]` class or struct; a `UnityEvent` is one: `m_PersistentCalls.m_Calls[]` with `m_Target`, `m_MethodName`, `m_Arguments`, `m_CallState`) |
-| `array` | An array of values of the kind in `element_kind`, with Unity's element type in `element_type`: an element is the bare `value` of that kind (for `struct`, its array of fields). `element_kind` is absent when the array is empty. Arrays are always inline |
-| `managed_ref` | `[SerializeReference]`: `null`, or `{"fields": [field], "managed_type": "<assembly> <full name>", "ref_id": i64}`. An id met again on the way down is written `{"ref_id": n}` alone |
-| `unsupported` | The property type's name, with an `unsupported_property` diagnostic |
+| `array` | An array of values of the kind in `element_kind`, with Unity's element type in `element_type`: an element is the bare `value` of that kind (for `struct`, its array of fields). `element_kind` is absent when the array is empty. Arrays are always inline. The field's own `type` is what Unity names the array: `"vector"` for an array of primitives (`int[]`, `List<float>`), the element's type for an array of structs |
+| `managed_ref` | `[SerializeReference]`: `null`, or `{"fields": [field], "managed_type": "<assembly> <full name>", "ref_id": i64}`. An object shared by two fields is dumped in full at each (the importer matches them by `ref_id`); only a cycle is written `{"ref_id": n}` alone, when an id is met again on the way down. A reference whose class was renamed or deleted has no type to dump: `null`, with a `missing_managed_type` warning |
+| `unsupported` | The property type's name, with an `unsupported_property` diagnostic. A fixed-size buffer (`FixedBufferSize`) is one |
 
 A real one, `CurvedTrack._sections` (an array of a struct of two floats):
 
@@ -536,7 +582,7 @@ A real one, `CurvedTrack._sections` (an array of a struct of two floats):
 | `subtractive_shadow_color` | color | |
 | `reflection_mode`, `reflection_intensity`, `reflection_bounces`, `custom_reflection` | str, f32, i32, ref | |
 
-**Baked light.** `lighting` is `null` in version 1: the studied game bakes nothing. It
+**Baked light.** `lighting` is `null` in version 2: the studied game bakes nothing. It
 is where a later revision puts baked data: `lightmaps` (texture references per index,
 which `lightmap_index` and `lightmap_scale_offset` of a renderer already address) and
 `probes` (a `.tuxb` of kind 3 with positions and spherical-harmonic coefficients).
@@ -570,25 +616,35 @@ order, each present only if the mesh has the channel:
 |---|---|---|---|
 | `POS ` | f32 × 3 | vertices | Positions, mesh space |
 | `NRM ` | f32 × 3 | vertices | Normals |
-| `TAN ` | f32 × 4 | vertices | Tangents; `w` is the bitangent's sign |
+| `TAN ` | f32 × 4 | vertices | Tangents; `w` is the bitangent's sign: `bitangent = cross(normal, tangent.xyz) × w` (Unity's formula, in the Editor's left-handed frame) |
 | `COL ` | u8 × 4 or f32 × 4 | vertices | Vertex colors `r g b a`, in the mesh's own format (`u8` is normalized) |
 | `UV0 ` … `UV7 ` | f32 × 2, 3 or 4 | vertices | The channel's own dimension |
 | `IDX ` | u32 × 1 | indices | Every submesh's indices, concatenated in submesh order, base vertex applied |
 | `BIX ` | u16 × N | vertices | Bone indices, heaviest first; unused slots are 0 |
-| `BWT ` | f32 × N | vertices | Bone weights for the same slots; unused slots are 0 |
+| `BWT ` | f32 × N | vertices | Bone weights for the same slots; unused slots are 0. As Unity returns them: the weights of a vertex sum to 1 (within 0.001) as Unity normalizes them when it imports, or are all 0 for a vertex with no influence (every slot then has bone 0 and weight 0; the exporter warns `unweighted_vertex`, and a reader must not skin it to bone 0) |
 | `BIND` | f32 × 12 | bones | Bind poses as `mat34` (`Mesh.bindposes`) |
 | `BSDP`, `BSDN`, `BSDT` | f32 × 3 | vertices | One blend-shape frame's position, normal and tangent deltas; the entry's `index` is the frame's. Frame by frame in ascending index, each frame's `BSDP`, then `BSDN`, then `BSDT`. `BSDN` and `BSDT` are written only when one of the frame's deltas is not zero |
 
 `N` is the largest number of influences on a vertex of this mesh (4 in the studied
-game). Names, ids and bounds are not in the binary, so they do not defeat the
+game); it is what the mesh has, which a quality level's `skinWeights` (§4.2) may cut at
+runtime.
+
+A skinned renderer whose object has a **negative-determinant `world`** (a mirrored
+rig: one negative scale axis, or three) shows its triangles wound the other way: the
+index order is the mesh's, and the importer flips the winding for such an object when it
+places the mesh, as Unity's renderer does. Names, ids and bounds are not in the binary, so they do not defeat the
 deduplication. The data is the Editor's own (left-handed, clockwise front faces, `v = 0`
 at the bottom): nothing is flipped on the way out.
 
 ### 7.2 Hierarchy, skeleton and avatar
 
 A model's hierarchy is its document's `objects`: the bones are ordinary objects, and
-their `local` values are the rest pose. A skinned renderer's `bones[i]` names the object
-that bind pose `i` belongs to. Objects that are neither bones nor renderers (sockets,
+their `local` values are the rest pose: the asset's own values, so a pose an instance's
+overrides give its bones is in that instance's `modifications` and not in the rest pose a
+clip is sampled from (§8.2). A skinned renderer's `bones[i]` names the object
+that bind pose `i` belongs to. A model imported with **Optimize Game Objects** has no bone
+objects: its renderers' `bones` is `[]` while `bind_pose_count` is more than 0, and the
+exporter warns `optimized_hierarchy`; the skeleton of such a model is not in the export. Objects that are neither bones nor renderers (sockets,
 pivots) are there too: they are the markers of
 [#180](https://github.com/vitorjordao/Trino/issues/180).
 
@@ -635,8 +691,8 @@ imported clip):
 | `average_speed` | vec3 | R | m/s |
 | `average_angular_speed` | f32 | R | rad/s, as Unity gives it |
 | `events` | [obj] | R | `time` (f32, s), `function` (str), `float` (f32), `int` (i32), `string` (str), `object` (ref) |
-| `curves` | [obj] | R | Every binding that is not a Transform's: `path`, `component_type` (C# full name), `property`, and `curve` (§6.3) or `object_keys` ([`time`, `value` (ref)]). A material's or a blend shape's animation is here |
-| `skipped_curves` | u32 | O | Animator bindings of a Humanoid clip (muscles, root, IK goals): only Unity evaluates them, and `samples` replaces them. Default 0 |
+| `curves` | [obj] | R | In Unity's order: the float bindings, then the object-reference ones. Every binding that is not a Transform's: `path`, `component_type` (C# full name), `property`, and `curve` (§6.3) or `object_keys` ([`time`, `value` (ref)]). A material's or a blend shape's animation is here |
+| `skipped_curves` | u32 | O | Animator bindings of a Humanoid clip that are muscles, root (`RootT`, `RootQ`), motion (`MotionT`, `MotionQ`) or hand and foot IK goals: only Unity evaluates them, and `samples` replaces them. Any other Animator binding (a parameter the clip drives) is in `curves`. Default 0 |
 | `samples` | [obj] | R | One per rig the clip plays on (§8.2) |
 
 ### 8.2 Samples and the clip binary
@@ -647,7 +703,8 @@ that exists only in a scene, such as one added to a model's instance there, the 
 object). A clip is sampled on every rig whose Animator, anywhere in the export, has a
 controller that uses the clip; the export's configuration can add pairs for controllers
 assigned from code (`-trinoExportClipPairs`). A clip that neither names has an empty
-`samples`: its curves and events are still exported.
+`samples`: its curves and events are still exported. `samples` is sorted by the rig's
+guid, then its object id, as text.
 
 | `samples` field | Type | Meaning |
 |---|---|---|
@@ -655,15 +712,18 @@ assigned from code (`-trinoExportClipPairs`). A clip that neither names has an e
 | `joints` | [id] | Every object of the subtree, the root first, in the rig document's `objects` order |
 | `frame_count` | u32 | `floor(length × frame_rate + 0.5) + 1`, computed in `f64` from the two `f32` values; a `frame_rate` of 0 or less counts as 30 |
 | `data` | str | The `.tuxb` hash |
-| `missing_paths` | [str] | Transform bindings of the clip with no object in the rig |
+| `missing_paths` | [str] | Transform bindings of the clip with no object in the rig: Unity's own paths (the names joined by `/`, not escaped as in §5.1), sorted by code unit |
 
 Frame `i` is the pose at `min(i / frame_rate, length)`. The exporter instantiates the
-rig in a preview scene (the project's scenes and assets are never touched), and for each
-frame resets every joint to its rest `local`, samples the clip
+rig inside a preview scene (the copy is never in a scene of the project, so its scripts wake there
+only; the project's scenes and assets are never touched), pairs the copy's joints with the rig's by walking
+both trees together, and for each frame resets every joint to its rest `local`, samples the clip
 (`AnimationMode.SampleAnimationClip`) and reads each joint's `localPosition`,
 `localRotation` and `localScale`. A Humanoid clip therefore comes out as plain transforms
 of the same skeleton, and joint 0 (the rig's root) carries the root motion as Unity
-applies it.
+applies it. A joint of the rig with no namesake in the copy (a script that changes the
+hierarchy while the copy wakes up) keeps its rest pose in every frame, with a
+`rig_instance_differs` warning. The rest pose is the rig asset's `local` values (§7.2).
 
 The clip binary (kind 2) has one stream:
 
@@ -680,10 +740,28 @@ An entry of `controllers`, written for an asset whose main object is an
 |---|---|---|
 | `file_id`, `name` | | |
 | `parameters` | [obj] | In order: `name`, `type` (`"float"`, `"int"`, `"bool"`, `"trigger"`), `default_float` (f32), `default_int` (i32), `default_bool` (bool) |
-| `layers` | [obj] | In order: `name`, `default_weight` (f32), `blending` (`"override"`, `"additive"`), `avatar_mask` (ref), `ik_pass` (bool), `synced_layer` (i32, −1 when none), `machine` |
+| `layers` | [obj] | In order: `name`, `default_weight` (f32, as stored: the base layer's weight is 1 at runtime whatever it says, so a base layer with 0 is Unity's own), `blending` (`"override"`, `"additive"`), `avatar_mask` (ref), `ik_pass` (bool), `synced_layer` (i32, −1 when none), `machine` (obj, or `null` on a synced layer), `state_overrides` ([obj]; `[]` when the layer is not synced) |
+
+A **synced layer** plays the state machine of the layer `synced_layer` names, with its
+own weight and mask, and may play other motions and run other behaviours in some of its
+states. Its `machine` is `null` and `synced_layer` is the index of a layer that has one
+(a synced layer cannot sync with a synced layer, nor with itself). `state_overrides`
+lists the states it changes, sorted by `state`: `state` (the path of the state in the
+source layer's machine, escaped as in `to_state`), `motion` (as a state's; `null` when
+only the behaviours differ) and `behaviours` (as a state's). A state of the source that is
+not listed plays the source's motion. A layer that syncs with an index that is not another layer is exported
+with its own machine and a `bad_synced_layer` warning.
 
 A `machine`: `name`, `default_state` (str or `null`), `states`, `machines` (the
-sub-state machines, recursive), `any_state_transitions`, `entry_transitions`.
+sub-state machines, recursive), `any_state_transitions`, `entry_transitions`,
+`exit_transitions` and `behaviours`. `exit_transitions` are the transitions that leave a
+sub-machine for a state of its parent's machine (`[]` for the layer's root machine): they
+have only `conditions`, `to_state`, `to_machine`, `to_exit`, `mute` and `solo`, as
+`entry_transitions` do (the exit time, duration and interruption fields belong to the
+transitions of a state and of "any state"). `behaviours` ([obj]) are the
+`StateMachineBehaviour`s of a machine or a state, in order, each as a `scriptable_objects`
+entry (§9.4): `file_id`, `name`, `script`, `fields`; one whose script is missing is
+left out with a `missing_script` warning.
 
 | State field | Type | Meaning |
 |---|---|---|
@@ -694,13 +772,14 @@ sub-state machines, recursive), `any_state_transitions`, `entry_transitions`.
 | `mirror`, `write_defaults`, `foot_ik` | bool | |
 | `position` | vec2 | The node's place in the Animator window |
 | `transitions` | [obj] | In order (the order is the priority) |
+| `behaviours` | [obj] | The state's `StateMachineBehaviour`s, as above |
 
 | Transition field | Type | Meaning |
 |---|---|---|
-| `to_state` | str or `null` | The destination state, as machine names and the state name joined by `/` from the layer's root machine |
+| `to_state` | str or `null` | The destination state, as machine names and the state name joined by `/` from the layer's root machine. Each name is escaped as in §5.1 (`\\`, `\/`, `\#` for `\`, `/` and `#`, but never a `#n` suffix: two states of a machine have different names), so a `/` in a name does not split the path |
 | `to_machine` | str or `null` | A destination state machine, the same way |
 | `to_exit` | bool | |
-| `conditions` | [obj] | All must hold: `parameter`, `mode` (`"if"`, `"if_not"`, `"greater"`, `"less"`, `"equals"`, `"not_equal"`), `threshold` (f32) |
+| `conditions` | [obj] | All must hold: `parameter`, `mode` (`"if"`, `"if_not"`, `"greater"`, `"less"`, `"equals"`, `"not_equal"`), `threshold` (f32; a whole number for an `int` parameter, as the Editor stores it) |
 | `has_exit_time` | bool | |
 | `exit_time` | f32 | Normalized time |
 | `fixed_duration` | bool | `duration` in seconds when true, normalized when false |
@@ -737,7 +816,8 @@ An entry of `materials`:
 
 A property: `name`, `type`, `flags` ([str], the shader's property flags in lower snake
 case, sorted: `"hdr"`, `"main_texture"`, `"main_color"`, `"normal"`, `"no_scale_offset"`,
-`"per_renderer_data"`, `"hide_in_inspector"`, `"gamma"`), and by type:
+`"per_renderer_data"`, `"hide_in_inspector"`, `"gamma"`, and `"non_modifiable_texture_data"`: the
+list is not closed, a flag Unity adds is written the same way), and by type:
 
 | `type` | Value fields |
 |---|---|
@@ -745,7 +825,7 @@ case, sorted: `"hdr"`, `"main_texture"`, `"main_color"`, `"normal"`, `"no_scale_
 | `vector` | `value` (vec4) |
 | `float`, `range` | `value` (f32); `range` adds `min`, `max` |
 | `int` | `value` (i32) |
-| `texture` | `texture` (ref), `scale` (vec2, the tiling), `offset` (vec2), `dimension` (`"2d"`, `"3d"`, `"cube"`, `"2d_array"`) |
+| `texture` | `texture` (ref), `scale` (vec2, the tiling), `offset` (vec2), `dimension` (`"2d"`, `"3d"`, `"cube"`, `"2d_array"`, `"cube_array"`) |
 
 Values saved in the `.mat` for properties the current shader no longer declares are not
 exported (a URP material usually drags `_MainTex` and `_Color` from an older shader).
@@ -763,10 +843,10 @@ under it (`tools/unity/README.md` › Troubleshooting).
 
 | Field | Type | From |
 |---|---|---|
-| `cull` | `"off"`, `"front"`, `"back"` | `_Cull`, `_CullMode` |
+| `cull` | `"off"`, `"front"`, `"back"` (lower case; the number as text for a value outside them) | `_Cull`, `_CullMode` |
 | `z_write` | bool | `_ZWrite` |
-| `z_test` | str (`CompareFunction`'s name) | `_ZTest` |
-| `src_blend`, `dst_blend`, `src_blend_alpha`, `dst_blend_alpha` | str (`BlendMode`'s name) | `_SrcBlend`, `_DstBlend`, `_SrcBlendAlpha`, `_DstBlendAlpha` |
+| `z_test` | str (`CompareFunction`'s name in lower snake case: `"less_equal"`, `"always"`) | `_ZTest` |
+| `src_blend`, `dst_blend`, `src_blend_alpha`, `dst_blend_alpha` | str (`BlendMode`'s name in lower snake case: `"one"`, `"one_minus_src_alpha"`) | `_SrcBlend`, `_DstBlend`, `_SrcBlendAlpha`, `_DstBlendAlpha` |
 | `alpha_clip` | bool | `_AlphaClip`, or the `_ALPHATEST_ON` keyword |
 | `cutoff` | f32 | `_Cutoff` |
 
@@ -778,6 +858,12 @@ under it (`tools/unity/README.md` › Troubleshooting).
 (color, HDR), `receive_shadows` (bool), `queue_offset` (i32). A field the shader lacks
 (Unlit has no metallic) is `null`.
 
+`urp.blend` is the *blend mode the Inspector shows* (`_Blend`), and `state` is the blend
+the shader runs with. They can disagree: a URP Lit material set to `"alpha"` with
+"Preserve Specular Lighting" runs `src_blend` `"one"` and the `_ALPHAPREMULTIPLY_ON`
+keyword. An importer that needs the blending reads `state`, `keywords` and `surface`, and
+`urp.blend` for the name.
+
 ### 9.2 Textures
 
 A `textures/` document has `texture_import`, `textures` (the texture objects) and
@@ -788,20 +874,31 @@ A `textures/` document has `texture_import`, `textures` (the texture objects) an
 | `file_id`, `name` | | |
 | `image` | str or `null` | The image file, relative to the export; `null` with an `unreadable_texture` diagnostic |
 | `image_origin` | str | `"source"`, `"readback"`, or `"none"` when there is no image |
-| `width`, `height` | u32 | As imported |
+| `width`, `height` | u32 | As imported **for `manifest.build_target`**: the size after the importer's `max_size` for that target |
 | `source_width`, `source_height` | u32 | Of the source file |
-| `format` | str | The imported `TextureFormat` |
+| `format` | str | The imported `TextureFormat` for that target (`"DXT5"` on a desktop target, `"ASTC_6x6"` on a phone: a different Editor target writes other names) |
 | `mip_count` | u32 | |
 
-**The image.** When the source is a PNG or a JPEG, the image is that file, **copied byte
-for byte** (`image_origin: "source"`), whatever the import settings: it is lossless,
-deterministic and needs no graphics device, and the importer applies the settings it
-cares about (maximum size, alpha) itself. Reading the imported texture back would bake
-the platform's compression into the pixels. Only a texture with no such file (another
-source format, or pixels stored in an asset) is read back and encoded as PNG
-(`"readback"`), named `<slug>.<guid>.<file_id>.png`. A texture that cannot be read back
-either (a cubemap, a texture array, one without a graphics device to copy it) has no
-image: `image` is `null` and `image_origin` is `"none"`.
+`width`, `height`, `format` and `mip_count` come from the texture the Editor imported for
+the active build target, which is not part of the project (it lives in the Library and
+changes with the target). They are in the export because the importer wants to know them,
+but only `source_width` and `source_height` are the project's: the export says which
+target it was made on (`manifest.build_target`), and an importer that needs a number that
+does not depend on the machine reads the source's. When the importer has settings of its own
+for that target (`platforms[].overridden`), the exporter adds a `platform_override` note
+(`info`) naming the texture.
+
+**The image.** When the source is a PNG, a JPEG, a TGA, a PSD, a TIFF, an EXR or an HDR
+file (extensions `png`, `jpg`, `jpeg`, `tga`, `psd`, `tif`, `tiff`, `exr`, `hdr`), the
+image is that file, **copied byte for byte** (`image_origin: "source"`), whatever the
+import settings: it is lossless, deterministic and needs no graphics device, and the
+importer applies the settings it cares about (maximum size, alpha) itself. Reading the
+imported texture back would bake the platform's compression into the pixels. Only a
+texture with no such file (another source format, or pixels stored in an asset) is read
+back (`"readback"`) as a PNG, or as an EXR when its format is float or half (so that
+HDR values survive), named `<slug>.<guid>.<file_id>.png` or `.exr`. A texture that
+cannot be read back either (a cubemap, a texture array, one without a graphics device to
+copy it) has no image: `image` is `null` and `image_origin` is `"none"`.
 
 `texture_import`: `type` (`"default"`, `"normal_map"`, `"sprite"`, `"gui"`, `"cursor"`,
 `"cookie"`, `"lightmap"`, `"single_channel"`…), `shape` (`"2d"`, `"cube"`…), `srgb`
@@ -817,7 +914,13 @@ platform modules the exporting Editor has installed).
 
 An entry of `sprites`: `file_id`, `name`, `texture` (ref), `rect` (`[x, y, width,
 height]`, pixels, origin at the bottom left), `pivot` (vec2, 0 to 1 inside the rect),
-`border` (vec4: left, bottom, right, top, pixels), `pixels_per_unit` (f32).
+`border` (vec4: left, bottom, right, top, pixels), `pixels_per_unit` (f32). `rect` and
+`border` are **in the pixels of the source image** (`source_width` by `source_height`),
+the ones the sprite editor shows, not of the imported texture: a texture whose `max_size`
+is below its source is imported smaller, and `Sprite.rect` would then be in the smaller
+image's pixels, so the exporter reads the rect from the importer's sprite sheet
+(`sprite_mode` `"multiple"`), or takes the whole source for `"single"`. The validator
+checks the rect lies inside the source.
 
 ### 9.3 Audio
 
@@ -826,7 +929,11 @@ original), `channels` (u32), `frequency` (u32, Hz), `samples` (u32), `length` (f
 and `audio_import`: `force_to_mono`, `load_in_background`, `ambisonic`, `preload` (bool),
 `load_type` (`"decompress_on_load"`, `"compressed_in_memory"`, `"streaming"`),
 `compression_format` (str), `quality` (f32, 0 to 1), `sample_rate_setting` (str),
-`sample_rate_override` (u32). The file is never decoded or encoded again.
+`sample_rate_override` (u32). The file is never decoded or encoded again. `channels`,
+`frequency`, `samples` and `length` are those of the clip the Editor imported for
+`manifest.build_target`: an importer override of the sample rate for that target
+changes them, with a `platform_override` note (`info`). A source file that is gone is an
+`unreadable_asset` warning.
 
 ### 9.4 ScriptableObjects and other native assets
 
@@ -895,6 +1002,7 @@ ramp. It is compacted (§3.1), and the instance's transform modifications are le
            "target": {"file_id": "8428003339128106258", "guid": "58bbcf84ec2525a29b92dcd8aac2f2ce", "type": "UnityEngine.MeshRenderer"},
            "target_path": "", "value": "0"}
         ],
+        "orphan_modifications": [],
         "removed_components": [], "removed_objects": []
       },
       "local": {"r": [-0, -0, -0, 1], "s": [1, 1, 1], "t": [7.5, 15.48, 3.1999998]},
@@ -1027,6 +1135,7 @@ be rebuilt from text. It contains:
 | A ScriptableObject referencing another | `data/` |
 | A URP Lit material (transparent, two-sided, emissive, with tiling), an Unlit one, and one with a custom shader | `properties`, `state`, `urp` |
 | A PNG with a sprite sheet (two rects, a border), and a JPEG with a size override on one platform | §9.2 |
+| *Added for version 2* (the cases below were found missing by a review of the first exporter; each is built by `FixtureBuilder.cs` and exported before the fixture's export is regenerated): a scene instance whose prefab lost a component the instance still overrides; a prefab added inside an instance; an instance of a prefab that was deleted; a controller with a synced layer that overrides a state's motion, a sub-machine with an exit transition, a `StateMachineBehaviour` on a state and on a machine, and a state named with a `/`; a scene the Build Settings list whose file was deleted; a TGA and an EXR texture; a sprite sheet whose texture has a `max_size` below its source; a skinned mesh with a vertex that has no influence, one with more than four influences, blend shapes, 32-bit indices; a model prefab with a removed object; a legacy clip; a humanoid clip that drives a user parameter | §6.2, §8.3, §9.2, §7.1, `missing_scene`, the diagnostics of §4.1 |
 
 The fixture's export is committed beside it (`tools/unity/fixture-export/`, written by
 the command in [tools/unity/README.md](../../tools/unity/README.md)), so the importer's
@@ -1051,11 +1160,21 @@ are the `trino-unity` crate.
    are `[a-z0-9_.]+`, sorted and unique; every number has one of §3.1's shapes; the
    bytes are exactly the canonical form of the value; required fields are present with
    the right types; enum strings are known (an unknown one is a warning, for forward
-   compatibility).
-3. **`ids`.** Unique per document; `parent` exists and comes earlier, and the objects
+   compatibility). The shape of every typed part of this page is checked, not only
+   the fields another check reads: the manifest (`build_target` included), the project
+   settings, `render_settings`, the typed `props` of every component kind, model, texture
+   and audio import settings, materials (property types, `state`, `urp`), clips and their
+   `root`, avatars, controllers (parameters, layers, states, transitions, motions,
+   behaviours, synced layers), and the `value` of each field kind of §6.3. An `f32` has at
+   most 9 significant digits and is finite as an `f32`, an `f64` at most 17, an `i32` and a
+   `u32` are in range, a `ref` is one of §5.2's forms with a 32-digit lower-case `guid`
+   and a non-empty `type`; a key the page does not know is ignored (§1.1), except in a
+   `ref`, where an extra key makes it no reference at all. `manifest.scenes` is in the
+   order §4.1 says, with `build_index` the position among the build scenes.
+3. **`ids`.** Unique per document, GameObjects and components together; `parent` exists and comes earlier, and the objects
    are in depth-first order; `path` is unique and is what the names and the sibling
    order give; `file_id`s are signed integers, unique per section and in ascending
-   order.
+   order. An asset reference's `file_id` is any id of §5.1, so it is not required to be an integer.
 4. **`transforms`.** Every value is finite; every quaternion has length 1 ± 1e-3. For
    every object, the parent's `world` times the matrix of `local` equals `world`:
    translation within `1e-4 + 1e-5·|value|` m, each basis element within
@@ -1067,7 +1186,10 @@ are the `trino-unity` crate.
    `external`. A script's description names a pair of `external`.
 6. **`prefabs`.** `prefab.root` is an object with `instance`, above the member;
    `source` and every `target` resolve in the asset's document, and `target_path` is
-   where the target is there; added ids exist, an added object is not a member of the
+   where the target is there (a `target` is a reference to an asset: `null`, or a
+   reference that is not one, is a `dangling_target`; `{"missing": true}` is allowed only
+   when `asset_kind` is `"missing"`); `orphan_modifications` entries have `property`,
+   `value` and `object`; added ids exist, an added object is not a member of the
    instance and an added component has no `source`.
 7. **`binaries`.** The name is the SHA-256 prefix of the content and the size is the
    one in `bins`; the header, the table, the offsets, the alignment and the zero padding
@@ -1078,18 +1200,24 @@ are the `trino-unity` crate.
    `vertex_count`, `index_count` and `bind_pose_count`; the submesh ranges tile `IDX `
    without overlap and are a multiple of the topology's size; every index is below
    `vertex_count`; `BIX ` is below `bind_pose_count`; each vertex's weights add up to
-   1 ± 1e-3; no position is non-finite. A skinned renderer has as many `bones` as its
-   mesh has bind poses.
+   1 ± 1e-3, or are all 0 (a vertex with no influence); no position is non-finite. A
+   skinned renderer has as many `bones` as its mesh has bind poses, or none at all when
+   the hierarchy was optimized away (`empty_bones`, a warning).
 9. **`animation`.** A clip's time can be counted: `length` is finite and not negative,
    `frame_rate` is finite, and the count fits the `u32` of `frame_count` (`bad_clip_time`;
    it is checked for every clip, with samples or not). `frame_count` is §8.2's formula; `joints` are the rig's subtree in
    its document's order, the root first; `TRS ` is `f32 × 10` with
    `frame_count × joints` elements; sampled rotations have length 1 ± 1e-3. A
    controller's parameters and its states (per machine) are unique, its transitions and
-   blend trees name states, machines and parameters that exist, its clips resolve.
-10. **`media`.** An image file exists and has a PNG or JPEG signature, and a PNG's own
-    size is the entry's `source_width` × `source_height`; a sprite's rect is inside its
-    texture; an audio file exists.
+   blend trees name states, machines and parameters that exist (the paths of §8.3, with
+   their escapes), its clips resolve. A synced layer's source is another layer that has a
+   machine, its `state_overrides` name states of that machine, and a layer that is not
+   synced has no overrides (`bad_synced_layer`).
+10. **`media`.** An image file exists and has the signature of its extension (`png`,
+    `jpg`, `jpeg`, `psd`, `tif`, `tiff`, `exr`, `hdr`; a `tga` has none and needs only
+    its 18-byte header), and a PNG's own size is the entry's `source_width` ×
+    `source_height`; a sprite's rect is inside the source image (`source_width` ×
+    `source_height`); an audio file exists.
 11. **`determinism`.** `--against <other-dir>` compares two exports byte for byte and
     lists the files that differ.
 

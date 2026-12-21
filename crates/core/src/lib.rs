@@ -57,6 +57,7 @@ pub mod platform;
 pub mod players;
 pub mod post;
 pub mod precompile;
+pub mod props;
 pub mod quality;
 pub mod render;
 pub mod render3d;
@@ -135,6 +136,7 @@ pub use post::{
     draw_glow,
 };
 pub use precompile::{PrecompileMode, PrecompileRequest, PrecompileStatus};
+pub use props::{NO_NODE, PropKind, PropList, PropValue, Props, PropsError, PropsSection};
 pub use quality::{
     AoSetting, DynRes, FrameLimit, GpuClass, PostSetting, PresetTable, QualityInfo, QualityPreset,
     QualitySettings, QualitySource, ShadowSetting,

@@ -281,6 +281,51 @@ fn physics_section(view: &trino_core::scene::TscnView) {
     }
 }
 
+/// Walk a props section end to end: whatever the bytes say, nothing
+/// panics, hangs or allocates (issue #174).
+fn props_section(section: &trino_core::PropsSection<'_>) {
+    use trino_core::PropValue;
+    for p in section.iter().take(4096) {
+        keep((p.node(), p.kind(), p.len()));
+        for (key, value) in p.fields().take(256) {
+            keep(key);
+            match value {
+                PropValue::List(list) => {
+                    keep(list.kind());
+                    for i in 0..list.len().min(256) {
+                        keep((
+                            list.i32(i),
+                            list.f32(i),
+                            list.bool(i),
+                            list.str(i),
+                            list.vec2(i),
+                            list.vec3(i),
+                            list.color(i),
+                            list.asset(i),
+                            list.entity(i),
+                        ));
+                    }
+                }
+                other => {
+                    keep(other);
+                }
+            }
+            keep((
+                p.get_i32(key),
+                p.get_f32(key),
+                p.get_bool(key),
+                p.get_str(key),
+                p.get_vec2(key),
+                p.get_vec3(key),
+                p.get_color(key),
+                p.get_asset(key),
+                p.get_ref(key),
+            ));
+        }
+        keep(section.props(p.node()).is_some());
+    }
+}
+
 pub fn tscn(data: &[u8]) {
     let leaked: &'static mut [u8] = Box::leak(data.to_vec().into_boxed_slice());
     let ptr: *mut [u8] = leaked;
@@ -316,10 +361,20 @@ pub fn tscn(data: &[u8]) {
             // queried, and the v8 path's gather and grid over the same nodes.
             physics_section(&scene.view());
             keep(scene.find("player"));
+            // v11's props section (issue #174): every entry, field and list
+            // element, and the per-node lookup the game uses.
+            keep(scene.validate_props());
+            props_section(&scene.props_section());
+            for i in 0..scene.node_count().min(64) {
+                keep(scene.props(i).map(|p| p.kind().len()));
+            }
         }
         // A grouped scene's view (any lifetime).
         if let Ok(view) = trino_core::scene::TscnView::parse(bytes) {
             physics_section(&view);
+            keep(view.validate_props());
+            props_section(&view.props_section());
+            keep(view.props(0).map(|p| p.len()));
         }
     }
     // Every borrow of `bytes` ended with the block above.

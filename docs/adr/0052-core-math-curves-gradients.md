@@ -89,17 +89,35 @@ is not extended: the look is code, which is where a port wants it.
 
 ## Consequences
 
-- The `math helpers` step pins three hashes on every target. `CURVE_HASH` and
+- The `math helpers` step pins three hashes on the PC, the Web and the 3DS. `CURVE_HASH` and
   `GRADIENT_HASH` were derived by a separate f32 emulation of the definitions; `MATH_HASH`
   was **recorded on the PC** (the by-hand reference values are in the tests, the hash only
   keeps the targets together). The same function was also run once over wasm32 in Node and
-  gave the same three. ares and Azahar run it with `cargo xtask test n64` and `3ds`.
+  gave the same three. Azahar runs it with `cargo xtask test 3ds`.
 - **ROM size.** The helpers are code the self-test calls, so they are linked into the self-test
-  ROM, where the 4 MB console's heap has little to spare (the palette-meshes step ran out of
-  memory when the heap total shrank by 19 KB). So `sin_cos`, `sqrt`, `atan2` and the vector
-  normalizers are `#[inline(never)]` (one copy each, not one per quaternion helper), the
-  console build optimizes the helpers for size, `ParticleSystem::draw_with` is one function
-  on slices for every capacity, and the step's `Fold` outlines its per-float hashing.
+  ROM, where the 4 MB console's heap has little to spare. So `sin_cos`, `sqrt`, `atan2` and the
+  vector normalizers are `#[inline(never)]` (one copy each, not one per quaternion helper), the
+  console build optimizes the helpers for size, `ParticleSystem::draw` and `draw_with` share
+  one function on slices for every capacity (`draw` with no `Curve` or `Gradient` behind it, so
+  a game that never calls `draw_with` does not link them), and the step's `Fold` outlines its
+  per-float hashing. The baked curve is a Rust `const` (`curves_gen.rs`), not an asset loaded at
+  start-up. These shrink the 3DS ROM too.
+- **The N64 does not check these helpers on the console.** In the CI run of the N64 ROM job
+  (the 4 MB pass; heap total in bytes, main 2,137,392) the fully linked step made it 2,118,096
+  (-19,296) and the palette-meshes step ran out of memory; after the outlining and size
+  optimization above it was 2,130,352 (-7,040), which got past the palette meshes and ran out
+  after the micro scenes (a 45,296-byte allocation), where main ends with a top of 55,848
+  bytes: the real headroom at that stage is under 7 KB. As with the physics casts (GitHub
+  #110), the quaternion, vector, scalar, curve and gradient checks are compiled out with
+  `#[cfg(target_os = "none")]`: the step logs `TRINO_STEP:math helpers: ... left out on the N64
+  (trig kept)` and computes only `TRIG_HASH`: the core's `sin_cos`, `atan2` and `sqrt` folded
+  over 64 angles and vector pairs (through `Quat::angle_axis` and `Vec3::signed_angle`) into an
+  FNV-1a `u32`, **recorded on the PC**. Those are the primitives whose bits depend on the FPU;
+  every other helper is built from them and from `+ - * /`. By a host proxy (castle64 with a
+  stub platform, size-optimized, the console's cfg approximated; not the console build) the
+  N64 step then adds about 1.7 KB to the ROM, against 19.9 KB for the full step in the same
+  proxy. The N64 build was not run when this was written: there is **no N64 result for
+  `TRIG_HASH` yet**.
 - The VR4300 and the ARM11 pay for polynomials, not for libm: a few dozen multiplies a call.
 - `to_euler` is less exact within about `3e-4` rad of gimbal lock (f32 conditioning, not a
   bug); the tests state the tolerance.

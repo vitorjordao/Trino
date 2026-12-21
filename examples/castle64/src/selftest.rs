@@ -6666,8 +6666,9 @@ mod ui_cost_bench {
 /// The `math helpers` step's hash of the quaternion, vector and scalar helpers
 /// (issue #183) over a fixed sweep of inputs, **recorded on the PC**: the
 /// functions use plain `f32` arithmetic and the core's own bit-defined
-/// conversions, so every target must give the same bits (ares and Azahar run
-/// the N64's and the 3DS's FPUs, the browsers WebAssembly's). The reference
+/// conversions, so every target must give the same bits (Azahar runs the
+/// 3DS's FPU, the browsers WebAssembly's; the N64 only checks the trig, see
+/// [`math_helpers`]). The reference
 /// values of each function are worked out by hand in
 /// `crates/core/tests/math_helpers.rs`; this constant only holds the targets
 /// together.
@@ -6680,6 +6681,14 @@ pub const CURVE_HASH: u64 = 0x78f8_221e_c744_891e;
 /// The same for the gradient the step builds, read at 301 times (the bytes of
 /// each color), emulated outside the engine too.
 pub const GRADIENT_HASH: u64 = 0x6bf3_d22d_fd82_2e1a;
+/// The one thing of the step the N64 still computes: the core's trig
+/// primitives (`sin_cos`, `atan2`, `sqrt`, whose bits depend on the FPU and
+/// from which every other helper is built) folded over a fixed grid through
+/// the two smallest public helpers that reach them (`Quat::angle_axis`,
+/// `Vec3::signed_angle`) into an FNV-1a (the physics steps' `fnv`),
+/// **recorded on the PC**. The N64 leaves the rest out
+/// (see [`math_helpers`]).
+pub const TRIG_HASH: u32 = 0x682b_3d88;
 
 /// What the `math helpers` step computed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -6687,6 +6696,9 @@ pub struct MathHelpersReport {
     pub math: u64,
     pub curve: u64,
     pub gradient: u64,
+    /// [`TRIG_HASH`] as computed, on the N64 only (0 where the whole step
+    /// runs: the trig is inside `math`).
+    pub trig: u32,
 }
 
 /// A float from an integer recipe, in `[lo, lo + 0.01 * modulus)`: the same
@@ -6700,11 +6712,13 @@ fn recipe(i: u32, mul: u32, add: u32, modulus: u32, lo: f32) -> f32 {
 /// a float the targets disagree on (a NaN, a subnormal: the N64 flushes
 /// them). One copy of each `put`: the sweeps call them hundreds of times, and
 /// the ROM keeps the bytes of every inlined copy.
+#[cfg(not(target_os = "none"))]
 struct Fold {
     hash: trino_core::StateHasher,
     refused: bool,
 }
 
+#[cfg(not(target_os = "none"))]
 impl Fold {
     fn new() -> Fold {
         Fold {
@@ -6743,6 +6757,7 @@ impl Fold {
 }
 
 /// The quaternion, vector and scalar helpers over a fixed sweep, hashed.
+#[cfg(not(target_os = "none"))]
 #[inline(never)]
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 fn math_sweep() -> Result<u64, &'static str> {
@@ -6808,6 +6823,7 @@ fn math_sweep() -> Result<u64, &'static str> {
 
 /// The generated curve read at 2001 times, from before its first key to 1.5
 /// laps past its last (it plays back and forth after).
+#[cfg(not(target_os = "none"))]
 #[inline(never)]
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 fn curve_sweep() -> Result<u64, &'static str> {
@@ -6854,6 +6870,7 @@ const SPARK_LOOK: ParticleLook<'static> = ParticleLook {
 
 /// The gradient the step builds (the look's colors, blended and stepped), read
 /// at 301 times.
+#[cfg(not(target_os = "none"))]
 #[inline(never)]
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 fn gradient_sweep() -> u64 {
@@ -6870,15 +6887,71 @@ fn gradient_sweep() -> u64 {
     h.value()
 }
 
+/// The core's trig primitives over a fixed grid, hashed: 64 angles up to
+/// about 15 radians (so the reduction is exercised) and 64 pairs of vectors.
+/// Small on purpose (the N64 runs it): the physics steps' `fnv`, no hasher.
+#[cfg(any(test, target_os = "none"))]
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn trig_sweep() -> Result<u32, &'static str> {
+    use trino_core::Quat;
+    let mut h = 0x811c_9dc5u32;
+    let mut portable = true;
+    let mut put = |v: f32| {
+        portable &= trino_core::determinism::is_portable(v);
+        fnv(&mut h, &[v.to_bits()]);
+    };
+    for i in 0..64u32 {
+        let angle = recipe(i, 37, 5, 3000, -15.0);
+        let a = Vec3::new(
+            recipe(i, 3, 1, 19, -0.9) + 0.005,
+            recipe(i, 5, 2, 23, -1.1) + 0.005,
+            recipe(i, 7, 3, 17, -0.8) + 0.005,
+        );
+        let b = Vec3::new(a.z + 0.2, -a.x, a.y * 0.5 + 0.1);
+        // sin and cos of half the angle, and the square root that makes the axis unit.
+        let q = Quat::angle_axis(angle, a);
+        // The square root of |a x b|^2 and the arctangent.
+        for v in [q.x, q.y, q.z, q.w, a.signed_angle(b, a)] {
+            put(v);
+        }
+    }
+    if portable {
+        Ok(h)
+    } else {
+        Err("math helpers: a trig primitive returned a NaN or a subnormal")
+    }
+}
+
 /// The `math helpers` step (issue #183): the rotation, vector, scalar, curve
 /// and gradient helpers give the PC's bits on every target.
+///
+/// **On the N64 only the trig primitives are checked** ([`TRIG_HASH`]); the
+/// quaternion, vector, scalar, curve and gradient sweeps are left out, as the
+/// physics casts are (GitHub #110): their code does not fit the base console's
+/// heap next to everything else the self-test links. Everything they compute
+/// is built from the trig and from plain `f32` operations, and the PC, the
+/// Web and Azahar run all of it.
 #[inline(never)]
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn math_helpers() -> Result<MathHelpersReport, &'static str> {
+    #[cfg(not(target_os = "none"))]
     let r = MathHelpersReport {
         math: math_sweep()?,
         curve: curve_sweep()?,
         gradient: gradient_sweep(),
+        trig: 0,
+    };
+    #[cfg(target_os = "none")]
+    let r = {
+        // Named, so the look the sweeps read stays a used item; no code.
+        let _ = SPARK_LOOK;
+        MathHelpersReport {
+            math: MATH_HASH,
+            curve: CURVE_HASH,
+            gradient: GRADIENT_HASH,
+            trig: trig_sweep()?,
+        }
     };
     if r.curve != CURVE_HASH {
         return Err("math helpers: the RON-authored curve differs from the reference (CURVE_HASH)");
@@ -6889,21 +6962,37 @@ pub fn math_helpers() -> Result<MathHelpersReport, &'static str> {
     if r.math != MATH_HASH {
         return Err("math helpers: the math helpers differ from the PC's (MATH_HASH)");
     }
+    #[cfg(target_os = "none")]
+    if r.trig != TRIG_HASH {
+        return Err("math helpers: the trig primitives differ from the PC's (TRIG_HASH)");
+    }
     Ok(r)
 }
 
-/// `TRINO_STEP:math helpers math=… curve=… gradient=…`.
+/// `TRINO_STEP:math helpers math=… curve=… gradient=…` (on the N64: one line
+/// naming what was left out).
 pub fn log_math_helpers(platform: &dyn Platform, r: &MathHelpersReport) {
-    // 192 like the physics step's line: one `TextBuf` size in the ROM.
-    let mut line = TextBuf::<192>::new();
-    let _ = core::fmt::Write::write_fmt(
-        &mut line,
-        format_args!(
-            "TRINO_STEP:math helpers math={:#018x} curve={:#018x} gradient={:#018x}\n",
-            r.math, r.curve, r.gradient
-        ),
-    );
-    platform.log(line.as_str());
+    #[cfg(target_os = "none")]
+    {
+        let _ = r;
+        platform.log(
+            "TRINO_STEP:math helpers: quaternion, vector, scalar, curve and gradient checks \
+             left out on the N64 (trig kept)\n",
+        );
+    }
+    #[cfg(not(target_os = "none"))]
+    {
+        // 192 like the physics step's line: one `TextBuf` size in the ROM.
+        let mut line = TextBuf::<192>::new();
+        let _ = core::fmt::Write::write_fmt(
+            &mut line,
+            format_args!(
+                "TRINO_STEP:math helpers math={:#018x} curve={:#018x} gradient={:#018x}\n",
+                r.math, r.curve, r.gradient
+            ),
+        );
+        platform.log(line.as_str());
+    }
 }
 
 #[cfg(test)]
@@ -6928,6 +7017,14 @@ mod math_helpers_tests {
             (r.math, r.curve, r.gradient),
             (MATH_HASH, CURVE_HASH, GRADIENT_HASH)
         );
+    }
+
+    /// What the N64 computes on its own: the trig primitives' hash.
+    #[test]
+    fn the_trig_fold_the_n64_keeps_reproduces_its_pinned_value() {
+        let found = trig_sweep();
+        println!("trig={found:?}");
+        assert_eq!(found, Ok(TRIG_HASH), "found {found:#x?}");
     }
 }
 

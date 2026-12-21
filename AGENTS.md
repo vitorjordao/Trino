@@ -1480,7 +1480,8 @@ since #122.
   allocation; `ParticleSystem::draw_with(&ParticleLook)` reads them over a particle's life.
   A curve is authored as `*.curve.ron` (`trino_scene::curve`) and `cargo xtask curve
   check|export` writes it as `const` Rust. The `math helpers` self-test step pins
-  `MATH_HASH` (recorded on the PC), `CURVE_HASH` and `GRADIENT_HASH`. The engine does not
+  `MATH_HASH` (recorded on the PC), `CURVE_HASH` and `GRADIENT_HASH`; on the N64 (heap) it
+  checks only the trig primitives (`TRIG_HASH`, recorded on the PC), ADR 0052. The engine does not
   promise Unity's bits: `docs/unity/MIGRATING.md` step 4.2 lists the differences.
 
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,

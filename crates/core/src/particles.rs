@@ -229,7 +229,12 @@ impl<const N: usize> ParticleSystem<N> {
 
     /// Draw every live particle as a billboard (call after `set_camera`).
     pub fn draw(&self, renderer: &mut dyn Renderer) {
-        self.draw_with(renderer, &ParticleLook::LINEAR);
+        draw_particles::<false>(
+            &self.emitter,
+            self.particles(),
+            renderer,
+            &ParticleLook::LINEAR,
+        );
     }
 
     /// [`draw`](Self::draw) with the size and the tint over a particle's life
@@ -238,14 +243,17 @@ impl<const N: usize> ParticleSystem<N> {
     /// fraction of its life, `0..1`. [`ParticleLook::LINEAR`] is `draw`'s own
     /// arithmetic, so a system that sets no look draws what it always drew.
     pub fn draw_with(&self, renderer: &mut dyn Renderer, look: &ParticleLook) {
-        draw_particles(&self.emitter, self.particles(), renderer, look);
+        draw_particles::<true>(&self.emitter, self.particles(), renderer, look);
     }
 }
 
-/// The body of [`ParticleSystem::draw_with`], on slices so that it is one
-/// copy in the binary whatever the system's capacity `N` (a console ROM
-/// counts its bytes).
-fn draw_particles(
+/// The body of [`ParticleSystem::draw`] (`LOOK` false: the emitter's own
+/// linear size and tint, and no curve or gradient code behind it) and of
+/// [`ParticleSystem::draw_with`] (`LOOK` true). On slices, so that each is one
+/// copy in the binary whatever the system's capacity `N`: a console ROM counts
+/// its bytes, and a game that never calls `draw_with` links none of
+/// `Curve` and `Gradient`.
+fn draw_particles<const LOOK: bool>(
     e: &Emitter,
     particles: &[Particle],
     renderer: &mut dyn Renderer,
@@ -254,14 +262,14 @@ fn draw_particles(
     for p in particles {
         let t = (p.age / p.life).clamp(0.0, 1.0);
         let size = match &look.size {
-            Some(curve) => curve.evaluate(t),
-            None => e.size.0 + (e.size.1 - e.size.0) * t,
+            Some(curve) if LOOK => curve.evaluate(t),
+            _ => e.size.0 + (e.size.1 - e.size.0) * t,
         };
         let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) as u8;
         let (c0, c1) = e.color;
         let tint = match &look.color {
-            Some(gradient) => gradient.evaluate(t),
-            None => Color::rgba(
+            Some(gradient) if LOOK => gradient.evaluate(t),
+            _ => Color::rgba(
                 mix(c0.r, c1.r),
                 mix(c0.g, c1.g),
                 mix(c0.b, c1.b),

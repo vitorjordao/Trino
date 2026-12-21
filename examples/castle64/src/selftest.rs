@@ -6679,9 +6679,9 @@ pub const PHYSICS_YAW_HASH: u32 = 0x3c33_356c;
 /// turned version kept all of it on one frame and the CI's ares run measured
 /// 65 280 B at the peak (main: 55 808 B). Frames of the PC build (the
 /// stack-usage report, `-Zemit-stack-sizes`, a proxy for the console's): `physics`
-/// 38 808 B before the split, `physics_venue` 27 576 + `physics_hub` 11 112
-/// + `physics` 776 after, one at a time. Do not box the array: boxing a value
-/// that big still builds it on the stack first.
+/// 38 808 B before the split; after it `physics_venue` 27 576 B, `physics_hub`
+/// 11 112 B and `physics` 776 B, one at a time. Do not box the array: boxing a
+/// value that big still builds it on the stack first.
 pub const VENUE_SOLIDS: usize = 500;
 /// The venue grid's cell size (m).
 pub const VENUE_CELL: f32 = 24.0;

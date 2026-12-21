@@ -22,3 +22,13 @@
 fuzz/seeds/** -text
 fuzz/regressions/** -text
 fuzz/corpus/** -text
+# The Unity exporter's sources (issue #172).
+*.cs text eol=lf
+*.asmdef text eol=lf
+*.meta text eol=lf
+*.tuxb binary
+# The Unity fixture and its checked-in export are bytes: Unity writes the project's
+# files, and the export is compared byte for byte with binaries named by their hash.
+# Never touch their line endings.
+tools/unity/fixture/** -text
+tools/unity/fixture-export/** -text

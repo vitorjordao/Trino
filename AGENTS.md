@@ -206,7 +206,13 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   resolves per pixel; the `occlusion` self-test step proves it on every target. Consecutive `draw_model` calls still form a depth-sorted batch
   (tie-break + blending order; flushed on sprite draws, camera changes and
   `end_frame`). **Textured 3D**: one texture per draw (TMDL `TXUV`/`TXID`,
-  `ModelParams.texture`, material `texture`), on all three targets.
+  `ModelParams.texture`, material `texture`), on all three targets. **World handedness &
+  glTF mirroring** (#171): world space is Y-up, **left-handed** (+X right, +Y up, +Z
+  forward, pinned by `world_handedness_is_left_handed_x_right_y_up_z_forward` and
+  `every_cpu_projection_puts_plus_x_on_the_right_and_plus_y_on_top`);
+  `[models.*] mirror_x = true` (default `false`) reflects right-handed glTF geometry,
+  normals, triangle winding, skeletons (`S·M·S`), clips (`(x, -y, -z, w)`), root motion,
+  bounds and collision meshes across X so models draw as Blender shows them.
 
 - **Scaffolding + release**: `cargo xtask new <name>` renders
   `templates/new-game/` into `examples/<name>` (game crate + its own
@@ -1771,6 +1777,14 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **Trino's world is left-handed (+X right, +Y up, +Z forward) while glTF is right-handed**
+  (#171): without `mirror_x = true` on `[models.*]`, a glTF bakes as-is and draws mirrored
+  left-to-right (default stays `false` for existing projects). Use `mirror_x = true` in the
+  manifest instead of mirroring `.glb` masters by hand, and remember `load_mesh_with` when
+  reading a model outside `bake_model` (collision meshes must apply `decl.mirror_x` too).
+  Each `[models.*]` entry bakes alone, so a LOD chain needs the key on every level; a
+  `.prim.ron` ignores it. The core projects in five places (base T&L, `render3d/lit.rs`,
+  water, ripple rings, billboards): a new copy joins the pinning test.
 - **`cargo run -p <crate>` fails on a crate with several binaries** and no `default-run`
   ("could not determine which binary to run"): a game's desktop crate often holds its
   tools too. Whatever runs a project's game names the binary (`ship::pc_bin`,

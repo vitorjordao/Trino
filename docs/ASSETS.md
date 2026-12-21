@@ -353,6 +353,26 @@ optional sections for UVs and a texture (`TXUV`, `TXID`), bounds (`BNDS`), a ske
 (`SLOT`), foot IK chains (`IKCH`), root motion (`ROOT`) and timeline events (`AEVT`). New
 data goes into new sections; unknown tags are skipped.
 
+- **Handedness (`mirror_x = true`):** glTF is **right-handed** (+Y up, +Z toward the
+  viewer in Blender's Front view), while Trino's world is **left-handed** (+X right, +Y
+  up, +Z forward). By default (`mirror_x = false`, kept for existing projects) the bake
+  copies glTF coordinates as-is, so a model draws mirrored left-to-right. Setting
+  `mirror_x = true` on `[models.<name>]` applies the X reflection `S = diag(-1, 1, 1)` at
+  bake time so the model draws exactly as Blender shows it:
+  - positions and normals negate X (`v' = S·v`, `n' = S·n`), and each triangle swaps its
+    second and third indices so face normals and front-face culling match;
+  - joint inverse-bind matrices conjugate as `M' = S·M·S`;
+  - joint rest and clip transforms mirror translation (`t' = (-tx, ty, tz)`) and
+    quaternions (`q' = (x, -y, -z, w)`), leaving scale unchanged;
+  - derived bake data — bounding spheres (`BNDS`), root motion (`ROOT`), baked AO and
+    collision meshes (`collision = "visual" | "auto-hull" | "models/x_col.glb"`) — follows
+    the mirrored mesh. Foot IK chains (`ik`) name joints, so they follow too. The model's
+    impostor goes stale (`cargo xtask impostor check`) and re-bakes from the mirrored mesh.
+  - Each `[models.*]` entry bakes on its own: give the key to every level of a LOD chain
+    and to every console variant of a mirrored model.
+  - A fake object (`.prim.ron`) is built in the engine's frame and ignores the key. A
+    pose exported with `cargo xtask model pose` is written already mirrored and is
+    declared without it.
 - Color is baked into the vertices by default (from `COLOR_0`, else the base-color
   texture at the vertex UV, else the base-color factor). `COLOR_0` is linear and the bake
   converts it.

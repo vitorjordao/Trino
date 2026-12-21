@@ -338,6 +338,35 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — the world's handedness pinned, and `mirror_x` for glTF models (2026-12-21, branch `fix/world-handedness`, GitHub #171, ADR 0003 › December 2026)
+
+- **The convention:** world space is Y-up and left-handed (+X right, +Y up, +Z forward).
+  `Camera3`'s comment said right-handed; it, `Mat34::look_at`, `docs/ARCHITECTURE.md`,
+  `docs/ASSETS.md`, `docs/unity/MIGRATING.md` and the `blender-asset` skill now say what
+  the code does.
+- **Pinned** in `crates/core/tests/tessellate.rs`
+  (`world_handedness_is_left_handed_x_right_y_up_z_forward`,
+  `every_cpu_projection_puts_plus_x_on_the_right_and_plus_y_on_top`). Checked by mutation:
+  flipping the right vector or the forward vector of `look_at`, or X or Y in each of the
+  core's five projections (base T&L, lit copy, water, ripple rings, billboards), fails
+  them: 10 mutations, 10 failures.
+- **`[models.*] mirror_x = true`** (default `false`: every existing bake and golden is
+  byte-identical) reflects a glTF across X in the bake: positions, normals, winding,
+  inverse binds (`S·M·S`), rest and clip transforms (`(x, −y, −z, w)`), root motion; the
+  collision mesh, bounds, AO and impostor follow. `cargo xtask model inspect --mirror-x`
+  for a file outside the manifest.
+- **Verified by** `crates/asset-pipeline/tests/mirror_x.rs` (an asymmetric glTF with and
+  without the key; a skinned and a node-animated model against the master's pose mirrored,
+  at the bind pose and three times, rigid, smooth and compressed; fake objects; a `model
+  pose` export) and `crates/platform-pc/tests/mirror_x.rs` (the picture on the PC's GPU and
+  CPU T&L and in the N64 and 3DS profiles).
+- **Deviations:** no step in the console self-test (the key only changes baked bytes, TMDL
+  and the runtime are unchanged, and the base N64's self-test heap has no room to spare),
+  and no emulator run. Bongo Kart's `tools/glb_mirror_x.py` lives in its own repository:
+  replacing it with the key is that project's change.
+- **Follow-ups:** a `mirror_x` toggle in the editor's model inspector; the engine's own
+  models still bake without the key (turning it on moves their goldens).
+
 ## Done — 128 asset groups a build (2026-12-15, branch `feat/more-asset-groups`, Bongo-Kart #13)
 
 - `trino_core::group::MAX_GROUPS` 32 → 128 (the table is 16 bytes a slot: 2 KiB on every

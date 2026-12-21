@@ -154,6 +154,12 @@ fn affine_inverse(m: &Mat4) -> Mat4 {
     out
 }
 
+/// Negate without producing `-0.0` (keeps bit-keyed vertex welding canonical).
+#[inline]
+fn neg(v: f32) -> f32 {
+    if v == 0.0 { 0.0 } else { -v }
+}
+
 /// Translation / rotation (unit quaternion xyzw) / scale.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Trs {
@@ -168,6 +174,15 @@ impl Trs {
         r: [0.0, 0.0, 0.0, 1.0],
         s: [1.0; 3],
     };
+
+    /// Mirror this transform across the YZ plane (`S = diag(-1, 1, 1)`),
+    /// yielding `M' = S · M · S`: `t' = (-tx, ty, tz)`, `q' = (x, -y, -z, w)`,
+    /// scale unchanged.
+    pub fn mirror_x(&mut self) {
+        self.t[0] = neg(self.t[0]);
+        self.r[1] = neg(self.r[1]);
+        self.r[2] = neg(self.r[2]);
+    }
 
     fn matrix(&self) -> Mat4 {
         let [x, y, z, w] = self.r;
@@ -358,6 +373,53 @@ fn put_trs(out: &mut Vec<u8>, trs: &Trs) {
 }
 
 impl MeshData {
+    /// Mirror geometry, skeleton and clips across the YZ plane
+    /// (`S = diag(-1, 1, 1)`, issue #171) so a right-handed glTF draws as
+    /// authored in Trino's left-handed world (+X right, +Y up, +Z forward):
+    ///
+    /// - positions and normals negate X (`v' = S·v`, `n' = S·n`);
+    /// - each triangle swaps its second and third indices so geometric face
+    ///   normals and front-face culling match the mirrored normals;
+    /// - joint inverse-bind matrices conjugate by `S` (`M' = S·M·S`);
+    /// - joint rest and clip TRS mirror translation (`-tx`) and quaternion
+    ///   (`(x, -y, -z, w)`), leaving scale unchanged.
+    pub fn mirror_x(&mut self) {
+        for p in &mut self.positions {
+            p[0] = neg(p[0]);
+        }
+        for n in &mut self.normals {
+            n[0] = neg(n[0]);
+        }
+        for tri in self.indices.as_chunks_mut::<3>().0 {
+            tri.swap(1, 2);
+        }
+        if let Some(skel) = &mut self.skeleton {
+            for j in &mut skel.joints {
+                // M' = S * M * S for S = diag(-1, 1, 1, 1) negates row 0's
+                // columns 1..=3 and column 0's rows 1..=2.
+                j.inverse_bind[0][1] = neg(j.inverse_bind[0][1]);
+                j.inverse_bind[0][2] = neg(j.inverse_bind[0][2]);
+                j.inverse_bind[0][3] = neg(j.inverse_bind[0][3]);
+                j.inverse_bind[1][0] = neg(j.inverse_bind[1][0]);
+                j.inverse_bind[2][0] = neg(j.inverse_bind[2][0]);
+                j.rest.mirror_x();
+            }
+            for clip in &mut skel.clips {
+                for frame in &mut clip.frames {
+                    for trs in frame {
+                        trs.mirror_x();
+                    }
+                }
+                if let Some(root) = &mut clip.root {
+                    for f in root {
+                        f[0] = neg(f[0]);
+                        f[2] = neg(f[2]);
+                    }
+                }
+            }
+        }
+    }
+
     /// Reorder for the engine's per-draw vertex cache (`trino_core::
     /// render3d`, 32 direct-mapped slots keyed by `index % 32`): triangles
     /// sorted (stably) by their lowest vertex, then vertices renumbered in
@@ -650,6 +712,11 @@ pub struct ModelOptions {
     /// Grade the vertex colors through this `TLUT` blob (the consoles'
     /// color grading, [`crate::lut`]), after the AO.
     pub grading: Option<Vec<u8>>,
+    /// Mirror right-handed glTF geometry, skeleton and clips across X
+    /// (`S = diag(-1, 1, 1)`, issue #171) so models match Blender in Trino's
+    /// left-handed world. Default `false`. A fake object (`.prim.ron`) is
+    /// built in the engine's own frame and ignores it.
+    pub mirror_x: bool,
 }
 
 impl Default for ModelOptions {
@@ -665,6 +732,7 @@ impl Default for ModelOptions {
             events: Default::default(),
             anim_compression: None,
             ik: None,
+            mirror_x: false,
         }
     }
 }
@@ -696,6 +764,8 @@ pub fn bake_model(path: &Path, opts: &ModelOptions) -> Result<Vec<u8>, String> {
         .map(|n| n.to_string_lossy())
         .unwrap_or_default();
     let mut data = if name.ends_with(".prim.ron") {
+        // Built in the engine's frame: no handedness to convert, so
+        // `mirror_x` does not apply.
         crate::primitive::Primitive::load(path)?.build()
     } else {
         let mut data = load_gltf(path, opts)?;
@@ -722,6 +792,12 @@ pub fn bake_model(path: &Path, opts: &ModelOptions) -> Result<Vec<u8>, String> {
 /// applied, fake objects built), before any vertex reordering: the
 /// collision bake's input.
 pub fn load_mesh(path: &Path) -> Result<MeshData, String> {
+    load_mesh_with(path, &ModelOptions::default())
+}
+
+/// [`load_mesh`] with the model's bake options (notably `mirror_x`, so a
+/// mirrored glTF's collision mesh matches its visual mesh).
+pub fn load_mesh_with(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy())
@@ -729,7 +805,7 @@ pub fn load_mesh(path: &Path) -> Result<MeshData, String> {
     if name.ends_with(".prim.ron") {
         Ok(crate::primitive::Primitive::load(path)?.build())
     } else {
-        load_gltf(path, &ModelOptions::default())
+        load_gltf(path, opts)
     }
 }
 
@@ -1302,6 +1378,9 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
     }
 
     if !rigged {
+        if opts.mirror_x {
+            data.mirror_x();
+        }
         return Ok(data);
     }
 
@@ -1462,6 +1541,9 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
         joints,
         clips,
     });
+    if opts.mirror_x {
+        data.mirror_x();
+    }
     Ok(data)
 }
 
@@ -1755,5 +1837,37 @@ mod tests {
             let d = mesh.position(i) - c;
             assert!((d.x * d.x + d.y * d.y + d.z * d.z).sqrt() <= r);
         }
+    }
+
+    #[test]
+    fn trs_mirror_x_equals_similarity_transform() {
+        let orig = Trs {
+            t: [1.25, -0.5, 2.75],
+            r: normalize_quat([0.3, -0.2, 0.5, 0.8]),
+            s: [1.5, 0.75, 2.0],
+        };
+        let mut mirrored = orig;
+        mirrored.mirror_x();
+        let s: Mat4 = [
+            [-1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ];
+        let expected = mat_mul(mat_mul(s, orig.matrix()), s);
+        let got = mirrored.matrix();
+        for c in 0..4 {
+            for r in 0..4 {
+                assert!(
+                    (got[c][r] - expected[c][r]).abs() < 1e-5,
+                    "col {c} row {r}: got {} expected {}",
+                    got[c][r],
+                    expected[c][r]
+                );
+            }
+        }
+        // Involution: mirroring twice returns the original transform.
+        mirrored.mirror_x();
+        assert_eq!(mirrored, orig);
     }
 }

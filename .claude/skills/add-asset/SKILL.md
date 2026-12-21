@@ -75,6 +75,7 @@ pub const THEME: MusicId = MusicId::from_path("music/theme");
 ```toml
 [models.robot]
 file = "models/robot.glb"   # glTF 2.0 (.glb/.gltf), Y-up, meters
+mirror_x = true             # optional (default false): mirror right-handed glTF into Trino's left-handed world
 anim_fps = 20               # optional: clip sampling rate (default 15)
 platforms = ["pc"]          # optional: bake only for these (pc, n64, 3ds); default all
 once = ["wave"]             # optional: clips that play once (default: loop)
@@ -90,6 +91,16 @@ collision = "visual"        # optional: its triangles as a mesh collider (or "au
     check` counts it.
   - `auto-hull` refuses a flat mesh. Use `"visual"` there.
 
+- **Handedness (`mirror_x = true`)**: glTF is right-handed (+Z toward the viewer) while
+  Trino's world is left-handed (+X right, +Y up, +Z forward). Default `false` keeps
+  existing models byte-identical (drawn mirrored); `mirror_x = true` reflects X
+  (`S = diag(-1, 1, 1)`) across positions, normals, triangle winding, inverse-bind
+  matrices (`S·M·S`), joint translations and rotations (`(x, -y, -z, w)`), clips, root
+  motion, bounds, AO, impostors and collision meshes so the model draws as Blender shows
+  it. Each `[models.*]` entry bakes alone: every level of a LOD chain and every console
+  variant needs the key too. A `.prim.ron` ignores it (it is built in the engine's
+  frame), and a `model pose` export is written already mirrored (declared without it).
+  Proof: `cargo test -p trino-asset-pipeline --test mirror_x`.
 - **Colors**: by default the color is baked into the vertices, from COLOR_0, else the
   base-color texture sampled at the vertex UV, else the base-color factor.
 - **Textures**: add `texture = "sprites/<tex>"` and the mesh keeps its UVs and draws

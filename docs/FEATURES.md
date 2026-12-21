@@ -369,7 +369,10 @@ lockstep over local wireless. How to shape the game's state for this:
 [ENTITIES.md](ENTITIES.md). A simulation tuned at a fixed step uses `FixedStep` (integer
 time, capped catch-up, an `alpha` for interpolated drawing) and a seeded `Rng` (SplitMix64,
 hashed with `Rng::hash_into`): the cookbook has the recipes for a fixed-step loop, timers
-and sequences as data, and checkpoints as a copy of plain state.
+and sequences as data, and checkpoints as a copy of plain state. Rotations (`Quat`, `EulerOrder`), the scalar helpers a port
+needs (`scalar::lerp`, `smooth_damp`, `move_towards`…), keyframe `Curve`s authored as
+`*.curve.ron`, and color `Gradient`s are in the core; a particle effect reads them through
+`ParticleLook`.
 
 | | PC | Web | N64 | 3DS |
 |---|---|---|---|---|

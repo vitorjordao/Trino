@@ -17,7 +17,8 @@ exists? [FEATURES.md](FEATURES.md).
 [animation graph](#play-an-animation-graph) · [UI screen](#drive-a-ui-screen-from-code) ·
 [Localizer](#translate-with-localizer) · [per platform](#behave-differently-per-platform) ·
 [fixed step](#run-a-simulation-at-a-fixed-step) · [timers and sequences](#timers-and-sequences-as-data-what-a-coroutine-becomes) ·
-[checkpoints](#a-checkpoint-is-a-copy-of-plain-state)
+[checkpoints](#a-checkpoint-is-a-copy-of-plain-state) ·
+[a curve and a gradient](#shape-a-value-over-time-with-a-curve-and-a-gradient)
 
 ---
 
@@ -54,6 +55,8 @@ exists? [FEATURES.md](FEATURES.md).
 | objects that come from an authored scene | `EntityStore<N>` filled from `SceneNode`s | generational handles, tags, LOD, colliders, sounds; see [ENTITIES.md](ENTITIES.md) |
 | a level as data you change without a rebuild | `[scenes.*]` in the manifest → `BakedScene::parse` | the bake runs on every platform; live reload on the PC |
 | a level compiled into the game (no parser) | `cargo xtask scene export` → `&[SceneNode]` | `no_std` data, checked for drift by `scene_codegen` |
+| a value that changes over a life or a level (a spark's size, a light's flicker, an ease) | a `Curve` of `CurveKey`s, authored as `*.curve.ron` and exported with `cargo xtask curve export` | keyframes with tangents, a step, and a wrap before and after; plain `f32` math, the same bits on every target |
+| a color that changes over a life | a `Gradient` (color keys, alpha keys) | blended or stepped, `Color` bytes out; drives `ParticleSystem::draw_with` through a `ParticleLook` |
 | a body that walks, jumps, climbs steps | `CharacterController<f32>` (or `<Fx>` for lockstep sims) | deterministic on every target; `move_aabb` with its options off |
 | a ray, an overlap, a sweep | `StaticWorld` / `World` queries with a layer mask | grid queries equal to a scan, same bits everywhere |
 | "did the player enter this zone" | `TriggerTracker` | Enter / Stay / Exit in a fixed order |
@@ -795,3 +798,73 @@ the save API ([Save progress](#save-progress)): write the same fields, and the
 generator's `state()` is one `u64`. A snapshot of a whole game is `Game::save_state`
 (`TREC` v2 and crash tails use it). Keep the `FixedStep` out of the world and call
 `reset` after a restore, so a respawn does not inherit half a step.
+
+### Shape a value over time with a curve and a gradient
+
+A spark that swells, settles and fades is two pieces of data, read at the fraction of its
+life lived. The size is a `Curve`: keyframes (`CurveKey`: time, value, the slope arriving
+and the slope leaving) joined by cubic Hermite segments, with `Clamp`, `Loop` or `PingPong`
+before the first key and after the last. An infinite slope makes a segment a step. You
+write it as text, so an artist or an agent can tune it without touching Rust:
+
+<!-- curve-file: examples/castle64/curves/selftest.curve.ron -->
+```ron
+// A size over a spark's life, authored as text (issue #183): it swells,
+// settles into a plateau, steps up at the end and plays back and forth after
+// its last key. `cargo xtask curve export` writes it as examples/castle64/src/
+// curves_gen.rs.
+(
+    version: 1,
+    post: PingPong,
+    keys: [
+        (time: 0.0, value: 0.0),
+        (time: 0.25, value: 1.0, out: Linear),
+        (time: 0.6, value: 0.4),
+        (time: 0.8, value: 0.4, out: Step),
+        (time: 1.0, value: 1.5, in: Slope(2.0), out: Flat),
+    ],
+)
+```
+
+Each key's `in` and `out` is `Auto` (the default: the slope through its neighbours, flat
+at the ends), `Flat`, `Linear` (the straight line to the neighbour), `Slope(s)` or `Step`.
+`cargo xtask curve check <file>` parses and validates the file; `cargo xtask curve export
+<file> <out.rs>` writes `no_std` Rust (`SELFTEST_KEYS` and `SELFTEST`, both `const`) with
+every tangent resolved, so no console parses anything. The `curve_cli` test fails when the
+generated file or this page drifts from the source. The colors are a `Gradient`, with
+their own keys for the alpha; `ParticleLook` hands both to the particle system:
+
+<!-- snippet: examples/castle64/src/selftest.rs#cookbook-curve-look -->
+```rust
+/// A spark's tint over its life, as data: the colors and the alphas have
+/// their own keys.
+const SPARK_COLORS: [ColorKey; 3] = [
+    ColorKey::new(0.0, Color::rgb(255, 60, 0)),
+    ColorKey::new(0.3, Color::rgb(250, 220, 40)),
+    ColorKey::new(1.0, Color::rgb(30, 30, 90)),
+];
+const SPARK_ALPHAS: [AlphaKey; 3] = [
+    AlphaKey::new(0.0, 0),
+    AlphaKey::new(0.6, 255),
+    AlphaKey::new(1.0, 40),
+];
+
+/// The size is the curve `cargo xtask curve export` wrote from
+/// `curves/selftest.curve.ron`; both are read at the fraction of the life
+/// lived. Draw with `sparks.draw_with(renderer, &SPARK_LOOK)`.
+const SPARK_LOOK: ParticleLook<'static> = ParticleLook {
+    size: Some(crate::curves_gen::SELFTEST),
+    color: Some(Gradient::new(
+        &SPARK_COLORS,
+        &SPARK_ALPHAS,
+        GradientMode::Blend,
+    )),
+};
+```
+
+`Curve::evaluate(t)` and `Gradient::evaluate(t)` never panic: no keys give 0 and opaque
+white, a NaN time reads the first key, and `Curve::validate` says what is wrong with keys
+you wrote by hand (the RON path runs it for you). A `ParticleLook` with `None` for a side
+leaves that side to the emitter's linear `size` and `color` ranges, so an effect baked
+before curves existed draws as it did. Rotations come with the same promise: see
+[Quaternion and scalar helpers](unity/MIGRATING.md) for the Unity names.

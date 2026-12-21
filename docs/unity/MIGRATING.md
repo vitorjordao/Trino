@@ -43,7 +43,7 @@ code translates, and how far the result is from the original.
 | Pure C# rules (no `Transform`, no `Time`) and their EditMode tests | Rust modules and `#[test]` | **Today** |
 | Scenes and prefabs | `scenes/*.scene.ron`, `prefabs/*.prefab.ron` | **Not yet** as a tool ([#172](https://github.com/vitorjordao/Trino/issues/172), [#173](https://github.com/vitorjordao/Trino/issues/173)); **by hand** for small scenes |
 | Inspector fields on scene objects | Tags and `Entity::user` | **Not yet** for real data ([#174](https://github.com/vitorjordao/Trino/issues/174)); a side table meanwhile |
-| FBX models | glTF baked to TMDL | **Today**, one material per model ([#177](https://github.com/vitorjordao/Trino/issues/177)) and mirrored unless you flip X ([#171](https://github.com/vitorjordao/Trino/issues/171)) |
+| FBX models | glTF baked to TMDL | **Today**, one material per model ([#177](https://github.com/vitorjordao/Trino/issues/177)); set `mirror_x = true` in the manifest so glTF matches the left-handed world |
 | Skinned characters | Rigid skeleton, or smooth skinning with 2 weights | **Today** up to 32 joints; more is **not yet** ([#178](https://github.com/vitorjordao/Trino/issues/178)) |
 | Animator Controllers | `assets/anim/*.anim.ron` graphs | **By hand** |
 | Humanoid clips | Clips of the model's own skeleton | **By hand**: sample the bones in Unity (step 3.4) |
@@ -151,9 +151,8 @@ One crate also works. Check early that the PC's hot reload accepts your layout.
 
 ### 3.1 Coordinates
 
-Unity and Trino use the same frame: **Y up, metres, +Z forward, +X right, left-handed**.
-(`Camera3`'s doc comment says right-handed; the code does not agree, see
-[#171](https://github.com/vitorjordao/Trino/issues/171).)
+Unity and Trino use the same frame: **Y up, metres, +Z forward, +X right, left-handed**
+(pinned by `world_handedness_is_left_handed_x_right_y_up_z_forward` in `trino-core`).
 
 - **Positions and scales copy.** No axis swap, no sign change. Keep the hierarchy: both
   engines compose `T·R·S` down the tree, so a non-uniform parent gives the same shear.
@@ -208,13 +207,18 @@ transforms, colliders and `props`). Unpack an instance that overrides more.
 ### 3.3 Models
 
 1. Export each model to glTF (`.glb`). From an FBX, Blender is the usual route.
-2. **Mirror X before the bake.** Trino copies glTF's right-handed coordinates into its
-   left-handed world, so a model comes out mirrored. Unity's FBX importer negates X for
-   the same reason. Until the bake has the option
-   ([#171](https://github.com/vitorjordao/Trino/issues/171)), mirror the `.glb` with a
-   script (positions, normals, skeleton, clips, and the triangle winding).
-3. Declare it in `assets/manifest.toml` (`[models.<name>] file = "models/<name>.glb"`)
-   and check it: `cargo trino model inspect assets/models/<name>.glb`.
+2. Declare it in `assets/manifest.toml` with `mirror_x = true`:
+   ```toml
+   [models.<name>]
+   file = "models/<name>.glb"
+   mirror_x = true
+   ```
+   glTF is right-handed while Trino's world is left-handed (the same reason Unity's FBX
+   importer negates X). `mirror_x = true` negates X (`S = diag(-1, 1, 1)`) at bake time —
+   positions, normals, triangle winding, skeleton inverse-bind matrices (`S·M·S`), joint
+   translations and quaternions `(x, -y, -z, w)`, clips, bounds and collision meshes — so
+   the master needs no external mirroring script.
+3. Check it: `cargo trino model inspect models/<name>` (or pass `--mirror-x` on a raw file).
 
 Limits to plan for:
 
@@ -395,15 +399,32 @@ Unity's meaning and validate it against the vectors of step 1:
 | `Mathf.RoundToInt` | Rounds half to even |
 | `Mathf.SmoothDamp` | A critically damped spring with its own approximation of `exp`, a speed cap and an overshoot guard |
 | `Mathf.Sin`, `Cos`, `Atan2`… | Computed in double precision and converted; the core's fast approximations differ |
-| `Quaternion.Euler` | Z, then X, then Y, in degrees |
+| `Quaternion.Euler` | Z, then X, then Y, in degrees (`EulerOrder::Zxy`, in radians, in the engine) |
 | `Vector3.normalized` | Returns zero below a length of 1e-5 |
 | `AnimationCurve.Evaluate` | Cubic Hermite, tangents scaled by the key interval, weighted keys, wrap modes |
 | `System.Random(seed)` | .NET's subtractive generator: a level generated from a seed needs the same one. The core's `Rng` is SplitMix64, not .NET's: a port that must reproduce a seeded level keeps its own generator |
 
 Use `Vec2` and `Vec3` from `trino-core` so nothing converts at the renderer's border.
-General-purpose helpers are planned for the core
-([#183](https://github.com/vitorjordao/Trino/issues/183)); they will not promise Unity's
-bits, so a port keeps its own layer.
+The core has the general-purpose helpers ([#183](https://github.com/vitorjordao/Trino/issues/183),
+[ADR 0052](../adr/0052-core-math-curves-gradients.md)), written from the published
+definitions. They do **not** promise Unity's bits, so a port that is held to recorded
+trajectories keeps its own layer and validates it against the vectors of step 1. Where
+they differ:
+
+| Unity | The engine | Where it differs |
+|---|---|---|
+| `Mathf.Lerp`, `Vector3.Lerp` | `scalar::lerp` (clamped), `scalar::lerp_unclamped` | none in meaning |
+| `Mathf.InverseLerp` | `scalar::inverse_lerp` | clamped to 0..1; an empty range (`a == b`) gives 0 |
+| `Mathf.MoveTowards`, `MoveTowardsAngle`, `DeltaAngle`, `Repeat` | `scalar::move_towards`, `move_towards_angle`, `delta_angle`, `repeat` | **radians**, not degrees (`scalar::DEG_TO_RAD`, `RAD_TO_DEG`) |
+| `Mathf.Sign(x)` | `scalar::sign` | the same: 1 for 0 and for `-0.0` (not `f32::signum`) |
+| `Mathf.SmoothDamp` | `scalar::smooth_damp` | the same critically damped spring, a speed cap and an overshoot guard, but `e^-x` is the reciprocal of a degree-6 polynomial and the step is the exact solution: about three digits of agreement, and the same answer for one big `dt` or many small ones |
+| `Quaternion.Euler(x, y, z)` | `Quat::from_euler(EulerOrder::Zxy, Vec3::new(x, y, z))` | **radians**; Zxy is Unity's order (Z, then X, then Y, about the fixed world axes). `EulerOrder::Xyz` is the matrix path's (`Mat34`'s) |
+| `Quaternion.eulerAngles` | `Quat::to_euler(EulerOrder::Zxy)` | radians (the middle angle, X, in `[-pi/2, pi/2]`, the others in `[-pi, pi]`), not Unity's `[0, 360)`; at gimbal lock the first angle is 0 and the third takes the rest; within about `3e-4` rad of the lock the angles are less exact |
+| `Quaternion.AngleAxis`, `LookRotation`, `FromToRotation`, `Inverse`, `Angle`, `* Vector3` | `Quat::angle_axis`, `look_rotation`, `from_to`, `inverse`, `angle`, `rotate` | radians; `look_rotation` has Unity's frame (+Z forward, +Y up, +X right); `angle` is the short way, in radians |
+| `Quaternion.Slerp` / `SlerpUnclamped` | `Quat::slerp` (clamped) / `slerp_unclamped` | the short arc, constant angular speed; nearly equal rotations fall back to a normalized lerp |
+| `Vector3.ProjectOnPlane`, `SignedAngle`, `ClampMagnitude` | `Vec3::project_on_plane`, `signed_angle`, `clamp_magnitude` | `signed_angle` is in radians |
+| `AnimationCurve.Evaluate` | `Curve::evaluate` | cubic Hermite with tangents as slopes (`CurveKey`); an infinite tangent is a step; `Wrap::{Clamp, Loop, PingPong}` before and after; **no weighted keys**; the file format is `*.curve.ron` (`cargo xtask curve`), not Unity's YAML |
+| `Gradient.Evaluate` | `Gradient::evaluate` | color and alpha keys apart; `Blend` or `Fixed`; the result is a `Color` of bytes, rounded half up |
 
 **Write these functions from their published definitions and your recorded vectors,
 never from Unity's source** (see [Licenses](#licenses)).

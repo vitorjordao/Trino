@@ -1,0 +1,15 @@
+// A size over a spark's life, authored as text (issue #183): it swells,
+// settles into a plateau, steps up at the end and plays back and forth after
+// its last key. `cargo xtask curve export` writes it as examples/castle64/src/
+// curves_gen.rs.
+(
+    version: 1,
+    post: PingPong,
+    keys: [
+        (time: 0.0, value: 0.0),
+        (time: 0.25, value: 1.0, out: Linear),
+        (time: 0.6, value: 0.4),
+        (time: 0.8, value: 0.4, out: Step),
+        (time: 1.0, value: 1.5, in: Slope(2.0), out: Flat),
+    ],
+)

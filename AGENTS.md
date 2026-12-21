@@ -562,6 +562,19 @@ since #122.
   store vs lean struct vs columns. On the N64 at 128 entities, `Entity` slots (312 B)
   cost 4.5× a lean struct's update; columns gained −46 µs cold and lost 18 µs warm. A
   `table!` macro was not built (the criterion in ADR 0049 §3 failed).
+- **Scene props (2026-12-21, ADR 0051, issue #174):** typed game data on scene and prefab
+  entities: `props: Some((kind: "warp", fields: [(key: "to", value: Entity("a/b")), ..]))`, types
+  `I32 F32 Bool Text Vec2 Vec3 Color Asset Entity` and lists. Scene RON v9, prefab RON v7;
+  **TSCN v11 is written only for a scene that has props**; the writer picks the lowest version
+  that holds the scene (no turned box and no props: the v9 blob byte for byte,
+  `crates/scene/tests/no_props_golden.rs`; turned boxes: v10; `crates/scene/tests/tscn_ladder.rs`); `SceneNode` and `Entity` do not
+  change size. References are name paths resolved to node indices at the bake
+  (`resolve.rs::link_props`); `./x` is relative to the enclosing prefab instance. `scene
+  check` reports broken references, duplicate keys and wrong types naming the entity.
+  `scene export` writes `PROPS_BYTES` + `PROPS` (the TSCN section's bytes). Core reader:
+  `trino_core::props` (`PropsSection`, `Props`, never panics, no allocation),
+  `BakedScene::props(node)`. The showcase's `warp-pad` reads three fields.
+  Inspector (#175) and Unity importer (#173) are not done.
 - **Headless test mode (2026-12-09, ADR 0050, skill `test-all`):** a game with no window or
   display, deterministic, its picture and mix on disk (Unity's batch mode).
   `trino_runner_pc::headless::Headless<G>` drives it over `PcRenderer::new_headless`,
@@ -1900,6 +1913,13 @@ cargo test --workspace
 - **Two windowed benchmark sessions apart are not a before/after** (2026-12-09): other load
   on a desktop moved the same castle64 binary's `avg_us` by 40 % between sessions. Alternate
   the binaries run by run, both orders, and compare paired differences (ADR 0050 §7).
+- **A reference in `props` is a node index of one platform's bake** (ADR 0051): the N64's
+  scene may number nodes differently from the PC's (a variant leaves one out). Read
+  props from the table that goes with the `NODES` you loaded (`PROPS` / `PROPS_N64`, or
+  the baked blob), never mix them, and resolve to an `EntityId` at spawn.
+- **Adding a node to a scene with `EntityStore<N>` can overflow `N`** (2026-12-21): the
+  showcase filled its 128 slots and its two warp markers needed `CAPACITY` 130 before
+  "every node is a live entity" held again.
 - **`Entity` slots are cold storage, not a game's hot data** (ADR 0049): 312 bytes each on
   the N64, so a per-frame loop over an `EntityStore<128>` cost 569 µs where a 64-byte
   struct array cost 125, and its snapshot 4.5 ms. Keep per-frame fields in the game's own

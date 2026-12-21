@@ -20,6 +20,12 @@ measured numbers is `docs/ENTITIES.md`; this skill is the working checklist.
 | hundreds of identical things | an engine service (`ParticleSystem<N>`, `GraphInstance<3,0,0>` + shared `GraphTables`, `draw_model_instances`), else columns — **measure first** | `examples/castle64/src/graph_crowd.rs` |
 | per-frame / per-level scratch | `mem::{FrameArena, Arena, LevelArena}` | graph crowd tables |
 
+Data the level designer authors per object (a patrol's speed, which door a lever opens) is
+`props` on the scene entity (ADR 0051), not a field on `Entity` and not a side table: read
+`baked.props(node)` / `PROPS.props(node)` once at spawn into the game's own arrays
+(the showcase's `Warp`). A reference field is a node index: resolve it to an `EntityId`
+at spawn and do not keep the raw index across a despawn.
+
 Never add fields to `trino_core::Entity` for one game's logic: it is shared by every game,
 the scene format (TSCN, codegen) and the editor, and every byte is paid per slot, in
 console RAM (the AGENTS.md pitfall on `SceneNode` bytes).

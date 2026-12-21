@@ -782,8 +782,11 @@ Y-capsule's axis are unchanged.
   (its reserved field is 0): its boxes keep the bounds they were baked with until the
   scene is rebaked. A v8 blob gathers its nodes at load and gets the turns. Older ones
   are refused.
-- **A scene without a turned box bakes the same bytes as v9 but for the version
-  word.** A test pins the interior scene's section (its FNV from before the change).
+- **A scene without a turned box bakes the same bytes as v9.** A test pins the interior
+  scene's section (its FNV from before the change). Since ADR 0051 (scene props) the
+  writer also leaves the version word at v9 for such a scene (it picks the lowest version
+  that holds the scene: v9, v10 for turned boxes, v11 for props), so the blob is v9's
+  byte for byte; a reader reads a v9 blob as a v10 one with no turned boxes.
 - **Validation at parse**, each with its own `SectionError`: the table fits and indices
   ascend and are in range, the four floats are finite (`BadYaw`); the direction is a unit
   vector, `|ax² + az² − 1| <= 1e-4` (`YawNotUnit`: the core's `sqrt` leaves a baked
@@ -969,4 +972,5 @@ Not chosen:
   game's state.
 - The engine's controller and its queries disagree on a turned box (bounds against
   the real faces) until the controller follow-up. `physics check` reports it.
-- TSCN is v10; v9 and v8 blobs load.
+- TSCN is v10 (v11 with scene props, ADR 0051); v9 and v8 blobs load, and a scene with
+  no turned box is still written as v9.

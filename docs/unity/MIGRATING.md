@@ -42,7 +42,7 @@ code translates, and how far the result is from the original.
 |---|---|---|
 | Pure C# rules (no `Transform`, no `Time`) and their EditMode tests | Rust modules and `#[test]` | **Today** |
 | Scenes and prefabs | `scenes/*.scene.ron`, `prefabs/*.prefab.ron` | **Not yet** as a tool ([#172](https://github.com/vitorjordao/Trino/issues/172), [#173](https://github.com/vitorjordao/Trino/issues/173)); **by hand** for small scenes |
-| Inspector fields on scene objects | Tags and `Entity::user` | **Not yet** for real data ([#174](https://github.com/vitorjordao/Trino/issues/174)); a side table meanwhile |
+| Inspector fields on scene objects | `props` on the entity: a kind and typed fields, references to other entities | **Today**, by hand in the RON ([#174](https://github.com/vitorjordao/Trino/issues/174)); the Inspector is **not yet** ([#175](https://github.com/vitorjordao/Trino/issues/175)) |
 | FBX models | glTF baked to TMDL | **Today**, one material per model ([#177](https://github.com/vitorjordao/Trino/issues/177)) and mirrored unless you flip X ([#171](https://github.com/vitorjordao/Trino/issues/171)) |
 | Skinned characters | Rigid skeleton, or smooth skinning with 2 weights | **Today** up to 32 joints; more is **not yet** ([#178](https://github.com/vitorjordao/Trino/issues/178)) |
 | Animator Controllers | `assets/anim/*.anim.ron` graphs | **By hand** |
@@ -356,16 +356,52 @@ both engines and compare the heights. A 5 mm step changes a jump.
 ### 3.11 Inspector fields
 
 A Unity level is geometry plus hundreds of numbers typed into Inspectors: this patrol's
-speed, that vine's length, which door this key opens. A scene entity carries a name,
-tags and one `u32`.
+speed, that vine's length, which door this key opens. In Trino these are an entity's
+`props` (ADR 0051): one `kind` (the name of the script that reads them) and typed fields.
 
-**Not yet:** typed game data on entities, with references between them and an Inspector
-generated from a schema ([#174](https://github.com/vitorjordao/Trino/issues/174),
-[#175](https://github.com/vitorjordao/Trino/issues/175)).
+```ron
+props: Some((
+    kind: "patrol",
+    fields: [
+        (key: "speed", value: F32(1.5)),
+        (key: "end", value: Entity("gameplay/patrol-end")),
+        (key: "waypoints", value: Vec3s([(0.0, 0.0, 0.0), (4.0, 0.0, 2.0)])),
+    ],
+)),
+```
 
-**Meanwhile:** export the fields to a side file per scene, keyed by entity name, and
-load it next to the scene. Keep entity names unique. The editor will not show the
-values, so plan to move them once the feature lands.
+| Unity Inspector field | `PropValue` |
+|---|---|
+| `int` / `float` / `bool` / `string` | `I32` / `F32` / `Bool` / `Text` |
+| `Vector2` / `Vector3` / `Color` | `Vec2` / `Vec3` / `Color` (four bytes, r g b a) |
+| a prefab, clip, texture or sound reference | `Asset("path/without/extension")` |
+| a `GameObject`, `Transform` or component reference in the same scene | `Entity("path/from/the/scene/root")` |
+| `List<T>` / `T[]` of the above | the plural: `F32s`, `Vec3s`, `Entities`, ... |
+
+- **References are name paths, resolved to a node index at the bake.** The path is the
+  entity's name from the scene root, with a prefab instance's root name inside it
+  (`lamp-1/lamp/bulb`). Inside a prefab, `./post` is the part of *this* instance, and `.`
+  the instance's root. `""` is unset. A reference that finds nothing, finds two entities
+  or points at something the scene does not export is a `cargo xtask scene check`
+  error that names the entity. Unity's references survive a rename and these do not
+  (`scene check` tells you the next time it runs), so give the entities you point at
+  stable, unique names.
+- **A reference to something in another scene** has no equivalent: write the other scene's
+  name and the entity's name as two text fields and resolve them when the scene loads.
+- **A field's type is checked** against the other entities of the same kind: a `speed` that
+  is `F32` on one patrol and `I32` on another is an error. Prefab instances override a
+  value by key, of the same type.
+- **In the game:** `baked.props(node)` returns a reader (`get_f32("speed")`,
+  `get_ref("end")`, `get_list("waypoints")`), with no allocation. A missing or
+  differently typed key is `None`: choose the default in the game. Read the fields once,
+  when the level loads, into your own fixed arrays (ENTITIES.md, Authored data).
+- **Not yet:** the Inspector that shows and edits them
+  ([#175](https://github.com/vitorjordao/Trino/issues/175)) and the importer that writes
+  them from a Unity scene ([#173](https://github.com/vitorjordao/Trino/issues/173)).
+  There is no project-wide schema either: the first entity of a kind defines each key's
+  type.
+- Nested structs, enums and `UnityEvent`s are not a field type: use one field per member,
+  an int for an enum, and a game-side table for events.
 
 ## 4. Port the code
 

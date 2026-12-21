@@ -438,6 +438,14 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   [scene-authoring](../.agents/skills/scene-authoring/SKILL.md) skill.
   `cargo xtask scene check` validates them, `scene export` writes one as Rust data,
   `scene budget` reports each console's frame cost.
+- **Game data** (`props`, scene v9, prefab v7, TSCN v11, [ADR 0051](adr/0051-scene-props.md)):
+  an entity's `props: Some((kind: "warp", fields: [(key: "to", value: Entity("gameplay/exit")),
+  (key: "lift", value: F32(0.25))]))`. The bake writes a props section after the physics
+  section (the environment's last 8 bytes point to it) **only for a scene that has props**; the
+  others stay the v9 blob. `scene export` writes the same bytes as `PROPS_BYTES` / `PROPS`.
+  Read with `BakedScene::props(node)`. The section is a header, 20-byte entries (node, kind),
+  20-byte fields (key, tag, three words), the lists' words and a UTF-8 pool; `scene check`
+  reports broken references and wrong types.
 - **Collision** (TSCN v7, [ADR 0035](adr/0035-physics-2.md)):
   - **Colliders.** An entity's `collider: Some((shape: Box(size: (1, 1, 1)), offset: (0,
     0.5, 0), trigger: false, layer: "world", one_way: false))`.

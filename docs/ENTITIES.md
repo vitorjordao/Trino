@@ -190,6 +190,33 @@ ECS:
 
 [Measurements](#measurements) says how much columns buy on each target, and when.
 
+## Authored data: `props` (ADR 0051)
+
+A scene entity can carry typed fields the editor authors: a `kind` (the name of the
+behaviour that reads them) and values of type `i32`, `f32`, `bool`, text, `Vec2`, `Vec3`,
+color, asset handle, entity reference, or a list of one. They ride in the baked scene (and in
+the exported code) as a separate section indexed by node, not in `SceneNode`, so an
+entity without props costs nothing and the `entity_layout` sizes do not change.
+
+```rust,ignore
+if let Some(p) = baked.props(node) {       // or `PROPS.props(node)` in exported code
+    let speed = p.get_f32("speed").unwrap_or(1.0);
+    let end = p.get_ref("end");             // Option<usize>: another node's index
+}
+```
+
+- Read them **once, at spawn or reset**, into the game's own arrays (the showcase's
+  `Warp`); a field read per frame is a binary search and a string compare for a value that
+  does not change.
+- A reference is a node index, and the index of the `i`-th node is the `i`-th entity
+  spawned from the scene in order (`world.iter().nth(i)` right after the spawn). Do not
+  keep it across a spawn or despawn: resolve to an `EntityId` first.
+- Getters are strict about the type; the default belongs to the game. `BakedScene::parse`
+  does not validate the section (code is heap on the N64); reads are bounds-checked and a
+  reference past the scene's nodes reads as unset. Call `validate_props()` in a test.
+- This is data only. There is no component registration, query or scheduler (ADR 0049
+  still holds); the logic that uses a kind is a function the game calls from `update`.
+
 ## Systems are functions over slices
 
 There is no scheduler. A "system" is a function the game calls from `update` in the

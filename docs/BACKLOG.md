@@ -338,6 +338,23 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — scene props: typed game data on entities, with references (2026-12-21, branch `feat/scene-props`, GitHub #174, ADR 0051)
+
+- **Authoring:** `props: Some((kind, fields))` on scene entities and prefab parts; nine types and
+  their lists; references as name paths resolved to node indices at the bake (`./x` inside a
+  prefab); per-instance overrides of values. Scene RON v9, prefab RON v7.
+- **Baked:** TSCN v11, written only for a scene that has props (the writer picks the lowest
+  version that holds the scene: no turned box and no props stays the v9 blob byte for byte, turned
+  boxes alone are physics 2.2's v10); `SceneNode` and `Entity` keep their sizes. `scene export` writes the same bytes as
+  `PROPS_BYTES` / `PROPS`. `BakedScene::props(node)` reads with no allocation; every count and
+  offset is checked (truncation and out-of-range tests, the TSCN fuzz target walks the section,
+  with a v11 seed).
+- **Showcase:** an invisible warp pad reads `to` (a reference), `lift` and `keep_speed`.
+- **Follow-up candidates:**
+  - the Inspector and gizmos for props, and the project-level schema they need (#175);
+  - the Unity importer writing them from a scene (#173);
+  - the N64 and 3DS builds were type-checked, not run in ares or Azahar.
+
 ## Done — 128 asset groups a build (2026-12-15, branch `feat/more-asset-groups`, Bongo-Kart #13)
 
 - `trino_core::group::MAX_GROUPS` 32 → 128 (the table is 16 bytes a slot: 2 KiB on every

@@ -46,6 +46,7 @@ exists? [FEATURES.md](FEATURES.md).
 |---|---|---|
 | the player, enemies, timers, scores | plain fields and fixed arrays in your `Game` struct | no allocation, snapshots and hashes are one pass, hot reload keeps it; see [ENTITIES.md](ENTITIES.md) |
 | objects that come from an authored scene | `EntityStore<N>` filled from `SceneNode`s | generational handles, tags, LOD, colliders, sounds; see [ENTITIES.md](ENTITIES.md) |
+| a value the level designer sets per object (a speed, a link to another object) | `props` on the scene entity → `BakedScene::props(node)` or `PROPS` from `scene export` | typed, checked by `scene check`, a reference is a node index, no allocation; read it once at spawn (ENTITIES.md, Authored data) |
 | a level as data you change without a rebuild | `[scenes.*]` in the manifest → `BakedScene::parse` | the bake runs on every platform; live reload on the PC |
 | a level compiled into the game (no parser) | `cargo xtask scene export` → `&[SceneNode]` | `no_std` data, checked for drift by `scene_codegen` |
 | a body that walks, jumps, climbs steps | `CharacterController<f32>` (or `<Fx>` for lockstep sims) | deterministic on every target; `move_aabb` with its options off |
@@ -269,7 +270,8 @@ newest intact slot, calls `Game::migrate_save` for older versions and reports
 
 A `[scenes.*]` entry bakes a scene to a `TSCN` blob; `BakedScene::parse` reads it on every
 target. The showcase builds its game from the blob the same way it builds it from the
-exported code (`from_scene` takes any iterator of `SceneNode`s):
+exported code (`from_scene` takes any iterator of `SceneNode`s and the scene's
+`PropsSection`, the typed data authored on its entities):
 
 <!-- snippet: examples/showcase/src/lib.rs#baked-scene -->
 ```rust
@@ -278,6 +280,7 @@ exported code (`from_scene` takes any iterator of `SceneNode`s):
 pub fn from_baked(baked: &BakedScene, screen: Vec2) -> Self {
     let mut game = Self::from_scene(
         baked.nodes(),
+        baked.props_section(),
         baked.camera(),
         baked.light(),
         baked.clear(),

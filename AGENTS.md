@@ -1468,6 +1468,17 @@ since #122.
   - **CI:** `.github/workflows/robustness.yml` nightly (Miri on trino-core, ASan on core and
     the pipeline, six fuzz shards × 10 min per target under ASan).
 
+- **Fixed step and a seeded generator for ported simulations (2026-12-21, ADR 0051, GitHub
+  #182):** `trino_core::FixedStep` (`new(hz)`, `with_max_steps`, `advance(dt)` →
+  `Steps { count, alpha, dropped }`, `step_dt`, `reset`) counts integer microseconds, so the
+  same `dt` series gives the same counts on every target and in a recording; the catch-up is
+  capped and the fraction survives. `trino_core::Rng` is SplitMix64 (`Copy`, one `u64`,
+  `next_u64`/`next_u32`/`next_f32`/`range_f32`/`below`/`chance`, `hash_into`): the
+  simulation's generator lives in the state and is hashed, cosmetic randomness uses another.
+  The `sim helpers` self-test step pins `RNG_HASH` and `FIXED_STEP_HASH` on every target.
+  Cookbook recipes (fixed-step loop, timers and sequences as data, checkpoints) are copied
+  from `crates/core/tests/sim_helpers.rs`.
+
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,
 Select = Right Shift, D-pad = arrows, stick = WASD; L2/R2/L3/R3 have no default key
 (see `crates/platform-pc/src/input.rs`). Gamepads (gilrs): A/B/X/Y, L = LB+LT, R = RB+RT,

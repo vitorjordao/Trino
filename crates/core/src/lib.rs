@@ -32,6 +32,7 @@ pub mod collide;
 pub mod determinism;
 pub mod dynamic_mesh;
 pub mod entity;
+pub mod fixed_step;
 pub mod game;
 pub mod group;
 pub mod i18n;
@@ -61,6 +62,7 @@ pub mod quality;
 pub mod render;
 pub mod render3d;
 pub mod replay;
+pub mod rng;
 pub mod rumble;
 pub mod save;
 pub mod scene;
@@ -101,6 +103,7 @@ pub use clock::{Civil, PinnedClock};
 pub use collide::{MoveResult, move_and_collide};
 pub use dynamic_mesh::{DynVertex, DynamicMesh, DynamicMeshError, smooth_normals};
 pub use entity::{Entity, EntityId, EntityStore};
+pub use fixed_step::{FixedStep, Steps};
 pub use game::Game;
 pub use group::{GroupId, GroupTable, LoadState, MemoryReport};
 pub use i18n::{Arg, LangId, LangTag, Localizer, StrKey};
@@ -150,6 +153,7 @@ pub use render3d::{
     TnlStats, tessellate, tessellate_surface, tessellate_with,
 };
 pub use replay::{Recorder, Replay, ReplayError, StateHasher};
+pub use rng::Rng;
 pub use rumble::{DutyCycle, HostedRumble, Rumble, RumbleSupport};
 pub use scene::{
     BakedScene, LodLevel, LodPick, Lods, NodeAccess, NodeOutline, SceneNode, Tags, node_access,

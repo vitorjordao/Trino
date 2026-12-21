@@ -338,6 +338,20 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — a fixed-step accumulator and a seeded generator for ported simulations (2026-12-21, branch `feat/core-fixed-step-rng`, GitHub #182, ADR 0051)
+
+| Item | Evidence |
+|---|---|
+| `trino_core::FixedStep` / `Steps`: `hz`, the cap on catch-up steps (`DEFAULT_MAX_STEPS` 5), `advance(dt)` → `count`, `alpha`, `dropped`; time in integer microseconds | `core/src/fixed_step.rs` unit tests (by-hand counts at 62.5 and 200 fps, the cap, a stalled frame, bad `dt`, 3600 frames without drift), `core/tests/sim_helpers.rs` (a game recorded and replayed through `Session`, equal `dt` series equal counts) |
+| `trino_core::Rng` (SplitMix64, `Copy`, `hash_into` for `StateHasher`), and the rule: the simulation's generator lives in the state, cosmetic randomness uses another | `core/src/rng.rs` unit tests (the published reference outputs of two seeds, ranges, bias-free `below`) |
+| The `sim helpers` self-test step: `RNG_HASH` and `FIXED_STEP_HASH`, worked out by an independent implementation | `castle64::selftest::sim_helpers`, run by `engine_checks`; ares, Azahar and the browsers by `cargo xtask test n64\|3ds\|web` |
+| Cookbook: a fixed-step simulation with interpolated drawing, timers and sequences as data, a checkpoint as a copy of plain state | the code is copied from `core/tests/sim_helpers.rs` by `doc_snippets`, and runs there |
+
+Not done: a `Game`-level hook (`Game::fixed_update`): the loop stays the game's, as the recipe
+shows. The accumulator is not hashed or saved by itself (a checkpoint calls `reset`).
+
+---
+
 ## Done — 128 asset groups a build (2026-12-15, branch `feat/more-asset-groups`, Bongo-Kart #13)
 
 - `trino_core::group::MAX_GROUPS` 32 → 128 (the table is 16 bytes a slot: 2 KiB on every

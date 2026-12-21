@@ -357,6 +357,10 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   default returns `None` goes through an out-of-line `plain(v, sentinel)` before any float
   math or compare (the N64's uninitialized-payload trap); compare float payloads by
   `to_bits()` when you must.
+- **A value every target must reproduce is derived outside the code it checks** (the
+  `sim helpers` step's `RNG_HASH` and `FIXED_STEP_HASH`, issue #182): re-implement the
+  published algorithm and the hash in a few lines of Python, compute the constant there, and
+  pin it. Recording it from the Rust code under test would pin a bug on every target.
 - A step that times something on every target takes a clock (`now_us: u32`, wrapping) per
   frame and compares ratios with slack, not exact lengths: the browsers' frames are
   uneven and the N64 detects an end a frame late.

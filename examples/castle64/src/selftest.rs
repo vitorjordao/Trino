@@ -169,6 +169,9 @@ pub fn engine_checks(
     log_physics(platform, &probe);
     platform.log("TRINO_STEP:physics casts\n");
     physics_casts(platform)?;
+    platform.log("TRINO_STEP:sim helpers\n");
+    let sim = sim_helpers()?;
+    log_sim_helpers(platform, &sim);
     platform.log("TRINO_STEP:accessibility\n");
     if accessibility(renderer, platform)? {
         platform
@@ -8134,4 +8137,107 @@ pub fn log_lockstep(platform: &dyn Platform, r: &LockstepReport) {
         ),
     );
     platform.log(line.as_str());
+}
+
+// ------------------------------------------------------------ sim helpers --
+
+/// FNV-1a 64 of a long `Rng` run (issue #182): 1000 `next_u64`, 200 `below(6)`
+/// and 200 `next_f32` (their bits) from seed `0x5eed`, then the generator's
+/// state. Worked out by an independent implementation of SplitMix64 and of the
+/// hash (`StateHasher`'s fixed-width little-endian FNV-1a), not recorded from
+/// this code, so every target must reproduce it: the PC, the browsers, ares
+/// and Azahar.
+pub const RNG_HASH: u64 = 0xc5ef_0b80_97c3_cb87;
+/// The same for `FixedStep`: 600 frames at 60 Hz with a cap of 3 steps, frame
+/// times of `3000 + (i * 7919) % 40000` microseconds and a 120 ms stall every
+/// 150th frame. Each frame hashes its step count and its leftover fraction.
+pub const FIXED_STEP_HASH: u64 = 0xcf70_e235_50f8_bc29;
+/// Whole steps the stalls and the busy frames of that run dropped.
+pub const FIXED_STEP_DROPPED: u32 = 17;
+
+/// What the `sim helpers` step computed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SimHelpersReport {
+    pub rng: u64,
+    pub steps: u64,
+    pub dropped: u32,
+}
+
+/// The `sim helpers` step (issue #182): the seeded `Rng` and the `FixedStep`
+/// accumulator reproduce the values the PC pinned, on every target. Pure
+/// integer and bit-defined float arithmetic: a mismatch is a target whose
+/// arithmetic differs (or a changed algorithm, which breaks every recording).
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn sim_helpers() -> Result<SimHelpersReport, &'static str> {
+    use trino_core::{FixedStep, Rng, StateHasher};
+    // The published first outputs of SplitMix64 from seed 0.
+    let mut r = Rng::new(0);
+    if r.next_u64() != 0xe220_a839_7b1d_cdaf || r.next_u64() != 0x6e78_9e6a_a1b9_65f4 {
+        return Err("sim helpers: the Rng does not follow SplitMix64's published sequence");
+    }
+    let mut r = Rng::new(0x5eed);
+    let mut h = StateHasher::new();
+    for _ in 0..1000 {
+        h.u64(r.next_u64());
+    }
+    for _ in 0..200 {
+        h.u32(r.below(6));
+    }
+    for _ in 0..200 {
+        h.u32(r.next_f32().to_bits());
+    }
+    r.hash_into(&mut h);
+    let rng = h.value();
+    if rng != RNG_HASH {
+        return Err("sim helpers: the Rng run differs from the PC's (RNG_HASH)");
+    }
+
+    let mut f = FixedStep::new(60).with_max_steps(3);
+    let mut h = StateHasher::new();
+    let mut dropped = 0;
+    for i in 0..600u32 {
+        let micros = if i % 150 == 149 {
+            120_000
+        } else {
+            3_000 + (i * 7_919) % 40_000
+        };
+        let s = f.advance(micros as i32 as f32 * 1e-6);
+        dropped += s.dropped;
+        h.u32(s.count).f32(s.alpha);
+    }
+    let steps = h.value();
+    if steps != FIXED_STEP_HASH || dropped != FIXED_STEP_DROPPED {
+        return Err("sim helpers: the FixedStep counts differ from the PC's (FIXED_STEP_HASH)");
+    }
+    Ok(SimHelpersReport {
+        rng,
+        steps,
+        dropped,
+    })
+}
+
+/// `TRINO_STEP:sim helpers rng=… steps=… dropped=…`.
+pub fn log_sim_helpers(platform: &dyn Platform, r: &SimHelpersReport) {
+    let mut line = TextBuf::<112>::new();
+    let _ = core::fmt::Write::write_fmt(
+        &mut line,
+        format_args!(
+            "TRINO_STEP:sim helpers rng={:#018x} steps={:#018x} dropped={}\n",
+            r.rng, r.steps, r.dropped
+        ),
+    );
+    platform.log(line.as_str());
+}
+
+#[cfg(test)]
+mod sim_helpers_tests {
+    use super::*;
+
+    /// No GPU needed: the same function the step runs on every target.
+    #[test]
+    fn the_sim_helpers_step_reproduces_its_pinned_values() {
+        let r = sim_helpers().unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!((r.rng, r.steps, r.dropped), (RNG_HASH, FIXED_STEP_HASH, 17));
+    }
 }

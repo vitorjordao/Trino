@@ -130,6 +130,18 @@ impl Solid {
         self.layer & mask != 0
     }
 
+    /// Does `q` overlap it as a trigger zone? Its box, whatever its kind
+    /// (a ramp-kind solid used as a zone is not a wedge, as before turned
+    /// boxes), exact when the box is turned. Touching does not overlap.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub(crate) fn overlaps_zone(&self, q: &Aabb) -> bool {
+        if self.is_yawed() {
+            self.overlaps_aabb(q)
+        } else {
+            self.aabb.overlaps(q)
+        }
+    }
+
     /// Does `q` overlap it? A ramp is its wedge, any other kind its box.
     /// Touching does not overlap.
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
@@ -1381,7 +1393,7 @@ impl<const N: usize> TriggerTracker<N> {
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn track(&mut self, body: u16, aabb: &Aabb, triggers: &[Solid], mask: u16) {
         for (i, t) in triggers.iter().enumerate() {
-            if t.takes(mask) && t.overlaps_aabb(aabb) {
+            if t.takes(mask) && t.overlaps_zone(aabb) {
                 self.touch(body, i as u16);
             }
         }

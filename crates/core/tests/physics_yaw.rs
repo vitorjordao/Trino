@@ -456,6 +456,48 @@ fn a_turned_trigger_fires_inside_its_footprint_only() {
     );
 }
 
+/// A ramp-kind solid used as a trigger zone is its box for `track`, as it
+/// was before turned boxes: the wedge's empty corner still fires it, in the
+/// scan and in a cell (ADR 0035 §18).
+#[test]
+fn a_ramp_kind_zone_is_its_box_for_tracking() {
+    let b = Aabb::new(v(0.0, 0.0, -1.0), v(4.0, 2.0, 1.0));
+    let zone = [Solid::ramp(b, 1, physics::RampDir::PosX)];
+    // Above the slope at the low end or at the high end: one of the two
+    // corners is outside the wedge, both are inside the box.
+    let corners = [v(0.3, 1.8, 0.0), v(3.7, 1.8, 0.0)];
+    let q = |c: Vec3| Aabb::from_center_half(c, v(0.1, 0.1, 0.1));
+    let outside = corners
+        .iter()
+        .filter(|c| !zone[0].overlaps_aabb(&q(**c)))
+        .count();
+    assert_eq!(outside, 1, "the wedge leaves one corner empty");
+    let blank = CellPart {
+        cell: 0,
+        base: 0,
+        grid: None,
+        trigger_base: 0,
+        triggers: &[],
+    };
+    let (mut u, mut parts) = (vec![0u16; 8], vec![blank; part_count(&[], &[0])]);
+    let parts = build_parts(&[], &[], &zone, &[0], 0.0, &mut u, &mut parts).unwrap();
+    let mut world = CellWorld::new(parts, &[], &[]).unwrap();
+    world.set_loaded(1);
+    for c in corners {
+        let mut scan = TriggerTracker::<4>::new();
+        scan.begin_frame();
+        scan.track(1, &q(c), &zone, LAYER_ALL);
+        let mut cell = TriggerTracker::<4>::new();
+        cell.begin_frame();
+        world.track(&mut cell, 1, &q(c), LAYER_ALL);
+        for t in [&mut scan, &mut cell] {
+            let mut ev = [blank_event(); 4];
+            assert_eq!(t.end_frame(&mut ev), 1, "{c:?}");
+            assert_eq!(ev[0].phase, TriggerPhase::Enter);
+        }
+    }
+}
+
 #[test]
 fn round_overlaps_follow_the_turn() {
     let s = b30();

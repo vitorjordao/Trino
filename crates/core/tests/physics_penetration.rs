@@ -31,6 +31,21 @@ impl Rng {
     }
 }
 
+/// How far past `depth` a move along the normal must go to be free of the
+/// solid, and how far short of it the body must still overlap.
+///
+/// Measured over the 4 000 random cases of
+/// `penetration_agrees_with_overlap_and_separates` (the extra move that frees
+/// the body by bisection): at most 1.8e-7 past `depth`, and as little as
+/// 1.3e-5 short of it (a turned box, whose normal comes out of the core's
+/// `sqrt` with a relative error of 4.7e-6: that error times a depth up to
+/// ~3 is the 1.4e-5 on the short side, and the long side is a few ulp of the
+/// largest coordinate, 5 -> 4.8e-7 each). So `FREE` is four ulp of 5 and
+/// `SHORT` is 7 times the largest shortfall: both tight enough to catch a
+/// push that is wrong by a millimetre, loose enough to hold on every target.
+const FREE: f32 = 2e-6;
+const SHORT: f32 = 1e-4;
+
 fn close(a: f32, b: f32, tol: f32) -> bool {
     (a - b).abs() <= tol
 }
@@ -91,8 +106,8 @@ fn a_moving_box_pushes_a_capsule_out_the_short_way() {
                 // The way out: touching after it (a hair more ends the
                 // overlap), still overlapping a hair short of it.
                 let hit = deepest(&out[..n]).unwrap();
-                let past = c + hit.normal * (hit.depth + 1e-4);
-                let short = c + hit.normal * (hit.depth - 1e-3);
+                let past = c + hit.normal * (hit.depth + FREE);
+                let short = c + hit.normal * (hit.depth - SHORT);
                 assert!(!dynamics[0].overlaps_shape(K, past));
                 assert!(dynamics[0].penetration(K, past).is_none());
                 assert!(dynamics[0].overlaps_shape(K, short));
@@ -119,8 +134,8 @@ fn a_turned_box_pushes_along_its_own_face() {
     assert!(near(n, v(-0.5, 0.0, -0.866), 2e-3), "{n:?}");
     assert!(close(d, 0.35, 2e-3), "{d}");
     // Moved out, it touches.
-    assert!(!s.overlaps_shape(K, c + n * (d + 1e-3)));
-    assert!(s.overlaps_shape(K, c + n * (d - 1e-2)));
+    assert!(!s.overlaps_shape(K, c + n * (d + FREE)));
+    assert!(s.overlaps_shape(K, c + n * (d - SHORT)));
     // A box shape: the turned axes, not the bounds' faces (which would say
     // 1.8 along X).
     let b = CastShape::Box {
@@ -200,8 +215,8 @@ fn ramps_push_along_the_slope() {
     let c = v(2.0, 1.2, 2.0);
     let (n, d) = ramp.penetration(b, c).unwrap();
     assert!(close(n.dot(n), 1.0, 1e-4) && d > 0.0);
-    assert!(!ramp.overlaps_shape(b, c + n * (d + 1e-3)));
-    assert!(ramp.overlaps_shape(b, c + n * (d - 1e-2)));
+    assert!(!ramp.overlaps_shape(b, c + n * (d + FREE)));
+    assert!(ramp.overlaps_shape(b, c + n * (d - SHORT)));
     // Nothing above the slope.
     assert!(ramp.penetration(ball, v(2.0, 2.0, 2.0)).is_none());
 }
@@ -295,24 +310,21 @@ fn penetration_agrees_with_overlap_and_separates() {
         ramps += matches!(s.kind, SurfaceKind::Ramp(_)) as usize;
         assert!((n.dot(n) - 1.0).abs() < 1e-4, "{k}: |n|² = {}", n.dot(n));
         assert!(depth >= 0.0);
-        // A hair past the depth, free.
-        let tol = if s.is_yawed() { 2e-3 } else { 1e-3 };
+        // Past the depth by `FREE`, free; short of it by `SHORT`, still
+        // overlapping, and so is every other direction (the push is the
+        // shortest way out, to within what the arithmetic can say).
         assert!(
-            !s.overlaps_shape(shape, c + n * (depth + tol)),
+            !s.overlaps_shape(shape, c + n * (depth + FREE)),
             "{k}: {shape:?} at {c:?} still overlaps after {depth} along {n:?}"
         );
-        // A hair short of it, not yet (solids with a flat way out; a round
-        // shape's push is along the line to the closest point, which is the
-        // shortest way, so it holds there too).
-        if depth > 2e-2 {
+        if depth > 10.0 * SHORT {
             assert!(
-                s.overlaps_shape(shape, c + n * (depth - 1e-2)),
-                "{k}: {shape:?} at {c:?} is free at {depth} - 1e-2"
+                s.overlaps_shape(shape, c + n * (depth - SHORT)),
+                "{k}: {shape:?} at {c:?} is free at {depth} - {SHORT}"
             );
-            // Minimality: no sampled direction frees it with a shorter move.
             for &dir in &dirs {
                 assert!(
-                    s.overlaps_shape(shape, c + dir * (depth - 1e-2)),
+                    s.overlaps_shape(shape, c + dir * (depth - SHORT)),
                     "{k}: {shape:?} at {c:?} is free along {dir:?} within {depth}"
                 );
             }

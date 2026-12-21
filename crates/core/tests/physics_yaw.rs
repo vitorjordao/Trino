@@ -892,3 +892,134 @@ fn sliding_along_a_face_still_hits_what_is_ahead() {
         }
     }
 }
+
+// ---- continuity across YAW_EPS (ADR 0035 §16) ----
+
+/// `Solid::new(box)` turned by `deg` degrees with the exact direction (the
+/// tests' `f32::sin`, not the core's), so the turn is the only difference.
+fn turned_by(c: Vec3, h: Vec3, deg: f32) -> Solid {
+    let a = deg.to_radians();
+    Solid::new(Aabb::from_center_half(c, h), 1).with_yaw(Yaw::new(a.cos(), -a.sin(), h.x, h.z))
+}
+
+/// A turn under `YAW_EPS` (sin 0.005° = 8.7e-5) is the aligned box, one over
+/// it (0.01°, sin = 1.7e-4) takes the turned path, and the two answer alike
+/// to what the box moved: 0.01° is 1.7e-4 of a half length, 8.7e-4 m at the
+/// tip of a 5 m one. No query jumps when the turn crosses the threshold.
+#[test]
+fn queries_are_continuous_across_the_yaw_threshold() {
+    let (c, h) = (v(0.5, 1.0, -0.5), v(5.0, 1.0, 1.5));
+    let aligned = Solid::new(Aabb::from_center_half(c, h), 1);
+    assert!(!turned_by(c, h, 0.005).is_yawed(), "under the threshold");
+    assert_eq!(turned_by(c, h, 0.005).aabb, aligned.aabb);
+    let turned = turned_by(c, h, 0.01);
+    assert!(turned.is_yawed(), "over the threshold");
+    let mut r = Rng(0xC0DE_0181);
+    // A face turned 0.01° moves by at most (lateral reach <= 6.5 m) * 1.75e-4
+    // = 1.1e-3 m, and a ray meeting it at an angle moves its `t` by that
+    // over the cosine of the angle (grazing rays are the loose ones).
+    let tol_t = |dir: Vec3, normal: Vec3| 1.2e-3 / dir.dot(normal).abs().max(0.05);
+    const TOL: f32 = 2e-3;
+    let (mut rays, mut overlaps, mut casts, mut pushes) = (0, 0, 0, 0);
+    for k in 0..3000 {
+        // A ray from 12 m out at a point well inside the box: both hit.
+        let target = c + v(
+            r.range(-0.8, 0.8) * h.x,
+            r.range(-0.8, 0.8) * h.y,
+            r.range(-0.8, 0.8) * h.z,
+        );
+        let (a, b) = (r.range(0.0, 6.283), r.range(-0.6, 0.6));
+        let from = c + v(
+            12.0 * b.cos() * a.cos(),
+            12.0 * b.sin(),
+            12.0 * b.cos() * a.sin(),
+        );
+        let d = target - from;
+        let dir = d * (1.0 / d.dot(d).sqrt());
+        let (ra, rt) = (
+            raycast_solids(from, dir, 40.0, LAYER_ALL, &[aligned]),
+            raycast_solids(from, dir, 40.0, LAYER_ALL, &[turned]),
+        );
+        let (ra, rt) = (
+            ra.unwrap_or_else(|| panic!("{k}: aligned misses")),
+            rt.unwrap(),
+        );
+        assert!(
+            close(ra.t, rt.t, tol_t(dir, ra.normal)),
+            "{k}: ray t {} vs {}",
+            ra.t,
+            rt.t
+        );
+        // The entry face is the same face unless the ray enters near an edge.
+        if ra.normal.dot(rt.normal) < 0.99 {
+            let p = from + dir * ra.t - c;
+            let edge = [(p.x.abs() - h.x), (p.y.abs() - h.y), (p.z.abs() - h.z)];
+            let near_edge = edge.iter().filter(|e| e.abs() < 5e-3).count() >= 2;
+            assert!(near_edge, "{k}: normals {:?} vs {:?}", ra.normal, rt.normal);
+        }
+        rays += 1;
+
+        // A small box well in or well out of the solid.
+        let q = c + v(
+            r.range(-1.0, 1.0) * (h.x + 1.0),
+            r.range(-1.0, 1.0) * (h.y + 1.0),
+            r.range(-1.0, 1.0) * (h.z + 1.0),
+        );
+        let small = CastShape::Box {
+            half: v(0.1, 0.1, 0.1),
+        };
+        let sd = ((q.x - c.x).abs() - (h.x + 0.1))
+            .max((q.y - c.y).abs() - (h.y + 0.1))
+            .max((q.z - c.z).abs() - (h.z + 0.1));
+        if sd.abs() > 0.01 {
+            assert_eq!(
+                aligned.overlaps_shape(small, q),
+                turned.overlaps_shape(small, q),
+                "{k}: overlap at {q:?} (sd {sd})"
+            );
+            overlaps += 1;
+        }
+
+        // A box cast at the centre from outside: the same stop.
+        let big = CastShape::Box {
+            half: v(0.3, 0.4, 0.3),
+        };
+        let d_cast = target - from;
+        let (ha, ht) = (
+            shape_cast_solids(big, from, target, LAYER_ALL, &[aligned]),
+            shape_cast_solids(big, from, target, LAYER_ALL, &[turned]),
+        );
+        let (ha, ht) = (ha.unwrap(), ht.unwrap());
+        let dir = d_cast * (1.0 / d_cast.dot(d_cast).sqrt());
+        assert!(
+            close(ha.t, ht.t, tol_t(dir, ha.normal)),
+            "{k}: cast t {} vs {}",
+            ha.t,
+            ht.t
+        );
+        casts += 1;
+
+        // A sphere sunk into one face, clear of ties: the same push.
+        let ball = CastShape::Sphere { radius: 0.3 };
+        let d = q - c;
+        let exits = [
+            h.x - d.x.abs() + 0.3,
+            h.y - d.y.abs() + 0.3,
+            h.z - d.z.abs() + 0.3,
+        ];
+        let mut sorted = exits;
+        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let inside = d.x.abs() < h.x - 0.01 && d.y.abs() < h.y - 0.01 && d.z.abs() < h.z - 0.01;
+        if inside && sorted[1] - sorted[0] > 0.02 {
+            let (pa, pt) = (aligned.penetration(ball, q), turned.penetration(ball, q));
+            let ((na, da), (nt, dt)) = (pa.unwrap(), pt.unwrap());
+            assert!(close(da, dt, TOL), "{k}: depth {da} vs {dt}");
+            assert!(na.dot(nt) > 0.999, "{k}: push {na:?} vs {nt:?}");
+            pushes += 1;
+        }
+    }
+    assert!(
+        rays == 3000 && overlaps > 1500 && casts == 3000 && pushes > 100,
+        "{rays} {overlaps} {casts} {pushes}"
+    );
+}

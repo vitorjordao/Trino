@@ -326,6 +326,69 @@ fn props_section(section: &trino_core::PropsSection<'_>) {
     }
 }
 
+/// A props section's bytes on their own (issue #174): the reader on
+/// whatever they say, and, when `parse` accepts them, the promise it makes:
+/// every entry, field and list element reads back, and what the validator
+/// accepted for `node_count` nodes never names one past them.
+pub fn props(data: &[u8]) {
+    use trino_core::{PropKind, PropValue, PropsSection};
+    // Unvalidated, bounded to a few nodes: nothing panics or hangs.
+    props_section(&PropsSection::new(data).for_nodes(4));
+    props_section(&PropsSection::new(data));
+    keep(PropsSection::parse_for(data, 4).is_ok());
+    let Ok(sec) = PropsSection::parse(data) else {
+        return;
+    };
+    assert_eq!(sec.iter().count(), sec.len(), "an entry does not read back");
+    let mut last = None;
+    for p in sec.iter() {
+        assert!(last.is_none_or(|l| l < p.node()), "entries not ascending");
+        last = Some(p.node());
+        assert_eq!(sec.props(p.node()).map(|q| q.kind()), Some(p.kind()));
+        assert_eq!(p.fields().count(), p.len(), "a field does not read back");
+        for (key, value) in p.fields() {
+            assert_eq!(p.get(key), Some(value), "a key reads another value");
+            match value {
+                PropValue::I32(_) => assert!(p.get_i32(key).is_some()),
+                PropValue::F32(v) => assert!(p.get_f32(key).is_some() && v.is_finite()),
+                PropValue::Bool(_) => assert!(p.get_bool(key).is_some()),
+                PropValue::Str(_) => assert!(p.get_str(key).is_some()),
+                PropValue::Vec2(_) => assert!(p.get_vec2(key).is_some()),
+                PropValue::Vec3(_) => assert!(p.get_vec3(key).is_some()),
+                PropValue::Color(_) => assert!(p.get_color(key).is_some()),
+                PropValue::Asset(_) => assert!(p.get_asset(key).is_some()),
+                PropValue::Entity(_) => {}
+                PropValue::List(list) => {
+                    assert!(p.get_list(key).is_some());
+                    for i in 0..list.len() {
+                        let read = match list.kind() {
+                            PropKind::I32 => list.i32(i).is_some(),
+                            PropKind::F32 => list.f32(i).is_some_and(f32::is_finite),
+                            PropKind::Bool => list.bool(i).is_some(),
+                            PropKind::Str => list.str(i).is_some(),
+                            PropKind::Vec2 => list.vec2(i).is_some(),
+                            PropKind::Vec3 => list.vec3(i).is_some(),
+                            PropKind::Color => list.color(i).is_some(),
+                            PropKind::Asset => list.asset(i).is_some(),
+                            PropKind::Entity => true,
+                        };
+                        assert!(read, "a list element does not read back");
+                    }
+                }
+            }
+        }
+    }
+    // The same bytes held to a node count: every index is below it.
+    if let Ok(four) = PropsSection::parse_for(data, 4) {
+        for p in four.iter() {
+            assert!(p.node() < 4);
+            for (key, _) in p.fields() {
+                assert!(p.get_ref(key).is_none_or(|n| n < 4));
+            }
+        }
+    }
+}
+
 pub fn tscn(data: &[u8]) {
     let leaked: &'static mut [u8] = Box::leak(data.to_vec().into_boxed_slice());
     let ptr: *mut [u8] = leaked;

@@ -139,6 +139,70 @@ pub fn generated_host() -> Vec<(&'static str, String, Vec<u8>)> {
         "zeros".to_string(),
         trino_asset_pipeline::lz4::compress(&[0u8; 2000]),
     ));
+    // The props section (issue #174), as the scene writer writes it: none,
+    // one of every type, and lists (two nodes, a reference between them).
+    {
+        use trino_scene::props::{NodeProps, write_section};
+        use trino_scene::{PropField, PropValue};
+        let f = |key: &str, value: PropValue<u32>| PropField {
+            key: key.to_string(),
+            value,
+        };
+        let node = |node: u32, kind: &str, fields: Vec<PropField<u32>>| NodeProps {
+            node,
+            kind: kind.to_string(),
+            fields,
+        };
+        let sets: [(&str, Vec<NodeProps>); 3] = [
+            ("empty", Vec::new()),
+            (
+                "every-type",
+                vec![node(
+                    0,
+                    "all",
+                    vec![
+                        f("i", PropValue::I32(-7)),
+                        f("f", PropValue::F32(0.25)),
+                        f("b", PropValue::Bool(true)),
+                        f("t", PropValue::Text("hello".into())),
+                        f("v2", PropValue::Vec2([1.0, -2.0])),
+                        f("v3", PropValue::Vec3([1.0, 2.0, 3.0])),
+                        f("c", PropValue::Color([255, 128, 0, 255])),
+                        f("a", PropValue::Asset("models/boar".into())),
+                        f("e", PropValue::Entity(1)),
+                        f("unset", PropValue::Entity(u32::MAX)),
+                    ],
+                )],
+            ),
+            (
+                "lists",
+                vec![
+                    node(
+                        0,
+                        "route",
+                        vec![
+                            f("is", PropValue::I32s(vec![1, 2, 3])),
+                            f("fs", PropValue::F32s(vec![0.5, 1.5])),
+                            f("bs", PropValue::Bools(vec![true, false])),
+                            f("ts", PropValue::Texts(vec!["a".into(), "bc".into()])),
+                            f("v2s", PropValue::Vec2s(vec![[0.0, 1.0], [2.0, 3.0]])),
+                            f("v3s", PropValue::Vec3s(vec![[0.0, 1.0, 2.0]])),
+                            f("cs", PropValue::Colors(vec![[1, 2, 3, 4]])),
+                            f("as", PropValue::Assets(vec!["sounds/x".into()])),
+                            f("es", PropValue::Entities(vec![1, u32::MAX, 0])),
+                            f("none", PropValue::I32s(Vec::new())),
+                        ],
+                    ),
+                    node(1, "mark", vec![f("n", PropValue::I32(2))]),
+                ],
+            ),
+        ];
+        for (name, nodes) in sets {
+            if let Ok(bytes) = write_section(&nodes) {
+                out.push(("props", name.to_string(), bytes));
+            }
+        }
+    }
     use trino_asset_pipeline::audio as a;
     let master = a::Master {
         rate: 16000,

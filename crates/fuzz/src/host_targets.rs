@@ -372,3 +372,88 @@ pub fn t3au_shim(data: &[u8]) {
         keep(r.decode().len());
     }
 }
+
+/// A Unity export's `.tuxb` container (issue #172): parse, read every
+/// element of every stream, and write the streams back to the same bytes
+/// (the reader accepts exactly one layout).
+pub fn tuxb(data: &[u8]) {
+    use trino_unity::tuxb::{self, Elem};
+    let Ok(file) = tuxb::parse(data) else { return };
+    let mut sum = 0u64;
+    for s in &file.streams {
+        assert_eq!(s.data.len(), s.len() * s.elem.size());
+        assert_eq!(s.len(), s.count * s.components);
+        keep((s.tag_str().len(), s.is_empty(), s.elem.name()));
+        let last = s.len() - 1;
+        sum = match s.elem {
+            Elem::F32 => {
+                keep(s.f32(last).to_bits());
+                s.f32s().fold(sum, |a, v| a ^ u64::from(v.to_bits()))
+            }
+            Elem::U32 => {
+                keep(s.u32(last));
+                s.u32s().fold(sum, |a, v| a ^ u64::from(v))
+            }
+            Elem::U16 => {
+                keep(s.u16(last));
+                s.u16s().fold(sum, |a, v| a ^ u64::from(v))
+            }
+            // No typed accessor: the format's streams never use `i32`, and
+            // bytes are read as they are.
+            Elem::I32 | Elem::U8 => s.data.iter().fold(sum, |a, v| a ^ u64::from(*v)),
+        };
+        assert!(file.stream_at(&s.tag, s.index).is_some());
+        keep(file.stream(&s.tag).map(|first| first.index));
+    }
+    keep(sum);
+    let sources: Vec<tuxb::StreamSource> = file
+        .streams
+        .iter()
+        .map(|s| (&s.tag, s.elem, s.components, s.index, s.data))
+        .collect();
+    assert_eq!(tuxb::encode(file.kind, &sources), data);
+}
+
+/// A Unity export's JSON (issue #172): parse, read every value through the
+/// accessors, and write the canonical form, which must read back to the
+/// same canonical form (numbers keep their own text).
+pub fn unity_json(data: &[u8]) {
+    use trino_unity::json::{self, Value};
+    fn walk(v: &Value, depth: usize) -> usize {
+        keep((
+            v.type_name(),
+            v.is_null(),
+            v.as_bool(),
+            v.as_str().map(str::len),
+        ));
+        keep((v.as_f64().map(f64::to_bits), v.as_f32().map(f32::to_bits)));
+        keep((v.as_i64(), v.as_u64(), v.floats().map(|f| f.len())));
+        let mut n = 1;
+        if let Some(items) = v.as_arr() {
+            n += items.iter().map(|i| walk(i, depth + 1)).sum::<usize>();
+        }
+        if let Some(members) = v.as_obj() {
+            for (key, value) in members {
+                // The first member of a key, the one a reader gets.
+                keep(v.get(key).is_some_and(|first| std::ptr::eq(first, value)));
+                keep((
+                    v.str(key).map(str::len),
+                    v.arr(key).len(),
+                    v.at(key).is_null(),
+                ));
+                if let Value::Num(token) = value {
+                    keep(json::canonical_number(token));
+                }
+                n += walk(value, depth + 1);
+            }
+        }
+        assert!(depth <= json::MAX_DEPTH);
+        n
+    }
+    let Some(t) = text(data) else { return };
+    let Ok(value) = json::parse(t) else { return };
+    keep(walk(&value, 0));
+    let canonical = json::to_canonical(&value);
+    let back = json::parse(&canonical).expect("the canonical form parses");
+    assert_eq!(json::to_canonical(&back), canonical);
+}

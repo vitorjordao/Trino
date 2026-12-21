@@ -340,5 +340,47 @@ pub fn generated_host() -> Vec<(&'static str, String, Vec<u8>)> {
         b"JOIN ABCD 2\nJOIN ABCD 2\nSIGNAL 1 hello\nLEAVE\nSTART 0 2 1.2.3.4:5 6.7.8.9:10\n"
             .to_vec(),
     ));
+    // A Unity export (issue #172): a skinned triangle and a two-frame clip
+    // as `.tuxb`, and a document in canonical JSON with every number shape.
+    use trino_unity::tuxb::{self, Elem};
+    let le = |v: &[f32]| -> Vec<u8> { v.iter().flat_map(|f| f.to_le_bytes()).collect() };
+    let pos = le(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+    let weights = le(&[1.0, 0.0, 0.0, 0.0].repeat(3));
+    let idx: Vec<u8> = [0u16, 2, 1].iter().flat_map(|i| i.to_le_bytes()).collect();
+    out.push((
+        "tuxb",
+        "mesh".to_string(),
+        tuxb::encode(
+            tuxb::KIND_MESH,
+            &[
+                (b"POS ", Elem::F32, 3, 0, &pos),
+                (b"IDX ", Elem::U16, 1, 0, &idx),
+                (b"BIX ", Elem::U8, 4, 0, &[0u8; 12]),
+                (b"BWT ", Elem::F32, 4, 0, &weights),
+            ],
+        ),
+    ));
+    let trs = le(&[0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0].repeat(2));
+    out.push((
+        "tuxb",
+        "clip".to_string(),
+        tuxb::encode(tuxb::KIND_CLIP, &[(b"TRS ", Elem::F32, 10, 0, &trs)]),
+    ));
+    out.push((
+        "unity_json",
+        "document".to_string(),
+        concat!(
+            "{\n  \"guid\": \"00000000000000000000000000000001\",\n",
+            "  \"kind\": \"meshes\",\n  \"meshes\": [\n    {\n",
+            "      \"bounds\": {\n        \"center\": [0, -0.4, 1E-05],\n",
+            "        \"extents\": [0.3, 1.5E+20, \"Infinity\"]\n      },\n",
+            "      \"data\": null,\n      \"file_id\": \"-4300000\",\n",
+            "      \"name\": \"A/B \\\"\\u0001\\n caf\u{e9}\",\n",
+            "      \"readable\": true\n    }\n  ],\n",
+            "  \"path\": \"Assets/M.asset\"\n}\n"
+        )
+        .as_bytes()
+        .to_vec(),
+    ));
     out
 }

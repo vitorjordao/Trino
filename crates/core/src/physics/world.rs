@@ -945,12 +945,15 @@ pub fn shape_cast_solids(
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 fn cast_solid(shape: CastShape, from: Vec3, to: Vec3, s: &Solid, index: usize) -> Option<ShapeHit> {
     match s.kind {
+        SurfaceKind::Solid if s.is_yawed() => cast_yawed(shape, from, to, s, index),
         SurfaceKind::Solid => cast_one(shape, from, to, &s.aabb, index),
         SurfaceKind::OneWay => {
-            if one_way_takes(&shape, from, s.aabb.max.y) {
-                cast_one(shape, from, to, &s.aabb, index)
-            } else {
+            if !one_way_takes(&shape, from, s.aabb.max.y) {
                 None
+            } else if s.is_yawed() {
+                cast_yawed(shape, from, to, s, index)
+            } else {
+                cast_one(shape, from, to, &s.aabb, index)
             }
         }
         SurfaceKind::Ramp(dir) => cast_convex(
@@ -961,6 +964,100 @@ fn cast_solid(shape: CastShape, from: Vec3, to: Vec3, s: &Solid, index: usize) -
             index,
         ),
     }
+}
+
+/// Inclusive overlap.
+pub(crate) fn touches(a: &Aabb, b: &Aabb) -> bool {
+    a.min.x <= b.max.x
+        && b.min.x <= a.max.x
+        && a.min.y <= b.max.y
+        && b.min.y <= a.max.y
+        && a.min.z <= b.max.z
+        && b.min.z <= a.max.z
+}
+
+/// `shape` cast against a box turned about Y (a solid or a one-way box,
+/// ADR 0035 §18). A cast whose swept bounds do not touch the solid's
+/// bounds is refused first: the grid lists a solid by its bounds, so the
+/// scan and the grid must refuse the same casts. A round shape is a Y
+/// capsule in the box's frame too, so it is [`cast_one`] there, its normal
+/// turned back. A box is swept over the five separating axes two boxes
+/// that share Y have (Y, X, Z and the turned pair), like
+/// `Convex::box_cast`: the entry is the latest over the axes, the first
+/// axis in that order winning ties.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn cast_yawed(shape: CastShape, from: Vec3, to: Vec3, s: &Solid, index: usize) -> Option<ShapeHit> {
+    if !touches(&shape.bounds(from).union(&shape.bounds(to)), &s.aabb) {
+        return None;
+    }
+    let (c, y) = (s.aabb.center(), s.yaw);
+    let CastShape::Box { half } = shape else {
+        let local = y.local_box(&s.aabb);
+        let mut h = cast_one(
+            shape,
+            y.to_local(c.x, c.z, from),
+            y.to_local(c.x, c.z, to),
+            &local,
+            index,
+        )?;
+        h.normal = y.dir_to_world(h.normal);
+        return Some(h);
+    };
+    let delta = to - from;
+    let len = sqrt(delta.dot(delta));
+    let hit = |t: f32, normal: Vec3, inside: bool| ShapeHit {
+        t,
+        fraction: if len > 1e-9 { t / len } else { 0.0 },
+        index,
+        normal,
+        inside,
+    };
+    if s.overlaps_shape(shape, from) {
+        return Some(hit(0.0, Vec3::ZERO, true));
+    }
+    if len <= 1e-9 {
+        return None;
+    }
+    let dir = delta * (1.0 / len);
+    let d = from - c;
+    let ((ax, az), (hx, hz)) = (y.axis(), y.half());
+    let (a, bh) = (absf(az), s.aabb.half());
+    // (normal, radius sum, centre offset, speed) per axis.
+    let u = Vec3::new(ax, 0.0, az);
+    let w = Vec3::new(-az, 0.0, ax);
+    let axes = [
+        (Vec3::new(1.0, 0.0, 0.0), half.x + bh.x),
+        (Vec3::new(0.0, 1.0, 0.0), half.y + bh.y),
+        (Vec3::new(0.0, 0.0, 1.0), half.z + bh.z),
+        (u, half.x * ax + half.z * a + hx),
+        (w, half.x * a + half.z * ax + hz),
+    ];
+    let (mut t_in, mut t_out, mut normal) = (f32::NEG_INFINITY, f32::INFINITY, Vec3::ZERO);
+    for (n, r) in axes {
+        let (p, v) = (d.dot(n), dir.dot(n));
+        if absf(v) < 1e-9 {
+            if absf(p) >= r {
+                return None;
+            }
+            continue;
+        }
+        let (enter, exit, out) = if v > 0.0 {
+            ((-r - p) / v, (r - p) / v, -n)
+        } else {
+            ((r - p) / v, (-r - p) / v, n)
+        };
+        if enter > t_in {
+            t_in = enter;
+            normal = out;
+        }
+        if exit < t_out {
+            t_out = exit;
+        }
+        if t_in > t_out {
+            return None;
+        }
+    }
+    (t_in <= len && t_out >= 0.0).then(|| hit(if t_in > 0.0 { t_in } else { 0.0 }, normal, false))
 }
 
 /// `shape` from `from` to `to` against a convex polytope `build(seg)`

@@ -332,12 +332,35 @@ fn mixed_venue() -> Vec<Solid> {
         .collect()
 }
 
+/// `mixed_venue` with every third box (one-way ones included) turned about
+/// its centre by `(i % 11 + 1) × 7.5°`.
+fn mixed_venue_yawed() -> Vec<Solid> {
+    mixed_venue()
+        .into_iter()
+        .enumerate()
+        .map(|(i, s)| {
+            if i % 3 != 2 || matches!(s.kind, physics::SurfaceKind::Ramp(_)) {
+                return s;
+            }
+            let angle = ((i % 11 + 1) as f32 * 7.5).to_radians();
+            let mut t = Solid::yawed(s.aabb.center(), s.aabb.half(), angle, s.layer);
+            t.kind = s.kind;
+            t
+        })
+        .collect()
+}
+
 #[test]
 fn the_grid_answers_what_the_scan_answers_with_ramps_and_one_ways() {
-    let solids = mixed_venue();
-    let size = StaticWorld::size(&solids, 16.0).unwrap();
+    for solids in [mixed_venue(), mixed_venue_yawed()] {
+        grid_equals_scan(&solids);
+    }
+}
+
+fn grid_equals_scan(solids: &[Solid]) {
+    let size = StaticWorld::size(solids, 16.0).unwrap();
     let (mut s, mut rf) = (vec![0u16; size.starts], vec![0u16; size.refs]);
-    let grid = StaticWorld::build(&solids, 16.0, &mut s, &mut rf).unwrap();
+    let grid = StaticWorld::build(solids, 16.0, &mut s, &mut rf).unwrap();
     let mut r = Rng(0xABCD);
     let mut hits = 0;
     for i in 0..600 {
@@ -355,12 +378,12 @@ fn the_grid_answers_what_the_scan_answers_with_ramps_and_one_ways() {
         let mask = [LAYER_ALL, 1, 6][i % 3];
         for shape in shapes() {
             let g = grid.shape_cast(shape, from, to, mask);
-            assert_eq!(g, shape_cast_solids(shape, from, to, mask, &solids));
+            assert_eq!(g, shape_cast_solids(shape, from, to, mask, solids));
             hits += g.is_some() as usize;
             let (mut a, mut b) = ([0u16; 16], [0u16; 16]);
             let (na, nb) = (
                 grid.overlap_shape(shape, from, mask, &mut a),
-                overlap_shape_solids(shape, from, mask, &solids, &mut b),
+                overlap_shape_solids(shape, from, mask, solids, &mut b),
             );
             assert_eq!(na, nb);
             assert_eq!(a[..na.min(16)], b[..nb.min(16)]);
@@ -369,7 +392,7 @@ fn the_grid_answers_what_the_scan_answers_with_ramps_and_one_ways() {
         let (mut a, mut b) = ([0u16; 16], [0u16; 16]);
         let (na, nb) = (
             grid.overlap_aabb(&q, mask, &mut a),
-            physics::overlap_solids(&q, mask, &solids, &mut b),
+            physics::overlap_solids(&q, mask, solids, &mut b),
         );
         assert_eq!(na, nb);
         assert_eq!(a[..na.min(16)], b[..nb.min(16)]);

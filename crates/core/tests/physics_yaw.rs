@@ -5,8 +5,9 @@
 //! error is ~1e-4. Tests that compare two engine paths use `==`.
 
 use trino_core::physics::{
-    self, BoxTurn, CellPart, CellWorld, Collider, Shape, TriggerEvent, TriggerPhase,
+    self, BoxTurn, CastShape, CellPart, CellWorld, Collider, Shape, TriggerEvent, TriggerPhase,
     TriggerTracker, Yaw, box_turn, build_parts, grids_size, part_count, raycast_solids,
+    shape_cast_solids,
 };
 use trino_core::{Aabb, LAYER_ALL, Mat34, Solid, StaticWorld, Vec3};
 
@@ -476,4 +477,186 @@ fn round_overlaps_follow_the_turn() {
     let q = |c: Vec3| Aabb::from_center_half(c, v(0.2, 0.2, 0.2));
     assert!(!s.overlaps_aabb(&q(v(1.8, 1.0, 1.0))));
     assert!(s.overlaps_aabb(&q(v(0.5, 1.0, 0.5))));
+}
+
+// ---------------------------------------------------------------- casts ----
+
+fn cast(shape: CastShape, s: &Solid, from: Vec3, to: Vec3) -> Option<physics::ShapeHit> {
+    shape_cast_solids(shape, from, to, LAYER_ALL, core::slice::from_ref(s))
+}
+
+const CAPSULE: CastShape = CastShape::Capsule {
+    radius: 0.3,
+    height: 1.2,
+};
+
+#[test]
+fn a_capsule_cast_hits_the_real_face() {
+    let s = b30();
+    let (from, to) = (v(-5.0, 1.0, 0.0), v(5.0, 1.0, 0.0));
+    let h = cast(CAPSULE, &s, from, to).unwrap();
+    assert!(close(h.t, 3.4, 2e-3), "t = {}", h.t);
+    assert!(close(h.fraction, 0.34, 2e-4), "fraction = {}", h.fraction);
+    assert!(near(h.normal, v(-0.5, 0.0, -0.866), 2e-3), "{:?}", h.normal);
+    assert!(!h.inside && h.index == 0);
+    // The solid as its bounds: 0.68 m sooner.
+    let hb = cast(CAPSULE, &bounds_of(&s), from, to).unwrap();
+    assert!(
+        close(hb.t, 5.0 - s.aabb.half().x - 0.3, 2e-3),
+        "t = {}",
+        hb.t
+    );
+    // A sphere of the capsule's radius meets the same face at the same t.
+    let ball = cast(CastShape::Sphere { radius: 0.3 }, &s, from, to).unwrap();
+    assert!(close(ball.t, h.t, 1e-6) && ball.normal == h.normal);
+}
+
+#[test]
+fn a_box_cast_hits_the_real_face() {
+    let s = b30();
+    let shape = CastShape::Box {
+        half: v(0.3, 0.55, 0.3),
+    };
+    let (from, to) = (v(-5.0, 1.0, 0.0), v(5.0, 1.0, 0.0));
+    let h = cast(shape, &s, from, to).unwrap();
+    assert!(close(h.t, 3.1804, 2e-3), "t = {}", h.t);
+    assert!(near(h.normal, v(-0.5, 0.0, -0.866), 2e-3), "{:?}", h.normal);
+    assert!(!h.inside && close(h.fraction, h.t / 10.0, 1e-5));
+    let hb = cast(shape, &bounds_of(&s), from, to).unwrap();
+    assert!(
+        close(hb.t, 5.0 - s.aabb.half().x - 0.3, 2e-3),
+        "t = {}",
+        hb.t
+    );
+    // Already overlapping: inside, at once, no direction for a box.
+    let i = cast(shape, &s, v(0.5, 1.0, 0.5), v(5.0, 1.0, 0.5)).unwrap();
+    assert!(i.inside && i.t == 0.0 && i.normal == Vec3::ZERO);
+    // No motion and no overlap: nothing.
+    assert!(cast(shape, &s, from, from).is_none());
+}
+
+#[test]
+fn casts_pass_the_empty_corners() {
+    let s = b30();
+    // Down through the corner column the bounds fill and the box does not.
+    let ball = CastShape::Sphere { radius: 0.2 };
+    let (from, to) = (v(1.8, 5.0, 1.0), v(1.8, -3.0, 1.0));
+    assert!(cast(ball, &s, from, to).is_none());
+    assert!(cast(ball, &bounds_of(&s), from, to).is_some());
+    let sq = CastShape::Box {
+        half: v(0.2, 0.2, 0.2),
+    };
+    assert!(cast(sq, &s, from, to).is_none());
+    assert!(cast(sq, &bounds_of(&s), from, to).is_some());
+    // A capsule dropped on the top lands on it: 5 − 2 − 0.6.
+    let h = cast(CAPSULE, &s, v(0.0, 5.0, 0.0), v(0.0, -3.0, 0.0)).unwrap();
+    assert!(
+        close(h.t, 2.4, 1e-4) && near(h.normal, v(0.0, 1.0, 0.0), 1e-4),
+        "{h:?}"
+    );
+}
+
+/// `shape` grown a little (the contact must overlap it).
+fn grown(shape: CastShape, e: f32) -> CastShape {
+    match shape {
+        CastShape::Sphere { radius } => CastShape::Sphere { radius: radius + e },
+        CastShape::Capsule { radius, height } => CastShape::Capsule {
+            radius: radius + e,
+            height: height + 2.0 * e,
+        },
+        CastShape::Box { half } => CastShape::Box {
+            half: half + Vec3::ONE * e,
+        },
+    }
+}
+
+fn shapes() -> [CastShape; 4] {
+    [
+        CastShape::Sphere { radius: 0.35 },
+        CastShape::Capsule {
+            radius: 0.3,
+            height: 1.6,
+        },
+        CastShape::Box {
+            half: v(0.3, 0.55, 0.3),
+        },
+        CastShape::Sphere { radius: 1.3 },
+    ]
+}
+
+/// The contact is the real first contact, found by sampling the path with
+/// the overlap predicate (a different route from the casts' sweep): nothing
+/// before it overlaps, a slightly larger shape overlaps at it, and a miss
+/// never overlaps.
+#[test]
+fn yawed_casts_equal_sampling() {
+    let mut r = Rng(0x5EED_CA57);
+    let (mut hit, mut missed, mut inside) = (0, 0, 0);
+    for k in 0..300 {
+        let half = v(r.range(0.5, 2.5), r.range(0.3, 1.5), r.range(0.3, 1.5));
+        let deg = (k % 4) as f32 * 90.0 + r.range(4.0, 86.0);
+        let c = v(r.range(-2.0, 2.0), r.range(0.0, 2.0), r.range(-2.0, 2.0));
+        let s = Solid::yawed(c, half, deg.to_radians(), 1);
+        assert!(s.is_yawed());
+        let from = v(r.range(-8.0, 8.0), r.range(-1.0, 5.0), r.range(-8.0, 8.0));
+        let to = v(r.range(-8.0, 8.0), r.range(-1.0, 5.0), r.range(-8.0, 8.0));
+        let d = to - from;
+        let len = d.dot(d).sqrt();
+        let at = |t: f32| from + d * (t / len);
+        for shape in shapes() {
+            let h = cast(shape, &s, from, to);
+            if let Some(h) = h.filter(|h| h.inside) {
+                assert!(s.overlaps_shape(shape, from) && h.t == 0.0, "{shape:?}");
+                inside += 1;
+                continue;
+            }
+            assert!(!s.overlaps_shape(shape, from), "{shape:?} starts inside");
+            let end = h.map_or(len, |h| h.t);
+            for i in 0..=2000 {
+                let t = len * i as f32 / 2000.0;
+                if t < end - 2e-3 {
+                    assert!(
+                        !s.overlaps_shape(shape, at(t)),
+                        "{shape:?} {k}: {t} < {end}"
+                    );
+                }
+            }
+            match h {
+                Some(h) => {
+                    assert!(
+                        s.overlaps_shape(grown(shape, 2e-3), at(h.t)),
+                        "{shape:?} {k}"
+                    );
+                    let nn = h.normal.dot(h.normal);
+                    assert!((nn - 1.0).abs() < 1e-3, "{shape:?}: |n|² = {nn}");
+                    hit += 1;
+                }
+                None => missed += 1,
+            }
+        }
+    }
+    assert!(
+        hit > 150 && missed > 150 && inside > 5,
+        "{hit} {missed} {inside}"
+    );
+}
+
+#[test]
+fn yawed_one_way_boxes_stop_casts_from_above_only() {
+    let mut deck = Solid::yawed(v(0.0, 1.1, 0.0), v(2.0, 0.1, 2.0), 20.0f32.to_radians(), 1);
+    deck.kind = physics::SurfaceKind::OneWay;
+    let ball = CastShape::Sphere { radius: 0.25 };
+    let go = |shape, from, to| cast(shape, &deck, from, to);
+    // Falling onto it: lands on the top.
+    let down = go(ball, v(0.0, 3.0, 0.0), v(0.0, 0.0, 0.0)).expect("lands");
+    assert!(close(down.t, 3.0 - 1.2 - 0.25, 1e-4) && near(down.normal, v(0.0, 1.0, 0.0), 1e-4));
+    // Jumping up through it, and walking through its side from below.
+    assert!(go(ball, v(0.0, 0.0, 0.0), v(0.0, 3.0, 0.0)).is_none());
+    assert!(go(ball, v(-4.0, 1.1, 0.0), v(4.0, 1.1, 0.0)).is_none());
+    // A box resting on it, cast down: touching at once (not inside).
+    let feet = CastShape::Box {
+        half: v(0.3, 0.5, 0.3),
+    };
+    let rest = go(feet, v(0.0, 1.7, 0.0), v(0.0, 1.0, 0.0)).unwrap();
+    assert!(!rest.inside && rest.t == 0.0);
 }

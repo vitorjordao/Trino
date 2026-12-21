@@ -38,7 +38,7 @@
 
 use super::controller::{RampDir, SurfaceKind};
 use super::scalar::MeshQuery;
-use super::world::{Probe, dynamics_into, shape_dynamics};
+use super::world::{Probe, dynamics_into, shape_dynamics, touches};
 use super::yaw::Yaw;
 use super::{
     Aabb, CastShape, Collider, MeshInstance, RayHit, ShapeHit, Solid, StaticWorld, TriggerTracker,
@@ -349,16 +349,6 @@ impl<'a> CellWorld<'a> {
             }
         }
     }
-}
-
-/// Inclusive overlap.
-fn touches(a: &Aabb, b: &Aabb) -> bool {
-    a.min.x <= b.max.x
-        && b.min.x <= a.max.x
-        && a.min.y <= b.max.y
-        && b.min.y <= a.max.y
-        && a.min.z <= b.max.z
-        && b.min.z <= a.max.z
 }
 
 impl super::SolidSource for CellWorld<'_> {

@@ -4,7 +4,7 @@ A Unity Editor package that writes a whole Unity project (scenes, prefabs, model
 meshes, clips, controllers, materials, textures, audio, ScriptableObjects and the
 project settings) into the neutral format of
 [docs/unity/EXPORT_FORMAT.md](../../docs/unity/EXPORT_FORMAT.md) (`trino-unity-export`
-v1): canonical JSON plus content-addressed binaries, the same bytes on every run. It is
+version 2): canonical JSON plus content-addressed binaries, the same bytes on every run. It is
 the first half of porting a Unity game (GitHub #172); the importer that turns an export
 into Trino scenes, prefabs and assets is #173.
 
@@ -159,9 +159,17 @@ run writes everything, which is what makes two runs comparable.
   with `-trinoExportClipPairs`.
 - **`manifest.diagnostics`** lists what the exporter could not represent, each with a
   code, the asset or object, and a message: `missing_script`, `missing_reference`,
+  `missing_scene` (a scene the Build Settings enable whose file is gone: skipped),
+  `missing_managed_type`, `orphan_override`, `optimized_hierarchy`, `unweighted_vertex`,
   `unreadable_mesh`, `unreadable_texture`, `unreadable_asset`, `unsupported_property`,
-  `non_affine_matrix`, `curve_path_not_in_rig`, `clip_not_sampled` (warnings) and
-  `id_collision` (an error: the export fails). Spec §4.1 says what each means.
+  `non_affine_matrix`, `curve_path_not_in_rig`, `clip_not_sampled`, `rig_instance_differs`,
+  `bad_synced_layer` (warnings), `platform_override` (an `info`) and `id_collision` (an
+  error: the export fails). Spec §4.1 says what each means. A failure to write a file
+  (a full disk, a permission) is not a diagnostic: it stops the export with exit code 1.
+- **The export says which build target it was made on** (`manifest.build_target`): the
+  texture sizes and formats and the audio frequencies it holds are those the Editor
+  imported for that target. Export from the target you port from, or read only the
+  source sizes (spec §9.2).
 - **A script, a shader, a font, a text asset or an audio mixer is not in the export.**
   By design: they are listed in `manifest.external` with their GUID, file id, type and
   path, and a reference to one keeps those. Spec §2 has the whole rule.

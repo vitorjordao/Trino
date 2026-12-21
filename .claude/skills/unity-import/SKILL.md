@@ -1,6 +1,6 @@
 ---
 name: unity-import
-description: Bring a Unity project's content to Trino — the Unity exporter package (`tools/unity/exporter`, batch mode `-executeMethod Trino.UnityExport.Exporter.Run`, Tools › Trino › Export Project), the neutral format it writes (`trino-unity-export` v1, `docs/unity/EXPORT_FORMAT.md`: canonical JSON + `.tuxb` binaries), validating an export with `cargo xtask unity check-export`, reading one from Rust with the `trino-unity` crate, re-exporting or rebuilding the fixture project, and the Unity traps met on the way. Use for "export from Unity", "port a Unity game/scene/prefab", "Unity exporter", "check-export", "the export changed between runs", ".tuxb", or when changing `tools/unity/`, `crates/unity/` or the export format.
+description: Bring a Unity project's content to Trino — the Unity exporter package (`tools/unity/exporter`, batch mode `-executeMethod Trino.UnityExport.Exporter.Run`, Tools › Trino › Export Project), the neutral format it writes (`trino-unity-export` version 2, `docs/unity/EXPORT_FORMAT.md`: canonical JSON + `.tuxb` binaries), validating an export with `cargo xtask unity check-export`, reading one from Rust with the `trino-unity` crate, re-exporting or rebuilding the fixture project, and the Unity traps met on the way. Use for "export from Unity", "port a Unity game/scene/prefab", "Unity exporter", "check-export", "the export changed between runs", ".tuxb", or when changing `tools/unity/`, `crates/unity/` or the export format.
 ---
 
 # unity-import (GitHub #172; the importer is #173)
@@ -78,7 +78,7 @@ Dangling}`), `export.read_bin(name)` + `tuxb::parse`. Numbers are kept as their 
    `tools/unity/README.md` › The fixture). A difference between two runs is a bug.
 4. Review `git diff tools/unity/fixture-export` like a golden: it is text.
 5. `cargo test -p trino-unity`, `cargo test -p xtask --test unity_export`,
-   `cargo test -p trino-fuzz` (targets `tuxb` and `unity_json`).
+   `cargo test -p trino-fuzz` (targets `tuxb`, `unity_json` and `unity_check`: the last one runs the whole validator over a folder of files).
 
 Rebuilding the fixture itself (`FixtureBuilder.BuildAll`) gives the scene and the
 prefabs new file ids: the export changes everywhere and the ids quoted in

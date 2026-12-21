@@ -356,11 +356,15 @@ The controller resolves a body against what it walks into; it does not look at w
 moves *into* the body (a door that swings shut, a platform that rises, a crate a game
 drops on it). `World::penetration` answers that: every solid the shape overlaps, with
 the unit `normal` out of the solid and the `depth` to move along it (the shortest way, per
-solid; a box turned about Y pushes along its own face). Several overlapping solids are
-yours to resolve: take the deepest, move, ask again. Four rounds settle a corner; a body
-pinched between two solids closer than it is wide never settles (each push moves it into the
-other), so the loop stops after four rounds and `pinched` says so: the body is left on the
-last push and the game decides (crush it, push it along the gap, or leave it).
+solid; a box turned about Y pushes along its own face). `push_out` turns the contacts into
+one move: the shortest that clears all of them by a skin. A body in a corner or in an
+acute groove (a ramp that runs down into a wall, two walls turned toward each other) has
+a way out up the crease that pushing out of one face at a time only crawls toward, so
+the loop asks the body grown by its skin (`CastShape::grown`, so a wall it merely rests
+against counts) and moves by `push_out`. A body pinched between two solids that face
+each other closer than it is wide has no way out, and each push moves it into the other,
+so the loop stops after four rounds and `pinched` says so: the body is left on the last
+push and the game decides (crush it, push it along the gap, or leave it).
 
 <!-- snippet: crates/core/tests/physics_penetration.rs#push-out -->
 ```rust
@@ -369,25 +373,32 @@ let mut found = [Penetration {
     normal: Vec3::ZERO,
     depth: 0.0,
 }; 8];
+// Ask with the body grown by its skin, so what it only touches (a wall it
+// rests against) is part of the answer, and take the shortest move that
+// clears all the contacts at once: a corner or a groove has a way out
+// that pushing out of one face at a time only crawls toward.
+let skinned = shape.grown(0.001);
 for _ in 0..4 {
-    let n = world.penetration(shape, at, LAYER_ALL, &mut found);
-    let Some(hit) = deepest(&found[..n.min(found.len())]) else {
+    let n = world.penetration(skinned, at, LAYER_ALL, &mut found);
+    if n == 0 {
         break;
-    };
-    at += hit.normal * (hit.depth + 0.001);
+    }
+    at += push_out(&found[..n.min(found.len())], 0.0001);
 }
 // Still inside something after four rounds: a body pinched between two
-// solids that close on it has nowhere to go, each push moves it into the
-// other. `at` is the last push; crush the body, or leave it.
+// solids that face each other closer than it is wide has nowhere to go,
+// each push moves it into the other. `at` is the last push; crush the
+// body, or leave it.
 let pinched = world.penetration(shape, at, LAYER_ALL, &mut []) > 0;
 ```
 
-Move by the depth plus a small skin (a move of exactly `depth` only touches). A
-one-way box never pushes. Against a mesh use `penetration_meshes` (one contact per
-mesh: the deepest triangle the body is in front of, so a thin closed slab pushes the body
-out of the face it came from; a body behind every triangle, under a one-sided floor or
-inside a closed mesh, takes the shallowest, the nearest way out). `cargo xtask physics query <scene>
---penetration capsule:0.3,1.2 x,y,z` prints the contacts and the deepest from the shell.
+A move of exactly `depth` only touches, hence the skin. A one-way box never pushes.
+Against a mesh use `penetration_meshes` (one contact per mesh: the deepest triangle the
+body is in front of, so a thin closed slab pushes the body out of the face it came
+from; a body behind every triangle, under a one-sided floor or inside a closed mesh,
+takes the shallowest, the nearest way out); its `Penetration`s go to `push_out` like the
+solids'. `cargo xtask physics query <scene> --penetration capsule:0.3,1.2 x,y,z` prints
+the contacts and the deepest from the shell.
 
 ### Play an animation graph
 

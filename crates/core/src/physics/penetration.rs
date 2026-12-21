@@ -185,6 +185,71 @@ pub fn deepest(found: &[Penetration]) -> Option<Penetration> {
     best
 }
 
+/// The most contacts [`push_out`] looks at.
+const PUSH_MAX: usize = 8;
+
+/// The shortest move that takes the shape out of **every** contact in
+/// `found` and leaves `skin` between it and each: the corner or groove a
+/// body is sunk into has a way out that pushing out of one face at a time
+/// only crawls toward (two faces at an angle `θ` apart alternate and close in
+/// by `cos θ` a round: 30 rounds for a 30° groove 10 cm deep).
+///
+/// Each contact is the half-space `move · normal >= depth + skin` (the
+/// faces are taken as flat: a round or box contact against an edge changes
+/// with the move, so a game asks again, as the cookbook's loop does). The
+/// answer is the least-norm point of their intersection, found from the
+/// candidates that touch one, two or three of the boundaries at once (a
+/// closed form each, no iteration): the first feasible one of the shortest.
+/// Contacts that face each other (two walls closer than the body is wide, a
+/// floor under a ceiling) have no such point, and the move is the deepest
+/// contact's single push, `normal * (depth + skin)`: the loop alternates and
+/// the game sees the body is still inside. Only the first eight contacts are
+/// read. No contacts: no move.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn push_out(found: &[Penetration], skin: f32) -> Vec3 {
+    let c = &found[..found.len().min(PUSH_MAX)];
+    let need = |i: usize| c[i].depth + skin;
+    let feasible = |t: Vec3| (0..c.len()).all(|m| t.dot(c[m].normal) >= need(m) - 1e-6);
+    let mut best: Option<(f32, Vec3)> = None;
+    let mut offer = |t: Vec3| {
+        let l2 = t.dot(t);
+        if best.is_none_or(|(b, _)| l2 < b) && feasible(t) {
+            best = Some((l2, t));
+        }
+    };
+    for i in 0..c.len() {
+        offer(c[i].normal * need(i));
+        for j in i + 1..c.len() {
+            // Two active faces: `move = a n_i + b n_j`, the Gram system.
+            let g = c[i].normal.dot(c[j].normal);
+            let det = 1.0 - g * g;
+            if det > 1e-4 {
+                let (bi, bj) = (need(i), need(j));
+                let (a, b) = ((bi - g * bj) / det, (bj - g * bi) / det);
+                offer(c[i].normal * a + c[j].normal * b);
+            }
+            for k in j + 1..c.len() {
+                // Three: the move meets all three faces exactly.
+                let (ni, nj, nk) = (c[i].normal, c[j].normal, c[k].normal);
+                let det = ni.dot(nj.cross(nk));
+                if det.abs() > 1e-3 {
+                    let t =
+                        nj.cross(nk) * need(i) + nk.cross(ni) * need(j) + ni.cross(nj) * need(k);
+                    offer(t * (1.0 / det));
+                }
+            }
+        }
+    }
+    if let Some((_, t)) = best {
+        return t;
+    }
+    // Facing each other: the deepest contact's own push.
+    match deepest(c) {
+        Some(p) => p.normal * (p.depth + skin),
+        None => Vec3::ZERO,
+    }
+}
+
 /// Keep the `out.len()` lowest-index contacts seen so far in `out[..kept]`
 /// (unordered): returns the new `kept`.
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]

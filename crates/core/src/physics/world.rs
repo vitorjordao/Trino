@@ -842,6 +842,25 @@ pub enum CastShape {
 }
 
 impl CastShape {
+    /// The shape grown by `e` on every side: a sphere's or a capsule's
+    /// radius plus `e` (its segment unchanged), a box's half extents plus `e`.
+    /// What a body's `e`-wide skin is made of: a query with the grown shape
+    /// reports what the body merely touches, or is within `e` of (a box
+    /// turned off the axes is `e·(cos θ + sin θ) <= 1.42 e` clear at its
+    /// face).
+    pub fn grown(&self, e: f32) -> CastShape {
+        match *self {
+            CastShape::Sphere { radius } => CastShape::Sphere { radius: radius + e },
+            CastShape::Capsule { radius, height } => CastShape::Capsule {
+                radius: radius + e,
+                height: height + 2.0 * e,
+            },
+            CastShape::Box { half } => CastShape::Box {
+                half: half + Vec3::new(e, e, e),
+            },
+        }
+    }
+
     /// Bounding box with the shape centered at `c`.
     pub fn bounds(&self, c: Vec3) -> Aabb {
         let half = match *self {

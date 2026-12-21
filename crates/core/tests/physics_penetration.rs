@@ -7,7 +7,7 @@
 
 use trino_core::physics::{
     self, CastShape, MeshCollider, MeshInstance, Penetration, RampDir, SurfaceKind, World, deepest,
-    overlap_shape_solids, penetration_mesh_scan, penetration_meshes, penetration_solids,
+    overlap_shape_solids, penetration_mesh_scan, penetration_meshes, penetration_solids, push_out,
 };
 use trino_core::{Aabb, LAYER_ALL, Mat34, Solid, StaticWorld, Vec3};
 
@@ -645,34 +645,40 @@ fn a_corner_settles_in_four_rounds() {
     }
 }
 
-/// The game's resolve loop for a body something moved into
-/// (docs/COOKBOOK.md): a beam turned 30° is dropped onto a capsule, and the
-/// loop moves it out the short way, along the beam's own face.
 /// The cookbook's resolve loop (`docs/COOKBOOK.md`, "Push a body out of what
 /// moved into it"): where the body ends and whether it is still inside
 /// something.
-fn push_out(world: &World, shape: CastShape, mut at: Vec3) -> (Vec3, bool) {
+fn resolve(world: &World, shape: CastShape, mut at: Vec3) -> (Vec3, bool) {
     // snippet: push-out
     let mut found = [Penetration {
         index: 0,
         normal: Vec3::ZERO,
         depth: 0.0,
     }; 8];
+    // Ask with the body grown by its skin, so what it only touches (a wall it
+    // rests against) is part of the answer, and take the shortest move that
+    // clears all the contacts at once: a corner or a groove has a way out
+    // that pushing out of one face at a time only crawls toward.
+    let skinned = shape.grown(0.001);
     for _ in 0..4 {
-        let n = world.penetration(shape, at, LAYER_ALL, &mut found);
-        let Some(hit) = deepest(&found[..n.min(found.len())]) else {
+        let n = world.penetration(skinned, at, LAYER_ALL, &mut found);
+        if n == 0 {
             break;
-        };
-        at += hit.normal * (hit.depth + 0.001);
+        }
+        at += push_out(&found[..n.min(found.len())], 0.0001);
     }
     // Still inside something after four rounds: a body pinched between two
-    // solids that close on it has nowhere to go, each push moves it into the
-    // other. `at` is the last push; crush the body, or leave it.
+    // solids that face each other closer than it is wide has nowhere to go,
+    // each push moves it into the other. `at` is the last push; crush the
+    // body, or leave it.
     let pinched = world.penetration(shape, at, LAYER_ALL, &mut []) > 0;
     // snippet: end
     (at, pinched)
 }
 
+/// The game's resolve loop for a body something moved into
+/// (docs/COOKBOOK.md): a beam turned 30° is dropped onto a capsule, and the
+/// loop moves it out the short way, along the beam's own face.
 #[test]
 fn the_resolve_loop_pushes_a_body_out_of_a_moved_box() {
     let floor = [Solid::new(
@@ -697,7 +703,7 @@ fn the_resolve_loop_pushes_a_body_out_of_a_moved_box() {
         world.penetration(shape, body, LAYER_ALL, &mut []) > 0,
         "the beam is on the body"
     );
-    let (at, pinched) = push_out(&world, shape, body);
+    let (at, pinched) = resolve(&world, shape, body);
     assert!(!pinched, "a beam on one side leaves room: {at:?}");
     let mut found = [Penetration {
         index: 0,
@@ -741,7 +747,7 @@ fn the_resolve_loop_reports_a_body_pinched_between_two_solids() {
     };
     for x in [-0.05, 0.0, 0.05] {
         let start = v(x, 2.0, 0.0);
-        let (at, pinched) = push_out(&world, K, start);
+        let (at, pinched) = resolve(&world, K, start);
         assert!(pinched, "x {x}: {at:?}");
         // The pushes alternate by about the 0.1 m of overlap on each side:
         // the body stays between the walls and does not creep.
@@ -757,11 +763,276 @@ fn the_resolve_loop_reports_a_body_pinched_between_two_solids() {
         statics,
         dynamics: &[],
     };
-    let (at, pinched) = push_out(&world, K, v(0.0, 2.0, 0.0));
+    let (at, pinched) = resolve(&world, K, v(0.0, 2.0, 0.0));
     assert!(!pinched && near(at, v(0.0, 2.0, 0.0), 1e-6), "{at:?}");
     // One wall that moved onto the body: pushed clear, settled.
-    let (at, pinched) = push_out(&world, K, v(-0.3, 2.0, 0.0));
+    let (at, pinched) = resolve(&world, K, v(-0.3, 2.0, 0.0));
     assert!(!pinched && at.x > -0.1, "{at:?}");
+}
+
+// ---- push_out: the shortest move that clears every contact ----
+
+fn contact(n: Vec3, depth: f32) -> Penetration {
+    Penetration {
+        index: 0,
+        normal: n,
+        depth,
+    }
+}
+
+#[test]
+fn push_out_is_the_shortest_move_that_clears_every_contact() {
+    let skin = 0.01;
+    // Nothing: no move. One: its own push.
+    assert_eq!(push_out(&[], skin), Vec3::ZERO);
+    assert!(near(
+        push_out(&[contact(v(0.0, 1.0, 0.0), 0.2)], skin),
+        v(0.0, 0.21, 0.0),
+        1e-6
+    ));
+    // A floor and a wall at right angles: each takes its own axis.
+    let corner = [
+        contact(v(0.0, 1.0, 0.0), 0.2),
+        contact(v(-1.0, 0.0, 0.0), 0.1),
+    ];
+    assert!(near(push_out(&corner, skin), v(-0.11, 0.21, 0.0), 1e-6));
+    // A floor and two walls: the three axes.
+    let cube = [
+        contact(v(0.0, 1.0, 0.0), 0.2),
+        contact(v(-1.0, 0.0, 0.0), 0.1),
+        contact(v(0.0, 0.0, 1.0), 0.05),
+    ];
+    assert!(near(push_out(&cube, skin), v(-0.11, 0.21, 0.06), 1e-6));
+    // A groove 60 degrees wide: each face is cleared by its depth, along
+    // the axis, and the move is shorter than doing them one at a time.
+    let h = 30.0f32.to_radians();
+    let (n1, n2) = (v(h.cos(), h.sin(), 0.0), v(-h.cos(), h.sin(), 0.0));
+    let m = push_out(&[contact(n1, 0.02), contact(n2, 0.02)], 0.0);
+    assert!(close(m.dot(n1), 0.02, 1e-6) && close(m.dot(n2), 0.02, 1e-6));
+    assert!(
+        close(m.x, 0.0, 1e-6) && close(m.y, 0.02 / h.sin(), 1e-6),
+        "{m:?}"
+    );
+    // A contact another one already clears does not move the body twice:
+    // the floor's push (0.21 up) leaves the wall tilted away from it clear.
+    let tilted = [
+        contact(v(0.0, 1.0, 0.0), 0.2),
+        contact(v(0.1, 0.995, 0.0), 0.1),
+    ];
+    let m = push_out(&tilted, skin);
+    assert!(near(m, v(0.0, 0.21, 0.0), 1e-6), "{m:?}");
+    // Contacts that face each other have no way out: the deepest one's push.
+    let walls = [
+        contact(v(1.0, 0.0, 0.0), 0.1),
+        contact(v(-1.0, 0.0, 0.0), 0.12),
+    ];
+    assert!(near(push_out(&walls, skin), v(-0.13, 0.0, 0.0), 1e-6));
+    // Only the first eight are read, and every one of them is cleared.
+    let many = [contact(v(0.0, 1.0, 0.0), 0.1); 12];
+    assert!(near(push_out(&many, 0.0), v(0.0, 0.1, 0.0), 1e-6));
+}
+
+// ---- grooves: a body in an acute corner has a way out ----
+
+/// A vertical groove of interior angle `deg` along Z: two ramps that rise
+/// away from the line `x = 0, y = 0`, each `8 m` long in X.
+fn groove(deg: f32) -> [Solid; 2] {
+    let slope = (90.0 - deg * 0.5).to_radians().tan();
+    let top = 8.0 * slope;
+    [
+        Solid::ramp(
+            Aabb::new(v(0.0, 0.0, -4.0), v(8.0, top, 4.0)),
+            1,
+            RampDir::PosX,
+        ),
+        Solid::ramp(
+            Aabb::new(v(-8.0, 0.0, -4.0), v(0.0, top, 4.0)),
+            1,
+            RampDir::NegX,
+        ),
+    ]
+}
+
+/// The lowest height of the shape on the groove's axis that overlaps neither
+/// face.
+fn groove_rest(solids: &[Solid; 2], shape: CastShape) -> f32 {
+    let touching = |y: f32| {
+        solids
+            .iter()
+            .any(|s| s.overlaps_shape(shape, v(0.0, y, 0.0)))
+    };
+    let (mut lo, mut hi) = (0.5f32, 20.0f32);
+    assert!(touching(lo) && !touching(hi));
+    while hi.to_bits() - lo.to_bits() > 1 {
+        let m = f32::from_bits(lo.to_bits() + (hi.to_bits() - lo.to_bits()) / 2);
+        if touching(m) {
+            lo = m;
+        } else {
+            hi = m;
+        }
+    }
+    hi
+}
+
+/// The cookbook's loop leaves a body sunk into an acute groove outside both
+/// faces, never `pinched`: it has a free way out, up the groove (the pushes
+/// of the two faces alone alternate and converge by `cos` of the angle
+/// between them, too slowly for four rounds in a narrow groove).
+#[test]
+fn a_body_sunk_into_an_acute_groove_gets_out() {
+    let boxy = CastShape::Box {
+        half: v(0.3, 0.5, 0.3),
+    };
+    let ball = CastShape::Sphere { radius: 0.5 };
+    let mut bad = Vec::new();
+    // Interior angle, how deep the body is sunk (m): a frame of gravity at
+    // 60 Hz sinks it 2.7 mm; 2 and 10 cm are a crate dropped on it.
+    for (deg, sunk) in [
+        (90.0f32, 0.02f32),
+        (60.0, 0.02),
+        (60.0, 0.1),
+        (45.0, 0.0027),
+        (45.0, 0.02),
+        (30.0, 0.0027),
+        (30.0, 0.02),
+    ] {
+        let solids = groove(deg);
+        let (mut starts, mut refs) = ([0u16; 32], [0u16; 32]);
+        let statics = StaticWorld::build(&solids, 16.0, &mut starts, &mut refs).unwrap();
+        let world = World {
+            statics,
+            dynamics: &[],
+        };
+        for shape in [ball, K, boxy] {
+            let rest = groove_rest(&solids, shape);
+            let start = v(0.0, rest - sunk, 0.0);
+            assert!(world.penetration(shape, start, LAYER_ALL, &mut []) > 0);
+            let (at, pinched) = resolve(&world, shape, start);
+            let left = world.penetration(shape, at, LAYER_ALL, &mut []);
+            // Out along the groove: up, not sideways, and by the way out
+            // plus the skin on each face (the skin's share along the axis is
+            // `0.001 / sin(deg/2)`).
+            let up = 0.001 / (deg * 0.5).to_radians().sin();
+            if pinched
+                || left > 0
+                || at.x.abs() > 1e-4
+                || at.y < rest - 1e-5
+                || at.y > rest + up + 2e-3
+            {
+                bad.push(format!(
+                    "{deg} deg sunk {sunk} {shape:?}: pinched {pinched} left {left} at {at:?} (rest {rest})"
+                ));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// A groove that runs down into a wall (a 1:2 ramp, 63.4 degrees between
+/// its slope and the wall), the body sunk 5 cm.
+#[test]
+fn a_body_sunk_into_a_ramp_and_a_wall_gets_out() {
+    let solids = [
+        // Rises toward -X: high at x = -4, low at x = 0 ... the wall at x = 1.
+        Solid::ramp(
+            Aabb::new(v(-4.0, 0.0, -4.0), v(1.0, 2.5, 4.0)),
+            1,
+            RampDir::NegX,
+        ),
+        Solid::new(Aabb::new(v(1.0, -1.0, -4.0), v(2.0, 8.0, 4.0)), 1),
+    ];
+    let (mut starts, mut refs) = ([0u16; 32], [0u16; 32]);
+    let statics = StaticWorld::build(&solids, 16.0, &mut starts, &mut refs).unwrap();
+    let world = World {
+        statics,
+        dynamics: &[],
+    };
+    let ball = CastShape::Sphere { radius: 0.5 };
+    for shape in [ball, K] {
+        // The lowest the shape can rest against the wall on the slope.
+        let touching = |c: Vec3| solids.iter().any(|s| s.overlaps_shape(shape, c));
+        let x = 1.0
+            - match shape {
+                CastShape::Sphere { radius } => radius,
+                _ => 0.3,
+            };
+        let (mut lo, mut hi) = (0.0f32, 6.0f32);
+        assert!(touching(v(x, lo, 0.0)) && !touching(v(x, hi, 0.0)));
+        for _ in 0..60 {
+            let m = 0.5 * (lo + hi);
+            if touching(v(x, m, 0.0)) {
+                lo = m;
+            } else {
+                hi = m;
+            }
+        }
+        let start = v(x, hi - 0.05, 0.0);
+        assert!(world.penetration(shape, start, LAYER_ALL, &mut []) > 0);
+        let (at, pinched) = resolve(&world, shape, start);
+        let left = world.penetration(shape, at, LAYER_ALL, &mut []);
+        assert!(!pinched && left == 0, "{shape:?}: {at:?} left {left}");
+        assert!(at.y > start.y && at.y < start.y + 0.5, "{shape:?}: {at:?}");
+    }
+}
+
+/// What a real pinch looks like: two faces that face each other closer than
+/// the body is wide, and a floor under a ceiling. There is no way out, the
+/// loop says so, and the body stays between them (no creep, no shot across
+/// the level).
+#[test]
+fn a_body_between_opposing_faces_is_still_pinched() {
+    let cases: [(&str, [Solid; 2], Vec3); 3] = [
+        (
+            "two parallel walls 0.4 apart",
+            [
+                Solid::new(Aabb::new(v(-5.0, -5.0, -5.0), v(-0.2, 10.0, 5.0)), 1),
+                Solid::new(Aabb::new(v(0.2, -5.0, -5.0), v(5.0, 10.0, 5.0)), 1),
+            ],
+            v(0.0, 2.0, 0.0),
+        ),
+        (
+            "a floor and a ceiling 0.8 apart",
+            [
+                Solid::new(Aabb::new(v(-5.0, -1.0, -5.0), v(5.0, 0.0, 5.0)), 1),
+                Solid::new(Aabb::new(v(-5.0, 0.8, -5.0), v(5.0, 2.0, 5.0)), 1),
+            ],
+            v(0.0, 0.4, 0.0),
+        ),
+        (
+            "two turned walls 0.8 apart",
+            [
+                // Thin along the local X axis `(cos, 0, -sin)`, 0.8 apart.
+                Solid::yawed(
+                    v(-0.5 * 0.955_336, 0.0, 0.5 * 0.295_520),
+                    v(0.1, 5.0, 6.0),
+                    0.3,
+                    1,
+                ),
+                Solid::yawed(
+                    v(0.5 * 0.955_336, 0.0, -0.5 * 0.295_520),
+                    v(0.1, 5.0, 6.0),
+                    0.3,
+                    1,
+                ),
+            ],
+            v(0.0, 0.0, 0.0),
+        ),
+    ];
+    for (name, solids, start) in cases {
+        let (mut starts, mut refs) = ([0u16; 32], [0u16; 32]);
+        let statics = StaticWorld::build(&solids, 16.0, &mut starts, &mut refs).unwrap();
+        let world = World {
+            statics,
+            dynamics: &[],
+        };
+        let shape = CastShape::Sphere { radius: 0.5 };
+        let (at, pinched) = resolve(&world, shape, start);
+        assert!(pinched, "{name}: {at:?}");
+        assert!(
+            (at - start).dot(at - start) < 1.0,
+            "{name}: crept to {at:?}"
+        );
+    }
 }
 
 // ---- closed and thin meshes (ADR 0035 §19: front contacts first) ----

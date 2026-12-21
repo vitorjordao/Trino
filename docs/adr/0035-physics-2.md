@@ -708,11 +708,29 @@ Y-capsule's axis are unchanged.
   - a box: the smallest overlap over the triangle's axes; when that points behind the
     triangle, `n` with `depth = h·|n| − s`.
 - **Several contacts** (two solids, a floor and a wall of a mesh) are not merged into
-  one vector: the minimum translation out of a union is not a convex problem, and a
-  sum of normals double-counts coplanar triangles. A game resolves the deepest, moves,
-  and asks again (four rounds settle a corner): the order is fixed (the deepest, then
-  the lowest index), so every target takes the same path. `docs/COOKBOOK.md` has the
-  loop.
+  one vector by the query: the minimum translation out of a union is not a convex
+  problem, and a sum of normals double-counts coplanar triangles. The order is fixed
+  (`deepest`: the deepest, then the lowest index), so every target takes the same path.
+  *Resolving* them is `push_out(found, skin)`: the shortest move that clears every
+  contact the body has, each taken as a flat half-space `move · normal >= depth + skin`,
+  found in closed form from the candidates that touch one, two or three boundaries (the
+  least-norm feasible one). The rejected design is "deepest, move, ask again" alone: a
+  body sunk into an acute corner (a groove between two faces `θ` apart) alternates
+  between the two faces and closes in by `cos θ` a round, so a 60° groove 2 cm deep, a
+  45° one sunk by one 60 Hz frame of gravity (2.7 mm) or a 1:2 ramp running down into a
+  wall (63.4°, 5 cm) were still inside after four rounds and the loop reported
+  `pinched` for a body with a free way out up the groove (a 30° groove 10 cm deep needs
+  29 rounds). `push_out` leaves such a body out of both faces in one round and, when the
+  contacts face each other (two walls closer than the body is wide, a floor under a
+  ceiling), finds no feasible move and returns the deepest contact's own push, so the
+  loop still alternates and `pinched` is still true: the old `pinched` rule (still
+  overlapping after four rounds) is kept, and only means what it says. The loop asks
+  with `shape.grown(skin)` so a face the body merely rests against (a wall at the foot
+  of a slope) is one of the contacts: without it the wall appears only after the first
+  push moved the body into it and the loop crawls again. Tests: `push_out_is_the_shortest_move_that_clears_every_contact`,
+  `a_body_sunk_into_an_acute_groove_gets_out` (90°, 60°, 45°, 30°; sphere, capsule,
+  box; sunk 2.7 mm to 10 cm), `a_body_sunk_into_a_ramp_and_a_wall_gets_out`,
+  `a_body_between_opposing_faces_is_still_pinched`. `docs/COOKBOOK.md` has the loop.
 
 ### 20. Formats
 

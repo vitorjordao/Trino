@@ -43,7 +43,7 @@ code translates, and how far the result is from the original.
 | Pure C# rules (no `Transform`, no `Time`) and their EditMode tests | Rust modules and `#[test]` | **Today** |
 | Scenes and prefabs | `scenes/*.scene.ron`, `prefabs/*.prefab.ron` | **Not yet** as a tool ([#172](https://github.com/vitorjordao/Trino/issues/172), [#173](https://github.com/vitorjordao/Trino/issues/173)); **by hand** for small scenes |
 | Inspector fields on scene objects | Tags and `Entity::user` | **Not yet** for real data ([#174](https://github.com/vitorjordao/Trino/issues/174)); a side table meanwhile |
-| FBX models | glTF baked to TMDL | **Today**, one material per model ([#177](https://github.com/vitorjordao/Trino/issues/177)) and mirrored unless you flip X ([#171](https://github.com/vitorjordao/Trino/issues/171)) |
+| FBX models | glTF baked to TMDL | **Today**, one material per model ([#177](https://github.com/vitorjordao/Trino/issues/177)); set `mirror_x = true` in the manifest so glTF matches the left-handed world |
 | Skinned characters | Rigid skeleton, or smooth skinning with 2 weights | **Today** up to 32 joints; more is **not yet** ([#178](https://github.com/vitorjordao/Trino/issues/178)) |
 | Animator Controllers | `assets/anim/*.anim.ron` graphs | **By hand** |
 | Humanoid clips | Clips of the model's own skeleton | **By hand**: sample the bones in Unity (step 3.4) |
@@ -207,13 +207,18 @@ transforms, colliders and `props`). Unpack an instance that overrides more.
 ### 3.3 Models
 
 1. Export each model to glTF (`.glb`). From an FBX, Blender is the usual route.
-2. **Mirror X before the bake.** Trino copies glTF's right-handed coordinates into its
-   left-handed world, so a model comes out mirrored. Unity's FBX importer negates X for
-   the same reason. Until the bake has the option
-   ([#171](https://github.com/vitorjordao/Trino/issues/171)), mirror the `.glb` with a
-   script (positions, normals, skeleton, clips, and the triangle winding).
-3. Declare it in `assets/manifest.toml` (`[models.<name>] file = "models/<name>.glb"`)
-   and check it: `cargo trino model inspect assets/models/<name>.glb`.
+2. Declare it in `assets/manifest.toml` with `mirror_x = true`:
+   ```toml
+   [models.<name>]
+   file = "models/<name>.glb"
+   mirror_x = true
+   ```
+   glTF is right-handed while Trino's world is left-handed (the same reason Unity's FBX
+   importer negates X). `mirror_x = true` negates X (`S = diag(-1, 1, 1)`) at bake time —
+   positions, normals, triangle winding, skeleton inverse-bind matrices (`S·M·S`), joint
+   translations and quaternions `(x, -y, -z, w)`, clips, bounds and collision meshes — so
+   the master needs no external mirroring script.
+3. Check it: `cargo trino model inspect models/<name>` (or pass `--mirror-x` on a raw file).
 
 Limits to plan for:
 

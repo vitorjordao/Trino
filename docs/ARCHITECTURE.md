@@ -166,7 +166,8 @@ triangles: a wgpu vertex pipeline on PC, the RDP on the N64, citro3d on the 3DS.
 - **Coordinates:** world space is **Y-up, left-handed** (+X right, +Y up, +Z forward — the
   same frame as Unity). `Mat34::look_at` places +X on the right half of the screen when
   looking down +Z with +Y up, and projection flips Y into Y-down screen space. Front faces
-  wind clockwise as seen from the camera.
+  wind clockwise as seen from the camera. Because glTF is right-handed, `[models.*]
+  mirror_x = true` mirrors a glTF across X on bake (see [ASSETS.md](ASSETS.md)).
 - Meshes come from TMDL, the engine's portable mesh format (see [ASSETS.md](ASSETS.md)).
 - Whole meshes outside the frustum are culled from a baked bounding sphere; back faces
   are rejected before clipping.

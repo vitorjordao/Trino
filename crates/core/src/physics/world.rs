@@ -1053,11 +1053,14 @@ fn cast_yawed(shape: CastShape, from: Vec3, to: Vec3, s: &Solid, index: usize) -
         if exit < t_out {
             t_out = exit;
         }
-        if t_in > t_out {
+        if t_in >= t_out {
             return None;
         }
     }
-    (t_in <= len && t_out >= 0.0).then(|| hit(if t_in > 0.0 { t_in } else { 0.0 }, normal, false))
+    // The swept box meets the solid's interior over (t_in, t_out): a cast
+    // that starts touching and moves along or away from the face has
+    // `t_out <= 0` or no overlap at all, and is free (ADR 0035 §18).
+    (t_in <= len && t_out > 0.0).then(|| hit(if t_in > 0.0 { t_in } else { 0.0 }, normal, false))
 }
 
 /// `shape` from `from` to `to` against a convex polytope `build(seg)`
@@ -1162,13 +1165,63 @@ fn cast_one(shape: CastShape, from: Vec3, to: Vec3, b: &Aabb, index: usize) -> O
     match shape {
         CastShape::Box { half } => {
             let grown = Aabb::new(b.min - half, b.max + half);
-            ray_box(from, dir, len, &grown).map(|(t, n)| hit(t, n, false))
+            sweep_open(from, dir, len, &grown).map(|(t, n)| hit(t, n, false))
         }
         _ => {
             let (r, g) = shape.round_vs(b);
             sphere_vs_box(from, r, dir, len, &g).map(|(t, n)| hit(t, n, false))
         }
     }
+}
+
+/// A sphere's tangent graze is not a contact: the squared chord below which
+/// a sphere that only touches an edge or a corner is not hit, as a fraction
+/// of `r²` (a depth of ~5e-9 r).
+const GRAZE: f32 = 1e-8;
+
+/// Slab test of one box for a cast (ADR 0035 §18): the earliest `t` in
+/// `0 ..= limit` at which a point moving along `dir` from `origin` is
+/// inside `b`'s **open** interior, with the face normal it enters through
+/// (zero when it starts inside). A start exactly on a face that moves along
+/// it or away from it never enters the interior: `None`. Moving into it
+/// from the face is `t = 0` with that face's normal.
+fn sweep_open(origin: Vec3, dir: Vec3, limit: f32, b: &Aabb) -> Option<(f32, Vec3)> {
+    let (mut t_in, mut t_out, mut normal) = (f32::NEG_INFINITY, f32::INFINITY, Vec3::ZERO);
+    for axis in 0..3 {
+        let (o, d, min, max, unit) = match axis {
+            0 => (origin.x, dir.x, b.min.x, b.max.x, Vec3::new(1.0, 0.0, 0.0)),
+            1 => (origin.y, dir.y, b.min.y, b.max.y, Vec3::new(0.0, 1.0, 0.0)),
+            _ => (origin.z, dir.z, b.min.z, b.max.z, Vec3::new(0.0, 0.0, 1.0)),
+        };
+        if absf(d) < 1e-6 {
+            if o <= min || o >= max {
+                return None;
+            }
+            continue;
+        }
+        let (mut t0, mut t1) = ((min - o) / d, (max - o) / d);
+        let mut sign = -1.0;
+        if t0 > t1 {
+            core::mem::swap(&mut t0, &mut t1);
+            sign = 1.0;
+        }
+        if t0 > t_in {
+            t_in = t0;
+            normal = unit * sign;
+        }
+        t_out = t_out.min(t1);
+        if t_in >= t_out {
+            return None;
+        }
+    }
+    if t_in > limit || t_out <= 0.0 {
+        return None;
+    }
+    Some(if t_in >= 0.0 {
+        (t_in, normal)
+    } else {
+        (0.0, Vec3::ZERO)
+    })
 }
 
 /// A sphere of radius `r` centered `c`, moving along `dir` (normalized)
@@ -1196,7 +1249,7 @@ fn sphere_vs_box(c: Vec3, r: f32, dir: Vec3, limit: f32, b: &Aabb) -> Option<(f3
         g
     };
     for a in 0..3 {
-        if let Some((t, _)) = ray_box(c, dir, best.get(), &e(a)) {
+        if let Some((t, _)) = sweep_open(c, dir, best.get(), &e(a)) {
             take(t);
         }
     }
@@ -1218,7 +1271,9 @@ fn sphere_vs_box(c: Vec3, r: f32, dir: Vec3, limit: f32, b: &Aabb) -> Option<(f3
                 }
                 let hb = o1 * v1 + o2 * v2;
                 let disc = hb * hb - a2 * (o1 * o1 + o2 * o2 - r * r);
-                if disc < 0.0 {
+                // A tangent graze (the sphere's surface meeting the edge
+                // without entering it) is not a contact.
+                if disc <= GRAZE * r * r * a2 {
                     continue;
                 }
                 let t = (-hb - sqrt(disc)) / a2;
@@ -1236,7 +1291,7 @@ fn sphere_vs_box(c: Vec3, r: f32, dir: Vec3, limit: f32, b: &Aabb) -> Option<(f3
                 let oc = c - Vec3::new(cx, cy, cz);
                 let hb = oc.dot(dir);
                 let disc = hb * hb - (oc.dot(oc) - r * r);
-                if disc >= 0.0 {
+                if disc > GRAZE * r * r {
                     take(-hb - sqrt(disc));
                 }
             }

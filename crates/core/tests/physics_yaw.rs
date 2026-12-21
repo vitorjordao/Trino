@@ -716,3 +716,137 @@ fn a_collider_names_its_path() {
         assert_eq!(boxc.world_solid(&m).unwrap().is_yawed(), yawed);
     }
 }
+
+// ---- casts that start in exact contact (ADR 0035 §18: the open interior) ----
+
+/// The shapes of the contact tests, each with the centre height at which it
+/// rests exactly on a face at y = 1.
+fn resting_shapes() -> [(CastShape, f32); 3] {
+    [
+        (
+            CastShape::Box {
+                half: v(0.3, 0.5, 0.3),
+            },
+            1.5,
+        ),
+        (CastShape::Sphere { radius: 0.5 }, 1.5),
+        (
+            CastShape::Capsule {
+                radius: 0.3,
+                height: 1.2,
+            },
+            1.6,
+        ),
+    ]
+}
+
+/// A crate 4 × 1 × 1 m on the floor turned by `yaw` (0 is the aligned path,
+/// 0.01 rad a tiny turn on the turned path, 30° a real one).
+fn crate_at(yaw: f32) -> Solid {
+    Solid::yawed(v(0.0, 0.5, 0.0), v(2.0, 0.5, 0.5), yaw, 1)
+}
+
+const CONTACT_YAWS: [f32; 3] = [0.0, 0.01, core::f32::consts::FRAC_PI_6];
+
+/// A shape resting exactly on a crate is free to slide along its top or to
+/// leave it, at yaw 0, a tiny yaw and 30° alike: its interior never meets
+/// the crate's. Moving into the top is a hit at t = 0 with the top normal.
+#[test]
+fn a_cast_from_exact_contact_slides_and_leaves_at_every_yaw() {
+    for yaw in CONTACT_YAWS {
+        let s = crate_at(yaw);
+        assert_eq!(s.is_yawed(), yaw != 0.0);
+        for (shape, y) in resting_shapes() {
+            let at = |x: f32, dy: f32, z: f32| v(x, y + dy, z);
+            let free = |to: Vec3, what: &str| {
+                let hit = shape_cast_solids(shape, at(-0.5, 0.0, 0.0), to, LAYER_ALL, &[s]);
+                assert!(hit.is_none(), "yaw {yaw} {shape:?} {what}: {hit:?}");
+            };
+            free(at(0.5, 0.0, 0.0), "slides along the top");
+            free(at(0.0, 0.0, 0.7), "slides sideways");
+            free(at(0.5, 1.0, 0.0), "leaves diagonally up");
+            free(at(-0.5, 1.0, 0.0), "leaves straight up");
+            // Into the top: blocked where it stands, with the top's normal.
+            let hit = shape_cast_solids(
+                shape,
+                at(-0.5, 0.0, 0.0),
+                at(-0.5, -1.0, 0.0),
+                LAYER_ALL,
+                &[s],
+            )
+            .unwrap_or_else(|| panic!("yaw {yaw} {shape:?}: moving into the top is free"));
+            assert!(
+                hit.t < 1e-5 && !hit.inside && near(hit.normal, v(0.0, 1.0, 0.0), 1e-4),
+                "yaw {yaw} {shape:?}: {hit:?}"
+            );
+        }
+    }
+}
+
+/// The grid answers the same as the scan for casts from contact.
+#[test]
+fn casts_from_contact_are_the_same_in_the_grid() {
+    for yaw in CONTACT_YAWS {
+        let solids = [crate_at(yaw)];
+        let (mut starts, mut refs) = ([0u16; 32], [0u16; 32]);
+        let grid = StaticWorld::build(&solids, 4.0, &mut starts, &mut refs).unwrap();
+        for (shape, y) in resting_shapes() {
+            for to in [v(0.5, y, 0.0), v(0.5, y + 1.0, 0.0), v(-0.5, y - 1.0, 0.0)] {
+                let from = v(-0.5, y, 0.0);
+                assert_eq!(
+                    grid.shape_cast(shape, from, to, LAYER_ALL),
+                    shape_cast_solids(shape, from, to, LAYER_ALL, &solids)
+                );
+            }
+        }
+    }
+}
+
+/// Plan item A2's input: a box resting exactly on a crate turned 30° and
+/// jumping off diagonally was blocked at t = 0 by a side face it did not
+/// touch. It is free.
+#[test]
+fn a_box_jumping_off_a_turned_crate_is_not_blocked_by_a_side_face() {
+    let s = Solid::yawed(v(0.0, 0.5, 0.0), v(2.0, 0.5, 0.5), 30f32.to_radians(), 1);
+    let shape = CastShape::Box {
+        half: v(0.3, 0.5, 0.3),
+    };
+    assert!(
+        shape_cast_solids(shape, v(0.0, 1.5, 0.0), v(1.0, 2.5, 0.0), LAYER_ALL, &[s]).is_none()
+    );
+}
+
+/// A cast that starts touching a wall and moves along it still meets the
+/// next face ahead: grazing is free, arriving is a hit.
+#[test]
+fn sliding_along_a_face_still_hits_what_is_ahead() {
+    for yaw in CONTACT_YAWS {
+        let wall = crate_at(yaw);
+        // A second crate 3 m along +X, its top level with the first.
+        let ahead = Solid::yawed(v(4.0, 0.5, 0.0), v(0.5, 0.5, 2.0), 0.0, 1);
+        for (shape, y) in resting_shapes() {
+            // Resting on the top, sliding +X over the first crate and into the
+            // second's side below... which is at the same top height: free.
+            let free = shape_cast_solids(
+                shape,
+                v(-0.5, y, 0.0),
+                v(6.0, y, 0.0),
+                LAYER_ALL,
+                &[wall, ahead],
+            );
+            assert!(free.is_none(), "yaw {yaw} {shape:?}: {free:?}");
+            // Lower by 0.3: the shape's underside is inside the crates' height.
+            let low = shape_cast_solids(
+                shape,
+                v(-5.0, y - 0.3, 0.0),
+                v(6.0, y - 0.3, 0.0),
+                LAYER_ALL,
+                &[wall, ahead],
+            );
+            assert!(
+                low.is_some(),
+                "yaw {yaw} {shape:?}: a body below the top meets the crate"
+            );
+        }
+    }
+}

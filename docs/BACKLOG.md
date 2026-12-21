@@ -355,6 +355,51 @@ shipping a 3D game first**, then by cost:
   - the Unity importer writing them from a scene (#173);
   - the N64 and 3DS builds were type-checked, not run in ares or Azahar.
 
+---
+
+## Done — a fixed-step accumulator and a seeded generator for ported simulations (2026-12-21, branch `feat/core-fixed-step-rng`, GitHub #182, ADR 0051)
+
+| Item | Evidence |
+|---|---|
+| `trino_core::FixedStep` / `Steps`: `hz`, the cap on catch-up steps (`DEFAULT_MAX_STEPS` 5), `advance(dt)` → `count`, `alpha`, `dropped`; time in integer microseconds | `core/src/fixed_step.rs` unit tests (by-hand counts at 62.5 and 200 fps, the cap, a stalled frame, bad `dt`, 3600 frames without drift), `core/tests/sim_helpers.rs` (a game recorded and replayed through `Session`, equal `dt` series equal counts) |
+| `trino_core::Rng` (SplitMix64, `Copy`, `hash_into` for `StateHasher`), and the rule: the simulation's generator lives in the state, cosmetic randomness uses another | `core/src/rng.rs` unit tests (the published reference outputs of two seeds, ranges, bias-free `below`) |
+| The `sim helpers` self-test step: `RNG_HASH` and `FIXED_STEP_HASH`, worked out by an independent implementation | `castle64::selftest::sim_helpers`, run by `engine_checks`; ares, Azahar and the browsers by `cargo xtask test n64\|3ds\|web` |
+| Cookbook: a fixed-step simulation with interpolated drawing, timers and sequences as data, a checkpoint as a copy of plain state | the code is copied from `core/tests/sim_helpers.rs` by `doc_snippets`, and runs there |
+
+Not done: a `Game`-level hook (`Game::fixed_update`): the loop stays the game's, as the recipe
+shows. The accumulator is not hashed or saved by itself (a checkpoint calls `reset`).
+
+---
+
+## Done — the world's handedness pinned, and `mirror_x` for glTF models (2026-12-21, branch `fix/world-handedness`, GitHub #171, ADR 0003 › December 2026)
+
+- **The convention:** world space is Y-up and left-handed (+X right, +Y up, +Z forward).
+  `Camera3`'s comment said right-handed; it, `Mat34::look_at`, `docs/ARCHITECTURE.md`,
+  `docs/ASSETS.md`, `docs/unity/MIGRATING.md` and the `blender-asset` skill now say what
+  the code does.
+- **Pinned** in `crates/core/tests/tessellate.rs`
+  (`world_handedness_is_left_handed_x_right_y_up_z_forward`,
+  `every_cpu_projection_puts_plus_x_on_the_right_and_plus_y_on_top`). Checked by mutation:
+  flipping the right vector or the forward vector of `look_at`, or X or Y in each of the
+  core's five projections (base T&L, lit copy, water, ripple rings, billboards), fails
+  them: 10 mutations, 10 failures.
+- **`[models.*] mirror_x = true`** (default `false`: every existing bake and golden is
+  byte-identical) reflects a glTF across X in the bake: positions, normals, winding,
+  inverse binds (`S·M·S`), rest and clip transforms (`(x, −y, −z, w)`), root motion; the
+  collision mesh, bounds, AO and impostor follow. `cargo xtask model inspect --mirror-x`
+  for a file outside the manifest.
+- **Verified by** `crates/asset-pipeline/tests/mirror_x.rs` (an asymmetric glTF with and
+  without the key; a skinned and a node-animated model against the master's pose mirrored,
+  at the bind pose and three times, rigid, smooth and compressed; fake objects; a `model
+  pose` export) and `crates/platform-pc/tests/mirror_x.rs` (the picture on the PC's GPU and
+  CPU T&L and in the N64 and 3DS profiles).
+- **Deviations:** no step in the console self-test (the key only changes baked bytes, TMDL
+  and the runtime are unchanged, and the base N64's self-test heap has no room to spare),
+  and no emulator run. Bongo Kart's `tools/glb_mirror_x.py` lives in its own repository:
+  replacing it with the key is that project's change.
+- **Follow-ups:** a `mirror_x` toggle in the editor's model inspector; the engine's own
+  models still bake without the key (turning it on moves their goldens).
+
 ## Done — 128 asset groups a build (2026-12-15, branch `feat/more-asset-groups`, Bongo-Kart #13)
 
 - `trino_core::group::MAX_GROUPS` 32 → 128 (the table is 16 bytes a slot: 2 KiB on every
@@ -364,6 +409,24 @@ shipping a 3D game first**, then by cost:
   (`check_groups`, `bad_groups_are_load_errors`); before, the extra group was dropped
   silently and read `Failed` for good, and on the PC *which* one depended on the order
   `read_dir` listed the bundles. The PC host also warns if it is handed more.
+
+## Done — core math: quaternions, scalar helpers, curves and gradients (2026-12-21, branch `feat/core-math-curves`, GitHub #183, ADR 0052)
+
+| Item | Evidence |
+|---|---|
+| `Quat::{angle_axis, from_euler, to_euler, look_rotation, from_to, rotate, inverse, angle, slerp, slerp_unclamped}`, `EulerOrder` (six orders, Unity's is `Zxy`); `Vec3::{project_on_plane, signed_angle, clamp_magnitude}` | `core/tests/math_helpers.rs` (14 tests, expected values worked out by hand in each; every order round-trips, gimbal lock, near-lock accuracy) |
+| `scalar`: `sign`, `floor`, `repeat`, `clamp01`, `lerp`, `lerp_unclamped`, `inverse_lerp`, `move_towards`, `delta_angle`, `move_towards_angle`, `smooth_damp` (exact critically damped spring, speed cap, never overshoots) | `core/src/scalar.rs` unit tests (by-hand values; the spring against its closed form) |
+| A private `trig` (accurate `sin_cos`, `atan2`, `sqrt`, f32's last bits) so the rotation helpers are exact; the core's own `sin`/`atan2`/`sqrt` and `Vec3::normalized` are untouched (recorded hashes and goldens depend on them) | `core/src/trig.rs` unit tests against `std` |
+| `Curve` / `CurveKey` / `Wrap` (cubic Hermite, in and out tangents, step, `Clamp`/`Loop`/`PingPong` before and after, `validate`, `auto_tangents`); `Gradient` / `ColorKey` / `AlphaKey` / `GradientMode` | `core/tests/curves.rs` (16 tests, by-hand values) |
+| `ParticleLook` + `ParticleSystem::draw_with`: a size curve and a color gradient over a particle's life; `draw` is `draw_with(&ParticleLook::LINEAR)`, unchanged | `core/tests/curves.rs::a_particle_look_replaces_the_linear_size_and_tint` |
+| `*.curve.ron` (`trino_scene::curve::CurveDef`, tangents `Auto`/`Flat`/`Linear`/`Slope`/`Step`), `cargo xtask curve check\|export` writing `const` Rust; cookbook recipe | `scene/src/curve.rs` unit tests, `xtask/tests/curve_cli.rs` (the generated file and the cookbook match the source) |
+| The `math helpers` self-test step (`MATH_HASH`, `CURVE_HASH`, `GRADIENT_HASH`) | `castle64::selftest::math_helpers`, run by `engine_checks`; Azahar and the browsers by `cargo xtask test 3ds\|web`, the N64 only for the trig primitives (`TRIG_HASH`; the rest is compiled out for the base console's heap, ADR 0052) by `cargo xtask test n64` (not run on the machine that wrote this; the same function ran once over wasm32 in Node and gave the same hashes) |
+
+Not done: weighted keys, 2D/3D curves, a curve editor panel, a TPFX field for a curve (the
+look is code: `ParticleLook` is passed to `draw_with`). `MATH_HASH` was recorded on the PC;
+`CURVE_HASH` and `GRADIENT_HASH` were derived by a separate f32 emulation of the definitions.
+
+---
 
 ## Done — the entity and gameplay-state model, measured; documentation guides (2026-12-08, branch `docs/entity-model-and-guides`, ADR 0049)
 

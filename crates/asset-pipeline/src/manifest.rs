@@ -270,6 +270,14 @@ pub struct ModelDecl {
     /// (glTF node) name.
     #[serde(default)]
     pub ik: Option<crate::model::IkDecl>,
+    /// Mirror X (`S = diag(-1, 1, 1)`) when baking a right-handed glTF into
+    /// Trino's left-handed world (+X right, +Y up, +Z forward, issue #171):
+    /// negates positions and normals along X, flips triangle winding, mirrors
+    /// inverse-bind matrices (`S·M·S`), joint translations and rotations
+    /// (`q' = (x, -y, -z, w)`), and mirrors derived collision meshes. Default
+    /// `false` (existing projects stay byte-identical).
+    #[serde(default)]
+    pub mirror_x: bool,
 }
 
 /// One timeline event of a clip (`[models.*] events`).
@@ -308,6 +316,7 @@ impl ModelDecl {
         opts.root_motion = self.root_motion.clone();
         opts.anim_compression = self.anim_compression.and_then(|c| c.bounds());
         opts.ik = self.ik.clone();
+        opts.mirror_x = self.mirror_x;
         opts.events = self
             .events
             .iter()

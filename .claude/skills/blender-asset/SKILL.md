@@ -18,8 +18,8 @@ If you learn something new, update this skill and `tools/blender/` in the same s
 | Animation | **Rigid skeleton**: each vertex follows exactly one joint. Skins: heaviest weight wins. No skin + animations: **every scene node is a joint** | Rigid parts (one object per moving part) or an armature with weight 1.0 per vertex. Blended weights crack at joints — or opt into `skinning = "smooth"` in the manifest (two joints per vertex, ~3% more CPU per draw; `model inspect --smooth` reports blended vertices) for meshes that must bend (tails, cloth strips). |
 | Limits | ≤ **32 joints**, **one skin**, ≤ **65 535 vertices**, triangles only, no morph targets, CUBICSPLINE tangents dropped | Merge static parts into their parent; LINEAR keys. |
 | Budget | The **N64 cost estimate** `model inspect` prints (CPU T&L ≈ 7 µs/vertex + 17 µs/triangle + 0.18 ms/draw, + ~37 µs per visible triangle) — `model inspect` no longer prints a triangle-cap percentage | A 30 fps frame affords roughly 550–650 triangles of CPU T&L today, fewer with many draws: props tens of tris, characters well under 100 (castle64's boar: 70 tris ≈ 2.5 ms; the player is 5 draws, 138 tris ≈ 5 ms of T&L). Heavier art needs a `lod` level, or waits for RSP T&L (BACKLOG). |
-| Format | glTF 2.0 (`.glb`), Y-up, meters | Export with the exporter's Y-up option; 1 Blender unit = 1 m. |
-| Facing | **Blender −Y = Trino +Z** (verified by `cargo xtask blender smoke`) | Model the front looking at Blender's −Y (Front view, numpad 1, looks at it). |
+| Format | glTF 2.0 (`.glb`), Y-up, right-handed, meters | Export with the exporter's Y-up option; 1 Blender unit = 1 m. |
+| World & facing | Trino's world is **Y-up, left-handed** (+X right, +Y up, +Z forward); **Blender −Y = glTF +Z = Trino +Z** (verified by `cargo xtask blender smoke`). Without `mirror_x`, glTF's right-handed coordinates copy as-is and draw mirrored left-to-right | Model the front looking at Blender's −Y (Front view, numpad 1). Set `mirror_x = true` in `[models.<name>]` so the bake negates X (`S = diag(-1, 1, 1)` — positions, normals, winding, skeleton, inverse binds, clips, bounds, collision) and the model draws exactly as Blender shows it. |
 | Clip timing | Each clip starts at its **first keyframe** (Blender exports from frame 1 = 1/24 s; the bake removes the offset) | Key from frame 1 (or 0); close loops by repeating the first key `length` frames later. |
 | Clips | Sampled at manifest `anim_fps` (default 15); loop unless listed in `once` | Close loops (last key = first). Name actions/NLA tracks exactly like the clips the game uses. |
 
@@ -266,6 +266,7 @@ about the origin.
    ```toml
    [models.robot]
    file = "models/robot.glb"
+   mirror_x = true        # optional (default false): mirror right-handed glTF into Trino's left-handed world
    anim_fps = 20          # optional (default 15)
    once = ["wave"]        # optional: clips that play once
    anim_compression = true            # optional: ANMC tracks, far less console RAM

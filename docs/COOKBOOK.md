@@ -16,7 +16,10 @@ exists? [FEATURES.md](FEATURES.md).
 [a scene](#load-a-scene-at-run-time) · [character controller](#move-a-character-with-the-controller) ·
 [push a body out](#push-a-body-out-of-what-moved-into-it) ·
 [animation graph](#play-an-animation-graph) · [UI screen](#drive-a-ui-screen-from-code) ·
-[Localizer](#translate-with-localizer) · [per platform](#behave-differently-per-platform)
+[Localizer](#translate-with-localizer) · [per platform](#behave-differently-per-platform) ·
+[fixed step](#run-a-simulation-at-a-fixed-step) · [timers and sequences](#timers-and-sequences-as-data-what-a-coroutine-becomes) ·
+[checkpoints](#a-checkpoint-is-a-copy-of-plain-state) ·
+[a curve and a gradient](#shape-a-value-over-time-with-a-curve-and-a-gradient)
 
 ---
 
@@ -45,10 +48,17 @@ exists? [FEATURES.md](FEATURES.md).
 | I want… | Use | Because |
 |---|---|---|
 | the player, enemies, timers, scores | plain fields and fixed arrays in your `Game` struct | no allocation, snapshots and hashes are one pass, hot reload keeps it; see [ENTITIES.md](ENTITIES.md) |
+| a simulation tuned at a fixed step (`FixedUpdate`), drawn smoothly at any frame rate | `FixedStep` + interpolation by `Steps::alpha` | integer time: the same `dt` series gives the same step counts on every target, with a cap on catch-up |
+| random numbers that decide what the game does | an `Rng` field of the state, hashed with `hash_into`, used only inside the step | the same sequence on every target; a replay, a rollback and a checkpoint restore it |
+| random numbers that only decorate (sparks, shake) | another `Rng`, outside the state and the hash | drawing one more spark cannot change the next roll of the simulation |
+| a coroutine, `Invoke`, `WaitForSeconds` | a `Timer` or a table of `(duration, beat)` rows and a cursor in your state | plain data: snapshots, hashes and replays take it |
+| respawn at a checkpoint, retry, rewind | a copy of the plain-state struct | the whole sim state is `Copy`, the generator included |
 | objects that come from an authored scene | `EntityStore<N>` filled from `SceneNode`s | generational handles, tags, LOD, colliders, sounds; see [ENTITIES.md](ENTITIES.md) |
 | a value the level designer sets per object (a speed, a link to another object) | `props` on the scene entity → `BakedScene::props(node)` or `PROPS` from `scene export` | typed, checked by `scene check`, a reference is a node index, no allocation; read it once at spawn (ENTITIES.md, Authored data) |
 | a level as data you change without a rebuild | `[scenes.*]` in the manifest → `BakedScene::parse` | the bake runs on every platform; live reload on the PC |
 | a level compiled into the game (no parser) | `cargo xtask scene export` → `&[SceneNode]` | `no_std` data, checked for drift by `scene_codegen` |
+| a value that changes over a life or a level (a spark's size, a light's flicker, an ease) | a `Curve` of `CurveKey`s, authored as `*.curve.ron` and exported with `cargo xtask curve export` | keyframes with tangents, a step, and a wrap before and after; plain `f32` math, the same bits on every target |
+| a color that changes over a life | a `Gradient` (color keys, alpha keys) | blended or stepped, `Color` bytes out; drives `ParticleSystem::draw_with` through a `ParticleLook` |
 | a body that walks, jumps, climbs steps | `CharacterController<f32>` (or `<Fx>` for lockstep sims) | deterministic on every target; `move_aabb` with its options off |
 | a ray, an overlap, a sweep | `StaticWorld` / `World` queries with a layer mask | grid queries equal to a scan, same bits everywhere |
 | "did the player enter this zone" | `TriggerTracker` | Enter / Stay / Exit in a fixed order |
@@ -625,3 +635,330 @@ When you must know the console, compare `caps.base()` with its table, or read
 `n3ds_new` keys in scenes, LOD starts, particle caps) over code; `Platform::hw_tier()` is
 there for the rest. The per-platform numbers are in
 [ARCHITECTURE.md › One API, four platforms](ARCHITECTURE.md#one-api-four-platforms).
+
+### Run a simulation at a fixed step
+
+Unity runs physics in `FixedUpdate` at 0.02 s and the level design measures jump
+distances in that step; `Game::update` runs once a frame with the measured `dt`. A
+`FixedStep` is the accumulator between the two: it says how many steps this frame owes
+and how far into the next one it is (`Steps::alpha`), so the renderer can draw between
+the last two states. Time is counted in whole microseconds, so the counts are the same
+on every target and in a recording, and a long frame is capped (`DEFAULT_MAX_STEPS`, 5)
+instead of paying itself back with an ever longer one; `Steps::dropped` says what was
+thrown away. A pause is a `dt` of 0.
+
+<!-- snippet: crates/core/tests/sim_helpers.rs#cookbook-fixed-step -->
+```rust
+/// The body the simulation moves. It keeps where it was a step ago, so the
+/// renderer can draw it between the two.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Ball {
+    prev_y: f32,
+    y: f32,
+    vy: f32,
+}
+
+struct Sim {
+    ball: Ball,
+    clock: FixedStep,
+    alpha: f32,
+}
+
+impl Sim {
+    fn new() -> Sim {
+        let ball = Ball {
+            prev_y: 0.0,
+            y: 0.0,
+            vy: 6.0,
+        };
+        // Unity's default FixedUpdate: 50 steps a second, at most 5 a frame.
+        Sim {
+            ball,
+            clock: FixedStep::new(50),
+            alpha: 0.0,
+        }
+    }
+
+    /// `Game::update`: once a frame, with the measured `dt`.
+    fn update(&mut self, dt: f32) {
+        let steps = self.clock.advance(dt);
+        for _ in 0..steps.count {
+            self.step(self.clock.step_dt());
+        }
+        self.alpha = steps.alpha;
+    }
+
+    /// The simulation: runs at the fixed step only, never per frame.
+    fn step(&mut self, dt: f32) {
+        let b = &mut self.ball;
+        b.prev_y = b.y;
+        b.vy -= 9.81 * dt;
+        b.y += b.vy * dt;
+        if b.y < 0.0 {
+            b.y = 0.0;
+            b.vy = 6.0;
+        }
+    }
+
+    /// `Game::render`: read the state, change nothing. Between the step
+    /// before the last and the last one, by the leftover fraction.
+    fn draw_y(&self) -> f32 {
+        self.ball.prev_y + (self.ball.y - self.ball.prev_y) * self.alpha
+    }
+}
+```
+
+The test beside it runs the same `Sim` at 30, 60, 144 and 77 frames a second and checks
+that it ends exactly where that many hand-run steps put it. The price of interpolating is
+that the picture shows the world up to one step in the past. Drop `alpha` (draw the
+latest step) for something that must be exact, like a hit flash. After a scene load or a
+menu, call `FixedStep::reset` so the time spent there is not owed.
+
+### Timers and sequences as data: what a coroutine becomes
+
+A coroutine is a cursor and a pile of captured locals the runtime hides. Written as data,
+the cursor and the locals are fields, so a snapshot, a state hash and a replay take them
+like any other. A one-shot timer (`Invoke`, a single `WaitForSeconds`) is one float:
+
+<!-- snippet: crates/core/tests/sim_helpers.rs#cookbook-timer -->
+```rust
+/// A one-shot timer: what `Invoke("Reload", 2f)` or a `WaitForSeconds` is.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Timer {
+    left: f32,
+}
+
+impl Timer {
+    /// `true` on the one tick that crosses zero, `false` before and after.
+    fn tick(&mut self, dt: f32) -> bool {
+        if self.left <= 0.0 {
+            return false;
+        }
+        self.left -= dt;
+        self.left <= 0.0
+    }
+}
+```
+
+A routine with several waits is a table of `(duration, beat)` rows and a cursor. Call
+`tick` from the fixed step, with the step's `dt`. A tick that spans several rows starts
+each of them once, in order, and the overshoot carries over, so a slow frame does not
+stretch the next beat:
+
+<!-- snippet: crates/core/tests/sim_helpers.rs#cookbook-sequence -->
+```rust
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Beat {
+    Warn,
+    Strike,
+    Rest,
+}
+
+/// What a coroutine's `yield return new WaitForSeconds(..)` lines become: a
+/// table of how long each beat lasts. It is data, so it can sit in a RON file.
+const ATTACK: [(f32, Beat); 3] = [(0.5, Beat::Warn), (0.25, Beat::Strike), (1.0, Beat::Rest)];
+
+/// Where the coroutine is: plain numbers, so a snapshot, a state hash and a
+/// replay take it like any other field.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Sequence {
+    index: usize,
+    elapsed: f32,
+    entered: bool,
+}
+
+impl Sequence {
+    const START: Sequence = Sequence {
+        index: 0,
+        elapsed: 0.0,
+        entered: false,
+    };
+
+    /// Advance by `dt`; `on_start` gets each beat as it begins, in order, even
+    /// when one tick spans several. `true` once the table is done.
+    fn tick(&mut self, rows: &[(f32, Beat)], dt: f32, mut on_start: impl FnMut(Beat)) -> bool {
+        self.elapsed += dt;
+        while let Some(&(secs, beat)) = rows.get(self.index) {
+            if !self.entered {
+                self.entered = true;
+                on_start(beat);
+            }
+            if self.elapsed < secs {
+                return false;
+            }
+            // Keep the overshoot: a long tick does not stretch the next beat.
+            self.elapsed -= secs;
+            self.index += 1;
+            self.entered = false;
+        }
+        true
+    }
+}
+```
+
+What a table cannot say is a wait for a condition (`yield return new WaitUntil(..)`):
+make that a beat whose row says "until" and test the condition in the beat's own code.
+A long scripted scene that nothing else depends on is the case for the other way in
+[MIGRATING.md](unity/MIGRATING.md#45-coroutines).
+
+### A checkpoint is a copy of plain state
+
+When everything the next step depends on is one `Copy` struct, a checkpoint is `let saved
+= world` and a respawn is `world = saved`. That includes the simulation's random
+generator: restored with the world, it rolls the same numbers again, so the second time
+through a section is the same section. The rule for the generators is the point of the
+recipe:
+
+- the **simulation's** `Rng` is a field of the state, advances only inside the fixed step,
+  and is hashed (`Rng::hash_into`) in `Game::state_hash`;
+- a **cosmetic** `Rng` (sparks, shake, which idle plays) is another one, outside the state
+  and the hash, so restoring a checkpoint does not rewind it and drawing one more spark
+  cannot change what the simulation rolls.
+
+<!-- snippet: crates/core/tests/sim_helpers.rs#cookbook-checkpoint -->
+```rust
+/// Everything the next step depends on, and nothing else: plain `Copy`
+/// data, the simulation's `Rng` and the sequence's cursor included.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct World {
+    pos: Vec2,
+    coins: u32,
+    rng: Rng,
+    attack: Sequence,
+}
+
+struct Run {
+    world: World,
+    checkpoint: World,
+    /// Cosmetic randomness: its own generator, outside the world, so
+    /// restoring a checkpoint does not rewind it and drawing more sparks
+    /// never changes what the simulation rolls.
+    sparks: Rng,
+}
+
+impl Run {
+    fn new(seed: u64) -> Run {
+        let world = World {
+            pos: Vec2::ZERO,
+            coins: 0,
+            rng: Rng::new(seed),
+            attack: Sequence::START,
+        };
+        Run {
+            world,
+            checkpoint: world,
+            sparks: Rng::new(0xc0ffee),
+        }
+    }
+
+    /// One fixed step: the only place the world's generator is used.
+    fn step(&mut self, dt: f32) {
+        let w = &mut self.world;
+        w.pos.x += 2.0 * dt;
+        if w.rng.chance(0.1) {
+            w.coins += 1 + w.rng.below(3);
+        }
+        w.attack.tick(&ATTACK, dt, |_| {});
+    }
+
+    /// Touching a checkpoint is a copy.
+    fn reach_checkpoint(&mut self) {
+        self.checkpoint = self.world;
+    }
+
+    /// Dying is a copy back. What is not in `World` (the sparks) keeps going.
+    fn respawn(&mut self) {
+        self.world = self.checkpoint;
+    }
+
+    /// What `Game::state_hash` adds for this run: the world's fields by hand
+    /// (floats by their bits), the generator through `hash_into`.
+    fn hash(&self) -> u64 {
+        let w = &self.world;
+        let mut h = StateHasher::new();
+        h.vec2(w.pos).u32(w.coins);
+        w.rng.hash_into(&mut h);
+        h.usize(w.attack.index).f32(w.attack.elapsed);
+        h.bool(w.attack.entered);
+        h.value()
+    }
+}
+```
+
+The test restores a checkpoint after 100 steps (with sparks drawn between them) and
+checks the world and its hash are what they were at the checkpoint, then that the same
+100 steps reach the same world. A checkpoint that must survive quitting goes through
+the save API ([Save progress](#save-progress)): write the same fields, and the
+generator's `state()` is one `u64`. A snapshot of a whole game is `Game::save_state`
+(`TREC` v2 and crash tails use it). Keep the `FixedStep` out of the world and call
+`reset` after a restore, so a respawn does not inherit half a step.
+
+### Shape a value over time with a curve and a gradient
+
+A spark that swells, settles and fades is two pieces of data, read at the fraction of its
+life lived. The size is a `Curve`: keyframes (`CurveKey`: time, value, the slope arriving
+and the slope leaving) joined by cubic Hermite segments, with `Clamp`, `Loop` or `PingPong`
+before the first key and after the last. An infinite slope makes a segment a step. You
+write it as text, so an artist or an agent can tune it without touching Rust:
+
+<!-- curve-file: examples/castle64/curves/selftest.curve.ron -->
+```ron
+// A size over a spark's life, authored as text (issue #183): it swells,
+// settles into a plateau, steps up at the end and plays back and forth after
+// its last key. `cargo xtask curve export` writes it as examples/castle64/src/
+// curves_gen.rs.
+(
+    version: 1,
+    post: PingPong,
+    keys: [
+        (time: 0.0, value: 0.0),
+        (time: 0.25, value: 1.0, out: Linear),
+        (time: 0.6, value: 0.4),
+        (time: 0.8, value: 0.4, out: Step),
+        (time: 1.0, value: 1.5, in: Slope(2.0), out: Flat),
+    ],
+)
+```
+
+Each key's `in` and `out` is `Auto` (the default: the slope through its neighbours, flat
+at the ends), `Flat`, `Linear` (the straight line to the neighbour), `Slope(s)` or `Step`.
+`cargo xtask curve check <file>` parses and validates the file; `cargo xtask curve export
+<file> <out.rs>` writes `no_std` Rust (`SELFTEST_KEYS` and `SELFTEST`, both `const`) with
+every tangent resolved, so no console parses anything. The `curve_cli` test fails when the
+generated file or this page drifts from the source. The colors are a `Gradient`, with
+their own keys for the alpha; `ParticleLook` hands both to the particle system:
+
+<!-- snippet: examples/castle64/src/selftest.rs#cookbook-curve-look -->
+```rust
+/// A spark's tint over its life, as data: the colors and the alphas have
+/// their own keys.
+const SPARK_COLORS: [ColorKey; 3] = [
+    ColorKey::new(0.0, Color::rgb(255, 60, 0)),
+    ColorKey::new(0.3, Color::rgb(250, 220, 40)),
+    ColorKey::new(1.0, Color::rgb(30, 30, 90)),
+];
+const SPARK_ALPHAS: [AlphaKey; 3] = [
+    AlphaKey::new(0.0, 0),
+    AlphaKey::new(0.6, 255),
+    AlphaKey::new(1.0, 40),
+];
+
+/// The size is the curve `cargo xtask curve export` wrote from
+/// `curves/selftest.curve.ron`; both are read at the fraction of the life
+/// lived. Draw with `sparks.draw_with(renderer, &SPARK_LOOK)`.
+const SPARK_LOOK: ParticleLook<'static> = ParticleLook {
+    size: Some(crate::curves_gen::SELFTEST),
+    color: Some(Gradient::new(
+        &SPARK_COLORS,
+        &SPARK_ALPHAS,
+        GradientMode::Blend,
+    )),
+};
+```
+
+`Curve::evaluate(t)` and `Gradient::evaluate(t)` never panic: no keys give 0 and opaque
+white, a NaN time reads the first key, and `Curve::validate` says what is wrong with keys
+you wrote by hand (the RON path runs it for you). A `ParticleLook` with `None` for a side
+leaves that side to the emitter's linear `size` and `color` ranges, so an effect baked
+before curves existed draws as it did. Rotations come with the same promise: see
+[Quaternion and scalar helpers](unity/MIGRATING.md) for the Unity names.

@@ -62,7 +62,17 @@ pub struct CollisionMesh {
 pub type Triangles = (Vec<[f32; 3]>, Vec<[u32; 3]>);
 
 pub fn load_triangles(path: &Path) -> Result<Triangles, String> {
-    let mesh = crate::model::load_mesh(path)?;
+    load_triangles_with(path, false)
+}
+
+/// [`load_triangles`], mirroring X when `mirror_x` is set so a mirrored
+/// model's collision mesh matches its visual mesh.
+pub fn load_triangles_with(path: &Path, mirror_x: bool) -> Result<Triangles, String> {
+    let opts = crate::model::ModelOptions {
+        mirror_x,
+        ..crate::model::ModelOptions::default()
+    };
+    let mesh = crate::model::load_mesh_with(path, &opts)?;
     let tris = mesh.indices.as_chunks::<3>().0.to_vec();
     Ok((mesh.positions, tris))
 }
@@ -257,7 +267,7 @@ pub fn bake_model(
         _ => decl.file.as_str(),
     };
     let path = resolve_source(assets_root, platform, file).map_err(err)?;
-    let (verts, tris) = load_triangles(&path).map_err(err)?;
+    let (verts, tris) = load_triangles_with(&path, decl.mirror_x).map_err(err)?;
     let (verts, tris) = weld(&verts, &tris);
     let tris = match source {
         CollisionSource::AutoHull => convex_hull(&verts).map_err(err)?,

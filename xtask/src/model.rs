@@ -12,8 +12,8 @@ use trino_core::Mesh;
 use trino_core::perf::FRAME_30FPS_US;
 
 const USAGE: &str = "xtask: usage:
-  cargo xtask model inspect <file.glb|.gltf|.prim.ron|models/name> [--fps N] [--once clip,clip] [--smooth] [--anim] [--compressed] [--json]
-    (models/name: the manifest's file and options — root_motion, events, anim_fps, once)
+  cargo xtask model inspect <file.glb|.gltf|.prim.ron|models/name> [--fps N] [--once clip,clip] [--smooth] [--mirror-x] [--anim] [--compressed] [--json]
+    (models/name: the manifest's file and options — root_motion, events, anim_fps, once, mirror_x)
   cargo xtask model pose <models/name> [--clip C] [--time S] --name <new-model>";
 
 pub fn run(root: &Path, args: &[&str]) -> ExitCode {
@@ -39,6 +39,7 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
             "--anim" => anim = true,
             "--compressed" => compressed = true,
             "--smooth" => opts.smooth = true,
+            "--mirror-x" => opts.mirror_x = true,
             "--fps" => match it.next().and_then(|v| v.parse().ok()) {
                 Some(v) => opts.anim_fps = v,
                 None => {

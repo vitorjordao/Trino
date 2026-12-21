@@ -6671,16 +6671,17 @@ pub const PHYSICS_YAW_HASH: u32 = 0x3c33_356c;
 /// Solids in the step's venue (the issue's 500-solid scene).
 ///
 /// The N64 stack budget (main stack 64 KB, `check_stack` fails the self-test
-/// above 60 KB): `physics` holds the venue on its own frame, `500 * 44 B`
-/// (`Solid` is 44 bytes since the turn, 28 before) = 22 000 B, with the grid's
-/// `starts` (800 B) and `refs` (4 096 B): 26.9 KB, 7.4 KB more than before the
-/// turn. The step's frame stays alone below `selftest::run`; the documented
-/// peak of the self-test (ADR 0006 §7) is 47.6 KB, so even if this step were
-/// that peak the sum is 55 KB, 5 KB under the guard. It was not measured on
-/// the console (no N64 toolchain on the machine that wrote it): the
-/// `TRINO_STACK` lines of the next ares run are the check, and `check_stack`
-/// fails the run if the budget is wrong. Do not box it: boxing a value that
-/// big still builds it on the stack first.
+/// above 60 KB): the venue (`500 * 44 B` = 22 000 B, `Solid` is 44 bytes since
+/// the turn, 28 before), the grid's `starts` (800 B) and `refs` (4 096 B) live
+/// on the frame of `physics_venue` alone, which no other block of the step
+/// shares (the hub's game and buffers are on `physics_hub`'s frame, the
+/// triggers and the mesh on `physics`'s own, a few hundred bytes). The first
+/// turned version kept all of it on one frame and the CI's ares run measured
+/// 65 280 B at the peak (main: 55 808 B). Frames of the PC build (the
+/// stack-usage report, `-Zemit-stack-sizes`, a proxy for the console's): `physics`
+/// 38 808 B before the split, `physics_venue` 27 576 + `physics_hub` 11 112
+/// + `physics` 776 after, one at a time. Do not box the array: boxing a value
+/// that big still builds it on the stack first.
 pub const VENUE_SOLIDS: usize = 500;
 /// The venue grid's cell size (m).
 pub const VENUE_CELL: f32 = 24.0;
@@ -6991,59 +6992,18 @@ fn physics_yaw(
     Ok(())
 }
 
-/// The physics step (issue #66): the controller course on f32 and on fixed
-/// point (hashes pinned to the PC's), the grid answering exactly what a
-/// scan answers on a 500-solid venue (rays and overlaps), the cost of
-/// rays and controller steps there and of castle64's own hub frame, both
-/// ways, triggers, and a body standing on the `collision/rock` mesh.
+/// The venue half of the `physics` step: the 500-solid venue on its own
+/// frame (grid == scan, the cost of rays and controller steps), then the
+/// same venue turned about Y. Out of line so the 22 KB array does not share
+/// a frame with the hub's game, the buffers and the mesh of the rest of the
+/// step: the N64's stack is 64 KB and `check_stack` fails above 60 KB.
 #[inline(never)]
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
-pub fn physics(platform: &mut dyn Platform) -> Result<PhysicsProbe, &'static str> {
+fn physics_venue(platform: &mut dyn Platform, p: &mut PhysicsProbe) -> Result<(), &'static str> {
+    use trino_core::Aabb;
     use trino_core::physics::{
-        self, CharacterController, LAYER_ALL, MeshCollider, MeshInstance, Solid, StaticWorld,
-        TriggerEvent, TriggerPhase, TriggerTracker, V3, World,
+        self, CharacterController, LAYER_ALL, Solid, StaticWorld, V3, World,
     };
-    use trino_core::{Aabb, Mat34};
-    let ((hash, did), (fx_hash, fx_did)) =
-        (physics_course::<f32>(), physics_course::<physics::Fx>());
-    let mut p = PhysicsProbe {
-        hash,
-        fx_hash,
-        ..PhysicsProbe::default()
-    };
-    for (d, what) in [(did, "f32"), (fx_did, "fixed-point")] {
-        let _ = what;
-        if d & 1 == 0 {
-            return Err("physics: the course never stood on the 30° ramp");
-        }
-        if d & 2 == 0 {
-            return Err("physics: the course never climbed the step");
-        }
-        if d & 4 == 0 {
-            return Err("physics: the course never landed on the one-way deck");
-        }
-        if d & 8 == 0 {
-            return Err("physics: the course never slid on the 50° ramp");
-        }
-        if d & 16 == 0 {
-            return Err("physics: the course never rode the lift");
-        }
-    }
-    // Say what this target computed before judging it (a mismatch names
-    // the hashes to compare with the PC's).
-    let mut line = TextBuf::<96>::new();
-    let _ = core::fmt::Write::write_fmt(
-        &mut line,
-        format_args!("TRINO_STEP:physics course hash={hash:08x} fx={fx_hash:08x}\n"),
-    );
-    platform.log(line.as_str());
-    if p.hash != PHYSICS_HASH {
-        return Err("physics: the f32 course moved differently from the PC (PHYSICS_HASH)");
-    }
-    if p.fx_hash != PHYSICS_FX_HASH {
-        return Err("physics: the fixed-point course differs from the PC (PHYSICS_FX_HASH)");
-    }
-
     // The venue: grid == scan, then the cost of each.
     let mut solids = [Solid::new(Aabb::EMPTY, 0); VENUE_SOLIDS];
     venue(&mut solids);
@@ -7126,6 +7086,35 @@ pub fn physics(platform: &mut dyn Platform) -> Result<PhysicsProbe, &'static str
     p.steps_scan_us = scan_us;
     p.steps_grid_us = grid_us;
 
+    // The same venue turned about Y (issue #181), in place.
+    physics_yaw(platform, &mut solids, &mut starts, &mut refs, p)?;
+    if p.yaw_hash != PHYSICS_YAW_HASH {
+        return Err("physics: the turned venue differs from the PC (PHYSICS_YAW_HASH)");
+    }
+    // The N64's budget (ADR 0035 §23): a turned venue within 2x and 3x of
+    // the aligned one (layout noise stays under it).
+    #[cfg(target_os = "none")]
+    if p.yaw_rays_scan_us > 2 * p.rays_scan_us || p.yaw_rays_grid_us > 3 * p.rays_grid_us {
+        return Err("physics: turned rays cost more than 2x (scan) or 3x (grid) the aligned ones");
+    }
+    if !sink.is_finite() {
+        return Err("physics: the timed queries went wrong");
+    }
+    Ok(())
+}
+
+/// The hub half of the `physics` step: castle64's own frame (its ray and
+/// its player step), scanned and gridded. Out of line, on its own frame (see
+/// `physics_venue`).
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn physics_hub(platform: &mut dyn Platform, p: &mut PhysicsProbe) -> Result<(), &'static str> {
+    use trino_core::Aabb;
+    use trino_core::physics::{
+        self, CharacterController, LAYER_ALL, Solid, StaticWorld, V3, World,
+    };
+    let clock = |pl: &dyn Platform| pl.now_micros() as u32;
+    let mut sink = 0.0f32;
     // castle64's hub frame: its ray and its player step, scanned (what the
     // game does) and with its blocks gridded.
     let mut game = crate::Castle64Game::new(Vec2::new(320.0, 240.0));
@@ -7172,18 +7161,66 @@ pub fn physics(platform: &mut dyn Platform) -> Result<PhysicsProbe, &'static str
     if !sink.is_finite() {
         return Err("physics: the timed queries went wrong");
     }
+    Ok(())
+}
 
-    // The same venue turned about Y (issue #181), in place.
-    physics_yaw(platform, &mut solids, &mut starts, &mut refs, &mut p)?;
-    if p.yaw_hash != PHYSICS_YAW_HASH {
-        return Err("physics: the turned venue differs from the PC (PHYSICS_YAW_HASH)");
+/// The physics step (issue #66): the controller course on f32 and on fixed
+/// point (hashes pinned to the PC's), the grid answering exactly what a
+/// scan answers on a 500-solid venue (rays and overlaps), the cost of
+/// rays and controller steps there and of castle64's own hub frame, both
+/// ways, triggers, and a body standing on the `collision/rock` mesh.
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn physics(platform: &mut dyn Platform) -> Result<PhysicsProbe, &'static str> {
+    use trino_core::physics::{
+        self, CharacterController, LAYER_ALL, MeshCollider, MeshInstance, Solid, TriggerEvent,
+        TriggerPhase, TriggerTracker, V3,
+    };
+    use trino_core::{Aabb, Mat34};
+    let ((hash, did), (fx_hash, fx_did)) =
+        (physics_course::<f32>(), physics_course::<physics::Fx>());
+    let mut p = PhysicsProbe {
+        hash,
+        fx_hash,
+        ..PhysicsProbe::default()
+    };
+    for (d, what) in [(did, "f32"), (fx_did, "fixed-point")] {
+        let _ = what;
+        if d & 1 == 0 {
+            return Err("physics: the course never stood on the 30° ramp");
+        }
+        if d & 2 == 0 {
+            return Err("physics: the course never climbed the step");
+        }
+        if d & 4 == 0 {
+            return Err("physics: the course never landed on the one-way deck");
+        }
+        if d & 8 == 0 {
+            return Err("physics: the course never slid on the 50° ramp");
+        }
+        if d & 16 == 0 {
+            return Err("physics: the course never rode the lift");
+        }
     }
-    // The N64's budget (ADR 0035 §23): a turned venue within 2x and 3x of
-    // the aligned one (layout noise stays under it).
-    #[cfg(target_os = "none")]
-    if p.yaw_rays_scan_us > 2 * p.rays_scan_us || p.yaw_rays_grid_us > 3 * p.rays_grid_us {
-        return Err("physics: turned rays cost more than 2x (scan) or 3x (grid) the aligned ones");
+    // Say what this target computed before judging it (a mismatch names
+    // the hashes to compare with the PC's).
+    let mut line = TextBuf::<96>::new();
+    let _ = core::fmt::Write::write_fmt(
+        &mut line,
+        format_args!("TRINO_STEP:physics course hash={hash:08x} fx={fx_hash:08x}\n"),
+    );
+    platform.log(line.as_str());
+    if p.hash != PHYSICS_HASH {
+        return Err("physics: the f32 course moved differently from the PC (PHYSICS_HASH)");
     }
+    if p.fx_hash != PHYSICS_FX_HASH {
+        return Err("physics: the fixed-point course differs from the PC (PHYSICS_FX_HASH)");
+    }
+
+    // The venue, then the same venue turned about Y (issue #181), then the
+    // hub's frame: each on its own stack frame.
+    physics_venue(platform, &mut p)?;
+    physics_hub(platform, &mut p)?;
 
     // Triggers: enter, stay, exit, in order.
     let zones = [Solid::new(

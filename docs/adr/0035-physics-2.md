@@ -799,15 +799,23 @@ Y-capsule's axis are unchanged.
 - **Also reported:** `size_of::<Solid>()`, the self-test ELF's `.text` against main's,
   the cast and penetration times on Azahar.
 
-- **The N64 stack.** The step's `[Solid; 500]` is on `physics`'s frame, as before (the
-  turned venue reuses it in place): 22 000 B now (14 000 B at 28 bytes a solid), with the
-  grid's `starts` and `refs` 26.9 KB in all, 7.4 KB more than before the turn. The main
-  stack is 64 KB and `check_stack` fails the self-test above 60 KB; the documented peak
-  of the self-test is 47.6 KB (ADR 0006 §7), so even if this step were that peak it
-  would sit at 55 KB. This was not measured on the console (no N64 toolchain here): the
-  `TRINO_STACK` lines of the next ares run are the check, and a bigger venue (or a
-  larger `Solid`) must move the array off the frame, not into a `Box` (which still builds
-  it on the stack first).
+- **The N64 stack.** `Solid` is 44 bytes (28 before), so the step's `[Solid; 500]` is 22 000 B
+  (14 000 B before). The first version kept that array on the same frame as the hub's game, its
+  buffers and the mesh, and the CI's ares run measured **65 280 B** at the peak of the whole
+  self-test (`check_stack` fails above 60 KB = 61 440 B; main measures 55 808 B on 4 MB and
+  56 288 B on 8 MB). The step is now three out-of-line functions, one stack frame at a time:
+  `physics_venue` (the array, the grid's `starts` and `refs`, the turned venue in place),
+  `physics_hub` (castle64's own frame) and `physics` (the course hashes, triggers and the
+  mesh). Frames of the PC build (`-Zemit-stack-sizes`, a proxy, not the console's numbers):
+  `physics` 38 808 B before the split; after it `physics_venue` 27 576 B + `physics_yaw`
+  648 B, `physics_hub` 11 112 B and `physics` 776 B, the first two never live together. That
+  is 10.4 KB less than the first version and about 0.8 KB under main's frame, so the console
+  peak should be near main's 55.8 KB. Only the N64 job can confirm it (no N64 toolchain on
+  the machine that wrote this). The side-table option (keep `Solid` at 28 bytes and store the
+  turn apart) was rejected: `Solid` is a public `Copy` value with a public `yaw`, read by every
+  query, the grid, the controller and the scene format, so a table would travel through every
+  signature that takes `&[Solid]`. Boxing the array is not a fix either (it is built on the
+  stack first, and the base console has under 7 KB of heap headroom, issue #210).
 
 **The table.** Times are microseconds for 64 rays (scanned, gridded) and 64 box overlaps
 over the 500-solid venue; `Solid` is 44 bytes (28 before). The PC column is one run on

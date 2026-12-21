@@ -4475,6 +4475,7 @@ dependencies = [
  "trino-platform-web",
  "trino-runner-pc",
  "trino-scene",
+ "trino-unity",
 ]
 
 [[package]]
@@ -4613,6 +4614,10 @@ dependencies = [
  "serde_json",
  "trino-core",
 ]
+
+[[package]]
+name = "trino-unity"
+version = "0.2.0-dev.1"
 
 [[package]]
 name = "ttf-parser"
@@ -5797,6 +5802,7 @@ dependencies = [
  "trino-scaffold",
  "trino-scene",
  "trino-trace",
+ "trino-unity",
  "tungstenite",
 ]
 

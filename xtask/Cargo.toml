@@ -44,6 +44,8 @@ trino-render-wgpu = { workspace = true }
 pollster = { workspace = true }
 # `trace collect|report|diff` and the test runs' trace capture (issue #62).
 trino-trace = { workspace = true }
+# `unity check-export`: the Unity export's reader and validator (issue #172).
+trino-unity = { workspace = true }
 
 [dev-dependencies]
 libloading = { workspace = true }

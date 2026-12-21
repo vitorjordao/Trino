@@ -68,6 +68,7 @@ namespace Trino.Fixture.Editor
             AnimatorController caseController = BuildSyncedController(clips.spin, clips.bob, clips.over);
             AnimatorController heroController = BuildHeroController(clips.heroParam);
             GameObject rig = BuildRigPrefab(caseController);
+            BuildMutatingRigPrefab(caseController);
 
             BuildScene(orphanSource, doomed, skinCases, clusterRemoved, rig, heroController, texturedMat, packageMat, clips.legacy);
 
@@ -542,6 +543,31 @@ namespace Trino.Fixture.Editor
             GameObject prefab = PrefabUtility.SaveAsPrefabAsset(root, CasesDir + "/CaseRig.prefab");
             UnityEngine.Object.DestroyImmediate(root);
             return prefab;
+        }
+
+        /// <summary>
+        /// A rig whose script changes the hierarchy when its copy wakes up (adds a child in front,
+        /// removes "Twin"): the clip is sampled on a copy that is not the rig.
+        /// </summary>
+        private static void BuildMutatingRigPrefab(AnimatorController controller)
+        {
+            // The script first: it changes the hierarchy it wakes up on (it does in the Editor, and
+            // the exporter's copy), so it must wake up before the children exist. The prefab is in no
+            // scene: a scene object that mutated on load would no longer be what the file says.
+            var root = new GameObject("MutatingRig");
+            root.AddComponent<FixtureRigMutator>();
+            var arm = new GameObject("Arm");
+            arm.transform.SetParent(root.transform, false);
+            arm.transform.localPosition = new Vector3(0f, 1f, 0f);
+            var hand = new GameObject("Hand");
+            hand.transform.SetParent(arm.transform, false);
+            hand.transform.localPosition = new Vector3(0.5f, 0f, 0f);
+            var twin = new GameObject("Twin");
+            twin.transform.SetParent(root.transform, false);
+            twin.transform.localPosition = new Vector3(0f, 0f, 1f);
+            root.AddComponent<Animator>().runtimeAnimatorController = controller;
+            PrefabUtility.SaveAsPrefabAsset(root, CasesDir + "/MutatingRig.prefab");
+            UnityEngine.Object.DestroyImmediate(root);
         }
 
         // ---- the scene ----------------------------------------------------------------------

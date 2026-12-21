@@ -1037,3 +1037,203 @@ fn rsp_check_names_the_rule_each_draw_fails() {
     uniq.dedup();
     assert_eq!(uniq.len(), labels.len());
 }
+
+#[test]
+fn world_handedness_is_left_handed_x_right_y_up_z_forward() {
+    // Pin the engine's coordinate convention through the real software T&L
+    // (Mat34::look_at + view transform + perspective projection + culling):
+    // world space is Y-up, left-handed (+X right, +Y up, +Z forward, same as
+    // Unity), and screen space is Y-down.
+    let cx = SCREEN.x * 0.5;
+    let cy = SCREEN.y * 0.5;
+
+    let draw_with = |blob: &[u8], cam: &Camera3, pos: Vec3| {
+        let mesh = Mesh::from_tmdl(blob).unwrap();
+        let mut out = Vec::new();
+        let stats = tessellate(
+            &mesh,
+            &at(pos),
+            cam,
+            &DEFAULT_LIGHT,
+            &ModelParams::DEFAULT,
+            SCREEN,
+            &mut |t| out.push(t),
+        );
+        (out, stats)
+    };
+
+    // Camera at -Z looking down +Z with +Y up: +X lands on the right half of
+    // the screen, -X on the left, +Y on the top half, -Y on the bottom.
+    let look_pos_z = Camera3 {
+        eye: Vec3::new(0.0, 0.0, -5.0),
+        target: Vec3::ZERO,
+        fov_y: 60.0 * core::f32::consts::PI / 180.0,
+    };
+    let (tris_px, _) = draw_with(&bounded_cube(), &look_pos_z, Vec3::new(1.5, 0.0, 0.0));
+    assert!(!tris_px.is_empty(), "+X cube must be visible");
+    assert!(
+        tris_px.iter().all(|t| t.pts.iter().all(|p| p.x > cx)),
+        "looking down +Z with +Y up must put +X on the right half (x > {cx}): {tris_px:?}"
+    );
+    let (tris_nx, _) = draw_with(&bounded_cube(), &look_pos_z, Vec3::new(-1.5, 0.0, 0.0));
+    assert!(!tris_nx.is_empty());
+    assert!(
+        tris_nx.iter().all(|t| t.pts.iter().all(|p| p.x < cx)),
+        "looking down +Z with +Y up must put -X on the left half (x < {cx}): {tris_nx:?}"
+    );
+    let (tris_py, _) = draw_with(&bounded_cube(), &look_pos_z, Vec3::new(0.0, 1.2, 0.0));
+    assert!(!tris_py.is_empty());
+    assert!(
+        tris_py.iter().all(|t| t.pts.iter().all(|p| p.y < cy)),
+        "+Y must land on the top half of Y-down screen space (y < {cy}): {tris_py:?}"
+    );
+    let (tris_ny, _) = draw_with(&bounded_cube(), &look_pos_z, Vec3::new(0.0, -1.2, 0.0));
+    assert!(!tris_ny.is_empty());
+    assert!(
+        tris_ny.iter().all(|t| t.pts.iter().all(|p| p.y > cy)),
+        "-Y must land on the bottom half of Y-down screen space (y > {cy}): {tris_ny:?}"
+    );
+
+    // Camera at +Z looking down -Z (facing a model whose front points +Z):
+    // +X is now on the viewer's left, -X on the viewer's right.
+    let look_neg_z = Camera3 {
+        eye: Vec3::new(0.0, 0.0, 5.0),
+        target: Vec3::ZERO,
+        fov_y: 60.0 * core::f32::consts::PI / 180.0,
+    };
+    let (tris_front_px, _) = draw_with(&bounded_cube(), &look_neg_z, Vec3::new(1.5, 0.0, 0.0));
+    assert!(!tris_front_px.is_empty());
+    assert!(
+        tris_front_px.iter().all(|t| t.pts.iter().all(|p| p.x < cx)),
+        "looking down -Z must put +X on the left half (x < {cx}): {tris_front_px:?}"
+    );
+
+    // Single triangle in z = 0 facing -Z: clockwise in left-handed world
+    // (origin -> +Y -> +X) is front-facing, with its +X corner on screen right
+    // and its +Y corner on screen top.
+    let verts = [
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+        Vec3::new(1.0, 0.0, 0.0),
+    ];
+    let nrms = [Vec3::new(0.0, 0.0, -1.0); 3];
+    let cols = [[255, 255, 255, 255]; 3];
+    let front_tri = tmdl(&verts, &nrms, &cols, &[0, 1, 2]);
+    let (tris, s) = draw_with(&front_tri, &look_pos_z, Vec3::ZERO);
+    assert_eq!(s.emitted, 1, "clockwise triangle facing camera must emit");
+    assert_eq!(s.backfaced, 0);
+    let p = tris[0].pts;
+    assert!((p[0].x - cx).abs() < 1e-3 && (p[0].y - cy).abs() < 1e-3);
+    assert!(p[1].y < cy - 10.0, "+Y corner must project above center");
+    assert!(p[2].x > cx + 10.0, "+X corner must project right of center");
+
+    // Reversed winding is culled as a back face.
+    let back_tri = tmdl(&verts, &nrms, &cols, &[0, 2, 1]);
+    let (tris, s) = draw_with(&back_tri, &look_pos_z, Vec3::ZERO);
+    assert!(tris.is_empty());
+    assert_eq!(s.backfaced, 1);
+}
+
+#[test]
+fn every_cpu_projection_puts_plus_x_on_the_right_and_plus_y_on_top() {
+    // The core projects in five places: the base T&L, its lit copy
+    // (`render3d/lit.rs`: local lights, two-color ambient, rim), the water
+    // surface, the ripple rings and billboards. Each one must agree with
+    // `world_handedness_is_left_handed_x_right_y_up_z_forward`: a flipped
+    // axis in any of them fails here.
+    use trino_core::render3d::Rim;
+    use trino_core::water::{Ripple, Water, WaterState};
+
+    let (cx, cy) = (SCREEN.x * 0.5, SCREEN.y * 0.5);
+    // Looking down +Z with +Y up.
+    let cam = Camera3 {
+        eye: Vec3::new(0.0, 0.0, -5.0),
+        target: Vec3::ZERO,
+        fov_y: 60.0 * core::f32::consts::PI / 180.0,
+    };
+    let rimmed = Light {
+        rim: Rim {
+            color: Color::WHITE,
+            strength: 1.0,
+        },
+        ..DEFAULT_LIGHT
+    };
+    assert!(rimmed.has_terms(), "a rim sends lit draws to the lit copy");
+    let draw_in = |ctx: &TnlContext, blob: &[u8], pos: Vec3, params: &ModelParams| {
+        let mesh = Mesh::from_tmdl(blob).unwrap();
+        let mut scratch = TnlScratch::new();
+        let mut out = Vec::new();
+        tessellate_with(ctx, &mut scratch, &mesh, &at(pos), params, &mut |t| {
+            out.push(t)
+        });
+        out
+    };
+    // `side`: +1 puts the content at +X and above the eye, -1 at -X and
+    // below it.
+    let on_its_side = |what: &str, tris: &[ScreenTri], side: f32| {
+        assert!(!tris.is_empty(), "{what}: nothing drawn");
+        for p in tris.iter().flat_map(|t| t.pts) {
+            assert!(
+                (p.x - cx) * side > 0.0,
+                "{what}: world x {side:+} must be on that side of the screen, got x = {}",
+                p.x
+            );
+            assert!(
+                (p.y - cy) * side < 0.0,
+                "{what}: world y {side:+} must be on that side of the Y-down screen, got y = {}",
+                p.y
+            );
+        }
+    };
+
+    for side in [1.0f32, -1.0] {
+        let pos = Vec3::new(1.5 * side, 1.2 * side, 0.0);
+
+        // The base path and its lit copy.
+        let plain = TnlContext::new(&cam, &DEFAULT_LIGHT, SCREEN);
+        let cube = bounded_cube();
+        on_its_side(
+            "base T&L",
+            &draw_in(&plain, &cube, pos, &ModelParams::DEFAULT),
+            side,
+        );
+        let lit = TnlContext::new(&cam, &rimmed, SCREEN);
+        on_its_side(
+            "lit T&L",
+            &draw_in(&lit, &cube, pos, &ModelParams::DEFAULT),
+            side,
+        );
+
+        // Water: a 1 m sheet seen from its lit side (from above at +Y, from
+        // below at -Y: double-sided), with a ripple in its middle.
+        let ripple = Ripple {
+            pos: Vec2::new(pos.x, pos.z),
+            age: 0.2,
+            strength: 0.1,
+        };
+        let wet = plain.with_water(&WaterState::new(0.0, &[ripple], 4));
+        let sheet = floor_tmdl(0.0, 0.5);
+        let water = ModelParams {
+            water: Some(Water::DEFAULT),
+            double_sided: true,
+            ..ModelParams::DEFAULT
+        };
+        let tris = draw_in(&wet, &sheet, pos, &water);
+        let (rings, surface): (Vec<ScreenTri>, Vec<ScreenTri>) =
+            tris.iter().partition(|t| t.depth == 0.0);
+        on_its_side("water surface", &surface, side);
+        on_its_side("ripple ring", &rings, side);
+
+        // Billboards.
+        let quad = render3d::billboard(
+            &cam,
+            &DEFAULT_LIGHT,
+            SCREEN,
+            pos,
+            &BillboardParams::DEFAULT,
+            [0.0, 0.0, 1.0, 1.0],
+        )
+        .unwrap();
+        on_its_side("billboard", &quad, side);
+    }
+}

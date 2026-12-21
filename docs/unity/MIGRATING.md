@@ -151,9 +151,8 @@ One crate also works. Check early that the PC's hot reload accepts your layout.
 
 ### 3.1 Coordinates
 
-Unity and Trino use the same frame: **Y up, metres, +Z forward, +X right, left-handed**.
-(`Camera3`'s doc comment says right-handed; the code does not agree, see
-[#171](https://github.com/vitorjordao/Trino/issues/171).)
+Unity and Trino use the same frame: **Y up, metres, +Z forward, +X right, left-handed**
+(pinned by `world_handedness_is_left_handed_x_right_y_up_z_forward` in `trino-core`).
 
 - **Positions and scales copy.** No axis swap, no sign change. Keep the hierarchy: both
   engines compose `T·R·S` down the tree, so a non-uniform parent gives the same shear.

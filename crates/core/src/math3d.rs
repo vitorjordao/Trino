@@ -173,8 +173,9 @@ impl Mat34 {
         }
     }
 
-    /// View matrix: world -> camera space. +Z is in front of the camera;
-    /// +X view maps to +X world when looking down world +Z (no mirroring).
+    /// View matrix: world -> camera space (left-handed world: +X right,
+    /// +Y up, +Z forward). +Z is in front of the camera; looking down world
+    /// +Z with +Y up puts world +X on +X view (screen right).
     pub fn look_at(eye: Vec3, target: Vec3, up: Vec3) -> Mat34 {
         let f = (target - eye).normalized(); // forward
         let r = up.cross(f).normalized(); // right

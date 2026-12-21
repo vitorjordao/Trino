@@ -101,6 +101,12 @@ namespace Trino.UnityExport
             }
 
             Type t = scriptOwner.GetType();
+            if (ms == null)
+            {
+                // The object exists but its script cannot be loaded (spec §6.3): `guid` and `file_id` are "".
+                ctx.AddDiagnostic("warning", "missing_script", ExportContext.GetTypeName(scriptOwner),
+                    $"The script of {t.FullName ?? t.Name} '{scriptOwner.name}' cannot be loaded: its script reference is empty");
+            }
             string fullName = string.IsNullOrEmpty(t.FullName) ? t.Name : t.FullName;
             string assembly = t.Assembly != null ? t.Assembly.GetName().Name : "";
 
@@ -185,6 +191,14 @@ namespace Trino.UnityExport
 
                     var bonesArr = new JsonArr();
                     Transform[] bones = smr.bones;
+                    if ((bones == null || bones.Length == 0) && smr.sharedMesh != null && smr.sharedMesh.bindposeCount > 0)
+                    {
+                        // The model was imported with "Optimize Game Objects": the skeleton is Unity's own,
+                        // not a list of transforms. `bones` is empty; the mesh's bind poses stay.
+                        ctx.AddDiagnostic("warning", "optimized_hierarchy", diagWhere,
+                            $"The skinned renderer of '{smr.gameObject.name}' has no bones although its mesh has "
+                            + $"{smr.sharedMesh.bindposeCount} bind poses (an optimized hierarchy): its skeleton is not exported");
+                    }
                     if (bones != null)
                     {
                         for (int i = 0; i < bones.Length; i++)
@@ -252,9 +266,9 @@ namespace Trino.UnityExport
                         .Set("angular_damping", rb.angularDamping)
                         .Set("automatic_center_of_mass", rb.automaticCenterOfMass)
                         .Set("center_of_mass", JsonHelpers.Vec3(rb.centerOfMass))
-                        .Set("collision_detection", JsonHelpers.ToSnakeCase(rb.collisionDetectionMode.ToString()))
+                        .Set("collision_detection", JsonHelpers.EnumSnake(rb.collisionDetectionMode))
                         .Set("constraints", (uint)rb.constraints)
-                        .Set("interpolation", JsonHelpers.ToSnakeCase(rb.interpolation.ToString()))
+                        .Set("interpolation", JsonHelpers.EnumSnake(rb.interpolation))
                         .Set("is_kinematic", rb.isKinematic)
                         .Set("linear_damping", rb.linearDamping)
                         .Set("mass", rb.mass)
@@ -286,13 +300,13 @@ namespace Trino.UnityExport
                         .Set("culling_mask", (uint)l.cullingMask)
                         .Set("inner_spot_angle", l.innerSpotAngle)
                         .Set("intensity", l.intensity)
-                        .Set("mode", JsonHelpers.ToSnakeCase(l.lightmapBakeType.ToString()))
+                        .Set("mode", JsonHelpers.EnumSnake(l.lightmapBakeType))
                         .Set("range", l.range)
                         .Set("shadow_bias", l.shadowBias)
                         .Set("shadow_near_plane", l.shadowNearPlane)
                         .Set("shadow_normal_bias", l.shadowNormalBias)
                         .Set("shadow_strength", l.shadowStrength)
-                        .Set("shadows", JsonHelpers.ToSnakeCase(l.shadows.ToString()))
+                        .Set("shadows", JsonHelpers.EnumSnake(l.shadows))
                         .Set("spot_angle", l.spotAngle)
                         .Set("type", LightTypeName(l.type))
                         .Set("use_color_temperature", l.useColorTemperature);
@@ -338,7 +352,7 @@ namespace Trino.UnityExport
                     }
                     return new JsonObj()
                         .Set("animate_cross_fading", lg.animateCrossFading)
-                        .Set("fade_mode", JsonHelpers.ToSnakeCase(lg.fadeMode.ToString()))
+                        .Set("fade_mode", JsonHelpers.EnumSnake(lg.fadeMode))
                         .Set("local_reference_point", JsonHelpers.Vec3(lg.localReferencePoint))
                         .Set("lods", lodsArr)
                         .Set("size", lg.size);
@@ -368,7 +382,7 @@ namespace Trino.UnityExport
                         .Set("pitch", a.pitch)
                         .Set("play_on_awake", a.playOnAwake)
                         .Set("priority", a.priority)
-                        .Set("rolloff", JsonHelpers.ToSnakeCase(a.rolloffMode.ToString()))
+                        .Set("rolloff", JsonHelpers.EnumSnake(a.rolloffMode))
                         .Set("spatial_blend", a.spatialBlend)
                         .Set("volume", a.volume);
                 }
@@ -445,13 +459,13 @@ namespace Trino.UnityExport
             return new JsonObj()
                 .Set("bounds_local", JsonHelpers.Bounds(r.localBounds))
                 .Set("bounds_world", JsonHelpers.Bounds(r.bounds))
-                .Set("cast_shadows", JsonHelpers.ToSnakeCase(r.shadowCastingMode.ToString()))
-                .Set("light_probes", JsonHelpers.ToSnakeCase(r.lightProbeUsage.ToString()))
+                .Set("cast_shadows", JsonHelpers.EnumSnake(r.shadowCastingMode))
+                .Set("light_probes", JsonHelpers.EnumSnake(r.lightProbeUsage))
                 .Set("lightmap_index", r.lightmapIndex)
                 .Set("lightmap_scale_offset", JsonHelpers.Vec4(r.lightmapScaleOffset))
                 .Set("materials", matsArr)
                 .Set("receive_shadows", r.receiveShadows)
-                .Set("reflection_probes", JsonHelpers.ToSnakeCase(r.reflectionProbeUsage.ToString()))
+                .Set("reflection_probes", JsonHelpers.EnumSnake(r.reflectionProbeUsage))
                 .Set("rendering_layer_mask", r.renderingLayerMask)
                 .Set("sorting_layer_id", r.sortingLayerID)
                 .Set("sorting_order", r.sortingOrder);
@@ -548,7 +562,16 @@ namespace Trino.UnityExport
                 AnimatorControllerLayer[] layers = ac.layers;
                 for (int l = 0; l < layers.Length; l++)
                 {
-                    CollectClipsFromStateMachine(layers[l].stateMachine, seen, outClips);
+                    int synced = layers[l].syncedLayerIndex;
+                    if (synced < 0)
+                    {
+                        CollectClipsFromStateMachine(layers[l].stateMachine, seen, outClips);
+                    }
+                    else if (synced < layers.Length)
+                    {
+                        // A synced layer plays the motions it overrides instead of its source's (§8.3).
+                        CollectOverrideMotions(layers[l], layers[synced].stateMachine, seen, outClips);
+                    }
                 }
                 return;
             }
@@ -562,12 +585,25 @@ namespace Trino.UnityExport
             }
         }
 
+        private static void CollectOverrideMotions(AnimatorControllerLayer layer, AnimatorStateMachine source, HashSet<AnimationClip> seen, List<AnimationClip> outClips)
+        {
+            if (source == null) return;
+            foreach (var cs in source.states)
+            {
+                if (cs.state != null) CollectClipsFromMotion(layer.GetOverrideMotion(cs.state), seen, outClips);
+            }
+            foreach (var sub in source.stateMachines)
+            {
+                CollectOverrideMotions(layer, sub.stateMachine, seen, outClips);
+            }
+        }
+
         private static void CollectClipsFromStateMachine(AnimatorStateMachine sm, HashSet<AnimationClip> seen, List<AnimationClip> outClips)
         {
             if (sm == null) return;
             foreach (var cs in sm.states)
             {
-                CollectClipsFromMotion(cs.state.motion, seen, outClips);
+                if (cs.state != null) CollectClipsFromMotion(cs.state.motion, seen, outClips);
             }
             foreach (var sub in sm.stateMachines)
             {

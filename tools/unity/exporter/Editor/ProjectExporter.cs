@@ -34,8 +34,11 @@ namespace Trino.UnityExport
 
         private static void Write(ExportContext ctx)
         {
-            // Render pipeline
-            RenderPipelineAsset rp = GraphicsSettings.defaultRenderPipeline;
+            // Render pipeline: the one the active quality level uses, else the project's default
+            // (what a player at that level renders with; the other levels' are in `quality.levels`).
+            RenderPipelineAsset rp = QualitySettings.renderPipeline != null
+                ? QualitySettings.renderPipeline
+                : GraphicsSettings.defaultRenderPipeline;
             string rpName = rp != null ? ExportContext.GetTypeName(rp) : "builtin";
             JsonNode rpAsset = ctx.MakeReference(rp, null, false, "project.json");
 
@@ -51,7 +54,7 @@ namespace Trino.UnityExport
                 .Set("default_solver_iterations", Physics.defaultSolverIterations)
                 .Set("gravity", JsonHelpers.Vec3(Physics.gravity))
                 .Set("queries_hit_triggers", Physics.queriesHitTriggers)
-                .Set("simulation_mode", JsonHelpers.ToSnakeCase(Physics.simulationMode.ToString()))
+                .Set("simulation_mode", JsonHelpers.EnumSnake(Physics.simulationMode))
                 .Set("sleep_threshold", Physics.sleepThreshold);
 
             // Time

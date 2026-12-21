@@ -321,6 +321,36 @@ namespace Trino.UnityExport
         }
 
         /// <summary>
+        /// The name of an enum value that does not depend on which alias <c>Enum.ToString</c> picks
+        /// (spec §6.3): among the fields with this value the one that is not <c>[Obsolete]</c>, and
+        /// among those the first by ordinal order. A value with no field (a flags combination, an
+        /// undeclared number) is its number as text.
+        /// </summary>
+        public static string EnumName(Enum value)
+        {
+            Type type = value.GetType();
+            long number = Convert.ToInt64(value, CultureInfo.InvariantCulture);
+            string best = null;
+            bool bestObsolete = true;
+            foreach (var field in type.GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static))
+            {
+                if (Convert.ToInt64(field.GetRawConstantValue(), CultureInfo.InvariantCulture) != number) continue;
+                bool obsolete = Attribute.IsDefined(field, typeof(ObsoleteAttribute));
+                if (best == null
+                    || (bestObsolete && !obsolete)
+                    || (bestObsolete == obsolete && string.CompareOrdinal(field.Name, best) < 0))
+                {
+                    best = field.Name;
+                    bestObsolete = obsolete;
+                }
+            }
+            return best ?? number.ToString(CultureInfo.InvariantCulture);
+        }
+
+        /// <summary><see cref="EnumName"/> in lower snake case (a number stays a number).</summary>
+        public static string EnumSnake(Enum value) => ToSnakeCase(EnumName(value));
+
+        /// <summary>
         /// Unity's enum names in lower snake case (docs/unity/EXPORT_FORMAT.md §3.1): a `_` goes before an
         /// upper-case letter that follows a lower-case letter or a digit, and before the last upper-case
         /// letter of a run that a lower-case letter follows; then everything is lower-cased.

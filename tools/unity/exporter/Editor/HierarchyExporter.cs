@@ -27,8 +27,8 @@ namespace Trino.UnityExport
 
             // 2. Assign stable IDs to every GameObject and every Component before serializing
             //    so forward references within the same document resolve locally (§5.2).
-            var usedObjectIds = new HashSet<string>(StringComparer.Ordinal);
-            var usedCompIds = new HashSet<string>(StringComparer.Ordinal);
+            // One set for both: an id names a GameObject or a component, never two things (§5.1).
+            var usedIds = new Dictionary<string, string>(StringComparer.Ordinal);
 
             var identified = new List<UnityEngine.Object>(allObjects.Count * 3);
             var componentsOf = new Dictionary<GameObject, Component[]>(allObjects.Count);
@@ -59,20 +59,28 @@ namespace Trino.UnityExport
             {
                 if (identified[i] is GameObject go)
                 {
-                    if (!usedObjectIds.Add(ids[i]))
+                    if (usedIds.TryGetValue(ids[i], out string firstUse))
                     {
                         ctx.AddDiagnostic("error", "id_collision", $"{scope.DocPath}#{ids[i]}",
-                            $"Duplicate GameObject id '{ids[i]}' on '{paths[go]}'");
+                            $"Duplicate id '{ids[i]}': GameObject '{paths[go]}' and {firstUse}");
+                    }
+                    else
+                    {
+                        usedIds[ids[i]] = $"GameObject '{paths[go]}'";
                     }
                     scope.GameObjectIds[go] = ids[i];
                 }
                 else
                 {
                     var comp = (Component)identified[i];
-                    if (!usedCompIds.Add(ids[i]) || usedObjectIds.Contains(ids[i]))
+                    if (usedIds.TryGetValue(ids[i], out string firstUse))
                     {
                         ctx.AddDiagnostic("error", "id_collision", $"{scope.DocPath}#{ids[i]}",
-                            $"Duplicate Component id '{ids[i]}' ({comp.GetType().FullName}) on '{paths[comp.gameObject]}'");
+                            $"Duplicate id '{ids[i]}': component {comp.GetType().FullName} on '{paths[comp.gameObject]}' and {firstUse}");
+                    }
+                    else
+                    {
+                        usedIds[ids[i]] = $"component {comp.GetType().FullName} on '{paths[comp.gameObject]}'";
                     }
                     scope.ComponentIds[comp] = ids[i];
                     scope.ComponentOwners[comp] = comp.gameObject;
@@ -260,12 +268,26 @@ namespace Trino.UnityExport
                 }
             }
 
-            JsonNode assetRef = sourceRoot != null
-                ? ctx.MakeReference(sourceRoot, null, false, diagWhere)
-                : new JsonObj().Set("missing", true);
+            JsonNode assetRef;
+            if (sourceRoot != null)
+            {
+                assetRef = ctx.MakeReference(sourceRoot, null, false, diagWhere);
+            }
+            else
+            {
+                assetRef = new JsonObj().Set("missing", true);
+                ctx.AddDiagnostic("warning", "missing_reference", diagWhere,
+                    $"The prefab asset of instance '{instRoot.name}' is missing{MissingSourceDetail(instRoot)}: "
+                    + "its overrides are in orphan_modifications.");
+            }
 
-            // Modifications
+            // Modifications (spec §6.2). An override whose target is gone from the asset (Unity keeps it
+            // in the instance with a null target), or is not an object or a component of the asset, has
+            // no place in `modifications`: it would read as an override of the root. It goes to
+            // `orphan_modifications` with one `orphan_override` warning for the instance.
             var modsArr = new JsonArr();
+            var orphansArr = new JsonArr();
+            var orphanProps = new List<string>();
             PropertyModification[] mods = PrefabUtility.GetPropertyModifications(instRoot);
             if (mods != null)
             {
@@ -273,19 +295,32 @@ namespace Trino.UnityExport
                 {
                     PropertyModification m = mods[i];
                     if (m == null) continue;
-                    string targetPath = ComputeTargetPathInAsset(m.target, sourceRoot);
-                    JsonNode targetRef = m.target != null
-                        ? ctx.MakeReference(m.target, null, false, diagWhere)
-                        : JsonNull.Instance;
                     JsonNode objRef = ctx.MakeReference(m.objectReference, scope, false, diagWhere);
-
+                    bool placeable = m.target is GameObject || m.target is Component;
+                    if (!placeable)
+                    {
+                        orphansArr.Add(new JsonObj()
+                            .Set("object", objRef)
+                            .Set("property", m.propertyPath ?? "")
+                            .Set("value", m.value ?? ""));
+                        orphanProps.Add(m.propertyPath ?? "");
+                        continue;
+                    }
                     modsArr.Add(new JsonObj()
                         .Set("object", objRef)
                         .Set("property", m.propertyPath ?? "")
-                        .Set("target", targetRef)
-                        .Set("target_path", targetPath)
+                        .Set("target", ctx.MakeReference(m.target, null, false, diagWhere))
+                        .Set("target_path", ComputeTargetPathInAsset(m.target, sourceRoot))
                         .Set("value", m.value ?? ""));
                 }
+            }
+            if (orphanProps.Count > 0)
+            {
+                string first = string.Join(", ", orphanProps.GetRange(0, Math.Min(3, orphanProps.Count)));
+                ctx.AddDiagnostic("warning", "orphan_override", diagWhere,
+                    $"{orphanProps.Count} override(s) of instance '{instRoot.name}' name an object or component that is not in "
+                    + $"its prefab asset any more ({first}{(orphanProps.Count > 3 ? ", ..." : "")}): "
+                    + "kept in orphan_modifications, with no target.");
             }
 
             // Added objects
@@ -354,8 +389,38 @@ namespace Trino.UnityExport
                 .Set("asset", assetRef)
                 .Set("asset_kind", assetKind)
                 .Set("modifications", modsArr)
+                .Set("orphan_modifications", orphansArr)
                 .Set("removed_components", removedCompsArr)
                 .Set("removed_objects", removedObjectsArr);
+        }
+
+        /// <summary>
+        /// What Unity still knows of a prefab asset that is gone: the GUID and file id its instance
+        /// stores, when they can be read; empty when they cannot.
+        /// </summary>
+        private static string MissingSourceDetail(GameObject instRoot)
+        {
+            try
+            {
+                using (var so = new SerializedObject(instRoot))
+                {
+                    SerializedProperty source = so.FindProperty("m_CorrespondingSourceObject");
+#pragma warning disable CS0618 // the instance id overloads: SerializedProperty has no EntityId value in 6000.3
+                    if (source != null
+                        && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(
+                            source.objectReferenceInstanceIDValue, out string guid, out long fileId)
+                        && !string.IsNullOrEmpty(guid) && guid != "00000000000000000000000000000000")
+                    {
+                        return $" (GUID {guid}, file id {fileId.ToString(CultureInfo.InvariantCulture)})";
+                    }
+#pragma warning restore CS0618
+                }
+            }
+            catch (Exception)
+            {
+                // The instance gives no way to read it: the message says the asset is missing, nothing more.
+            }
+            return "";
         }
 
         /// <summary>
@@ -430,18 +495,18 @@ namespace Trino.UnityExport
                 .Set("ambient_equator", JsonHelpers.Color(RenderSettings.ambientEquatorColor))
                 .Set("ambient_ground", JsonHelpers.Color(RenderSettings.ambientGroundColor))
                 .Set("ambient_intensity", RenderSettings.ambientIntensity)
-                .Set("ambient_mode", JsonHelpers.ToSnakeCase(RenderSettings.ambientMode.ToString()))
+                .Set("ambient_mode", JsonHelpers.EnumSnake(RenderSettings.ambientMode))
                 .Set("ambient_sky", JsonHelpers.Color(RenderSettings.ambientSkyColor))
                 .Set("custom_reflection", ctx.MakeReference(RenderSettings.customReflectionTexture, scope, false, scope.DocPath))
                 .Set("fog", RenderSettings.fog)
                 .Set("fog_color", JsonHelpers.Color(RenderSettings.fogColor))
                 .Set("fog_density", RenderSettings.fogDensity)
                 .Set("fog_end", RenderSettings.fogEndDistance)
-                .Set("fog_mode", JsonHelpers.ToSnakeCase(RenderSettings.fogMode.ToString()))
+                .Set("fog_mode", JsonHelpers.EnumSnake(RenderSettings.fogMode))
                 .Set("fog_start", RenderSettings.fogStartDistance)
                 .Set("reflection_bounces", RenderSettings.reflectionBounces)
                 .Set("reflection_intensity", RenderSettings.reflectionIntensity)
-                .Set("reflection_mode", JsonHelpers.ToSnakeCase(RenderSettings.defaultReflectionMode.ToString()))
+                .Set("reflection_mode", JsonHelpers.EnumSnake(RenderSettings.defaultReflectionMode))
                 .Set("skybox", ctx.MakeReference(RenderSettings.skybox, scope, false, scope.DocPath))
                 .Set("subtractive_shadow_color", JsonHelpers.Color(RenderSettings.subtractiveShadowColor))
                 .Set("sun", ctx.MakeReference(RenderSettings.sun, scope, false, scope.DocPath));

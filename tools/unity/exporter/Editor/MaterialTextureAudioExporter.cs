@@ -302,13 +302,29 @@ namespace Trino.UnityExport
                 }
             }
 
-            string formatStr = tex is Texture2D t2 ? t2.format.ToString() : tex.graphicsFormat.ToString();
+            string formatStr = tex is Texture2D t2
+                ? JsonHelpers.EnumName(t2.format)
+                : JsonHelpers.EnumName(tex.graphicsFormat);
             uint mipCount = (uint)tex.mipmapCount;
 
+            // Width, height, format and mip count are what the importer makes for the Editor's active
+            // build target (spec §4.1 `build_target`, §9.2): say so when that target has settings of
+            // its own, because another target would give other numbers.
+            if (importer != null)
+            {
+                TextureImporterPlatformSettings active = importer.GetPlatformTextureSettings(ctx.ImporterPlatformName);
+                if (active != null && active.overridden)
+                {
+                    ctx.AddDiagnostic("info", "platform_override", diagWhere,
+                        $"Texture '{tex.name}' has import settings of its own for the {ctx.ImporterPlatformName} "
+                        + $"platform (max size {active.maxTextureSize}, format {JsonHelpers.EnumName(active.format)}): "
+                        + "width, height, format and mip_count are as imported for it.");
+                }
+            }
+
             string ext = Path.GetExtension(assetPath ?? "").ToLowerInvariant();
-            bool canCopySource = (ext == ".png" || ext == ".jpg" || ext == ".jpeg")
-                && !string.IsNullOrEmpty(assetPath)
-                && File.Exists(Path.GetFullPath(assetPath));
+            string sourceFile = string.IsNullOrEmpty(assetPath) ? null : ExportContext.PhysicalPath(assetPath);
+            bool canCopySource = CopiedImageExtensions.Contains(ext) && sourceFile != null && File.Exists(sourceFile);
 
             string relImagePath = null;
             string origin = "none";
@@ -320,24 +336,25 @@ namespace Trino.UnityExport
             {
                 string fileName = $"{slug}.{guid}{ext}";
                 relImagePath = $"textures/{fileName}";
-                File.Copy(Path.GetFullPath(assetPath), Path.Combine(texturesDir, fileName), true);
+                File.Copy(sourceFile, Path.Combine(texturesDir, fileName), true);
                 origin = "source";
             }
             else
             {
-                byte[] pngBytes = tex is Texture2D ? ReadbackTextureToPng(tex) : null;
-                if (pngBytes != null)
+                string readbackExt = null;
+                byte[] bytes = tex is Texture2D ? ReadbackTexture(tex, out readbackExt) : null;
+                if (bytes != null)
                 {
-                    string fileName = $"{slug}.{guid}.{fileId}.png";
+                    string fileName = $"{slug}.{guid}.{fileId}.{readbackExt}";
                     relImagePath = $"textures/{fileName}";
-                    File.WriteAllBytes(Path.Combine(texturesDir, fileName), pngBytes);
+                    File.WriteAllBytes(Path.Combine(texturesDir, fileName), bytes);
                     origin = "readback";
                 }
                 else
                 {
                     ctx.AddDiagnostic("warning", "unreadable_texture", diagWhere,
-                        $"No image for texture '{tex.name}' ({tex.GetType().Name}): its source is not a PNG or a JPEG "
-                        + "and it could not be read back");
+                        $"No image for texture '{tex.name}' ({tex.GetType().Name}): its source is not one of "
+                        + "png, jpg, tga, psd, tif, exr or hdr and it could not be read back");
                 }
             }
 
@@ -354,14 +371,32 @@ namespace Trino.UnityExport
                 .Set("width", (uint)width);
         }
 
-        private static byte[] ReadbackTextureToPng(Texture tex)
+        /// <summary>Source image formats copied byte for byte (spec §9.2).</summary>
+        private static readonly HashSet<string> CopiedImageExtensions = new HashSet<string>(StringComparer.Ordinal)
         {
+            ".png", ".jpg", ".jpeg", ".tga", ".psd", ".tif", ".tiff", ".exr", ".hdr",
+        };
+
+        /// <summary>
+        /// The imported pixels as an image file: a PNG, or an EXR for a texture of a float format
+        /// (a PNG would clamp it to 8 bits). <c>extension</c> is the file's, without the dot.
+        /// </summary>
+        private static byte[] ReadbackTexture(Texture tex, out string extension)
+        {
+            extension = "png";
+            bool hdr = UnityEngine.Experimental.Rendering.GraphicsFormatUtility.IsFloatFormat(tex.graphicsFormat)
+                || UnityEngine.Experimental.Rendering.GraphicsFormatUtility.IsHalfFormat(tex.graphicsFormat);
+
             if (tex is Texture2D t2 && t2.isReadable)
             {
                 try
                 {
-                    byte[] direct = t2.EncodeToPNG();
-                    if (direct != null && direct.Length > 0) return direct;
+                    byte[] direct = hdr ? t2.EncodeToEXR() : t2.EncodeToPNG();
+                    if (direct != null && direct.Length > 0)
+                    {
+                        extension = hdr ? "exr" : "png";
+                        return direct;
+                    }
                 }
                 catch { /* fall back to RT blit */ }
             }
@@ -372,18 +407,20 @@ namespace Trino.UnityExport
             }
 
             RenderTexture prev = RenderTexture.active;
-            bool srgb = UnityEngine.Experimental.Rendering.GraphicsFormatUtility.IsSRGBFormat(tex.graphicsFormat);
-            RenderTexture rt = RenderTexture.GetTemporary(tex.width, tex.height, 0, RenderTextureFormat.ARGB32,
+            bool srgb = !hdr && UnityEngine.Experimental.Rendering.GraphicsFormatUtility.IsSRGBFormat(tex.graphicsFormat);
+            RenderTexture rt = RenderTexture.GetTemporary(tex.width, tex.height, 0,
+                hdr ? RenderTextureFormat.ARGBFloat : RenderTextureFormat.ARGB32,
                 srgb ? RenderTextureReadWrite.sRGB : RenderTextureReadWrite.Linear);
             try
             {
                 Graphics.Blit(tex, rt);
                 RenderTexture.active = rt;
-                var copy = new Texture2D(tex.width, tex.height, TextureFormat.RGBA32, false, false);
+                var copy = new Texture2D(tex.width, tex.height, hdr ? TextureFormat.RGBAFloat : TextureFormat.RGBA32, false, false);
                 copy.ReadPixels(new Rect(0, 0, tex.width, tex.height), 0, 0);
                 copy.Apply();
-                byte[] bytes = copy.EncodeToPNG();
+                byte[] bytes = hdr ? copy.EncodeToEXR() : copy.EncodeToPNG();
                 UnityEngine.Object.DestroyImmediate(copy);
+                extension = hdr ? "exr" : "png";
                 return bytes;
             }
             catch
@@ -425,8 +462,8 @@ namespace Trino.UnityExport
             {
                 TextureImporterPlatformSettings ps = ti.GetPlatformTextureSettings(targets[i]);
                 platformsArr.Add(new JsonObj()
-                    .Set("compression", JsonHelpers.ToSnakeCase(ps.textureCompression.ToString()))
-                    .Set("format", ps.format.ToString())
+                    .Set("compression", JsonHelpers.EnumSnake(ps.textureCompression))
+                    .Set("format", JsonHelpers.EnumName(ps.format))
                     .Set("max_size", (uint)ps.maxTextureSize)
                     .Set("overridden", ps.overridden)
                     .Set("target", targets[i]));
@@ -436,11 +473,11 @@ namespace Trino.UnityExport
                 .Set("alpha_is_transparency", ti.alphaIsTransparency)
                 .Set("alpha_source", TextureAlphaSourceName(ti.alphaSource))
                 .Set("aniso", ti.anisoLevel)
-                .Set("compression", JsonHelpers.ToSnakeCase(ti.textureCompression.ToString()))
-                .Set("filter", JsonHelpers.ToSnakeCase(ti.filterMode.ToString()))
+                .Set("compression", JsonHelpers.EnumSnake(ti.textureCompression))
+                .Set("filter", JsonHelpers.EnumSnake(ti.filterMode))
                 .Set("max_size", (uint)ti.maxTextureSize)
                 .Set("mipmaps", ti.mipmapEnabled)
-                .Set("npot_scale", JsonHelpers.ToSnakeCase(ti.npotScale.ToString()))
+                .Set("npot_scale", JsonHelpers.EnumSnake(ti.npotScale))
                 .Set("pixels_per_unit", ti.spritePixelsPerUnit)
                 .Set("platforms", platformsArr)
                 .Set("readable", ti.isReadable)
@@ -448,26 +485,89 @@ namespace Trino.UnityExport
                 .Set("sprite_mode", SpriteModeName(ti.spriteImportMode))
                 .Set("srgb", ti.sRGBTexture)
                 .Set("type", TextureTypeName(ti.textureType))
-                .Set("wrap_u", JsonHelpers.ToSnakeCase(ti.wrapModeU.ToString()))
-                .Set("wrap_v", JsonHelpers.ToSnakeCase(ti.wrapModeV.ToString()))
-                .Set("wrap_w", JsonHelpers.ToSnakeCase(ti.wrapModeW.ToString()));
+                .Set("wrap_u", JsonHelpers.EnumSnake(ti.wrapModeU))
+                .Set("wrap_v", JsonHelpers.EnumSnake(ti.wrapModeV))
+                .Set("wrap_w", JsonHelpers.EnumSnake(ti.wrapModeW));
         }
 
-        public static JsonObj ExportSprite(Sprite sp, string fileId, ExportContext ctx, string diagWhere)
+        /// <summary>
+        /// A sprite (spec §9.2). Its rect, pivot and border are the importer's own, in pixels of the
+        /// source file (<c>source_width</c> × <c>source_height</c> of the texture), so a platform's
+        /// maximum texture size does not move them: <c>Sprite.rect</c> is in imported pixels.
+        /// </summary>
+        public static JsonObj ExportSprite(Sprite sp, string fileId, TextureImporter importer, ExportContext ctx, string diagWhere)
         {
-            Rect r = sp.rect;
+            Rect rect = sp.rect;
+            Vector4 border = sp.border;
             Vector2 pivotNorm = new Vector2(
-                r.width > 0f ? sp.pivot.x / r.width : 0.5f,
-                r.height > 0f ? sp.pivot.y / r.height : 0.5f);
+                rect.width > 0f ? sp.pivot.x / rect.width : 0.5f,
+                rect.height > 0f ? sp.pivot.y / rect.height : 0.5f);
+
+            if (importer != null)
+            {
+                importer.GetSourceTextureWidthAndHeight(out int sw, out int sh);
+                Texture imported = sp.texture;
+                if (sw > 0 && sh > 0 && imported != null)
+                {
+                    bool found = false;
+                    if (importer.spriteImportMode == SpriteImportMode.Single)
+                    {
+                        rect = new Rect(0f, 0f, sw, sh);
+                        border = importer.spriteBorder;
+                        pivotNorm = importer.spritePivot;
+                        found = true;
+                    }
+                    else if (importer.spriteImportMode == SpriteImportMode.Multiple)
+                    {
+#pragma warning disable CS0618 // TextureImporter.spritesheet: the sprite editor's data provider needs another package
+                        SpriteMetaData[] sheet = importer.spritesheet;
+#pragma warning restore CS0618
+                        foreach (SpriteMetaData meta in sheet)
+                        {
+                            if (!string.Equals(meta.name, sp.name, StringComparison.Ordinal)) continue;
+                            rect = meta.rect;
+                            border = meta.border;
+                            pivotNorm = SpritePivot(meta);
+                            found = true;
+                            break;
+                        }
+                    }
+                    if (!found && (imported.width != sw || imported.height != sh))
+                    {
+                        // A polygon sprite, or one the sprite sheet lost: scale the imported rect back.
+                        float kx = (float)sw / imported.width;
+                        float ky = (float)sh / imported.height;
+                        rect = new Rect(rect.x * kx, rect.y * ky, rect.width * kx, rect.height * ky);
+                        border = new Vector4(border.x * kx, border.y * ky, border.z * kx, border.w * ky);
+                    }
+                }
+            }
 
             return new JsonObj()
-                .Set("border", JsonHelpers.Vec4(sp.border))
+                .Set("border", JsonHelpers.Vec4(border))
                 .Set("file_id", fileId)
                 .Set("name", sp.name)
                 .Set("pixels_per_unit", sp.pixelsPerUnit)
                 .Set("pivot", JsonHelpers.Vec2(pivotNorm))
-                .Set("rect", JsonHelpers.Rect(r))
+                .Set("rect", JsonHelpers.Rect(rect))
                 .Set("texture", ctx.MakeReference(sp.texture, null, false, diagWhere));
+        }
+
+        private static Vector2 SpritePivot(SpriteMetaData meta)
+        {
+            switch (meta.alignment)
+            {
+                case (int)SpriteAlignment.TopLeft: return new Vector2(0f, 1f);
+                case (int)SpriteAlignment.TopCenter: return new Vector2(0.5f, 1f);
+                case (int)SpriteAlignment.TopRight: return new Vector2(1f, 1f);
+                case (int)SpriteAlignment.LeftCenter: return new Vector2(0f, 0.5f);
+                case (int)SpriteAlignment.Center: return new Vector2(0.5f, 0.5f);
+                case (int)SpriteAlignment.RightCenter: return new Vector2(1f, 0.5f);
+                case (int)SpriteAlignment.BottomLeft: return new Vector2(0f, 0f);
+                case (int)SpriteAlignment.BottomCenter: return new Vector2(0.5f, 0f);
+                case (int)SpriteAlignment.BottomRight: return new Vector2(1f, 0f);
+                default: return meta.pivot; // Custom
+            }
         }
 
         public static JsonObj ExportAudioClip(
@@ -476,7 +576,9 @@ namespace Trino.UnityExport
             string assetPath,
             string slug,
             string guid,
-            ExportContext ctx)
+            AudioImporter importer,
+            ExportContext ctx,
+            string diagWhere)
         {
             string ext = Path.GetExtension(assetPath ?? "").ToLowerInvariant();
             if (string.IsNullOrEmpty(ext)) ext = ".bin";
@@ -485,10 +587,23 @@ namespace Trino.UnityExport
             string audioDir = Path.Combine(ctx.Options.OutDir, "audio");
             Directory.CreateDirectory(audioDir);
 
-            string srcFull = Path.GetFullPath(assetPath);
+            string srcFull = ExportContext.PhysicalPath(assetPath);
             if (File.Exists(srcFull))
             {
                 File.Copy(srcFull, Path.Combine(audioDir, fileName), true);
+            }
+            else
+            {
+                ctx.AddDiagnostic("warning", "unreadable_asset", diagWhere,
+                    $"The source file of audio clip '{clip.name}' ({assetPath}) is not on disk: it is not in the export.");
+            }
+
+            // Frequency and samples are what the importer makes for the active build target.
+            if (importer != null && importer.ContainsSampleSettingsOverride(ctx.ImporterPlatformName))
+            {
+                ctx.AddDiagnostic("info", "platform_override", diagWhere,
+                    $"Audio clip '{clip.name}' has sample settings of its own for the {ctx.ImporterPlatformName} "
+                    + "platform: frequency and samples are as imported for it.");
             }
 
             return new JsonObj()
@@ -506,14 +621,14 @@ namespace Trino.UnityExport
             AudioImporterSampleSettings ss = ai.defaultSampleSettings;
             return new JsonObj()
                 .Set("ambisonic", ai.ambisonic)
-                .Set("compression_format", JsonHelpers.ToSnakeCase(ss.compressionFormat.ToString()))
+                .Set("compression_format", JsonHelpers.EnumSnake(ss.compressionFormat))
                 .Set("force_to_mono", ai.forceToMono)
                 .Set("load_in_background", ai.loadInBackground)
-                .Set("load_type", JsonHelpers.ToSnakeCase(ss.loadType.ToString()))
+                .Set("load_type", JsonHelpers.EnumSnake(ss.loadType))
                 .Set("preload", ss.preloadAudioData)
                 .Set("quality", ss.quality)
                 .Set("sample_rate_override", ss.sampleRateOverride)
-                .Set("sample_rate_setting", JsonHelpers.ToSnakeCase(ss.sampleRateSetting.ToString()));
+                .Set("sample_rate_setting", JsonHelpers.EnumSnake(ss.sampleRateSetting));
         }
 
         public static JsonObj ExportScriptableObject(ScriptableObject so, string fileId, ExportContext ctx, DocumentScope scope, string diagWhere)
@@ -568,7 +683,7 @@ namespace Trino.UnityExport
                 case TextureDimension.Cube: return "cube";
                 case TextureDimension.Tex2DArray: return "2d_array";
                 case TextureDimension.CubeArray: return "cube_array";
-                default: return JsonHelpers.ToSnakeCase(dim.ToString());
+                default: return JsonHelpers.EnumSnake(dim);
             }
         }
 
@@ -579,21 +694,21 @@ namespace Trino.UnityExport
                 case 0: return "off";
                 case 1: return "front";
                 case 2: return "back";
-                default: return ((CullMode)v).ToString().ToLowerInvariant();
+                default: return v.ToString(CultureInfo.InvariantCulture);
             }
         }
 
         private static string CompareFuncName(int v)
         {
             if (Enum.IsDefined(typeof(CompareFunction), v))
-                return JsonHelpers.ToSnakeCase(((CompareFunction)v).ToString());
+                return JsonHelpers.EnumSnake((CompareFunction)v);
             return v.ToString(CultureInfo.InvariantCulture);
         }
 
         private static string BlendModeName(int v)
         {
             if (Enum.IsDefined(typeof(BlendMode), v))
-                return JsonHelpers.ToSnakeCase(((BlendMode)v).ToString());
+                return JsonHelpers.EnumSnake((BlendMode)v);
             return v.ToString(CultureInfo.InvariantCulture);
         }
 
@@ -604,7 +719,7 @@ namespace Trino.UnityExport
                 case TextureImporterAlphaSource.None: return "none";
                 case TextureImporterAlphaSource.FromInput: return "from_input";
                 case TextureImporterAlphaSource.FromGrayScale: return "from_gray_scale";
-                default: return JsonHelpers.ToSnakeCase(s.ToString());
+                default: return JsonHelpers.EnumSnake(s);
             }
         }
 
@@ -616,7 +731,7 @@ namespace Trino.UnityExport
                 case TextureImporterShape.TextureCube: return "cube";
                 case TextureImporterShape.Texture2DArray: return "2d_array";
                 case TextureImporterShape.Texture3D: return "3d";
-                default: return JsonHelpers.ToSnakeCase(s.ToString());
+                default: return JsonHelpers.EnumSnake(s);
             }
         }
 
@@ -628,7 +743,7 @@ namespace Trino.UnityExport
                 case SpriteImportMode.Single: return "single";
                 case SpriteImportMode.Multiple: return "multiple";
                 case SpriteImportMode.Polygon: return "polygon";
-                default: return JsonHelpers.ToSnakeCase(m.ToString());
+                default: return JsonHelpers.EnumSnake(m);
             }
         }
 
@@ -646,7 +761,7 @@ namespace Trino.UnityExport
                 case TextureImporterType.SingleChannel: return "single_channel";
                 case TextureImporterType.Shadowmask: return "shadowmask";
                 case TextureImporterType.DirectionalLightmap: return "directional_lightmap";
-                default: return JsonHelpers.ToSnakeCase(t.ToString());
+                default: return JsonHelpers.EnumSnake(t);
             }
         }
     }

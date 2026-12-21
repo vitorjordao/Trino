@@ -26,7 +26,10 @@ namespace Trino.UnityExport
             int bindPoseCount = 0;
             JsonArr blendShapesArr = null;
             string binHash = null;
+            bool readable = true;
 
+            // Only the reading of the mesh is guarded: a mesh Unity cannot hand over is one warning. A
+            // failure of the writer (a full disk, a refused permission) is not the mesh's and stops the export.
             try
             {
                 // POS (f32 x 3)
@@ -164,6 +167,7 @@ namespace Trino.UnityExport
                         byte[] bixBytes = new byte[vertCount * maxN * 2];
                         byte[] bwtBytes = new byte[vertCount * maxN * 4];
                         var tmp = new List<BoneWeight1>(maxN);
+                        int unweighted = 0;
 
                         using (var msI = new MemoryStream(bixBytes, true))
                         using (var bwI = new BinaryWriter(msI))
@@ -174,6 +178,7 @@ namespace Trino.UnityExport
                             for (int v = 0; v < vertCount; v++)
                             {
                                 int n = bpv[v];
+                                if (n == 0) unweighted++;
                                 tmp.Clear();
                                 for (int k = 0; k < n; k++) tmp.Add(allWeights[cursor + k]);
                                 cursor += n;
@@ -201,6 +206,13 @@ namespace Trino.UnityExport
 
                         streams.Add(new TuxbStream("BIX ", TuxbElementType.U16, maxN, 0, (uint)vertCount, bixBytes));
                         streams.Add(new TuxbStream("BWT ", TuxbElementType.F32, maxN, 0, (uint)vertCount, bwtBytes));
+                        if (unweighted > 0)
+                        {
+                            // Spec §7.1: such a vertex keeps its `maxN` slots, all of bone 0 with weight 0.
+                            ctx.AddDiagnostic("warning", "unweighted_vertex", diagWhere,
+                                $"{unweighted} vertex(es) of mesh '{mesh.name}' have no bone influence: "
+                                + "their weights are all 0 and they follow no bone");
+                        }
                     }
                 }
 
@@ -265,13 +277,17 @@ namespace Trino.UnityExport
                     }
                 }
 
-                binHash = ctx.Bins.Write(TuxbKind.Mesh, streams);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!(ex is IOException))
             {
                 ctx.AddDiagnostic("warning", "unreadable_mesh", diagWhere,
                     $"Could not read mesh '{mesh.name}': {ex.Message}");
-                binHash = null;
+                readable = false;
+            }
+
+            if (readable)
+            {
+                binHash = ctx.Bins.Write(TuxbKind.Mesh, streams);
             }
 
             var entry = new JsonObj()
@@ -329,11 +345,11 @@ namespace Trino.UnityExport
                 .Set("index_format", IndexFormatName(mi.indexFormat))
                 .Set("material_import_mode", MaterialImportModeName(mi.materialImportMode))
                 .Set("max_bones_per_vertex", (uint)mi.maxBonesPerVertex)
-                .Set("mesh_compression", JsonHelpers.ToSnakeCase(mi.meshCompression.ToString()))
-                .Set("normals", JsonHelpers.ToSnakeCase(mi.importNormals.ToString()))
+                .Set("mesh_compression", JsonHelpers.EnumSnake(mi.meshCompression))
+                .Set("normals", JsonHelpers.EnumSnake(mi.importNormals))
                 .Set("optimize_bones", mi.optimizeBones)
                 .Set("source_avatar", ctx.MakeReference(mi.sourceAvatar, null, false, diagWhere))
-                .Set("tangents", JsonHelpers.ToSnakeCase(mi.importTangents.ToString()))
+                .Set("tangents", JsonHelpers.EnumSnake(mi.importTangents))
                 .Set("use_file_scale", mi.useFileScale)
                 .Set("use_file_units", mi.useFileUnits)
                 .Set("weld_vertices", mi.weldVertices);
@@ -347,7 +363,7 @@ namespace Trino.UnityExport
                 case ModelImporterAnimationType.Legacy: return "legacy";
                 case ModelImporterAnimationType.Generic: return "generic";
                 case ModelImporterAnimationType.Human: return "human";
-                default: return JsonHelpers.ToSnakeCase(t.ToString());
+                default: return JsonHelpers.EnumSnake(t);
             }
         }
 
@@ -383,7 +399,7 @@ namespace Trino.UnityExport
                 case MeshTopology.Lines: return "lines";
                 case MeshTopology.LineStrip: return "line_strip";
                 case MeshTopology.Points: return "points";
-                default: return JsonHelpers.ToSnakeCase(t.ToString());
+                default: return JsonHelpers.EnumSnake(t);
             }
         }
 

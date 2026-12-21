@@ -11,7 +11,7 @@ using UnityEngine.SceneManagement;
 namespace Trino.UnityExport
 {
     /// <summary>
-    /// Entry point for the Trino Unity exporter (trino-unity-export v1).
+    /// Entry point for the Trino Unity exporter (trino-unity-export, version 2).
     /// Batch mode:
     ///   Unity -batchmode -projectPath &lt;proj&gt; -executeMethod Trino.UnityExport.Exporter.Run
     ///         -trinoExportOut &lt;dir&gt; [-trinoExportRoots Assets] [-trinoExportScenes build|all|&lt;list&gt;]
@@ -115,7 +115,8 @@ namespace Trino.UnityExport
                     return $"-trinoExportRoots: '{opts.Roots[i]}' is not a folder of this project";
                 }
             }
-            List<SceneToExport> scenes = DiscoverScenes(opts, out string sceneError);
+            var sceneNotes = new List<DiagnosticEntry>();
+            List<SceneToExport> scenes = DiscoverScenes(opts, sceneNotes, out string sceneError);
             if (sceneError != null) return sceneError;
             string pairError = CheckClipPairs(opts);
             if (pairError != null) return pairError;
@@ -124,6 +125,7 @@ namespace Trino.UnityExport
             if (refused != null) return refused;
 
             var ctx = new ExportContext(opts);
+            ctx.Diagnostics.AddRange(sceneNotes);
 
             // 1. Scenes: each is opened alone, written, and its scene-only rigs sampled while open.
             Debug.Log($"[TrinoExport] {scenes.Count} scene(s)");
@@ -269,9 +271,11 @@ namespace Trino.UnityExport
 
         /// <summary>
         /// The scenes to export: the ones in the build first, in build order, then the others by path.
-        /// `build_index` is the scene's index among the enabled build scenes, -1 outside the build.
+        /// `build_index` is the scene's index among the enabled build scenes that exist, -1 outside the build.
+        /// A scene the Build Settings list as enabled but whose file is gone is skipped with a `missing_scene`
+        /// warning when the build's scenes are asked for (`build`); a scene named by hand must exist.
         /// </summary>
-        private static List<SceneToExport> DiscoverScenes(ExportOptions opts, out string error)
+        private static List<SceneToExport> DiscoverScenes(ExportOptions opts, List<DiagnosticEntry> notes, out string error)
         {
             error = null;
             var paths = new List<string>();
@@ -280,10 +284,21 @@ namespace Trino.UnityExport
                 EditorBuildSettingsScene[] scenes = EditorBuildSettings.scenes;
                 for (int i = 0; i < scenes.Length; i++)
                 {
-                    if (scenes[i].enabled && !string.IsNullOrEmpty(scenes[i].path))
+                    if (!scenes[i].enabled || string.IsNullOrEmpty(scenes[i].path)) continue;
+                    string path = scenes[i].path.Replace('\\', '/');
+                    if (string.IsNullOrEmpty(AssetDatabase.AssetPathToGUID(path)) || !File.Exists(path))
                     {
-                        paths.Add(scenes[i].path.Replace('\\', '/'));
+                        notes.Add(new DiagnosticEntry
+                        {
+                            Severity = "warning",
+                            Code = "missing_scene",
+                            Where = path,
+                            Message = "The Build Settings list this scene as enabled, but its file is not in the project: "
+                                + "it is not exported.",
+                        });
+                        continue;
                     }
+                    paths.Add(path);
                 }
             }
             else if (string.Equals(opts.ScenesMode, "all", StringComparison.OrdinalIgnoreCase))
@@ -315,7 +330,7 @@ namespace Trino.UnityExport
                     error = $"no scene at '{p}' (-trinoExportScenes takes build, all, or project-relative paths split by commas)";
                     return null;
                 }
-                list.Add(new SceneToExport { Path = p, BuildIndex = SceneUtility.GetBuildIndexByScenePath(p) });
+                list.Add(new SceneToExport { Path = p, BuildIndex = BuildIndexOf(p) });
             }
             list.Sort((x, y) =>
             {
@@ -325,6 +340,24 @@ namespace Trino.UnityExport
                 return string.Compare(x.Path, y.Path, StringComparison.Ordinal);
             });
             return list;
+        }
+
+        /// <summary>
+        /// The scene's index among the Build Settings' enabled scenes whose file exists (the index a
+        /// player build gives it), -1 when it is not one of them.
+        /// </summary>
+        private static int BuildIndexOf(string scenePath)
+        {
+            int index = 0;
+            foreach (EditorBuildSettingsScene scene in EditorBuildSettings.scenes)
+            {
+                if (!scene.enabled || string.IsNullOrEmpty(scene.path)) continue;
+                string path = scene.path.Replace('\\', '/');
+                if (string.IsNullOrEmpty(AssetDatabase.AssetPathToGUID(path)) || !File.Exists(path)) continue;
+                if (string.Equals(path, scenePath, StringComparison.Ordinal)) return index;
+                index++;
+            }
+            return -1;
         }
 
         private static bool MatchesOnlyFilter(string assetPath, string filter)
@@ -427,7 +460,7 @@ namespace Trino.UnityExport
         private static string ResolvePathOrGuid(string spec)
         {
             if (string.IsNullOrEmpty(spec)) return null;
-            if (File.Exists(Path.GetFullPath(spec))) return spec.Replace('\\', '/');
+            if (File.Exists(ExportContext.PhysicalPath(spec))) return spec.Replace('\\', '/');
             string byGuid = AssetDatabase.GUIDToAssetPath(spec);
             return string.IsNullOrEmpty(byGuid) ? null : byGuid.Replace('\\', '/');
         }
@@ -688,7 +721,7 @@ namespace Trino.UnityExport
                 for (int i = 0; i < sprites.Count; i++)
                 {
                     string fidStr = sprites[i].fid.ToString(CultureInfo.InvariantCulture);
-                    spArr.Add(MaterialTextureAudioExporter.ExportSprite(sprites[i].obj, fidStr, ctx, $"{assetPath}#{fidStr}"));
+                    spArr.Add(MaterialTextureAudioExporter.ExportSprite(sprites[i].obj, fidStr, importer as TextureImporter, ctx, $"{assetPath}#{fidStr}"));
                 }
                 doc.Set("sprites", spArr);
             }
@@ -749,7 +782,7 @@ namespace Trino.UnityExport
                 {
                     string fidStr = audios[i].fid.ToString(CultureInfo.InvariantCulture);
                     audioArr.Add(MaterialTextureAudioExporter.ExportAudioClip(
-                        audios[i].obj, fidStr, assetPath, slug, guid, ctx));
+                        audios[i].obj, fidStr, assetPath, slug, guid, importer as AudioImporter, ctx, $"{assetPath}#{fidStr}"));
                 }
                 doc.Set("audio", audioArr);
             }
@@ -954,12 +987,13 @@ namespace Trino.UnityExport
                 .Set("assets", assetsArr)
                 .Set("bins", binsArr)
                 .Set("commit", commit != null ? (JsonNode)new JsonStr(commit) : JsonNull.Instance)
+                .Set("build_target", ExportContext.BuildTargetName)
                 .Set("diagnostics", diagArr)
                 .Set("exporter_version", ExportContext.ExporterVersion)
                 .Set("external", extArr)
                 .Set("format", "trino-unity-export")
                 .Set("format_revision", 0u)
-                .Set("format_version", 1u)
+                .Set("format_version", 2u)
                 .Set("product_name", PlayerSettings.productName)
                 .Set("roots", rootsArr)
                 .Set("scenes", scenesArr)

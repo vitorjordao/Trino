@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Reflection;
 using UnityEditor;
 using UnityEngine;
@@ -114,6 +115,15 @@ namespace Trino.UnityExport
             JsonNode value = SerializeValue(prop, targetObj, ctx, scope, diagWhere, seenManagedRefs, out string kind);
             field.Set("kind", kind);
             field.Set("value", value);
+            if (kind == "enum")
+            {
+                // The C# enum's full name, when the field's declared type can be found (`type` is always "Enum").
+                Type enumType = ResolveFieldType(targetObj, prop.propertyPath);
+                if (enumType != null && enumType.IsEnum && !string.IsNullOrEmpty(enumType.FullName))
+                {
+                    field.Set("enum_type", enumType.FullName);
+                }
+            }
             return field;
         }
 
@@ -235,10 +245,17 @@ namespace Trino.UnityExport
                     }
 
                 case SerializedPropertyType.ExposedReference:
-                    kind = "ref";
+                    kind = "exposed_ref";
                     {
-                        UnityEngine.Object objRef = prop.exposedReferenceValue;
-                        return ctx.MakeReference(objRef, scope, false, diagWhere);
+                        // A reference resolved by name through a table the owner provides (a Timeline's
+                        // director): the name and the default, which is what the asset itself stores.
+                        SerializedProperty exposedName = prop.FindPropertyRelative("exposedName");
+                        SerializedProperty defaultValue = prop.FindPropertyRelative("defaultValue");
+                        UnityEngine.Object objRef = defaultValue != null ? defaultValue.objectReferenceValue : null;
+                        bool missing = objRef == null && defaultValue != null && defaultValue.objectReferenceInstanceIDValue != 0;
+                        return new JsonObj()
+                            .Set("default", ctx.MakeReference(objRef, scope, missing, diagWhere))
+                            .Set("exposed_name", exposedName != null ? exposedName.stringValue ?? "" : "");
                     }
 
                 case SerializedPropertyType.AnimationCurve:
@@ -417,8 +434,17 @@ namespace Trino.UnityExport
             HashSet<long> seenManagedRefs)
         {
             long refId = prop.managedReferenceId;
-            if (refId == -2 || string.IsNullOrEmpty(prop.managedReferenceFullTypename))
+            if (refId == -2)
             {
+                return JsonNull.Instance;
+            }
+            if (string.IsNullOrEmpty(prop.managedReferenceFullTypename))
+            {
+                // The reference holds an object (its id is not the null id) whose class was renamed or
+                // deleted: Unity keeps the data but gives no type, so there is nothing to dump (§6.3).
+                ctx.AddDiagnostic("warning", "missing_managed_type", diagWhere,
+                    $"The managed reference '{prop.propertyPath}' (id {refId.ToString(CultureInfo.InvariantCulture)}) "
+                    + "names a class that no longer exists: exported as null");
                 return JsonNull.Instance;
             }
             if (!seenManagedRefs.Add(refId))

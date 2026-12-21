@@ -204,6 +204,25 @@ namespace Trino.UnityExport
             public void Dispose() { _ctx._rootsOnlyDepth--; }
         }
 
+        /// <summary>
+        /// The Editor's active build target as the manifest's <c>build_target</c> (spec §4.1): texture
+        /// and audio import results are the ones this target gets.
+        /// </summary>
+        public static string BuildTargetName => JsonHelpers.EnumName(EditorUserBuildSettings.activeBuildTarget);
+
+        /// <summary>The importers' name for the active build target's platform ("Standalone", "Android"...).</summary>
+        public string ImporterPlatformName => BuildPipeline.GetBuildTargetName(EditorUserBuildSettings.activeBuildTarget);
+
+        /// <summary>
+        /// The file behind an asset path on disk, for a project asset and for one in a package
+        /// (<c>Packages/com.x/...</c> may live in the package cache, not under the project folder).
+        /// </summary>
+        public static string PhysicalPath(string assetPath)
+        {
+            string physical = FileUtil.GetPhysicalPath(assetPath);
+            return string.IsNullOrEmpty(physical) ? Path.GetFullPath(assetPath) : physical;
+        }
+
         public bool HasErrors
         {
             get
@@ -609,6 +628,19 @@ namespace Trino.UnityExport
                 }
                 if (string.IsNullOrEmpty(gitDir)) return null;
 
+                // A linked worktree's .git points at <repo>/.git/worktrees/<name>: its HEAD is there,
+                // but the branches and packed-refs are in the directory `commondir` names.
+                string commonDir = gitDir;
+                string commonFile = Path.Combine(gitDir, "commondir");
+                if (File.Exists(commonFile))
+                {
+                    string rel = File.ReadAllText(commonFile).Trim();
+                    if (rel.Length > 0)
+                    {
+                        commonDir = Path.IsPathRooted(rel) ? rel : Path.GetFullPath(Path.Combine(gitDir, rel));
+                    }
+                }
+
                 string headPath = Path.Combine(gitDir, "HEAD");
                 if (!File.Exists(headPath)) return null;
                 string head = File.ReadAllText(headPath).Trim();
@@ -618,12 +650,15 @@ namespace Trino.UnityExport
                     return head.Length >= 7 ? head : null;
                 }
                 string refName = head.Substring(refPrefix.Length).Trim();
-                string refPath = Path.Combine(gitDir, refName.Replace('/', Path.DirectorySeparatorChar));
-                if (File.Exists(refPath))
+                foreach (string dir in new[] { gitDir, commonDir })
                 {
-                    return File.ReadAllText(refPath).Trim();
+                    string refPath = Path.Combine(dir, refName.Replace('/', Path.DirectorySeparatorChar));
+                    if (File.Exists(refPath))
+                    {
+                        return File.ReadAllText(refPath).Trim();
+                    }
                 }
-                string packedPath = Path.Combine(gitDir, "packed-refs");
+                string packedPath = Path.Combine(commonDir, "packed-refs");
                 if (File.Exists(packedPath))
                 {
                     foreach (string line in File.ReadAllLines(packedPath))

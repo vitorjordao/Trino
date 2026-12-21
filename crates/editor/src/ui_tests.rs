@@ -5265,3 +5265,97 @@ fn palette_slots_and_outlines_in_the_inspector() {
     });
     leave_temp_project(&repo);
 }
+
+/// Physics 2.2 (issue #181) in the viewport's gizmos: a box turned about Y
+/// is drawn as its turned prism (the corners of the engine's exact box),
+/// one that collides as its bounds is drawn as the bounds in the warning
+/// colour, and the Inspector words each collider's path. Needs no GPU: the
+/// pure parts the gizmo passes to the painter.
+#[test]
+fn turned_colliders_draw_turned() {
+    use trino_core::physics::{BoundsReason, ColliderPath};
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let scene =
+        trino_scene::Scene::load(&repo.join("xtask/tests/physics_fixtures/turned.scene.ron"))
+            .unwrap();
+    let resolved = trino_scene::resolve(&scene, &trino_scene::Library::default(), 0.0);
+    let item = |name: &str| {
+        resolved
+            .items
+            .iter()
+            .find(|i| i.name == name)
+            .unwrap_or_else(|| panic!("no entity {name}"))
+    };
+    // The 30° beam: 4 × 2 × 1 m, its centre one metre up.
+    let beam = item("beam-30");
+    let col = beam.collider.unwrap();
+    let ColliderPath::Yawed(y) = col.path(&beam.matrix) else {
+        panic!("a box turned 30° is yawed");
+    };
+    let bounds = col.world_aabb(&beam.matrix);
+    let m = crate::viewport::turned_matrix(&bounds, &y);
+    let (lo, hi) = crate::viewport::turned_local(&bounds, &y);
+    let (hx, hz) = y.half();
+    assert!(
+        (hx - 2.0).abs() < 5e-3 && (hz - 0.5).abs() < 5e-3,
+        "{hx} {hz}"
+    );
+    assert_eq!((lo.y, hi.y), (-1.0, 1.0));
+    let corner = |i: usize| {
+        m.transform_point(trino_core::Vec3::new(
+            if i & 1 == 0 { lo.x } else { hi.x },
+            if i & 2 == 0 { lo.y } else { hi.y },
+            if i & 4 == 0 { lo.z } else { hi.z },
+        ))
+    };
+    let (c30, s30) = (30f32.to_radians().cos(), 30f32.to_radians().sin());
+    // Local (+hx, +hz) goes to centre + hx * (cos, -sin) + hz * (sin, cos).
+    let far = corner(1 | 4);
+    let c = bounds.center();
+    assert!(
+        (far.x - (c.x + 2.0 * c30 + 0.5 * s30)).abs() < 8e-3,
+        "{far:?}"
+    );
+    assert!(
+        (far.z - (c.z - 2.0 * s30 + 0.5 * c30)).abs() < 8e-3,
+        "{far:?}"
+    );
+    // Every corner is inside the bounds and four of them touch two sides:
+    // the prism is the turned box, not the bounds.
+    let mut on_the_xz_bounds = 0;
+    for i in 0..8 {
+        let p = corner(i);
+        let e = 1e-3;
+        assert!(
+            p.x >= bounds.min.x - e
+                && p.x <= bounds.max.x + e
+                && p.z >= bounds.min.z - e
+                && p.z <= bounds.max.z + e,
+            "{p:?} outside {bounds:?}"
+        );
+        let near = |a: f32, b: f32| (a - b).abs() < 8e-3;
+        if near(p.x, bounds.min.x) || near(p.x, bounds.max.x) {
+            on_the_xz_bounds += 1;
+        }
+    }
+    assert_eq!(
+        on_the_xz_bounds, 4,
+        "two ends of the beam reach the X bounds"
+    );
+    // The tilted box and the off-axis ramp are drawn as bounds (warning).
+    for (name, why) in [
+        ("tilted-16", BoundsReason::Tilted),
+        ("ramp-30", BoundsReason::RampOffAxis),
+    ] {
+        let i = item(name);
+        let p = i.collider.unwrap().path(&i.matrix);
+        assert_eq!(p, ColliderPath::Bounds(why), "{name}");
+        let (text, warn) = crate::viewport::path_label(p);
+        assert!(warn && text.contains("bounding box"), "{text}");
+    }
+    let (text, warn) = crate::viewport::path_label(col.path(&beam.matrix));
+    assert!(
+        !warn && text.contains("30.0°") && text.contains("exact"),
+        "{text}"
+    );
+}

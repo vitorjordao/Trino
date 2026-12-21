@@ -226,6 +226,37 @@ impl Collider {
         })
     }
 
+    /// Which path this collider takes in the engine under `world`: the
+    /// single source the tools and the editor report (ADR 0035 §24). It
+    /// mirrors [`Collider::world_solid`] and [`Collider::world_trigger`].
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn path(&self, world: &Mat34) -> ColliderPath {
+        let turn = |half: Vec3| match box_turn(world, half) {
+            BoxTurn::Aligned => Ok(None),
+            BoxTurn::Yawed(y) => Ok(Some(y)),
+            BoxTurn::Tilted => Err(BoundsReason::Tilted),
+            BoxTurn::Sheared => Err(BoundsReason::Sheared),
+        };
+        match self.shape {
+            Shape::Mesh { .. } => ColliderPath::Mesh,
+            Shape::Sphere { .. } | Shape::Capsule { .. } => {
+                ColliderPath::Bounds(BoundsReason::Round)
+            }
+            Shape::Ramp { half, .. } => match turn(half) {
+                Ok(None) => ColliderPath::Wedge,
+                Ok(Some(_)) => ColliderPath::Bounds(BoundsReason::RampOffAxis),
+                Err(why) => ColliderPath::Bounds(why),
+            },
+            Shape::Box { half } => match turn(half) {
+                Ok(Some(y)) => ColliderPath::Yawed(y),
+                Ok(None) if self.trigger => ColliderPath::Trigger,
+                Ok(None) if self.one_way => ColliderPath::OneWay,
+                Ok(None) => ColliderPath::Box,
+                Err(why) => ColliderPath::Bounds(why),
+            },
+        }
+    }
+
     /// The turn of a box collider about Y under `world` (`NONE` for every
     /// other shape and for a box that is aligned, tilted or sheared).
     fn box_yaw(&self, world: &Mat34) -> Yaw {
@@ -237,6 +268,40 @@ impl Collider {
             _ => Yaw::NONE,
         }
     }
+}
+
+/// The path a [`Collider`] takes in the engine under its world matrix
+/// ([`Collider::path`]).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum ColliderPath {
+    /// An aligned solid box: exact and the cheapest.
+    Box,
+    /// A box turned about Y (a solid, a one-way box or a trigger): exact in
+    /// rays, casts, overlaps and triggers.
+    Yawed(Yaw),
+    /// An aligned one-way box.
+    OneWay,
+    /// A ramp on a world axis.
+    Wedge,
+    /// A triangle mesh.
+    Mesh,
+    /// An aligned trigger box.
+    Trigger,
+    /// Collides as its world bounding box, for the stated reason.
+    Bounds(BoundsReason),
+}
+
+/// Why a collider collides as its world bounding box.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BoundsReason {
+    /// Pitch or roll under the entity's matrix.
+    Tilted,
+    /// A turn under a non-uniform parent scale.
+    Sheared,
+    /// A sphere or a capsule: round shapes are their bounds in the world.
+    Round,
+    /// A ramp turned off a world axis (its slope turns to the nearest).
+    RampOffAxis,
 }
 
 /// A local ramp direction under `m`: the world axis it ends up nearest

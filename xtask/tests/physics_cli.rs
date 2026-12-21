@@ -108,6 +108,158 @@ fn check_reports_each_problem_and_fails() {
     );
 }
 
+const TURNED: &str = "xtask/tests/physics_fixtures/turned.scene.ron";
+
+#[test]
+fn check_reports_each_colliders_path() {
+    let o = xtask(&["physics", "check", TURNED, "--json"]);
+    // Warnings do not fail the check, as for every warning today.
+    assert!(o.status.success(), "{}{}", text(&o.stdout), text(&o.stderr));
+    let r = json(&o);
+    assert_eq!(r["ok"], true);
+    let s = &r["scenes"][0];
+    assert_eq!(
+        (s["paths"]["yawed"].as_u64(), s["paths"]["bounds"].as_u64()),
+        (Some(3), Some(2))
+    );
+    let path_of = |name: &str| {
+        s["colliders"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["entity"] == name)
+            .unwrap_or_else(|| panic!("no collider {name}: {s}"))
+            .clone()
+    };
+    let beam = path_of("beam-30");
+    assert_eq!(beam["path"], "yawed");
+    assert!(
+        (beam["yaw_deg"].as_f64().unwrap() - 30.0).abs() < 0.5,
+        "{beam}"
+    );
+    // A turned trigger and a turned one-way box are yawed too.
+    assert_eq!(path_of("zone-45")["path"], "yawed");
+    assert_eq!(path_of("deck-20")["path"], "yawed");
+    assert_eq!(path_of("tilted-16")["reason"], "tilted");
+    assert_eq!(path_of("ramp-30")["reason"], "ramp_off_axis");
+    let issues = s["issues"].as_array().unwrap();
+    let count = |level: &str, part: &str| {
+        issues
+            .iter()
+            .filter(|i| i["level"] == level && i["message"].as_str().unwrap().contains(part))
+            .count()
+    };
+    assert_eq!(
+        count("warning", "collides as its bounding box"),
+        2,
+        "{issues:?}"
+    );
+    assert_eq!(
+        count("info", "exact in rays, casts, overlaps and triggers"),
+        3,
+        "{issues:?}"
+    );
+    // The text form names each yawed and bounds collider.
+    let o = xtask(&["physics", "check", TURNED]);
+    let out = text(&o.stdout);
+    assert!(out.contains("paths: bounds 2, yawed 3"), "{out}");
+    assert!(out.contains("yawed: `beam-30` 30.0°"), "{out}");
+    assert!(out.contains("bounds: `tilted-16` (tilted)"), "{out}");
+}
+
+#[test]
+fn turned_solids_overlap_by_their_footprints_not_their_bounds() {
+    let o = xtask(&[
+        "physics",
+        "check",
+        "xtask/tests/physics_fixtures/turned_overlap.scene.ron",
+        "--json",
+    ]);
+    let r = json(&o);
+    let messages: Vec<&str> = r["scenes"][0]["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["message"].as_str().unwrap())
+        .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("`diag` and `along` overlap")),
+        "{messages:?}"
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|m| m.contains("`diag` and `across` overlap")),
+        "{messages:?}"
+    );
+}
+
+#[test]
+fn queries_answer_with_turned_boxes() {
+    let q = |args: &[&str]| {
+        let mut all = vec!["physics", "query", TURNED];
+        all.extend_from_slice(args);
+        all.push("--json");
+        let o = xtask(&all);
+        assert!(o.status.success(), "{}{}", text(&o.stdout), text(&o.stderr));
+        json(&o)
+    };
+    // A ray along X at mid height meets the 30° beam's long face at x = -1,
+    // not its bounds at x = -2.5 (and not its end face).
+    let r = q(&["--ray", "-5,1,0", "1,0,0"]);
+    assert_eq!(r["hit"]["entity"], "beam-30");
+    assert_eq!(r["hit"]["kind"], "yawed");
+    let t = r["hit"]["t"].as_f64().unwrap();
+    assert!((t - 4.0).abs() < 5e-3, "{r}");
+    let (nx, nz) = (
+        r["hit"]["normal"][0].as_f64().unwrap(),
+        r["hit"]["normal"][2].as_f64().unwrap(),
+    );
+    assert!((nx + 0.5).abs() < 5e-3 && (nz + 0.866).abs() < 5e-3, "{r}");
+    // A capsule inside the beam's long face is pushed out along it.
+    let r = q(&["--penetration", "capsule:0.3,1.2", "-0.5,1,0.6"]);
+    assert_eq!(r["contacts"].as_array().unwrap().len(), 1, "{r}");
+    let d = &r["deepest"];
+    assert_eq!(
+        (d["entity"].as_str(), d["kind"].as_str()),
+        (Some("beam-30"), Some("yawed"))
+    );
+    assert!((d["depth"].as_f64().unwrap() - 0.53).abs() < 5e-3, "{r}");
+    assert!((d["normal"][0].as_f64().unwrap() - 0.5).abs() < 5e-3, "{r}");
+    // Clear of everything: no contact.
+    let r = q(&["--penetration", "sphere:0.3", "-20,1,0"]);
+    assert!(
+        r["deepest"].is_null() && r["contacts"].as_array().unwrap().is_empty(),
+        "{r}"
+    );
+    // The 45° trigger answers for its footprint: (12.3, 1, 0.3) is inside,
+    // (13, 1, 0) is only in its bounds.
+    for (at, inside) in [("12.3,1,0.3", true), ("13.0,1,0.0", false)] {
+        let r = q(&["--overlap", at, "0.1,0.5,0.1"]);
+        assert_eq!(
+            !r["triggers"].as_array().unwrap().is_empty(),
+            inside,
+            "{at}: {r}"
+        );
+    }
+    // The text form of a penetration.
+    let o = xtask(&[
+        "physics",
+        "query",
+        TURNED,
+        "--penetration",
+        "capsule:0.3,1.2",
+        "-0.5,1,0.6",
+    ]);
+    assert!(
+        text(&o.stdout).contains("1 contact(s), deepest `beam-30` (yawed)"),
+        "{}",
+        text(&o.stdout)
+    );
+}
+
 #[test]
 fn queries_answer_like_the_engine() {
     let q = |args: &[&str]| {

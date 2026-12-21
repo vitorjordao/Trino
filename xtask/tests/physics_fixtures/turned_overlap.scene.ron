@@ -1,0 +1,24 @@
+// `cargo xtask physics check` fixture (issue #181): a beam turned 45° whose
+// bounds hold two crates. `across` sits off its long axis, in the empty
+// corner of the bounds (no overlap); `along` sits on it (a real overlap).
+(
+    version: 7,
+    name: "physics_turned_overlap",
+    entities: [
+(
+    name: "diag",
+    transform: (pos: (0.0, 0.5, 0.0), rot: (0.0, 45.0, 0.0), scale: (1.0, 1.0, 1.0)),
+    collider: Some((shape: Box(size: (4.0, 1.0, 0.5)))),
+),
+(
+    name: "across",
+    transform: (pos: (1.2, 0.5, 1.2), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+    collider: Some((shape: Box(size: (1.0, 1.0, 1.0)))),
+),
+(
+    name: "along",
+    transform: (pos: (1.0, 0.5, -1.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+    collider: Some((shape: Box(size: (1.0, 1.0, 1.0)))),
+),
+    ],
+)

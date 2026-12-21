@@ -2621,7 +2621,7 @@ fn outline(
 /// colliders as their triangles, triggers filled, character bodies with
 /// their step height.
 fn colliders(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
-    use trino_core::physics::{Shape, SurfaceKind};
+    use trino_core::physics::{BoundsReason, ColliderPath, Shape, SurfaceKind};
     for item in &input.resolved.items {
         if let Some(ch) = item.character {
             character_gizmo(painter, proj, gizmo::translation(&item.matrix), &ch);
@@ -2636,26 +2636,63 @@ fn colliders(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
             wire_box(painter, proj, &w, Stroke::new(1.0, c::UNLOADED));
             continue;
         }
+        // The path the engine takes (ADR 0035 §24): a box turned about Y is
+        // drawn turned (it is exact), one that collides as its bounds in
+        // the warning colour.
+        let path = col.path(&item.matrix);
+        let bounds_warn = matches!(
+            path,
+            ColliderPath::Bounds(
+                BoundsReason::Tilted | BoundsReason::Sheared | BoundsReason::RampOffAxis
+            )
+        );
+        let turned = match path {
+            ColliderPath::Yawed(y) => Some(turned_matrix(&w, &y)),
+            _ => None,
+        };
         if col.trigger {
+            if let (Some(m), ColliderPath::Yawed(y)) = (&turned, path) {
+                let (lo, hi) = turned_local(&w, &y);
+                filled_prism(painter, proj, m, lo, hi, c::TRIGGER.gamma_multiply(0.16));
+                wire_prism(painter, proj, m, lo, hi, Stroke::new(1.2, c::TRIGGER));
+                continue;
+            }
             filled_box(painter, proj, &w, c::TRIGGER.gamma_multiply(0.16));
-            wire_box(painter, proj, &w, Stroke::new(1.2, c::TRIGGER));
+            let tint = if bounds_warn { c::WARN } else { c::TRIGGER };
+            wire_box(painter, proj, &w, Stroke::new(1.2, tint));
             continue;
         }
         let faint = Stroke::new(1.0, c::COLLIDER.gamma_multiply(0.45));
         match col.shape {
             Shape::Box { .. } if col.one_way => {
                 let s = Stroke::new(1.4, c::ONE_WAY);
-                wire_box(painter, proj, &w, s);
+                if let (Some(m), ColliderPath::Yawed(y)) = (&turned, path) {
+                    let (lo, hi) = turned_local(&w, &y);
+                    wire_prism(painter, proj, m, lo, hi, s);
+                } else {
+                    let s = if bounds_warn {
+                        Stroke::new(1.4, c::WARN)
+                    } else {
+                        s
+                    };
+                    wire_box(painter, proj, &w, s);
+                }
                 let top = Vec3::new(w.center().x, w.max.y, w.center().z);
                 arrow(painter, proj, top, top + Vec3::new(0.0, 0.6, 0.0), s);
             }
             Shape::Box { .. } => {
-                wire_box(
-                    painter,
-                    proj,
-                    &w,
-                    Stroke::new(1.0, c::COLLIDER.gamma_multiply(0.85)),
-                );
+                let s = Stroke::new(1.0, c::COLLIDER.gamma_multiply(0.85));
+                if let (Some(m), ColliderPath::Yawed(y)) = (&turned, path) {
+                    let (lo, hi) = turned_local(&w, &y);
+                    wire_prism(painter, proj, m, lo, hi, s);
+                } else {
+                    let s = if bounds_warn {
+                        Stroke::new(1.2, c::WARN)
+                    } else {
+                        s
+                    };
+                    wire_box(painter, proj, &w, s);
+                }
             }
             Shape::Sphere { .. } | Shape::Capsule { .. } => {
                 wire_box(painter, proj, &w, faint);
@@ -2699,6 +2736,10 @@ fn colliders(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
                     && let SurfaceKind::Ramp(dir) = solid.kind
                 {
                     wedge(painter, proj, &solid.aabb, dir, Stroke::new(1.4, c::RAMP));
+                    // Off the axes or tilted it is its bounds: show them.
+                    if bounds_warn {
+                        wire_box(painter, proj, &w, Stroke::new(1.0, c::WARN));
+                    }
                 }
             }
             Shape::Mesh { mesh, .. } => match input.project.collision_mesh(mesh) {
@@ -2852,12 +2893,39 @@ fn wire_box(painter: &egui::Painter, proj: &Proj, b: &trino_core::Aabb, s: Strok
 
 /// A box's six faces, translucent (trigger volumes).
 fn filled_box(painter: &egui::Painter, proj: &Proj, b: &trino_core::Aabb, fill: Color32) {
+    let id = trino_core::Mat34::IDENTITY;
+    filled_prism(painter, proj, &id, b.min, b.max, fill);
+}
+
+/// The box from `lo` to `hi` (local) under `world`: a turned box's prism.
+fn wire_prism(
+    painter: &egui::Painter,
+    proj: &Proj,
+    world: &trino_core::Mat34,
+    lo: Vec3,
+    hi: Vec3,
+    s: Stroke,
+) {
+    for [p, q] in gizmo::box_lines(proj, world, [lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]) {
+        painter.line_segment([p, q], s);
+    }
+}
+
+/// [`wire_prism`]'s six faces, translucent.
+fn filled_prism(
+    painter: &egui::Painter,
+    proj: &Proj,
+    world: &trino_core::Mat34,
+    lo: Vec3,
+    hi: Vec3,
+    fill: Color32,
+) {
     let p = |x: bool, y: bool, z: bool| {
-        Vec3::new(
-            if x { b.max.x } else { b.min.x },
-            if y { b.max.y } else { b.min.y },
-            if z { b.max.z } else { b.min.z },
-        )
+        world.transform_point(Vec3::new(
+            if x { hi.x } else { lo.x },
+            if y { hi.y } else { lo.y },
+            if z { hi.z } else { lo.z },
+        ))
     };
     let faces = [
         [
@@ -2903,6 +2971,74 @@ fn filled_box(painter: &egui::Painter, proj: &Proj, b: &trino_core::Aabb, fill: 
             painter.add(egui::Shape::convex_polygon(pts, fill, Stroke::NONE));
         }
     }
+}
+
+/// What the Inspector says about the path a collider takes (ADR 0035 §24),
+/// and whether it is a warning.
+pub(crate) fn path_label(path: trino_core::physics::ColliderPath) -> (String, bool) {
+    use trino_core::physics::{BoundsReason, ColliderPath};
+    match path {
+        ColliderPath::Box => ("Path: aligned box, exact".into(), false),
+        ColliderPath::OneWay => ("Path: aligned one-way box, exact".into(), false),
+        ColliderPath::Trigger => ("Path: aligned trigger box, exact".into(), false),
+        ColliderPath::Wedge => ("Path: ramp on a world axis, exact".into(), false),
+        ColliderPath::Mesh => ("Path: triangle mesh".into(), false),
+        ColliderPath::Yawed(y) => {
+            let (ax, az) = y.axis();
+            (
+                format!(
+                    "Path: box turned {:.1}° about Y, exact in rays, casts, overlaps and \
+                     triggers (the character controller meets its bounds)",
+                    (-az).atan2(ax).to_degrees()
+                ),
+                false,
+            )
+        }
+        ColliderPath::Bounds(BoundsReason::Round) => (
+            "Path: round shape, collides as its bounding box".into(),
+            false,
+        ),
+        ColliderPath::Bounds(why) => (
+            format!(
+                "Path: collides as its bounding box ({}): {}",
+                match why {
+                    BoundsReason::Tilted => "tilted",
+                    BoundsReason::Sheared => "sheared",
+                    _ => "ramp off the world axes",
+                },
+                "use a Ramp or a Mesh collider"
+            ),
+            true,
+        ),
+    }
+}
+
+/// The world matrix of a turned box's frame: its centre (the bounds'
+/// centre) and its local X and Z axes ([`trino_core::physics::Yaw`]).
+pub(crate) fn turned_matrix(
+    bounds: &trino_core::Aabb,
+    y: &trino_core::physics::Yaw,
+) -> trino_core::Mat34 {
+    let (ax, az) = y.axis();
+    let c = bounds.center();
+    trino_core::Mat34 {
+        m: [
+            [ax, 0.0, -az, c.x],
+            [0.0, 1.0, 0.0, c.y],
+            [az, 0.0, ax, c.z],
+        ],
+    }
+}
+
+/// The corners of a turned box in its own frame: its halves along the turn
+/// and the bounds' vertical half.
+pub(crate) fn turned_local(
+    bounds: &trino_core::Aabb,
+    y: &trino_core::physics::Yaw,
+) -> (Vec3, Vec3) {
+    let (hx, hz) = y.half();
+    let hy = bounds.half().y;
+    (Vec3::new(-hx, -hy, -hz), Vec3::new(hx, hy, hz))
 }
 
 fn ring(painter: &egui::Painter, proj: &Proj, c0: Vec3, u: Vec3, v: Vec3, r: f32, s: Stroke) {

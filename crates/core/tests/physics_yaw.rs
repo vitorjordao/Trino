@@ -660,3 +660,59 @@ fn yawed_one_way_boxes_stop_casts_from_above_only() {
     let rest = go(feet, v(0.0, 1.7, 0.0), v(0.0, 1.0, 0.0)).unwrap();
     assert!(!rest.inside && rest.t == 0.0);
 }
+
+/// `Collider::path` names the path every collider takes, matching what
+/// `world_solid` and `world_trigger` build.
+#[test]
+fn a_collider_names_its_path() {
+    use trino_core::physics::{BoundsReason as Why, ColliderPath as P, RampDir};
+    let one = v(1.0, 1.0, 1.0);
+    let boxc = Collider::solid_box(v(1.0, 0.5, 2.0));
+    let turned = yaw_matrix(0.52, one, Vec3::ZERO);
+    let tilt = Mat34::from_rotation_scale_translation(v(0.29, 0.0, 0.0), one, Vec3::ZERO);
+    // A parent scaled (3, 1, 1) above a turned child shears it.
+    let shear = Mat34::from_rotation_scale_translation(Vec3::ZERO, v(3.0, 1.0, 1.0), Vec3::ZERO)
+        .mul(&yaw_matrix(0.5, one, Vec3::ZERO));
+    assert_eq!(boxc.path(&Mat34::IDENTITY), P::Box);
+    assert_eq!(
+        boxc.path(&yaw_matrix(core::f32::consts::FRAC_PI_2, one, Vec3::ZERO)),
+        P::Box,
+        "a quarter turn is aligned"
+    );
+    assert!(matches!(boxc.path(&turned), P::Yawed(y) if close(y.radians(), 0.52, 8e-3)));
+    assert_eq!(boxc.path(&tilt), P::Bounds(Why::Tilted));
+    let oneway = Collider {
+        one_way: true,
+        ..boxc
+    };
+    assert_eq!(oneway.path(&Mat34::IDENTITY), P::OneWay);
+    assert!(matches!(oneway.path(&turned), P::Yawed(_)));
+    let trig = Collider {
+        trigger: true,
+        ..boxc
+    };
+    assert_eq!(trig.path(&Mat34::IDENTITY), P::Trigger);
+    assert!(matches!(trig.path(&turned), P::Yawed(_)));
+    assert_eq!(trig.path(&tilt), P::Bounds(Why::Tilted));
+    let ramp = Collider {
+        shape: Shape::Ramp {
+            half: v(1.0, 0.5, 2.0),
+            dir: RampDir::PosZ,
+        },
+        ..boxc
+    };
+    assert_eq!(ramp.path(&Mat34::IDENTITY), P::Wedge);
+    assert_eq!(ramp.path(&turned), P::Bounds(Why::RampOffAxis));
+    assert_eq!(ramp.path(&tilt), P::Bounds(Why::Tilted));
+    let sphere = Collider {
+        shape: Shape::Sphere { radius: 1.0 },
+        ..boxc
+    };
+    assert_eq!(sphere.path(&turned), P::Bounds(Why::Round));
+    assert_eq!(boxc.path(&shear), P::Bounds(Why::Sheared));
+    // And the path agrees with what the world holds.
+    for m in [Mat34::IDENTITY, turned, tilt] {
+        let yawed = matches!(boxc.path(&m), P::Yawed(_));
+        assert_eq!(boxc.world_solid(&m).unwrap().is_yawed(), yawed);
+    }
+}

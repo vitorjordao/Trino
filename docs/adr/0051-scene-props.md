@@ -81,6 +81,22 @@ A reference to an entity a *platform* leaves out (a variant that disables it) is
 that platform only: `scene check` prints it as `[n64] ...`, and each platform's bake numbers
 the nodes its own way.
 
+**One rule for a bad reference, at every stage.** It is an error (`Resolved::props_errors`,
+also in `warnings`), and what is baked in its place is **unset** (`u32::MAX`), element by
+element: the field and its type stay, and a list keeps its length and its good elements. The
+rule holds whether the stage that finds it is the visit (a relative path outside a prefab) or
+the link (nothing, several, a sprite-only entity), so one bad element never drops a list or a
+field. `scene check`, the bake and `scene export` all refuse a scene that has such an error on
+the platform they run for (the same message): the unset value exists only so a tool that shows
+the scene anyway (the editor) has a value to show.
+
+**A prefab names its own parts relative to its root.** A path from the scene root written
+inside a prefab (`lamp-1/lamp/post` in the prefab `lamp`) names one entity of the scene, so
+every instance would point at the first instance's part. It is an error that names the
+prefab, the part and the key and suggests the `./` form; there is no case where it is the
+intent (a prefab that must point outside itself takes the target from an override on the
+instance).
+
 ### 4. Typed, and checked at authoring time
 
 `scene check` (and `scene export`, and the editor's problem list) report each of these as an
@@ -93,11 +109,22 @@ error that starts with the entity's name:
   tests), and a prefab instance's override that changes a field's type, sets a key the
   prefab does not have, or targets a part without props (the override is refused and the
   prefab's value stays);
-- no kind, an empty key, a non-finite number, an empty asset path.
+- no kind, an empty key, a non-finite number, an empty asset path, more than 256 fields;
+- an **`Asset` that names no asset**: every `Asset` and `Assets` value, on scene entities, prefab
+  parts and overrides, as each platform resolves them, must be a path the asset manifest
+  declares (or a model impostor). A typo, an asset never added to the manifest and a prefab path
+  (prefabs have no handle) fail `scene check` with the entity path, the key and the path. They
+  also count as assets the scene uses where their entity sits, so the group rule of `assets
+  check` (an asset must be in a group the scene loads there) applies to them like to a drawn
+  model; the RAM budgets are per group and follow;
+- an absolute path inside a prefab (3).
 
 There is no project-level schema yet (a kind declared once, with each key's type). Until
-the Inspector (#175) has one to show, the first writer of a kind defines it. That keeps the
-format free of a registry the games would each have to link.
+the Inspector (#175) has one to show, the first writer of a kind defines it. "First" is the
+file's depth-first order **within one scene**; a kind's key typed differently in two scenes
+of a project is therefore an error of its own, found by `scene check` over the project's
+scenes (it names both). The schema moves to the kind with #175, which ends the order
+dependence. That keeps the format free of a registry the games would each have to link.
 
 ### 5. The format: version bump and migration
 
@@ -114,7 +141,7 @@ format free of a registry the games would each have to link.
 
   | the scene has | written as | proof |
   |---|---|---|
-  | no turned box, no props | v9, byte for byte as before turned boxes existed | `no_props_golden.rs::a_scene_without_props_bakes_as_it_did_before` (bytes written by `main`), `tscn_ladder.rs::a_scene_with_no_turned_box_and_no_props_is_v9` |
+  | no turned box, no props | v9, byte for byte as before turned boxes existed | `no_props_golden.rs::a_scene_without_props_bakes_as_it_did_before` (bytes written by `main`, SHA-256 in the test's doc), `tscn_ladder.rs::a_scene_with_no_turned_box_and_no_props_is_v9` |
   | turned boxes, no props | v10, exactly what the physics 2.2 writer wrote | `tscn_ladder.rs::a_scene_with_a_turned_box_is_the_v10_blob_the_physics_writer_wrote` (bytes written by that branch's writer) |
   | props, with or without turned boxes | v11: v10's layout plus the props pointer | `tscn_ladder.rs::props_make_it_v11_with_or_without_turned_boxes_and_the_physics_is_v10s` |
 
@@ -142,10 +169,15 @@ format free of a registry the games would each have to link.
 ### 6. The Rust export writes the same bytes
 
 `scene export` appends, for a scene with props, `pub static PROPS_BYTES: [u8; N]` and
-`pub static PROPS: PropsSection<'static> = PropsSection::new(&PROPS_BYTES)`, with a comment per
-node (`// node 127 "gameplay/warp-pad" kind "warp": to: -> node 128, ...`). A scene
-without props gets nothing new: the generated file is the file it was. The export is a
-byte table, not code per field, so no second decoder is linked into the N64 and the code
+`pub static PROPS: PropsSection<'static> = PropsSection::new(&PROPS_BYTES).for_nodes(NODES.len())`,
+with a comment per node (`// node 127 "gameplay/warp-pad" kind "warp": to: -> node 128, ...`).
+**Every module has `PROPS`**: a scene with none (or one whose propped entities a platform's
+variant leaves out) ends with `PROPS = PropsSection::EMPTY` and no byte table, so `pub use
+scene_n64::PROPS` compiles whichever platform and scene a game exports, and the TSCN of a scene
+without props is still v9, byte for byte (only the exported text gains those lines).
+`for_nodes` bounds the table to the exported nodes as `BakedScene::props_section` is bounded to
+the blob's: what `PROPS.props(i).node()` and `get_ref` return always indexes `NODES`. The export
+is a byte table, not code per field, so no second decoder is linked into the N64 and the code
 size does not grow with the number of fields. `PropsSection::new` is a `const fn` that
 trusts the bytes (they came from the exporter); the reads stay bounds-checked.
 `the_section_the_tscn_carries_is_the_one_codegen_writes` proves both forms carry the same bytes.
@@ -163,13 +195,28 @@ Every count and offset from the file is checked before it is indexed, in two lay
 - **Every read** is bounds-checked, with checked arithmetic. A damaged section answers `None`
   and cannot panic: counts are clamped to what the bytes hold (a lying header cannot make a
   loop longer than the data). `BakedScene::props_section` builds the reader for the scene's
-  node count, so an entity reference past the nodes reads as unset: what `get_ref` returns
-  can always index the scene's nodes, validated or not. A pointer outside the blob gives an empty
-  reader.
+  node count, so an entry whose node is past the nodes is skipped (`entry`, `iter` and `props`
+  never return it) and an entity reference past the nodes reads as unset: what `Props::node` and
+  `get_ref` return can always index the scene's nodes, validated or not. A key or kind over 255
+  bytes is damage too (skipped), so a lookup costs at most 255 bytes per field. A pointer outside
+  the blob gives an empty reader.
 - **`PropsSection::parse` / `parse_for(bytes, node_count)`**, and `BakedScene::validate_props`
   over a blob, validate in one pass: the exact length, UTF-8, booleans 0 or 1, entries ascending,
   node and reference indices below the node count. Tools, the PC host, the tests and the fuzz
   target call it.
+
+  **Validation is linear, because it refuses what the writer never writes.** A crafted blob can
+  make fields and lists overlap, so a validator that follows them takes time quadratic in the
+  length (a few MiB: minutes). The writer (`trino_scene::props::write_section`) appends whole
+  strings to the pool and a list's words when it writes its field, so the validator requires
+  exactly that: the pool is UTF-8 as a whole (checked once; a string is two bounds and two char
+  boundaries), lists follow one another in field order and fill the word area (none overlaps),
+  unused payload words are zero, a node has at most 256 fields with distinct, non-empty keys
+  of at most 255 bytes (a binary search over its sorted keys), the kind is non-empty, and a float
+  is finite. Work is at most the length plus 2 559 steps per field; `PropsSection::validation_steps`
+  counts it and `crates/core/tests/props_validation_work.rs` holds crafted blobs to that bound
+  (steps, not a clock). The tests also prove the two ends meet: whatever the writer writes
+  validates, and the writer refuses what the validator does.
 
 `parse` does **not** look at the section, on purpose. Code is heap on the N64, whose 4 MB
 tier has under 7 KB of headroom (issue #210), and `apps/n64` links castle64's self-test (which
@@ -191,6 +238,9 @@ blobs from anywhere else.
 Tests: a truncated section is refused at every length, an out-of-range node or reference index, damaged counts and offsets, a huge
 list count that must not overflow or allocate. The TSCN fuzz target walks every entry, field
 and list element (`crates/fuzz/src/core_targets.rs`), with a v11 seed (`fuzz/seeds/tscn/props_v11`, a turned box and props).
+A `props` fuzz target feeds raw bytes to `PropsSection` (three writer seeds: empty, one of every
+type, lists) and holds the promise `parse` makes: when it accepts the bytes, every entry, field
+and list element reads back, and no index is past the node count.
 
 ### 8. The showcase
 
@@ -201,14 +251,39 @@ once at reset by node index, and the hero stepping on the pad is put at the exit
 `the_warp_pad_reads_its_authored_props` covers the three fields; `check_baked` compares the
 baked section with the code's. The `EntityStore`'s capacity went 128 to 130 for the two markers.
 
+**What the showcase's props add to the base N64** (issue #210), counted from the code, not
+measured on a ROM. Sizes are the host's (`size_of`), which the console's smaller pointers can
+only shrink; the 312-byte `Entity` slot is AGENTS.md's N64 number. The RDRAM headroom of the
+base tier was under 7 KB on `main`, and the physics branch this one is stacked on moves it too.
+
+| what | where | bytes |
+|---|---|---|
+| 2 more `EntityStore` slots (`CAPACITY` 128 to 130): 2 x 312, plus 2 x 2 of generations | heap (`ShowcaseGame` is boxed) | 628 |
+| `warp: Option<Warp>` in `ShowcaseGame` | heap | 24 |
+| 2 more `SceneNode`s in `NODES_N64` (at most 384 each) | static, in RDRAM | up to 768 |
+| `PROPS_BYTES` and `PROPS` | static | 116 + 16 to 24 |
+| the baked showcase blob: 2 nodes x 312 (`TSCN_NODE_BYTES`), the props pointer (8), the section (116) and the two new names (about 35) | ROM; heap too if the platform's `blob()` copies it | about 800 |
+| the reader's and the warp's code, host proxy | `.text` in RDRAM | 2 972 |
+| two more solids' worth of stack in `controller_physics` (2 x (44 + 28)) | stack, per call | 144 |
+
+That is **about 0.65 KB of heap for certain and 5.3 KB of RDRAM in all** if the blob is
+copied, against under 7 KB of headroom. Not margin to spend. The decision is left to the N64
+CI job when this branch is pushed: if it fails on memory, the warp pad's N64 part goes behind
+the project's convention for steps left out on the N64 (`#[cfg(target_os = "none")]` where the
+castle64 self-test steps are, a pinned hash, and the `TRINO_STEP:... left out on the N64` log
+line), as `TRIG_HASH` did in PR #208; the props reader, the table and the `PROPS` constant
+stay (they are what the type-check and the host tests need).
+
 ## Consequences
 
 - A game keeps its authored data in the scene, and the editor and the Unity importer (#173)
   have a target for a script's Inspector fields.
 - `DrawItem::exported()` is also true for an entity with props, so a marker with no model and
   no collider can carry data.
-- `Scene::asset_refs` includes `Asset` fields, so `scene check` and the asset budgets see
-  them.
+- `Asset` fields are checked: `scene check` refuses a path the manifest does not declare, and
+  `assets check` counts them as used where their entity sits (4). What stays outside: a game
+  that loads an asset by a hash it computes itself is not seen. `cargo xtask assets check` and
+  the editor's scene settings run the same `groups::scene_problems`, so they report it too.
 - Option C of ADR 0049 stays closed as to **behaviour**: no components with logic, no
   scheduler, no run-time registration. This is data a game reads; the game's own systems
   stay functions it calls from `update`.
@@ -218,6 +293,8 @@ baked section with the code's. The `EntityStore`'s capacity went 128 to 130 for 
 
 ## Not done
 
+- **Measuring the N64 ROM's heap with the props** (above): the table counts bytes from the code;
+  no ROM was linked or run.
 - **The Inspector and gizmos (#175)** and **the Unity importer (#173)**: this is the data
   model and the format only. Neither is started.
 - **A project-level schema** (a kind declared once, with keys, types and defaults).

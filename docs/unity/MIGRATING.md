@@ -359,6 +359,10 @@ A Unity level is geometry plus hundreds of numbers typed into Inspectors: this p
 speed, that vine's length, which door this key opens. In Trino these are an entity's
 `props` (ADR 0051): one `kind` (the name of the script that reads them) and typed fields.
 
+**Unverified:** this mapping was written from the two engines' data models, not checked
+against a real Unity project. Expect the first port to find types and cases it does not
+list; send what it finds back to this section.
+
 ```ron
 props: Some((
     kind: "patrol",
@@ -373,8 +377,12 @@ props: Some((
 | Unity Inspector field | `PropValue` |
 |---|---|
 | `int` / `float` / `bool` / `string` | `I32` / `F32` / `Bool` / `Text` |
-| `Vector2` / `Vector3` / `Color` | `Vec2` / `Vec3` / `Color` (four bytes, r g b a) |
-| a prefab, clip, texture or sound reference | `Asset("path/without/extension")` |
+| `Vector2` / `Vector3` | `Vec2` / `Vec3` |
+| `Color32` | `Color` (four bytes, r g b a): 1:1 |
+| `Color` (floats, often HDR above 1) | `Color`, **lossy**: clamp each channel to 0..1 and round it to 8 bits, so an HDR intensity is lost. Keep it as an `F32` next to the `Color` when the game needs it |
+| a clip, texture, mesh or sound reference | `Asset("path/without/extension")` (a path the manifest declares: `scene check` refuses any other) |
+| a **prefab** reference | **Not** an `Asset`: prefabs are flattened at the bake and the game has no handle to instantiate one. Use an `Entity` that points at a part of the scene made from that prefab, or a `Text`/`I32` key into a table in the game that spawns it |
+| a ScriptableObject reference | No equivalent: use an `I32` or `Text` key into a table in the game's code (data tables, [#184](https://github.com/vitorjordao/Trino/issues/184)) |
 | a `GameObject`, `Transform` or component reference in the same scene | `Entity("path/from/the/scene/root")` |
 | `List<T>` / `T[]` of the above | the plural: `F32s`, `Vec3s`, `Entities`, ... |
 
@@ -386,6 +394,32 @@ props: Some((
   error that names the entity. Unity's references survive a rename and these do not
   (`scene check` tells you the next time it runs), so give the entities you point at
   stable, unique names.
+- **A GameObject with several scripts has one `kind`.** An entity has one `props`. Give
+  each script its own child entity (a name like `Door/lock`, `Door/hinge`) with that
+  script's `kind` and fields, and point at the child when another entity needs it; or,
+  when the scripts are one behaviour in the game, merge their fields under one `kind`
+  with a prefix per script (`lock_open`, `hinge_speed`). Do not rely on the order of two
+  kinds on one object: there is none.
+- **A `GameObject` or component reference** both become the node's index: the referenced
+  component's type is lost, so the game must know what lives there.
+- **Types with no field type, and what to do:**
+
+  | Unity type | In Trino |
+  |---|---|
+  | `long`, `ulong` | two `I32` (high, low), or `Text` if it is an id |
+  | `uint`, `byte`, `short` | `I32` (check the range) |
+  | `double` | `F32` (precision is lost; keep large coordinates relative to an entity) |
+  | `Vector2Int`, `Vector3Int` | `Vec2`, `Vec3` (exact below 2^24) |
+  | `Vector4`, `Rect`, `Bounds` | `F32s` (4 floats; 6 for `Bounds`: center, size) |
+  | `Quaternion` | `Vec3` of Euler angles in degrees, or place the entity: its transform already carries rotation |
+  | `LayerMask` | `I32` holding the bits; Trino's layers are not Unity's, so map each bit |
+  | `AnimationCurve`, `Gradient` | `Vec2s` of (time, value) keys (tangents are lost), or a table in the game |
+  | an array of structs | one list per member (struct of arrays), all the same length |
+  | a ScriptableObject reference | a key into a table in the game (above) |
+  | `enum` | `I32`, or `Text` when the name matters |
+- **A prefab instance's override cannot add keys.** It sets the value of a key the prefab
+  part already has, with the same type. A Unity instance that adds a component, or a field
+  the prefab never had, needs that field in the prefab first (give it a default there).
 - **A reference to something in another scene** has no equivalent: write the other scene's
   name and the entity's name as two text fields and resolve them when the scene loads.
 - **A field's type is checked** against the other entities of the same kind: a `speed` that
@@ -398,8 +432,9 @@ props: Some((
 - **Not yet:** the Inspector that shows and edits them
   ([#175](https://github.com/vitorjordao/Trino/issues/175)) and the importer that writes
   them from a Unity scene ([#173](https://github.com/vitorjordao/Trino/issues/173)).
-  There is no project-wide schema either: the first entity of a kind defines each key's
-  type.
+  There is no project-wide schema either: until #175, the first entity of a kind defines
+  each key's type, and `scene check` reads every scene of the project to refuse a kind
+  whose key has another type in another scene.
 - Nested structs, enums and `UnityEvent`s are not a field type: use one field per member,
   an int for an enum, and a game-side table for events.
 

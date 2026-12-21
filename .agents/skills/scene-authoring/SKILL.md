@@ -259,11 +259,16 @@ props: Some((
   `find` sees them). Inside a prefab instance the path goes through the instance and the
   prefab root: `lamp-1/lamp/bulb`. In a prefab, `./post` is the part of the same
   instance, `.` its root. `""` is unset. An unknown name, an ambiguous one, an entity the scene
-  does not export (sprite-only, hidden, or left out on a platform) is an error.
+  does not export (sprite-only, hidden, or left out on a platform) is an error, and reads as
+  unset (element by element in a list) wherever a tool shows the scene anyway; `scene check`,
+  the bake and `scene export` refuse it. Inside a prefab write `./x`, never a path from the
+  scene root (it would point every instance at one entity: an error naming the prefab).
 - **`scene check` errors** (each starts with the entity's name): a broken reference, a
   duplicate key, a key whose type differs from the same key of the same kind elsewhere (the
   first entity defines it), a prefab override that changes a field's type or sets a key
-  the prefab lacks, no kind, an empty key, a NaN or infinity.
+  the prefab lacks, no kind, an empty key, a NaN or infinity, an `Asset` the manifest does not
+  declare (a prefab path is not an asset), and a kind's key typed differently in another
+  scene of the project.
 - **Prefab overrides:** `(target: "bulb", props: [(key: "rate", value: F32(9.0))])`: a value of
   an existing key, same type.
 - **Baked:** a scene with props bakes as TSCN v11 (the writer picks the lowest version that holds the

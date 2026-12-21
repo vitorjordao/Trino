@@ -14,6 +14,7 @@ explain the engine by topic and link the detailed material instead of repeating 
 | [COOKBOOK.md](COOKBOOK.md) | you know what you want and need the API: decision tables and recipes whose code is copied from the engine's sources (a test keeps them equal) |
 | [unity/README.md](unity/README.md) | you come from Unity: what is the same in the editor (navigation, tools, menus), what each Unity concept is called here, with pictures and short clips |
 | [unity/MIGRATING.md](unity/MIGRATING.md) | you have a game in Unity and want it here as it is: the steps (record references, bring the content, port the code and the tests, prove parity), what works today and what is an open issue |
+| [unity/EXPORT_FORMAT.md](unity/EXPORT_FORMAT.md) | you read or write a Unity export: the neutral format (`trino-unity-export` v1) the Unity exporter writes and `cargo xtask unity check-export` validates. Installing and running the exporter: [tools/unity/README.md](../tools/unity/README.md) |
 | [ENTITIES.md](ENTITIES.md) | you are deciding where gameplay state lives: fixed game structs, `EntityStore`, scenes as nodes, rollback and hot reload, why there is no dynamic ECS |
 
 ## Guides

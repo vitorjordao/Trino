@@ -28,12 +28,14 @@ mod fxmesh;
 mod mesh;
 pub mod scalar;
 mod world;
+mod yaw;
 pub use cells::*;
 pub use controller::*;
 pub use fxmesh::*;
 pub use mesh::*;
 pub use scalar::{Box3, Fx, MeshQuery, MeshSupport, Scalar, V3};
 pub use world::*;
+pub use yaw::*;
 
 /// Axis-aligned box in world space (Y-up).
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -208,13 +210,28 @@ impl Collider {
             aabb,
             layer: self.layer,
             kind,
+            yaw: self.box_yaw(world),
         })
     }
 
     /// The trigger volume of a trigger collider.
     pub fn world_trigger(&self, world: &Mat34) -> Option<Solid> {
-        self.trigger
-            .then(|| Solid::new(self.world_aabb(world), self.layer))
+        self.trigger.then(|| Solid {
+            yaw: self.box_yaw(world),
+            ..Solid::new(self.world_aabb(world), self.layer)
+        })
+    }
+
+    /// The turn of a box collider about Y under `world` (`NONE` for every
+    /// other shape and for a box that is aligned, tilted or sheared).
+    fn box_yaw(&self, world: &Mat34) -> Yaw {
+        match self.shape {
+            Shape::Box { half } => match box_turn(world, half) {
+                BoxTurn::Yawed(y) => y,
+                _ => Yaw::NONE,
+            },
+            _ => Yaw::NONE,
+        }
     }
 }
 

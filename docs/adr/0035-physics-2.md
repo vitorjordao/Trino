@@ -1,6 +1,8 @@
 # ADR 0035 — Physics 2.0: a broadphase, shape casts, triggers, a character controller, ramps and mesh colliders, a fixed-point mode
 
 - Status: accepted (2026-10-25); extended by Physics 2.1 (2026-11-02, GitHub #115, §10–§15)
+  and by Physics 2.2 (2026-12-21, GitHub #181, §16–§24: decided, the measurements of §23
+  come with the implementing PR)
 - Issue: GitHub #66
 - Supersedes: nothing. `trino_core::physics` keeps `Aabb`, `move_aabb`, `raycast` and
   `overlapping` unchanged; this adds to it.
@@ -56,6 +58,8 @@ Not chosen:
   - A Y-aligned capsule is a sphere against the box grown along Y by its half segment.
   - A box against a box is a ray against the Minkowski sum.
   - A shape that starts inside reports `inside` and the way out.
+    (Superseded in part by §19: that normal is a hint without a depth, zero for a box
+    and for a centre inside the solid; the way out is `penetration`.)
   - Ramps and one-way boxes are cast against as their box. A ray hits a ramp's slope
     (Cyrus–Beck over the wedge's seven planes).
 - **`TriggerTracker<N>`** records (body, trigger) pairs per frame:
@@ -98,7 +102,8 @@ Not chosen:
   - **Walkable ramps.** The walk lifts the body within the slope's rise, plus the skin.
   - **Steep ramps** (past the body's `max_slope_tan`) are walls. A body landed on one
     slides downhill and is not grounded.
-  - **Turning.** A ramp turned with its entity picks the nearest world direction (exact
+  - **Turning.** (Still true after §17: only boxes turn exactly.) A ramp turned with
+    its entity picks the nearest world direction (exact
     for quarter turns).
 - **Mesh colliders (`Shape::Mesh { mesh, half }`).** `mesh` is the blob
   `collision/<model>`, a `TCOL`:
@@ -255,6 +260,9 @@ The 500-solid venue (400 × 400 m, four layers, a floor), and castle64's hub fra
   - grid buffers baked into TSCN;
   - per-cell physics for scene streaming (BACKLOG P2 #11).
 - **Unmeasured:** real hardware (as with every number here).
+- **Superseded by Physics 2.2 (§16–§24):** a box turned about Y no longer collides as
+  its bounding box in rays, casts, overlaps and triggers (§17, §18); an overlap has a
+  depth and a direction (§19); the baked section is TSCN v10's (§20).
 
 ## Physics 2.1 (GitHub #115)
 
@@ -339,7 +347,8 @@ The 500-solid venue (400 × 400 m, four layers, a floor), and castle64's hub fra
   a Stay, never a second Enter; one that left meanwhile is an Exit. Held pairs take
   room in the tracker: size `N` for the live pairs plus the held ones. A full tracker
   drops a held pair (counted in `dropped`) silently, and it comes back as an Enter.
-- **The section.** The bake gathers the nodes' colliders (`gather_nodes`), sorts them by
+- **The section.** (TSCN v10 adds a table of turned boxes after it, §20.) The bake
+  gathers the nodes' colliders (`gather_nodes`), sorts them by
   cell, grids each cell at `grid_cell_size` and writes the result (`write_section`)
   after the data table. The environment's last 8 bytes point to it (TSCN v9).
   `BakedPhysics::decode` gives the parts back, gridded as baked (`StaticWorld::from_raw`
@@ -427,3 +436,297 @@ The 500-solid venue (400 × 400 m, four layers, a floor), and castle64's hub fra
   scan. The branch's hub step runs with step height and snap on (§14), and the hub
   scene draws the landing's two blocks (+2 RSP draws, +24 triangles).
 - **Not measured:** real hardware (no flashcart or 3DS here).
+
+## Physics 2.2 (GitHub #181)
+
+### 16. Context: what a ported level needs, and what was measured
+
+Found by the Unity → Trino study of a shipped 2.5D platformer (GitHub #170). Two gaps:
+a `Box` under a turned entity collides as its world bounding box (`Collider::world_aabb`),
+and a shape that starts inside a solid gets no depth (and often no direction), so a
+game-side body cannot leave a log, a gate or a platform that moved into it.
+
+Measured before deciding:
+
+- **The content.** Of the game's 1 209 scene box colliders, 54 sit under a rotation that
+  is not a quarter turn. **52 are turned about Y only** (5 of them triggers, on a ring
+  and round curves); 2 are tilted, each about one world axis by ~16.5° (two ramps).
+  Colliders inside prefab instances and those made at run time are not in the count.
+- **The queries are `f32` only.** `world.rs`, `cells.rs`, `convex.rs` and `mesh.rs` have
+  no `Scalar` in them. `Fx` exists in the controller, its `Surface<S>` and `FxMesh`,
+  nowhere else: no ray, cast, overlap or trigger test runs in fixed point today.
+- **The entity's matrix already carries the turn.** A TSCN node stores its 3×4 world
+  matrix and a local collider; scene RON has `transform.rot`. Only two places flatten
+  it: `Collider::world_solid` / `world_trigger`, and the baked section's 28-byte solid
+  record (a box and nothing else).
+- **A turn about Y written alone gives exact zeros** in the matrix
+  (`Mat34::from_rotation_scale_translation` skips sin/cos for a `+0.0` angle), and the
+  core's `sin` gives ~1e-6 at a quarter turn (its error is ~1e-4 elsewhere).
+- **Who reads `Solid::aabb` as "the box":** the grid (`span`, `grid_shape`,
+  `grid_cell_size`), `Probe::Bounds`, the controller (`From<&Solid> for Surface<f32>`),
+  `CellWorld::cells_under`, `physics check`, the editor's gizmos, castle64.
+- **Existing content:** the repository's scenes have five boxes turned off the axes
+  (`scenes/showcase.scene.ron`: three crates, two rocks). The showcase moves on
+  `move_aabb` over `&[Aabb]` and its optional controller on `level_solids`; neither
+  path changes (§17). No test pins a TSCN's bytes; the pins are the five
+  `PHYSICS_*` hashes of the self-test.
+- **The base N64.** `Solid` is 28 bytes. The self-test already leaves the exact casts out
+  on the N64 (§15): their code is heap there.
+
+### 17. A box turned about Y (`Yaw`)
+
+- **Decision: yaw only.** A solid or trigger box may be turned about the world's Y
+  axis. `Solid` gains `yaw: Yaw` (16 bytes; `Solid` becomes 44):
+  - `Yaw` holds the unit XZ direction of the box's local X axis (`ax`, `az`; its local Z
+    axis is `(-az, ax)`) and the half extents along both (`half_x`, `half_z`);
+  - `Yaw::NONE` (`az == 0`) is an axis-aligned box, tested as before, bit for bit;
+  - the fields are private and canonical: `ax > 0`, `|az| <= ax` (the angle lies in
+    (−45°, 45°], quarter turns folded by swapping the halves), so equal boxes have
+    equal bits and `ax >= 0.707`.
+- **`Solid::aabb` keeps its meaning: the bounds.** For a turned box it is the box's
+  world bounding box, as today. Its Y range is the box's own. The box's centre is the
+  bounds' centre. Everything that does not know about turns (the grid, the controller,
+  `cells_under`, a game's own code) sees today's bounding box: a superset, never a
+  wrong shape.
+- **A turned solid is its turned box cut by its bounds.** Every exact test starts with
+  the bounds test and never reports a contact outside them. The two differ only by
+  rounding, and the cut is what makes "the grid registers a solid by its bounds"
+  airtight (§21).
+- **From an entity** (`box_turn(&Mat34, half) -> BoxTurn`, used by `world_solid` and
+  `world_trigger` for `Shape::Box`, one-way boxes included):
+  - `Aligned`: the turn's `|az| <= 1e-4` after folding. Today's path and bits.
+  - `Yawed(Yaw)`: the Y column is vertical and the X and Z columns are horizontal and
+    perpendicular (each within 1e-4 of the column's length). `ax, az` is the X column's
+    direction, the halves are the collider's times the columns' lengths (so the box
+    matches what the renderer draws with the same matrix). The bounds stay
+    `world_aabb`'s.
+  - `Tilted` (pitch or roll) and `Sheared` (a turn under a non-uniform parent scale):
+    the bounding box, as before. `physics check` names them (§22).
+- **From code:** `Solid::yawed(center, half, yaw_radians, layer)` for a game's moving
+  solids (the same sense as `transform.rot.y`), and `Solid::with_yaw`.
+- **Ramps, spheres and capsules as level solids** are untouched: a ramp turns to the
+  nearest world direction (§4), round colliders are their box (the module's rule).
+- **The controller** converts a `Solid` by its bounds, as before, on both scalars. Its
+  course hashes cannot move. A body of the engine's controller meets a turned box as
+  its bounding box; `physics check` says so per collider.
+
+### 18. Queries against a turned box
+
+All of them move the query into the box's frame (`d = p − centre`,
+`local = (d.x·ax + d.z·az, p.y, −d.x·az + d.z·ax)`: four products per point, on
+differences, so the magnitudes are the box's, not the level's), run the existing
+axis-aligned test on the local box `(±half_x, aabb.min.y..aabb.max.y, ±half_z)`, and
+turn the normal back. A turn about Y is an isometry that keeps Y: distances, `t` and a
+Y-capsule's axis are unchanged.
+
+| Query | Algorithm | Extra cost over the aligned box |
+|---|---|---|
+| Ray (`ray_solid`) | slab test on the bounds; on a hit, the slab test (`ray_box`) in the local frame; `t = max(local, bounds)`; face normal turned back (exact: `±(ax, az)`, `±(−az, ax)`, `±Y`) | none for a ray that misses the bounds; else 12 products and a second slab test |
+| Sphere cast | `cast_one` in the local frame (§2's faces, edge cylinders and corners) | 12 products |
+| Y-capsule cast | the same: the capsule is still a Y-capsule in the box's frame, so it is a sphere against the local box grown along Y | 12 products |
+| Box cast | swept separating axes over five axes: Y, X, Z, `(ax, az)`, `(−az, ax)`. Two boxes that share the Y axis have no other: the edge cross products are these five. Entry is the latest over the axes, the normal that axis against the motion; ties keep the first axis in that order | ~30 products, 5 quotients; cheaper than the round shapes |
+| `overlaps_aabb` (and every `Probe::Aabb`) | the bounds test already separates on X, Y and Z; then the two turned axes | 12 products |
+| `overlaps_shape` | box: as above; round: the closest-point test in the local frame | 4–12 products |
+| Triggers | `TriggerTracker::track`, `CellWorld::track` call `Solid::overlaps_aabb` (they compared bounds); `track_in` already did | as `overlaps_aabb` |
+
+- **Y-capsules need no new algorithm** because of §17's yaw-only decision. Under a
+  full orientation the capsule tilts in the box's frame: the sum of a box and a tilted
+  segment has up to 14 faces (past `convex.rs`'s 6), or the cast becomes GJK with
+  conservative advancement, whose iteration count and tolerance become part of the
+  determinism contract. Neither fits the base N64, where §10's casts already do not.
+- **`inside`** behaves as for an aligned box (§2), its hint turned back. `ShapeHit`
+  does not change, so `PHYSICS_CAST_HASH` keeps its bits.
+- **One-way boxes** turn too: `one_way_takes` reads the top only.
+- **Fixed point: nothing new, and why.** No query exists in `Fx` (§16), and the
+  controller keeps the bounds, so both scalars agree by construction. What a Q16.16
+  version would cost is recorded for the follow-up (§24): `ax`, `az` round to 2⁻¹⁶
+  (an angle error under 2.2e-5 rad, 1 mm at 45 m); a local coordinate is two products
+  of a difference with a value ≤ 1, so it never overflows and loses at most 2 ulp
+  (3e-5); the sphere tests square differences, which keeps §5's range (~150 units);
+  the guard is the same as here, the bounds test first.
+
+### 19. Penetration: how deep and which way out
+
+- **A separate query.** `ShapeHit` keeps its layout and its bits. `inside` still means
+  "overlapping at the start"; its normal is a hint (§2). The way out is:
+
+  ```rust
+  pub struct Penetration {
+      /// Which solid (statics, then dynamics) or, from a mesh, which triangle.
+      pub index: usize,
+      /// Unit, out of the solid: the shape moved by `normal * depth` touches it.
+      pub normal: Vec3,
+      pub depth: f32,
+  }
+  impl Solid { pub fn penetration(&self, shape: CastShape, c: Vec3) -> Option<(Vec3, f32)>; }
+  pub fn penetration_solids(shape: CastShape, c: Vec3, mask: u16, solids: &[Solid],
+      out: &mut [Penetration]) -> usize;                    // the reference scan
+  // StaticWorld, World and CellWorld:
+  pub fn penetration(&self, shape: CastShape, c: Vec3, mask: u16,
+      out: &mut [Penetration]) -> usize;
+  pub fn deepest(found: &[Penetration]) -> Option<Penetration>;
+  impl MeshInstance<'_> { pub fn penetration(&self, shape: CastShape, c: Vec3) -> Option<Penetration>; }
+  pub fn penetration_mesh_scan(shape: CastShape, c: Vec3, mesh: &MeshInstance) -> Option<Penetration>;
+  ```
+
+  The world queries follow `overlap_shape`: ascending by index, the lowest kept in a
+  short buffer, the count returned, grid equal to scan. `Some` exactly when
+  `overlaps_shape` is true (the query calls it first), except one-way boxes.
+- **Sphere and Y-capsule against a box** (aligned, or turned: in the local frame). With
+  `g` the box grown along Y by the capsule's half segment (the capsule is a sphere
+  against `g`, exactly: the Minkowski sum) and `q` the point of `g` closest to the
+  centre `p`:
+  - `|p − q|² > 1e-12`: the centre is outside. `normal = (p − q)/|p − q|`,
+    `depth = r − |p − q|`.
+  - otherwise the centre is inside: the nearest face, `depth = distance to it + r`.
+- **Box against a box.** Each separating axis `n` gives two candidates, `+n` with
+  `depth = R − d·n` and `−n` with `R + d·n` (`R` the sum of both boxes' radii along `n`,
+  `d` the centres' difference). The smallest wins. Aligned: three axes (the six faces).
+  Turned: §18's five. The penetration depth of two convex shapes is reached on a face
+  of their Minkowski difference, and those faces' normals are exactly these axes, so it
+  is the minimum translation.
+- **Ties, and a centre exactly inside:** candidates are compared with `<` in a fixed
+  order, so the first of equal depths wins: `+Y, −Y, −X, +X, −Z, +Z`, then the turned
+  axes `−u, +u, −w, +w`. A sphere at a cube's exact centre is pushed up.
+- **Ramps** (their wedge, extruded for a capsule, §10's `Convex`): round shapes by
+  `Convex::closest` when the centre is outside, by the nearest face plane (`+ r`) when
+  inside, the first face in the polytope's list on ties; a box by the smallest overlap
+  over `Convex::axes` (the same axes as §10's box cast).
+- **One-way boxes report none.** A body passing up through one overlaps it on purpose.
+- **Meshes: one contact per mesh, the deepest triangle's** (the lowest triangle on
+  ties; the BVH equals the brute force). Per triangle, with `n` its winding normal,
+  `s` the centre's signed distance from its plane and `e = seg·|n.y|`:
+  - the centre in front of its closest point `q` on the triangle (extruded by the
+    capsule's half segment): `normal = (c − q)/|c − q|`, `depth = r − |c − q|`;
+  - the centre on, inside or behind: `normal = n`, `depth = r + e − s`. A triangle
+    pushes toward its front, so a body that sank past a floor comes back up. (Casts
+    stay two-sided, §10.) The two cases meet continuously over the face;
+  - a box: the smallest overlap over the triangle's axes; when that points behind the
+    triangle, `n` with `depth = h·|n| − s`.
+- **Several contacts** (two solids, a floor and a wall of a mesh) are not merged into
+  one vector: the minimum translation out of a union is not a convex problem, and a
+  sum of normals double-counts coplanar triangles. A game resolves the deepest, moves,
+  and asks again (four rounds settle a corner): the order is fixed (the deepest, then
+  the lowest index), so every target takes the same path. `docs/COOKBOOK.md` has the
+  loop.
+
+### 20. Formats
+
+- **Scene RON, prefabs, the node record, the codegen:** unchanged. The turn is the
+  entity's `transform.rot`, and a node already stores its matrix.
+- **TSCN v10.** Only the physics section changes (§13):
+  - its header's reserved `u16` becomes the count of turned boxes;
+  - after the `u16` table come that many 20-byte records, ascending:
+    `u32 index` (a solid, or `solids + k` for trigger `k`), `f32 ax, az, half_x, half_z`;
+  - the 28-byte solid record still holds the bounds, so the grids are stored as before.
+- **Boxes are stored as boxes, never split.** A turned box in a grid is one reference
+  per cell its bounds meet (at 45° a long box takes up to twice the cells of its real
+  footprint; a query rejects it on the bounds or the two turned axes).
+- **The migration (ADR 0005 §3).** A v9 blob parses as a v10 one with no turned boxes
+  (its reserved field is 0): its boxes keep the bounds they were baked with until the
+  scene is rebaked. A v8 blob gathers its nodes at load and gets the turns. Older ones
+  are refused.
+- **A scene without a turned box bakes the same bytes as v9 but for the version
+  word.** A test pins the interior scene's section (its FNV from before the change).
+- **Validation at parse:** the table fits, indices ascend and are in range, the four
+  floats are finite. A damaged record cannot index anything: the tests are arithmetic.
+  The existing fuzz target (`physics_section`) covers it and calls the new queries.
+
+### 21. Determinism and the contracts
+
+- **Grid equals scan.** A solid is in the cells of its bounds; the walk and the
+  candidate visit are unchanged. Because a turned solid is cut by its bounds (§17), a
+  ray's hit lies in a cell that lists it, and a cast is refused when the swept bounds
+  do not touch the solid's bounds, in the scan and in the grid alike.
+  `physics_world.rs` and `physics_casts.rs` extend their 500-solid venues with turned
+  boxes (a third of the solids, one-way ones included) for rays, overlaps, shape
+  overlaps, casts and penetrations, short buffers included; `physics_cells.rs` does
+  the same over random cell masks.
+- **Cross-target bits.** The new code uses `+ − × ÷`, comparisons and the core's `sqrt`,
+  `sin` and `cos`; no `f32::sqrt`, no `mul_add` (the standing rule).
+- **Pinned hashes.** The five existing ones must not move (`PHYSICS_HASH`,
+  `PHYSICS_FX_HASH`, `PHYSICS_CAST_HASH`, `PHYSICS_FX_MESH_HASH`,
+  `PHYSICS_CELLS_HASH`). Two are added in `castle64::selftest`:
+  - `PHYSICS_YAW_HASH`, in the `physics` step on every target, the N64 included: rays,
+    box overlaps and trigger events over the venue with its solids turned;
+  - `PHYSICS_YAW_CAST_HASH`, in the `physics casts` step: sphere, capsule and box casts
+    and penetrations against turned boxes, a ramp and the rock. It runs where §15's
+    casts run (PC, the Web, Azahar). On the N64 it is left out for the same reason
+    unless the base console's heap gate still passes with it.
+- **`f32` against `Fx`:** nothing new to compare (§18).
+
+### 22. Tools and the editor
+
+- **`physics check`** lists, per collider, the path it takes: `box`, `yawed` (with its
+  angle), `one-way`, `wedge`, `mesh`, `trigger`, or `bounds` with the reason (`tilted`,
+  `sheared`, `round`, `ramp turned off the axes`), and counts them (`paths` in
+  `--json`). `bounds: tilted` and `sheared` are warnings that name the fix (a `Ramp`,
+  or a `Mesh` prism). A `yawed` solid carries the note that the engine's controller
+  meets its bounds. The "overlapping static solids" check tests turned boxes exactly.
+- **`physics query`**: `--ray`, `--cast` and `--overlap` answer with turned boxes;
+  `--penetration <shape> x,y,z` lists the contacts and the deepest.
+- **The editor** draws a turned collider as its turned box and a `bounds` one as its
+  bounding box in the warning colour (it drew world boxes). The Inspector shows the
+  path under Collider.
+
+### 23. Measurements (the implementing PR fills the table; these are the budgets)
+
+- **The scene.** §8's 500-solid venue with every solid but the floor turned by
+  `(i % 11 + 1) × 7.5°` in place (the same array: the N64's stack), re-gridded.
+- **Where it prints.** The `physics` step, after `TRINO_PHYSICS_COST:`:
+  `TRINO_PHYSICS_YAW_COST: solids= rays= rays_scan_us= rays_grid_us= overlaps_us=`.
+- **Budgets on the N64** (ares, mean over the 8 code layouts of §15):
+  - the turned venue's scanned rays within 1.5× the aligned venue's, its gridded rays
+    within 2× (the step fails past 2× and 3×: beyond layout noise);
+  - §15's rows within their min–max band plus 5 % (`Solid` grew from 28 to 44 bytes);
+  - the base console's heap gate (`check_heap`, 128 KB) passes.
+- **Also reported:** `size_of::<Solid>()`, the self-test ELF's `.text` against main's,
+  the cast and penetration times on Azahar.
+
+### 24. Not in this change
+
+- **Fully oriented boxes (pitch and roll).** 2 of the 54 measured boxes, both ramps: a
+  `Ramp`, or a `Mesh` prism from the importer (GitHub #173). The capsule's cost is in
+  §18. Follow-up when a game shows the need.
+- **The controller against turned boxes, on both scalars.** `move_body` resolves one
+  axis at a time against axis-aligned faces; `MeshQuery` has no ceiling, so a turned
+  beam cannot ride that route. It needs its own surface kind, option-gated, with new
+  course hashes. Follow-up; it is also where `Fx` would first meet a turned box.
+- **Queries in fixed point** (rays, casts, overlaps, triggers, penetrations in `Fx`):
+  none exists for any shape. Follow-up with #67's needs.
+- **Turned ramps and turned capsules.** Ramps keep §4's nearest direction; `CastShape`
+  and `Shape::Capsule` stay Y-aligned.
+- **Bodies that rotate at run time.** A game may rebuild `Solid::yawed` each frame for
+  a dynamic solid; nothing sweeps the rotation, and a static grid is not re-gridded.
+- **A capsule controller.** §11 stands. A game's capsule body is built on `shape_cast`
+  and `penetration`.
+- **`TriggerTracker::track` for round bodies.** `overlap_shape` and `touch` do it.
+- **A one-way box that pushes a body out**, and a merged multi-contact resolver in the
+  core (§19).
+
+Not chosen:
+
+- **A quaternion or 3×3 per solid:** 28–36 more bytes on every solid, the tilted
+  capsule's cost, and 2 boxes of 54 to show for it.
+- **A side table of turns beside the solids:** `Solid` would stay 28 bytes, and every
+  API that takes `&[Solid]` (the reference scans, dynamics, triggers, `SolidSource`)
+  would need a second slice.
+- **The local box in `aabb` with the bounds computed on demand** (36 bytes): code that
+  reads `aabb` without knowing about turns would see an unturned box, a wrong shape
+  instead of a superset.
+- **Recovering the halves from the bounds and the angle:** singular at 45°.
+- **Turned boxes as 12-triangle meshes at import:** the BVH, ~100 µs a triangle in a
+  cast on the consoles (§10), no trigger volumes, no dynamic solids.
+- **`ShapeHit` with a depth:** it moves `PHYSICS_CAST_HASH`, and a cast keeps the
+  lowest index among the solids it starts inside, not the deepest.
+- **Splitting a turned box into aligned boxes in the grid:** not exact.
+
+### Consequences (Physics 2.2)
+
+- A level's turned boxes and trigger volumes collide where they are drawn, on every
+  target, for the price of the bounds test plus a dozen products.
+- `Solid` is 44 bytes: 8 KB more for a 500-solid level, 16 bytes more per solid in a
+  game's state.
+- The engine's controller and its queries disagree on a turned box (bounds against
+  the real faces) until the controller follow-up. `physics check` reports it.
+- TSCN is v10; v9 and v8 blobs load.

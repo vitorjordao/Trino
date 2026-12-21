@@ -20,9 +20,10 @@
 
 use super::controller::{RampDir, SurfaceKind};
 use super::convex::{Convex, one_way_takes};
+use super::yaw::Yaw;
 use super::{Aabb, RayHit, ray_box};
 use crate::math::Vec3;
-use crate::math3d::{sqrt, to_i32};
+use crate::math3d::{cos, sin, sqrt, to_i32};
 
 /// Every layer: the mask of a query that ignores layers.
 pub const LAYER_ALL: u16 = 0xFFFF;
@@ -35,10 +36,17 @@ pub const LAYER_ALL: u16 = 0xFFFF;
 /// overlap.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Solid {
+    /// The solid's bounds: its box when it is not turned, the turned box's
+    /// bounding box when [`yaw`](Solid::yaw) is set. The grid, the
+    /// controller and everything that does not know about turns read it.
     pub aabb: Aabb,
     /// Layer bits (a solid usually has one set).
     pub layer: u16,
     pub kind: SurfaceKind,
+    /// The turn about Y of a box (Physics 2.2): [`Yaw::NONE`] for every
+    /// other solid. Rays, shape casts, overlaps and triggers test the real
+    /// box, cut by `aabb` (ADR 0035 §17).
+    pub yaw: Yaw,
 }
 
 impl Solid {
@@ -47,6 +55,7 @@ impl Solid {
             aabb,
             layer,
             kind: SurfaceKind::Solid,
+            yaw: Yaw::NONE,
         }
     }
 
@@ -55,6 +64,7 @@ impl Solid {
             aabb,
             layer,
             kind: SurfaceKind::OneWay,
+            yaw: Yaw::NONE,
         }
     }
 
@@ -63,7 +73,49 @@ impl Solid {
             aabb,
             layer,
             kind: SurfaceKind::Ramp(dir),
+            yaw: Yaw::NONE,
         }
+    }
+
+    /// A box of half extents `half` around `center`, turned by `yaw`
+    /// radians about Y in the sense of `transform.rot.y` (local X goes to
+    /// `(cos, 0, -sin)`). Its `aabb` is the turned box's bounding box. A
+    /// quarter turn is an aligned box with the halves swapped.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn yawed(center: Vec3, half: Vec3, yaw: f32, layer: u16) -> Solid {
+        let (y, hx, hz) = Yaw::fold(cos(yaw), -sin(yaw), half.x, half.z);
+        let h = if y.is_none() {
+            Vec3::new(hx, half.y, hz)
+        } else {
+            let (ex, ez) = y.bounds_half();
+            Vec3::new(ex, half.y, ez)
+        };
+        Solid {
+            aabb: Aabb::from_center_half(center, h),
+            layer,
+            kind: SurfaceKind::Solid,
+            yaw: y,
+        }
+    }
+
+    /// This solid turned by `yaw`, whose halves are the box's own: the
+    /// bounds are recomputed around `aabb`'s centre, keeping its Y range.
+    /// [`Yaw::NONE`] leaves the solid as it is.
+    pub fn with_yaw(mut self, yaw: Yaw) -> Solid {
+        if !yaw.is_none() {
+            let c = self.aabb.center();
+            let (ex, ez) = yaw.bounds_half();
+            let ey = self.aabb.half().y;
+            self.aabb = Aabb::from_center_half(c, Vec3::new(ex, ey, ez));
+        }
+        self.yaw = yaw;
+        self
+    }
+
+    /// Is it a box turned off the axes?
+    #[inline]
+    pub fn is_yawed(&self) -> bool {
+        !self.yaw.is_none()
     }
 
     #[inline]

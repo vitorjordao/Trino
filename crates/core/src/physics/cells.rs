@@ -39,6 +39,7 @@
 use super::controller::{RampDir, SurfaceKind};
 use super::scalar::MeshQuery;
 use super::world::{Probe, dynamics_into, shape_dynamics};
+use super::yaw::Yaw;
 use super::{
     Aabb, CastShape, Collider, MeshInstance, RayHit, ShapeHit, Solid, StaticWorld, TriggerTracker,
     merge_hit,
@@ -705,6 +706,7 @@ fn get_solid(b: &[u8], at: usize) -> Solid {
         aabb,
         layer: get_u16(b, at + 24),
         kind,
+        yaw: Yaw::NONE,
     }
 }
 

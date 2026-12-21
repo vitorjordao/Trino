@@ -13,6 +13,10 @@ use trino_scene::{bake, codegen};
 const TSCN: &str = "every_component.tscn";
 const RUST: &str = "every_component.rs.txt";
 
+/// What every exported module ends with when its scene has no props.
+const EMPTY_PROPS: &str = "\n// Typed game data of the nodes (`props`): none in this scene.\n\
+    pub static PROPS: trino_core::PropsSection<'static> = trino_core::PropsSection::EMPTY;\n";
+
 fn golden_path(name: &str) -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden")
@@ -38,9 +42,11 @@ fn a_scene_without_props_bakes_as_it_did_before() {
         blob.len(),
         want.len()
     );
+    // The exported code is the text it was, plus the empty `PROPS` every
+    // module ends with (a game names `scene::PROPS` whatever the scene).
     let want = std::fs::read_to_string(golden_path(RUST)).unwrap();
     assert!(
-        code == want,
+        code == format!("{want}{EMPTY_PROPS}"),
         "the exported code of a scene without props changed"
     );
     // Still a v9 blob, with no props section, that the reader loads.
@@ -48,5 +54,5 @@ fn a_scene_without_props_bakes_as_it_did_before() {
     let baked = BakedScene::parse(Box::leak(blob.clone().into_boxed_slice())).unwrap();
     assert!(baked.props_section().is_empty());
     assert!(TscnView::parse(&blob).unwrap().props_section().is_empty());
-    assert!(!code.contains("PROPS"));
+    assert!(!code.contains("PROPS_BYTES"), "no table, no bytes");
 }

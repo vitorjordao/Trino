@@ -440,13 +440,32 @@ pub fn to_rust_graded(
     }
     let _ = writeln!(out, "];");
     let mut warnings = resolved.warnings.clone();
-    // Typed game data (issue #174, ADR 0051): only for a scene that has
-    // props, so every other scene's module is what it always was. The same
-    // bytes the TSCN carries, read by the same `PropsSection`.
-    if !resolved.props.is_empty() {
+    // Typed game data (issue #174, ADR 0051): the same bytes the TSCN
+    // carries, read by the same `PropsSection`. Every module has `PROPS`,
+    // empty for a scene (or a platform's variant of it) with none, so a game
+    // names `scene::PROPS` whatever the scene and the platform.
+    let bytes = if resolved.props.is_empty() {
+        None
+    } else {
         match crate::props::write_section(&resolved.props) {
-            Ok(bytes) => props_table(&mut out, &resolved, &bytes),
-            Err(e) => warnings.push(e),
+            Ok(bytes) => Some(bytes),
+            Err(e) => {
+                if !warnings.contains(&e) {
+                    warnings.push(e);
+                }
+                None
+            }
+        }
+    };
+    match bytes {
+        Some(bytes) => props_table(&mut out, &resolved, &bytes),
+        None => {
+            let _ = writeln!(
+                out,
+                "\n// Typed game data of the nodes (`props`): none in this scene.\n\
+                 pub static PROPS: trino_core::PropsSection<'static> = \
+                 trino_core::PropsSection::EMPTY;"
+            );
         }
     }
     (out, warnings)
@@ -491,9 +510,13 @@ fn props_table(out: &mut String, resolved: &crate::Resolved, bytes: &[u8]) {
         let cells: Vec<String> = row.iter().map(|b| format!("0x{b:02x}")).collect();
         let _ = writeln!(out, "    {},", cells.join(", "));
     }
+    // Bounded to the nodes, as `BakedScene::props_section` is: what
+    // `PROPS.props(i).node()` and `get_ref` return always indexes `NODES`.
     let _ = writeln!(
         out,
-        "];\npub static PROPS: PropsSection<'static> = PropsSection::new(&PROPS_BYTES);"
+        "];\npub static PROPS: PropsSection<'static> =\n    \
+         PropsSection::new(&PROPS_BYTES).for_nodes({});",
+        names.len()
     );
 }
 

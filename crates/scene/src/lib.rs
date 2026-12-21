@@ -35,6 +35,7 @@ pub mod anim;
 pub mod bake;
 pub mod budget;
 pub mod codegen;
+pub mod curve;
 pub mod i18n;
 pub mod library;
 pub mod material;

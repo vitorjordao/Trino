@@ -368,7 +368,10 @@ and a replay names the first frame that differs, on any target. `trino-net` runs
 session under ggrs rollback (`Game::save_state`/`load_state`) over UDP, WebRTC or a
 simulated network, with a lobby, NAT punching, a relay and spectators; two 3DS run delay
 lockstep over local wireless. How to shape the game's state for this:
-[ENTITIES.md](ENTITIES.md).
+[ENTITIES.md](ENTITIES.md). Rotations (`Quat`, `EulerOrder`), the scalar helpers a port
+needs (`scalar::lerp`, `smooth_damp`, `move_towards`…), keyframe `Curve`s authored as
+`*.curve.ron`, and color `Gradient`s are in the core; a particle effect reads them through
+`ParticleLook`.
 
 | | PC | Web | N64 | 3DS |
 |---|---|---|---|---|

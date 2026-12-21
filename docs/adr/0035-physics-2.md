@@ -569,6 +569,11 @@ Y-capsule's axis are unchanged.
   pub fn penetration_mesh_scan(shape: CastShape, c: Vec3, mesh: &MeshInstance) -> Option<Penetration>;
   ```
 
+  "Touches" is exact in the arithmetic, not in `f32`: the normal comes from the core's
+  `sqrt` (a unit vector within 1e-5) and a shape moved by exactly `depth` can still
+  overlap by a rounding (~1e-6). A game moves by `depth` plus its contact skin (`SKIN`),
+  as the controller does; the tests move by `depth + 1e-4` (`2e-3` for a turned box,
+  whose `sin` and `cos` are the core's).
   The world queries follow `overlap_shape`: ascending by index, the lowest kept in a
   short buffer, the count returned, grid equal to scan. `Some` exactly when
   `overlaps_shape` is true (the query calls it first), except one-way boxes.

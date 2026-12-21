@@ -450,7 +450,7 @@ impl<'a> StaticWorld<'a> {
 
     /// Visit each solid whose cells meet `q` once, in cell order.
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
-    fn candidates(&self, q: &Aabb, mut f: impl FnMut(usize)) {
+    pub(super) fn candidates(&self, q: &Aabb, mut f: impl FnMut(usize)) {
         let (qx0, qx1, qz0, qz1) = span(q, self.ox, self.oz, self.inv, self.nx, self.nz);
         for z in qz0..=qz1 {
             for x in qx0..=qx1 {
@@ -896,7 +896,7 @@ pub struct ShapeHit {
     pub inside: bool,
 }
 
-fn clamp3(p: Vec3, b: &Aabb) -> Vec3 {
+pub(crate) fn clamp3(p: Vec3, b: &Aabb) -> Vec3 {
     Vec3::new(
         // A box with min past max (damaged data) must not panic.
         crate::math::clamp_or(p.x, b.min.x, b.max.x),

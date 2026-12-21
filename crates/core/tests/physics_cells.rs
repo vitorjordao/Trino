@@ -14,8 +14,9 @@
 
 use trino_core::physics::{
     self, BakedPhysics, CastShape, CellPart, CellWorld, CharacterController, ControllerConfig,
-    Solid, TriggerEvent, TriggerPhase, TriggerTracker, V3, build_parts, grids_size, part_count,
-    raycast_solids, section_bytes, shape_cast_solids, write_section,
+    Penetration, Solid, TriggerEvent, TriggerPhase, TriggerTracker, V3, build_parts, grids_size,
+    part_count, penetration_solids, raycast_solids, section_bytes, shape_cast_solids,
+    write_section,
 };
 use trino_core::vis::NO_CELL;
 use trino_core::{Aabb, LAYER_ALL, Vec3};
@@ -119,6 +120,7 @@ fn cells_equal_a_scan(yawed: bool) {
     let mut world = CellWorld::new(parts, &[], &[]).unwrap();
     let mut r = Rng(42);
     let mut hits = 0;
+    let mut pushes = 0;
     for mask in [0u64, 0b1, 0b10110, 0b11111, 0b01001] {
         world.set_loaded(mask);
         let (subset, ids) = loaded(&solids, &cells, mask);
@@ -161,9 +163,49 @@ fn cells_equal_a_scan(yawed: bool) {
             for &id in &x[..nx.min(12)] {
                 assert!(world.solid(id as usize).is_some());
             }
+            // Penetrations: a shape inside a random loaded solid.
+            if !subset.is_empty() {
+                let host = subset[(r.next() * subset.len() as f32) as usize % subset.len()].aabb;
+                let h = host.half();
+                let c = host.center()
+                    + v(
+                        r.range(-1.0, 1.0) * h.x,
+                        r.range(-1.0, 1.0) * h.y,
+                        r.range(-1.0, 1.0) * h.z,
+                    );
+                let shape = [
+                    CastShape::Sphere { radius: 0.6 },
+                    CastShape::Capsule {
+                        radius: 0.4,
+                        height: 1.8,
+                    },
+                    CastShape::Box {
+                        half: v(0.4, 0.8, 0.4),
+                    },
+                ][i % 3];
+                let blank = Penetration {
+                    index: 0,
+                    normal: Vec3::ZERO,
+                    depth: 0.0,
+                };
+                let (mut pa, mut pb) = ([blank; 3], [blank; 3]);
+                let na = world.penetration(shape, c, m, &mut pa);
+                let nb = penetration_solids(shape, c, m, &subset, &mut pb);
+                assert_eq!(na, nb, "mask {mask:b}");
+                let want: Vec<Penetration> = pb[..nb.min(3)]
+                    .iter()
+                    .map(|p| Penetration {
+                        index: ids[p.index],
+                        ..*p
+                    })
+                    .collect();
+                assert_eq!(pa[..na.min(3)], want[..]);
+                pushes += na;
+            }
         }
     }
     assert!(hits > 100, "{hits}");
+    assert!(pushes > 50, "penetrations found: {pushes}");
 }
 
 /// Cell 0: a floor at x 0..10; cell 1: a floor at x 10..20, a trigger

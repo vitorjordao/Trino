@@ -37,12 +37,13 @@
 //! ```
 
 use super::controller::{RampDir, SurfaceKind};
+use super::penetration::dynamics_penetration;
 use super::scalar::MeshQuery;
 use super::world::{Probe, dynamics_into, shape_dynamics, touches};
 use super::yaw::Yaw;
 use super::{
-    Aabb, CastShape, Collider, MeshInstance, RayHit, ShapeHit, Solid, StaticWorld, TriggerTracker,
-    merge_hit,
+    Aabb, CastShape, Collider, MeshInstance, Penetration, RayHit, ShapeHit, Solid, StaticWorld,
+    TriggerTracker, merge_hit,
 };
 use crate::math::Vec3;
 use crate::math3d::Mat34;
@@ -326,6 +327,33 @@ impl<'a> CellWorld<'a> {
             total += n;
         }
         shape_dynamics(total, self.end, self.dynamics, shape, c, mask, out)
+    }
+
+    /// Contacts of `shape` with the loaded solids ([`World::penetration`](super::World::penetration)):
+    /// ascending global indices, the lowest when `out` is short; returns how
+    /// many there are in all.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn penetration(
+        &self,
+        shape: CastShape,
+        c: Vec3,
+        mask: u16,
+        out: &mut [Penetration],
+    ) -> usize {
+        let (mut total, mut kept) = (0usize, 0usize);
+        for p in self.parts {
+            let Some(g) = p.grid.filter(|_| self.live(p.cell)) else {
+                continue;
+            };
+            let n = g.penetration(shape, c, mask, &mut out[kept..]);
+            let k = n.min(out.len() - kept);
+            for o in &mut out[kept..kept + k] {
+                o.index += p.base as usize;
+            }
+            kept += k;
+            total += n;
+        }
+        dynamics_penetration(total, self.end, self.dynamics, shape, c, mask, out)
     }
 
     /// Record the loaded triggers on `mask` that `aabb` overlaps for `body`

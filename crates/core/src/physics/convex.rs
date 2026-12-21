@@ -462,6 +462,70 @@ impl Convex {
         Ok((ok && t_in <= limit && t_out >= 0.0).then(|| (t_in.max(0.0), normal)))
     }
 
+    /// The way out for a sphere of radius `r` centred `c` that overlaps the
+    /// polytope: the unit direction to move it and the depth. Outside the
+    /// polytope (the centre's distance `> 1e-6`) it is away from the closest
+    /// point (`depth = r - distance`); inside, the outward normal of the
+    /// nearest face (the first of equals, in the face list), `depth =
+    /// distance + r`. A flat polytope: the first face's normal, `r`.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub(crate) fn push_round(&self, c: Vec3, r: f32) -> (Vec3, f32) {
+        let (q, d2) = self.closest(c);
+        if d2 > 1e-12 {
+            let d = sqrt(d2);
+            return ((c - q) * (1.0 / d), r - d);
+        }
+        let up = Vec3::new(0.0, 1.0, 0.0);
+        let Some(centroid) = self.centroid else {
+            let first = (0..self.nf as usize).find_map(|f| self.normal(f));
+            return (first.unwrap_or(up), r);
+        };
+        let mut best = (up, f32::INFINITY);
+        for f in 0..self.nf as usize {
+            let Some(n) = self.normal(f) else {
+                continue;
+            };
+            let v0 = self.vert(self.faces[f][0]);
+            let out = if n.dot(centroid - v0) > 0.0 { -n } else { n };
+            let dist = -out.dot(c - v0);
+            if dist < best.1 {
+                best = (out, dist);
+            }
+        }
+        (best.0, best.1 + r)
+    }
+
+    /// The way out for a box (centre `c`, half extents `h`) that overlaps
+    /// the polytope: the smallest overlap over the separating axes of
+    /// [`box_cast`](Self::box_cast), `+axis` before `-axis`, the first of
+    /// equals winning.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub(crate) fn push_box(&self, c: Vec3, h: Vec3) -> (Vec3, f32) {
+        let mut axes = [Vec3::ZERO; MAX_AXES];
+        let na = self.axes(&mut axes);
+        let mut best = (Vec3::new(0.0, 1.0, 0.0), f32::INFINITY);
+        for &ax in &axes[..na] {
+            let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+            for &v in &self.v[..self.nv as usize] {
+                let p = v.dot(ax);
+                lo = lo.min(p);
+                hi = hi.max(p);
+            }
+            let (cp, r) = (
+                c.dot(ax),
+                h.x * ax.x.abs() + h.y * ax.y.abs() + h.z * ax.z.abs(),
+            );
+            let (plus, minus) = (hi - (cp - r), (cp + r) - lo);
+            if plus < best.1 {
+                best = (ax, plus);
+            }
+            if minus < best.1 {
+                best = (-ax, minus);
+            }
+        }
+        best
+    }
+
     /// Does the box (center `c`, half extents `h`) overlap the polytope?
     /// Touching does not.
     pub(crate) fn overlaps_box(&self, c: Vec3, h: Vec3) -> bool {

@@ -12,6 +12,7 @@ mod audio;
 mod blender;
 mod castle64_assets;
 mod console_groups;
+mod curve;
 mod deck;
 mod emulators;
 mod fbgolden;
@@ -665,6 +666,10 @@ fn main() -> ExitCode {
         (Some("physics"), _) => {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
             physics::run(&project.root, &rest)
+        }
+        (Some("curve"), _) => {
+            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+            curve::run(&rest)
         }
         (Some("particles"), _) => {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();

@@ -1474,6 +1474,22 @@ since #122.
   - **CI:** `.github/workflows/robustness.yml` nightly (Miri on trino-core, ASan on core and
     the pipeline, six fuzz shards × 10 min per target under ASan).
 
+- **Core math: quaternions, scalar helpers, curves and gradients (2026-12-21, ADR 0052, GitHub
+  #183):** `Quat::{angle_axis, from_euler, to_euler, look_rotation, from_to, rotate, inverse,
+  angle, slerp, slerp_unclamped}` with `EulerOrder` (Unity's is `Zxy`), `Vec3::{project_on_plane,
+  signed_angle, clamp_magnitude}`, and `trino_core::scalar` (`lerp`, `inverse_lerp`,
+  `move_towards`, `move_towards_angle`, `delta_angle`, `sign`, `smooth_damp`…). Angles are
+  radians. A private `trig` module gives f32-exact `sin_cos`/`atan2`/`sqrt`; the core's
+  coarse `math3d::sin`/`atan2`/`sqrt` stay as they are (recorded hashes depend on them).
+  `Curve` (cubic Hermite `CurveKey`s, `Wrap` before and after, an infinite tangent is a
+  step) and `Gradient` (color and alpha keys, `Blend` or `Fixed`) are borrowed slices, no
+  allocation; `ParticleSystem::draw_with(&ParticleLook)` reads them over a particle's life.
+  A curve is authored as `*.curve.ron` (`trino_scene::curve`) and `cargo xtask curve
+  check|export` writes it as `const` Rust. The `math helpers` self-test step pins
+  `MATH_HASH` (recorded on the PC), `CURVE_HASH` and `GRADIENT_HASH`; on the N64 (heap) it
+  checks only the trig primitives (`TRIG_HASH`, recorded on the PC), ADR 0052. The engine does not
+  promise Unity's bits: `docs/unity/MIGRATING.md` step 4.2 lists the differences.
+
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,
 Select = Right Shift, D-pad = arrows, stick = WASD; L2/R2/L3/R3 have no default key
 (see `crates/platform-pc/src/input.rs`). Gamepads (gilrs): A/B/X/Y, L = LB+LT, R = RB+RT,
@@ -1626,6 +1642,7 @@ cargo xtask anim export <name> --out x.tang [--dir <project>]     # a graph's ba
 cargo xtask anim export <name> --rust x.rs [--static NAME] [--dir <project>]   # its decoded tables as static Rust: no parser linked (#138)
 cargo xtask model inspect models/x --anim --compressed [--json]    # + root motion, events, ANMC bytes and errors per clip
 cargo xtask particles new <name> --sprite sprites/x | check | inspect <name> [--json]   # particle effects as text
+cargo xtask curve check <file.curve.ron>.. | export <in.curve.ron> <out.rs> [--name N]   # keyframe curves as text, exported as const Rust
 cargo xtask impostor new <name> --model models/x [--views N --pitch DEG --tile PX]   # pre-render a billboard atlas
 cargo xtask impostor bake <name>|--all | check | list [--json]                     # re-render / stale check / list
 cargo xtask quality show [--json]                                    # [pc.quality] + the four presets (assets/quality.ron over the built-in values)

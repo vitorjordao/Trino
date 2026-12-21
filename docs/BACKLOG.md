@@ -377,6 +377,24 @@ shipping a 3D game first**, then by cost:
   silently and read `Failed` for good, and on the PC *which* one depended on the order
   `read_dir` listed the bundles. The PC host also warns if it is handed more.
 
+## Done — core math: quaternions, scalar helpers, curves and gradients (2026-12-21, branch `feat/core-math-curves`, GitHub #183, ADR 0052)
+
+| Item | Evidence |
+|---|---|
+| `Quat::{angle_axis, from_euler, to_euler, look_rotation, from_to, rotate, inverse, angle, slerp, slerp_unclamped}`, `EulerOrder` (six orders, Unity's is `Zxy`); `Vec3::{project_on_plane, signed_angle, clamp_magnitude}` | `core/tests/math_helpers.rs` (14 tests, expected values worked out by hand in each; every order round-trips, gimbal lock, near-lock accuracy) |
+| `scalar`: `sign`, `floor`, `repeat`, `clamp01`, `lerp`, `lerp_unclamped`, `inverse_lerp`, `move_towards`, `delta_angle`, `move_towards_angle`, `smooth_damp` (exact critically damped spring, speed cap, never overshoots) | `core/src/scalar.rs` unit tests (by-hand values; the spring against its closed form) |
+| A private `trig` (accurate `sin_cos`, `atan2`, `sqrt`, f32's last bits) so the rotation helpers are exact; the core's own `sin`/`atan2`/`sqrt` and `Vec3::normalized` are untouched (recorded hashes and goldens depend on them) | `core/src/trig.rs` unit tests against `std` |
+| `Curve` / `CurveKey` / `Wrap` (cubic Hermite, in and out tangents, step, `Clamp`/`Loop`/`PingPong` before and after, `validate`, `auto_tangents`); `Gradient` / `ColorKey` / `AlphaKey` / `GradientMode` | `core/tests/curves.rs` (16 tests, by-hand values) |
+| `ParticleLook` + `ParticleSystem::draw_with`: a size curve and a color gradient over a particle's life; `draw` is `draw_with(&ParticleLook::LINEAR)`, unchanged | `core/tests/curves.rs::a_particle_look_replaces_the_linear_size_and_tint` |
+| `*.curve.ron` (`trino_scene::curve::CurveDef`, tangents `Auto`/`Flat`/`Linear`/`Slope`/`Step`), `cargo xtask curve check\|export` writing `const` Rust; cookbook recipe | `scene/src/curve.rs` unit tests, `xtask/tests/curve_cli.rs` (the generated file and the cookbook match the source) |
+| The `math helpers` self-test step (`MATH_HASH`, `CURVE_HASH`, `GRADIENT_HASH`) | `castle64::selftest::math_helpers`, run by `engine_checks`; Azahar and the browsers by `cargo xtask test 3ds\|web`, the N64 only for the trig primitives (`TRIG_HASH`; the rest is compiled out for the base console's heap, ADR 0052) by `cargo xtask test n64` (not run on the machine that wrote this; the same function ran once over wasm32 in Node and gave the same hashes) |
+
+Not done: weighted keys, 2D/3D curves, a curve editor panel, a TPFX field for a curve (the
+look is code: `ParticleLook` is passed to `draw_with`). `MATH_HASH` was recorded on the PC;
+`CURVE_HASH` and `GRADIENT_HASH` were derived by a separate f32 emulation of the definitions.
+
+---
+
 ## Done — the entity and gameplay-state model, measured; documentation guides (2026-12-08, branch `docs/entity-model-and-guides`, ADR 0049)
 
 - **Decision:** no dynamic ECS. A game's state is plain data it owns (`docs/ENTITIES.md`,

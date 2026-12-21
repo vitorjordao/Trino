@@ -399,15 +399,32 @@ Unity's meaning and validate it against the vectors of step 1:
 | `Mathf.RoundToInt` | Rounds half to even |
 | `Mathf.SmoothDamp` | A critically damped spring with its own approximation of `exp`, a speed cap and an overshoot guard |
 | `Mathf.Sin`, `Cos`, `Atan2`… | Computed in double precision and converted; the core's fast approximations differ |
-| `Quaternion.Euler` | Z, then X, then Y, in degrees |
+| `Quaternion.Euler` | Z, then X, then Y, in degrees (`EulerOrder::Zxy`, in radians, in the engine) |
 | `Vector3.normalized` | Returns zero below a length of 1e-5 |
 | `AnimationCurve.Evaluate` | Cubic Hermite, tangents scaled by the key interval, weighted keys, wrap modes |
 | `System.Random(seed)` | .NET's subtractive generator: a level generated from a seed needs the same one |
 
 Use `Vec2` and `Vec3` from `trino-core` so nothing converts at the renderer's border.
-General-purpose helpers are planned for the core
-([#183](https://github.com/vitorjordao/Trino/issues/183)); they will not promise Unity's
-bits, so a port keeps its own layer.
+The core has the general-purpose helpers ([#183](https://github.com/vitorjordao/Trino/issues/183),
+[ADR 0052](../adr/0052-core-math-curves-gradients.md)), written from the published
+definitions. They do **not** promise Unity's bits, so a port that is held to recorded
+trajectories keeps its own layer and validates it against the vectors of step 1. Where
+they differ:
+
+| Unity | The engine | Where it differs |
+|---|---|---|
+| `Mathf.Lerp`, `Vector3.Lerp` | `scalar::lerp` (clamped), `scalar::lerp_unclamped` | none in meaning |
+| `Mathf.InverseLerp` | `scalar::inverse_lerp` | clamped to 0..1; an empty range (`a == b`) gives 0 |
+| `Mathf.MoveTowards`, `MoveTowardsAngle`, `DeltaAngle`, `Repeat` | `scalar::move_towards`, `move_towards_angle`, `delta_angle`, `repeat` | **radians**, not degrees (`scalar::DEG_TO_RAD`, `RAD_TO_DEG`) |
+| `Mathf.Sign(x)` | `scalar::sign` | the same: 1 for 0 and for `-0.0` (not `f32::signum`) |
+| `Mathf.SmoothDamp` | `scalar::smooth_damp` | the same critically damped spring, a speed cap and an overshoot guard, but `e^-x` is the reciprocal of a degree-6 polynomial and the step is the exact solution: about three digits of agreement, and the same answer for one big `dt` or many small ones |
+| `Quaternion.Euler(x, y, z)` | `Quat::from_euler(EulerOrder::Zxy, Vec3::new(x, y, z))` | **radians**; Zxy is Unity's order (Z, then X, then Y, about the fixed world axes). `EulerOrder::Xyz` is the matrix path's (`Mat34`'s) |
+| `Quaternion.eulerAngles` | `Quat::to_euler(EulerOrder::Zxy)` | radians (the middle angle, X, in `[-pi/2, pi/2]`, the others in `[-pi, pi]`), not Unity's `[0, 360)`; at gimbal lock the first angle is 0 and the third takes the rest; within about `3e-4` rad of the lock the angles are less exact |
+| `Quaternion.AngleAxis`, `LookRotation`, `FromToRotation`, `Inverse`, `Angle`, `* Vector3` | `Quat::angle_axis`, `look_rotation`, `from_to`, `inverse`, `angle`, `rotate` | radians; `look_rotation` has Unity's frame (+Z forward, +Y up, +X right); `angle` is the short way, in radians |
+| `Quaternion.Slerp` / `SlerpUnclamped` | `Quat::slerp` (clamped) / `slerp_unclamped` | the short arc, constant angular speed; nearly equal rotations fall back to a normalized lerp |
+| `Vector3.ProjectOnPlane`, `SignedAngle`, `ClampMagnitude` | `Vec3::project_on_plane`, `signed_angle`, `clamp_magnitude` | `signed_angle` is in radians |
+| `AnimationCurve.Evaluate` | `Curve::evaluate` | cubic Hermite with tangents as slopes (`CurveKey`); an infinite tangent is a step; `Wrap::{Clamp, Loop, PingPong}` before and after; **no weighted keys**; the file format is `*.curve.ron` (`cargo xtask curve`), not Unity's YAML |
+| `Gradient.Evaluate` | `Gradient::evaluate` | color and alpha keys apart; `Blend` or `Fixed`; the result is a `Color` of bytes, rounded half up |
 
 **Write these functions from their published definitions and your recorded vectors,
 never from Unity's source** (see [Licenses](#licenses)).

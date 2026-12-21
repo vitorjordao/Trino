@@ -379,6 +379,382 @@ impl Mat34 {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Vector helpers (issue #183). Written from their definitions; see `scalar`
+// for the rules (radians, no libm, the same bits on every target).
+
+impl Vec3 {
+    /// `self` with its component along `normal` removed: the vector lying in the
+    /// plane through the origin whose normal is `normal` (any length).
+    /// `self - normal * (self . normal) / (normal . normal)`; a `normal` shorter
+    /// than 1e-6 gives `self` unchanged.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn project_on_plane(self, normal: Vec3) -> Vec3 {
+        let nn = normal.dot(normal);
+        if nn < 1e-12 {
+            return self;
+        }
+        self - normal * (self.dot(normal) / nn)
+    }
+
+    /// The angle from `self` to `to`, in radians, positive when the turn is
+    /// counter-clockwise seen from the tip of `axis` in a right-handed
+    /// frame (the sign of `axis . (self x to)`, with the sign of 0 being +, as
+    /// in [`scalar::sign`](crate::scalar::sign)). The magnitude is
+    /// `atan2(|a x b|, a . b)`, in `[0, pi]`, accurate near 0 and near pi.
+    /// A zero vector gives 0.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn signed_angle(self, to: Vec3, axis: Vec3) -> f32 {
+        let c = self.cross(to);
+        let unsigned = crate::trig::atan2(crate::trig::sqrt(c.dot(c)), self.dot(to));
+        unsigned * crate::scalar::sign(axis.dot(c))
+    }
+
+    /// `self` scaled down to length `max` when it is longer; unchanged
+    /// otherwise. A negative `max` is treated as 0.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn clamp_magnitude(self, max: f32) -> Vec3 {
+        let max = if max > 0.0 { max } else { 0.0 };
+        let sq = self.dot(self);
+        if sq > max * max {
+            self * (max / crate::trig::sqrt(sq))
+        } else {
+            self
+        }
+    }
+}
+
+/// The order a set of Euler angles is applied in, as the axes named left to
+/// right: [`Zxy`](EulerOrder::Zxy) rotates about Z first, then X, then Y, each
+/// about the *fixed* world axes, so the rotation is `Ry * Rx * Rz`. That is
+/// Unity's `Quaternion.Euler`. The engine's own matrix path
+/// ([`Mat34::from_rotation_scale_translation`]) is [`Xyz`](EulerOrder::Xyz).
+/// Angles are always given as a [`Vec3`] of rotations *about* X, Y and Z, in
+/// radians, whatever the order.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EulerOrder {
+    Xyz,
+    Xzy,
+    Yxz,
+    Yzx,
+    /// Unity's order.
+    Zxy,
+    Zyx,
+}
+
+impl EulerOrder {
+    /// The axes (0 = X, 1 = Y, 2 = Z) in the order they are applied.
+    pub const fn axes(self) -> [usize; 3] {
+        match self {
+            EulerOrder::Xyz => [0, 1, 2],
+            EulerOrder::Xzy => [0, 2, 1],
+            EulerOrder::Yxz => [1, 0, 2],
+            EulerOrder::Yzx => [1, 2, 0],
+            EulerOrder::Zxy => [2, 0, 1],
+            EulerOrder::Zyx => [2, 1, 0],
+        }
+    }
+}
+
+/// `v` scaled to length 1 with the accurate root (zero below a length of 1e-6,
+/// like [`Vec3::normalized`], which keeps the raster's coarser root).
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn unit3(v: Vec3) -> Vec3 {
+    let len = crate::trig::sqrt(v.dot(v));
+    if len < 1e-6 {
+        return Vec3::ZERO;
+    }
+    v * (1.0 / len)
+}
+
+/// `q` scaled to length 1 with the accurate root (the identity for a zero one).
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn unit4(q: Quat) -> Quat {
+    let len = crate::trig::sqrt(q.dot(q));
+    if len > 1e-12 {
+        let inv = 1.0 / len;
+        Quat::new(q.x * inv, q.y * inv, q.z * inv, q.w * inv)
+    } else {
+        Quat::IDENTITY
+    }
+}
+
+/// A unit quaternion about one coordinate axis.
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn axis_quat(axis: usize, angle: f32) -> Quat {
+    let (s, c) = crate::trig::sin_cos(angle * 0.5);
+    match axis {
+        0 => Quat::new(s, 0.0, 0.0, c),
+        1 => Quat::new(0.0, s, 0.0, c),
+        _ => Quat::new(0.0, 0.0, s, c),
+    }
+}
+
+/// The rotation whose columns are the images of X, Y and Z (a rotation matrix
+/// given by its basis), by Shepperd's method: branch on the largest of
+/// `w, x, y, z` so the divisor is never small.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn quat_from_basis(x: Vec3, y: Vec3, z: Vec3) -> Quat {
+    let (m00, m01, m02) = (x.x, y.x, z.x);
+    let (m10, m11, m12) = (x.y, y.y, z.y);
+    let (m20, m21, m22) = (x.z, y.z, z.z);
+    let trace = m00 + m11 + m22;
+    // The branch with the largest of w, x, y, z: `s` is four times that
+    // component, which is `0.25 * s` and sits at `big`; the others are
+    // `numerator / s`. One division loop instead of one per branch, with the
+    // same arithmetic in each.
+    let (s, num, big) = if trace > 0.0 {
+        (
+            crate::trig::sqrt(trace + 1.0) * 2.0,
+            [m21 - m12, m02 - m20, m10 - m01, 0.0],
+            3,
+        )
+    } else if m00 > m11 && m00 > m22 {
+        (
+            crate::trig::sqrt(1.0 + m00 - m11 - m22) * 2.0,
+            [0.0, m01 + m10, m02 + m20, m21 - m12],
+            0,
+        )
+    } else if m11 > m22 {
+        (
+            crate::trig::sqrt(1.0 + m11 - m00 - m22) * 2.0,
+            [m01 + m10, 0.0, m12 + m21, m02 - m20],
+            1,
+        )
+    } else {
+        (
+            crate::trig::sqrt(1.0 + m22 - m00 - m11) * 2.0,
+            [m02 + m20, m12 + m21, 0.0, m10 - m01],
+            2,
+        )
+    };
+    let mut c = [0.0f32; 4];
+    for (i, out) in c.iter_mut().enumerate() {
+        *out = if i == big { 0.25 * s } else { num[i] / s };
+    }
+    let q = Quat::new(c[0], c[1], c[2], c[3]);
+    unit4(q)
+}
+
+/// A direction perpendicular to the unit vector `v`, unit length.
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn any_perpendicular(v: Vec3) -> Vec3 {
+    let pick = if crate::scalar::abs(v.x) < 0.9 {
+        Vec3::new(1.0, 0.0, 0.0)
+    } else {
+        Vec3::new(0.0, 1.0, 0.0)
+    };
+    unit3(pick.cross(v))
+}
+
+/// Rotation operations (issue #183). Angles are radians. A quaternion that is
+/// not unit length is normalized by the operations that need it
+/// ([`to_euler`](Quat::to_euler), [`slerp`](Quat::slerp)) or divided out
+/// ([`inverse`](Quat::inverse), [`angle`](Quat::angle)); [`rotate`](Quat::rotate)
+/// takes a unit quaternion.
+impl Quat {
+    /// The rotation of `angle` radians about `axis` (any length; a zero axis
+    /// gives the identity), counter-clockwise looking from the axis tip toward
+    /// the origin in a right-handed frame: `angle_axis(FRAC_PI_2, Y)` takes +Z
+    /// to +X.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn angle_axis(angle: f32, axis: Vec3) -> Quat {
+        let a = unit3(axis);
+        if a == Vec3::ZERO {
+            return Quat::IDENTITY;
+        }
+        let (s, c) = crate::trig::sin_cos(angle * 0.5);
+        Quat::new(a.x * s, a.y * s, a.z * s, c)
+    }
+
+    /// The rotation of Euler angles `rot` (rotations about X, Y and Z) applied
+    /// in `order`: `from_euler(EulerOrder::Zxy, e)` is Unity's
+    /// `Quaternion.Euler`, in radians.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn from_euler(order: EulerOrder, rot: Vec3) -> Quat {
+        let angles = [rot.x, rot.y, rot.z];
+        let [i, j, k] = order.axes();
+        axis_quat(k, angles[k]) * (axis_quat(j, angles[j]) * axis_quat(i, angles[i]))
+    }
+
+    /// The Euler angles (about X, Y, Z, radians) that [`from_euler`](Quat::from_euler)
+    /// turns back into this rotation in `order`: the middle angle in
+    /// `[-pi/2, pi/2]`, the other two in `[-pi, pi]`. At gimbal lock (the middle
+    /// angle within about 3e-4 of +-pi/2, where the first and third axes
+    /// coincide) the first angle is 0 and the third takes the whole rotation.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn to_euler(self, order: EulerOrder) -> Vec3 {
+        let Quat { x, y, z, w } = unit4(self);
+        let (xx, yy, zz) = (x * x, y * y, z * z);
+        let m = [
+            [
+                1.0 - 2.0 * (yy + zz),
+                2.0 * (x * y - w * z),
+                2.0 * (x * z + w * y),
+            ],
+            [
+                2.0 * (x * y + w * z),
+                1.0 - 2.0 * (xx + zz),
+                2.0 * (y * z - w * x),
+            ],
+            [
+                2.0 * (x * z - w * y),
+                2.0 * (y * z + w * x),
+                1.0 - 2.0 * (xx + yy),
+            ],
+        ];
+        let [i, j, k] = order.axes();
+        // +1 when (i, j, k) is a cyclic permutation of (X, Y, Z), -1 otherwise.
+        let s = if j == (i + 1) % 3 { 1.0 } else { -1.0 };
+        let sin_mid = clamp_unit(-s * m[k][i]);
+        // cos of the middle angle from the two entries that carry it, not
+        // from 1 - sin^2: the difference of two numbers near 1 has no digits left.
+        let cos_mid = crate::trig::sqrt(m[k][j] * m[k][j] + m[k][k] * m[k][k]);
+        let mut a = [0.0f32; 3];
+        a[j] = crate::trig::atan2(sin_mid, cos_mid);
+        if cos_mid > 3e-4 {
+            a[i] = crate::trig::atan2(s * m[k][j], m[k][k]);
+            a[k] = crate::trig::atan2(s * m[j][i], m[i][i]);
+        } else {
+            a[i] = 0.0;
+            a[k] = crate::trig::atan2(-s * m[i][j], m[j][j]);
+        }
+        Vec3::new(a[0], a[1], a[2])
+    }
+
+    /// The rotation whose forward (+Z) is `forward` and whose up (+Y) is as
+    /// close to `up` as the two allow, in the engine's left-handed view
+    /// convention (`Mat34::look_at`): right is `up x forward`. A zero `forward`
+    /// gives the identity; an `up` along `forward` picks any perpendicular one.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn look_rotation(forward: Vec3, up: Vec3) -> Quat {
+        let z = unit3(forward);
+        if z == Vec3::ZERO {
+            return Quat::IDENTITY;
+        }
+        let mut x = up.cross(z);
+        if x.dot(x) < 1e-12 {
+            x = any_perpendicular(z);
+        }
+        let x = unit3(x);
+        let y = z.cross(x);
+        quat_from_basis(x, y, z)
+    }
+
+    /// The shortest rotation that takes the direction `from` to the direction
+    /// `to` (any lengths; a zero vector gives the identity). Opposite
+    /// directions turn half a turn about some perpendicular axis.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn from_to(from: Vec3, to: Vec3) -> Quat {
+        let f = unit3(from);
+        let t = unit3(to);
+        if f == Vec3::ZERO || t == Vec3::ZERO {
+            return Quat::IDENTITY;
+        }
+        let d = f.dot(t);
+        if d < -0.999_999 {
+            let a = any_perpendicular(f);
+            return Quat::new(a.x, a.y, a.z, 0.0);
+        }
+        // (f x t, 1 + f . t) has half the angle: |q| = 2 cos(theta / 2).
+        let c = f.cross(t);
+        unit4(Quat::new(c.x, c.y, c.z, 1.0 + d))
+    }
+
+    /// `v` rotated by this unit quaternion: `v + 2 u x (u x v + w v)`, with `u` the
+    /// vector part.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn rotate(self, v: Vec3) -> Vec3 {
+        let u = Vec3::new(self.x, self.y, self.z);
+        v + u.cross(u.cross(v) + v * self.w) * 2.0
+    }
+
+    /// The rotation that undoes this one: the conjugate over the squared
+    /// length, so it is right for a non-unit quaternion too. A zero
+    /// quaternion gives the identity.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn inverse(self) -> Quat {
+        let n = self.dot(self);
+        if n < 1e-24 {
+            return Quat::IDENTITY;
+        }
+        let inv = 1.0 / n;
+        Quat::new(-self.x * inv, -self.y * inv, -self.z * inv, self.w * inv)
+    }
+
+    /// The angle, in radians in `[0, pi]`, of the rotation that takes `self`
+    /// to `o`: `2 atan2(|v|, |w|)` of `self^-1 * o`, which is exact near 0 and
+    /// does not need unit inputs (the rotations `q` and `-q` are 0 apart).
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn angle(self, o: Quat) -> f32 {
+        let d = self.conjugate() * o;
+        let v = crate::trig::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+        2.0 * crate::trig::atan2(v, crate::scalar::abs(d.w))
+    }
+
+    /// Spherical interpolation from `self` to `o` along the shortest arc, with
+    /// `t` limited to `[0, 1]`: constant angular speed, unlike
+    /// [`nlerp`](Quat::nlerp). Inputs are normalized first.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn slerp(self, o: Quat, t: f32) -> Quat {
+        self.slerp_unclamped(o, crate::scalar::clamp01(t))
+    }
+
+    /// [`slerp`](Quat::slerp) for any `t`: it keeps turning past `o` or before `self`.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn slerp_unclamped(self, o: Quat, t: f32) -> Quat {
+        let a = unit4(self);
+        let mut b = unit4(o);
+        if a.dot(b) < 0.0 {
+            b = Quat::new(-b.x, -b.y, -b.z, -b.w);
+        }
+        // theta = angle between them = 2 atan(|b - a| / |b + a|), stable at 0.
+        let (dx, dy, dz, dw) = (b.x - a.x, b.y - a.y, b.z - a.z, b.w - a.w);
+        let (sx, sy, sz, sw) = (b.x + a.x, b.y + a.y, b.z + a.z, b.w + a.w);
+        let diff = crate::trig::sqrt(dx * dx + dy * dy + dz * dz + dw * dw);
+        let sum = crate::trig::sqrt(sx * sx + sy * sy + sz * sz + sw * sw);
+        let theta = 2.0 * crate::trig::atan2(diff, sum);
+        let (s_theta, _) = crate::trig::sin_cos(theta);
+        if s_theta < 1e-4 {
+            // Nearly the same rotation: the arc is shorter than the sine's
+            // precision, and a straight line is the arc.
+            return unit4(Quat::new(
+                a.x + (b.x - a.x) * t,
+                a.y + (b.y - a.y) * t,
+                a.z + (b.z - a.z) * t,
+                a.w + (b.w - a.w) * t,
+            ));
+        }
+        let (s0, _) = crate::trig::sin_cos((1.0 - t) * theta);
+        let (s1, _) = crate::trig::sin_cos(t * theta);
+        let (k0, k1) = (s0 / s_theta, s1 / s_theta);
+        Quat::new(
+            a.x * k0 + b.x * k1,
+            a.y * k0 + b.y * k1,
+            a.z * k0 + b.z * k1,
+            a.w * k0 + b.w * k1,
+        )
+    }
+}
+
+/// `v` limited to `[-1, 1]` (a NaN gives 0) for the arcsine in
+/// [`Quat::to_euler`].
+fn clamp_unit(v: f32) -> f32 {
+    if v > 1.0 {
+        1.0
+    } else if v < -1.0 {
+        -1.0
+    } else if !v.is_nan() {
+        v
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

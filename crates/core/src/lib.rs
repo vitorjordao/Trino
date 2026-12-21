@@ -29,10 +29,12 @@ pub mod bundle;
 pub mod caps;
 pub mod clock;
 pub mod collide;
+pub mod curve;
 pub mod determinism;
 pub mod dynamic_mesh;
 pub mod entity;
 pub mod game;
+pub mod gradient;
 pub mod group;
 pub mod i18n;
 pub mod image;
@@ -63,6 +65,7 @@ pub mod render3d;
 pub mod replay;
 pub mod rumble;
 pub mod save;
+pub mod scalar;
 pub mod scene;
 pub mod services;
 pub mod shadow;
@@ -73,6 +76,7 @@ pub mod text;
 pub mod threads;
 pub mod tilemap;
 pub mod trace;
+mod trig;
 pub mod ui;
 pub mod version;
 pub mod vis;
@@ -99,9 +103,11 @@ pub use audio::{
 pub use caps::{Caps, CapsError, Family, HwTier, TexelFormat};
 pub use clock::{Civil, PinnedClock};
 pub use collide::{MoveResult, move_and_collide};
+pub use curve::{Curve, CurveError, CurveKey, Wrap};
 pub use dynamic_mesh::{DynVertex, DynamicMesh, DynamicMeshError, smooth_normals};
 pub use entity::{Entity, EntityId, EntityStore};
 pub use game::Game;
+pub use gradient::{AlphaKey, ColorKey, Gradient, GradientMode};
 pub use group::{GroupId, GroupTable, LoadState, MemoryReport};
 pub use i18n::{Arg, LangId, LangTag, Localizer, StrKey};
 pub use image::RgbaImage;
@@ -113,11 +119,11 @@ pub use light::{
     ground_pool,
 };
 pub use math::{Color, Rect, Vec2, Vec3};
-pub use math3d::{Mat34, Quat};
+pub use math3d::{EulerOrder, Mat34, Quat};
 pub use netpad::{NET_INPUT_LEN, NET_PAD_LEN, NetExtras, NetInput, NetPad};
 pub use options::{GraphicsOptions, OptionsEvent, OptionsRow, OptionsStyle};
 pub use pad::{GlyphShape, PadFamily, PadGlyph, PadSlot};
-pub use particles::{Effect, Emitter, ParticleSystem};
+pub use particles::{Effect, Emitter, ParticleLook, ParticleSystem};
 pub use physics::{
     Aabb, CastShape, Collider, LAYER_ALL, Shape, ShapeHit, Solid, StaticWorld, TriggerEvent,
     TriggerPhase, TriggerTracker, World,

@@ -214,10 +214,12 @@ fn to_euler_survives_gimbal_lock_and_any_rotation() {
     // Any rotation round-trips as a rotation, in every order.
     for o in ALL_ORDERS {
         for n in 1..40 {
+            // Axes from integer recipes, not the platform's sin and cos, so
+            // the inputs are the same bits on every host.
             let ax = Vec3::new(
-                (n as f32 * 0.7).sin(),
-                (n as f32 * 1.3).cos(),
-                (n as f32).sin() + 0.2,
+                ((n * 7) % 11) as f32 * 0.2 - 1.0,
+                ((n * 5) % 13) as f32 * 0.15 - 0.9,
+                ((n * 3) % 7) as f32 * 0.3 - 0.85,
             );
             let q = Quat::angle_axis(n as f32 * 0.31, ax);
             near_q(Quat::from_euler(o, q.to_euler(o)), q, 5e-5, "round trip");

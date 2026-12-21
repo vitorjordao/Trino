@@ -560,22 +560,45 @@ Y-capsule's axis are unchanged.
 | `overlaps_shape` | box: as above; round: the closest-point test in the local frame | 4–12 products |
 | Triggers | `TriggerTracker::track`, `CellWorld::track` call `Solid::overlaps_zone`: the box, whatever its kind (a ramp-kind solid used as a zone is its box, as before turned boxes), exact when the box is turned. `track_in` goes through the grid's `overlap_aabb`, which has always taken a ramp's wedge | as `overlaps_aabb` |
 
-- **A cast that starts in exact contact (one rule, both paths).** A cast hits where the
+- **A cast that starts in exact contact (one rule, every path).** A cast hits where the
   swept shape's *open interior* meets the solid's: a shape that rests exactly on a face
   and moves along it or away from it has an exit time of 0 and never enters, so it is
   free; one that moves into the face is `t = 0` with that face's normal (and `inside`
   false: touching is not overlapping, §2). This holds for the aligned slab test
-  (`sweep_open`, which the sphere's face slabs use as well) and for the turned box's five
-  axes alike, for every shape. Before, the aligned test accepted a start on the boundary
-  (a box sliding on an aligned box was blocked at `t = 0` with no normal), and the turned
-  one took an exit time of exactly 0 as a hit with the first axis's normal (a box
+  (`sweep_open`, which the sphere's face slabs use as well), for the turned box's five
+  axes (`cast_yawed`) and for the swept separating axes of ramps and mesh triangles
+  (`Convex::box_cast`), for every shape. Before, the aligned test accepted a start on the
+  boundary (a box sliding on an aligned box was blocked at `t = 0` with no normal), the
+  turned one took an exit time of exactly 0 as a hit with the first axis's normal (a box
   leaving a turned box's top diagonally was blocked at `t = 0` by a side face it did not
-  touch). A sphere that only grazes an edge cylinder or a corner (a chord under 1e-4 r)
-  is not a contact either. `PHYSICS_CAST_HASH` did not move: the self-test's casts do
-  not start in contact. Tests: `a_cast_from_exact_contact_slides_and_leaves_at_every_yaw`
-  (yaw 0, 0.57° and 30°; box, sphere and capsule; sliding, leaving, entering),
-  `casts_from_contact_are_the_same_in_the_grid`, and the turned-crate jump-off.
-  Mesh casts (triangles, §10) keep their own contact rule and are not changed here.
+  touch), and `Convex::box_cast` still did (a box resting on a ramp or a mesh floor could
+  not jump: `t = 0`, normal −Y). Three smaller parts of the same rule:
+  - **One parallel tolerance**, `PARALLEL = 1e-6` (`world.rs`), for the three tests: a
+    direction component below it is parallel to the axis, and the cast only asks whether
+    the start is inside the slab. It was 1e-6 on the aligned path and 1e-9 on the other
+    two, so for a component in `[1e-9, 1e-6)` a box at yaw 0 was free and the same box
+    turned 0.01 rad was a hit. A cast whose component is just under 1e-6 can end up to
+    1e-6 of its length inside (see "moving a body with casts" in the cookbook).
+  - **A tangent graze is not a contact**, for edges and corners on every path. The aligned
+    sphere test ignores a chord under 1e-4 r (`GRAZE`); the polytope test (ramps, meshes)
+    ignores a pass whose distance from the edge or corner is `r` within the rounding of a
+    vertex that may be metres away (`GRAZE_MESH`, about `1e-6 · (|m| + r)` metres of
+    penetration), measured on the offset of the path from the edge, not on the big
+    vertex-relative sums. A sphere resting on a flat mesh floor and sliding in any
+    direction used to be caught on two of every three internal edges or vertices.
+  - **`t` is never `-0.0`**: entering a face exactly at the start is `+0.0`
+    (`t.to_bits()` is 0), on every path.
+
+  `PHYSICS_CAST_HASH` and the other pinned hashes did not move: the self-test's casts do
+  not start in contact. Tests: `physics_contact.rs`
+  (`a_shape_resting_on_a_surface_slides_and_leaves_on_every_path`: a one-triangle floor,
+  a two-triangle floor on its shared edge, a ramp's slope and its top edge; box, sphere
+  and capsule; up, diagonally up, along; `moving_into_a_surface_from_contact_is_a_hit_at_zero`,
+  `the_parallel_tolerance_is_one_value_on_every_path`,
+  `a_shape_sliding_on_a_mesh_floor_does_not_catch_on_its_internal_edges`,
+  `a_hit_at_zero_is_positive_zero`), `a_cast_from_exact_contact_slides_and_leaves_at_every_yaw`
+  (yaw 0, 0.57° and 30°), `casts_from_contact_are_the_same_in_the_grid` and the
+  turned-crate jump-off.
 
 - **Y-capsules need no new algorithm** because of §17's yaw-only decision. Under a
   full orientation the capsule tilts in the box's frame: the sum of a box and a tilted

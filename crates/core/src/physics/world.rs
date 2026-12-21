@@ -1047,7 +1047,7 @@ fn cast_yawed(shape: CastShape, from: Vec3, to: Vec3, s: &Solid, index: usize) -
     let (mut t_in, mut t_out, mut normal) = (f32::NEG_INFINITY, f32::INFINITY, Vec3::ZERO);
     for (n, r) in axes {
         let (p, v) = (d.dot(n), dir.dot(n));
-        if absf(v) < 1e-9 {
+        if absf(v) < PARALLEL {
             if absf(p) >= r {
                 return None;
             }
@@ -1191,6 +1191,15 @@ fn cast_one(shape: CastShape, from: Vec3, to: Vec3, b: &Aabb, index: usize) -> O
 /// of `r²` (a depth of ~5e-9 r).
 const GRAZE: f32 = 1e-8;
 
+/// A direction component below this is parallel to the face or axis it is
+/// tested against: the cast neither enters nor leaves through it, it only
+/// asks whether the start is inside its slab. One value for every cast path
+/// (aligned boxes, turned boxes, ramps and mesh triangles), so a box at yaw
+/// 0 and the same box turned a hair answer alike; it also swallows the
+/// rounding of a direction that is meant to lie along a face (the core's
+/// `sqrt` is off by up to 5e-6, and a unit axis `ax` of a face is too).
+pub(crate) const PARALLEL: f32 = 1e-6;
+
 /// Slab test of one box for a cast (ADR 0035 §18): the earliest `t` in
 /// `0 ..= limit` at which a point moving along `dir` from `origin` is
 /// inside `b`'s **open** interior, with the face normal it enters through
@@ -1205,7 +1214,7 @@ fn sweep_open(origin: Vec3, dir: Vec3, limit: f32, b: &Aabb) -> Option<(f32, Vec
             1 => (origin.y, dir.y, b.min.y, b.max.y, Vec3::new(0.0, 1.0, 0.0)),
             _ => (origin.z, dir.z, b.min.z, b.max.z, Vec3::new(0.0, 0.0, 1.0)),
         };
-        if absf(d) < 1e-6 {
+        if absf(d) < PARALLEL {
             if o <= min || o >= max {
                 return None;
             }
@@ -1229,8 +1238,9 @@ fn sweep_open(origin: Vec3, dir: Vec3, limit: f32, b: &Aabb) -> Option<(f32, Vec
     if t_in > limit || t_out <= 0.0 {
         return None;
     }
+    // Never `-0.0`: entering a face exactly at the start is `t = 0`.
     Some(if t_in >= 0.0 {
-        (t_in, normal)
+        (if t_in > 0.0 { t_in } else { 0.0 }, normal)
     } else {
         (0.0, Vec3::ZERO)
     })
@@ -1246,7 +1256,7 @@ fn sphere_vs_box(c: Vec3, r: f32, dir: Vec3, limit: f32, b: &Aabb) -> Option<(f3
     let found = core::cell::Cell::new(false);
     let take = |t: f32| {
         if (0.0..=best.get()).contains(&t) {
-            best.set(t);
+            best.set(if t > 0.0 { t } else { 0.0 });
             found.set(true);
         }
     };

@@ -440,6 +440,19 @@ fn baked_showcase_matches_code_and_plays() {
         g.update(input, &mut NullAudio, 1.0 / 60.0)
     })
     .unwrap();
+    // The scene carries typed data (issue #174): its blob is a v11 one, and
+    // the pad's reference reads back as the exit marker's node.
+    use trino_core::Platform as _;
+    let blob = platform.blob(showcase::BAKED).unwrap();
+    let scene = trino_core::BakedScene::parse(blob).unwrap();
+    assert_eq!(scene.version(), trino_core::scene::TSCN_PROPS_VERSION);
+    assert_eq!(scene.validate_props(), Ok(()));
+    let pad = scene
+        .nodes()
+        .position(|n| n.name == "gameplay/warp-pad")
+        .unwrap();
+    let to = scene.props(pad).unwrap().get_ref("to").unwrap();
+    assert_eq!(scene.node(to).name, "gameplay/warp-exit");
 }
 
 /// The PC input backend with nothing pressed — the console self-tests run

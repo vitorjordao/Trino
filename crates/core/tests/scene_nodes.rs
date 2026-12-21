@@ -416,8 +416,9 @@ fn baked_scene_rejects_bad_blobs() {
     // shadows), v5 (no glow), v6 (no physics), v7 (no semantic slots or
     // outline) and future versions need a rebake; v8 (no physics section)
     // and v9 (no turned boxes) still load (`scene_physics.rs` in the asset
-    // pipeline).
-    for v in [1u8, 2, 3, 4, 5, 6, 7, 11] {
+    // pipeline), and so do v10 (turned boxes) and v11 (the props section,
+    // `props.rs`).
+    for v in [1u8, 2, 3, 4, 5, 6, 7, 12] {
         let mut other = good.to_vec();
         other[4] = v;
         assert_eq!(

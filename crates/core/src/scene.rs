@@ -543,9 +543,34 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// keep the bounds they were baked with) and v8 blobs still load (no
 /// section: the physics is gathered and gridded at load, as before); older
 /// ones are refused: rebake the scene.
+///
+/// v11 (issue #174, ADR 0053): the environment ends with where the props
+/// section is (8 more bytes), the typed game data of the nodes
+/// ([`crate::props`]); the rest is v10's. The writer picks the lowest
+/// version that holds the scene, so what a scene does not use costs it
+/// nothing and its bytes do not change:
+///
+/// | the scene has | written as |
+/// |---|---|
+/// | no turned box, no props | v9 ([`TSCN_BASE_VERSION`]), byte for byte as before turned boxes existed |
+/// | turned boxes, no props | v10 ([`TSCN_VERSION`]) |
+/// | props (with or without turned boxes) | v11 ([`TSCN_PROPS_VERSION`]) |
+///
+/// A v11 file with no turned box has a v9-shaped physics section (reserved
+/// field 0, no turn table): v11 is v10's layout, not a promise of turns.
+/// Readers take v8 to v11; an older reader refuses what is above its version.
 pub const TSCN_VERSION: u16 = 10;
+/// The version of a scene with no turned box and no props (see
+/// [`TSCN_VERSION`]).
+pub const TSCN_BASE_VERSION: u16 = 9;
+/// The version of a scene that has props (see [`TSCN_VERSION`]).
+pub const TSCN_PROPS_VERSION: u16 = 11;
 pub const TSCN_HEADER: usize = 12;
 pub const TSCN_ENV_BYTES: usize = TSCN_ENV_V8_BYTES + TSCN_ENV_PHYSICS_BYTES;
+/// The environment of a v11 blob: a v10 one and the props section's pointer.
+pub const TSCN_ENV_V11_BYTES: usize = TSCN_ENV_BYTES + TSCN_ENV_PROPS_BYTES;
+/// The props section's (offset, length) at the end of a v11 environment.
+pub const TSCN_ENV_PROPS_BYTES: usize = 8;
 /// The environment of a v8 blob (read by the migration in `parse`).
 pub const TSCN_ENV_V8_BYTES: usize = 68 + TSCN_ENV_SHADOW_BYTES;
 /// The physics section's (offset, length) at the end of the environment (v9+).
@@ -600,6 +625,9 @@ pub enum SceneError {
     BadString,
     /// The physics section (v9, v10) is damaged.
     BadPhysics,
+    /// The props section's pointer is outside the blob, or
+    /// [`BakedScene::validate_props`] found it damaged.
+    BadProps,
 }
 
 /// A parsed baked scene, borrowing a `'static` blob (`Platform::blob`).
@@ -688,9 +716,11 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
     let version = u16::from_le_bytes([bytes[4], bytes[5]]);
     // The migration (ADR 0005 §3): a v9 blob is a v10 one without turned
     // boxes (its section's reserved field is 0), a v8 blob is a v9 one
-    // without the physics section's pointer.
+    // without the physics section's pointer, and a v10 one is a v11 without
+    // the props section's.
     let env = match version {
-        TSCN_VERSION | 9 => TSCN_ENV_BYTES,
+        TSCN_PROPS_VERSION => TSCN_ENV_V11_BYTES,
+        TSCN_VERSION | TSCN_BASE_VERSION => TSCN_ENV_BYTES,
         8 => TSCN_ENV_V8_BYTES,
         _ => return Err(SceneError::UnsupportedVersion(version)),
     };
@@ -727,6 +757,57 @@ fn tscn_physics(
         .map_err(|_| SceneError::BadPhysics)
 }
 
+/// The props section's bytes of a blob laid out as `tscn_layout` says (v11):
+/// the pointer must name bytes inside the data table. `parse` does not look
+/// at it (nor at the section): a damaged pointer or section answers an empty
+/// reader, and [`BakedScene::validate_props`] says what is wrong. Not
+/// checking here keeps all of it out of every console ROM that parses a
+/// scene and never reads props.
+fn tscn_props(bytes: &[u8], env: usize, strings: usize) -> Result<Option<&[u8]>, SceneError> {
+    if env < TSCN_ENV_V11_BYTES {
+        return Ok(None);
+    }
+    let e = TSCN_HEADER + TSCN_ENV_BYTES;
+    let (off, len) = (rd_u32(bytes, e) as usize, rd_u32(bytes, e + 4) as usize);
+    if len == 0 {
+        return Ok(None);
+    }
+    let start = strings.checked_add(off).ok_or(SceneError::BadProps)?;
+    let end = start.checked_add(len).ok_or(SceneError::BadProps)?;
+    bytes.get(start..end).map(Some).ok_or(SceneError::BadProps)
+}
+
+/// The section of a blob as a reader for its `node_count` nodes (an entity
+/// reference past them reads as unset).
+fn tscn_props_section(
+    bytes: &[u8],
+    env: usize,
+    strings: usize,
+    node_count: usize,
+) -> crate::props::PropsSection<'_> {
+    let data = tscn_props(bytes, env, strings)
+        .ok()
+        .flatten()
+        .unwrap_or(&[]);
+    crate::props::PropsSection::new(data).for_nodes(node_count)
+}
+
+/// [`crate::props::PropsSection::parse_for`] over a blob's section: every
+/// count, offset, text and node index it holds. Not run by `parse`.
+fn tscn_validate_props(
+    bytes: &[u8],
+    env: usize,
+    strings: usize,
+    node_count: usize,
+) -> Result<(), SceneError> {
+    match tscn_props(bytes, env, strings)? {
+        Some(data) => crate::props::PropsSection::parse_for(data, node_count)
+            .map(|_| ())
+            .map_err(|_| SceneError::BadProps),
+        None => Ok(()),
+    }
+}
+
 /// A TSCN blob's physics without a [`BakedScene`] (which needs `'static`
 /// bytes): what a scene streamed in its own asset group
 /// (`Platform::group_blob`, borrowed until the group unloads) loads its
@@ -760,6 +841,22 @@ impl<'a> TscnView<'a> {
         tscn_physics(self.bytes, self.env, self.strings)
             .ok()
             .flatten()
+    }
+
+    /// The props section (v11), if any: the typed game data of the nodes
+    /// (read with bounds checks; [`validate_props`](Self::validate_props)).
+    pub fn props_section(&self) -> crate::props::PropsSection<'a> {
+        tscn_props_section(self.bytes, self.env, self.strings, self.node_count)
+    }
+
+    /// Node `i`'s props, `None` when it has none.
+    pub fn props(&self, i: usize) -> Option<crate::props::Props<'a>> {
+        self.props_section().props(i)
+    }
+
+    /// [`BakedScene::validate_props`].
+    pub fn validate_props(&self) -> Result<(), SceneError> {
+        tscn_validate_props(self.bytes, self.env, self.strings, self.node_count)
     }
 
     /// Node `i`'s collider: (cell, collider, world matrix), `None` without
@@ -816,7 +913,8 @@ impl BakedScene {
         }
     }
 
-    /// The blob's format version (8 or 9).
+    /// The blob's format version (8 to 11: the writer picks the lowest that
+    /// holds the scene, see [`TSCN_VERSION`]).
     pub fn version(&self) -> u16 {
         u16::from_le_bytes([self.bytes[4], self.bytes[5]])
     }
@@ -830,6 +928,33 @@ impl BakedScene {
         tscn_physics(self.bytes, self.env, self.strings)
             .ok()
             .flatten()
+    }
+
+    /// The props section (v11, issue #174, ADR 0053): the typed game data
+    /// of the nodes that have any. Empty for a scene without props (a v9 or
+    /// v8 blob, or a v11 one that wrote none). [`parse`](Self::parse) does not
+    /// look at it; a pointer outside the blob gives an empty reader, every
+    /// read checks its bounds (a damaged section answers `None`, an entity
+    /// reference past the scene's nodes reads as unset), and
+    /// [`validate_props`](Self::validate_props) says whether the section is
+    /// sound.
+    pub fn props_section(&self) -> crate::props::PropsSection<'static> {
+        tscn_props_section(self.bytes, self.env, self.strings, self.node_count)
+    }
+
+    /// Whether the props section is whole: every count, offset, text and
+    /// node index it holds is valid ([`crate::props::PropsSection::parse_for`]).
+    /// `parse` does not run it, so a console that never calls this links none
+    /// of the validator; tools, the PC host and the fuzz target do.
+    pub fn validate_props(&self) -> Result<(), SceneError> {
+        tscn_validate_props(self.bytes, self.env, self.strings, self.node_count)
+    }
+
+    /// Node `i`'s props (`get_f32("speed")`, `get_ref("target")`, ...), by
+    /// the index `node(i)` and the exported `NODES` share. `None` when the
+    /// node has none. No allocation: a reader over the blob.
+    pub fn props(&self, i: usize) -> Option<crate::props::Props<'static>> {
+        self.props_section().props(i)
     }
 
     /// Raw bytes `offset..offset+len` of the data table.

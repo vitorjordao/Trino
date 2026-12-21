@@ -1391,7 +1391,10 @@ fn override_editor(
             }
         });
         if o != before {
-            let empty = o.material.is_none() && o.tint.is_none() && o.visible.is_none();
+            let empty = o.material.is_none()
+                && o.tint.is_none()
+                && o.visible.is_none()
+                && o.props.is_empty();
             match (idx, empty) {
                 (Some(i), true) => {
                     inst.overrides.remove(i);

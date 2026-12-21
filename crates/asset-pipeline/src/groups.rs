@@ -284,10 +284,57 @@ pub fn scene_groups(scene: &Scene) -> Vec<String> {
     out
 }
 
+/// Every `Asset` (and `Assets`) value of the entities' `props` as `target`
+/// resolves the scene, prefab parts and instance overrides included: (the
+/// entity's name path, the key, the asset path, the entity's cell).
+pub fn props_assets(
+    scene: &Scene,
+    lib: &Library,
+    target: Target,
+) -> Vec<(String, String, String, u8)> {
+    let mut out = Vec::new();
+    for item in resolve_for(scene, lib, 0.0, target).items {
+        let Some(props) = &item.props else { continue };
+        for f in &props.fields {
+            for a in f.value.assets() {
+                out.push((item.name.clone(), f.key.clone(), a.to_string(), item.cell));
+            }
+        }
+    }
+    out
+}
+
+/// `Asset` props that name no asset the project bakes (issue #174): a
+/// typo, an asset never added to the manifest, or a path that is not an
+/// asset (a prefab: prefabs are flattened at the bake and have no handle).
+/// Every platform's resolve, prefab parts and overrides included; each
+/// message names the entity and the key.
+pub fn props_asset_problems(scene: &Scene, lib: &Library, manifest: &Manifest) -> Vec<String> {
+    let known = manifest.logicals();
+    let mut out = Vec::new();
+    for target in Target::EVERY {
+        for (entity, key, path, _) in props_assets(scene, lib, target) {
+            if path.is_empty() || known.contains(&path) || lib.impostors.contains_key(&path) {
+                continue;
+            }
+            let msg = format!(
+                "{entity}: props `{key}` names the asset `{path}`, which the manifest does not \
+                 declare (an asset path is `models/x`, `sprites/x`, `sounds/x`, ...; a prefab \
+                 has no handle at run time)"
+            );
+            if !out.contains(&msg) {
+                out.push(msg);
+            }
+        }
+    }
+    out
+}
+
 /// The assets `scene` draws on some platform, each with the cell it sits
 /// in (`NO_CELL` outside every cell): models, LOD levels and sprites as
-/// every target resolves them (prefabs and variants included), and the
-/// scene's sounds.
+/// every target resolves them (prefabs and variants included), the scene's
+/// sounds, and the assets its entities' `props` name (issue #174: a game
+/// loads what an `Asset` field names, so its group must be loaded too).
 pub fn scene_assets(scene: &Scene, lib: &Library) -> Vec<(String, u8)> {
     let mut out: Vec<(String, u8)> = Vec::new();
     let mut add = |path: &str, cell: u8| {
@@ -295,8 +342,15 @@ pub fn scene_assets(scene: &Scene, lib: &Library) -> Vec<(String, u8)> {
             out.push((path.to_string(), cell));
         }
     };
+    let mut from_props: Vec<String> = Vec::new();
     for target in Target::EVERY {
         for item in resolve_for(scene, lib, 0.0, target).items {
+            for f in item.props.iter().flat_map(|p| &p.fields) {
+                for a in f.value.assets().into_iter().filter(|a| !a.is_empty()) {
+                    add(a, item.cell);
+                    from_props.push(a.to_string());
+                }
+            }
             if let Some((_, p)) = &item.model {
                 add(p, item.cell);
             }
@@ -321,6 +375,10 @@ pub fn scene_assets(scene: &Scene, lib: &Library) -> Vec<(String, u8)> {
                 .filter(|i| i.sound.is_some_and(|s| s.sound == id))
                 .map(|i| i.cell)
                 .collect();
+            // A sound only a prop names sits where its entity is (above).
+            if cells.is_empty() && from_props.contains(&path) {
+                continue;
+            }
             for c in if cells.is_empty() {
                 vec![trino_core::NO_CELL]
             } else {
@@ -334,13 +392,14 @@ pub fn scene_assets(scene: &Scene, lib: &Library) -> Vec<(String, u8)> {
 }
 
 /// What `cargo xtask assets check` and the editor's scene settings say
-/// about `scene`'s groups: a group in `requires` or a cell that the
+/// about `scene`'s groups: an `Asset` prop naming no asset
+/// ([`props_asset_problems`]), a group in `requires` or a cell that the
 /// manifest does not declare, and an asset the scene draws (on any
 /// platform, prefabs and variants included) that is in no group the scene
 /// loads where it sits — `requires`, or its cell's groups — so it would
 /// not draw. The RAM those groups take is [`crate::memory::MemoryPlan::check`]'s.
 pub fn scene_problems(scene: &Scene, lib: &Library, manifest: &Manifest) -> Vec<String> {
-    let mut out = Vec::new();
+    let mut out = props_asset_problems(scene, lib, manifest);
     let declared = manifest.group_names();
     let cells = resolve_for(scene, lib, 0.0, Target::Pc).cell_groups;
     let mut named: Vec<(String, String)> = scene

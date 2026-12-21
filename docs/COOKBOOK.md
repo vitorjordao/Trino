@@ -54,6 +54,7 @@ exists? [FEATURES.md](FEATURES.md).
 | a coroutine, `Invoke`, `WaitForSeconds` | a `Timer` or a table of `(duration, beat)` rows and a cursor in your state | plain data: snapshots, hashes and replays take it |
 | respawn at a checkpoint, retry, rewind | a copy of the plain-state struct | the whole sim state is `Copy`, the generator included |
 | objects that come from an authored scene | `EntityStore<N>` filled from `SceneNode`s | generational handles, tags, LOD, colliders, sounds; see [ENTITIES.md](ENTITIES.md) |
+| a value the level designer sets per object (a speed, a link to another object) | `props` on the scene entity → `BakedScene::props(node)` or `PROPS` from `scene export` | typed, checked by `scene check`, a reference is a node index, no allocation; read it once at spawn (ENTITIES.md, Authored data) |
 | a level as data you change without a rebuild | `[scenes.*]` in the manifest → `BakedScene::parse` | the bake runs on every platform; live reload on the PC |
 | a level compiled into the game (no parser) | `cargo xtask scene export` → `&[SceneNode]` | `no_std` data, checked for drift by `scene_codegen` |
 | a value that changes over a life or a level (a spark's size, a light's flicker, an ease) | a `Curve` of `CurveKey`s, authored as `*.curve.ron` and exported with `cargo xtask curve export` | keyframes with tangents, a step, and a wrap before and after; plain `f32` math, the same bits on every target |
@@ -279,7 +280,8 @@ newest intact slot, calls `Game::migrate_save` for older versions and reports
 
 A `[scenes.*]` entry bakes a scene to a `TSCN` blob; `BakedScene::parse` reads it on every
 target. The showcase builds its game from the blob the same way it builds it from the
-exported code (`from_scene` takes any iterator of `SceneNode`s):
+exported code (`from_scene` takes any iterator of `SceneNode`s and the scene's
+`PropsSection`, the typed data authored on its entities):
 
 <!-- snippet: examples/showcase/src/lib.rs#baked-scene -->
 ```rust
@@ -288,6 +290,7 @@ exported code (`from_scene` takes any iterator of `SceneNode`s):
 pub fn from_baked(baked: &BakedScene, screen: Vec2) -> Self {
     let mut game = Self::from_scene(
         baked.nodes(),
+        baked.props_section(),
         baked.camera(),
         baked.light(),
         baked.clear(),

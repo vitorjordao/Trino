@@ -72,6 +72,15 @@ pub const TARGETS: &[Target] = &[
         seeds: Seeds::Magic(&[b"TSCN"]),
     },
     Target {
+        // The props section on its own bytes (no magic: it lives inside a
+        // TSCN's data table), seeded by the scene writer (issue #174).
+        name: "props",
+        formats: &["props section"],
+        run: c::props,
+        max_len: 1 << 14,
+        seeds: Seeds::Committed,
+    },
+    Target {
         name: "tpfx",
         formats: &["TPFX"],
         run: c::tpfx,

@@ -235,6 +235,51 @@ See `scenes/interior.scene.ron` for a working portal example.
 - Game code draws both with `trino_core::scene::draw_nodes_with(.., &NodeAccess::new(
   data, &settings, Some(&camera)))`; plain `draw_nodes` keeps the base colors.
 
+### Game data: `props` (scene v9, prefab v7, TSCN v11; issue #174, ADR 0053)
+
+An entity (a scene one, or a part of a prefab) can carry typed data a game reads: a `kind`
+and fields. A marker with no model and no collider is still a node when it has props.
+
+```ron
+props: Some((
+    kind: "warp",                                         // names what reads the fields
+    fields: [
+        (key: "to", value: Entity("gameplay/warp-exit")), // a reference, resolved to a node index
+        (key: "lift", value: F32(0.25)),
+        (key: "keep_speed", value: Bool(false)),
+        (key: "stops", value: Vec3s([(0.0, 0.0, 0.0), (1.0, 0.0, 2.0)])),   // a list: the plural
+    ],
+)),
+```
+
+- **Types:** `I32`, `F32`, `Bool`, `Text`, `Vec2`, `Vec3`, `Color((r, g, b, a))`, `Asset("path")`,
+  `Entity("path")`; lists: `I32s`, `F32s`, `Bools`, `Texts`, `Vec2s`, `Vec3s`, `Colors`, `Assets`,
+  `Entities`. Keys and kinds up to 255 bytes. Floats finite.
+- **References** are name paths from the scene root (`gameplay/warp-exit`, as the game's
+  `find` sees them). Inside a prefab instance the path goes through the instance and the
+  prefab root: `lamp-1/lamp/bulb`. In a prefab, `./post` is the part of the same
+  instance, `.` its root. `""` is unset. An unknown name, an ambiguous one, an entity the scene
+  does not export (sprite-only, hidden, or left out on a platform) is an error, and reads as
+  unset (element by element in a list) wherever a tool shows the scene anyway; `scene check`,
+  the bake and `scene export` refuse it. Inside a prefab write `./x`, never a path from the
+  scene root (it would point every instance at one entity: an error naming the prefab).
+- **`scene check` errors** (each starts with the entity's name): a broken reference, a
+  duplicate key, a key whose type differs from the same key of the same kind elsewhere (the
+  first entity defines it), a prefab override that changes a field's type or sets a key
+  the prefab lacks, no kind, an empty key, a NaN or infinity, an `Asset` the manifest does not
+  declare (a prefab path is not an asset), and a kind's key typed differently in another
+  scene of the project.
+- **Prefab overrides:** `(target: "bulb", props: [(key: "rate", value: F32(9.0))])`: a value of
+  an existing key, same type.
+- **Baked:** a scene with props bakes as TSCN v11 (the writer picks the lowest version that holds the
+  scene: turned boxes alone are v10, neither is the v9 blob it always was). `scene export` writes `PROPS_BYTES` and `PROPS` (a `PropsSection`) beside `NODES`,
+  the same bytes. Read with `BakedScene::props(node)` / `PROPS.props(node)`:
+  `get_f32("speed")`, `get_ref("to")`, `get_list("stops")`, strict about the type,
+  no allocation. `BakedScene::parse` does not look at the section (a console ROM that never
+  reads props links none of its validator): call `scene.validate_props()` in a test or a
+  tool for a blob from anywhere else.
+- No project schema yet (the first entity of a kind defines the types), no Inspector (#175).
+
 ### Collision (issue #66, ADR 0035)
 
 - **The worked example** is `scenes/physics_playground.scene.ron`: a walkable 30° ramp,
@@ -300,7 +345,7 @@ See `scenes/interior.scene.ron` for a working portal example.
 
 Instances are **linked** (edit the prefab → every instance follows). Overrides address
 children by `/`-joined names below the root (`"trunk/leaves"`) and may set `material`,
-`tint`, `visible`. Prefabs may nest; cycles are reported, not followed.
+`tint`, `visible`, `props` (values of keys the prefab part already has, same type). Prefabs may nest; cycles are reported, not followed.
 
 ## Loop
 

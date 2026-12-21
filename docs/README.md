@@ -110,6 +110,9 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0046](adr/0046-render-targets.md) | Render targets: a small scene drawn into a texture (`Renderer::begin_target` / `end_target`) a sprite or a model samples — mirrors, monitors, stadium screens; the PC and the Web, targets before the screen's first draw, one plain pass; the consoles later |
 | [0049](adr/0049-entity-and-gameplay-state-model.md) | The entity and gameplay-state model: fixed state and caller-owned stores, no dynamic ECS |
 | [0050](adr/0050-headless-test-mode.md) | Headless test mode: a game without a window on the run's own clock, its frames and mix on disk |
+| [0051](adr/0051-fixed-step-and-seeded-rng.md) | A fixed-step accumulator (`FixedStep`, integer microseconds, capped catch-up, an `alpha` for drawing) and a seeded SplitMix64 `Rng` for ported simulations |
+| [0052](adr/0052-core-math-curves-gradients.md) | Core math for ports: quaternions and Euler orders, scalar helpers, keyframe `Curve`s and color `Gradient`s; f32-exact trig beside the coarse one |
+| [0053](adr/0053-scene-props.md) | Scene props: typed game data on entities (a kind and fields, with references to other entities), a separate TSCN section (v10, only for scenes that have props) and the same bytes as a Rust table |
 
 ## Plans and history
 

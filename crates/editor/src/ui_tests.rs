@@ -1696,7 +1696,7 @@ fn asset_groups_chips_requires_cells_and_memory() {
     h.state_mut().cmds.push(Cmd::Save);
     h.run_steps(3);
     let saved = std::fs::read_to_string(tmp.path().join("scenes/showcase.scene.ron")).unwrap();
-    assert!(saved.contains("version: 8"), "migrated on save");
+    assert!(saved.contains("version: 9"), "migrated on save");
     assert!(
         saved.contains("requires: [\n        \"boot\",\n        \"selftest_level\",\n    ],"),
         "{}",
@@ -5249,7 +5249,7 @@ fn palette_slots_and_outlines_in_the_inspector() {
     let text = std::fs::read_to_string("scenes/showcase.scene.ron").unwrap();
     assert!(text.contains("Semantic(\"castle64.door.red\")"), "{text}");
     assert!(text.contains("outline: Some("), "{text}");
-    assert!(text.contains("version: 8"), "{text}");
+    assert!(text.contains("version: 9"), "{text}");
     // Edited outside: the slot's color and the outline's width follow.
     let mut outside = trino_scene::Scene::from_ron(&text).unwrap();
     let card = &mut outside.entities[i];

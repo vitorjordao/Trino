@@ -838,15 +838,26 @@ pub struct TscnEnv {
     pub light: Light,
 }
 
-/// Encode a TSCN blob (the current version, shadows off), leaked to
-/// `'static` like `Platform::blob` bytes.
+/// Encode a TSCN blob (v10, shadows off), leaked to `'static` like
+/// `Platform::blob` bytes.
 pub fn tscn(env: &TscnEnv, nodes: &[TscnNode]) -> &'static [u8] {
+    tscn_with(env, nodes, None)
+}
+
+/// [`tscn`] with a props section (v11, issue #174): the bytes `props`
+/// become the last part of the data table, the environment points at them.
+pub fn tscn_with(env: &TscnEnv, nodes: &[TscnNode], props: Option<&[u8]>) -> &'static [u8] {
     use trino_core::scene::{
-        TSCN_ENV_BYTES, TSCN_HEADER, TSCN_MAGIC, TSCN_NODE_BYTES, TSCN_VERSION,
+        TSCN_ENV_BYTES, TSCN_HEADER, TSCN_MAGIC, TSCN_NODE_BYTES, TSCN_PROPS_VERSION, TSCN_VERSION,
     };
     let mut b = Vec::new();
     b.extend_from_slice(TSCN_MAGIC);
-    b.extend_from_slice(&TSCN_VERSION.to_le_bytes());
+    let version = if props.is_some() {
+        TSCN_PROPS_VERSION
+    } else {
+        TSCN_VERSION
+    };
+    b.extend_from_slice(&version.to_le_bytes());
     b.extend_from_slice(&[0, 0]);
     b.extend_from_slice(&(nodes.len() as u32).to_le_bytes());
     b.extend_from_slice(&[env.clear[0], env.clear[1], env.clear[2], 0]);
@@ -868,6 +879,11 @@ pub fn tscn(env: &TscnEnv, nodes: &[TscnNode]) -> &'static [u8] {
     // No physics section (v9).
     b.extend_from_slice(&[0; trino_core::scene::TSCN_ENV_PHYSICS_BYTES]);
     assert_eq!(b.len(), TSCN_HEADER + TSCN_ENV_BYTES);
+    // The props section's pointer (v11), patched once the data is known.
+    let props_at = b.len();
+    if props.is_some() {
+        b.extend_from_slice(&[0; trino_core::scene::TSCN_ENV_PROPS_BYTES]);
+    }
 
     let mut data: Vec<u8> = Vec::new();
     let mut put = |bytes: &[u8]| {
@@ -940,6 +956,106 @@ pub fn tscn(env: &TscnEnv, nodes: &[TscnNode]) -> &'static [u8] {
         b.extend_from_slice(&[0; trino_core::scene::TSCN_ACCESS_BYTES]);
         assert_eq!(b.len() - start, TSCN_NODE_BYTES);
     }
+    if let Some(section) = props {
+        let at = data.len() as u32;
+        data.extend_from_slice(section);
+        b[props_at..props_at + 4].copy_from_slice(&at.to_le_bytes());
+        b[props_at + 4..props_at + 8].copy_from_slice(&(section.len() as u32).to_le_bytes());
+    }
     b.extend_from_slice(&data);
     Box::leak(b.into_boxed_slice())
+}
+
+/// A field of a hand-built props section ([`props_section`]).
+pub enum PropV<'a> {
+    I32(i32),
+    F32(f32),
+    Bool(bool),
+    Str(&'a str),
+    Vec2([f32; 2]),
+    Vec3([f32; 3]),
+    Color([u8; 4]),
+    Asset(u32),
+    Entity(u32),
+    List(trino_core::PropKind, Vec<PropV<'a>>),
+}
+
+/// Encode a props section (`trino_core::props` layout) from entries
+/// `(node, kind, fields)`, ascending by node: the reader's tests build their
+/// bytes by hand, the bake's writer (`trino-scene`) is tested against the
+/// reader.
+/// A node, its kind and its `(key, value)` fields.
+pub type PropEntry<'a> = (u32, &'a str, Vec<(&'a str, PropV<'a>)>);
+
+pub fn props_section(entries: &[PropEntry<'_>]) -> Vec<u8> {
+    use trino_core::props::PROP_LIST;
+    fn intern(pool: &mut Vec<u8>, s: &str) -> (u32, u32) {
+        let at = pool.len() as u32;
+        pool.extend_from_slice(s.as_bytes());
+        (at, s.len() as u32)
+    }
+    fn elem(v: &PropV, words: &mut Vec<u32>, pool: &mut Vec<u8>) {
+        match v {
+            PropV::I32(x) => words.push(*x as u32),
+            PropV::F32(x) => words.push(x.to_bits()),
+            PropV::Bool(x) => words.push(*x as u32),
+            PropV::Str(s) => {
+                let (o, l) = intern(pool, s);
+                words.extend([o, l]);
+            }
+            PropV::Vec2(v) => words.extend(v.map(f32::to_bits)),
+            PropV::Vec3(v) => words.extend(v.map(f32::to_bits)),
+            PropV::Color(c) => words.push(u32::from_le_bytes(*c)),
+            PropV::Asset(a) => words.push(*a),
+            PropV::Entity(e) => words.push(*e),
+            PropV::List(..) => panic!("no lists of lists"),
+        }
+    }
+    let mut pool: Vec<u8> = Vec::new();
+    let mut fields: Vec<[u32; 5]> = Vec::new();
+    let mut words: Vec<u32> = Vec::new();
+    let mut ents: Vec<[u32; 5]> = Vec::new();
+    for (node, kind, fs) in entries {
+        let (ko, kl) = intern(&mut pool, kind);
+        ents.push([*node, ko, kl, fields.len() as u32, fs.len() as u32]);
+        for (key, v) in fs {
+            let (o, l) = intern(&mut pool, key);
+            let kt = |tag: u8| l | (u32::from(tag) << 16);
+            fields.push(match v {
+                PropV::I32(x) => [o, kt(0), *x as u32, 0, 0],
+                PropV::F32(x) => [o, kt(1), x.to_bits(), 0, 0],
+                PropV::Bool(x) => [o, kt(2), *x as u32, 0, 0],
+                PropV::Str(s) => {
+                    let (so, sl) = intern(&mut pool, s);
+                    [o, kt(3), so, sl, 0]
+                }
+                PropV::Vec2(v) => [o, kt(4), v[0].to_bits(), v[1].to_bits(), 0],
+                PropV::Vec3(v) => [o, kt(5), v[0].to_bits(), v[1].to_bits(), v[2].to_bits()],
+                PropV::Color(c) => [o, kt(6), u32::from_le_bytes(*c), 0, 0],
+                PropV::Asset(a) => [o, kt(7), *a, 0, 0],
+                PropV::Entity(e) => [o, kt(8), *e, 0, 0],
+                PropV::List(kind, items) => {
+                    let first = words.len() as u32;
+                    for it in items {
+                        elem(it, &mut words, &mut pool);
+                    }
+                    [o, kt(PROP_LIST | *kind as u8), first, items.len() as u32, 0]
+                }
+            });
+        }
+    }
+    let mut out = Vec::new();
+    for v in [ents.len(), fields.len(), words.len(), pool.len()] {
+        out.extend_from_slice(&(v as u32).to_le_bytes());
+    }
+    for e in ents.iter().chain(fields.iter()) {
+        for v in e {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    for w in &words {
+        out.extend_from_slice(&w.to_le_bytes());
+    }
+    out.extend_from_slice(&pool);
+    out
 }

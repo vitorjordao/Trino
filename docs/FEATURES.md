@@ -135,7 +135,10 @@ materials, colliders, sounds, cells and portals, environment), `prefabs/*.prefab
 (linked instances with overrides), `assets/materials/*.material.ron` and `*.prim.ron`
 fake objects (box, sphere, ramp…, baked like any glTF). The editor and any agent edit the
 same files, and a running editor or scene player reloads them. An entity's `platforms`
-block swaps its model, material or scale per target, or leaves it out.
+block swaps its model, material or scale per target, or leaves it out. An entity can also
+carry typed game data, `props` (a kind and fields, with references to other entities),
+baked next to the nodes and read without allocation with `BakedScene::props(node)`
+(ADR 0053).
 
 **You touch:** the RON files; `cargo xtask scene check|export|budget|shot`; at run time a
 `[scenes.*]` bake read by `BakedScene` or `scene export` output read as
@@ -147,7 +150,7 @@ block swaps its model, material or scale per target, or leaves it out.
 *Per-platform variants of one scene, from the editor's Game view (ADR 0009).*
 
 Read more: [ASSETS.md](ASSETS.md), [ADR 0004](adr/0004-authored-content.md),
-[0009](adr/0009-platform-aware-authoring.md); skill
+[0009](adr/0009-platform-aware-authoring.md), [0053](adr/0053-scene-props.md); skill
 [`scene-authoring`](../.agents/skills/scene-authoring/SKILL.md).
 
 ## The editor

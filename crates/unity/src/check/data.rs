@@ -461,14 +461,26 @@ pub(super) fn meshes(cx: &mut Cx, export: &Export) {
 
 /// The frame count of a clip (§8.2): the frames at `1 / frame_rate`, the
 /// first and the last included.
-pub fn frame_count(length: f32, frame_rate: f32) -> u64 {
+///
+/// `None` when the clip's time cannot be counted: a `length` that is
+/// negative or not finite, a `frame_rate` that is not finite, or a count
+/// that does not fit the `u32` of `frame_count`. Both numbers come from the
+/// file, so nothing here may overflow on them.
+pub fn frame_count(length: f32, frame_rate: f32) -> Option<u64> {
+    if !length.is_finite() || length < 0.0 || !frame_rate.is_finite() {
+        return None;
+    }
     let rate = if frame_rate > 0.0 {
         frame_rate as f64
     } else {
         30.0
     };
-    let frames = (length.max(0.0) as f64 * rate + 0.5).floor();
-    frames as u64 + 1
+    let frames = (length as f64 * rate + 0.5).floor();
+    // `as` saturates, so the comparison is on the float itself.
+    if frames >= u32::MAX as f64 {
+        return None;
+    }
+    Some(frames as u64 + 1)
 }
 
 /// What a layer's transitions may name: every state and every sub-machine,
@@ -667,7 +679,19 @@ pub(super) fn animation(cx: &mut Cx, export: &Export) {
             let at = format!("clips#{}", clip.str("file_id").unwrap_or("?"));
             let length = clip.at("length").as_f32().unwrap_or(0.0);
             let rate = clip.at("frame_rate").as_f32().unwrap_or(0.0);
-            let expected = frame_count(length, rate);
+            let Some(expected) = frame_count(length, rate) else {
+                cx.err(
+                    "bad_clip_time",
+                    file,
+                    &at,
+                    format!(
+                        "a length of {length} s at {rate} fps cannot be counted in frames \
+                         (length finite and not negative, frame_rate finite, at most {} frames)",
+                        u32::MAX
+                    ),
+                );
+                continue;
+            };
             for sample in clip.arr("samples") {
                 let frames = sample.at("frame_count").as_u64().unwrap_or(0);
                 if frames != expected {
@@ -863,7 +887,7 @@ pub(super) fn media(cx: &mut Cx, export: &Export) {
                 entry.at("width").as_f64().unwrap_or(0.0),
                 entry.at("height").as_f64().unwrap_or(0.0),
             );
-            let Some(rect) = sprite.at("rect").floats() else {
+            let Some(rect) = sprite.at("rect").floats().filter(|r| r.len() == 4) else {
                 continue;
             };
             let inside = rect[0] >= -1e-3
@@ -963,7 +987,9 @@ pub(super) fn summary(export: &Export) -> Summary {
         ..Summary::default()
     };
     for bin in m.arr("bins") {
-        sum.bin_bytes += bin.at("bytes").as_u64().unwrap_or(0);
+        sum.bin_bytes = sum
+            .bin_bytes
+            .saturating_add(bin.at("bytes").as_u64().unwrap_or(0));
     }
     for d in m.arr("diagnostics") {
         *sum.diagnostics
@@ -976,8 +1002,7 @@ pub(super) fn summary(export: &Export) -> Summary {
     sum.bytes = files
         .iter()
         .filter_map(|f| std::fs::metadata(export.dir.join(f)).ok())
-        .map(|meta| meta.len())
-        .sum();
+        .fold(0u64, |total, meta| total.saturating_add(meta.len()));
 
     for doc in &export.documents {
         if doc.is_scene() {
@@ -1005,8 +1030,12 @@ pub(super) fn summary(export: &Export) -> Summary {
         for mesh in doc.json.arr("meshes") {
             sum.meshes += 1;
             sum.submeshes += mesh.arr("submeshes").len();
-            sum.vertices += mesh.at("vertex_count").as_u64().unwrap_or(0);
-            sum.indices += mesh.at("index_count").as_u64().unwrap_or(0);
+            sum.vertices = sum
+                .vertices
+                .saturating_add(mesh.at("vertex_count").as_u64().unwrap_or(0));
+            sum.indices = sum
+                .indices
+                .saturating_add(mesh.at("index_count").as_u64().unwrap_or(0));
             if mesh.at("bind_pose_count").as_u64().unwrap_or(0) > 0 {
                 sum.skinned_meshes += 1;
             }
@@ -1015,7 +1044,9 @@ pub(super) fn summary(export: &Export) -> Summary {
             sum.clips += 1;
             for sample in clip.arr("samples") {
                 sum.clip_samples += 1;
-                sum.sampled_frames += sample.at("frame_count").as_u64().unwrap_or(0);
+                sum.sampled_frames = sum
+                    .sampled_frames
+                    .saturating_add(sample.at("frame_count").as_u64().unwrap_or(0));
             }
         }
         sum.materials += doc.json.arr("materials").len();
@@ -1034,15 +1065,37 @@ mod tests {
 
     #[test]
     fn frames_are_counted_the_way_the_exporter_does() {
-        assert_eq!(frame_count(0.5, 30.0), 16);
-        assert_eq!(frame_count(1.0, 60.0), 61);
-        assert_eq!(frame_count(0.0, 30.0), 1);
+        assert_eq!(frame_count(0.5, 30.0), Some(16));
+        assert_eq!(frame_count(1.0, 60.0), Some(61));
+        assert_eq!(frame_count(0.0, 30.0), Some(1));
         // 0.033333335 s at 30 fps is one frame after the first.
-        assert_eq!(frame_count(1.0 / 30.0, 30.0), 2);
-        // Half a frame rounds up; a rate of 0 means 30.
-        assert_eq!(frame_count(0.05, 30.0), 3);
-        assert_eq!(frame_count(1.0, 0.0), 31);
-        assert_eq!(frame_count(-1.0, 30.0), 1);
+        assert_eq!(frame_count(1.0 / 30.0, 30.0), Some(2));
+        // Half a frame rounds up; a rate of 0 or less means 30.
+        assert_eq!(frame_count(0.05, 30.0), Some(3));
+        assert_eq!(frame_count(1.0, 0.0), Some(31));
+        assert_eq!(frame_count(1.0, -5.0), Some(31));
+    }
+
+    #[test]
+    fn a_time_that_cannot_be_counted_is_none_and_never_a_panic() {
+        // Numbers a damaged or hostile file can hold: the count would not fit.
+        for (length, rate) in [
+            (f32::MAX, 30.0),
+            (1e30, 30.0),
+            (f32::INFINITY, 30.0),
+            (f32::NAN, 30.0),
+            (-1.0, 30.0),
+            (1.0, f32::INFINITY),
+            (1.0, f32::NAN),
+            (0.0, f32::NEG_INFINITY),
+            (1.0e9, 1.0e9),
+            (4.3e9, 1.0),
+        ] {
+            assert_eq!(frame_count(length, rate), None, "{length} s at {rate} fps");
+        }
+        // Just under what a `u32` holds still counts.
+        let near = frame_count(4_294_967_000.0, 1.0).unwrap();
+        assert!(near > 4_294_000_000 && near <= u32::MAX as u64, "{near}");
     }
 
     #[test]

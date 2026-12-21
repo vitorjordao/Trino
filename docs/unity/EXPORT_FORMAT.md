@@ -1078,7 +1078,9 @@ are the `trino-unity` crate.
    `vertex_count`; `BIX ` is below `bind_pose_count`; each vertex's weights add up to
    1 ± 1e-3; no position is non-finite. A skinned renderer has as many `bones` as its
    mesh has bind poses.
-9. **`animation`.** `frame_count` is §8.2's formula; `joints` are the rig's subtree in
+9. **`animation`.** A clip's time can be counted: `length` is finite and not negative,
+   `frame_rate` is finite, and the count fits the `u32` of `frame_count` (`bad_clip_time`;
+   it is checked for every clip, with samples or not). `frame_count` is §8.2's formula; `joints` are the rig's subtree in
    its document's order, the root first; `TRS ` is `f32 × 10` with
    `frame_count × joints` elements; sampled rotations have length 1 ± 1e-3. A
    controller's parameters and its states (per machine) are unique, its transitions and
@@ -1101,7 +1103,7 @@ The failures, by name (what `code` holds, and what a test of the validator expec
 | `prefabs` | `bad_prefab_root`, `dangling_source`, `dangling_target`, `bad_target_path`, `bad_added` |
 | `binaries` | `missing_file`, `hash_mismatch`, `bad_bin_size`, `bad_tuxb`, `bad_bin_kind`, `missing_bin` |
 | `meshes` | `bad_stream_order`, `bad_stream_layout`, `bad_stream_count`, `bad_submesh_range`, `index_out_of_range`, `non_finite_position`, `bone_index_out_of_range`, `bad_weights`, `bone_count_mismatch` |
-| `animation` | `bad_frame_count`, `bad_joints`, `bad_sample_count`, `bad_stream_layout`, `bad_sample_rotation`, `duplicate_state`, `dangling_state`, `duplicate_parameter`, `dangling_parameter` |
+| `animation` | `bad_clip_time`, `bad_frame_count`, `bad_joints`, `bad_sample_count`, `bad_stream_layout`, `bad_sample_rotation`, `duplicate_state`, `dangling_state`, `duplicate_parameter`, `dangling_parameter` |
 | `media` | `missing_image`, `bad_image`, `sprite_out_of_bounds`, `missing_file` |
 | `determinism` | `differs` |
 

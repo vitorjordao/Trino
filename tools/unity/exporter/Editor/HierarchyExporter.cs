@@ -54,6 +54,7 @@ namespace Trino.UnityExport
                 ids = new string[identified.Count];
                 for (int i = 0; i < ids.Length; i++) ids[i] = ComputeAssetObjectId(identified[i], scope);
             }
+            NameMissingInstances(identified, ids, scope);
 
             for (int i = 0; i < identified.Count; i++)
             {
@@ -154,13 +155,23 @@ namespace Trino.UnityExport
                 bool isPartOfInst = !isModelAsset && IsPartOfInstanceInDocument(go, scope, out instRoot);
                 if (isPartOfInst)
                 {
-                    if (!PrefabUtility.IsAddedGameObjectOverride(go))
+                    // An object added to an instance has no `prefab` naming it, unless it is the root of
+                    // an instance of its own (a prefab added inside another instance: Unity calls it an
+                    // added object of the outer one too, and the root of the instance it is).
+                    if (go == instRoot || !PrefabUtility.IsAddedGameObjectOverride(go))
                     {
                         GameObject srcGo = PrefabUtility.GetCorrespondingObjectFromSource(go);
                         string srcFid = null;
                         if (srcGo != null && ExportContext.TryGetAssetId(srcGo, out _, out string fid))
                         {
                             srcFid = fid;
+                        }
+                        else if (go == instRoot && (srcGo == null || PrefabUtility.IsPrefabAssetMissing(go)))
+                        {
+                            // The asset is gone: the file id its instance still stores for the root (§6.2).
+                            srcFid = TryReadMissingSource(go, out _, out long lostFid)
+                                ? lostFid.ToString(CultureInfo.InvariantCulture)
+                                : "0";
                         }
                         if (srcFid != null && scope.GameObjectIds.TryGetValue(instRoot, out string instRootId))
                         {
@@ -212,6 +223,27 @@ namespace Trino.UnityExport
             }
 
             return objectsArr;
+        }
+
+        /// <summary>
+        /// The placeholder Unity makes for an instance of a prefab that is gone has no object id of
+        /// its own (its <c>GlobalObjectId</c> is all zeros, and two of them would be one id). The
+        /// instance's own record, the PrefabInstance the scene or the prefab stores, has one: that
+        /// names the object, with the same shape as every other id of the document.
+        /// </summary>
+        private static void NameMissingInstances(List<UnityEngine.Object> identified, string[] ids, DocumentScope scope)
+        {
+            for (int i = 0; i < identified.Count; i++)
+            {
+                if (!(identified[i] is GameObject go)) continue;
+                if (!PrefabUtility.IsPartOfPrefabInstance(go) || !PrefabUtility.IsPrefabAssetMissing(go)) continue;
+                UnityEngine.Object handle = PrefabUtility.GetPrefabInstanceHandle(go);
+                if (handle == null) continue;
+                string id = scope.IsScene
+                    ? ExportContext.FormatSceneId(GlobalObjectId.GetGlobalObjectIdSlow(handle))
+                    : ComputeAssetObjectId(handle, scope);
+                if (id != "0-0" && id != "0") ids[i] = id;
+            }
         }
 
         private static string ComputeAssetObjectId(UnityEngine.Object obj, DocumentScope scope)
@@ -400,27 +432,34 @@ namespace Trino.UnityExport
         /// </summary>
         private static string MissingSourceDetail(GameObject instRoot)
         {
+            return TryReadMissingSource(instRoot, out string guid, out long fileId)
+                ? $" (GUID {guid}, file id {fileId.ToString(CultureInfo.InvariantCulture)})"
+                : "";
+        }
+
+        /// <summary>The GUID and file id of the asset root a missing instance still names, when Unity says them.</summary>
+        private static bool TryReadMissingSource(GameObject instRoot, out string guid, out long fileId)
+        {
+            guid = null;
+            fileId = 0;
             try
             {
                 using (var so = new SerializedObject(instRoot))
                 {
                     SerializedProperty source = so.FindProperty("m_CorrespondingSourceObject");
 #pragma warning disable CS0618 // the instance id overloads: SerializedProperty has no EntityId value in 6000.3
-                    if (source != null
+                    return source != null
                         && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(
-                            source.objectReferenceInstanceIDValue, out string guid, out long fileId)
-                        && !string.IsNullOrEmpty(guid) && guid != "00000000000000000000000000000000")
-                    {
-                        return $" (GUID {guid}, file id {fileId.ToString(CultureInfo.InvariantCulture)})";
-                    }
+                            source.objectReferenceInstanceIDValue, out guid, out fileId)
+                        && !string.IsNullOrEmpty(guid) && guid != "00000000000000000000000000000000";
 #pragma warning restore CS0618
                 }
             }
             catch (Exception)
             {
                 // The instance gives no way to read it: the message says the asset is missing, nothing more.
+                return false;
             }
-            return "";
         }
 
         /// <summary>

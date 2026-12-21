@@ -62,7 +62,11 @@ namespace Trino.UnityExport
                     }
                 }
 
-                SerializedProperty tagMap = so.FindProperty("stringTagMap");
+                // A material imported from a model file gets its RenderType tag from the render pipeline the
+                // first time something loads it, which a single read of it may or may not see: the same
+                // project would export two ways. Its tags are the import's, not the project's: not exported.
+                bool importedFromModel = AssetImporter.GetAtPath(AssetDatabase.GetAssetPath(mat)) is ModelImporter;
+                SerializedProperty tagMap = importedFromModel ? null : so.FindProperty("stringTagMap");
                 if (tagMap != null && tagMap.isArray)
                 {
                     var pairs = new List<(string k, string v)>();
@@ -498,6 +502,7 @@ namespace Trino.UnityExport
         public static JsonObj ExportSprite(Sprite sp, string fileId, TextureImporter importer, ExportContext ctx, string diagWhere)
         {
             Rect rect = sp.rect;
+            float pixelsPerUnit = sp.pixelsPerUnit;
             Vector4 border = sp.border;
             Vector2 pivotNorm = new Vector2(
                 rect.width > 0f ? sp.pivot.x / rect.width : 0.5f,
@@ -509,6 +514,10 @@ namespace Trino.UnityExport
                 Texture imported = sp.texture;
                 if (sw > 0 && sh > 0 && imported != null)
                 {
+                    // `Sprite.pixelsPerUnit` is that of the imported pixels (halved when the texture is
+                    // imported at half size, so the sprite keeps its size in the world): with the rect in
+                    // the source's pixels, the source's value gives the same size in units.
+                    pixelsPerUnit = importer.spritePixelsPerUnit;
                     bool found = false;
                     if (importer.spriteImportMode == SpriteImportMode.Single)
                     {
@@ -547,7 +556,7 @@ namespace Trino.UnityExport
                 .Set("border", JsonHelpers.Vec4(border))
                 .Set("file_id", fileId)
                 .Set("name", sp.name)
-                .Set("pixels_per_unit", sp.pixelsPerUnit)
+                .Set("pixels_per_unit", pixelsPerUnit)
                 .Set("pivot", JsonHelpers.Vec2(pivotNorm))
                 .Set("rect", JsonHelpers.Rect(rect))
                 .Set("texture", ctx.MakeReference(sp.texture, null, false, diagWhere));

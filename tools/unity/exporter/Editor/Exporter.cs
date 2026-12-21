@@ -157,6 +157,14 @@ namespace Trino.UnityExport
                 if (wave == null || wave.Count == 0) break;
                 for (int i = 0; i < wave.Count; i++)
                 {
+                    // A document of this wave that an earlier one of it referenced was queued again
+                    // while it waited: written once is enough (its warnings would be listed twice). Unity's
+                    // built-in containers are the exception, written again as more of them is used.
+                    if (ctx.ExportedAssetsByGuid.ContainsKey(wave[i].Key)
+                        && !ExportContext.IsBuiltinContainerPath(wave[i].Value))
+                    {
+                        continue;
+                    }
                     ExportAssetDocument(wave[i].Key, wave[i].Value, ctx);
                     exported++;
                     if (exported % 100 == 0)

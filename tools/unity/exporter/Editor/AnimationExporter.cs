@@ -208,6 +208,9 @@ namespace Trino.UnityExport
                 _humanMuscleNames = new HashSet<string>(HumanTrait.MuscleName, StringComparer.Ordinal);
             }
             if (_humanMuscleNames.Contains(name)) return true;
+            // A finger muscle is named "LeftHand.Thumb.1 Stretched" in a clip's bindings but "Left Thumb 1
+            // Stretched" in HumanTrait.MuscleName, so the list above misses all forty of them.
+            if (IsFingerMuscleName(name)) return true;
             int dot = name.LastIndexOf('.');
             switch (dot > 0 ? name.Substring(0, dot) : name)
             {
@@ -227,6 +230,31 @@ namespace Trino.UnityExport
                 default:
                     return false;
             }
+        }
+
+        /// <summary>
+        /// "LeftHand.Index.2 Stretched", "RightHand.Thumb.Spread": the finger muscles as a clip names them
+        /// (a hand, a finger, then a joint's "Stretched" or the finger's "Spread").
+        /// </summary>
+        private static bool IsFingerMuscleName(string name)
+        {
+            string[] parts = name.Split('.');
+            if (parts.Length != 3 && parts.Length != 4) return false;
+            if (parts[0] != "LeftHand" && parts[0] != "RightHand") return false;
+            switch (parts[1])
+            {
+                case "Thumb":
+                case "Index":
+                case "Middle":
+                case "Ring":
+                case "Little":
+                    break;
+                default:
+                    return false;
+            }
+            string tail = string.Join(".", parts, 2, parts.Length - 2);
+            return tail == "Spread"
+                || tail == "1 Stretched" || tail == "2 Stretched" || tail == "3 Stretched";
         }
 
         /// <summary>

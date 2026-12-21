@@ -1278,3 +1278,121 @@ fn across_meshes_a_front_contact_beats_a_behind_one() {
     assert_eq!(mi, 0);
     assert!(close(p.depth, 0.7, 1e-5), "{p:?}");
 }
+
+// ---- a concave closed mesh: an inner face must not push the body deeper ----
+
+/// A closed L made of two planks 0.1 m thick, extruded 4 m along Z: the floor
+/// plank `x in 0..3, y in 0..0.1` and the wall plank `x in 0..0.1, y in
+/// 0..3`, joined at the origin. The faces are wound outward, so the wall
+/// plank's inner face (x = 0.1, from y = 0.1 up) faces +X, over the floor.
+fn l_blob() -> Vec<u8> {
+    let prof = [
+        (0.0f32, 0.0f32),
+        (3.0, 0.0),
+        (3.0, 0.1),
+        (0.1, 0.1),
+        (0.1, 3.0),
+        (0.0, 3.0),
+    ];
+    let (z0, z1) = (-2.0f32, 2.0f32);
+    let mut verts = Vec::new();
+    for &(x, y) in &prof {
+        verts.push(v(x, y, z0));
+        verts.push(v(x, y, z1));
+    }
+    let n = prof.len();
+    let mut tris = Vec::new();
+    // Sides: edge i -> i + 1 of the counter-clockwise profile, normal (dy, -dx).
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let (a0, a1) = ((2 * i) as u16, (2 * i + 1) as u16);
+        let (b0, b1) = ((2 * j) as u16, (2 * j + 1) as u16);
+        tris.push([a0, b0, b1]);
+        tris.push([a0, b1, a1]);
+    }
+    // Caps: the profile as a fan from its first point (it sees every other),
+    // wound +Z at z1 and -Z at z0.
+    for k in 1..n - 1 {
+        let (a, b) = ((2 * k) as u16, (2 * (k + 1)) as u16);
+        tris.push([1, a + 1, b + 1]);
+        tris.push([0, b, a]);
+    }
+    tcol(&verts, &tris)
+}
+
+/// The resolve loop on one mesh: the deepest contact, moved by its depth
+/// plus a skin, at most `rounds` times.
+fn leave_mesh(inst: &MeshInstance, shape: CastShape, mut c: Vec3, rounds: usize) -> (Vec3, bool) {
+    for _ in 0..rounds {
+        let Some(p) = inst.penetration(shape, c) else {
+            return (c, true);
+        };
+        c += p.normal * (p.depth + 1e-3);
+    }
+    (c, inst.penetration(shape, c).is_none())
+}
+
+/// With the centre inside the floor plank of a closed concave L, in front of
+/// the plane of the wall plank's inner face, that face used to win and push
+/// the body deeper into the floor, and on a thin plank the next round left
+/// through the far side. The body must come out of the side it is nearest to.
+#[test]
+fn inside_a_concave_closed_mesh_an_inner_face_does_not_push_deeper() {
+    let blob = l_blob();
+    let l = solid_mesh(&blob);
+    let boxy = CastShape::Box {
+        half: v(0.3, 0.5, 0.3),
+    };
+    let mut bad = Vec::new();
+    for shape in [CastShape::Sphere { radius: 0.5 }, K, boxy] {
+        // The shape's lowest point below its centre.
+        let foot = match shape {
+            CastShape::Sphere { radius } => radius,
+            CastShape::Capsule { height, .. } => height * 0.5,
+            CastShape::Box { half } => half.y,
+        };
+        // 0.07 is nearer the top, 0.03 nearer the underside, 0.05 is a tie
+        // (the lowest triangle wins): that one only has to come out.
+        for (y, up) in [(0.07f32, Some(true)), (0.03, Some(false)), (0.05, None)] {
+            for x in [0.35f32, 0.6, 1.0] {
+                let start = v(x, y, 0.0);
+                assert!(l.penetration(shape, start).is_some());
+                let (end, out) = leave_mesh(&l, shape, start, 8);
+                let side_ok = match up {
+                    // On top of the floor plank (or beyond the wall, not below it).
+                    Some(true) => end.y >= 0.1 + foot - 2e-3,
+                    // Under it: the body's top is below the plank's underside.
+                    Some(false) => end.y <= -foot + 2e-3,
+                    None => end.y >= 0.1 + foot - 2e-3 || end.y <= -foot + 2e-3,
+                };
+                if !out || !side_ok {
+                    bad.push(format!("{shape:?} from {start:?}: ended {end:?} out {out}"));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// The push is continuous as the centre crosses a face plane of a convex
+/// closed mesh: 0.499, 0.500, 0.501 either side of the +X face, all +X.
+#[test]
+fn the_push_is_continuous_across_the_face_plane_of_a_closed_mesh() {
+    let blob = slab_blob(0.0, 1.0);
+    let slab = solid_mesh(&blob);
+    let ball = CastShape::Sphere { radius: 0.5 };
+    let mut last = None;
+    for x in [5.002f32, 5.001, 5.0, 4.999, 4.998] {
+        let p = slab.penetration(ball, v(x, -0.5, 0.0)).unwrap();
+        assert!(near(p.normal, v(1.0, 0.0, 0.0), 1e-4), "x {x}: {p:?}");
+        assert!(close(p.depth, 0.5 - (x - 5.0), 2e-5), "x {x}: {p:?}");
+        if let Some(prev) = last {
+            assert!(
+                close(p.depth - prev, 0.001, 3e-5),
+                "x {x}: {prev} -> {}",
+                p.depth
+            );
+        }
+        last = Some(p.depth);
+    }
+}

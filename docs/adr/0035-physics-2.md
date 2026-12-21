@@ -678,23 +678,38 @@ Y-capsule's axis are unchanged.
   inside, the first face in the polytope's list on ties; a box by the smallest overlap
   over `Convex::axes` (the same axes as §10's box cast).
 - **One-way boxes report none.** A body passing up through one overlaps it on purpose.
-- **Meshes: one contact per mesh, a front triangle's, else the nearest way out.** A
-  triangle is a *front* contact when the centre is in front of its plane (`s >= 0`) and a
-  *behind* contact otherwise. The contact is the **deepest front** one (the lowest
-  triangle on ties; the BVH equals the brute force); with no front contact, the
-  **shallowest behind** one. Taking the deepest triangle regardless picked the far
-  face of a thin closed mesh: a sphere of r 0.5 centred 0.3 above the top of a closed
-  slab 0.05 thick has the top face 0.20 deep (up) and the bottom face 0.85 deep (down),
-  and was pushed down through the slab. Now:
+- **Meshes: one contact per mesh, a front face's, else the nearest way out.** A triangle
+  is a *front* contact when the centre is in front of its plane (`s >= 0`) and a *behind*
+  contact otherwise; and a *face* contact when the centre's projection on the plane lands
+  on the triangle (grown by 0.1 mm, so two coplanar triangles that share an edge both
+  own the points on it) and an *edge* contact when it lands off it (the nearest feature
+  is the triangle's edge or corner). The mesh's contact is the first class that has
+  one, in this order: **deepest front face** (the lowest triangle on ties; the BVH equals
+  the brute force); **shallowest behind face** (the nearest way out of a closed mesh the
+  centre is inside of); deepest front edge; shallowest behind edge. Taking the deepest
+  triangle regardless picked the far face of a thin closed mesh: a sphere of r 0.5
+  centred 0.3 above the top of a closed slab 0.05 thick has the top face 0.20 deep (up)
+  and the bottom face 0.85 deep (down), and was pushed down through the slab. The first
+  rule (front before behind) fixed that; it still let an *edge* contact win, which in a
+  concave closed mesh is a re-entrant corner: with the centre inside the floor plank of
+  a closed L of two 0.1 m planks, in front of the plane of the wall plank's inner face
+  but off that face, the inner face's edge pushed the body (0.98, −0.2) by 0.245, deeper
+  into the floor plank, and the next round left through the far side. A face contact now
+  always beats an edge one, so the body leaves the plank by the face it is nearest to.
+  Now:
   - a closed mesh, centre outside it: the face it came from is in front, the far faces
     are behind it, so the near face wins at any thickness (a 1 cm plank, from above or
     from below);
   - a one-sided floor and a centre that sank under it: no front contact, the behind one
     pushes it back up (the old behaviour, kept);
-  - the centre *inside* a closed mesh: every face is behind, and the shallowest is the
-    nearest face, the shortest way out;
-  - a concave corner of one mesh (floor and wall): both are front contacts, the deepest
-    wins and the loop's next round takes the other (ties: the lowest triangle);
+  - the centre *inside* a closed mesh, convex or not: no front face contact, and the
+    shallowest behind face is the nearest face, the shortest way out;
+  - a concave corner of one mesh (floor and wall) with the centre in the open: both are
+    front face contacts, the deepest wins and the loop's next round takes the other
+    (ties: the lowest triangle);
+  - the centre crossing a face plane of a convex closed mesh: the push is continuous
+    (0.501, 0.500, 0.499 either side of the plane, all along the face's normal): the front
+    and the behind formulas agree on the plane;
   - across meshes (`penetration_meshes`): a front contact beats a behind one, then the
     deepest front or the shallowest behind, the lowest mesh on ties.
 
@@ -785,13 +800,17 @@ Y-capsule's axis are unchanged.
     and penetrations against turned boxes, a ramp and the rock. It runs where §15's
     casts run (PC, the Web, Azahar). On the N64 it is left out for the same reason
     unless the base console's heap gate still passes with it.
-  Both are pinned from the PC's run (`0x3c33356c`, `0x09a01739`). They are claimed for
+  Both are pinned from the PC's run (`0x3c33356c`, `0x7e971d56`). They are claimed for
   other targets only where an emulator has printed them (§23). `PHYSICS_YAW_CAST_HASH`
   was first pinned as `0x55304d43`, before the mesh penetration rule of §19 (a front
   contact before a deeper one behind): the rock's penetrations are in that hash and the
   rule changes which triangle a body that is deep in the rock meets, so it moved to
-  `0x09a01739` (the 31 turned-box hits did not change). It is new in this change and
-  was never on `main`; the five older hashes did not move with either rule.
+  `0x09a01739` (the 31 turned-box hits did not change). The face-before-edge refinement
+  of the same rule (the concave closed mesh, §19) moved it once more, to `0x7e971d56`:
+  of the 11 rock contacts only probes 20 and 41, both boxes, changed (they now take
+  triangle 9 and 24 instead of 7 and 26, face contacts of the same slope: the normal's
+  `y` is the same 0.9625), and the turned-box casts did not. It is new in this change
+  and was never on `main`; the five older hashes did not move with any of these rules.
 - **On the N64 `PHYSICS_YAW_CAST_HASH` (and `PHYSICS_CAST_HASH`) are assigned, not
   computed:** the `physics casts` step leaves the casts out there (their code is heap on
   the base console, §15), so `p.yaw_cast_hash = PHYSICS_YAW_CAST_HASH` and the

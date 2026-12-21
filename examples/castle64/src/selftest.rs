@@ -7589,7 +7589,7 @@ pub const PHYSICS_FX_MESH_HASH: u32 = 0x5d3c_8f29;
 /// Physics 2.2 (issue #181): the casts and penetrations against turned
 /// boxes, a ramp and the rock. Not on the N64 (its casts do not fit the base
 /// heap, GitHub #110); pinned from the PC run.
-pub const PHYSICS_YAW_CAST_HASH: u32 = 0x09a0_1739;
+pub const PHYSICS_YAW_CAST_HASH: u32 = 0x7e97_1d56;
 /// Casts the step runs against the rock, through the BVH and by brute force.
 pub const ROCK_CASTS: usize = 48;
 

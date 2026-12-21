@@ -605,13 +605,18 @@ impl<'a> MeshInstance<'a> {
 
     /// The way out of the mesh for `shape` centred `c` (ADR 0035 §19): one
     /// contact, `index` being the triangle. `None` when it overlaps no
-    /// triangle. A triangle pushes toward its front; the centre in front of
-    /// a triangle's plane makes it a *front* contact, behind it the far side
-    /// of a closed mesh (or a one-sided one seen from behind). The deepest
-    /// front contact wins (the lowest triangle on ties); with no front
-    /// contact, the **shallowest** behind one (the nearest way out of a
-    /// closed mesh the centre is inside of). Equals
-    /// [`penetration_mesh_scan`].
+    /// triangle. A triangle pushes toward its front. The centre can be in
+    /// front of a triangle's plane (a *front* contact) or behind it (the far
+    /// side of a closed mesh, or a one-sided one seen from behind), and its
+    /// projection on the plane can land on the triangle (a *face* contact)
+    /// or off it (an *edge* or corner contact). In this order of
+    /// preference: the deepest front face contact (the lowest triangle on
+    /// ties); the shallowest behind face contact (the nearest way out of a
+    /// closed mesh the centre is inside of); the deepest front edge contact;
+    /// the shallowest behind edge one. An edge contact never beats a face
+    /// one: the inner face of a concave corner the centre only touches by its
+    /// edge would otherwise push a body that is inside the neighbouring
+    /// plank deeper into it. Equals [`penetration_mesh_scan`].
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn penetration(&self, shape: CastShape, c: Vec3) -> Option<Penetration> {
         self.penetration_classed(shape, c).map(|(p, _)| p)
@@ -729,12 +734,28 @@ pub fn overlap_shape_mesh_scan(
     n
 }
 
+/// Is `p` (on the plane of triangle `t`, whose unit normal is `n`) over the
+/// triangle, grown by 0.1 mm (so two coplanar triangles that share an edge
+/// both own the points on it)?
+fn over_triangle(t: &[Vec3; 3], n: Vec3, p: Vec3) -> bool {
+    (0..3).all(|i| {
+        let (a, b) = (t[i], t[(i + 1) % 3]);
+        let e = b - a;
+        n.dot(e.cross(p - a)) >= -1e-4 * sqrt(e.dot(e))
+    })
+}
+
+/// How a triangle's contact ranks: front (the centre in front of its plane,
+/// `s >= 0`) before behind, and over the triangle (a face contact) before
+/// off it (an edge or corner contact). `2 * edge + behind`.
+type ContactClass = usize;
+
 /// One triangle's contact with a shape centred `c` (`None` without an
 /// overlap or on a degenerate triangle): the unit direction out, the depth
-/// and whether it is a *front* contact (`s >= 0`). A triangle pushes toward
-/// its **front** (its winding's normal `n`), so a body that sank past a
-/// one-sided floor comes back up (casts stay two-sided). With `s` the
-/// centre's signed distance from the triangle's plane:
+/// and its [`ContactClass`]. A triangle pushes toward its **front** (its
+/// winding's normal `n`), so a body that sank past a one-sided floor comes
+/// back up (casts stay two-sided). With `s` the centre's signed distance
+/// from the triangle's plane:
 /// - round shapes: the centre in front of its closest point `q` on the
 ///   triangle (extruded by the capsule's half segment) goes away from `q`
 ///   (`r - |c - q|`); on, inside or behind, along `n` with `r + e - s`,
@@ -742,7 +763,7 @@ pub fn overlap_shape_mesh_scan(
 /// - a box: the smallest overlap over the triangle's axes, and when that
 ///   points behind the triangle, `n` with `h·|n| - s`.
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
-fn tri_penetration(shape: CastShape, c: Vec3, t: &[Vec3; 3]) -> Option<(Vec3, f32, bool)> {
+fn tri_penetration(shape: CastShape, c: Vec3, t: &[Vec3; 3]) -> Option<(Vec3, f32, ContactClass)> {
     if !tri_overlaps(shape, c, t) {
         return None;
     }
@@ -774,21 +795,21 @@ fn tri_penetration(shape: CastShape, c: Vec3, t: &[Vec3; 3]) -> Option<(Vec3, f3
             }
         }
     };
-    Some((dir, if depth > 0.0 { depth } else { 0.0 }, s >= 0.0))
+    let class = 2 * (!over_triangle(t, n, c - n * s)) as usize + (s < 0.0) as usize;
+    Some((dir, if depth > 0.0 { depth } else { 0.0 }, class))
 }
 
-/// What a mesh query has seen so far: the deepest front contact and the
-/// shallowest behind one (the lowest triangle on ties: the BVH does not
-/// visit in index order).
+/// What a mesh query has seen so far, per [`ContactClass`]: the deepest of a
+/// front class, the shallowest of a behind one (the lowest triangle on ties:
+/// the BVH does not visit in index order).
 #[derive(Clone, Copy, Default)]
 struct MeshPen {
-    front: Option<Penetration>,
-    back: Option<Penetration>,
+    best: [Option<Penetration>; 4],
 }
 
 impl MeshPen {
     fn keep(&mut self, shape: CastShape, c: Vec3, t: &[Vec3; 3], tri: usize) {
-        let Some((normal, depth, front)) = tri_penetration(shape, c, t) else {
+        let Some((normal, depth, class)) = tri_penetration(shape, c, t) else {
             return;
         };
         let p = Penetration {
@@ -796,28 +817,23 @@ impl MeshPen {
             normal,
             depth,
         };
-        if front {
-            if self
-                .front
-                .is_none_or(|b| depth > b.depth || (depth == b.depth && tri < b.index))
-            {
-                self.front = Some(p);
+        let front = class & 1 == 0;
+        let tie = |b: Penetration| depth == b.depth && tri < b.index;
+        if self.best[class].is_none_or(|b| {
+            if front {
+                depth > b.depth || tie(b)
+            } else {
+                depth < b.depth || tie(b)
             }
-        } else if self
-            .back
-            .is_none_or(|b| depth < b.depth || (depth == b.depth && tri < b.index))
-        {
-            self.back = Some(p);
+        }) {
+            self.best[class] = Some(p);
         }
     }
 
-    /// The front contact if any, else the behind one.
+    /// The first class that has a contact, in the order of the classes: front
+    /// face, behind face, front edge, behind edge. Whether it is a front one.
     fn get(&self) -> Option<(Penetration, bool)> {
-        match (self.front, self.back) {
-            (Some(p), _) => Some((p, true)),
-            (None, Some(p)) => Some((p, false)),
-            _ => None,
-        }
+        (0..4).find_map(|k| self.best[k].map(|p| (p, k & 1 == 0)))
     }
 }
 

@@ -1,0 +1,36 @@
+{
+  "guid": "0000000000000000e000000000000000",
+  "importer": "builtin",
+  "kind": "meshes",
+  "main": "0",
+  "meshes": [
+    {
+      "bind_pose_count": 0,
+      "bones_per_vertex": 0,
+      "bounds": {
+        "center": [0, 0, 0],
+        "extents": [0.5, 0.5, 0.5]
+      },
+      "data": "8c532a4b4997f3204369bc1370da4d4c",
+      "file_id": "10202",
+      "index_count": 36,
+      "name": "Cube",
+      "origin": "builtin",
+      "readable": true,
+      "source_index_format": 16,
+      "submeshes": [
+        {
+          "bounds": {
+            "center": [0, 0, 0],
+            "extents": [0.5, 0.5, 0.5]
+          },
+          "index_count": 36,
+          "index_start": 0,
+          "topology": "triangles"
+        }
+      ],
+      "vertex_count": 24
+    }
+  ],
+  "path": "Library/unity default resources"
+}

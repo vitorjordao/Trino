@@ -1,0 +1,913 @@
+{
+  "guid": "f9b941bc2a63aa6da8897de7b9440774",
+  "importer": "NativeFormatImporter",
+  "kind": "data",
+  "main": "11400000",
+  "path": "Assets/Settings/FixtureURP.asset",
+  "scriptable_objects": [
+    {
+      "fields": [
+        {
+          "kind": "int",
+          "name": "k_AssetVersion",
+          "type": "int",
+          "value": 13
+        },
+        {
+          "kind": "int",
+          "name": "k_AssetPreviousVersion",
+          "type": "int",
+          "value": 13
+        },
+        {
+          "kind": "enum",
+          "name": "m_RendererType",
+          "type": "Enum",
+          "value": {
+            "name": "UniversalRenderer",
+            "value": 1
+          }
+        },
+        {
+          "kind": "ref",
+          "name": "m_RendererData",
+          "type": "PPtr<$ScriptableRendererData>",
+          "value": null
+        },
+        {
+          "element_kind": "ref",
+          "element_type": "PPtr<$ScriptableRendererData>",
+          "kind": "array",
+          "name": "m_RendererDataList",
+          "type": "vector",
+          "value": [
+            {
+              "file_id": "11400000",
+              "guid": "63c0c7da1ca6b63c19ab7bf0db7c7017",
+              "type": "UnityEngine.Rendering.Universal.UniversalRendererData"
+            }
+          ]
+        },
+        {
+          "kind": "int",
+          "name": "m_DefaultRendererIndex",
+          "type": "int",
+          "value": 0
+        },
+        {
+          "kind": "bool",
+          "name": "m_RequireDepthTexture",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_RequireOpaqueTexture",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "enum",
+          "name": "m_OpaqueDownsampling",
+          "type": "Enum",
+          "value": {
+            "name": "_2xBilinear",
+            "value": 1
+          }
+        },
+        {
+          "kind": "bool",
+          "name": "m_SupportsTerrainHoles",
+          "type": "bool",
+          "value": true
+        },
+        {
+          "kind": "bool",
+          "name": "m_SupportsHDR",
+          "type": "bool",
+          "value": true
+        },
+        {
+          "kind": "enum",
+          "name": "m_HDRColorBufferPrecision",
+          "type": "Enum",
+          "value": {
+            "name": "_32Bits",
+            "value": 0
+          }
+        },
+        {
+          "kind": "enum",
+          "name": "m_MSAA",
+          "type": "Enum",
+          "value": {
+            "name": "Disabled",
+            "value": 1
+          }
+        },
+        {
+          "kind": "float",
+          "name": "m_RenderScale",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "kind": "enum",
+          "name": "m_UpscalingFilter",
+          "type": "Enum",
+          "value": {
+            "name": "Auto",
+            "value": 0
+          }
+        },
+        {
+          "kind": "bool",
+          "name": "m_FsrOverrideSharpness",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "float",
+          "name": "m_FsrSharpness",
+          "type": "float",
+          "value": 0.92
+        },
+        {
+          "kind": "bool",
+          "name": "m_EnableLODCrossFade",
+          "type": "bool",
+          "value": true
+        },
+        {
+          "kind": "enum",
+          "name": "m_LODCrossFadeDitheringType",
+          "type": "Enum",
+          "value": {
+            "name": "BlueNoise",
+            "value": 1
+          }
+        },
+        {
+          "kind": "enum",
+          "name": "m_ShEvalMode",
+          "type": "Enum",
+          "value": {
+            "name": "Auto",
+            "value": 0
+          }
+        },
+        {
+          "kind": "enum",
+          "name": "m_LightProbeSystem",
+          "type": "Enum",
+          "value": {
+            "name": "LegacyLightProbes",
+            "value": 0
+          }
+        },
+        {
+          "kind": "enum",
+          "name": "m_ProbeVolumeMemoryBudget",
+          "type": "Enum",
+          "value": {
+            "name": "MemoryBudgetMedium",
+            "value": 1024
+          }
+        },
+        {
+          "kind": "enum",
+          "name": "m_ProbeVolumeBlendingMemoryBudget",
+          "type": "Enum",
+          "value": {
+            "name": "MemoryBudgetMedium",
+            "value": 256
+          }
+        },
+        {
+          "kind": "bool",
+          "name": "m_SupportProbeVolumeGPUStreaming",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_SupportProbeVolumeDiskStreaming",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_SupportProbeVolumeScenarios",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_SupportProbeVolumeScenarioBlending",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "enum",
+          "name": "m_ProbeVolumeSHBands",
+          "type": "Enum",
+          "value": {
+            "name": "SphericalHarmonicsL1",
+            "value": 1
+          }
+        },
+        {
+          "kind": "enum",
+          "name": "m_MainLightRenderingMode",
+          "type": "Enum",
+          "value": {
+            "name": "PerPixel",
+            "value": 1
+          }
+        },
+        {
+          "kind": "bool",
+          "name": "m_MainLightShadowsSupported",
+          "type": "bool",
+          "value": true
+        },
+        {
+          "kind": "enum",
+          "name": "m_MainLightShadowmapResolution",
+          "type": "Enum",
+          "value": {
+            "name": "_2048",
+            "value": 2048
+          }
+        },
+        {
+          "kind": "enum",
+          "name": "m_AdditionalLightsRenderingMode",
+          "type": "Enum",
+          "value": {
+            "name": "PerPixel",
+            "value": 1
+          }
+        },
+        {
+          "kind": "int",
+          "name": "m_AdditionalLightsPerObjectLimit",
+          "type": "int",
+          "value": 4
+        },
+        {
+          "kind": "bool",
+          "name": "m_AdditionalLightShadowsSupported",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "enum",
+          "name": "m_AdditionalLightsShadowmapResolution",
+          "type": "Enum",
+          "value": {
+            "name": "_2048",
+            "value": 2048
+          }
+        },
+        {
+          "kind": "int",
+          "name": "m_AdditionalLightsShadowResolutionTierLow",
+          "type": "int",
+          "value": 256
+        },
+        {
+          "kind": "int",
+          "name": "m_AdditionalLightsShadowResolutionTierMedium",
+          "type": "int",
+          "value": 512
+        },
+        {
+          "kind": "int",
+          "name": "m_AdditionalLightsShadowResolutionTierHigh",
+          "type": "int",
+          "value": 1024
+        },
+        {
+          "kind": "bool",
+          "name": "m_ReflectionProbeBlending",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_ReflectionProbeBoxProjection",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_ReflectionProbeAtlas",
+          "type": "bool",
+          "value": true
+        },
+        {
+          "kind": "float",
+          "name": "m_ShadowDistance",
+          "type": "float",
+          "value": 50
+        },
+        {
+          "kind": "int",
+          "name": "m_ShadowCascadeCount",
+          "type": "int",
+          "value": 1
+        },
+        {
+          "kind": "float",
+          "name": "m_Cascade2Split",
+          "type": "float",
+          "value": 0.25
+        },
+        {
+          "kind": "vec2",
+          "name": "m_Cascade3Split",
+          "type": "Vector2",
+          "value": [0.1, 0.3]
+        },
+        {
+          "kind": "vec3",
+          "name": "m_Cascade4Split",
+          "type": "Vector3",
+          "value": [0.067, 0.2, 0.467]
+        },
+        {
+          "kind": "float",
+          "name": "m_CascadeBorder",
+          "type": "float",
+          "value": 0.2
+        },
+        {
+          "kind": "float",
+          "name": "m_ShadowDepthBias",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "kind": "float",
+          "name": "m_ShadowNormalBias",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "kind": "bool",
+          "name": "m_AnyShadowsSupported",
+          "type": "bool",
+          "value": true
+        },
+        {
+          "kind": "bool",
+          "name": "m_SoftShadowsSupported",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_ConservativeEnclosingSphere",
+          "type": "bool",
+          "value": true
+        },
+        {
+          "kind": "int",
+          "name": "m_NumIterationsEnclosingSphere",
+          "type": "int",
+          "value": 64
+        },
+        {
+          "kind": "enum",
+          "name": "m_SoftShadowQuality",
+          "type": "Enum",
+          "value": {
+            "name": "Medium",
+            "value": 2
+          }
+        },
+        {
+          "kind": "enum",
+          "name": "m_AdditionalLightsCookieResolution",
+          "type": "Enum",
+          "value": {
+            "name": "_2048",
+            "value": 2048
+          }
+        },
+        {
+          "kind": "enum",
+          "name": "m_AdditionalLightsCookieFormat",
+          "type": "Enum",
+          "value": {
+            "name": "ColorHigh",
+            "value": 3
+          }
+        },
+        {
+          "kind": "bool",
+          "name": "m_UseSRPBatcher",
+          "type": "bool",
+          "value": true
+        },
+        {
+          "kind": "bool",
+          "name": "m_SupportsDynamicBatching",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_MixedLightingSupported",
+          "type": "bool",
+          "value": true
+        },
+        {
+          "kind": "bool",
+          "name": "m_SupportsLightCookies",
+          "type": "bool",
+          "value": true
+        },
+        {
+          "kind": "bool",
+          "name": "m_SupportsLightLayers",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "enum",
+          "name": "m_DebugLevel",
+          "type": "Enum",
+          "value": {
+            "name": "Disabled",
+            "value": 0
+          }
+        },
+        {
+          "kind": "enum",
+          "name": "m_StoreActionsOptimization",
+          "type": "Enum",
+          "value": {
+            "name": "Auto",
+            "value": 0
+          }
+        },
+        {
+          "kind": "bool",
+          "name": "m_UseAdaptivePerformance",
+          "type": "bool",
+          "value": true
+        },
+        {
+          "kind": "enum",
+          "name": "m_ColorGradingMode",
+          "type": "Enum",
+          "value": {
+            "name": "LowDynamicRange",
+            "value": 0
+          }
+        },
+        {
+          "kind": "int",
+          "name": "m_ColorGradingLutSize",
+          "type": "int",
+          "value": 32
+        },
+        {
+          "kind": "bool",
+          "name": "m_AllowPostProcessAlphaOutput",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_UseFastSRGBLinearConversion",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_SupportDataDrivenLensFlare",
+          "type": "bool",
+          "value": true
+        },
+        {
+          "kind": "bool",
+          "name": "m_SupportScreenSpaceLensFlare",
+          "type": "bool",
+          "value": true
+        },
+        {
+          "kind": "enum",
+          "name": "m_GPUResidentDrawerMode",
+          "type": "Enum",
+          "value": {
+            "name": "Disabled",
+            "value": 0
+          }
+        },
+        {
+          "kind": "float",
+          "name": "m_SmallMeshScreenPercentage",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "kind": "bool",
+          "name": "m_GPUResidentDrawerEnableOcclusionCullingInCameras",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "enum",
+          "name": "m_ShadowType",
+          "type": "Enum",
+          "value": {
+            "name": "HardShadows",
+            "value": 1
+          }
+        },
+        {
+          "kind": "bool",
+          "name": "m_LocalShadowsSupported",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "enum",
+          "name": "m_LocalShadowsAtlasResolution",
+          "type": "Enum",
+          "value": {
+            "name": "_256",
+            "value": 256
+          }
+        },
+        {
+          "kind": "int",
+          "name": "m_MaxPixelLights",
+          "type": "int",
+          "value": 0
+        },
+        {
+          "kind": "enum",
+          "name": "m_ShadowAtlasResolution",
+          "type": "Enum",
+          "value": {
+            "name": "_256",
+            "value": 256
+          }
+        },
+        {
+          "kind": "enum",
+          "name": "m_VolumeFrameworkUpdateMode",
+          "type": "Enum",
+          "value": {
+            "name": "EveryFrame",
+            "value": 0
+          }
+        },
+        {
+          "kind": "ref",
+          "name": "m_VolumeProfile",
+          "type": "PPtr<$VolumeProfile>",
+          "value": null
+        },
+        {
+          "kind": "struct",
+          "name": "apvScenesData",
+          "type": "ProbeVolumeSceneData",
+          "value": [
+            {
+              "kind": "struct",
+              "name": "obsoleteSceneBounds",
+              "type": "SerializedDictionary`2",
+              "value": [
+                {
+                  "element_type": "string",
+                  "kind": "array",
+                  "name": "m_Keys",
+                  "type": "vector",
+                  "value": []
+                },
+                {
+                  "element_type": "Bounds",
+                  "kind": "array",
+                  "name": "m_Values",
+                  "type": "vector",
+                  "value": []
+                }
+              ]
+            },
+            {
+              "kind": "struct",
+              "name": "obsoleteHasProbeVolumes",
+              "type": "SerializedDictionary`2",
+              "value": [
+                {
+                  "element_type": "string",
+                  "kind": "array",
+                  "name": "m_Keys",
+                  "type": "vector",
+                  "value": []
+                },
+                {
+                  "element_type": "bool",
+                  "kind": "array",
+                  "name": "m_Values",
+                  "type": "vector",
+                  "value": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "kind": "enum",
+          "name": "m_PrefilteringModeMainLightShadows",
+          "type": "Enum",
+          "value": {
+            "name": "SelectMainLight",
+            "value": 1
+          }
+        },
+        {
+          "kind": "enum",
+          "name": "m_PrefilteringModeAdditionalLight",
+          "type": "Enum",
+          "value": {
+            "name": "SelectPixelAndOff",
+            "value": 4
+          }
+        },
+        {
+          "kind": "enum",
+          "name": "m_PrefilteringModeAdditionalLightShadows",
+          "type": "Enum",
+          "value": {
+            "name": "Select",
+            "value": 1
+          }
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterXRKeywords",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "enum",
+          "name": "m_PrefilteringModeForwardPlus",
+          "type": "Enum",
+          "value": {
+            "name": "Select",
+            "value": 1
+          }
+        },
+        {
+          "kind": "enum",
+          "name": "m_PrefilteringModeDeferredRendering",
+          "type": "Enum",
+          "value": {
+            "name": "Select",
+            "value": 1
+          }
+        },
+        {
+          "kind": "enum",
+          "name": "m_PrefilteringModeScreenSpaceOcclusion",
+          "type": "Enum",
+          "value": {
+            "name": "Select",
+            "value": 1
+          }
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterDebugKeywords",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterWriteRenderingLayers",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterHDROutput",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterAlphaOutput",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterSSAODepthNormals",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterSSAOSourceDepthLow",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterSSAOSourceDepthMedium",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterSSAOSourceDepthHigh",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterSSAOInterleaved",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterSSAOBlueNoise",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterSSAOSampleCountLow",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterSSAOSampleCountMedium",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterSSAOSampleCountHigh",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterDBufferMRT1",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterDBufferMRT2",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterDBufferMRT3",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterSoftShadowsQualityLow",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterSoftShadowsQualityMedium",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterSoftShadowsQualityHigh",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterSoftShadows",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterScreenCoord",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterScreenSpaceIrradiance",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterNativeRenderPass",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterUseLegacyLightmaps",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterBicubicLightmapSampling",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterReflectionProbeRotation",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterReflectionProbeBlending",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterReflectionProbeBoxProjection",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "bool",
+          "name": "m_PrefilterReflectionProbeAtlas",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "int",
+          "name": "m_ShaderVariantLogLevel",
+          "type": "int",
+          "value": 0
+        },
+        {
+          "kind": "enum",
+          "name": "m_ShadowCascades",
+          "type": "Enum",
+          "value": {
+            "name": "NoCascades",
+            "value": 0
+          }
+        },
+        {
+          "kind": "struct",
+          "name": "m_Textures",
+          "type": "TextureResources",
+          "value": [
+            {
+              "kind": "ref",
+              "name": "blueNoise64LTex",
+              "type": "PPtr<$Texture2D>",
+              "value": {
+                "file_id": "2800000",
+                "guid": "e3d24661c1e055f45a7560c033dbb837",
+                "type": "UnityEngine.Texture2D"
+              }
+            },
+            {
+              "kind": "ref",
+              "name": "bayerMatrixTex",
+              "type": "PPtr<$Texture2D>",
+              "value": {
+                "file_id": "2800000",
+                "guid": "f9ee4ed84c1d10c49aabb9b210b0fc44",
+                "type": "UnityEngine.Texture2D"
+              }
+            }
+          ]
+        }
+      ],
+      "file_id": "11400000",
+      "name": "FixtureURP",
+      "script": {
+        "assembly": "Unity.RenderPipelines.Universal.Runtime",
+        "class": "UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset",
+        "file_id": "11500000",
+        "guid": "bf2edee5c58d82540a51f03df9d42094",
+        "path": "Packages/com.unity.render-pipelines.universal/Runtime/Data/UniversalRenderPipelineAsset.cs"
+      }
+    }
+  ]
+}

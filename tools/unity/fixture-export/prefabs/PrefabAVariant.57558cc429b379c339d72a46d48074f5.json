@@ -1,0 +1,285 @@
+{
+  "guid": "57558cc429b379c339d72a46d48074f5",
+  "importer": "PrefabImporter",
+  "kind": "prefabs",
+  "main": "2593035008201675932",
+  "objects": [
+    {
+      "id": "2593035008201675932",
+      "instance": {
+        "added_components": [],
+        "added_objects": [],
+        "asset": {
+          "file_id": "8603596301564049613",
+          "guid": "e83404f3382f054da9bd9b5db8a6336e",
+          "type": "UnityEngine.GameObject"
+        },
+        "asset_kind": "prefab",
+        "modifications": [
+          {
+            "object": {
+              "file_id": "2100000",
+              "guid": "276ae734428a44c2387a1dc680edc989",
+              "type": "UnityEngine.Material"
+            },
+            "property": "m_Materials.Array.data[0]",
+            "target": {
+              "file_id": "3879198289910835172",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.MeshRenderer"
+            },
+            "target_path": "PrefabB/Leaf",
+            "value": ""
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.x",
+            "target": {
+              "file_id": "8603596301564049613",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.y",
+            "target": {
+              "file_id": "8603596301564049613",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.z",
+            "target": {
+              "file_id": "8603596301564049613",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.w",
+            "target": {
+              "file_id": "8603596301564049613",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "1"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.x",
+            "target": {
+              "file_id": "8603596301564049613",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.y",
+            "target": {
+              "file_id": "8603596301564049613",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.z",
+            "target": {
+              "file_id": "8603596301564049613",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.x",
+            "target": {
+              "file_id": "8603596301564049613",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.y",
+            "target": {
+              "file_id": "8603596301564049613",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.z",
+            "target": {
+              "file_id": "8603596301564049613",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_Name",
+            "target": {
+              "file_id": "8603596301564049613",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.GameObject"
+            },
+            "target_path": "",
+            "value": "PrefabAVariant"
+          }
+        ],
+        "removed_components": [],
+        "removed_objects": []
+      },
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "PrefabAVariant",
+      "parent": null,
+      "path": "PrefabAVariant",
+      "prefab": {
+        "root": "2593035008201675932",
+        "source": "8603596301564049613"
+      },
+      "world": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "id": "6830107930446752736",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [1, 0, 0]
+      },
+      "name": "PrefabB",
+      "parent": "2593035008201675932",
+      "path": "PrefabAVariant/PrefabB",
+      "prefab": {
+        "root": "2593035008201675932",
+        "source": "744000077568067505"
+      },
+      "world": [1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "1385517040335018563",
+          "kind": "mesh_filter",
+          "props": {
+            "mesh": {
+              "file_id": "10202",
+              "guid": "0000000000000000e000000000000000",
+              "type": "UnityEngine.Mesh"
+            }
+          },
+          "source": "5161136928577222162",
+          "type": "UnityEngine.MeshFilter"
+        },
+        {
+          "id": "7012100857036901301",
+          "kind": "mesh_renderer",
+          "props": {
+            "bounds_local": {
+              "center": [0, 0, 0],
+              "extents": [0.5, 0.5, 0.5]
+            },
+            "bounds_world": {
+              "center": [1, 1, 0],
+              "extents": [0.5, 0.5, 0.5]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "2100000",
+                "guid": "276ae734428a44c2387a1dc680edc989",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "sorting_layer_id": 0,
+            "sorting_order": 0
+          },
+          "source": "3879198289910835172",
+          "type": "UnityEngine.MeshRenderer"
+        },
+        {
+          "id": "2526527242068532211",
+          "kind": "box_collider",
+          "props": {
+            "center": [0, 0, 0],
+            "exclude_layers": 0,
+            "include_layers": 0,
+            "is_trigger": false,
+            "layer_override_priority": 0,
+            "material": null,
+            "size": [1, 1, 1]
+          },
+          "source": "8613791772235151266",
+          "type": "UnityEngine.BoxCollider"
+        }
+      ],
+      "id": "3663915520966741410",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 1, 0]
+      },
+      "name": "Leaf",
+      "parent": "6830107930446752736",
+      "path": "PrefabAVariant/PrefabB/Leaf",
+      "prefab": {
+        "root": "2593035008201675932",
+        "source": "7368598279830299123"
+      },
+      "world": [1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0]
+    },
+    {
+      "id": "1559439437083474640",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [-1, 0, 0]
+      },
+      "name": "Extra",
+      "parent": "2593035008201675932",
+      "path": "PrefabAVariant/Extra",
+      "prefab": {
+        "root": "2593035008201675932",
+        "source": "4701317376246666881"
+      },
+      "world": [1, 0, 0, -1, 0, 1, 0, 0, 0, 0, 1, 0]
+    }
+  ],
+  "path": "Assets/Prefabs/PrefabAVariant.prefab"
+}

@@ -1,0 +1,70 @@
+{
+  "guid": "0c9d54ea071845291ace9f05f6eb7cd1",
+  "importer": "TextureImporter",
+  "kind": "textures",
+  "main": "2800000",
+  "path": "Assets/Textures/Brick.jpg",
+  "texture_import": {
+    "alpha_is_transparency": false,
+    "alpha_source": "from_input",
+    "aniso": 1,
+    "compression": "compressed",
+    "filter": "bilinear",
+    "max_size": 256,
+    "mipmaps": true,
+    "npot_scale": "to_nearest",
+    "pixels_per_unit": 100,
+    "platforms": [
+      {
+        "compression": "compressed",
+        "format": "AutomaticCompressed",
+        "max_size": 2048,
+        "overridden": false,
+        "target": "Android"
+      },
+      {
+        "compression": "compressed",
+        "format": "AutomaticCompressed",
+        "max_size": 64,
+        "overridden": true,
+        "target": "Standalone"
+      },
+      {
+        "compression": "compressed",
+        "format": "AutomaticCompressed",
+        "max_size": 2048,
+        "overridden": false,
+        "target": "WebGL"
+      },
+      {
+        "compression": "compressed",
+        "format": "AutomaticCompressed",
+        "max_size": 2048,
+        "overridden": false,
+        "target": "iOS"
+      }
+    ],
+    "readable": false,
+    "shape": "2d",
+    "sprite_mode": "none",
+    "srgb": true,
+    "type": "default",
+    "wrap_u": "repeat",
+    "wrap_v": "repeat",
+    "wrap_w": "repeat"
+  },
+  "textures": [
+    {
+      "file_id": "2800000",
+      "format": "DXT1",
+      "height": 16,
+      "image": "textures/Brick.0c9d54ea071845291ace9f05f6eb7cd1.jpg",
+      "image_origin": "source",
+      "mip_count": 5,
+      "name": "Brick",
+      "source_height": 16,
+      "source_width": 16,
+      "width": 16
+    }
+  ]
+}

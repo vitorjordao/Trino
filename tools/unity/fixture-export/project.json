@@ -1,0 +1,2166 @@
+{
+  "collision_matrix": [4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294966271, 4294967295, 4294967039, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295, 4294967295],
+  "color_space": "linear",
+  "layers": ["Default", "TransparentFX", "Ignore Raycast", "", "Water", "UI", "", "", "Ground", "Player", "Hazard", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""],
+  "physics": {
+    "auto_sync_transforms": false,
+    "bounce_threshold": 2,
+    "default_contact_offset": 0.01,
+    "default_solver_iterations": 6,
+    "gravity": [0, -9.81, 0],
+    "queries_hit_triggers": true,
+    "simulation_mode": "fixed_update",
+    "sleep_threshold": 0.005
+  },
+  "quality": {
+    "current": 5,
+    "levels": [
+      {
+        "fields": [
+          {
+            "kind": "string",
+            "name": "name",
+            "type": "string",
+            "value": "Very Low"
+          },
+          {
+            "kind": "int",
+            "name": "pixelLightCount",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "enum",
+            "name": "shadows",
+            "type": "Enum",
+            "value": {
+              "name": "Disable Shadows",
+              "value": 0
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "shadowResolution",
+            "type": "Enum",
+            "value": {
+              "name": "Low Resolution",
+              "value": 0
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "shadowProjection",
+            "type": "Enum",
+            "value": {
+              "name": "Stable Fit",
+              "value": 1
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "shadowCascades",
+            "type": "Enum",
+            "value": {
+              "name": "No Cascades",
+              "value": 1
+            }
+          },
+          {
+            "kind": "float",
+            "name": "shadowDistance",
+            "type": "float",
+            "value": 15
+          },
+          {
+            "kind": "float",
+            "name": "shadowNearPlaneOffset",
+            "type": "float",
+            "value": 3
+          },
+          {
+            "kind": "float",
+            "name": "shadowCascade2Split",
+            "type": "float",
+            "value": 0.333333343
+          },
+          {
+            "kind": "vec3",
+            "name": "shadowCascade4Split",
+            "type": "Vector3",
+            "value": [0.06666667, 0.2, 0.466666669]
+          },
+          {
+            "kind": "enum",
+            "name": "shadowmaskMode",
+            "type": "Enum",
+            "value": {
+              "name": "Shadowmask",
+              "value": 0
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "skinWeights",
+            "type": "Enum",
+            "value": {
+              "name": "1 Bone",
+              "value": 1
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "globalTextureMipmapLimit",
+            "type": "Enum",
+            "value": {
+              "name": "1: Half Resolution",
+              "value": 1
+            }
+          },
+          {
+            "element_type": "MipmapLimitSettings",
+            "kind": "array",
+            "name": "textureMipmapLimitSettings",
+            "type": "vector",
+            "value": []
+          },
+          {
+            "kind": "enum",
+            "name": "anisotropicTextures",
+            "type": "Enum",
+            "value": {
+              "name": "Disabled",
+              "value": 0
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "antiAliasing",
+            "type": "Enum",
+            "value": {
+              "name": "Disabled",
+              "value": 0
+            }
+          },
+          {
+            "kind": "bool",
+            "name": "softParticles",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "softVegetation",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "realtimeReflectionProbes",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "billboardsFaceCameraPosition",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "useLegacyDetailDistribution",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "adaptiveVsync",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "enum",
+            "name": "vSyncCount",
+            "type": "Enum",
+            "value": {
+              "name": "Don't Sync",
+              "value": 0
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "realtimeGICPUUsage",
+            "type": "Enum",
+            "value": {
+              "name": "Low",
+              "value": 25
+            }
+          },
+          {
+            "kind": "int",
+            "name": "adaptiveVsyncExtraA",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "int",
+            "name": "adaptiveVsyncExtraB",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "float",
+            "name": "lodBias",
+            "type": "float",
+            "value": 0.3
+          },
+          {
+            "kind": "float",
+            "name": "meshLodThreshold",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "int",
+            "name": "maximumLODLevel",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "bool",
+            "name": "enableLODCrossFade",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "bool",
+            "name": "streamingMipmapsActive",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "streamingMipmapsAddAllCameras",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "float",
+            "name": "streamingMipmapsMemoryBudget",
+            "type": "float",
+            "value": 512
+          },
+          {
+            "kind": "int",
+            "name": "streamingMipmapsRenderersPerFrame",
+            "type": "int",
+            "value": 512
+          },
+          {
+            "kind": "int",
+            "name": "streamingMipmapsMaxLevelReduction",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "kind": "int",
+            "name": "streamingMipmapsMaxFileIORequests",
+            "type": "int",
+            "value": 1024
+          },
+          {
+            "kind": "int",
+            "name": "particleRaycastBudget",
+            "type": "int",
+            "value": 4
+          },
+          {
+            "kind": "int",
+            "name": "asyncUploadTimeSlice",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "kind": "int",
+            "name": "asyncUploadBufferSize",
+            "type": "int",
+            "value": 16
+          },
+          {
+            "kind": "bool",
+            "name": "asyncUploadPersistentBuffer",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "float",
+            "name": "resolutionScalingFixedDPIFactor",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "ref",
+            "name": "customRenderPipeline",
+            "type": "PPtr<MonoBehaviour>",
+            "value": null
+          },
+          {
+            "kind": "int",
+            "name": "terrainQualityOverrides",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "float",
+            "name": "terrainPixelError",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "float",
+            "name": "terrainDetailDensityScale",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "float",
+            "name": "terrainBasemapDistance",
+            "type": "float",
+            "value": 1000
+          },
+          {
+            "kind": "float",
+            "name": "terrainDetailDistance",
+            "type": "float",
+            "value": 80
+          },
+          {
+            "kind": "float",
+            "name": "terrainTreeDistance",
+            "type": "float",
+            "value": 5000
+          },
+          {
+            "kind": "float",
+            "name": "terrainBillboardStart",
+            "type": "float",
+            "value": 50
+          },
+          {
+            "kind": "float",
+            "name": "terrainFadeLength",
+            "type": "float",
+            "value": 5
+          },
+          {
+            "kind": "int",
+            "name": "terrainMaxTrees",
+            "type": "int",
+            "value": 50
+          },
+          {
+            "element_type": "string",
+            "kind": "array",
+            "name": "excludedTargetPlatforms",
+            "type": "vector",
+            "value": []
+          }
+        ],
+        "name": "Very Low",
+        "render_pipeline": null
+      },
+      {
+        "fields": [
+          {
+            "kind": "string",
+            "name": "name",
+            "type": "string",
+            "value": "Low"
+          },
+          {
+            "kind": "int",
+            "name": "pixelLightCount",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "enum",
+            "name": "shadows",
+            "type": "Enum",
+            "value": {
+              "name": "Disable Shadows",
+              "value": 0
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "shadowResolution",
+            "type": "Enum",
+            "value": {
+              "name": "Low Resolution",
+              "value": 0
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "shadowProjection",
+            "type": "Enum",
+            "value": {
+              "name": "Stable Fit",
+              "value": 1
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "shadowCascades",
+            "type": "Enum",
+            "value": {
+              "name": "No Cascades",
+              "value": 1
+            }
+          },
+          {
+            "kind": "float",
+            "name": "shadowDistance",
+            "type": "float",
+            "value": 20
+          },
+          {
+            "kind": "float",
+            "name": "shadowNearPlaneOffset",
+            "type": "float",
+            "value": 3
+          },
+          {
+            "kind": "float",
+            "name": "shadowCascade2Split",
+            "type": "float",
+            "value": 0.333333343
+          },
+          {
+            "kind": "vec3",
+            "name": "shadowCascade4Split",
+            "type": "Vector3",
+            "value": [0.06666667, 0.2, 0.466666669]
+          },
+          {
+            "kind": "enum",
+            "name": "shadowmaskMode",
+            "type": "Enum",
+            "value": {
+              "name": "Shadowmask",
+              "value": 0
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "skinWeights",
+            "type": "Enum",
+            "value": {
+              "name": "2 Bones",
+              "value": 2
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "globalTextureMipmapLimit",
+            "type": "Enum",
+            "value": {
+              "name": "0: Full Resolution",
+              "value": 0
+            }
+          },
+          {
+            "element_type": "MipmapLimitSettings",
+            "kind": "array",
+            "name": "textureMipmapLimitSettings",
+            "type": "vector",
+            "value": []
+          },
+          {
+            "kind": "enum",
+            "name": "anisotropicTextures",
+            "type": "Enum",
+            "value": {
+              "name": "Disabled",
+              "value": 0
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "antiAliasing",
+            "type": "Enum",
+            "value": {
+              "name": "Disabled",
+              "value": 0
+            }
+          },
+          {
+            "kind": "bool",
+            "name": "softParticles",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "softVegetation",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "realtimeReflectionProbes",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "billboardsFaceCameraPosition",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "useLegacyDetailDistribution",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "adaptiveVsync",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "enum",
+            "name": "vSyncCount",
+            "type": "Enum",
+            "value": {
+              "name": "Don't Sync",
+              "value": 0
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "realtimeGICPUUsage",
+            "type": "Enum",
+            "value": {
+              "name": "Low",
+              "value": 25
+            }
+          },
+          {
+            "kind": "int",
+            "name": "adaptiveVsyncExtraA",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "int",
+            "name": "adaptiveVsyncExtraB",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "float",
+            "name": "lodBias",
+            "type": "float",
+            "value": 0.4
+          },
+          {
+            "kind": "float",
+            "name": "meshLodThreshold",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "int",
+            "name": "maximumLODLevel",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "bool",
+            "name": "enableLODCrossFade",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "bool",
+            "name": "streamingMipmapsActive",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "streamingMipmapsAddAllCameras",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "float",
+            "name": "streamingMipmapsMemoryBudget",
+            "type": "float",
+            "value": 512
+          },
+          {
+            "kind": "int",
+            "name": "streamingMipmapsRenderersPerFrame",
+            "type": "int",
+            "value": 512
+          },
+          {
+            "kind": "int",
+            "name": "streamingMipmapsMaxLevelReduction",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "kind": "int",
+            "name": "streamingMipmapsMaxFileIORequests",
+            "type": "int",
+            "value": 1024
+          },
+          {
+            "kind": "int",
+            "name": "particleRaycastBudget",
+            "type": "int",
+            "value": 16
+          },
+          {
+            "kind": "int",
+            "name": "asyncUploadTimeSlice",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "kind": "int",
+            "name": "asyncUploadBufferSize",
+            "type": "int",
+            "value": 16
+          },
+          {
+            "kind": "bool",
+            "name": "asyncUploadPersistentBuffer",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "float",
+            "name": "resolutionScalingFixedDPIFactor",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "ref",
+            "name": "customRenderPipeline",
+            "type": "PPtr<MonoBehaviour>",
+            "value": null
+          },
+          {
+            "kind": "int",
+            "name": "terrainQualityOverrides",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "float",
+            "name": "terrainPixelError",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "float",
+            "name": "terrainDetailDensityScale",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "float",
+            "name": "terrainBasemapDistance",
+            "type": "float",
+            "value": 1000
+          },
+          {
+            "kind": "float",
+            "name": "terrainDetailDistance",
+            "type": "float",
+            "value": 80
+          },
+          {
+            "kind": "float",
+            "name": "terrainTreeDistance",
+            "type": "float",
+            "value": 5000
+          },
+          {
+            "kind": "float",
+            "name": "terrainBillboardStart",
+            "type": "float",
+            "value": 50
+          },
+          {
+            "kind": "float",
+            "name": "terrainFadeLength",
+            "type": "float",
+            "value": 5
+          },
+          {
+            "kind": "int",
+            "name": "terrainMaxTrees",
+            "type": "int",
+            "value": 50
+          },
+          {
+            "element_type": "string",
+            "kind": "array",
+            "name": "excludedTargetPlatforms",
+            "type": "vector",
+            "value": []
+          }
+        ],
+        "name": "Low",
+        "render_pipeline": null
+      },
+      {
+        "fields": [
+          {
+            "kind": "string",
+            "name": "name",
+            "type": "string",
+            "value": "Medium"
+          },
+          {
+            "kind": "int",
+            "name": "pixelLightCount",
+            "type": "int",
+            "value": 1
+          },
+          {
+            "kind": "enum",
+            "name": "shadows",
+            "type": "Enum",
+            "value": {
+              "name": "Hard Shadows Only",
+              "value": 1
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "shadowResolution",
+            "type": "Enum",
+            "value": {
+              "name": "Low Resolution",
+              "value": 0
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "shadowProjection",
+            "type": "Enum",
+            "value": {
+              "name": "Stable Fit",
+              "value": 1
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "shadowCascades",
+            "type": "Enum",
+            "value": {
+              "name": "No Cascades",
+              "value": 1
+            }
+          },
+          {
+            "kind": "float",
+            "name": "shadowDistance",
+            "type": "float",
+            "value": 20
+          },
+          {
+            "kind": "float",
+            "name": "shadowNearPlaneOffset",
+            "type": "float",
+            "value": 3
+          },
+          {
+            "kind": "float",
+            "name": "shadowCascade2Split",
+            "type": "float",
+            "value": 0.333333343
+          },
+          {
+            "kind": "vec3",
+            "name": "shadowCascade4Split",
+            "type": "Vector3",
+            "value": [0.06666667, 0.2, 0.466666669]
+          },
+          {
+            "kind": "enum",
+            "name": "shadowmaskMode",
+            "type": "Enum",
+            "value": {
+              "name": "Shadowmask",
+              "value": 0
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "skinWeights",
+            "type": "Enum",
+            "value": {
+              "name": "2 Bones",
+              "value": 2
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "globalTextureMipmapLimit",
+            "type": "Enum",
+            "value": {
+              "name": "0: Full Resolution",
+              "value": 0
+            }
+          },
+          {
+            "element_type": "MipmapLimitSettings",
+            "kind": "array",
+            "name": "textureMipmapLimitSettings",
+            "type": "vector",
+            "value": []
+          },
+          {
+            "kind": "enum",
+            "name": "anisotropicTextures",
+            "type": "Enum",
+            "value": {
+              "name": "Per Texture",
+              "value": 1
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "antiAliasing",
+            "type": "Enum",
+            "value": {
+              "name": "Disabled",
+              "value": 0
+            }
+          },
+          {
+            "kind": "bool",
+            "name": "softParticles",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "softVegetation",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "realtimeReflectionProbes",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "billboardsFaceCameraPosition",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "useLegacyDetailDistribution",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "adaptiveVsync",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "enum",
+            "name": "vSyncCount",
+            "type": "Enum",
+            "value": {
+              "name": "Every VBlank",
+              "value": 1
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "realtimeGICPUUsage",
+            "type": "Enum",
+            "value": {
+              "name": "Low",
+              "value": 25
+            }
+          },
+          {
+            "kind": "int",
+            "name": "adaptiveVsyncExtraA",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "int",
+            "name": "adaptiveVsyncExtraB",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "float",
+            "name": "lodBias",
+            "type": "float",
+            "value": 0.7
+          },
+          {
+            "kind": "float",
+            "name": "meshLodThreshold",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "int",
+            "name": "maximumLODLevel",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "bool",
+            "name": "enableLODCrossFade",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "bool",
+            "name": "streamingMipmapsActive",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "streamingMipmapsAddAllCameras",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "float",
+            "name": "streamingMipmapsMemoryBudget",
+            "type": "float",
+            "value": 512
+          },
+          {
+            "kind": "int",
+            "name": "streamingMipmapsRenderersPerFrame",
+            "type": "int",
+            "value": 512
+          },
+          {
+            "kind": "int",
+            "name": "streamingMipmapsMaxLevelReduction",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "kind": "int",
+            "name": "streamingMipmapsMaxFileIORequests",
+            "type": "int",
+            "value": 1024
+          },
+          {
+            "kind": "int",
+            "name": "particleRaycastBudget",
+            "type": "int",
+            "value": 64
+          },
+          {
+            "kind": "int",
+            "name": "asyncUploadTimeSlice",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "kind": "int",
+            "name": "asyncUploadBufferSize",
+            "type": "int",
+            "value": 16
+          },
+          {
+            "kind": "bool",
+            "name": "asyncUploadPersistentBuffer",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "float",
+            "name": "resolutionScalingFixedDPIFactor",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "ref",
+            "name": "customRenderPipeline",
+            "type": "PPtr<MonoBehaviour>",
+            "value": null
+          },
+          {
+            "kind": "int",
+            "name": "terrainQualityOverrides",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "float",
+            "name": "terrainPixelError",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "float",
+            "name": "terrainDetailDensityScale",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "float",
+            "name": "terrainBasemapDistance",
+            "type": "float",
+            "value": 1000
+          },
+          {
+            "kind": "float",
+            "name": "terrainDetailDistance",
+            "type": "float",
+            "value": 80
+          },
+          {
+            "kind": "float",
+            "name": "terrainTreeDistance",
+            "type": "float",
+            "value": 5000
+          },
+          {
+            "kind": "float",
+            "name": "terrainBillboardStart",
+            "type": "float",
+            "value": 50
+          },
+          {
+            "kind": "float",
+            "name": "terrainFadeLength",
+            "type": "float",
+            "value": 5
+          },
+          {
+            "kind": "int",
+            "name": "terrainMaxTrees",
+            "type": "int",
+            "value": 50
+          },
+          {
+            "element_type": "string",
+            "kind": "array",
+            "name": "excludedTargetPlatforms",
+            "type": "vector",
+            "value": []
+          }
+        ],
+        "name": "Medium",
+        "render_pipeline": null
+      },
+      {
+        "fields": [
+          {
+            "kind": "string",
+            "name": "name",
+            "type": "string",
+            "value": "High"
+          },
+          {
+            "kind": "int",
+            "name": "pixelLightCount",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "kind": "enum",
+            "name": "shadows",
+            "type": "Enum",
+            "value": {
+              "name": "Hard and Soft Shadows",
+              "value": 2
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "shadowResolution",
+            "type": "Enum",
+            "value": {
+              "name": "Medium Resolution",
+              "value": 1
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "shadowProjection",
+            "type": "Enum",
+            "value": {
+              "name": "Stable Fit",
+              "value": 1
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "shadowCascades",
+            "type": "Enum",
+            "value": {
+              "name": "Two Cascades",
+              "value": 2
+            }
+          },
+          {
+            "kind": "float",
+            "name": "shadowDistance",
+            "type": "float",
+            "value": 40
+          },
+          {
+            "kind": "float",
+            "name": "shadowNearPlaneOffset",
+            "type": "float",
+            "value": 3
+          },
+          {
+            "kind": "float",
+            "name": "shadowCascade2Split",
+            "type": "float",
+            "value": 0.333333343
+          },
+          {
+            "kind": "vec3",
+            "name": "shadowCascade4Split",
+            "type": "Vector3",
+            "value": [0.06666667, 0.2, 0.466666669]
+          },
+          {
+            "kind": "enum",
+            "name": "shadowmaskMode",
+            "type": "Enum",
+            "value": {
+              "name": "Distance Shadowmask",
+              "value": 1
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "skinWeights",
+            "type": "Enum",
+            "value": {
+              "name": "2 Bones",
+              "value": 2
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "globalTextureMipmapLimit",
+            "type": "Enum",
+            "value": {
+              "name": "0: Full Resolution",
+              "value": 0
+            }
+          },
+          {
+            "element_type": "MipmapLimitSettings",
+            "kind": "array",
+            "name": "textureMipmapLimitSettings",
+            "type": "vector",
+            "value": []
+          },
+          {
+            "kind": "enum",
+            "name": "anisotropicTextures",
+            "type": "Enum",
+            "value": {
+              "name": "Per Texture",
+              "value": 1
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "antiAliasing",
+            "type": "Enum",
+            "value": {
+              "name": "Disabled",
+              "value": 0
+            }
+          },
+          {
+            "kind": "bool",
+            "name": "softParticles",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "softVegetation",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "bool",
+            "name": "realtimeReflectionProbes",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "bool",
+            "name": "billboardsFaceCameraPosition",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "bool",
+            "name": "useLegacyDetailDistribution",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "adaptiveVsync",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "enum",
+            "name": "vSyncCount",
+            "type": "Enum",
+            "value": {
+              "name": "Every VBlank",
+              "value": 1
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "realtimeGICPUUsage",
+            "type": "Enum",
+            "value": {
+              "name": "Medium",
+              "value": 50
+            }
+          },
+          {
+            "kind": "int",
+            "name": "adaptiveVsyncExtraA",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "int",
+            "name": "adaptiveVsyncExtraB",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "float",
+            "name": "lodBias",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "float",
+            "name": "meshLodThreshold",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "int",
+            "name": "maximumLODLevel",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "bool",
+            "name": "enableLODCrossFade",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "bool",
+            "name": "streamingMipmapsActive",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "streamingMipmapsAddAllCameras",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "float",
+            "name": "streamingMipmapsMemoryBudget",
+            "type": "float",
+            "value": 512
+          },
+          {
+            "kind": "int",
+            "name": "streamingMipmapsRenderersPerFrame",
+            "type": "int",
+            "value": 512
+          },
+          {
+            "kind": "int",
+            "name": "streamingMipmapsMaxLevelReduction",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "kind": "int",
+            "name": "streamingMipmapsMaxFileIORequests",
+            "type": "int",
+            "value": 1024
+          },
+          {
+            "kind": "int",
+            "name": "particleRaycastBudget",
+            "type": "int",
+            "value": 256
+          },
+          {
+            "kind": "int",
+            "name": "asyncUploadTimeSlice",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "kind": "int",
+            "name": "asyncUploadBufferSize",
+            "type": "int",
+            "value": 16
+          },
+          {
+            "kind": "bool",
+            "name": "asyncUploadPersistentBuffer",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "float",
+            "name": "resolutionScalingFixedDPIFactor",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "ref",
+            "name": "customRenderPipeline",
+            "type": "PPtr<MonoBehaviour>",
+            "value": null
+          },
+          {
+            "kind": "int",
+            "name": "terrainQualityOverrides",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "float",
+            "name": "terrainPixelError",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "float",
+            "name": "terrainDetailDensityScale",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "float",
+            "name": "terrainBasemapDistance",
+            "type": "float",
+            "value": 1000
+          },
+          {
+            "kind": "float",
+            "name": "terrainDetailDistance",
+            "type": "float",
+            "value": 80
+          },
+          {
+            "kind": "float",
+            "name": "terrainTreeDistance",
+            "type": "float",
+            "value": 5000
+          },
+          {
+            "kind": "float",
+            "name": "terrainBillboardStart",
+            "type": "float",
+            "value": 50
+          },
+          {
+            "kind": "float",
+            "name": "terrainFadeLength",
+            "type": "float",
+            "value": 5
+          },
+          {
+            "kind": "int",
+            "name": "terrainMaxTrees",
+            "type": "int",
+            "value": 50
+          },
+          {
+            "element_type": "string",
+            "kind": "array",
+            "name": "excludedTargetPlatforms",
+            "type": "vector",
+            "value": []
+          }
+        ],
+        "name": "High",
+        "render_pipeline": null
+      },
+      {
+        "fields": [
+          {
+            "kind": "string",
+            "name": "name",
+            "type": "string",
+            "value": "Very High"
+          },
+          {
+            "kind": "int",
+            "name": "pixelLightCount",
+            "type": "int",
+            "value": 3
+          },
+          {
+            "kind": "enum",
+            "name": "shadows",
+            "type": "Enum",
+            "value": {
+              "name": "Hard and Soft Shadows",
+              "value": 2
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "shadowResolution",
+            "type": "Enum",
+            "value": {
+              "name": "High Resolution",
+              "value": 2
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "shadowProjection",
+            "type": "Enum",
+            "value": {
+              "name": "Stable Fit",
+              "value": 1
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "shadowCascades",
+            "type": "Enum",
+            "value": {
+              "name": "Two Cascades",
+              "value": 2
+            }
+          },
+          {
+            "kind": "float",
+            "name": "shadowDistance",
+            "type": "float",
+            "value": 70
+          },
+          {
+            "kind": "float",
+            "name": "shadowNearPlaneOffset",
+            "type": "float",
+            "value": 3
+          },
+          {
+            "kind": "float",
+            "name": "shadowCascade2Split",
+            "type": "float",
+            "value": 0.333333343
+          },
+          {
+            "kind": "vec3",
+            "name": "shadowCascade4Split",
+            "type": "Vector3",
+            "value": [0.06666667, 0.2, 0.466666669]
+          },
+          {
+            "kind": "enum",
+            "name": "shadowmaskMode",
+            "type": "Enum",
+            "value": {
+              "name": "Distance Shadowmask",
+              "value": 1
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "skinWeights",
+            "type": "Enum",
+            "value": {
+              "name": "4 Bones",
+              "value": 4
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "globalTextureMipmapLimit",
+            "type": "Enum",
+            "value": {
+              "name": "0: Full Resolution",
+              "value": 0
+            }
+          },
+          {
+            "element_type": "MipmapLimitSettings",
+            "kind": "array",
+            "name": "textureMipmapLimitSettings",
+            "type": "vector",
+            "value": []
+          },
+          {
+            "kind": "enum",
+            "name": "anisotropicTextures",
+            "type": "Enum",
+            "value": {
+              "name": "Forced On",
+              "value": 2
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "antiAliasing",
+            "type": "Enum",
+            "value": {
+              "name": "2x Multi Sampling",
+              "value": 2
+            }
+          },
+          {
+            "kind": "bool",
+            "name": "softParticles",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "bool",
+            "name": "softVegetation",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "bool",
+            "name": "realtimeReflectionProbes",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "bool",
+            "name": "billboardsFaceCameraPosition",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "bool",
+            "name": "useLegacyDetailDistribution",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "adaptiveVsync",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "enum",
+            "name": "vSyncCount",
+            "type": "Enum",
+            "value": {
+              "name": "Every VBlank",
+              "value": 1
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "realtimeGICPUUsage",
+            "type": "Enum",
+            "value": {
+              "name": "Medium",
+              "value": 50
+            }
+          },
+          {
+            "kind": "int",
+            "name": "adaptiveVsyncExtraA",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "int",
+            "name": "adaptiveVsyncExtraB",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "float",
+            "name": "lodBias",
+            "type": "float",
+            "value": 1.5
+          },
+          {
+            "kind": "float",
+            "name": "meshLodThreshold",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "int",
+            "name": "maximumLODLevel",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "bool",
+            "name": "enableLODCrossFade",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "bool",
+            "name": "streamingMipmapsActive",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "streamingMipmapsAddAllCameras",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "float",
+            "name": "streamingMipmapsMemoryBudget",
+            "type": "float",
+            "value": 512
+          },
+          {
+            "kind": "int",
+            "name": "streamingMipmapsRenderersPerFrame",
+            "type": "int",
+            "value": 512
+          },
+          {
+            "kind": "int",
+            "name": "streamingMipmapsMaxLevelReduction",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "kind": "int",
+            "name": "streamingMipmapsMaxFileIORequests",
+            "type": "int",
+            "value": 1024
+          },
+          {
+            "kind": "int",
+            "name": "particleRaycastBudget",
+            "type": "int",
+            "value": 1024
+          },
+          {
+            "kind": "int",
+            "name": "asyncUploadTimeSlice",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "kind": "int",
+            "name": "asyncUploadBufferSize",
+            "type": "int",
+            "value": 16
+          },
+          {
+            "kind": "bool",
+            "name": "asyncUploadPersistentBuffer",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "float",
+            "name": "resolutionScalingFixedDPIFactor",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "ref",
+            "name": "customRenderPipeline",
+            "type": "PPtr<MonoBehaviour>",
+            "value": null
+          },
+          {
+            "kind": "int",
+            "name": "terrainQualityOverrides",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "float",
+            "name": "terrainPixelError",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "float",
+            "name": "terrainDetailDensityScale",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "float",
+            "name": "terrainBasemapDistance",
+            "type": "float",
+            "value": 1000
+          },
+          {
+            "kind": "float",
+            "name": "terrainDetailDistance",
+            "type": "float",
+            "value": 80
+          },
+          {
+            "kind": "float",
+            "name": "terrainTreeDistance",
+            "type": "float",
+            "value": 5000
+          },
+          {
+            "kind": "float",
+            "name": "terrainBillboardStart",
+            "type": "float",
+            "value": 50
+          },
+          {
+            "kind": "float",
+            "name": "terrainFadeLength",
+            "type": "float",
+            "value": 5
+          },
+          {
+            "kind": "int",
+            "name": "terrainMaxTrees",
+            "type": "int",
+            "value": 50
+          },
+          {
+            "element_type": "string",
+            "kind": "array",
+            "name": "excludedTargetPlatforms",
+            "type": "vector",
+            "value": []
+          }
+        ],
+        "name": "Very High",
+        "render_pipeline": null
+      },
+      {
+        "fields": [
+          {
+            "kind": "string",
+            "name": "name",
+            "type": "string",
+            "value": "Ultra"
+          },
+          {
+            "kind": "int",
+            "name": "pixelLightCount",
+            "type": "int",
+            "value": 4
+          },
+          {
+            "kind": "enum",
+            "name": "shadows",
+            "type": "Enum",
+            "value": {
+              "name": "Hard and Soft Shadows",
+              "value": 2
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "shadowResolution",
+            "type": "Enum",
+            "value": {
+              "name": "High Resolution",
+              "value": 2
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "shadowProjection",
+            "type": "Enum",
+            "value": {
+              "name": "Stable Fit",
+              "value": 1
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "shadowCascades",
+            "type": "Enum",
+            "value": {
+              "name": "Four Cascades",
+              "value": 4
+            }
+          },
+          {
+            "kind": "float",
+            "name": "shadowDistance",
+            "type": "float",
+            "value": 150
+          },
+          {
+            "kind": "float",
+            "name": "shadowNearPlaneOffset",
+            "type": "float",
+            "value": 3
+          },
+          {
+            "kind": "float",
+            "name": "shadowCascade2Split",
+            "type": "float",
+            "value": 0.333333343
+          },
+          {
+            "kind": "vec3",
+            "name": "shadowCascade4Split",
+            "type": "Vector3",
+            "value": [0.06666667, 0.2, 0.466666669]
+          },
+          {
+            "kind": "enum",
+            "name": "shadowmaskMode",
+            "type": "Enum",
+            "value": {
+              "name": "Distance Shadowmask",
+              "value": 1
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "skinWeights",
+            "type": "Enum",
+            "value": {
+              "name": "Unlimited",
+              "value": 255
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "globalTextureMipmapLimit",
+            "type": "Enum",
+            "value": {
+              "name": "0: Full Resolution",
+              "value": 0
+            }
+          },
+          {
+            "element_type": "MipmapLimitSettings",
+            "kind": "array",
+            "name": "textureMipmapLimitSettings",
+            "type": "vector",
+            "value": []
+          },
+          {
+            "kind": "enum",
+            "name": "anisotropicTextures",
+            "type": "Enum",
+            "value": {
+              "name": "Forced On",
+              "value": 2
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "antiAliasing",
+            "type": "Enum",
+            "value": {
+              "name": "2x Multi Sampling",
+              "value": 2
+            }
+          },
+          {
+            "kind": "bool",
+            "name": "softParticles",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "bool",
+            "name": "softVegetation",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "bool",
+            "name": "realtimeReflectionProbes",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "bool",
+            "name": "billboardsFaceCameraPosition",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "bool",
+            "name": "useLegacyDetailDistribution",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "adaptiveVsync",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "enum",
+            "name": "vSyncCount",
+            "type": "Enum",
+            "value": {
+              "name": "Every VBlank",
+              "value": 1
+            }
+          },
+          {
+            "kind": "enum",
+            "name": "realtimeGICPUUsage",
+            "type": "Enum",
+            "value": {
+              "name": "Unlimited",
+              "value": 100
+            }
+          },
+          {
+            "kind": "int",
+            "name": "adaptiveVsyncExtraA",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "int",
+            "name": "adaptiveVsyncExtraB",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "float",
+            "name": "lodBias",
+            "type": "float",
+            "value": 2
+          },
+          {
+            "kind": "float",
+            "name": "meshLodThreshold",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "int",
+            "name": "maximumLODLevel",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "bool",
+            "name": "enableLODCrossFade",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "bool",
+            "name": "streamingMipmapsActive",
+            "type": "bool",
+            "value": false
+          },
+          {
+            "kind": "bool",
+            "name": "streamingMipmapsAddAllCameras",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "float",
+            "name": "streamingMipmapsMemoryBudget",
+            "type": "float",
+            "value": 512
+          },
+          {
+            "kind": "int",
+            "name": "streamingMipmapsRenderersPerFrame",
+            "type": "int",
+            "value": 512
+          },
+          {
+            "kind": "int",
+            "name": "streamingMipmapsMaxLevelReduction",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "kind": "int",
+            "name": "streamingMipmapsMaxFileIORequests",
+            "type": "int",
+            "value": 1024
+          },
+          {
+            "kind": "int",
+            "name": "particleRaycastBudget",
+            "type": "int",
+            "value": 4096
+          },
+          {
+            "kind": "int",
+            "name": "asyncUploadTimeSlice",
+            "type": "int",
+            "value": 2
+          },
+          {
+            "kind": "int",
+            "name": "asyncUploadBufferSize",
+            "type": "int",
+            "value": 16
+          },
+          {
+            "kind": "bool",
+            "name": "asyncUploadPersistentBuffer",
+            "type": "bool",
+            "value": true
+          },
+          {
+            "kind": "float",
+            "name": "resolutionScalingFixedDPIFactor",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "ref",
+            "name": "customRenderPipeline",
+            "type": "PPtr<MonoBehaviour>",
+            "value": {
+              "file_id": "11400000",
+              "guid": "f9b941bc2a63aa6da8897de7b9440774",
+              "type": "UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset"
+            }
+          },
+          {
+            "kind": "int",
+            "name": "terrainQualityOverrides",
+            "type": "int",
+            "value": 0
+          },
+          {
+            "kind": "float",
+            "name": "terrainPixelError",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "float",
+            "name": "terrainDetailDensityScale",
+            "type": "float",
+            "value": 1
+          },
+          {
+            "kind": "float",
+            "name": "terrainBasemapDistance",
+            "type": "float",
+            "value": 1000
+          },
+          {
+            "kind": "float",
+            "name": "terrainDetailDistance",
+            "type": "float",
+            "value": 80
+          },
+          {
+            "kind": "float",
+            "name": "terrainTreeDistance",
+            "type": "float",
+            "value": 5000
+          },
+          {
+            "kind": "float",
+            "name": "terrainBillboardStart",
+            "type": "float",
+            "value": 50
+          },
+          {
+            "kind": "float",
+            "name": "terrainFadeLength",
+            "type": "float",
+            "value": 5
+          },
+          {
+            "kind": "int",
+            "name": "terrainMaxTrees",
+            "type": "int",
+            "value": 50
+          },
+          {
+            "element_type": "string",
+            "kind": "array",
+            "name": "excludedTargetPlatforms",
+            "type": "vector",
+            "value": []
+          }
+        ],
+        "name": "Ultra",
+        "render_pipeline": {
+          "file_id": "11400000",
+          "guid": "f9b941bc2a63aa6da8897de7b9440774",
+          "type": "UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset"
+        }
+      }
+    ]
+  },
+  "render_pipeline": {
+    "asset": {
+      "file_id": "11400000",
+      "guid": "f9b941bc2a63aa6da8897de7b9440774",
+      "type": "UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset"
+    },
+    "name": "UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset"
+  },
+  "sorting_layers": [
+    {
+      "name": "Default",
+      "unique_id": 0
+    }
+  ],
+  "tags": ["Untagged", "Respawn", "Finish", "EditorOnly", "MainCamera", "Player", "GameController", "FixtureTag"],
+  "time": {
+    "fixed_timestep": 0.0199999921,
+    "maximum_allowed_timestep": 0.333333343,
+    "time_scale": 1
+  }
+}

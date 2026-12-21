@@ -1,0 +1,91 @@
+{
+  "guid": "0000000000000000f000000000000000",
+  "importer": "builtin",
+  "kind": "materials",
+  "main": "0",
+  "materials": [
+    {
+      "custom_render_queue": -1,
+      "disabled_passes": [],
+      "double_sided_gi": false,
+      "file_id": "10304",
+      "instancing": false,
+      "keywords": ["_SUNDISK_SIMPLE"],
+      "name": "Default-Skybox",
+      "properties": [
+        {
+          "flags": [],
+          "name": "_SunDisk",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "flags": [],
+          "max": 1,
+          "min": 0,
+          "name": "_SunSize",
+          "type": "range",
+          "value": 0.04
+        },
+        {
+          "flags": [],
+          "max": 10,
+          "min": 1,
+          "name": "_SunSizeConvergence",
+          "type": "range",
+          "value": 5
+        },
+        {
+          "flags": [],
+          "max": 5,
+          "min": 0,
+          "name": "_AtmosphereThickness",
+          "type": "range",
+          "value": 1
+        },
+        {
+          "flags": [],
+          "name": "_SkyTint",
+          "type": "color",
+          "value": [0.5, 0.5, 0.5, 1]
+        },
+        {
+          "flags": [],
+          "name": "_GroundColor",
+          "type": "color",
+          "value": [0.368999958, 0.348999977, 0.340999931, 1]
+        },
+        {
+          "flags": [],
+          "max": 8,
+          "min": 0,
+          "name": "_Exposure",
+          "type": "range",
+          "value": 1.3
+        }
+      ],
+      "render_queue": 1000,
+      "shader": {
+        "name": "Skybox/Procedural",
+        "ref": {
+          "file_id": "106",
+          "guid": "0000000000000000f000000000000000",
+          "type": "UnityEngine.Shader"
+        }
+      },
+      "state": {
+        "alpha_clip": null,
+        "cull": null,
+        "cutoff": null,
+        "dst_blend": null,
+        "dst_blend_alpha": null,
+        "src_blend": null,
+        "src_blend_alpha": null,
+        "z_test": null,
+        "z_write": null
+      },
+      "tags": []
+    }
+  ],
+  "path": "Resources/unity_builtin_extra"
+}

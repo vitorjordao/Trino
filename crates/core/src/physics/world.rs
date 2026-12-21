@@ -4,7 +4,8 @@
 //! are reduced in a fixed order, ties go to the lowest index), so the grid
 //! answers exactly what a scan of the same slice would.
 //!
-//! - [`Solid`]: an [`Aabb`] plus a layer bit. A query carries a `mask`; a
+//! - [`Solid`]: an [`Aabb`] plus a layer bit, and the turn about Y of a
+//!   box ([`Yaw`]; `aabb` is then its bounds). A query carries a `mask`; a
 //!   solid takes part when `solid.layer & mask != 0` ([`LAYER_ALL`] = all).
 //! - [`StaticWorld`]: a uniform XZ grid over a slice of level solids, built
 //!   once (at load, or from a baked scene) into two caller-owned `u16`
@@ -20,7 +21,7 @@
 
 use super::controller::{RampDir, SurfaceKind};
 use super::convex::{Convex, one_way_takes};
-use super::yaw::Yaw;
+use super::yaw::{Yaw, absf};
 use super::{Aabb, RayHit, ray_box};
 use crate::math::Vec3;
 use crate::math3d::{cos, sin, sqrt, to_i32};
@@ -33,7 +34,9 @@ pub const LAYER_ALL: u16 = 0xFFFF;
 /// [`CharacterController`](super::CharacterController), rays, overlaps and
 /// shape casts: a ramp is its wedge everywhere (issue #115), a one-way box
 /// stops casts that start above it and is its box to a (motionless)
-/// overlap.
+/// overlap. A box turned about Y carries its [`Yaw`]: rays, shape casts,
+/// overlaps and triggers see its real faces, and everything else (the grid,
+/// the controller) its bounds, `aabb` (Physics 2.2, issue #181).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Solid {
     /// The solid's bounds: its box when it is not turned, the turned box's
@@ -100,8 +103,12 @@ impl Solid {
 
     /// This solid turned by `yaw`, whose halves are the box's own: the
     /// bounds are recomputed around `aabb`'s centre, keeping its Y range.
-    /// [`Yaw::NONE`] leaves the solid as it is.
+    /// [`Yaw::NONE`] leaves the solid as it is, and so does a ramp (its
+    /// slope turns to the nearest world direction, ADR 0035 §4).
     pub fn with_yaw(mut self, yaw: Yaw) -> Solid {
+        if matches!(self.kind, SurfaceKind::Ramp(_)) {
+            return self;
+        }
         if !yaw.is_none() {
             let c = self.aabb.center();
             let (ex, ez) = yaw.bounds_half();
@@ -129,6 +136,9 @@ impl Solid {
     pub fn overlaps_aabb(&self, q: &Aabb) -> bool {
         if !self.aabb.overlaps(q) {
             return false;
+        }
+        if self.is_yawed() {
+            return yaw_overlap(&self.aabb, &self.yaw, q) > 0.0;
         }
         let SurfaceKind::Ramp(dir) = self.kind else {
             return true;
@@ -164,8 +174,21 @@ impl Solid {
     /// distance, ramps as their wedge)?
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn overlaps_shape(&self, shape: CastShape, c: Vec3) -> bool {
-        if !shape.bounds(c).overlaps(&self.aabb) {
+        let bounds = shape.bounds(c);
+        if !bounds.overlaps(&self.aabb) {
             return false;
+        }
+        if self.is_yawed() {
+            return match shape {
+                CastShape::Box { .. } => yaw_overlap(&self.aabb, &self.yaw, &bounds) > 0.0,
+                _ => {
+                    let m = self.aabb.center();
+                    shape.overlaps(
+                        self.yaw.to_local(m.x, m.z, c),
+                        &self.yaw.local_box(&self.aabb),
+                    )
+                }
+            };
         }
         match self.kind {
             SurfaceKind::Ramp(dir) => match shape {
@@ -180,6 +203,21 @@ impl Solid {
             _ => shape.overlaps(c, &self.aabb),
         }
     }
+}
+
+/// The smaller of the overlaps of `q` and the turned box (`bounds`, `yaw`)
+/// over the box's two turned axes: the bounds test already separated on X,
+/// Y and Z, so `> 0` is "they overlap" (touching does not).
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub(crate) fn yaw_overlap(bounds: &Aabb, yaw: &Yaw, q: &Aabb) -> f32 {
+    let (c, h) = (bounds.center(), q.half());
+    let q = q.center();
+    let (dx, dz) = (q.x - c.x, q.z - c.z);
+    let ((ax, az), (hx, hz)) = (yaw.axis(), yaw.half());
+    let a = absf(az);
+    let ou = hx + (h.x * ax + h.z * a) - absf(dx * ax + dz * az);
+    let ow = hz + (h.x * a + h.z * ax) - absf(-dx * az + dz * ax);
+    if ou < ow { ou } else { ow }
 }
 
 /// What an overlap query tests a solid against (one compiled query for
@@ -1191,7 +1229,7 @@ impl<const N: usize> TriggerTracker<N> {
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn track(&mut self, body: u16, aabb: &Aabb, triggers: &[Solid], mask: u16) {
         for (i, t) in triggers.iter().enumerate() {
-            if t.takes(mask) && t.aabb.overlaps(aabb) {
+            if t.takes(mask) && t.overlaps_aabb(aabb) {
                 self.touch(body, i as u16);
             }
         }
@@ -1352,6 +1390,20 @@ pub fn raycast_solids(
 /// slope, entered through the slope with the slope's normal).
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub(crate) fn ray_solid(origin: Vec3, dir: Vec3, limit: f32, s: &Solid) -> Option<(f32, Vec3)> {
+    if s.is_yawed() {
+        // The bounds reject (and cut: a turned box a ulp outside its bounds
+        // is never hit, so the grid, which lists the solid by its bounds,
+        // answers what a scan does), then the slab test in the box's frame.
+        let (tb, _) = ray_box(origin, dir, limit, &s.aabb)?;
+        let c = s.aabb.center();
+        let (t, n) = ray_box(
+            s.yaw.to_local(c.x, c.z, origin),
+            s.yaw.dir_to_local(dir),
+            limit,
+            &s.yaw.local_box(&s.aabb),
+        )?;
+        return Some((if t > tb { t } else { tb }, s.yaw.dir_to_world(n)));
+    }
     let SurfaceKind::Ramp(rd) = s.kind else {
         return ray_box(origin, dir, limit, &s.aabb);
     };

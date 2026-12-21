@@ -5,8 +5,10 @@
 //!
 //! - [`Aabb`]: world-space box; [`Collider`] is the authored shape (box,
 //!   sphere, capsule) a scene entity carries, turned into its world
-//!   [`Aabb`] with [`Collider::world_aabb`]. Rotated boxes and round shapes
-//!   collide as their bounding box — the honest cost model for a 93 MHz CPU.
+//!   [`Aabb`] with [`Collider::world_aabb`]. A box turned about Y is exact in
+//!   rays, shape casts, overlaps and triggers ([`Yaw`], [`box_turn`]); a
+//!   tilted box, a sheared one and the round shapes collide as their
+//!   bounding box — the honest cost model for a 93 MHz CPU.
 //! - [`move_aabb`]: moves a box by `vel * dt` against solids one axis at a
 //!   time (X, Z, then Y, so ground contact is stable), with a contact skin
 //!   so landing never registers as a wall hit. Callers substep (small fixed

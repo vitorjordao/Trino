@@ -4,8 +4,11 @@
 //! scenes' degrees go through `to_radians` and then the core's `sin`, whose
 //! error is ~1e-4. Tests that compare two engine paths use `==`.
 
-use trino_core::physics::{BoxTurn, Collider, Shape, Yaw, box_turn};
-use trino_core::{Aabb, Mat34, Solid, Vec3};
+use trino_core::physics::{
+    self, BoxTurn, CellPart, CellWorld, Collider, Shape, TriggerEvent, TriggerPhase,
+    TriggerTracker, Yaw, box_turn, build_parts, grids_size, part_count, raycast_solids,
+};
+use trino_core::{Aabb, LAYER_ALL, Mat34, Solid, StaticWorld, Vec3};
 
 fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
@@ -255,4 +258,222 @@ fn colliders_carry_the_turn_only_when_it_is_exact() {
 fn solid_grew_to_44_bytes() {
     assert_eq!(core::mem::size_of::<Solid>(), 44);
     assert_eq!(core::mem::size_of::<Yaw>(), 16);
+}
+
+// ---------------------------------------------------------------- rays ----
+
+/// The box every query test aims at: 4 × 2 × 1 m centred on (0, 1, 0),
+/// turned 30°. Its bounds are ±1.982 × 1 × ±1.433.
+fn b30() -> Solid {
+    Solid::yawed(v(0.0, 1.0, 0.0), v(2.0, 1.0, 0.5), 30.0f32.to_radians(), 1)
+}
+
+fn ray(s: &Solid, o: Vec3, d: Vec3) -> Option<(f32, Vec3)> {
+    let h = raycast_solids(o, d, 20.0, LAYER_ALL, core::slice::from_ref(s))?;
+    Some((h.t, h.normal))
+}
+
+fn near(a: Vec3, b: Vec3, tol: f32) -> bool {
+    close(a.x, b.x, tol) && close(a.y, b.y, tol) && close(a.z, b.z, tol)
+}
+
+/// The same box as its bounds (what every query saw before Physics 2.2).
+fn bounds_of(s: &Solid) -> Solid {
+    Solid::new(s.aabb, s.layer)
+}
+
+#[test]
+fn a_ray_hits_the_real_face() {
+    let s = b30();
+    assert!(close(s.aabb.half().x, 1.982, 2e-3) && close(s.aabb.half().z, 1.433, 2e-3));
+    let (o, d) = (v(-5.0, 1.0, 0.0), v(1.0, 0.0, 0.0));
+    let (t, n) = ray(&s, o, d).unwrap();
+    assert!(close(t, 4.0, 2e-3), "t = {t}");
+    assert!(near(n, v(-0.5, 0.0, -0.866), 2e-3), "normal {n:?}");
+    // The same solid as its bounds: a box 0.98 m nearer. The test fails if
+    // the turn is ignored.
+    let (tb, nb) = ray(&bounds_of(&s), o, d).unwrap();
+    assert!(close(tb, 3.018, 2e-3), "t = {tb}");
+    assert_eq!(nb, v(-1.0, 0.0, 0.0));
+}
+
+#[test]
+fn rays_miss_the_empty_corners() {
+    let s = b30();
+    // The bounds' corner column: the bounds say t = 3, the box says nothing.
+    let (o, d) = (v(1.8, 5.0, 1.0), v(0.0, -1.0, 0.0));
+    assert!(ray(&s, o, d).is_none());
+    assert!(close(ray(&bounds_of(&s), o, d).unwrap().0, 3.0, 1e-6));
+    // From +Z the ray runs past the corner and meets the +w face.
+    let (t, n) = ray(&s, v(1.8, 1.0, 5.0), v(0.0, 0.0, -1.0)).unwrap();
+    assert!(close(t, 5.462, 2e-3), "t = {t}");
+    assert!(near(n, v(0.5, 0.0, 0.866), 2e-3), "normal {n:?}");
+    // Inside: t 0, a zero normal.
+    let (t, n) = ray(&s, v(0.0, 1.0, 0.0), v(1.0, 0.0, 0.0)).unwrap();
+    assert_eq!((t, n), (0.0, Vec3::ZERO));
+    // Down onto the top: the face is +Y.
+    let (t, n) = ray(&s, v(0.3, 6.0, 0.2), v(0.0, -1.0, 0.0)).unwrap();
+    assert!(close(t, 4.0, 1e-6) && n == v(0.0, 1.0, 0.0), "{t} {n:?}");
+}
+
+/// A brute-force check of the ray test, independent of the frame change:
+/// march the ray and test the point against the box's four side planes.
+#[test]
+fn rays_equal_marching() {
+    let s = b30();
+    let (ax, az) = s.yaw.axis();
+    let (hx, hz) = s.yaw.half();
+    let inside = |p: Vec3| {
+        let (dx, dz) = (p.x - s.aabb.center().x, p.z - s.aabb.center().z);
+        let (u, w) = (dx * ax + dz * az, -dx * az + dz * ax);
+        u.abs() <= hx && w.abs() <= hz && p.y >= s.aabb.min.y && p.y <= s.aabb.max.y
+    };
+    let mut r = Rng(77);
+    let mut hits = 0;
+    for _ in 0..400 {
+        let o = v(r.range(-6.0, 6.0), r.range(-1.0, 3.0), r.range(-6.0, 6.0));
+        let aim = v(r.range(-2.5, 2.5), r.range(0.0, 2.0), r.range(-2.0, 2.0));
+        let d = (aim - o).normalized();
+        if inside(o) {
+            continue;
+        }
+        let want = {
+            let step = 1e-3;
+            let mut t = 0.0;
+            loop {
+                if t > 20.0 {
+                    break None;
+                }
+                if inside(o + d * t) {
+                    break Some(t);
+                }
+                t += step;
+            }
+        };
+        let got = ray(&s, o, d).map(|h| h.0);
+        match (got, want) {
+            (Some(g), Some(w)) => {
+                assert!(g <= w + 1e-3 && w - g < 4e-3, "{o:?} {d:?}: {g} vs {w}");
+                hits += 1;
+            }
+            (None, None) => {}
+            (g, w) => panic!("{o:?} {d:?}: engine {g:?}, marching {w:?}"),
+        }
+    }
+    assert!(hits > 150, "rays must hit: {hits}");
+}
+
+// ------------------------------------------------------------ triggers ----
+
+fn blank_event() -> TriggerEvent {
+    TriggerEvent {
+        body: 0,
+        trigger: 0,
+        phase: TriggerPhase::Stay,
+    }
+}
+
+const T45_FRAMES: [(f32, f32); 4] = [(1.3, 1.3), (0.5, 0.5), (0.0, 0.0), (-1.3, -1.3)];
+const T45_PHASES: [Option<TriggerPhase>; 4] = [
+    None,
+    Some(TriggerPhase::Enter),
+    Some(TriggerPhase::Stay),
+    Some(TriggerPhase::Exit),
+];
+
+/// Run four frames of a body of half 0.2 at `T45_FRAMES` through `step`
+/// (one tracker call per frame) and return what each frame reported for
+/// trigger 0.
+fn trigger_frames(
+    mut step: impl FnMut(&mut TriggerTracker<4>, &Aabb),
+) -> [Option<TriggerPhase>; 4] {
+    let mut t = TriggerTracker::<4>::new();
+    let mut out = [None; 4];
+    for (k, (x, z)) in T45_FRAMES.into_iter().enumerate() {
+        t.begin_frame();
+        step(
+            &mut t,
+            &Aabb::from_center_half(v(x, 1.0, z), v(0.2, 0.2, 0.2)),
+        );
+        let mut ev = [blank_event(); 4];
+        let n = t.end_frame(&mut ev);
+        assert!(n <= 1);
+        out[k] = ev[..n].first().map(|e| e.phase);
+    }
+    out
+}
+
+fn t45() -> Solid {
+    Solid::yawed(v(0.0, 1.0, 0.0), v(2.0, 1.0, 0.5), 45.0f32.to_radians(), 1)
+}
+
+#[test]
+fn a_turned_trigger_fires_inside_its_footprint_only() {
+    let zone = [t45()];
+    assert!(close(zone[0].aabb.half().x, 1.768, 2e-3) && close(zone[0].aabb.half().z, 1.768, 2e-3));
+    // `track`.
+    assert_eq!(
+        trigger_frames(|t, a| t.track(1, a, &zone, LAYER_ALL)),
+        T45_PHASES
+    );
+    // Its bounds alone would have entered on the first frame.
+    let plain = [bounds_of(&zone[0])];
+    let frames = trigger_frames(|t, a| t.track(1, a, &plain, LAYER_ALL));
+    assert_eq!(frames[0], Some(TriggerPhase::Enter));
+    // `track_in`, a grid of one trigger.
+    let (mut starts, mut refs) = (vec![], vec![]);
+    let size = StaticWorld::size(&zone, 4.0).unwrap();
+    starts.resize(size.starts, 0);
+    refs.resize(size.refs, 0);
+    let grid = StaticWorld::build(&zone, 4.0, &mut starts, &mut refs).unwrap();
+    assert_eq!(
+        trigger_frames(|t, a| t.track_in(1, a, &grid, LAYER_ALL)),
+        T45_PHASES
+    );
+    // `CellWorld::track`: the trigger in cell 0, with a floor.
+    let floor = [Solid::new(
+        Aabb::new(v(-5.0, -1.0, -5.0), v(5.0, 0.0, 5.0)),
+        1,
+    )];
+    let blank = CellPart {
+        cell: 0,
+        base: 0,
+        grid: None,
+        trigger_base: 0,
+        triggers: &[],
+    };
+    let (mut u, mut parts) = (
+        vec![0u16; grids_size(&floor, &[0], 0.0).unwrap()],
+        vec![blank; part_count(&[0], &[0])],
+    );
+    let parts = build_parts(&floor, &[0], &zone, &[0], 0.0, &mut u, &mut parts).unwrap();
+    let mut world = CellWorld::new(parts, &[], &[]).unwrap();
+    world.set_loaded(1);
+    assert_eq!(
+        trigger_frames(|t, a| world.track(t, 1, a, LAYER_ALL)),
+        T45_PHASES
+    );
+}
+
+#[test]
+fn round_overlaps_follow_the_turn() {
+    let s = b30();
+    let ball = physics::CastShape::Sphere { radius: 0.3 };
+    // Local (0.80, 1.62): far from the face.
+    assert!(!s.overlaps_shape(ball, v(1.5, 1.0, 1.0)));
+    // Local (-0.22, -0.82): 0.32 from the face, the ball is 0.3 wide.
+    assert!(!s.overlaps_shape(ball, v(-0.6, 1.0, -0.6)));
+    // Local (-0.20, -0.75): 0.25 from the face.
+    assert!(s.overlaps_shape(ball, v(-0.55, 1.0, -0.55)));
+    // The bounds' corner is empty for every round shape.
+    let cap = physics::CastShape::Capsule {
+        radius: 0.3,
+        height: 1.2,
+    };
+    assert!(!s.overlaps_shape(cap, v(1.8, 1.0, 1.0)));
+    assert!(bounds_of(&s).overlaps_shape(cap, v(1.8, 1.0, 1.0)));
+    // A box overlap tests the two turned axes.
+    let q = |c: Vec3| Aabb::from_center_half(c, v(0.2, 0.2, 0.2));
+    assert!(!s.overlaps_aabb(&q(v(1.8, 1.0, 1.0))));
+    assert!(s.overlaps_aabb(&q(v(0.5, 1.0, 0.5))));
 }

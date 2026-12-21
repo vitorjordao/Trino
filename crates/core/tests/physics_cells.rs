@@ -45,8 +45,10 @@ const BLANK: CellPart<'static> = CellPart {
     triggers: &[],
 };
 
-/// Five cells of 80 m in a row (and some solids in no cell), 400 solids.
-fn streamed() -> (Vec<Solid>, Vec<u8>) {
+/// Five cells of 80 m in a row (and some solids in no cell), 400 solids;
+/// with `yawed`, every third box (one-way ones included) is turned by an
+/// angle off the quarter turns, about its centre (the same random numbers).
+fn streamed(yawed: bool) -> (Vec<Solid>, Vec<u8>) {
     let mut r = Rng(0x0BAD_F00D);
     let mut out: Vec<(u8, Solid)> = (0..400)
         .map(|i| {
@@ -59,11 +61,17 @@ fn streamed() -> (Vec<Solid>, Vec<u8>) {
             );
             let h = v(r.range(0.5, 5.0), r.range(0.5, 3.0), r.range(0.5, 5.0));
             let b = Aabb::from_center_half(c, h);
-            let s = match i % 7 {
+            let mut s = match i % 7 {
                 0 => Solid::ramp(b, 1 << (i % 3), physics::RampDir::PosZ),
                 1 => Solid::one_way(b, 1),
                 _ => Solid::new(b, 1 << (i % 3)),
             };
+            if yawed && i % 3 == 0 && i % 7 != 0 {
+                let angle = ((i % 11 + 1) as f32 * 7.5).to_radians();
+                let kind = s.kind;
+                s = Solid::yawed(c, h, angle, s.layer);
+                s.kind = kind;
+            }
             (cell, s)
         })
         .collect();
@@ -97,7 +105,13 @@ fn loaded(solids: &[Solid], cells: &[u8], mask: u64) -> (Vec<Solid>, Vec<usize>)
 
 #[test]
 fn cell_worlds_answer_what_a_scan_of_the_loaded_cells_answers() {
-    let (solids, cells) = streamed();
+    for yawed in [false, true] {
+        cells_equal_a_scan(yawed);
+    }
+}
+
+fn cells_equal_a_scan(yawed: bool) {
+    let (solids, cells) = streamed(yawed);
     let (mut u, mut p) = (vec![], vec![]);
     let parts = parts(&solids, &cells, &[], &[], &mut u, &mut p);
     assert_eq!(parts.len(), 6);
@@ -273,7 +287,7 @@ fn triggers_hold_across_an_unload_and_come_back_as_stay() {
 
 #[test]
 fn the_section_round_trips_bit_for_bit() {
-    let (solids, cells) = streamed();
+    let (solids, cells) = streamed(false);
     let (tr, tcells) = {
         let (s, _, t, tc) = rooms();
         let _ = s;

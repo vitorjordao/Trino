@@ -129,7 +129,6 @@ impl Yaw {
 
     /// `p` in the box's frame, whose XZ origin is `(cx, cz)`: Y is kept.
     #[inline]
-    #[allow(dead_code)] // used from slice 2 on
     pub(crate) fn to_local(self, cx: f32, cz: f32, p: Vec3) -> Vec3 {
         let (dx, dz) = (p.x - cx, p.z - cz);
         Vec3::new(
@@ -141,7 +140,6 @@ impl Yaw {
 
     /// A direction in the box's frame.
     #[inline]
-    #[allow(dead_code)] // used from slice 2 on
     pub(crate) fn dir_to_local(&self, d: Vec3) -> Vec3 {
         Vec3::new(
             d.x * self.ax + d.z * self.az,
@@ -152,7 +150,6 @@ impl Yaw {
 
     /// A direction of the box's frame, back in the world.
     #[inline]
-    #[allow(dead_code)] // used from slice 2 on
     pub(crate) fn dir_to_world(&self, l: Vec3) -> Vec3 {
         Vec3::new(
             l.x * self.ax - l.z * self.az,
@@ -164,7 +161,6 @@ impl Yaw {
     /// The box in its own frame, centred on the XZ origin: `±half_x`,
     /// `±half_z`, and the bounds' Y range.
     #[inline]
-    #[allow(dead_code)] // used from slice 2 on
     pub(crate) fn local_box(&self, bounds: &Aabb) -> Aabb {
         Aabb {
             min: Vec3::new(-self.half_x, bounds.min.y, -self.half_z),

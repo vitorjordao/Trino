@@ -343,7 +343,7 @@ impl<'a> CellWorld<'a> {
                 continue;
             }
             for (k, t) in p.triggers.iter().enumerate() {
-                if t.layer & mask != 0 && t.aabb.overlaps(aabb) {
+                if t.layer & mask != 0 && t.overlaps_aabb(aabb) {
                     tracker.touch(body, p.trigger_base + k as u16);
                 }
             }

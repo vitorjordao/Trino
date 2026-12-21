@@ -190,7 +190,7 @@ ECS:
 
 [Measurements](#measurements) says how much columns buy on each target, and when.
 
-## Authored data: `props` (ADR 0051)
+## Authored data: `props` (ADR 0053)
 
 A scene entity can carry typed fields the editor authors: a `kind` (the name of the
 behaviour that reads them) and values of type `i32`, `f32`, `bool`, text, `Vec2`, `Vec3`,

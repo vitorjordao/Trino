@@ -1,4 +1,4 @@
-# ADR 0051: Scene props — typed game data on entities, baked to a TSCN section and to Rust tables
+# ADR 0053: Scene props — typed game data on entities, baked to a TSCN section and to Rust tables
 
 Status: accepted (December 2026). Issue #174. Format changes: scene RON v9, prefab RON v7, TSCN v11
 (written only for a scene that has props). Documentation in `docs/ASSETS.md` (the format),

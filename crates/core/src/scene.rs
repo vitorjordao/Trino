@@ -544,7 +544,7 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// section: the physics is gathered and gridded at load, as before); older
 /// ones are refused: rebake the scene.
 ///
-/// v11 (issue #174, ADR 0051): the environment ends with where the props
+/// v11 (issue #174, ADR 0053): the environment ends with where the props
 /// section is (8 more bytes), the typed game data of the nodes
 /// ([`crate::props`]); the rest is v10's. The writer picks the lowest
 /// version that holds the scene, so what a scene does not use costs it
@@ -930,7 +930,7 @@ impl BakedScene {
             .flatten()
     }
 
-    /// The props section (v11, issue #174, ADR 0051): the typed game data
+    /// The props section (v11, issue #174, ADR 0053): the typed game data
     /// of the nodes that have any. Empty for a scene without props (a v9 or
     /// v8 blob, or a v11 one that wrote none). [`parse`](Self::parse) does not
     /// look at it; a pointer outside the blob gives an empty reader, every

@@ -1,4 +1,4 @@
-//! Typed game data on scene nodes (issue #174, ADR 0051): the props
+//! Typed game data on scene nodes (issue #174, ADR 0053): the props
 //! section's reader over hand-built bytes, inside a v11 TSCN blob, and the
 //! guarantees the format makes: a damaged section answers, never panics; a
 //! scene without props keeps its version (v9 to v10) and reads as before; `SceneNode` keeps

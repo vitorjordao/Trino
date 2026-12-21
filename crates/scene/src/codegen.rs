@@ -440,7 +440,7 @@ pub fn to_rust_graded(
     }
     let _ = writeln!(out, "];");
     let mut warnings = resolved.warnings.clone();
-    // Typed game data (issue #174, ADR 0051): the same bytes the TSCN
+    // Typed game data (issue #174, ADR 0053): the same bytes the TSCN
     // carries, read by the same `PropsSection`. Every module has `PROPS`,
     // empty for a scene (or a platform's variant of it) with none, so a game
     // names `scene::PROPS` whatever the scene and the platform.

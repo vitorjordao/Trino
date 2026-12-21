@@ -438,7 +438,7 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   [scene-authoring](../.agents/skills/scene-authoring/SKILL.md) skill.
   `cargo xtask scene check` validates them, `scene export` writes one as Rust data,
   `scene budget` reports each console's frame cost.
-- **Game data** (`props`, scene v9, prefab v7, TSCN v11, [ADR 0051](adr/0051-scene-props.md)):
+- **Game data** (`props`, scene v9, prefab v7, TSCN v11, [ADR 0053](adr/0053-scene-props.md)):
   an entity's `props: Some((kind: "warp", fields: [(key: "to", value: Entity("gameplay/exit")),
   (key: "lift", value: F32(0.25))]))`. The bake writes a props section after the physics
   section (the environment's last 8 bytes point to it) **only for a scene that has props**; the

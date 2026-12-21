@@ -1,4 +1,4 @@
-//! Typed game data on scene entities (issue #174, ADR 0051): `props` in the
+//! Typed game data on scene entities (issue #174, ADR 0053): `props` in the
 //! scene and prefab files, references resolved to node indices at the bake,
 //! the TSCN's props section and the exported Rust table carrying the same
 //! bytes, and the `scene check` errors that name the entity.
@@ -520,7 +520,7 @@ fn the_writer_refuses_entries_out_of_order() {
     assert!(props::write_section(&[]).is_ok());
 }
 
-/// The validator refuses only what the writer never writes (ADR 0051 §7):
+/// The validator refuses only what the writer never writes (ADR 0053 §7):
 /// what the writer accepts parses, and what the validator refuses (empty,
 /// long or repeated keys, an empty kind, NaN, too many fields) the writer
 /// refuses too.
@@ -588,7 +588,7 @@ fn what_the_writer_writes_the_validator_accepts_and_the_reverse() {
 }
 
 /// One rule for a reference that is an error, whatever stage finds it (ADR
-/// 0051 §3): it reads as unset, element by element; the field keeps its type
+/// 0053 §3): it reads as unset, element by element; the field keeps its type
 /// and a list its length and its good elements.
 #[test]
 fn a_bad_reference_reads_as_unset_and_keeps_the_field_at_every_stage() {

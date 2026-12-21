@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Entity;
 
-/// v7: an entity's `props` (issue #174, ADR 0051), and an instance's override
+/// v7: an entity's `props` (issue #174, ADR 0053), and an instance's override
 /// of a prop's value. v6: a model's semantic slot colors (`palette`) and an entity's
 /// high-contrast `outline` (issue #96). v5: an entity's `shadow` (issue
 /// #57, ADR 0025: what it casts, whether it receives). v4: the consoles'
@@ -43,7 +43,7 @@ impl Prefab {
     /// instead of relative to the prefab's root (`./x`, `.`) or unset
     /// (`""`): such a path names one entity of the scene, so every instance
     /// would point at the same one, usually the first instance's part
-    /// (issue #174, ADR 0051 §3). Each message names the part and the key.
+    /// (issue #174, ADR 0053 §3). Each message names the part and the key.
     pub fn absolute_refs(&self) -> Vec<String> {
         fn relative(r: &str) -> bool {
             r.is_empty() || r == "." || r.starts_with("./")

@@ -431,7 +431,7 @@ fn link_props(ctx: &mut Ctx) {
         };
         let mut fields = Vec::with_capacity(props.fields.len());
         for f in &props.fields {
-            // One rule at every stage (ADR 0051 §3): a reference that cannot
+            // One rule at every stage (ADR 0053 §3): a reference that cannot
             // be resolved is an error, and reads as unset, element by
             // element; the field and the list's length stay.
             let mut unset = |why: String| {

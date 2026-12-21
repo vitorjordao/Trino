@@ -338,7 +338,7 @@ shipping a 3D game first**, then by cost:
 
 ---
 
-## Done — scene props: typed game data on entities, with references (2026-12-21, branch `feat/scene-props`, GitHub #174, ADR 0051)
+## Done — scene props: typed game data on entities, with references (2026-12-21, branch `feat/scene-props`, GitHub #174, ADR 0053)
 
 - **Authoring:** `props: Some((kind, fields))` on scene entities and prefab parts; nine types and
   their lists; references as name paths resolved to node indices at the bake (`./x` inside a

@@ -36,7 +36,7 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     // The props section (v11, issue #174): written only for a scene that
     // has props, which is then a v11 blob. The writer picks the lowest
     // version that holds the scene (`trino_core::scene::TSCN_VERSION`'s
-    // table, ADR 0051): without turned boxes and props the blob is the v9
+    // table, ADR 0053): without turned boxes and props the blob is the v9
     // one it always was, byte for byte.
     let mut warnings = resolved.warnings.clone();
     let props = match crate::props::write_section(&resolved.props) {

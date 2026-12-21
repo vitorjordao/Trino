@@ -57,7 +57,7 @@ pub use resolve::{DrawItem, LodDraw, LodItem, Resolved, resolve, resolve_for};
 use serde::{Deserialize, Serialize};
 use trino_core::SpriteId;
 
-/// v9: typed game data on entities (`props`, issue #174, ADR 0051): a
+/// v9: typed game data on entities (`props`, issue #174, ADR 0053): a
 /// `kind` and typed fields with references to other entities. v7: shadows (issue #57, ADR 0025): `environment.shadows` and an entity's
 /// `shadow` (what its model casts, whether its top receives). v6: asset
 /// groups (issue #56): `requires`, the groups the scene needs
@@ -890,7 +890,7 @@ pub struct Entity {
     /// exported code yet: a console game drives its graph itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anim_graph: Option<AnimGraphComponent>,
-    /// Typed game data (issue #174, ADR 0051): a `kind` and fields the game
+    /// Typed game data (issue #174, ADR 0053): a `kind` and fields the game
     /// reads at run time (`BakedScene::props`), with references to other
     /// entities resolved to node indices at bake time. Data only.
     #[serde(default, skip_serializing_if = "Option::is_none")]

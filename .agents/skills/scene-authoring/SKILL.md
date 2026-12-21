@@ -235,7 +235,7 @@ See `scenes/interior.scene.ron` for a working portal example.
 - Game code draws both with `trino_core::scene::draw_nodes_with(.., &NodeAccess::new(
   data, &settings, Some(&camera)))`; plain `draw_nodes` keeps the base colors.
 
-### Game data: `props` (scene v9, prefab v7, TSCN v11; issue #174, ADR 0051)
+### Game data: `props` (scene v9, prefab v7, TSCN v11; issue #174, ADR 0053)
 
 An entity (a scene one, or a part of a prefab) can carry typed data a game reads: a `kind`
 and fields. A marker with no model and no collider is still a node when it has props.

@@ -1,4 +1,4 @@
-//! The TSCN version ladder (ADR 0051 and ADR 0035 §20): the writer picks the
+//! The TSCN version ladder (ADR 0053 and ADR 0035 §20): the writer picks the
 //! lowest version that holds the scene, so a feature a scene does not use
 //! costs it nothing and its bytes do not change.
 //!

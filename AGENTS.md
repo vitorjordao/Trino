@@ -562,7 +562,7 @@ since #122.
   store vs lean struct vs columns. On the N64 at 128 entities, `Entity` slots (312 B)
   cost 4.5× a lean struct's update; columns gained −46 µs cold and lost 18 µs warm. A
   `table!` macro was not built (the criterion in ADR 0049 §3 failed).
-- **Scene props (2026-12-21, ADR 0051, issue #174):** typed game data on scene and prefab
+- **Scene props (2026-12-21, ADR 0053, issue #174):** typed game data on scene and prefab
   entities: `props: Some((kind: "warp", fields: [(key: "to", value: Entity("a/b")), ..]))`, types
   `I32 F32 Bool Text Vec2 Vec3 Color Asset Entity` and lists. Scene RON v9, prefab RON v7;
   **TSCN v11 is written only for a scene that has props**; the writer picks the lowest version
@@ -1913,7 +1913,7 @@ cargo test --workspace
 - **Two windowed benchmark sessions apart are not a before/after** (2026-12-09): other load
   on a desktop moved the same castle64 binary's `avg_us` by 40 % between sessions. Alternate
   the binaries run by run, both orders, and compare paired differences (ADR 0050 §7).
-- **A reference in `props` is a node index of one platform's bake** (ADR 0051): the N64's
+- **A reference in `props` is a node index of one platform's bake** (ADR 0053): the N64's
   scene may number nodes differently from the PC's (a variant leaves one out). Read
   props from the table that goes with the `NODES` you loaded (`PROPS` / `PROPS_N64`, or
   the baked blob), never mix them, and resolve to an `EntityId` at spawn.

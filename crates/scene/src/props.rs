@@ -1,4 +1,4 @@
-//! Typed game data on scene entities (`props`, issue #174, ADR 0051).
+//! Typed game data on scene entities (`props`, issue #174, ADR 0053).
 //!
 //! An entity (and a prefab's) can carry a `kind` and a list of typed fields
 //! the game reads at run time: a patrol's speed, a door's target, a vine's
@@ -303,7 +303,7 @@ fn too_big(what: &str) -> String {
 /// by node. Strings are written once. Deterministic.
 ///
 /// It writes only what `PropsSection::parse` accepts, and that is what keeps
-/// the validator linear (ADR 0051 §7): the pool is whole strings appended
+/// the validator linear (ADR 0053 §7): the pool is whole strings appended
 /// one after another (valid UTF-8 as a whole), each list's words are
 /// appended when its field is written (lists follow one another in field
 /// order and never overlap), unused payload words are zero, and it refuses

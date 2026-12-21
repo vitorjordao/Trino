@@ -21,7 +21,7 @@ measured numbers is `docs/ENTITIES.md`; this skill is the working checklist.
 | per-frame / per-level scratch | `mem::{FrameArena, Arena, LevelArena}` | graph crowd tables |
 
 Data the level designer authors per object (a patrol's speed, which door a lever opens) is
-`props` on the scene entity (ADR 0051), not a field on `Entity` and not a side table: read
+`props` on the scene entity (ADR 0053), not a field on `Entity` and not a side table: read
 `baked.props(node)` / `PROPS.props(node)` once at spawn into the game's own arrays
 (the showcase's `Warp`). A reference field is a node index: resolve it to an `EntityId`
 at spawn and do not keep the raw index across a despawn.

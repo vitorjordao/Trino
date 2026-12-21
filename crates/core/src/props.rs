@@ -1,4 +1,4 @@
-//! Typed game data on scene nodes (`props`, issue #174, ADR 0051).
+//! Typed game data on scene nodes (`props`, issue #174, ADR 0053).
 //!
 //! A scene entity can carry a `kind` and typed fields (`speed: F32(1.1)`,
 //! `target: Entity("door")`) that the game reads at run time. The bake writes

@@ -357,7 +357,7 @@ both engines and compare the heights. A 5 mm step changes a jump.
 
 A Unity level is geometry plus hundreds of numbers typed into Inspectors: this patrol's
 speed, that vine's length, which door this key opens. In Trino these are an entity's
-`props` (ADR 0051): one `kind` (the name of the script that reads them) and typed fields.
+`props` (ADR 0053): one `kind` (the name of the script that reads them) and typed fields.
 
 **Unverified:** this mapping was written from the two engines' data models, not checked
 against a real Unity project. Expect the first port to find types and cases it does not

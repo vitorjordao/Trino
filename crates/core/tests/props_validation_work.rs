@@ -1,5 +1,5 @@
 //! The props validator's work is linear in the section's length (issue
-//! #174, ADR 0051 §7): sections crafted to make a validator quadratic (many
+//! #174, ADR 0053 §7): sections crafted to make a validator quadratic (many
 //! fields sharing one long text, many lists over the same words, a node
 //! full of keys with long common prefixes) are counted in steps
 //! (`PropsSection::validation_steps`), not timed.

@@ -1,5 +1,5 @@
 //! A scene without `props` bakes **byte for byte as before** (issue #174,
-//! ADR 0051): the TSCN stays the v9 blob it was and the exported code is the
+//! ADR 0053): the TSCN stays the v9 blob it was and the exported code is the
 //! text it was, plus an empty `PROPS`. The goldens were written by the engine before the props
 //! existed (`TRINO_WRITE_GOLDEN=<dir>` writes them again, only to be run on a
 //! checkout that predates a format change on purpose).

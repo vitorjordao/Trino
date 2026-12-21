@@ -22,7 +22,7 @@
 //! - Game logic finds things by **name and tag** (`spawn`, `coin`,
 //!   `player`, `goal`, `water`, `patrol`, `pushable`), never by hardcoded
 //!   positions.
-//! - **Authored data** (issue #174, ADR 0051): the warp pad's three fields
+//! - **Authored data** (issue #174, ADR 0053): the warp pad's three fields
 //!   (`to`, an entity reference, `lift` and `keep_speed`) are `props` the scene
 //!   carries (`PROPS` in the exported code, `BakedScene::props` in the baked
 //!   scene); the game reads them once, at reset, and never looks a node up by

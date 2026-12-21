@@ -9,6 +9,7 @@
 use trino_core::HwTier;
 use trino_core::PrecompileRequest;
 use trino_core::math3d::{cos, sin};
+use trino_core::{AlphaKey, ColorKey, Gradient, GradientMode, ParticleLook};
 use trino_core::{
     BakedScene, BillboardParams, Blend, BlobId, Camera3, Cells, Color, DEFAULT_LIGHT,
     DetailTexture, Effect, Emitter, EntityStore, FontId, Impostor, InputState, Instance, Light,
@@ -164,6 +165,9 @@ pub fn engine_checks(
     particles(renderer, platform)?;
     platform.log("TRINO_STEP:portals\n");
     portals(renderer, platform)?;
+    platform.log("TRINO_STEP:math helpers\n");
+    let math = math_helpers()?;
+    log_math_helpers(platform, &math);
     platform.log("TRINO_STEP:physics\n");
     let probe = physics(platform)?;
     log_physics(platform, &probe);
@@ -6653,6 +6657,249 @@ mod ui_cost_bench {
         println!(
             "layout {:.1} us",
             t.elapsed().as_secs_f64() * 1e6 / n as f64
+        );
+    }
+}
+
+// ------------------------------------------------------------ math helpers --
+
+/// The `math helpers` step's hash of the quaternion, vector and scalar helpers
+/// (issue #183) over a fixed sweep of inputs, **recorded on the PC**: the
+/// functions use plain `f32` arithmetic and the core's own bit-defined
+/// conversions, so every target must give the same bits (ares and Azahar run
+/// the N64's and the 3DS's FPUs, the browsers WebAssembly's). The reference
+/// values of each function are worked out by hand in
+/// `crates/core/tests/math_helpers.rs`; this constant only holds the targets
+/// together.
+pub const MATH_HASH: u64 = 0x29e4_2491_58c6_295a;
+/// The hash of the RON-authored curve (`curves/selftest.curve.ron`, exported to
+/// `curves_gen.rs`) read at 2001 times. Unlike [`MATH_HASH`] it was worked
+/// out outside the engine: a ten-line Python emulation of `f32` arithmetic
+/// that follows the definition of the Hermite segment and the wrap modes.
+pub const CURVE_HASH: u64 = 0x78f8_221e_c744_891e;
+/// The same for the gradient the step builds, read at 301 times (the bytes of
+/// each color), emulated outside the engine too.
+pub const GRADIENT_HASH: u64 = 0x6bf3_d22d_fd82_2e1a;
+
+/// What the `math helpers` step computed.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct MathHelpersReport {
+    pub math: u64,
+    pub curve: u64,
+    pub gradient: u64,
+}
+
+/// A float from an integer recipe, in `[lo, lo + 0.01 * modulus)`: the same
+/// number on every target, with no table and no random generator.
+fn recipe(i: u32, mul: u32, add: u32, modulus: u32, lo: f32) -> f32 {
+    ((i * mul + add) % modulus) as i32 as f32 * 0.01 + lo
+}
+
+/// Fold one float into a hash, refusing what differs between targets (a NaN, a
+/// subnormal: the N64 flushes them).
+fn put_f32(h: &mut trino_core::StateHasher, v: f32) -> Result<(), &'static str> {
+    if !trino_core::determinism::is_portable(v) {
+        return Err("math helpers: a helper returned a NaN or a subnormal");
+    }
+    h.u32(v.to_bits());
+    Ok(())
+}
+
+fn put_vec3(h: &mut trino_core::StateHasher, v: Vec3) -> Result<(), &'static str> {
+    put_f32(h, v.x)?;
+    put_f32(h, v.y)?;
+    put_f32(h, v.z)
+}
+
+fn put_quat(h: &mut trino_core::StateHasher, q: trino_core::Quat) -> Result<(), &'static str> {
+    put_f32(h, q.x)?;
+    put_f32(h, q.y)?;
+    put_f32(h, q.z)?;
+    put_f32(h, q.w)
+}
+
+/// The quaternion, vector and scalar helpers over a fixed sweep, hashed.
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn math_sweep() -> Result<u64, &'static str> {
+    use trino_core::scalar;
+    use trino_core::{EulerOrder, Quat, StateHasher};
+    let mut h = StateHasher::new();
+    for i in 0..48u32 {
+        let e = Vec3::new(
+            recipe(i, 7, 3, 620, -3.1),
+            recipe(i, 13, 5, 300, -1.5),
+            recipe(i, 29, 11, 620, -3.1),
+        );
+        let e2 = Vec3::new(
+            recipe(i, 17, 1, 620, -3.1),
+            recipe(i, 5, 9, 300, -1.5),
+            recipe(i, 11, 2, 620, -3.1),
+        );
+        let v = Vec3::new(
+            recipe(i, 3, 1, 19, -0.9) + 0.005,
+            recipe(i, 5, 2, 23, -1.1) + 0.005,
+            recipe(i, 7, 3, 17, -0.8) + 0.005,
+        );
+        let w = Vec3::new(
+            recipe(i, 11, 4, 13, -0.6) + 0.005,
+            recipe(i, 3, 5, 29, -1.3) + 0.005,
+            recipe(i, 13, 6, 31, -1.5) + 0.005,
+        );
+        for order in [EulerOrder::Zxy, EulerOrder::Xyz, EulerOrder::Zyx] {
+            let q = Quat::from_euler(order, e);
+            put_quat(&mut h, q)?;
+            put_vec3(&mut h, q.to_euler(order))?;
+        }
+        let q = Quat::from_euler(EulerOrder::Zxy, e);
+        let q2 = Quat::from_euler(EulerOrder::Zxy, e2);
+        put_vec3(&mut h, q.rotate(v))?;
+        put_quat(&mut h, q.inverse())?;
+        put_f32(&mut h, q.angle(q2))?;
+        put_quat(&mut h, q.slerp(q2, 0.35))?;
+        put_quat(&mut h, q.slerp_unclamped(q2, 1.6))?;
+        put_quat(&mut h, Quat::angle_axis(e.x, v))?;
+        put_quat(&mut h, Quat::from_to(v, w))?;
+        put_quat(&mut h, Quat::look_rotation(v, w))?;
+        put_vec3(&mut h, v.project_on_plane(w))?;
+        put_f32(&mut h, v.signed_angle(w, e))?;
+        put_vec3(&mut h, v.clamp_magnitude(0.9))?;
+        let (a, b) = (e.x, e2.z);
+        put_f32(&mut h, scalar::lerp(a, b, 0.3))?;
+        put_f32(&mut h, scalar::lerp_unclamped(a, b, 1.7))?;
+        put_f32(&mut h, scalar::inverse_lerp(a, b, e.y))?;
+        put_f32(&mut h, scalar::move_towards(a, b, 0.7))?;
+        put_f32(&mut h, scalar::delta_angle(a, b))?;
+        put_f32(&mut h, scalar::move_towards_angle(a, b, 0.4))?;
+        let mut vel = 0.0;
+        let mut x = a;
+        for _ in 0..8 {
+            x = scalar::smooth_damp(x, b, &mut vel, 0.3, 4.0, 1.0 / 30.0);
+            put_f32(&mut h, x)?;
+        }
+        put_f32(&mut h, vel)?;
+    }
+    Ok(h.value())
+}
+
+/// The generated curve read at 2001 times, from before its first key to 1.5
+/// laps past its last (it plays back and forth after).
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn curve_sweep() -> Result<u64, &'static str> {
+    let curve = SPARK_LOOK
+        .size
+        .ok_or("math helpers: the look has no size curve")?;
+    curve
+        .validate()
+        .map_err(|_| "math helpers: the generated curve is invalid")?;
+    let mut h = trino_core::StateHasher::new();
+    for i in 0..2001u32 {
+        let t = i as i32 as f32 * 0.001_25 - 0.5;
+        put_f32(&mut h, curve.evaluate(t))?;
+    }
+    Ok(h.value())
+}
+
+// snippet: cookbook-curve-look
+/// A spark's tint over its life, as data: the colors and the alphas have
+/// their own keys.
+const SPARK_COLORS: [ColorKey; 3] = [
+    ColorKey::new(0.0, Color::rgb(255, 60, 0)),
+    ColorKey::new(0.3, Color::rgb(250, 220, 40)),
+    ColorKey::new(1.0, Color::rgb(30, 30, 90)),
+];
+const SPARK_ALPHAS: [AlphaKey; 3] = [
+    AlphaKey::new(0.0, 0),
+    AlphaKey::new(0.6, 255),
+    AlphaKey::new(1.0, 40),
+];
+
+/// The size is the curve `cargo xtask curve export` wrote from
+/// `curves/selftest.curve.ron`; both are read at the fraction of the life
+/// lived. Draw with `sparks.draw_with(renderer, &SPARK_LOOK)`.
+const SPARK_LOOK: ParticleLook<'static> = ParticleLook {
+    size: Some(crate::curves_gen::SELFTEST),
+    color: Some(Gradient::new(
+        &SPARK_COLORS,
+        &SPARK_ALPHAS,
+        GradientMode::Blend,
+    )),
+};
+// snippet: end
+
+/// The gradient the step builds (the look's colors, blended and stepped), read
+/// at 301 times.
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn gradient_sweep() -> u64 {
+    let mut h = trino_core::StateHasher::new();
+    for mode in [GradientMode::Blend, GradientMode::Fixed] {
+        let g = Gradient::new(&SPARK_COLORS, &SPARK_ALPHAS, mode);
+        for i in 0..301u32 {
+            let c = g.evaluate(i as i32 as f32 * 0.004 - 0.1);
+            h.bytes(&[c.r, c.g, c.b, c.a]);
+        }
+    }
+    h.value()
+}
+
+/// The `math helpers` step (issue #183): the rotation, vector, scalar, curve
+/// and gradient helpers give the PC's bits on every target.
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn math_helpers() -> Result<MathHelpersReport, &'static str> {
+    let r = MathHelpersReport {
+        math: math_sweep()?,
+        curve: curve_sweep()?,
+        gradient: gradient_sweep(),
+    };
+    if r.curve != CURVE_HASH {
+        return Err("math helpers: the RON-authored curve differs from the reference (CURVE_HASH)");
+    }
+    if r.gradient != GRADIENT_HASH {
+        return Err("math helpers: the gradient differs from the reference (GRADIENT_HASH)");
+    }
+    if r.math != MATH_HASH {
+        return Err("math helpers: the math helpers differ from the PC's (MATH_HASH)");
+    }
+    Ok(r)
+}
+
+/// `TRINO_STEP:math helpers math=… curve=… gradient=…`.
+pub fn log_math_helpers(platform: &dyn Platform, r: &MathHelpersReport) {
+    let mut line = TextBuf::<128>::new();
+    let _ = core::fmt::Write::write_fmt(
+        &mut line,
+        format_args!(
+            "TRINO_STEP:math helpers math={:#018x} curve={:#018x} gradient={:#018x}\n",
+            r.math, r.curve, r.gradient
+        ),
+    );
+    platform.log(line.as_str());
+}
+
+#[cfg(test)]
+mod math_helpers_tests {
+    use super::*;
+
+    /// No GPU needed: the same function the step runs on every target. A
+    /// failure prints the hashes it found, which is how the pins are set.
+    #[test]
+    fn the_math_helpers_step_reproduces_its_pinned_values() {
+        let found = (
+            math_sweep(),
+            curve_sweep(),
+            Ok::<u64, &str>(gradient_sweep()),
+        );
+        println!(
+            "math={:?} curve={:?} gradient={:?}",
+            found.0, found.1, found.2
+        );
+        let r = math_helpers().unwrap_or_else(|e| panic!("{e}; found {found:#x?}"));
+        assert_eq!(
+            (r.math, r.curve, r.gradient),
+            (MATH_HASH, CURVE_HASH, GRADIENT_HASH)
         );
     }
 }

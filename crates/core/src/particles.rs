@@ -13,6 +13,8 @@
 //! Each particle is one billboard (two triangles), so budget them like
 //! geometry: 32 particles = 64 tris.
 
+use crate::curve::Curve;
+use crate::gradient::Gradient;
 use crate::math::{Color, Rect, Vec2, Vec3};
 use crate::math3d::{cos, sin, sqrt};
 use crate::render::{BillboardParams, Renderer, SpriteId};
@@ -227,12 +229,33 @@ impl<const N: usize> ParticleSystem<N> {
 
     /// Draw every live particle as a billboard (call after `set_camera`).
     pub fn draw(&self, renderer: &mut dyn Renderer) {
+        self.draw_with(renderer, &ParticleLook::LINEAR);
+    }
+
+    /// [`draw`](Self::draw) with the size and the tint over a particle's life
+    /// taken from a [`Curve`] and a [`Gradient`] instead of the emitter's two
+    /// end values (issue #183). Both are read at the particle's age as a
+    /// fraction of its life, `0..1`. [`ParticleLook::LINEAR`] is `draw`'s own
+    /// arithmetic, so a system that sets no look draws what it always drew.
+    pub fn draw_with(&self, renderer: &mut dyn Renderer, look: &ParticleLook) {
         let e = &self.emitter;
         for p in self.particles() {
             let t = (p.age / p.life).clamp(0.0, 1.0);
-            let size = e.size.0 + (e.size.1 - e.size.0) * t;
+            let size = match &look.size {
+                Some(curve) => curve.evaluate(t),
+                None => e.size.0 + (e.size.1 - e.size.0) * t,
+            };
             let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) as u8;
             let (c0, c1) = e.color;
+            let tint = match &look.color {
+                Some(gradient) => gradient.evaluate(t),
+                None => Color::rgba(
+                    mix(c0.r, c1.r),
+                    mix(c0.g, c1.g),
+                    mix(c0.b, c1.b),
+                    mix(c0.a, c1.a),
+                ),
+            };
             let region = (e.frames > 0).then(|| {
                 let f = ((t * e.frames as f32) as u16).min(e.frames - 1);
                 Rect::new(
@@ -248,17 +271,31 @@ impl<const N: usize> ParticleSystem<N> {
                 &BillboardParams {
                     size: Vec2::new(size, size),
                     rotation: p.roll,
-                    tint: Color::rgba(
-                        mix(c0.r, c1.r),
-                        mix(c0.g, c1.g),
-                        mix(c0.b, c1.b),
-                        mix(c0.a, c1.a),
-                    ),
+                    tint,
                     region,
                 },
             );
         }
     }
+}
+
+/// How a particle's size and tint change over its life, when two end values
+/// are not enough: a [`Curve`] for the size (world units) and a [`Gradient`]
+/// for the tint, both over the fraction of the life lived (`0..1`). A `None`
+/// keeps the emitter's own linear change. `const`-constructible, so a game
+/// keeps its looks as constants next to its emitters.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParticleLook<'a> {
+    pub size: Option<Curve<'a>>,
+    pub color: Option<Gradient<'a>>,
+}
+
+impl ParticleLook<'_> {
+    /// The emitter's own linear size and color.
+    pub const LINEAR: ParticleLook<'static> = ParticleLook {
+        size: None,
+        color: None,
+    };
 }
 
 /// A baked particle effect (`TPFX`, from an `assets/.../*.particles.ron`

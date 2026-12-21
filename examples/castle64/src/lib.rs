@@ -29,6 +29,7 @@
 #![cfg_attr(any(target_os = "none", target_os = "horizon"), no_std)]
 
 pub mod bot;
+pub mod curves_gen;
 pub mod entity_layout;
 pub mod graph_crowd;
 mod levels;

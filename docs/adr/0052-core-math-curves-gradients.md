@@ -41,6 +41,13 @@ operation order and no libm, bit-identical on every target. They are not public 
 functions and `Vec3::normalized` are **unchanged**: recordings and goldens depend on their
 bits. Making the new ones public (or replacing the old) is a separate, breaking decision.
 
+Accuracy is measured, not assumed: the unit tests compare against an **f64** reference (never
+the host's f32 libm, which differs between machines) over exact grids and an integer
+generator, and count the error in ulps of the f32 result. The worst cases are `atan2` 3 ulp,
+`sqrt` 1 ulp, and `sin`/`cos` 3 ulp where the result is at least 0.5 in magnitude (2.03e-7
+absolute everywhere, which near a zero is many ulp of a tiny result). The bounds are pinned
+at those values.
+
 ### 4. `smooth_damp` is the exact spring
 
 A critically damped spring has a closed form, so the step is that solution (with `e^-x` as
@@ -87,6 +94,12 @@ is not extended: the look is code, which is where a port wants it.
   was **recorded on the PC** (the by-hand reference values are in the tests, the hash only
   keeps the targets together). The same function was also run once over wasm32 in Node and
   gave the same three. ares and Azahar run it with `cargo xtask test n64` and `3ds`.
+- **ROM size.** The helpers are code the self-test calls, so they are linked into the self-test
+  ROM, where the 4 MB console's heap has little to spare (the palette-meshes step ran out of
+  memory when the heap total shrank by 19 KB). So `sin_cos`, `sqrt`, `atan2` and the vector
+  normalizers are `#[inline(never)]` (one copy each, not one per quaternion helper), the
+  console build optimizes the helpers for size, `ParticleSystem::draw_with` is one function
+  on slices for every capacity, and the step's `Fold` outlines its per-float hashing.
 - The VR4300 and the ARM11 pay for polynomials, not for libm: a few dozen multiplies a call.
 - `to_euler` is less exact within about `3e-4` rad of gimbal lock (f32 conditioning, not a
   bug); the tests state the tolerance.

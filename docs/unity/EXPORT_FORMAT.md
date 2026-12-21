@@ -229,7 +229,9 @@ Diagnostic codes: `missing_script`, `missing_reference`, `unreadable_mesh`,
 `unreadable_texture` (§9.2), `unreadable_asset` (an asset file Unity could not load),
 `non_affine_matrix`, `unsupported_property`, `curve_path_not_in_rig`,
 `clip_not_sampled` (a rig that was gone when its clips were sampled, §8.2),
-`id_collision` (an error).
+`missing_scene` (a scene the Build Settings list as enabled whose file is gone: skipped),
+`platform_override` (`info`: a texture or an audio clip has import settings of its own for the
+active build target, §9.2), `id_collision` (an error).
 An export with an `error` is not valid: the exporter exits with a failure and the
 validator refuses it.
 
@@ -1103,11 +1105,12 @@ The failures, by name (what `code` holds, and what a test of the validator expec
 | `prefabs` | `bad_prefab_root`, `dangling_source`, `dangling_target`, `bad_target_path`, `bad_added` |
 | `binaries` | `missing_file`, `hash_mismatch`, `bad_bin_size`, `bad_tuxb`, `bad_bin_kind`, `missing_bin` |
 | `meshes` | `bad_stream_order`, `bad_stream_layout`, `bad_stream_count`, `bad_submesh_range`, `index_out_of_range`, `non_finite_position`, `bone_index_out_of_range`, `bad_weights`, `bone_count_mismatch` |
-| `animation` | `bad_clip_time`, `bad_frame_count`, `bad_joints`, `bad_sample_count`, `bad_stream_layout`, `bad_sample_rotation`, `duplicate_state`, `dangling_state`, `duplicate_parameter`, `dangling_parameter` |
+| `animation` | `bad_clip_time`, `bad_frame_count`, `bad_joints`, `bad_sample_count`, `bad_stream_layout`, `bad_sample_rotation`, `duplicate_state`, `dangling_state`, `duplicate_parameter`, `dangling_parameter`, `bad_synced_layer` |
 | `media` | `missing_image`, `bad_image`, `sprite_out_of_bounds`, `missing_file` |
 | `determinism` | `differs` |
 
 Warnings, never errors: `material_count_mismatch` (a renderer with more or fewer
 materials than its mesh has submeshes: Unity allows it), `large_mesh` (over 65,535
-vertices), `large_skeleton` (over 32 joints), `non_uniform_scale`, `negative_scale`,
+vertices), `large_skeleton` (over 32 joints), `empty_bones` (a skinned renderer with no bones for
+its bind poses: the hierarchy was optimized away), `non_uniform_scale`, `negative_scale`,
 `unknown_enum`, `unused_bin`.

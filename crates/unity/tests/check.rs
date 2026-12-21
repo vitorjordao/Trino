@@ -7,6 +7,9 @@
 
 use std::path::{Path, PathBuf};
 
+mod support;
+
+use support::{list, num, nums};
 use trino_unity::json::{self, Value, n, obj, s};
 use trino_unity::tuxb::{self, Elem};
 use trino_unity::{Export, Options, Resolved, check, sha256};
@@ -15,18 +18,6 @@ const SCENE_GUID: &str = "11111111111111111111111111111111";
 const MESH_GUID: &str = "22222222222222222222222222222222";
 const SCENE_FILE: &str = "scenes/Hand.11111111111111111111111111111111.json";
 const MESH_FILE: &str = "meshes/Tri.22222222222222222222222222222222.json";
-
-fn num(text: &str) -> Value {
-    Value::Num(text.to_string())
-}
-
-fn nums(texts: &[&str]) -> Value {
-    Value::Arr(texts.iter().map(|t| num(t)).collect())
-}
-
-fn list(items: impl IntoIterator<Item = Value>) -> Value {
-    Value::Arr(items.into_iter().collect())
-}
 
 fn bounds() -> Value {
     obj([
@@ -96,7 +87,7 @@ impl Hand {
             ("guid", s(SCENE_GUID)),
             ("path", s("Assets/Hand.unity")),
             ("importer", s("DefaultImporter")),
-            ("render_settings", obj::<&str>([])),
+            ("render_settings", support::render_settings()),
             ("lighting", Value::Null),
             (
                 "objects",
@@ -219,10 +210,11 @@ impl Hand {
         ]);
         let manifest = obj([
             ("format", s("trino-unity-export")),
-            ("format_version", n(1)),
+            ("format_version", n(2)),
             ("format_revision", n(0)),
             ("exporter_version", s("by-hand")),
             ("unity_version", s("none")),
+            ("build_target", s("StandaloneLinux64")),
             ("product_name", s("Hand")),
             ("commit", Value::Null),
             ("roots", list([s("Assets")])),

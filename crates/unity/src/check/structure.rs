@@ -320,6 +320,15 @@ fn walk_refs(
         }
         Value::Obj(members) => {
             if let Some(reference) = Reference::of(value) {
+                if let Some(problem) = reference.problem() {
+                    cx.err(
+                        "dangling_reference",
+                        file,
+                        at,
+                        format!("a reference with {problem}"),
+                    );
+                    return;
+                }
                 let resolved = match (reference, doc) {
                     (Reference::Missing, _) => Resolved::Missing,
                     (Reference::Asset { guid, file_id, ty }, _) => {
@@ -501,17 +510,22 @@ pub(super) fn prefabs(cx: &mut Cx, export: &Export) {
             };
             assets.insert(id, asset_doc);
 
+            // A source that is gone has no object to name: its entries keep
+            // `{"missing": true}` as the target.
+            let source_missing = instance.str("asset_kind") == Some("missing");
             let targets = |cx: &mut Cx, what: &str, entry: &Value| {
-                let Some(target) = Reference::of(entry.at("target")) else {
-                    return;
-                };
-                let Reference::Asset { guid, file_id, ty } = target else {
-                    if target != Reference::Missing {
+                let target = Reference::of(entry.at("target"));
+                let Some(Reference::Asset { guid, file_id, ty }) = target else {
+                    if target != Some(Reference::Missing) || !source_missing {
                         cx.err(
                             "dangling_target",
                             file,
                             id,
-                            format!("a {what}'s target must be an asset reference"),
+                            format!(
+                                "a {what}'s target must be an asset reference to an object or a \
+                                 component of the source (an override of anything else is in \
+                                 `orphan_modifications`)"
+                            ),
                         );
                     }
                     return;

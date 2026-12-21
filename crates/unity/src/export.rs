@@ -13,7 +13,7 @@ use crate::json::{self, Value};
 /// `manifest.format`.
 pub const FORMAT: &str = "trino-unity-export";
 /// The `format_version` this reader knows.
-pub const FORMAT_VERSION: u64 = 1;
+pub const FORMAT_VERSION: u64 = 2;
 
 /// The sub-asset sections of a document, each sorted by `file_id`.
 pub const SECTIONS: [&str; 10] = [
@@ -115,6 +115,52 @@ impl<'a> Reference<'a> {
                 ty: text("type")?,
             }),
             _ => None,
+        }
+    }
+}
+
+/// An id of §5.1 in an asset reference's `file_id`: a signed 64-bit integer
+/// in decimal (a local file id), or `<u64>-<u64>` (a scene object's id, or an
+/// object inside a nested prefab).
+pub fn is_id(id: &str) -> bool {
+    if id.parse::<i64>().is_ok() {
+        return true;
+    }
+    id.split_once('-').is_some_and(|(a, b)| {
+        a.parse::<u64>().is_ok() && b.parse::<u64>().is_ok() && !b.starts_with('+')
+    })
+}
+
+impl Reference<'_> {
+    /// What is wrong with a reference that has the right keys: an id that is
+    /// not the shape §3.1 gives its type, or an empty `type`. `None` when it
+    /// is well formed.
+    pub fn problem(&self) -> Option<String> {
+        let hex =
+            |g: &str| g.len() == 32 && g.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        let (ids_ok, ty) = match *self {
+            Reference::Missing => return None,
+            Reference::Object { id, ty } => (!id.is_empty(), ty),
+            Reference::Component { id, object, ty } => (!id.is_empty() && !object.is_empty(), ty),
+            Reference::Asset { guid, file_id, ty } => {
+                if !hex(guid) {
+                    return Some(format!("guid {guid:?} is not 32 lowercase hex digits"));
+                }
+                if !is_id(file_id) {
+                    return Some(format!(
+                        "file_id {file_id:?} is neither a signed 64-bit integer in decimal \
+                         nor `<u64>-<u64>` (§5.1)"
+                    ));
+                }
+                (true, ty)
+            }
+        };
+        if !ids_ok {
+            Some("an empty id".into())
+        } else if ty.is_empty() {
+            Some("an empty `type`".into())
+        } else {
+            None
         }
     }
 }
@@ -524,6 +570,8 @@ mod tests {
             "{\"name\": \"Patrol\", \"value\": 1}",
             "{\"file_id\": \"1\", \"guid\": \"ab\", \"type\": \"T\", \"path\": \"x\"}",
             "{\"object\": 7, \"type\": \"T\"}",
+            // Nearly a reference: a key missing, or one too many.
+            "{\"file_id\": \"1\", \"guid\": \"ab\", \"name\": \"x\"}",
         ] {
             assert_eq!(Reference::of(&v(not)), None, "{not}");
         }

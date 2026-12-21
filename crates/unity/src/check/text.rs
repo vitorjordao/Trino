@@ -4,7 +4,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-use super::Cx;
+use super::{Cx, schema};
 use crate::export::{Document, Export, FORMAT, FORMAT_VERSION, Reference, SECTIONS, safe_relative};
 use crate::json::{self, Value};
 
@@ -92,35 +92,88 @@ fn ordinal(a: &str, b: &str) -> std::cmp::Ordering {
 
 /// The shape of a value, for the required fields.
 #[derive(Clone, Copy)]
-enum T {
+pub(super) enum T {
     Str,
     StrOrNull,
     Bool,
-    Int,
     UInt,
-    Num,
-    Vec(usize),
+    /// An integer that fits an `i32`.
+    I32,
+    /// An integer that fits a `u32`.
+    U32,
+    /// An `f32` (§3.1): at most 9 significant digits, and finite as an `f32`.
+    F32,
+    /// `n` numbers that are all `f32`.
+    F32s(usize),
     Arr,
     Obj,
+    /// An array of strings.
+    Strs,
+    /// An array of references (§5.2); an element may be `null`.
+    Refs,
+    /// A string out of a closed list: a name outside it is read, with an
+    /// `unknown_enum` warning.
+    Enum(&'static [&'static str]),
     /// A reference (§5.2) or `null`.
     Ref,
     Any,
 }
 
-fn fits(v: &Value, t: T) -> bool {
+/// The significant digits of a number token: those between the first and
+/// the last non-zero digit of its mantissa.
+fn significant_digits(token: &str) -> usize {
+    let body = token.strip_prefix('-').unwrap_or(token);
+    let mantissa = body.split(['E', 'e']).next().unwrap_or("");
+    let digits: Vec<u8> = mantissa.bytes().filter(u8::is_ascii_digit).collect();
+    let Some(first) = digits.iter().position(|d| *d != b'0') else {
+        return 0;
+    };
+    let last = digits.iter().rposition(|d| *d != b'0').unwrap_or(first);
+    last - first + 1
+}
+
+/// A number the format may hold as an `f32`: at most 9 significant digits
+/// (what C#'s `R` writes), and finite once rounded to an `f32`; or one of
+/// the three strings of a non-finite value.
+pub(super) fn is_f32(v: &Value) -> bool {
+    match v {
+        Value::Num(token) => {
+            token.parse::<f32>().is_ok_and(f32::is_finite) && significant_digits(token) <= 9
+        }
+        _ => v.as_f64().is_some(),
+    }
+}
+
+pub(super) fn is_f64(v: &Value) -> bool {
+    match v {
+        Value::Num(token) => {
+            token.parse::<f64>().is_ok_and(f64::is_finite) && significant_digits(token) <= 17
+        }
+        _ => v.as_f64().is_some(),
+    }
+}
+
+pub(super) fn fits(v: &Value, t: T) -> bool {
     match t {
-        T::Str => v.as_str().is_some(),
+        T::Str | T::Enum(_) => v.as_str().is_some(),
         T::StrOrNull => v.is_null() || v.as_str().is_some(),
         T::Bool => v.as_bool().is_some(),
-        T::Int => v.as_i64().is_some(),
         T::UInt => v.as_u64().is_some(),
-        T::Num => v.as_f64().is_some(),
-        T::Vec(n) => v
+        T::I32 => v.as_i64().is_some_and(|i| i32::try_from(i).is_ok()),
+        T::U32 => v.as_u64().is_some_and(|u| u32::try_from(u).is_ok()),
+        T::F32 => is_f32(v),
+        T::F32s(n) => v
             .as_arr()
-            .is_some_and(|a| a.len() == n && a.iter().all(|x| x.as_f64().is_some())),
+            .is_some_and(|a| a.len() == n && a.iter().all(is_f32)),
         T::Arr => v.as_arr().is_some(),
         T::Obj => v.as_obj().is_some(),
-        T::Ref => v.is_null() || Reference::of(v).is_some(),
+        T::Strs => v
+            .as_arr()
+            .is_some_and(|a| a.iter().all(|x| x.as_str().is_some())),
+        T::Refs => v
+            .as_arr()
+            .is_some_and(|a| a.iter().all(|x| fits(x, T::Ref))),
+        T::Ref => v.is_null() || Reference::of(v).is_some_and(|r| r.problem().is_none()),
         T::Any => true,
     }
 }
@@ -128,22 +181,40 @@ fn fits(v: &Value, t: T) -> bool {
 fn expected(t: T) -> String {
     match t {
         T::Str => "a string".into(),
+        T::Enum(_) => "a string (a name of the format's list)".into(),
         T::StrOrNull => "a string or null".into(),
         T::Bool => "a boolean".into(),
-        T::Int => "an integer".into(),
         T::UInt => "an unsigned integer".into(),
-        T::Num => "a number".into(),
-        T::Vec(n) => format!("an array of {n} numbers"),
+        T::I32 => "an integer that fits an i32".into(),
+        T::U32 => "an unsigned integer that fits a u32".into(),
+        T::F32 => "a number (an f32: finite as one, at most 9 significant digits)".into(),
+        T::F32s(n) => format!("an array of {n} f32 numbers"),
         T::Arr => "an array".into(),
         T::Obj => "an object".into(),
+        T::Strs => "an array of strings".into(),
+        T::Refs => "an array of references".into(),
         T::Ref => "a reference or null".into(),
         T::Any => "a value".into(),
     }
 }
 
+/// An `Enum` field holds a name its list does not have.
+fn enum_name(cx: &mut Cx, file: &str, at: &str, key: &str, v: &Value, t: T) {
+    if let (T::Enum(names), Some(name)) = (t, v.as_str())
+        && !names.contains(&name)
+    {
+        cx.warn(
+            "unknown_enum",
+            file,
+            at,
+            format!("`{key}` {name:?} is not a name this reader knows"),
+        );
+    }
+}
+
 /// Every field of `fields` must be in `value` with its shape. Returns
 /// false when one is not.
-fn need(cx: &mut Cx, file: &str, at: &str, value: &Value, fields: &[(&str, T)]) -> bool {
+pub(super) fn need(cx: &mut Cx, file: &str, at: &str, value: &Value, fields: &[(&str, T)]) -> bool {
     let mut ok = true;
     if value.as_obj().is_none() {
         cx.err(
@@ -165,33 +236,50 @@ fn need(cx: &mut Cx, file: &str, at: &str, value: &Value, fields: &[(&str, T)]) 
                     "bad_field",
                     file,
                     at,
-                    format!("`{key}` is {}, not {}", v.type_name(), expected(*t)),
+                    format!("`{key}` is {}, not {}", describe(v), expected(*t)),
                 );
                 ok = false;
             }
-            Some(_) => {}
+            Some(v) => enum_name(cx, file, at, key, v, *t),
         }
     }
     ok
 }
 
+/// What a value is, for a message: its type, and the number's own text.
+fn describe(v: &Value) -> String {
+    match v {
+        Value::Num(token) => format!("the number {token}"),
+        _ => v.type_name().to_string(),
+    }
+}
+
 /// A field that may be absent must still have its shape.
-fn optional(cx: &mut Cx, file: &str, at: &str, value: &Value, fields: &[(&str, T)]) {
+pub(super) fn optional(cx: &mut Cx, file: &str, at: &str, value: &Value, fields: &[(&str, T)]) {
     for (key, t) in fields {
-        if let Some(v) = value.get(key)
-            && !fits(v, *t)
-        {
-            cx.err(
-                "bad_field",
-                file,
-                at,
-                format!("`{key}` is {}, not {}", v.type_name(), expected(*t)),
-            );
+        if let Some(v) = value.get(key) {
+            if !fits(v, *t) {
+                cx.err(
+                    "bad_field",
+                    file,
+                    at,
+                    format!("`{key}` is {}, not {}", describe(v), expected(*t)),
+                );
+            } else {
+                enum_name(cx, file, at, key, v, *t);
+            }
         }
     }
 }
 
-fn known(cx: &mut Cx, file: &str, at: &str, what: &str, value: Option<&str>, names: &[&str]) {
+pub(super) fn known(
+    cx: &mut Cx,
+    file: &str,
+    at: &str,
+    what: &str,
+    value: Option<&str>,
+    names: &[&str],
+) {
     if let Some(v) = value
         && !names.contains(&v)
     {
@@ -237,7 +325,7 @@ const COMPONENT_KINDS: [&str; 17] = [
     "missing_script",
 ];
 
-const FIELD_KINDS: [&str; 26] = [
+const FIELD_KINDS: [&str; 27] = [
     "int",
     "char",
     "bool",
@@ -263,6 +351,7 @@ const FIELD_KINDS: [&str; 26] = [
     "struct",
     "array",
     "managed_ref",
+    "exposed_ref",
     "unsupported",
 ];
 
@@ -312,9 +401,10 @@ pub(super) fn manifest(cx: &mut Cx, dir: &Path) -> Option<Loaded> {
         "",
         root,
         &[
-            ("format_revision", T::UInt),
+            ("format_revision", T::U32),
             ("exporter_version", T::Str),
             ("unity_version", T::Str),
+            ("build_target", T::Str),
             ("product_name", T::Str),
             ("commit", T::StrOrNull),
             ("roots", T::Arr),
@@ -336,7 +426,7 @@ pub(super) fn manifest(cx: &mut Cx, dir: &Path) -> Option<Loaded> {
                 ("guid", T::Str),
                 ("path", T::Str),
                 ("file", T::Str),
-                ("build_index", T::Int),
+                ("build_index", T::I32),
                 ("name", T::Str),
             ],
         ),
@@ -405,6 +495,36 @@ pub(super) fn manifest(cx: &mut Cx, dir: &Path) -> Option<Loaded> {
         }
     };
     let field = |v: &Value, k: &str| v.str(k).unwrap_or("").to_string();
+    // The scenes of the build first, by build index; then the others (-1)
+    // by path.
+    sorted(cx, "scenes", &|v| {
+        let index = v.at("build_index").as_i64().unwrap_or(-1);
+        vec![
+            if index < 0 { "1" } else { "0" }.to_string(),
+            if index < 0 {
+                String::new()
+            } else {
+                format!("{index:020}")
+            },
+            field(v, "path"),
+        ]
+    });
+    for (i, scene) in root.arr("scenes").iter().enumerate() {
+        let index = scene.at("build_index").as_i64().unwrap_or(-1);
+        let before = root.arr("scenes")[..i]
+            .iter()
+            .filter(|s| s.at("build_index").as_i64().unwrap_or(-1) >= 0)
+            .count();
+        if index >= 0 && index != before as i64 {
+            cx.err(
+                "unsorted_manifest",
+                m,
+                &format!("scenes[{i}]"),
+                format!("build_index {index}, where the build's scenes count 0, 1, 2… in order (this is the one at {before})"),
+            );
+            break;
+        }
+    }
     sorted(cx, "assets", &|v| vec![field(v, "path")]);
     sorted(cx, "external", &|v| {
         vec![field(v, "guid"), field(v, "file_id")]
@@ -525,10 +645,8 @@ pub(super) fn manifest(cx: &mut Cx, dir: &Path) -> Option<Loaded> {
             continue;
         }
         known(cx, m, &at, "kind", b.str("kind"), &["mesh", "clip"]);
+        // Whether the file is there is group 7's to say.
         let file = format!("bin/{hash}.tuxb");
-        if !dir.join(&file).is_file() {
-            cx.err("missing_file", &file, "", "listed in `bins`");
-        }
         if !listed.insert(file.clone()) {
             cx.err("duplicate_file", m, &at, format!("{file} is listed twice"));
         }
@@ -804,15 +922,7 @@ fn schema_project(cx: &mut Cx, project: &Value) {
             cx.err("bad_field", file, key, format!("{len} entries, not 32"));
         }
     }
-    if project.get("physics").is_some() {
-        need(
-            cx,
-            file,
-            "physics",
-            project.at("physics"),
-            &[("gravity", T::Vec(3))],
-        );
-    }
+    schema::project(cx, project);
     known(
         cx,
         file,
@@ -821,6 +931,123 @@ fn schema_project(cx: &mut Cx, project: &Value) {
         project.str("color_space"),
         &["linear", "gamma"],
     );
+}
+
+/// What is wrong with the `value` of a field of this `kind` (§6.3), or
+/// `None`. `ty` is the field's `type` (the `float` of a `double` is an f64).
+pub(super) fn value_problem(kind: &str, ty: &str, v: &Value) -> Option<String> {
+    let ints = |n: usize| {
+        v.as_arr().is_some_and(|a| {
+            a.len() == n
+                && a.iter()
+                    .all(|x| x.as_i64().is_some_and(|i| i32::try_from(i).is_ok()))
+        })
+    };
+    let ok = match kind {
+        "int" | "char" => v.as_i64().is_some() || v.as_u64().is_some(),
+        "bool" => v.as_bool().is_some(),
+        "string" | "unsupported" => v.as_str().is_some(),
+        "float" => {
+            if ty == "double" {
+                is_f64(v)
+            } else {
+                is_f32(v)
+            }
+        }
+        "enum" => {
+            v.as_obj().map(<[_]>::len) == Some(2)
+                && fits(v.at("name"), T::StrOrNull)
+                && v.get("name").is_some()
+                && fits(v.at("value"), T::I32)
+        }
+        "layer_mask" => fits(v, T::U32),
+        "vec2" => fits(v, T::F32s(2)),
+        "vec3" => fits(v, T::F32s(3)),
+        "vec4" | "quat" | "color" | "rect" => fits(v, T::F32s(4)),
+        "vec2i" => ints(2),
+        "vec3i" => ints(3),
+        "recti" => ints(4),
+        "bounds" => {
+            v.as_obj().map(<[_]>::len) == Some(2)
+                && fits(v.at("center"), T::F32s(3))
+                && fits(v.at("extents"), T::F32s(3))
+        }
+        "boundsi" => {
+            v.as_obj().map(<[_]>::len) == Some(2)
+                && v.at("position").as_arr().is_some_and(|a| a.len() == 3)
+                && v.at("size").as_arr().is_some_and(|a| a.len() == 3)
+                && v.at("position")
+                    .as_arr()
+                    .into_iter()
+                    .chain(v.at("size").as_arr())
+                    .flatten()
+                    .all(|x| x.as_i64().is_some_and(|i| i32::try_from(i).is_ok()))
+        }
+        "hash128" => v.as_str().is_some_and(is_guid),
+        "ref" => fits(v, T::Ref),
+        "curve" => {
+            v.as_obj().map(<[_]>::len) == Some(3)
+                && fits(v.at("post_wrap"), T::I32)
+                && fits(v.at("pre_wrap"), T::I32)
+                && v.at("keys").as_arr().is_some_and(|keys| {
+                    keys.iter().all(|k| {
+                        k.as_arr()
+                            .is_some_and(|k| k.len() == 7 && k.iter().all(is_f32))
+                    })
+                })
+        }
+        "gradient" => {
+            let keys = |key: &str, n: usize| {
+                v.at(key).as_arr().is_some_and(|keys| {
+                    keys.iter().all(|k| {
+                        k.as_arr()
+                            .is_some_and(|k| k.len() == n && k.iter().all(is_f32))
+                    })
+                })
+            };
+            v.as_obj().map(<[_]>::len) == Some(4)
+                && keys("alpha_keys", 2)
+                && keys("color_keys", 4)
+                && fits(v.at("color_space"), T::I32)
+                && fits(v.at("mode"), T::I32)
+        }
+        "struct" | "array" => v.as_arr().is_some(),
+        "managed_ref" => {
+            v.is_null()
+                || match v.as_obj().map(<[_]>::len) {
+                    Some(1) => v.at("ref_id").as_i64().is_some(),
+                    Some(3) => {
+                        v.at("fields").as_arr().is_some()
+                            && v.at("managed_type").as_str().is_some()
+                            && v.at("ref_id").as_i64().is_some()
+                    }
+                    _ => false,
+                }
+        }
+        "exposed_ref" => {
+            v.as_obj().map(<[_]>::len) == Some(2)
+                && v.at("exposed_name").as_str().is_some()
+                && fits(v.at("default"), T::Ref)
+                && v.get("default").is_some()
+        }
+        _ => return None,
+    };
+    (!ok).then(|| {
+        format!(
+            "a `{kind}` field's `value` is not what §6.3 gives (it is {})",
+            describe(v)
+        )
+    })
+}
+
+/// A field dump (§6.3): `fields` of a component, an asset or a level.
+pub(super) fn fields(cx: &mut Cx, file: &str, at: &str, list: &Value) {
+    schema_fields(cx, file, at, list, 0);
+}
+
+/// A script's description (§6.3).
+pub(super) fn script(cx: &mut Cx, file: &str, at: &str, script: &Value) {
+    need(cx, file, at, script, &SCRIPT);
 }
 
 /// The fields of a `fields` dump (§6.3), nested structs included.
@@ -845,16 +1072,64 @@ fn schema_fields(cx: &mut Cx, file: &str, at: &str, fields: &Value, depth: usize
             continue;
         }
         let kind = field.str("kind").unwrap_or("");
+        let name = field.str("name").unwrap_or("");
         known(cx, file, at, "field kind", Some(kind), &FIELD_KINDS);
         let value = field.at("value");
+        if let Some(why) = value_problem(kind, field.str("type").unwrap_or(""), value) {
+            cx.err("bad_field", file, at, format!("field {name:?}: {why}"));
+            continue;
+        }
+        optional(
+            cx,
+            file,
+            at,
+            field,
+            &[
+                ("element_kind", T::Str),
+                ("element_type", T::Str),
+                ("enum_type", T::Str),
+            ],
+        );
         if depth > 64 {
             continue;
         }
         match kind {
             "struct" => schema_fields(cx, file, at, value, depth + 1),
-            "array" if field.str("element_kind") == Some("struct") => {
-                for element in value.as_arr().unwrap_or(&[]) {
-                    schema_fields(cx, file, at, element, depth + 1);
+            "array" => {
+                let elements = value.as_arr().unwrap_or(&[]);
+                if elements.is_empty() {
+                    continue;
+                }
+                let Some(element_kind) = field.str("element_kind") else {
+                    cx.err(
+                        "bad_field",
+                        file,
+                        at,
+                        format!("field {name:?} is a non-empty array without `element_kind`"),
+                    );
+                    continue;
+                };
+                known(
+                    cx,
+                    file,
+                    at,
+                    "element kind",
+                    Some(element_kind),
+                    &FIELD_KINDS,
+                );
+                let element_type = field.str("element_type").unwrap_or("");
+                for element in elements {
+                    if element_kind == "struct" {
+                        schema_fields(cx, file, at, element, depth + 1);
+                    } else if let Some(why) = value_problem(element_kind, element_type, element) {
+                        cx.err(
+                            "bad_field",
+                            file,
+                            at,
+                            format!("field {name:?}, an element: {why}"),
+                        );
+                        break;
+                    }
                 }
             }
             "managed_ref" if value.get("fields").is_some() => {
@@ -898,8 +1173,21 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
                 ("lighting", T::Any),
             ],
         );
+        schema::render_settings(cx, file, doc.at("render_settings"));
     } else {
         need(cx, file, "", doc, &[("main", T::Str)]);
+    }
+    for (key, check) in [
+        (
+            "model_import",
+            schema::model_import as fn(&mut Cx, &str, &Value),
+        ),
+        ("texture_import", schema::texture_import),
+        ("audio_import", schema::audio_import),
+    ] {
+        if let Some(v) = doc.get(key) {
+            check(cx, file, v);
+        }
     }
     for key in ["objects"].iter().chain(SECTIONS.iter()) {
         optional(cx, file, "", doc, &[(key, T::Arr)]);
@@ -918,7 +1206,7 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
                 ("path", T::Str),
                 ("parent", T::StrOrNull),
                 ("local", T::Obj),
-                ("world", T::Vec(12)),
+                ("world", T::F32s(12)),
             ],
         );
         if !ok {
@@ -929,7 +1217,7 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
             file,
             &at,
             object.at("local"),
-            &[("t", T::Vec(3)), ("r", T::Vec(4)), ("s", T::Vec(3))],
+            &[("t", T::F32s(3)), ("r", T::F32s(4)), ("s", T::F32s(3))],
         );
         optional(
             cx,
@@ -938,15 +1226,18 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
             object,
             &[
                 ("active", T::Bool),
-                ("layer", T::UInt),
+                ("layer", T::U32),
                 ("tag", T::Str),
-                ("static_flags", T::UInt),
+                ("static_flags", T::U32),
                 ("prefab", T::Obj),
                 ("instance", T::Obj),
                 ("components", T::Arr),
                 ("rect", T::Obj),
             ],
         );
+        if let Some(rect) = object.get("rect") {
+            schema::rect_transform(cx, file, &at, rect);
+        }
         if let Some(prefab) = object.get("prefab") {
             need(
                 cx,
@@ -970,9 +1261,19 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
                     ("added_components", T::Arr),
                     ("removed_components", T::Arr),
                     ("removed_objects", T::Arr),
+                    ("orphan_modifications", T::Arr),
                 ],
             );
             if ok {
+                for orphan in instance.arr("orphan_modifications") {
+                    need(
+                        cx,
+                        file,
+                        &at,
+                        orphan,
+                        &[("property", T::Str), ("value", T::Str), ("object", T::Ref)],
+                    );
+                }
                 known(
                     cx,
                     file,
@@ -1064,6 +1365,9 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
             if kind == "script" && need(cx, file, &cat, component, &[("script", T::Obj)]) {
                 need(cx, file, &cat, component.at("script"), &SCRIPT);
             }
+            if let Some(p) = component.get("props") {
+                schema::props(cx, file, &cat, kind, p);
+            }
             if let Some(fields) = component.get("fields") {
                 schema_fields(cx, file, &cat, fields, 0);
             }
@@ -1084,13 +1388,13 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
                 ("name", T::Str),
                 ("origin", T::Str),
                 ("data", T::StrOrNull),
-                ("vertex_count", T::UInt),
-                ("index_count", T::UInt),
-                ("source_index_format", T::UInt),
+                ("vertex_count", T::U32),
+                ("index_count", T::U32),
+                ("source_index_format", T::U32),
                 ("bounds", T::Obj),
                 ("submeshes", T::Arr),
-                ("bones_per_vertex", T::UInt),
-                ("bind_pose_count", T::UInt),
+                ("bones_per_vertex", T::U32),
+                ("bind_pose_count", T::U32),
                 ("readable", T::Bool),
             ],
         );
@@ -1105,6 +1409,7 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
             entry.str("origin"),
             &["model", "asset", "builtin", "scene"],
         );
+        schema::bounds(cx, file, &at, "bounds", entry.at("bounds"));
         for sub in entry.arr("submeshes") {
             if need(
                 cx,
@@ -1112,8 +1417,8 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
                 &at,
                 sub,
                 &[
-                    ("index_start", T::UInt),
-                    ("index_count", T::UInt),
+                    ("index_start", T::U32),
+                    ("index_count", T::U32),
                     ("topology", T::Str),
                     ("bounds", T::Obj),
                 ],
@@ -1142,7 +1447,7 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
                         file,
                         &at,
                         frame,
-                        &[("weight", T::Num), ("index", T::UInt)],
+                        &[("weight", T::F32), ("index", T::U32)],
                     );
                 }
             }
@@ -1159,8 +1464,8 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
                 ("file_id", T::Str),
                 ("name", T::Str),
                 ("shader", T::Obj),
-                ("render_queue", T::Int),
-                ("custom_render_queue", T::Int),
+                ("render_queue", T::I32),
+                ("custom_render_queue", T::I32),
                 ("keywords", T::Arr),
                 ("disabled_passes", T::Arr),
                 ("instancing", T::Bool),
@@ -1187,6 +1492,7 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
                     &[("name", T::Str), ("type", T::Str), ("flags", T::Arr)],
                 );
             }
+            schema::material(cx, file, &at, entry);
         }
     }
     for entry in doc.arr("textures") {
@@ -1201,12 +1507,12 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
                 ("name", T::Str),
                 ("image", T::StrOrNull),
                 ("image_origin", T::Str),
-                ("width", T::UInt),
-                ("height", T::UInt),
-                ("source_width", T::UInt),
-                ("source_height", T::UInt),
+                ("width", T::U32),
+                ("height", T::U32),
+                ("source_width", T::U32),
+                ("source_height", T::U32),
                 ("format", T::Str),
-                ("mip_count", T::UInt),
+                ("mip_count", T::U32),
             ],
         ) {
             known(
@@ -1229,10 +1535,10 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
                 ("file_id", T::Str),
                 ("name", T::Str),
                 ("texture", T::Ref),
-                ("rect", T::Vec(4)),
-                ("pivot", T::Vec(2)),
-                ("border", T::Vec(4)),
-                ("pixels_per_unit", T::Num),
+                ("rect", T::F32s(4)),
+                ("pivot", T::F32s(2)),
+                ("border", T::F32s(4)),
+                ("pixels_per_unit", T::F32),
             ],
         );
     }
@@ -1246,8 +1552,8 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
             &[
                 ("file_id", T::Str),
                 ("name", T::Str),
-                ("length", T::Num),
-                ("frame_rate", T::Num),
+                ("length", T::F32),
+                ("frame_rate", T::F32),
                 ("loop", T::Bool),
                 ("loop_pose", T::Bool),
                 ("wrap_mode", T::Str),
@@ -1256,8 +1562,8 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
                 ("has_root_curves", T::Bool),
                 ("has_motion_curves", T::Bool),
                 ("root", T::Obj),
-                ("average_speed", T::Vec(3)),
-                ("average_angular_speed", T::Num),
+                ("average_speed", T::F32s(3)),
+                ("average_angular_speed", T::F32),
                 ("events", T::Arr),
                 ("curves", T::Arr),
                 ("samples", T::Arr),
@@ -1266,6 +1572,7 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
         if !ok {
             continue;
         }
+        schema::clip(cx, file, &at, entry);
         for event in entry.arr("events") {
             need(
                 cx,
@@ -1273,10 +1580,10 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
                 &at,
                 event,
                 &[
-                    ("time", T::Num),
+                    ("time", T::F32),
                     ("function", T::Str),
-                    ("float", T::Num),
-                    ("int", T::Int),
+                    ("float", T::F32),
+                    ("int", T::I32),
                     ("string", T::Str),
                     ("object", T::Ref),
                 ],
@@ -1304,7 +1611,7 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
                 &[
                     ("rig", T::Ref),
                     ("joints", T::Arr),
-                    ("frame_count", T::UInt),
+                    ("frame_count", T::U32),
                     ("data", T::Str),
                     ("missing_paths", T::Arr),
                 ],
@@ -1312,10 +1619,11 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
         }
     }
     for entry in doc.arr("avatars") {
-        need(
+        let at = entry_at("avatars", entry);
+        if need(
             cx,
             file,
-            &entry_at("avatars", entry),
+            &at,
             entry,
             &[
                 ("file_id", T::Str),
@@ -1323,7 +1631,9 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
                 ("is_human", T::Bool),
                 ("is_valid", T::Bool),
             ],
-        );
+        ) {
+            schema::avatar(cx, file, &at, entry);
+        }
     }
     for entry in doc.arr("controllers") {
         let at = entry_at("controllers", entry);
@@ -1350,15 +1660,19 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
                 &[("name", T::Str), ("type", T::Str)],
             );
         }
+        schema::controller(cx, file, &at, entry);
         for layer in entry.arr("layers") {
+            // A synced layer has no machine of its own: it replays another
+            // layer's, with `state_overrides`.
             if need(
                 cx,
                 file,
                 &at,
                 layer,
-                &[("name", T::Str), ("machine", T::Obj)],
-            ) {
-                schema_machine(cx, file, &at, layer.at("machine"), 0);
+                &[("name", T::Str), ("machine", T::Any)],
+            ) && !layer.at("machine").is_null()
+            {
+                schema::machine(cx, file, &at, layer.at("machine"), 0);
             }
         }
     }
@@ -1372,10 +1686,10 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
                 ("file_id", T::Str),
                 ("name", T::Str),
                 ("file", T::Str),
-                ("channels", T::UInt),
-                ("frequency", T::UInt),
-                ("samples", T::UInt),
-                ("length", T::Num),
+                ("channels", T::U32),
+                ("frequency", T::U32),
+                ("samples", T::U32),
+                ("length", T::F32),
             ],
         );
     }
@@ -1433,56 +1747,5 @@ fn schema_document(cx: &mut Cx, file: &str, doc: &Value, scene: bool) {
                 format!("{name:?} is not a file under {section}/"),
             );
         }
-    }
-}
-
-fn schema_machine(cx: &mut Cx, file: &str, at: &str, machine: &Value, depth: usize) {
-    let ok = need(
-        cx,
-        file,
-        at,
-        machine,
-        &[
-            ("name", T::Str),
-            ("default_state", T::StrOrNull),
-            ("states", T::Arr),
-            ("machines", T::Arr),
-            ("any_state_transitions", T::Arr),
-            ("entry_transitions", T::Arr),
-        ],
-    );
-    if !ok || depth > 32 {
-        return;
-    }
-    let transition: [(&str, T); 4] = [
-        ("to_state", T::StrOrNull),
-        ("to_machine", T::StrOrNull),
-        ("to_exit", T::Bool),
-        ("conditions", T::Arr),
-    ];
-    for state in machine.arr("states") {
-        if need(
-            cx,
-            file,
-            at,
-            state,
-            &[
-                ("name", T::Str),
-                ("motion", T::Any),
-                ("transitions", T::Arr),
-            ],
-        ) {
-            for t in state.arr("transitions") {
-                need(cx, file, at, t, &transition);
-            }
-        }
-    }
-    for key in ["any_state_transitions", "entry_transitions"] {
-        for t in machine.arr(key) {
-            need(cx, file, at, t, &transition);
-        }
-    }
-    for sub in machine.arr("machines") {
-        schema_machine(cx, file, at, sub, depth + 1);
     }
 }

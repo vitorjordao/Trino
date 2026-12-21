@@ -4,6 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use super::structure::escape_name;
 use super::text::walk;
 use super::{Cx, Summary};
 use crate::export::{Document, Export, Resolved};
@@ -349,12 +350,14 @@ fn check_mesh(cx: &mut Cx, file: &str, at: &str, mesh: &Value, t: &Tuxb) {
         let n = bwt.components;
         for v in 0..bwt.count {
             let sum: f64 = (0..n).map(|k| bwt.f32(v * n + k) as f64).sum();
-            if (sum - 1.0).abs() > 1e-3 || !sum.is_finite() {
+            // A vertex no bone influences has every slot at 0 (§7.1).
+            let unweighted = (0..n).all(|k| bwt.f32(v * n + k) == 0.0);
+            if ((sum - 1.0).abs() > 1e-3 && !unweighted) || !sum.is_finite() {
                 cx.err(
                     "bad_weights",
                     file,
                     at,
-                    format!("vertex {v}'s weights add up to {sum:.5}, not 1"),
+                    format!("vertex {v}'s weights add up to {sum:.5}, not 1 (or all 0)"),
                 );
                 break;
             }
@@ -425,7 +428,18 @@ pub(super) fn meshes(cx: &mut Cx, export: &Export) {
                         if let Some(m) = mesh {
                             let bind_poses = m.at("bind_pose_count").as_u64().unwrap_or(0);
                             let bones = props.arr("bones").len() as u64;
-                            if bones != bind_poses {
+                            if bones == 0 && bind_poses > 0 {
+                                // `optimizeGameObjects` strips the bone
+                                // transforms: the skeleton is not in the export.
+                                cx.warn(
+                                    "empty_bones",
+                                    file,
+                                    at,
+                                    format!(
+                                        "no bones for {bind_poses} bind poses: the hierarchy was optimized away"
+                                    ),
+                                );
+                            } else if bones != bind_poses {
                                 cx.err(
                                     "bone_count_mismatch",
                                     file,
@@ -514,7 +528,9 @@ fn check_machine(
                 ),
             );
         }
-        layer.states.insert(format!("{prefix}{name}"));
+        layer
+            .states
+            .insert(format!("{prefix}{}", escape_name(name)));
     }
     if let Some(default) = machine.str("default_state")
         && !names.contains(default)
@@ -534,7 +550,7 @@ fn check_machine(
     }
     for sub in machine.arr("machines") {
         let name = sub.str("name").unwrap_or("");
-        let path = format!("{prefix}{name}");
+        let path = format!("{prefix}{}", escape_name(name));
         layer.machines.insert(path.clone());
         check_machine(cx, file, at, sub, &format!("{path}/"), layer, depth + 1);
     }
@@ -663,6 +679,9 @@ fn check_transitions(
     }
     for t in machine.arr("entry_transitions") {
         one(cx, "the entry", t);
+    }
+    for t in machine.arr("exit_transitions") {
+        one(cx, "the exit", t);
     }
     if depth < 32 {
         for sub in machine.arr("machines") {
@@ -812,11 +831,80 @@ pub(super) fn animation(cx: &mut Cx, export: &Export) {
                     );
                 }
             }
-            for layer in controller.arr("layers") {
+            let layers = controller.arr("layers");
+            let mut all_names: Vec<Option<LayerNames>> = Vec::new();
+            for layer in layers {
                 let machine = layer.at("machine");
+                if machine.is_null() {
+                    all_names.push(None);
+                    continue;
+                }
                 let mut names = LayerNames::default();
                 check_machine(cx, file, &at, machine, "", &mut names, 0);
                 check_transitions(cx, file, &at, machine, &parameters, &names, 0);
+                all_names.push(Some(names));
+            }
+            for (i, layer) in layers.iter().enumerate() {
+                let synced = layer.at("synced_layer").as_i64().unwrap_or(-1);
+                let name = layer.str("name").unwrap_or("");
+                let machine_null = layer.at("machine").is_null();
+                let source = usize::try_from(synced).ok();
+                let problem = match source {
+                    None if synced < -1 => Some(format!("synced_layer {synced}")),
+                    None if machine_null => {
+                        Some("it has neither a machine nor a source layer".into())
+                    }
+                    None => None,
+                    Some(_) if !machine_null => {
+                        Some("a synced layer has no machine of its own (`machine` is null)".into())
+                    }
+                    Some(j) if j == i => Some("it syncs with itself".into()),
+                    Some(j) if j >= layers.len() => {
+                        Some(format!("synced_layer {j}, of {} layers", layers.len()))
+                    }
+                    Some(j) if layers[j].at("machine").is_null() => {
+                        Some(format!("it syncs with layer {j}, which is synced itself"))
+                    }
+                    Some(_) => None,
+                };
+                if let Some(problem) = problem {
+                    cx.err(
+                        "bad_synced_layer",
+                        file,
+                        &at,
+                        format!("layer {name:?}: {problem}"),
+                    );
+                    continue;
+                }
+                let overrides = layer.arr("state_overrides");
+                match source {
+                    None if !overrides.is_empty() => cx.err(
+                        "bad_synced_layer",
+                        file,
+                        &at,
+                        format!("layer {name:?} has state_overrides, but is not synced"),
+                    ),
+                    Some(j) => {
+                        let Some(names) = all_names[j].as_ref() else {
+                            continue;
+                        };
+                        for o in overrides {
+                            let state = o.str("state").unwrap_or("");
+                            if !names.states.contains(state) {
+                                cx.err(
+                                    "dangling_state",
+                                    file,
+                                    &at,
+                                    format!(
+                                        "layer {name:?} overrides state {state:?}, which layer {j} does not have"
+                                    ),
+                                );
+                            }
+                            check_motion(cx, file, &at, o.at("motion"), &parameters, 0);
+                        }
+                    }
+                    None => {}
+                }
             }
         }
     }
@@ -838,14 +926,32 @@ pub(super) fn media(cx: &mut Cx, export: &Export) {
                     continue;
                 }
             };
+            let ext = image.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
             let png = bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]);
-            let jpeg = bytes.starts_with(&[0xFF, 0xD8, 0xFF]);
-            if !png && !jpeg {
+            let signature = match ext.as_str() {
+                "png" => png,
+                "jpg" | "jpeg" => bytes.starts_with(&[0xFF, 0xD8, 0xFF]),
+                "exr" => bytes.starts_with(&[0x76, 0x2F, 0x31, 0x01]),
+                "psd" => bytes.starts_with(b"8BPS"),
+                "tif" | "tiff" => {
+                    bytes.starts_with(&[b'I', b'I', 42, 0])
+                        || bytes.starts_with(&[b'M', b'M', 0, 42])
+                }
+                "hdr" => bytes.starts_with(b"#?"),
+                // A Targa file has no signature: its header is checked
+                // for the sizes it must hold.
+                "tga" => bytes.len() >= 18,
+                _ => false,
+            };
+            if !signature {
                 cx.err(
                     "bad_image",
                     file,
                     &at,
-                    format!("{image} has neither a PNG nor a JPEG signature"),
+                    format!(
+                        "{image} is not a {} file (png, jpg, jpeg, tga, psd, tif, tiff, exr or hdr)",
+                        ext
+                    ),
                 );
                 continue;
             }
@@ -883,9 +989,11 @@ pub(super) fn media(cx: &mut Cx, export: &Export) {
             else {
                 continue;
             };
+            // The rect is in the pixels of the source file (§9.2), whatever
+            // size the platform imported it at.
             let (w, h) = (
-                entry.at("width").as_f64().unwrap_or(0.0),
-                entry.at("height").as_f64().unwrap_or(0.0),
+                entry.at("source_width").as_f64().unwrap_or(0.0),
+                entry.at("source_height").as_f64().unwrap_or(0.0),
             );
             let Some(rect) = sprite.at("rect").floats().filter(|r| r.len() == 4) else {
                 continue;
@@ -901,7 +1009,7 @@ pub(super) fn media(cx: &mut Cx, export: &Export) {
                     "sprite_out_of_bounds",
                     file,
                     &at,
-                    format!("rect {rect:?} is not inside the {w} x {h} texture"),
+                    format!("rect {rect:?} is not inside the {w} x {h} source texture"),
                 );
             }
         }

@@ -3,6 +3,7 @@
 //! earlier ones proved (references on ids, meshes on binaries).
 
 mod data;
+mod schema;
 mod structure;
 mod text;
 

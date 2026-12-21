@@ -29,15 +29,31 @@
 //!
 //! **The reader never panics and allocates nothing.** Every offset and count
 //! comes from the file and is bounds-checked at the read (`get`, checked
-//! arithmetic: the consoles' `usize` is 32 bits). [`PropsSection::parse`]
-//! validates a whole section once, at load, and [`PropsSection::parse_for`]
-//! also holds every node index and reference to the scene's node count. A
-//! section that was not validated (the generated code's, wrapped by the
-//! `const` [`PropsSection::new`]) reads as `None` where it is damaged.
+//! arithmetic: the consoles' `usize` is 32 bits). An entry whose node is not
+//! one of the scene's ([`PropsSection::for_nodes`]) is skipped, so
+//! [`Props::node`] and [`Props::get_ref`] can always index the scene's nodes.
+//! [`PropsSection::parse`] validates a whole section once, at load, and
+//! [`PropsSection::parse_for`] also holds every node index and reference to
+//! the scene's node count. A section that was not validated (the generated
+//! code's, wrapped by the `const` [`PropsSection::new`]) reads as `None`
+//! where it is damaged.
+//!
+//! **Validation is linear in the section's length.** It refuses what the
+//! writer (`trino_scene::props::write_section`) never writes, which is what
+//! keeps it linear on crafted bytes: the pool is UTF-8 as a whole (the
+//! writer appends whole strings), so a string is two bounds and two char
+//! boundaries however many fields share it; lists follow one another in
+//! field order and fill the list area exactly (the writer appends each list
+//! when it writes its field), so no two lists overlap; a node has at most
+//! [`PROPS_MAX_FIELDS`] fields with distinct keys of at most
+//! [`PROPS_MAX_NAME`] bytes. It also refuses a non-finite float, an empty
+//! kind or key, and payload words a scalar does not use that are not zero.
+//! The work is at most the section's length plus 2 559 steps per field
+//! (the duplicate-key search; [`PropsSection::validation_steps`] counts it).
 //!
 //! A getter is strict about the type: `get_f32` of an `i32` field is `None`,
-//! as is a missing key. When a key is written twice, the first wins (`scene
-//! check` refuses duplicates).
+//! as is a missing key. When an unvalidated section holds a key twice, the
+//! first wins (validation, `scene check` and the writer refuse duplicates).
 
 use crate::{Color, Vec2, Vec3};
 
@@ -51,6 +67,12 @@ pub const PROPS_FIELD_BYTES: usize = 20;
 pub const NO_NODE: u32 = u32::MAX;
 /// Set in a field's tag when the value is a list.
 pub const PROP_LIST: u8 = 0x80;
+/// Longest kind or key, in bytes. The reader skips a longer one (a key
+/// lookup costs at most this many bytes per field).
+pub const PROPS_MAX_NAME: usize = 255;
+/// Most fields one node may have (the validator's duplicate-key search
+/// keeps one node's keys on the stack).
+pub const PROPS_MAX_FIELDS: usize = 256;
 
 /// The type of a field (and of a list's elements).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -129,9 +151,12 @@ pub enum PropsError {
     Truncated,
     /// A kind, key or text lies outside the pool or is not UTF-8.
     BadString,
-    /// Entries out of order, or their fields not laid out one after another.
+    /// Entries out of order, their fields not laid out one after another,
+    /// an empty or too long kind, more than [`PROPS_MAX_FIELDS`] fields.
     BadEntry,
-    /// An unknown tag, a bool that is not 0 or 1, a list outside the words.
+    /// An unknown tag, a bool that is not 0 or 1, a list outside the words
+    /// or not right after the previous one, a non-finite float, an empty,
+    /// too long or repeated key, a nonzero unused payload word.
     BadField,
     /// A node index or a reference past the scene's nodes.
     BadRef,
@@ -227,28 +252,80 @@ impl<'a> PropsSection<'a> {
 
     /// Validate a whole section (see the module docs).
     pub fn parse(bytes: &'a [u8]) -> Result<Self, PropsError> {
-        Self::check(bytes, usize::MAX)
+        Self::check(bytes, usize::MAX, &mut 0)
     }
 
     /// [`parse`](Self::parse), and every node index and entity reference
     /// must name one of the scene's `node_count` nodes.
     pub fn parse_for(bytes: &'a [u8], node_count: usize) -> Result<Self, PropsError> {
-        Self::check(bytes, node_count)
+        Self::check(bytes, node_count, &mut 0)
+    }
+
+    /// [`parse_for`](Self::parse_for), and the work it did: pool bytes,
+    /// entries, fields, list words, key bytes compared and keys moved by
+    /// the duplicate search. Never more than `bytes.len() + 2559 * fields`
+    /// (the tests hold crafted sections to that instead of a clock).
+    #[doc(hidden)]
+    pub fn validation_steps(bytes: &'a [u8], node_count: usize) -> (Result<(), PropsError>, u64) {
+        let mut steps = 0;
+        let r = Self::check(bytes, node_count, &mut steps).map(|_| ());
+        (r, steps)
     }
 
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
-    fn check(bytes: &'a [u8], node_count: usize) -> Result<Self, PropsError> {
+    fn check(bytes: &'a [u8], node_count: usize, steps: &mut u64) -> Result<Self, PropsError> {
         let counts = Counts::read(bytes).ok_or(PropsError::Truncated)?;
         let (entries, fields, words, pool, end) = counts.layout().ok_or(PropsError::Truncated)?;
         if bytes.len() != end {
             return Err(PropsError::Truncated);
         }
-        let sec = PropsSection::new(bytes);
-        let text = |off: u32, len: u32| sec.pool_str(off, len).ok_or(PropsError::BadString);
+        // The writer appends whole strings, so the pool is UTF-8 as a whole:
+        // checked once, a string is then its bounds and two char boundaries
+        // (`str::get`), however many fields point at it.
+        *steps += counts.pool as u64;
+        let pool = core::str::from_utf8(&bytes[pool..end]).map_err(|_| PropsError::BadString)?;
+        let text = |off: u32, len: u32| -> Result<&'a str, PropsError> {
+            let at = off as usize;
+            let stop = at.checked_add(len as usize).ok_or(PropsError::BadString)?;
+            pool.get(at..stop).ok_or(PropsError::BadString)
+        };
+        let name = |off: u32, len: u32, bad: PropsError| -> Result<&'a str, PropsError> {
+            let s = text(off, len)?;
+            if s.is_empty() || s.len() > PROPS_MAX_NAME {
+                return Err(bad);
+            }
+            Ok(s)
+        };
         let node_ok = |n: u32| n == NO_NODE || (n as usize) < node_count;
-        let mut next = 0usize;
+        let finite = |w: u32| f32::from_bits(w).is_finite();
+        let word = |i: usize| rd(bytes, words + i * 4).ok_or(PropsError::Truncated);
+        // One value of `kind` from its words: a text in the pool, a bool 0
+        // or 1, a reference to a node, finite floats.
+        let value = |kind: PropKind, w: [u32; 3]| -> Result<(), PropsError> {
+            let ok = match kind {
+                PropKind::Str => text(w[0], w[1]).is_ok(),
+                PropKind::Bool => w[0] <= 1,
+                PropKind::Entity => return node_ok(w[0]).then_some(()).ok_or(PropsError::BadRef),
+                PropKind::F32 => finite(w[0]),
+                PropKind::Vec2 => finite(w[0]) && finite(w[1]),
+                PropKind::Vec3 => finite(w[0]) && finite(w[1]) && finite(w[2]),
+                _ => true,
+            };
+            if ok {
+                Ok(())
+            } else if kind == PropKind::Str {
+                Err(PropsError::BadString)
+            } else {
+                Err(PropsError::BadField)
+            }
+        };
+        let mut next_field = 0usize;
+        let mut next_word = 0usize;
         let mut prev: Option<u32> = None;
+        // One node's keys, sorted, for the duplicate search.
+        let mut keys: [&[u8]; PROPS_MAX_FIELDS] = [&[]; PROPS_MAX_FIELDS];
         for i in 0..counts.entries {
+            *steps += 1;
             let at = entries + i * PROPS_ENTRY_BYTES;
             let r = |k: usize| rd(bytes, at + k * 4).ok_or(PropsError::Truncated);
             let (node, koff, klen, first, count) = (r(0)?, r(1)?, r(2)?, r(3)?, r(4)?);
@@ -259,63 +336,81 @@ impl<'a> PropsSection<'a> {
                 return Err(PropsError::BadRef);
             }
             prev = Some(node);
-            text(koff, klen)?;
-            if first as usize != next {
+            name(koff, klen, PropsError::BadEntry)?;
+            let count = count as usize;
+            if first as usize != next_field || count > PROPS_MAX_FIELDS {
                 return Err(PropsError::BadEntry);
             }
-            next = next
-                .checked_add(count as usize)
-                .ok_or(PropsError::BadEntry)?;
-        }
-        if next != counts.fields {
-            return Err(PropsError::BadEntry);
-        }
-        for j in 0..counts.fields {
-            let at = fields + j * PROPS_FIELD_BYTES;
-            let r = |k: usize| rd(bytes, at + k * 4).ok_or(PropsError::Truncated);
-            let (koff, klen_tag) = (r(0)?, r(1)?);
-            let (klen, tag) = (klen_tag & 0xffff, ((klen_tag >> 16) & 0xff) as u8);
-            if klen_tag >> 24 != 0 {
-                return Err(PropsError::BadField);
+            let stop = next_field + count;
+            if stop > counts.fields {
+                return Err(PropsError::BadEntry);
             }
-            text(koff, klen)?;
-            let (a, b, c) = (r(2)?, r(3)?, r(4)?);
-            if tag & PROP_LIST != 0 {
-                let kind = PropKind::from_code(tag & !PROP_LIST).ok_or(PropsError::BadField)?;
-                let need = (b as usize)
-                    .checked_mul(kind.words())
-                    .and_then(|n| n.checked_add(a as usize))
-                    .ok_or(PropsError::BadField)?;
-                if need > counts.words || c != 0 {
+            for (n, j) in (next_field..stop).enumerate() {
+                *steps += 1;
+                let at = fields + j * PROPS_FIELD_BYTES;
+                let r = |k: usize| rd(bytes, at + k * 4).ok_or(PropsError::Truncated);
+                let (koff, klen_tag) = (r(0)?, r(1)?);
+                let (klen, tag) = (klen_tag & 0xffff, ((klen_tag >> 16) & 0xff) as u8);
+                if klen_tag >> 24 != 0 {
                     return Err(PropsError::BadField);
                 }
-                for e in 0..b as usize {
-                    let w = |k: usize| {
-                        let at = words + (a as usize + e * kind.words() + k) * 4;
-                        rd(bytes, at).ok_or(PropsError::Truncated)
-                    };
-                    match kind {
-                        PropKind::Str => {
-                            text(w(0)?, w(1)?)?;
-                        }
-                        PropKind::Bool if w(0)? > 1 => return Err(PropsError::BadField),
-                        PropKind::Entity if !node_ok(w(0)?) => return Err(PropsError::BadRef),
-                        _ => {}
+                let key = name(koff, klen, PropsError::BadField)?.as_bytes();
+                // Insert the key among this node's sorted keys: a binary
+                // search (at most 9 compares of at most 256 bytes) and a
+                // shift (at most 255 moves) per field.
+                let (mut lo, mut hi) = (0usize, n);
+                while lo < hi {
+                    let mid = lo + (hi - lo) / 2;
+                    *steps += 1 + keys[mid].len().min(key.len()) as u64;
+                    match keys[mid].cmp(key) {
+                        core::cmp::Ordering::Equal => return Err(PropsError::BadField),
+                        core::cmp::Ordering::Less => lo = mid + 1,
+                        core::cmp::Ordering::Greater => hi = mid,
                     }
                 }
-                continue;
-            }
-            match PropKind::from_code(tag).ok_or(PropsError::BadField)? {
-                PropKind::Str => {
-                    text(a, b)?;
+                *steps += (n - lo) as u64;
+                keys.copy_within(lo..n, lo + 1);
+                keys[lo] = key;
+                let (a, b, c) = (r(2)?, r(3)?, r(4)?);
+                if tag & PROP_LIST != 0 {
+                    let kind = PropKind::from_code(tag & !PROP_LIST).ok_or(PropsError::BadField)?;
+                    // Lists follow one another in field order (the writer
+                    // appends a list as it writes its field): none overlaps.
+                    let need = (b as usize)
+                        .checked_mul(kind.words())
+                        .and_then(|n| n.checked_add(next_word))
+                        .ok_or(PropsError::BadField)?;
+                    if a as usize != next_word || need > counts.words || c != 0 {
+                        return Err(PropsError::BadField);
+                    }
+                    for e in 0..b as usize {
+                        let base = next_word + e * kind.words();
+                        *steps += kind.words() as u64;
+                        let mut w = [0u32; 3];
+                        for (k, slot) in w.iter_mut().enumerate().take(kind.words()) {
+                            *slot = word(base + k)?;
+                        }
+                        value(kind, w)?;
+                    }
+                    next_word = need;
+                    continue;
                 }
-                PropKind::Bool if a > 1 => return Err(PropsError::BadField),
-                PropKind::Entity if !node_ok(a) => return Err(PropsError::BadRef),
-                _ => {}
+                let kind = PropKind::from_code(tag).ok_or(PropsError::BadField)?;
+                // The payload words a scalar does not use are zero.
+                if (kind.words() < 2 && b != 0) || (kind.words() < 3 && c != 0) {
+                    return Err(PropsError::BadField);
+                }
+                value(kind, [a, b, c])?;
             }
+            next_field = stop;
         }
-        let _ = pool;
-        Ok(sec.for_nodes(node_count))
+        if next_field != counts.fields {
+            return Err(PropsError::BadEntry);
+        }
+        if next_word != counts.words {
+            return Err(PropsError::BadField);
+        }
+        Ok(PropsSection::new(bytes).for_nodes(node_count))
     }
 
     /// How many nodes have props.
@@ -349,7 +444,9 @@ impl<'a> PropsSection<'a> {
         core::str::from_utf8(self.bytes.get(at..stop)?).ok()
     }
 
-    /// The `i`th entry (entries ascend by node).
+    /// The `i`th entry (entries ascend by node). `None` past the entries,
+    /// for an entry whose node is not one of the scene's
+    /// ([`for_nodes`](Self::for_nodes)) or whose kind is damaged.
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn entry(&self, i: usize) -> Option<Props<'a>> {
         let c = self.counts()?;
@@ -359,6 +456,12 @@ impl<'a> PropsSection<'a> {
         let at = PROPS_HEADER.checked_add(i.checked_mul(PROPS_ENTRY_BYTES)?)?;
         let r = |k: usize| rd(self.bytes, at + k * 4);
         let (node, koff, klen, first, count) = (r(0)?, r(1)?, r(2)?, r(3)?, r(4)?);
+        // A node the scene does not have (a damaged section): skipped, so
+        // `Props::node` can always index the scene's nodes.
+        node_ref(node, self.nodes)?;
+        if klen as usize > PROPS_MAX_NAME {
+            return None;
+        }
         Some(Props {
             sec: *self,
             node,
@@ -368,7 +471,7 @@ impl<'a> PropsSection<'a> {
         })
     }
 
-    /// Every node with props, by node index.
+    /// Every node with props, by node index (a damaged entry is skipped).
     pub fn iter(&self) -> impl Iterator<Item = Props<'a>> + '_ {
         (0..self.len()).filter_map(|i| self.entry(i))
     }
@@ -422,7 +525,10 @@ struct Raw<'a> {
 }
 
 impl<'a> Props<'a> {
-    /// The node (its index in the scene) these props belong to.
+    /// The node (its index in the scene) these props belong to: always
+    /// below the section's node count ([`PropsSection::for_nodes`]; the
+    /// `BakedScene` and `TscnView` readers and the exported `PROPS` set it),
+    /// so `scene.node(p.node())` cannot go past the nodes, validated or not.
     pub fn node(&self) -> usize {
         self.node as usize
     }
@@ -456,6 +562,11 @@ impl<'a> Props<'a> {
         let at = fields.checked_add(slot.checked_mul(PROPS_FIELD_BYTES)?)?;
         let r = |k: usize| rd(self.sec.bytes, at + k * 4);
         let klen_tag = r(1)?;
+        // A key past the limit is damage: skipped before its UTF-8 is read,
+        // so a lookup costs at most `PROPS_MAX_NAME` bytes per field.
+        if (klen_tag & 0xffff) as usize > PROPS_MAX_NAME {
+            return None;
+        }
         Some(Raw {
             key: self.sec.pool_str(r(0)?, klen_tag & 0xffff)?,
             tag: ((klen_tag >> 16) & 0xff) as u8,

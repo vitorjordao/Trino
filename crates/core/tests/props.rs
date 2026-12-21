@@ -111,8 +111,132 @@ fn a_getter_is_strict_about_the_type_and_the_key() {
 #[test]
 fn the_first_of_two_equal_keys_wins() {
     let bytes = props_section(&[(0, "x", vec![("k", PropV::I32(1)), ("k", PropV::I32(2))])]);
-    let sec = PropsSection::parse(&bytes).unwrap();
-    assert_eq!(sec.props(0).unwrap().get_i32("k"), Some(1));
+    assert_eq!(
+        PropsSection::parse(&bytes).unwrap_err(),
+        PropsError::BadField
+    );
+    assert_eq!(
+        PropsSection::new(&bytes).props(0).unwrap().get_i32("k"),
+        Some(1)
+    );
+}
+
+#[test]
+fn validate_rejects_non_finite_floats_empty_kind_and_duplicate_keys() {
+    for bad in [
+        props_section(&[(0, "", vec![])]),
+        props_section(&[(0, "x", vec![("", PropV::I32(1))])]),
+        props_section(&[(0, "x", vec![("a", PropV::F32(f32::NAN))])]),
+        props_section(&[(0, "x", vec![("a", PropV::F32(f32::INFINITY))])]),
+        props_section(&[(0, "x", vec![("a", PropV::Vec2([0.0, f32::NAN]))])]),
+        props_section(&[(
+            0,
+            "x",
+            vec![("a", PropV::Vec3([0.0, 0.0, f32::NEG_INFINITY]))],
+        )]),
+        props_section(&[(
+            0,
+            "x",
+            vec![("a", PropV::List(PropKind::F32, vec![PropV::F32(f32::NAN)]))],
+        )]),
+        props_section(&[(
+            0,
+            "x",
+            vec![(
+                "a",
+                PropV::List(PropKind::Vec2, vec![PropV::Vec2([f32::INFINITY, 0.0])]),
+            )],
+        )]),
+        props_section(&[(
+            0,
+            "x",
+            vec![(
+                "a",
+                PropV::List(PropKind::Vec3, vec![PropV::Vec3([0.0, f32::NAN, 0.0])]),
+            )],
+        )]),
+        props_section(&[(0, "x", vec![("k", PropV::I32(1)), ("k", PropV::I32(2))])]),
+    ] {
+        assert!(PropsSection::parse(&bad).is_err(), "accepted bad section");
+    }
+}
+
+#[test]
+fn out_of_range_entry_node_is_clamped_and_never_panics_baked_node() {
+    // Two-node v11 blob whose props entry claims node 5: unvalidated reads
+    // must skip it so `baked.node(p.node())` can never panic.
+    let two = vec![TscnNode::new("a"), TscnNode::new("b")];
+    let bad = props_section(&[(5, "warp", vec![("n", PropV::I32(1))])]);
+    let blob = tscn_with(&env(), &two, Some(&bad));
+    let scene = BakedScene::parse(blob).unwrap();
+    assert_eq!(scene.validate_props().unwrap_err(), SceneError::BadProps);
+    assert!(scene.props_section().entry(0).is_none());
+    assert!(scene.props_section().iter().next().is_none());
+    assert!(scene.props(5).is_none());
+    for p in scene.props_section().iter() {
+        let _ = scene.node(p.node());
+    }
+}
+
+#[test]
+fn overlapping_lists_and_unused_payload_words_are_refused() {
+    // Two lists over the same words: the writer lays lists one after the
+    // other, so the second must start where the first ended.
+    let two = props_section(&[(
+        0,
+        "x",
+        vec![
+            (
+                "a",
+                PropV::List(PropKind::I32, vec![PropV::I32(1), PropV::I32(2)]),
+            ),
+            ("b", PropV::List(PropKind::I32, vec![PropV::I32(3)])),
+        ],
+    )]);
+    assert!(PropsSection::parse(&two).is_ok());
+    let mut alias = two.clone();
+    // Field `b`'s first word (its `a`): point it back at word 0.
+    let at = PROPS_HEADER + PROPS_ENTRY_BYTES + PROPS_FIELD_BYTES + 8;
+    alias[at..at + 4].copy_from_slice(&0u32.to_le_bytes());
+    assert_eq!(
+        PropsSection::parse(&alias).unwrap_err(),
+        PropsError::BadField
+    );
+    // A scalar's unused payload word (an `i32` uses `a` only).
+    let one = props_section(&[(0, "x", vec![("n", PropV::I32(7))])]);
+    let mut pad = one.clone();
+    let at = PROPS_HEADER + PROPS_ENTRY_BYTES + 12;
+    pad[at] = 1;
+    assert_eq!(PropsSection::parse(&pad).unwrap_err(), PropsError::BadField);
+}
+
+#[test]
+fn a_key_or_kind_over_255_bytes_is_refused_and_skipped_by_the_reader() {
+    let long = "k".repeat(256);
+    let key = props_section(&[(
+        0,
+        "x",
+        vec![(long.as_str(), PropV::I32(1)), ("ok", PropV::I32(2))],
+    )]);
+    assert_eq!(PropsSection::parse(&key).unwrap_err(), PropsError::BadField);
+    let p = PropsSection::new(&key).props(0).unwrap();
+    assert_eq!(p.get_i32(&long), None, "the long key is skipped");
+    assert_eq!(p.get_i32("ok"), Some(2));
+    let kind = props_section(&[(0, long.as_str(), vec![])]);
+    assert_eq!(
+        PropsSection::parse(&kind).unwrap_err(),
+        PropsError::BadEntry
+    );
+    assert!(PropsSection::new(&kind).props(0).is_none());
+    let max = "k".repeat(255);
+    assert!(
+        PropsSection::parse(&props_section(&[(
+            0,
+            max.as_str(),
+            vec![(max.as_str(), PropV::I32(1))]
+        )]))
+        .is_ok()
+    );
 }
 
 #[test]

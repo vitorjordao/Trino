@@ -913,7 +913,8 @@ impl BakedScene {
         }
     }
 
-    /// The blob's format version (8, 9 or 10).
+    /// The blob's format version (8 to 11: the writer picks the lowest that
+    /// holds the scene, see [`TSCN_VERSION`]).
     pub fn version(&self) -> u16 {
         u16::from_le_bytes([self.bytes[4], self.bytes[5]])
     }

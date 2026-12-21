@@ -4,6 +4,8 @@
 //! hand-built TMDL / TFNT / TSCN blobs that follow the documented layouts.
 #![allow(dead_code)]
 
+pub mod meshes;
+
 use std::collections::HashMap;
 
 use trino_core::render3d::{self, Camera3, DEFAULT_LIGHT, Light, Mesh, ScreenTri};

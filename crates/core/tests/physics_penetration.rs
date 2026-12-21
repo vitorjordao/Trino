@@ -6,10 +6,13 @@
 //! the grid answers what a scan answers.
 
 use trino_core::physics::{
-    self, CastShape, Penetration, RampDir, SurfaceKind, World, deepest, overlap_shape_solids,
-    penetration_solids,
+    self, CastShape, MeshCollider, MeshInstance, Penetration, RampDir, SurfaceKind, World, deepest,
+    overlap_shape_solids, penetration_mesh_scan, penetration_meshes, penetration_solids,
 };
-use trino_core::{Aabb, LAYER_ALL, Solid, StaticWorld, Vec3};
+use trino_core::{Aabb, LAYER_ALL, Mat34, Solid, StaticWorld, Vec3};
+
+mod common;
+use common::meshes::{tcol, terrain};
 
 fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
@@ -454,4 +457,178 @@ fn the_deepest_contact_is_the_lowest_index_among_equals() {
         1
     );
     let _ = physics::LAYER_DEFAULT;
+}
+
+// ---------------------------------------------------------------- meshes ----
+
+/// A 10 × 10 floor at y 0 (two triangles wound up).
+fn floor_blob() -> Vec<u8> {
+    let verts = [
+        v(-5.0, 0.0, -5.0),
+        v(-5.0, 0.0, 5.0),
+        v(5.0, 0.0, -5.0),
+        v(5.0, 0.0, 5.0),
+    ];
+    tcol(&verts, &[[0, 1, 2], [2, 1, 3]])
+}
+
+/// A wall at x 2, 8 m tall, facing −X.
+fn wall_blob() -> Vec<u8> {
+    let verts = [
+        v(2.0, 0.0, -5.0),
+        v(2.0, 4.0, -5.0),
+        v(2.0, 0.0, 5.0),
+        v(2.0, 4.0, 5.0),
+    ];
+    tcol(&verts, &[[0, 2, 1], [1, 2, 3]])
+}
+
+fn pen(inst: &MeshInstance, shape: CastShape, c: Vec3) -> Option<Penetration> {
+    inst.penetration(shape, c)
+}
+
+#[test]
+fn a_floor_pushes_up() {
+    let blob = floor_blob();
+    let floor = MeshInstance::new(MeshCollider::parse(&blob).unwrap(), Mat34::IDENTITY);
+    let ball = CastShape::Sphere { radius: 0.5 };
+    let up = v(0.0, 1.0, 0.0);
+    let p = pen(&floor, ball, v(1.0, 0.3, 1.0)).unwrap();
+    assert!(
+        near(p.normal, up, 1e-5) && close(p.depth, 0.2, 1e-5),
+        "{p:?}"
+    );
+    // Sunk past it: it comes back up, from the front.
+    let p = pen(&floor, ball, v(1.0, -0.1, 1.0)).unwrap();
+    assert!(
+        near(p.normal, up, 1e-5) && close(p.depth, 0.6, 1e-5),
+        "{p:?}"
+    );
+    // The capsule's half segment is above its centre: 0.3 + 0.3 - 0.5 = 0.1.
+    let p = pen(&floor, K, v(1.0, 0.5, 1.0)).unwrap();
+    assert!(
+        near(p.normal, up, 1e-5) && close(p.depth, 0.1, 1e-5),
+        "{p:?}"
+    );
+    // A box: its half height 0.55 above the floor minus the centre's 0.4.
+    let b = CastShape::Box {
+        half: v(0.3, 0.55, 0.3),
+    };
+    let p = pen(&floor, b, v(1.0, 0.4, 1.0)).unwrap();
+    assert!(
+        near(p.normal, up, 1e-5) && close(p.depth, 0.15, 1e-5),
+        "{p:?}"
+    );
+    // Over the diagonal both triangles are as deep: the lower one.
+    let p = pen(&floor, ball, v(0.0, 0.3, 0.0)).unwrap();
+    assert!(p.index == 0 && close(p.depth, 0.2, 1e-5), "{p:?}");
+    // Not touching: nothing, and the triangle index is a real triangle.
+    assert!(pen(&floor, ball, v(1.0, 0.6, 1.0)).is_none());
+    assert!(p.index < 2);
+}
+
+#[test]
+fn an_edge_pushes_round() {
+    let blob = floor_blob();
+    let floor = MeshInstance::new(MeshCollider::parse(&blob).unwrap(), Mat34::IDENTITY);
+    let ball = CastShape::Sphere { radius: 0.5 };
+    // Beside the floor's edge at x 5, 0.2 above it: the closest point is
+    // the edge's (5, 0, 0), 0.36 away along (0.832, 0.555, 0).
+    let p = pen(&floor, ball, v(5.3, 0.2, 0.0)).unwrap();
+    assert!(near(p.normal, v(0.832, 0.555, 0.0), 2e-3), "{p:?}");
+    assert!(close(p.depth, 0.5 - 0.3606, 2e-3), "{p:?}");
+    let c = v(5.3, 0.2, 0.0) + p.normal * (p.depth + 1e-3);
+    assert!(pen(&floor, ball, c).is_none());
+}
+
+fn instances(mesh: MeshCollider<'_>) -> Vec<MeshInstance<'_>> {
+    vec![
+        MeshInstance::new(mesh, Mat34::IDENTITY),
+        MeshInstance::new(
+            mesh,
+            Mat34::from_rotation_scale_translation(
+                v(0.2, 0.7, -0.1),
+                v(1.5, 0.8, 1.2),
+                v(3.0, -1.0, 2.0),
+            ),
+        ),
+    ]
+}
+
+#[test]
+fn mesh_penetrations_through_the_bvh_equal_the_brute_force() {
+    let blob = terrain();
+    let mesh = MeshCollider::parse(&blob).unwrap();
+    let mut r = Rng(0x00DD_BA11);
+    let mut found = 0;
+    for inst in instances(mesh) {
+        for k in 0..600 {
+            let c = v(r.range(-7.0, 7.0), r.range(-1.0, 1.2), r.range(-7.0, 7.0));
+            let shape = random_shape(&mut r, k);
+            let fast = inst.penetration(shape, c);
+            let slow = penetration_mesh_scan(shape, c, &inst);
+            assert_eq!(fast, slow, "{shape:?} at {c:?}");
+            let mut tris = [0u32; 4];
+            let touching = inst.overlap_shape(shape, c, &mut tris);
+            assert_eq!(fast.is_some(), touching > 0, "{shape:?} at {c:?}");
+            if let Some(p) = fast {
+                found += 1;
+                assert!(
+                    p.depth >= 0.0 && (p.normal.dot(p.normal) - 1.0).abs() < 1e-4,
+                    "{p:?}"
+                );
+                // The deepest triangle is among the overlapped ones.
+                let mut all = vec![0u32; 512];
+                let n = inst.overlap_shape(shape, c, &mut all);
+                assert!(all[..n].contains(&(p.index as u32)));
+            }
+        }
+    }
+    assert!(found > 300, "{found}");
+}
+
+#[test]
+fn the_deepest_mesh_wins_and_ties_go_to_the_first() {
+    let (fb, wb) = (floor_blob(), wall_blob());
+    let floor = MeshInstance::new(MeshCollider::parse(&fb).unwrap(), Mat34::IDENTITY);
+    let wall = MeshInstance::new(MeshCollider::parse(&wb).unwrap(), Mat34::IDENTITY);
+    let ball = CastShape::Sphere { radius: 0.5 };
+    // 0.2 off the floor and 0.3 in front of the wall: the wall is deeper.
+    let c = v(1.8, 0.3, 0.0);
+    let (mi, p) = penetration_meshes(ball, c, &[&floor, &wall]).unwrap();
+    assert_eq!(mi, 1);
+    assert!(
+        near(p.normal, v(-1.0, 0.0, 0.0), 1e-4) && close(p.depth, 0.3, 1e-4),
+        "{p:?}"
+    );
+    // The same mesh twice: a tie goes to the first.
+    assert_eq!(penetration_meshes(ball, c, &[&wall, &wall]).unwrap().0, 0);
+    assert!(penetration_meshes(ball, v(0.0, 3.0, 0.0), &[&floor, &wall]).is_none());
+}
+
+/// The game's resolve loop (docs/COOKBOOK.md): take the deepest contact,
+/// move by its depth plus a skin, ask again; four rounds settle a corner.
+#[test]
+fn a_corner_settles_in_four_rounds() {
+    let (fb, wb) = (floor_blob(), wall_blob());
+    let floor = MeshInstance::new(MeshCollider::parse(&fb).unwrap(), Mat34::IDENTITY);
+    let wall = MeshInstance::new(MeshCollider::parse(&wb).unwrap(), Mat34::IDENTITY);
+    let meshes = [&floor, &wall];
+    for shape in [CastShape::Sphere { radius: 0.5 }, K] {
+        let mut c = v(1.8, 0.3, 0.0);
+        let mut rounds = 0;
+        while let Some((_, p)) = penetration_meshes(shape, c, &meshes) {
+            c += p.normal * (p.depth + 1e-4);
+            rounds += 1;
+            assert!(rounds <= 4, "{shape:?} did not settle: {c:?}");
+        }
+        assert!(rounds >= 2, "both the wall and the floor push: {rounds}");
+        assert!(floor.penetration(shape, c).is_none() && wall.penetration(shape, c).is_none());
+        // It rests in the corner: 0.5 from the wall, its feet on the floor.
+        let (r, half) = match shape {
+            CastShape::Sphere { radius } => (radius, radius),
+            _ => (0.3, 0.6),
+        };
+        assert!(close(c.x, 2.0 - r, 1e-3) && close(c.y, half, 1e-3), "{c:?}");
+    }
 }

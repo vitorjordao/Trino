@@ -454,6 +454,9 @@ fn scene_export_fails_on_a_reference_its_platform_leaves_out() {
         .find(|l| l.contains("[n64] pad: props `to` refers to `exit`"))
         .unwrap_or_else(|| panic!("{}", text(&check.stderr)))
         .to_string();
+    // The path before the message is spelled by each command (`check` walks the folder,
+    // `export` joins its argument), so on Windows the separators differ: compare from `[n64]`.
+    let line = line[line.find("[n64]").unwrap()..].to_string();
     let out = tmp.path().join("a_n64.rs");
     let o = xtask(&[
         "scene",

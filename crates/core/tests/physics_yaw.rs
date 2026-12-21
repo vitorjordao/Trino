@@ -928,7 +928,7 @@ fn queries_are_continuous_across_the_yaw_threshold() {
             r.range(-0.8, 0.8) * h.y,
             r.range(-0.8, 0.8) * h.z,
         );
-        let (a, b) = (r.range(0.0, 6.283), r.range(-0.6, 0.6));
+        let (a, b) = (r.range(0.0, core::f32::consts::TAU), r.range(-0.6, 0.6));
         let from = c + v(
             12.0 * b.cos() * a.cos(),
             12.0 * b.sin(),

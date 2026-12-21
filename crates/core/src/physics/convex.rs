@@ -324,7 +324,7 @@ impl Convex {
                 let v0 = self.vert(self.faces[f][0]);
                 let n = if k & 1 == 0 { nf } else { -nf };
                 let denom = n.dot(dir);
-                if denom >= -1e-12 {
+                if denom >= -PARALLEL {
                     continue;
                 }
                 let t = (n.dot(v0) + r - n.dot(c)) / denom;

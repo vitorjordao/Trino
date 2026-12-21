@@ -21,6 +21,7 @@
 
 use super::controller::{RampDir, SurfaceKind};
 use super::convex::{Convex, one_way_takes};
+use super::penetration::box_vs_box;
 use super::yaw::{Yaw, absf};
 use super::{Aabb, RayHit, ray_box};
 use crate::math::Vec3;
@@ -921,7 +922,10 @@ pub struct ShapeHit {
     pub fraction: f32,
     /// Which solid (statics, then dynamics).
     pub index: usize,
-    /// Contact normal, pointing out of the solid (zero when `inside`).
+    /// Contact normal, pointing out of the solid. When `inside` it is the
+    /// way out: away from the closest point for a sphere or a capsule (zero
+    /// when its centre is on the surface itself), the nearest face for a box
+    /// (the direction [`Solid::penetration`] pushes along).
     pub normal: Vec3,
     /// The shape already overlapped the solid at `from`.
     pub inside: bool,
@@ -1044,7 +1048,7 @@ fn cast_yawed(shape: CastShape, from: Vec3, to: Vec3, s: &Solid, index: usize) -
         inside,
     };
     if s.overlaps_shape(shape, from) {
-        return Some(hit(0.0, Vec3::ZERO, true));
+        return Some(hit(0.0, box_vs_box(s, half, from).0, true));
     }
     if len <= 1e-9 {
         return None;
@@ -1120,11 +1124,14 @@ pub(crate) fn cast_convex(
         inside,
     };
     match shape {
-        CastShape::Box { half } => match build(0.0).box_cast(from, half, dir, len) {
-            Err(()) => Some(hit(0.0, Vec3::ZERO, true)),
-            Ok(_) if len <= 1e-9 => None,
-            Ok(h) => h.map(|(t, n)| hit(t, n, false)),
-        },
+        CastShape::Box { half } => {
+            let cv = build(0.0);
+            match cv.box_cast(from, half, dir, len) {
+                Err(()) => Some(hit(0.0, cv.push_box(from, half).0, true)),
+                Ok(_) if len <= 1e-9 => None,
+                Ok(h) => h.map(|(t, n)| hit(t, n, false)),
+            }
+        }
         _ => {
             let (r, seg) = shape.round();
             let cv = build(seg);
@@ -1182,7 +1189,8 @@ fn cast_one(shape: CastShape, from: Vec3, to: Vec3, b: &Aabb, index: usize) -> O
     if shape.overlaps(from, b) {
         // Out of the solid along the shortest way: from the closest point.
         let n = match shape {
-            CastShape::Box { .. } => Vec3::ZERO,
+            // The nearest face, as `penetration` takes it.
+            CastShape::Box { half } => box_vs_box(&Solid::new(*b, 0), half, from).0,
             _ => {
                 let (_, g) = shape.round_vs(b);
                 normalize_or_zero(from - clamp3(from, &g))

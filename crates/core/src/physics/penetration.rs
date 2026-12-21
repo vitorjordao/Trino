@@ -76,7 +76,7 @@ fn round_vs_box(b: &Aabb, p: Vec3, r: f32, seg: f32) -> (Vec3, f32) {
 /// faces (the solid's bounds' radii: exact for its two turned axes too),
 /// `u` and `w` the turned box's.
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
-fn box_vs_box(s: &Solid, half: Vec3, c: Vec3) -> (Vec3, f32) {
+pub(crate) fn box_vs_box(s: &Solid, half: Vec3, c: Vec3) -> (Vec3, f32) {
     let (m, bh) = (s.aabb.center(), s.aabb.half());
     let d = c - m;
     let (rx, ry, rz) = (half.x + bh.x, half.y + bh.y, half.z + bh.z);

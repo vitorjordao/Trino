@@ -10,13 +10,26 @@
 use trino_core::physics::{
     CastShape, MeshCollider, MeshInstance, RampDir, ShapeHit, shape_cast_solids,
 };
-use trino_core::{Aabb, LAYER_ALL, Mat34, Solid, Vec3};
+use trino_core::{Aabb, LAYER_ALL, Mat34, Solid, StaticWorld, Vec3, World};
 
 mod common;
 use common::meshes::tcol;
 
 fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
+}
+
+struct Rng(u32);
+impl Rng {
+    fn next(&mut self) -> f32 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 17;
+        self.0 ^= self.0 << 5;
+        (self.0 >> 8) as f32 / (1u32 << 24) as f32
+    }
+    fn range(&mut self, lo: f32, hi: f32) -> f32 {
+        lo + self.next() * (hi - lo)
+    }
 }
 
 const BOX: CastShape = CastShape::Box {
@@ -268,6 +281,40 @@ fn a_shape_resting_on_a_surface_slides_and_leaves_on_every_path() {
     assert!(bad.is_empty(), "{} blocked:\n{}", bad.len(), bad.join("\n"));
 }
 
+/// Direction noise below the parallel tolerance is parallel, on every path: a
+/// shape resting on a surface that slides or leaves with up to 9e-7 of
+/// drift into it (what rounding leaves of a direction projected on the plane)
+/// is not blocked.
+#[test]
+fn a_hair_of_drift_into_the_surface_does_not_block_a_resting_shape() {
+    let r = std::cell::RefCell::new(Rng(0x0bad_cafe));
+    let bad = std::cell::RefCell::new(Vec::new());
+    with_scenes(|sc| {
+        for shape in SHAPES {
+            let from = rest(sc, shape);
+            for (what, d) in free_dirs(sc) {
+                for _ in 0..20 {
+                    let drift = -sc.n * r.borrow_mut().range(0.0, 9e-7);
+                    let to = from + dir_len(d, 1.0) + drift;
+                    if let Some(h) = (sc.cast)(shape, from, to) {
+                        bad.borrow_mut().push(format!(
+                            "{} {shape:?} {what} + {drift:?}: t {} n {:?}",
+                            sc.name, h.t, h.normal
+                        ));
+                    }
+                }
+            }
+        }
+    });
+    let bad = bad.into_inner();
+    assert!(
+        bad.is_empty(),
+        "{} blocked:\n{}",
+        bad.len(),
+        bad[..bad.len().min(10)].join("\n")
+    );
+}
+
 /// Moving into the surface from exact contact is a hit at `t = 0` with the
 /// surface's normal (never negative zero).
 #[test]
@@ -377,19 +424,6 @@ fn the_parallel_tolerance_is_one_value_on_every_path() {
 
 // ---- a tangent graze is not a contact (round shapes, edges and vertices) ----
 
-struct Rng(u32);
-impl Rng {
-    fn next(&mut self) -> f32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 17;
-        self.0 ^= self.0 << 5;
-        (self.0 >> 8) as f32 / (1u32 << 24) as f32
-    }
-    fn range(&mut self, lo: f32, hi: f32) -> f32 {
-        lo + self.next() * (hi - lo)
-    }
-}
-
 /// A flat floor of `n × n` one-metre quads at y = 0 centred on the origin,
 /// each split along its own diagonal: internal edges in both directions
 /// and diagonals, and vertices where six triangles meet.
@@ -475,6 +509,219 @@ fn a_sphere_that_clips_an_edge_by_a_millimetre_still_hits() {
         assert!(
             hit.t > 2.9 && hit.t < 3.0 && hit.normal.x < -0.01 && hit.normal.y > 0.9,
             "{shape:?}: {hit:?}"
+        );
+    }
+}
+
+// ---- moving a body with casts (the cookbook's "move a body with casts") ----
+
+/// The cookbook's move: cast the body from `from` to `to` and land a skin
+/// short of what it hits. A cast that starts inside something is blocked in
+/// every direction (its start is the answer), so a body that is inside is
+/// resolved with `penetration` first (the cookbook's push-out loop) and the
+/// move waits.
+fn move_with_cast(world: &World, shape: CastShape, from: Vec3, to: Vec3) -> Vec3 {
+    // snippet: move-cast
+    let dir = (to - from).normalized();
+    match world.shape_cast(shape, from, to, LAYER_ALL) {
+        // Inside already (pushed, or landed a rounding error deep): resolve
+        // it first, then cast again. Never move from here.
+        Some(hit) if hit.inside => from,
+        // Stop a skin short of what it hits. A body that stops exactly on `t`
+        // can end a rounding error inside, and the next cast from there is
+        // blocked in every direction.
+        Some(hit) => from + dir * (hit.t - 0.001).max(0.0),
+        None => to,
+    }
+    // snippet: end
+}
+
+/// The same rule against a mesh (it is not in a `World`).
+fn move_with_cast_mesh(inst: &MeshInstance, shape: CastShape, from: Vec3, to: Vec3) -> Vec3 {
+    let dir = (to - from).normalized();
+    match inst.shape_cast(shape, from, to) {
+        Some(hit) if hit.inside => from,
+        Some(hit) => from + dir * (hit.t - 0.001).max(0.0),
+        None => to,
+    }
+}
+
+/// Two directions along a plane of normal `n`.
+fn tangents(n: Vec3) -> [Vec3; 2] {
+    let axis = if n.y.abs() > 0.9 {
+        v(1.0, 0.0, 0.0)
+    } else {
+        v(0.0, 1.0, 0.0)
+    };
+    let a = n.cross(axis).normalized();
+    [a, n.cross(a).normalized()]
+}
+
+/// A body that lands by the cookbook's move (a skin short of the hit) is never
+/// stuck: 20 000 random landings on an aligned floor, a turned crate, a
+/// ramp and a mesh floor, each followed by casts along the surface and up,
+/// and none is blocked at `t = 0`. Landing exactly on `t` is another story:
+/// about one in six of those ends a rounding error inside, where every cast is
+/// blocked (the hazard that makes the skin necessary).
+#[test]
+fn a_body_that_lands_a_skin_short_is_never_stuck() {
+    let floor = [Solid::new(
+        Aabb::new(v(-20.0, -1.0, -20.0), v(20.0, 0.0, 20.0)),
+        1,
+    )];
+    let crate_ = [Solid::yawed(v(0.0, -0.5, 0.0), v(10.0, 0.5, 10.0), 0.4, 1)];
+    let ramp = [ramp()];
+    let blob = quad_floor_blob();
+    let mesh = MeshInstance::new(MeshCollider::parse(&blob).unwrap(), Mat34::IDENTITY);
+    let mut r = Rng(0x1357_9bdf);
+    let (mut landed, mut blocked, mut unskinned_inside) = (0, Vec::new(), 0);
+    for k in 0..20_000 {
+        let scene = k % 4;
+        let shape = SHAPES[(k / 4) % 3];
+        // Where the body starts and where the cast is aimed: past the surface.
+        let (x, z) = match scene {
+            2 => (r.range(-0.6, 0.6), r.range(-1.0, 1.0)),
+            3 => (r.range(-3.0, 3.0), r.range(-3.0, 3.0)),
+            _ => (r.range(-4.0, 4.0), r.range(-4.0, 4.0)),
+        };
+        let y = r.range(2.0, 4.0);
+        let (dx, dz) = if scene == 2 {
+            (0.0, 0.0)
+        } else {
+            (r.range(-1.0, 1.0), r.range(-1.0, 1.0))
+        };
+        let (from, to) = (v(x, y, z), v(x + dx, -2.0, z + dz));
+        let statics: &[Solid] = match scene {
+            0 => &floor,
+            1 => &crate_,
+            _ => &ramp,
+        };
+        let (mut starts, mut refs) = ([0u16; 64], [0u16; 64]);
+        let grid = StaticWorld::build(statics, 16.0, &mut starts, &mut refs).unwrap();
+        let world = World {
+            statics: grid,
+            dynamics: &[],
+        };
+        let cast = |s: CastShape, a: Vec3, b: Vec3| {
+            if scene == 3 {
+                mesh.shape_cast(s, a, b)
+            } else {
+                world.shape_cast(s, a, b, LAYER_ALL)
+            }
+        };
+        let Some(first) = cast(shape, from, to) else {
+            continue;
+        };
+        if first.inside {
+            continue;
+        }
+        let at = if scene == 3 {
+            move_with_cast_mesh(&mesh, shape, from, to)
+        } else {
+            move_with_cast(&world, shape, from, to)
+        };
+        landed += 1;
+        // The same landing without a skin: on `t` itself.
+        let dir = (to - from).normalized();
+        let bare = from + dir * first.t;
+        if cast(shape, bare, bare).is_some() {
+            unskinned_inside += 1;
+        }
+        let [a, b] = tangents(first.normal);
+        let n = first.normal.normalized();
+        for (what, d) in [
+            ("along a", a),
+            ("along -a", -a),
+            ("along b", b),
+            ("along -b", -b),
+            ("along a + b", (a + b).normalized()),
+            ("up", n),
+            ("up and along", (n + a).normalized()),
+        ] {
+            if let Some(h) = cast(shape, at, at + d)
+                && (h.inside || h.t <= 0.0)
+            {
+                blocked.push(format!(
+                    "scene {scene} {shape:?} from {at:?} {what}: {h:?} (first hit {first:?})"
+                ));
+            }
+        }
+    }
+    println!("landed {landed}, ended inside on `t` itself: {unskinned_inside}");
+    assert!(landed > 18_000, "only {landed} landings hit the surface");
+    assert!(
+        blocked.is_empty(),
+        "{} casts blocked after a skinned landing:\n{}",
+        blocked.len(),
+        blocked[..blocked.len().min(8)].join("\n")
+    );
+    assert!(
+        unskinned_inside > 500,
+        "the hazard the skin avoids was not reproduced: {unskinned_inside} of {landed}"
+    );
+}
+
+/// A cast that starts a hair inside a solid is blocked in every direction,
+/// and now says which way out: the nearest face, for a box too (it was a zero
+/// vector). The rule the skin protects (ADR 0035 §18).
+#[test]
+fn a_box_that_starts_a_hair_inside_is_blocked_with_the_way_out() {
+    let boxy = BOX;
+    let blob = tri_floor_blob();
+    let tri = MeshInstance::new(MeshCollider::parse(&blob).unwrap(), Mat34::IDENTITY);
+    let solids = [
+        (
+            "aligned",
+            Solid::new(Aabb::new(v(-5.0, -1.0, -5.0), v(5.0, 0.0, 5.0)), 1),
+            v(0.0, 1.0, 0.0),
+        ),
+        (
+            "turned",
+            Solid::yawed(v(0.0, -0.5, 0.0), v(5.0, 0.5, 5.0), 0.4, 1),
+            v(0.0, 1.0, 0.0),
+        ),
+        ("ramp", ramp(), unit(v(-1.0, 2.0, 0.0))),
+    ];
+    let dirs = [
+        v(0.0, 1.0, 0.0),
+        v(1.0, 0.0, 0.0),
+        v(0.0, -1.0, 0.0),
+        v(1.0, 1.0, 1.0),
+    ];
+    for (name, s, up) in solids {
+        // 1e-6 deep into the top face (or the slope).
+        let at = match name {
+            "ramp" => v(0.25, on_slope(boxy, 0.25, 0.0) - 1e-5, 0.0),
+            _ => v(0.0, 0.5 - 1e-6, 0.0),
+        };
+        assert!(s.overlaps_shape(boxy, at), "{name} {at:?}");
+        for d in dirs {
+            let h = shape_cast_solids(boxy, at, at + d, LAYER_ALL, &[s]).unwrap();
+            assert!(h.inside && h.t == 0.0, "{name} {d:?}: {h:?}");
+            assert!(h.normal.dot(up) > 0.99, "{name} {d:?}: {h:?}");
+            assert!(
+                s.penetration(boxy, at).is_some_and(|(n, _)| n == h.normal),
+                "{name}: the cast and `penetration` disagree"
+            );
+        }
+    }
+    // A mesh triangle: the triangle's face.
+    let at = v(-4.0, 0.5 - 1e-6, -3.0);
+    for d in dirs {
+        let h = tri.shape_cast(boxy, at, at + d).unwrap();
+        assert!(
+            h.inside && h.normal.dot(v(0.0, 1.0, 0.0)) > 0.99,
+            "{d:?}: {h:?}"
+        );
+    }
+    // Round shapes already said so.
+    for shape in [BALL, CAPSULE] {
+        let at = v(0.0, foot(shape) - 1e-4, 0.0);
+        let s = solids[0].1;
+        let h = shape_cast_solids(shape, at, at + v(1.0, 0.0, 0.0), LAYER_ALL, &[s]).unwrap();
+        assert!(
+            h.inside && h.normal.dot(v(0.0, 1.0, 0.0)) > 0.99,
+            "{shape:?}: {h:?}"
         );
     }
 }

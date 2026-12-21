@@ -400,6 +400,46 @@ takes the shallowest, the nearest way out); its `Penetration`s go to `push_out` 
 solids'. `cargo xtask physics query <scene> --penetration capsule:0.3,1.2 x,y,z` prints
 the contacts and the deepest from the shell.
 
+### Move a body with casts
+
+A character mover built on `shape_cast` moves a body along a path, stops where it meets
+something and slides along it. A cast answers in terms of contact at an exact `t`, and a
+body that moves to exactly `t` is sitting on the surface, within the rounding of the
+float it was computed with: about three cast landings in ten end a rounding error
+*inside* the surface (measured over random landings on floors, turned boxes, ramps and
+mesh floors), and a cast that starts inside a solid is blocked in every direction, even
+straight up. So:
+
+- **Stop a skin short of `t`** (a millimetre is enough; the engine's `sqrt` is
+  approximate, so the contact on a mesh or a ramp is only exact to a few millionths of
+  its size), and move from there.
+- **Resolve `inside` before casting**: a hit with `inside` set means the body already
+  overlaps the solid, and `hit.normal` is the way out (the same direction `penetration`
+  takes, for a box too). Run the push-out loop above, then cast again.
+- A direction component under 1e-6 is parallel to a face: a body moving along a floor
+  with a hair of downward drift is free, and ends up to 1e-6 of the move inside, which
+  the next skin absorbs.
+- Resting exactly on a face is not a hit when the body slides along it or leaves it; it
+  is `t = 0` with the face's normal when it moves into it.
+
+<!-- snippet: crates/core/tests/physics_contact.rs#move-cast -->
+```rust
+let dir = (to - from).normalized();
+match world.shape_cast(shape, from, to, LAYER_ALL) {
+    // Inside already (pushed, or landed a rounding error deep): resolve
+    // it first, then cast again. Never move from here.
+    Some(hit) if hit.inside => from,
+    // Stop a skin short of what it hits. A body that stops exactly on `t`
+    // can end a rounding error inside, and the next cast from there is
+    // blocked in every direction.
+    Some(hit) => from + dir * (hit.t - 0.001).max(0.0),
+    None => to,
+}
+```
+
+From where the body stopped, slide along the surface it hit (project the rest of the
+move onto the plane of `hit.normal`) and cast again.
+
 ### Play an animation graph
 
 The showcase robots play `assets/anim/robot.anim.ron` (baked to the `anim/robot` blob and

@@ -570,9 +570,11 @@ fn a_box_cast_hits_the_real_face() {
         "t = {}",
         hb.t
     );
-    // Already overlapping: inside, at once, no direction for a box.
+    // Already overlapping: inside, at once, and the normal is the way out
+    // `penetration` takes (the nearest face of the turned box).
     let i = cast(shape, &s, v(0.5, 1.0, 0.5), v(5.0, 1.0, 0.5)).unwrap();
-    assert!(i.inside && i.t == 0.0 && i.normal == Vec3::ZERO);
+    let (way_out, _) = s.penetration(shape, v(0.5, 1.0, 0.5)).unwrap();
+    assert!(i.inside && i.t == 0.0 && i.normal == way_out && way_out != Vec3::ZERO);
     // No motion and no overlap: nothing.
     assert!(cast(shape, &s, from, from).is_none());
 }

@@ -58,8 +58,9 @@ Not chosen:
   - A Y-aligned capsule is a sphere against the box grown along Y by its half segment.
   - A box against a box is a ray against the Minkowski sum.
   - A shape that starts inside reports `inside` and the way out.
-    (Superseded in part by §19: that normal is a hint without a depth, zero for a box
-    and for a centre inside the solid; the way out is `penetration`.)
+    (Superseded in part by §19 and §18: that normal is a hint without a depth; for a box
+    it is the nearest face's, the direction `penetration` takes, and it is zero only for
+    a round shape whose centre is on the surface; the depth is `penetration`.)
   - Ramps and one-way boxes are cast against as their box. A ray hits a ramp's slope
     (Cyrus–Beck over the wedge's seven planes).
 - **`TriggerTracker<N>`** records (body, trigger) pairs per frame:
@@ -573,7 +574,7 @@ Y-capsule's axis are unchanged.
   leaving a turned box's top diagonally was blocked at `t = 0` by a side face it did not
   touch), and `Convex::box_cast` still did (a box resting on a ramp or a mesh floor could
   not jump: `t = 0`, normal −Y). Three smaller parts of the same rule:
-  - **One parallel tolerance**, `PARALLEL = 1e-6` (`world.rs`), for the three tests: a
+  - **One parallel tolerance**, `PARALLEL = 1e-6` (`world.rs`), for the aligned slab test, the turned box's axes, the swept separating axes and the round shapes' face tests on ramps and meshes: a
     direction component below it is parallel to the axis, and the cast only asks whether
     the start is inside the slab. It was 1e-6 on the aligned path and 1e-9 on the other
     two, so for a component in `[1e-9, 1e-6)` a box at yaw 0 was free and the same box
@@ -606,7 +607,25 @@ Y-capsule's axis are unchanged.
   conservative advancement, whose iteration count and tolerance become part of the
   determinism contract. Neither fits the base N64, where §10's casts already do not.
 - **`inside`** behaves as for an aligned box (§2), its hint turned back. `ShapeHit`
-  does not change, so `PHYSICS_CAST_HASH` keeps its bits.
+  does not change its layout, so `PHYSICS_CAST_HASH` keeps its bits. A box that starts
+  inside a solid used to come back with a zero normal (round shapes already had one); it
+  is now the nearest face's normal, the direction `Solid::penetration` takes, on every
+  path (an aligned or turned box: the separating-axis minimum of `penetration`; a ramp or
+  a mesh triangle: `Convex::push_box`). It costs one more pass over the same axes, only
+  for a cast that starts inside. A cast that starts a hair inside (1e-6) is still
+  blocked in every direction, at `t = 0`: the semantics of `inside` did not change, a
+  mover must not start a cast from there. **The skin, and why `inside` is not widened.**
+  A start within ~1e-5 of a face could be called contact, but then a body that really is
+  1e-6 inside could slide along the face it should leave, and `inside` would stop
+  meaning "overlapping" (§2, `overlaps_shape`). Landing exactly on a cast's `t` ends a
+  rounding error inside in about three of ten landings (20 000 random landings on a floor,
+  a turned crate, a ramp and a mesh floor: `a_body_that_lands_a_skin_short_is_never_stuck`
+  counts them), so the cookbook's "move a body with casts" says to stop a skin (1 mm)
+  short of `t` and to resolve `inside` with `penetration` first, and its snippet's loop is
+  the test's: none of those landings is blocked afterwards, along the surface or up.
+  The core's `sqrt` is approximate (up to 5e-6), so the contact of a mesh or a ramp
+  (normalised axes) is exact only to a few millionths of its size, which is one more
+  reason for the skin.
 - **One-way boxes** turn too: `one_way_takes` reads the top only.
 - **Fixed point: nothing new, and why.** No query exists in `Fx` (§16), and the
   controller keeps the bounds, so both scalars agree by construction. What a Q16.16
@@ -800,7 +819,7 @@ Y-capsule's axis are unchanged.
     and penetrations against turned boxes, a ramp and the rock. It runs where §15's
     casts run (PC, the Web, Azahar). On the N64 it is left out for the same reason
     unless the base console's heap gate still passes with it.
-  Both are pinned from the PC's run (`0x3c33356c`, `0x7e971d56`). They are claimed for
+  Both are pinned from the PC's run (`0x3c33356c`, `0xb0da1865`). They are claimed for
   other targets only where an emulator has printed them (§23). `PHYSICS_YAW_CAST_HASH`
   was first pinned as `0x55304d43`, before the mesh penetration rule of §19 (a front
   contact before a deeper one behind): the rock's penetrations are in that hash and the
@@ -809,8 +828,13 @@ Y-capsule's axis are unchanged.
   of the same rule (the concave closed mesh, §19) moved it once more, to `0x7e971d56`:
   of the 11 rock contacts only probes 20 and 41, both boxes, changed (they now take
   triangle 9 and 24 instead of 7 and 26, face contacts of the same slope: the normal's
-  `y` is the same 0.9625), and the turned-box casts did not. It is new in this change
-  and was never on `main`; the five older hashes did not move with any of these rules.
+  `y` is the same 0.9625), and the turned-box casts did not. The nearest-face normal of a
+  box that starts inside (§18) moved it to `0xb0da1865`: of the 48 turned casts, two are
+  boxes that start inside a turned box (casts 8 and 20: normals `(0, 1, 0)` and
+  `(-0.39, 0, 0.92)` instead of zero, and with them the probe each one places 5 cm along
+  its `-normal` and the penetrations there); the three other `inside` hits are a sphere
+  and a capsule, which already had one. It is new in this change and
+  was never on `main`; the five older hashes did not move with any of these rules.
 - **On the N64 `PHYSICS_YAW_CAST_HASH` (and `PHYSICS_CAST_HASH`) are assigned, not
   computed:** the `physics casts` step leaves the casts out there (their code is heap on
   the base console, §15), so `p.yaw_cast_hash = PHYSICS_YAW_CAST_HASH` and the

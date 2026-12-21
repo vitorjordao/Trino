@@ -14,8 +14,8 @@
 
 use trino_core::physics::{
     self, BakedPhysics, CastShape, CellPart, CellWorld, CharacterController, ControllerConfig,
-    Penetration, Solid, TriggerEvent, TriggerPhase, TriggerTracker, V3, build_parts, grids_size,
-    part_count, penetration_solids, raycast_solids, section_bytes, shape_cast_solids,
+    Penetration, SectionError, Solid, TriggerEvent, TriggerPhase, TriggerTracker, V3, build_parts,
+    grids_size, part_count, penetration_solids, raycast_solids, section_bytes, shape_cast_solids,
     write_section,
 };
 use trino_core::vis::NO_CELL;
@@ -372,4 +372,164 @@ fn the_section_round_trips_bit_for_bit() {
     let mut bad = bytes.clone();
     bad[4] ^= 0x40; // solid count
     assert!(BakedPhysics::parse(&bad).is_err());
+}
+
+/// Turned triggers in three cells (and in none), sorted by cell, the order
+/// `build_parts` wants.
+fn turned_triggers() -> (Vec<Solid>, Vec<u8>) {
+    let t = |c: Vec3, deg: f32, cell: u8| {
+        let s = if deg == 0.0 {
+            Solid::new(Aabb::from_center_half(c, v(2.0, 1.0, 0.5)), 1)
+        } else {
+            Solid::yawed(c, v(2.0, 1.0, 0.5), deg.to_radians(), 2)
+        };
+        (cell, s)
+    };
+    let mut list = vec![
+        t(v(250.0, 1.0, 3.0), 45.0, 3),
+        t(v(10.0, 1.0, 0.0), 0.0, 0),
+        t(v(90.0, 1.0, 5.0), 20.0, 1),
+        t(v(12.0, 1.0, 9.0), 33.0, 0),
+        t(v(0.0, 1.0, 40.0), -12.0, NO_CELL),
+    ];
+    list.sort_by_key(|(c, _)| *c);
+    list.into_iter().map(|(c, s)| (s, c)).unzip()
+}
+
+#[test]
+fn the_section_round_trips_turned_boxes_bit_for_bit() {
+    let (solids, cells) = streamed(true);
+    let turned_solids = solids.iter().filter(|s| s.is_yawed()).count();
+    assert!(turned_solids > 50, "{turned_solids}");
+    let (tr, tcells) = turned_triggers();
+    let (mut u, mut p) = (vec![], vec![]);
+    let built = parts(&solids, &cells, &tr, &tcells, &mut u, &mut p);
+    let meshes = [(1u8, 7u32)];
+    let mut bytes = vec![0u8; section_bytes(built, meshes.len())];
+    assert_eq!(write_section(built, &meshes, &mut bytes), Ok(bytes.len()));
+    let baked = BakedPhysics::parse(&bytes).unwrap();
+    let turned_triggers = tr.iter().filter(|s| s.is_yawed()).count();
+    assert_eq!(turned_triggers, 4);
+    assert_eq!(baked.yawed(), turned_solids + turned_triggers);
+    let (np, ns, nt, _, nu) = baked.counts();
+    let (mut ds, mut dt, mut du) = (
+        vec![Solid::new(Aabb::EMPTY, 0); ns],
+        vec![Solid::new(Aabb::EMPTY, 0); nt],
+        vec![0u16; nu],
+    );
+    let mut dp = vec![BLANK; np];
+    let decoded = baked.decode(&mut ds, &mut dt, &mut du, &mut dp).unwrap();
+    assert_eq!(decoded.len(), built.len());
+    for (a, b) in built.iter().zip(decoded) {
+        assert_eq!(a.solids(), b.solids());
+        assert_eq!(a.triggers, b.triggers);
+        // The turn itself, bit for bit.
+        for (x, y) in a
+            .solids()
+            .iter()
+            .chain(a.triggers)
+            .zip(b.solids().iter().chain(b.triggers))
+        {
+            assert_eq!(x.yaw.axis().0.to_bits(), y.yaw.axis().0.to_bits());
+            assert_eq!(x.yaw.axis().1.to_bits(), y.yaw.axis().1.to_bits());
+            assert_eq!(x.yaw.half().0.to_bits(), y.yaw.half().0.to_bits());
+            assert_eq!(x.yaw.half().1.to_bits(), y.yaw.half().1.to_bits());
+        }
+        match (&a.grid, &b.grid) {
+            (Some(x), Some(y)) => assert_eq!(x.raw(), y.raw()),
+            (None, None) => {}
+            _ => panic!("grid presence differs"),
+        }
+    }
+    assert!(
+        decoded
+            .iter()
+            .any(|p| p.triggers.iter().any(|t| t.is_yawed()))
+    );
+    // Every truncation fails (a cut table is not a short table).
+    for cut in 0..bytes.len() {
+        assert!(BakedPhysics::parse(&bytes[..cut]).is_err(), "cut {cut}");
+    }
+    // The table's records: u32 index, 4 floats; damage each way.
+    let yawed = baked.yawed();
+    let table = bytes.len() - yawed * 20;
+    let damaged = |edit: &dyn Fn(&mut Vec<u8>)| {
+        let mut b = bytes.clone();
+        edit(&mut b);
+        BakedPhysics::parse(&b).err()
+    };
+    let total = (ns + nt) as u32;
+    // An index out of range.
+    assert_eq!(
+        damaged(&|b| b[table..table + 4].copy_from_slice(&total.to_le_bytes())),
+        Some(SectionError::BadYaw)
+    );
+    // Descending or equal indices: the second record points at index 0.
+    let second = table + 20;
+    assert_eq!(
+        damaged(&|b| b[second..second + 4].copy_from_slice(&0u32.to_le_bytes())),
+        Some(SectionError::BadYaw)
+    );
+    // A float that is not finite.
+    for f in [f32::NAN, f32::INFINITY] {
+        for field in 0..4 {
+            let at = table + 4 + field * 4;
+            assert_eq!(
+                damaged(&|b| b[at..at + 4].copy_from_slice(&f.to_bits().to_le_bytes())),
+                Some(SectionError::BadYaw)
+            );
+        }
+    }
+    // A record count the bytes do not hold.
+    assert_eq!(
+        damaged(&|b| b[2..4].copy_from_slice(&(yawed as u16 + 1).to_le_bytes())),
+        Some(SectionError::Truncated)
+    );
+}
+
+#[test]
+fn a_section_without_turns_is_the_v9_section() {
+    // Everything aligned: the header's second `u16` stays 0 and the bytes
+    // are what v9 wrote, so a v9 blob parses as a v10 one without turns.
+    let (solids, cells) = streamed(false);
+    let (tr, tcells) = turned_triggers();
+    let aligned: Vec<Solid> = tr.iter().map(|t| Solid::new(t.aabb, t.layer)).collect();
+    let (mut u, mut p) = (vec![], vec![]);
+    let built = parts(&solids, &cells, &aligned, &tcells, &mut u, &mut p);
+    let mut bytes = vec![0u8; section_bytes(built, 0)];
+    write_section(built, &[], &mut bytes).unwrap();
+    assert_eq!(&bytes[2..4], &[0, 0]);
+    let baked = BakedPhysics::parse(&bytes).unwrap();
+    assert_eq!(baked.yawed(), 0);
+    // A decoded v9 section carries no turns.
+    let (np, ns, nt, _, nu) = baked.counts();
+    let (mut ds, mut dt, mut du) = (
+        vec![Solid::new(Aabb::EMPTY, 0); ns],
+        vec![Solid::new(Aabb::EMPTY, 0); nt],
+        vec![0u16; nu],
+    );
+    let mut dp = vec![BLANK; np];
+    let decoded = baked.decode(&mut ds, &mut dt, &mut du, &mut dp).unwrap();
+    assert!(
+        decoded
+            .iter()
+            .all(|p| p.solids().iter().all(|s| !s.is_yawed()))
+    );
+}
+
+#[test]
+fn more_turned_boxes_than_the_header_counts_are_refused_at_the_bake() {
+    let turned = vec![Solid::yawed(Vec3::ZERO, v(1.0, 1.0, 1.0), 0.5, 1); 65_536];
+    let part = CellPart {
+        cell: 0,
+        base: 0,
+        grid: None,
+        trigger_base: 0,
+        triggers: &turned,
+    };
+    let mut out = vec![0u8; section_bytes(&[part], 0)];
+    assert_eq!(
+        write_section(&[part], &[], &mut out),
+        Err(SectionError::Buffer)
+    );
 }

@@ -183,7 +183,7 @@ fn queries_answer_like_the_engine() {
 #[test]
 fn cells_stream_their_physics() {
     // The interior: a part per room and the outer walls in none, and the
-    // bytes its baked physics section (TSCN v9) takes.
+    // bytes its baked physics section (TSCN v10) takes.
     let o = xtask(&["physics", "check", "scenes/interior.scene.ron", "--json"]);
     assert!(o.status.success(), "{}{}", text(&o.stdout), text(&o.stderr));
     let s = &json(&o)["scenes"][0];

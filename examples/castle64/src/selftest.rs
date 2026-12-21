@@ -7634,7 +7634,9 @@ pub fn physics_cells(host: &mut dyn GroupHost) -> Result<CellsProbe, &'static st
         .blob(INTERIOR)
         .ok_or("physics cells: interior")?;
     let scene = BakedScene::parse(bytes).map_err(|_| "physics cells: interior")?;
-    let section = scene.physics().ok_or("physics cells: no TSCN v9 section")?;
+    let section = scene
+        .physics()
+        .ok_or("physics cells: no TSCN physics section")?;
     let blank = Solid::new(Aabb::EMPTY, 0);
     let mut solids = [blank; 16];
     let mut triggers = [blank; 4];

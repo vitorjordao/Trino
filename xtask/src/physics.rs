@@ -9,7 +9,7 @@
 //!   and the collision-triangle budget per platform (`Caps::
 //!   max_collision_tris`). Non-zero exit on an error.
 //!   Since #115 also each cell's physics (solids, triggers, meshes, its
-//!   grid) and the bytes of the scene's baked physics section (TSCN v9).
+//!   grid) and the bytes of the scene's baked physics section (TSCN v10).
 //! - `physics query <scene.ron> --ray x,y,z dx,dy,dz [--max m]`,
 //!   `--cast sphere:r|capsule:r,h|box:x,y,z x,y,z x,y,z`,
 //!   `--overlap x,y,z hx,hy,hz`, `--drop x,y,z [--character r,h,slope,step]

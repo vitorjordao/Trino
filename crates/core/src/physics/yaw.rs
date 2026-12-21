@@ -115,7 +115,6 @@ impl Yaw {
 
     /// A turn as stored in a baked record: the four floats as they are,
     /// `None` unless all are finite.
-    #[allow(dead_code)] // used from slice 2 on
     pub(crate) fn from_raw(ax: f32, az: f32, half_x: f32, half_z: f32) -> Option<Yaw> {
         (ax.is_finite() && az.is_finite() && half_x.is_finite() && half_z.is_finite()).then_some(
             Yaw {

@@ -14,6 +14,7 @@ exists? [FEATURES.md](FEATURES.md).
 [a model](#draw-a-model-with-modelparams) · [camera and light](#camera-and-light-every-frame) ·
 [sound and music](#play-a-sound-and-music) · [input](#read-input) · [saving](#save-progress) ·
 [a scene](#load-a-scene-at-run-time) · [character controller](#move-a-character-with-the-controller) ·
+[push a body out](#push-a-body-out-of-what-moved-into-it) ·
 [animation graph](#play-an-animation-graph) · [UI screen](#drive-a-ui-screen-from-code) ·
 [Localizer](#translate-with-localizer) · [per platform](#behave-differently-per-platform)
 
@@ -348,6 +349,36 @@ self.standing_mover = rep.standing_on.and_then(|i| solids[i].mover);
 
 `CharacterController<Fx>` runs the same code in Q16.16 for integer-deterministic sims;
 `cargo xtask physics query <scene> --drop x,y,z` answers what a body would land on.
+
+### Push a body out of what moved into it
+
+The controller resolves a body against what it walks into; it does not look at what
+moves *into* the body (a door that swings shut, a platform that rises, a crate a game
+drops on it). `World::penetration` answers that: every solid the shape overlaps, with
+the unit `normal` out of the solid and the `depth` to move along it (the shortest way, per
+solid; a box turned about Y pushes along its own face). Several overlapping solids are
+yours to resolve: take the deepest, move, ask again. Four rounds settle a corner.
+
+<!-- snippet: crates/core/tests/physics_penetration.rs#push-out -->
+```rust
+let mut found = [Penetration {
+    index: 0,
+    normal: Vec3::ZERO,
+    depth: 0.0,
+}; 8];
+for _ in 0..4 {
+    let n = world.penetration(shape, at, LAYER_ALL, &mut found);
+    let Some(hit) = deepest(&found[..n.min(found.len())]) else {
+        break;
+    };
+    at += hit.normal * (hit.depth + 0.001);
+}
+```
+
+Move by the depth plus a small skin (a move of exactly `depth` only touches). A
+one-way box never pushes. Against a mesh use `penetration_meshes` (the deepest triangle
+of each mesh; it pushes toward the triangle's front). `cargo xtask physics query <scene>
+--penetration capsule:0.3,1.2 x,y,z` prints the contacts and the deepest from the shell.
 
 ### Play an animation graph
 

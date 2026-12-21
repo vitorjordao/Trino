@@ -496,6 +496,25 @@ verified by `crates/core/tests/physics_{world,controller}.rs` and the self-test'
     - concrete trait impls instead of generics shared by several crates;
     - no `sort_unstable` on small buffers;
     - no big `static` templates (`ShowcaseGame::write_blank`).
+- **Turned boxes (#181, ADR 0035 §16–§24):** `Solid::yaw` holds a box's turn about Y, and
+  `Solid::aabb` stays its *bounds* (today's bits).
+  - Every exact query moves the query into the box's frame (`Yaw::to_local`,
+    `dir_to_local`), runs the aligned test and turns the normal back, **after** a bounds
+    test: that cut is what keeps the grid equal to the scan, since a grid lists a solid
+    by its bounds. `cast_yawed` refuses when the swept bounds do not touch the solid's.
+  - `box_turn` classifies a matrix (`Aligned`, `Yawed`, `Tilted`, `Sheared`); a quarter
+    turn is `Aligned` (`YAW_EPS` 1e-4: the core's `sin(π)` is ~1e-6).
+  - The controller, `Surface<S>` and `cells_under` read the bounds on purpose: do not
+    route a turned solid through `MeshQuery` or the controller without a new surface
+    kind (it has no ceiling).
+  - Penetration (`penetration.rs`): `Some` exactly when `overlaps_shape` is true; ties in a
+    fixed axis order; meshes one contact each; a triangle pushes toward its front.
+    `ShapeHit` stays as it is (`PHYSICS_CAST_HASH` hashes its fields).
+  - The new tests compare two engine paths with `==` and analytic numbers with 2e-3, and
+    the self-test's `physics` step turns the venue **in the same array** (the N64's
+    stack) and fails the base console past 2x scanned / 3x gridded rays.
+  - The console numbers (ADR §23) need `cargo xtask test n64|3ds`; without the toolchains
+    say so in the report and leave the cells "not measured".
 - **Generic over `Scalar` (`f32` / `Fx`)**: only the instantiations a game uses are
   compiled, so castle64 pays for `f32` only.
   - Range: Fx products must fit in ±32 767, so keep fixed-point levels small or scaled.

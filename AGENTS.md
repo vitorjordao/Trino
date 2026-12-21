@@ -1261,6 +1261,26 @@ since #122.
     `0x5d3c8f29`; the N64 runs the Fx part only) and `physics cells` (the interior's rooms
     streamed with real groups, `0x9974afd8`; the venue's load timed).
 
+- **Physics 2.2 (2026-12-21, ADR 0035 §16–§24, GitHub #181):**
+  - **Turned boxes:** a `Box` under a turn about Y alone (`box_turn`, `Yaw`) is exact in
+    rays, shape casts, overlaps and triggers (`Solid` has `yaw`, 44 bytes; `Solid::yawed`,
+    `Solid::with_yaw`); a tilted or sheared box, a sphere and a capsule collide as their
+    bounding box, a ramp turned off the axes as its nearest direction.
+  - **Penetration:** `penetration` on `Solid`, `StaticWorld`, `World`, `CellWorld` and
+    `MeshInstance` (`penetration_meshes`), `deepest`: the unit normal out and the depth
+    (`docs/COOKBOOK.md` › push a body out). `ShapeHit` did not change.
+  - **The controller still collides with the bounds** (both scalars); nothing is new in
+    `Fx`.
+  - **TSCN v10:** the physics section stores each turned box's axis and halves; v9 and v8
+    blobs still load.
+  - **Tools:** `Collider::path`; `physics check` lists each collider's path (`yawed`,
+    `bounds: tilted|sheared|round|ramp_off_axis`), `physics query --penetration`, the
+    editor draws turned prisms and words the path in the Inspector.
+  - **Self-test:** the `physics` step's turned venue (`PHYSICS_YAW_HASH`, the
+    `TRINO_PHYSICS_YAW_COST:` line) and the `physics casts` step's turned casts
+    (`PHYSICS_YAW_CAST_HASH`, not on the N64). Pinned from the PC run; the five older
+    hashes did not move.
+
 - **Gamepad families (2026-10-19, #86 item 7, ADR 0028):** `trino_core::pad` —
   `PadFamily { Xbox, PlayStation, Nintendo, EightBitDo, Generic }` detected from USB ids
   then the name (`PadFamily::detect`; the PC's gilrs glue copies them through
@@ -1599,8 +1619,8 @@ cargo xtask scene check   # validate scenes/prefabs/materials (text-first loop)
 cargo xtask scene export [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] <scene.ron> <out.rs>   # scene -> no_std Rust data (that platform's variants)
 cargo xtask scene budget <scene.ron> [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] [--stereo] [--json]   # per-console frame: draws, tris, N64 CPU/RSP, off-RSP reasons, PC GPU split, unseen draws, a tier's RAM/cores; --stereo: the 3DS's two eyes
 cargo xtask model inspect <file> [--json]       # bake a model like the engine; art gate
-cargo xtask physics check [scene.ron ..] [--json]                    # colliders: overlaps, unnamed triggers, layers, mesh collision, per-platform budget
-cargo xtask physics query <scene.ron> --ray x,y,z dx,dy,dz | --drop x,y,z | --overlap c h | --cast sphere:r a b [--json]   # what the engine's queries answer
+cargo xtask physics check [scene.ron ..] [--json]                    # colliders: each one's path (turned, bounds-only), overlaps, unnamed triggers, layers, mesh collision, per-platform budget
+cargo xtask physics query <scene.ron> --ray x,y,z dx,dy,dz | --drop x,y,z | --overlap c h | --cast sphere:r a b | --penetration sphere:r|capsule:r,h|box:h x,y,z [--json]   # what the engine's queries answer; --penetration: every contact and the deepest
 cargo xtask physics layers [add|remove <name> | set <a> <b> on|off] [--json]   # assets/physics.ron (the editor's Project › Physics)
 cargo xtask texture inspect <sprites/x> [--platform pc|n64|3ds] [--json]   # format (auto: why), candidates, bytes, PSNR, memory share
 cargo xtask texture report [--platform pc|n64|3ds] [--json]                # every texture, biggest first, totals vs RGBA8
@@ -1771,6 +1791,26 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **`Solid::aabb` is the bounds, not "the box".** A turned box (`Solid::yaw`) keeps
+  `Collider::world_aabb`'s bits there on purpose: the grid, `grid_cell_size`, the
+  controller and `cells_under` read it. Every exact test starts with the bounds test (a
+  turned box is its turned shape *cut by* its bounds), which is what keeps the grid equal
+  to the scan; do not "simplify" that cut away or recompute the bounds.
+- **The core's `sin(π)` is ~1e-6, not 0, and its `sin`/`cos` are ~1e-3 off.** A quarter
+  turn must fold to an aligned box (`YAW_EPS`, 1e-4) or it becomes a box "turned by
+  0.0001°" and moves bits everywhere; tests against analytic angles use 2e-3 (5e-3 with
+  a scale), tests comparing two engine paths use `==`, and never assert the halves' order
+  at exactly 45°.
+- **"Touches" is exact in arithmetic, not in `f32`.** A shape moved by exactly a
+  penetration's `depth` can still overlap by ~1e-6 (the normal comes from the core's
+  `sqrt`): move by `depth` plus a skin, as the controller does.
+- **A turned collider must not reach the engine's controller "while you are there".**
+  `From<&Solid> for Surface<f32>` stays the bounds; `MeshQuery` has no ceiling, so a
+  turned beam routed through it would be entered from below. It is a separate issue (ADR
+  0035 §24).
+- **Physics `Solid` is 44 bytes now.** castle64's `physics` step holds `[Solid; 500]` on
+  the N64's stack: reuse one array for the turned venue (`venue_yawed(&mut solids)`)
+  instead of a second one.
 - **`cargo run -p <crate>` fails on a crate with several binaries** and no `default-run`
   ("could not determine which binary to run"): a game's desktop crate often holds its
   tools too. Whatever runs a project's game names the binary (`ship::pc_bin`,

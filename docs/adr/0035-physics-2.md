@@ -503,7 +503,12 @@ Measured before deciding:
   - `Tilted` (pitch or roll) and `Sheared` (a turn under a non-uniform parent scale):
     the bounding box, as before. `physics check` names them (§22).
 - **From code:** `Solid::yawed(center, half, yaw_radians, layer)` for a game's moving
-  solids (the same sense as `transform.rot.y`), and `Solid::with_yaw`.
+  solids (the same sense as `transform.rot.y`), and `Solid::with_yaw` (a ramp and
+  `Yaw::NONE` leave the solid as it is). The core's `sin` and `cos` are polynomials
+  (~1e-3 off, `sin(π)` is ~1e-6, not 0): hence the `1e-4` tolerance above, and tests
+  against analytic numbers use 2e-3 (5e-3 for halves under a scale), while tests that
+  compare two engine paths (grid against scan, BVH against brute force, baked against
+  gathered) stay `==`.
 - **Ramps, spheres and capsules as level solids** are untouched: a ramp turns to the
   nearest world direction (§4), round colliders are their box (the module's rule).
 - **The controller** converts a `Solid` by its bounds, as before, on both scalars. Its
@@ -587,7 +592,10 @@ Y-capsule's axis are unchanged.
 - **Box against a box.** Each separating axis `n` gives two candidates, `+n` with
   `depth = R − d·n` and `−n` with `R + d·n` (`R` the sum of both boxes' radii along `n`,
   `d` the centres' difference). The smallest wins. Aligned: three axes (the six faces).
-  Turned: §18's five. The penetration depth of two convex shapes is reached on a face
+  Turned: §18's five. Aligned or turned, the radii along X, Y and Z are the shape's plus
+  the solid's bounds' halves (as the cast, §18), and `d` is taken from the bounds'
+  centre: one formulation for both, equal to the aligned faces for an aligned solid.
+  The penetration depth of two convex shapes is reached on a face
   of their Minkowski difference, and those faces' normals are exactly these axes, so it
   is the minimum translation.
 - **Ties, and a centre exactly inside:** candidates are compared with `<` in a fixed
@@ -634,7 +642,8 @@ Y-capsule's axis are unchanged.
 - **A scene without a turned box bakes the same bytes as v9 but for the version
   word.** A test pins the interior scene's section (its FNV from before the change).
 - **Validation at parse:** the table fits, indices ascend and are in range, the four
-  floats are finite. A damaged record cannot index anything: the tests are arithmetic.
+  floats are finite (`SectionError::BadYaw` otherwise). The bake refuses more than
+  65 535 turned boxes (`SectionError::Buffer`), the header's `u16`. A damaged record cannot index anything: the tests are arithmetic.
   The existing fuzz target (`physics_section`) covers it and calls the new queries.
 
 ### 21. Determinism and the contracts
@@ -658,6 +667,8 @@ Y-capsule's axis are unchanged.
     and penetrations against turned boxes, a ramp and the rock. It runs where §15's
     casts run (PC, the Web, Azahar). On the N64 it is left out for the same reason
     unless the base console's heap gate still passes with it.
+  Both are pinned from the PC's run (`0x3c33356c`, `0x55304d43`). They are claimed for
+  other targets only where an emulator has printed them (§23).
 - **`f32` against `Fx`:** nothing new to compare (§18).
 
 ### 22. Tools and the editor
@@ -667,9 +678,17 @@ Y-capsule's axis are unchanged.
   `sheared`, `round`, `ramp turned off the axes`), and counts them (`paths` in
   `--json`). `bounds: tilted` and `sheared` are warnings that name the fix (a `Ramp`,
   or a `Mesh` prism). A `yawed` solid carries the note that the engine's controller
-  meets its bounds. The "overlapping static solids" check tests turned boxes exactly.
-- **`physics query`**: `--ray`, `--cast` and `--overlap` answer with turned boxes;
-  `--penetration <shape> x,y,z` lists the contacts and the deepest.
+  meets its bounds (a turned trigger does not carry it; a `bounds: round` collider is
+  not a warning). The source of the label is `Collider::path` in the core
+  (`ColliderPath`, `BoundsReason`), so the CLI and the editor cannot disagree with
+  `world_solid`. The "overlapping static solids" check tests two solids by their
+  turned footprints (a separating-axis test, reporting the depth in metres) when either
+  is turned: the bounds' volume called a ring of turned boxes overlapping at every
+  joint.
+- **`physics query`**: `--ray`, `--cast` and `--overlap` answer with turned boxes (a
+  turned solid is `"kind": "yawed"`, a turned trigger answers by its footprint);
+  `--penetration <shape> x,y,z` lists the contacts (solids by grid order, then the
+  deepest triangle of each mesh) and the deepest.
 - **The editor** draws a turned collider as its turned box and a `bounds` one as its
   bounding box in the warning colour (it drew world boxes). The Inspector shows the
   path under Collider.
@@ -687,6 +706,28 @@ Y-capsule's axis are unchanged.
   - the base console's heap gate (`check_heap`, 128 KB) passes.
 - **Also reported:** `size_of::<Solid>()`, the self-test ELF's `.text` against main's,
   the cast and penetration times on Azahar.
+
+**The table.** Times are microseconds for 64 rays (scanned, gridded) and 64 box overlaps
+over the 500-solid venue; `Solid` is 44 bytes (28 before). The PC column is one run on
+the authoring machine (a Linux desktop, the optimized dev profile of `cargo test -p
+xtask --test engine_checks physics_steps`), so it is a sanity check of the ratios, not a
+benchmark.
+
+| | aligned venue (PC) | turned venue (PC) | N64 base | N64 + Pak | New 3DS | Old 3DS |
+|---|---|---|---|---|---|---|
+| 64 rays, scanned | 389 | 291 | not measured (no console toolchain on the authoring machine) | not measured | not measured | not measured |
+| 64 rays, gridded | 26 | 26 | not measured | not measured | not measured | not measured |
+| 64 box overlaps, gridded | (not timed) | 22 | not measured | not measured | not measured | not measured |
+| rays hitting a turned solid | | 27 of 64 | not measured | not measured | not measured | not measured |
+| `size_of::<Solid>()` | 28 | 44 | 44 by the same layout; not measured on the target | | | |
+| `.text` against main, the heap gate (`check_heap`), §15's rows, cast and penetration times on Azahar | | | not measured | not measured | not measured | not measured |
+
+The N64 gate of this section (the self-test fails at 2x scanned and 3x gridded rays
+against the aligned venue) is compiled for `target_os = "none"` and has not run: no
+`trino-n64` image, no devkitPro and no emulator image were present, and none was
+installed. The 8-layout sweep (`TRINO_N64_TEXT_PAD`) did not run either. Before the
+console hashes are claimed, run `cargo xtask test n64` with both `--expansion-pak`
+values, `cargo xtask test 3ds --new3ds both`, and fill the cells.
 
 ### 24. Not in this change
 

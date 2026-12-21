@@ -632,3 +632,63 @@ fn a_corner_settles_in_four_rounds() {
         assert!(close(c.x, 2.0 - r, 1e-3) && close(c.y, half, 1e-3), "{c:?}");
     }
 }
+
+/// The game's resolve loop for a body something moved into
+/// (docs/COOKBOOK.md): a beam turned 30° is dropped onto a capsule, and the
+/// loop moves it out the short way, along the beam's own face.
+#[test]
+fn the_resolve_loop_pushes_a_body_out_of_a_moved_box() {
+    let floor = [Solid::new(
+        Aabb::new(v(-10.0, -1.0, -10.0), v(10.0, 0.0, 10.0)),
+        1,
+    )];
+    let (mut starts, mut refs) = ([0u16; 16], [0u16; 16]);
+    let statics = StaticWorld::build(&floor, 10.0, &mut starts, &mut refs).unwrap();
+    let beam = [Solid::yawed(
+        v(0.6, 1.0, 0.0),
+        v(2.0, 1.0, 0.5),
+        30.0f32.to_radians(),
+        1,
+    )];
+    let world = World {
+        statics,
+        dynamics: &beam,
+    };
+    let shape = K;
+    let body = v(0.2, 0.6, 0.1);
+    assert!(
+        world.penetration(shape, body, LAYER_ALL, &mut []) > 0,
+        "the beam is on the body"
+    );
+    let mut at = body;
+    // snippet: push-out
+    let mut found = [Penetration {
+        index: 0,
+        normal: Vec3::ZERO,
+        depth: 0.0,
+    }; 8];
+    for _ in 0..4 {
+        let n = world.penetration(shape, at, LAYER_ALL, &mut found);
+        let Some(hit) = deepest(&found[..n.min(found.len())]) else {
+            break;
+        };
+        at += hit.normal * (hit.depth + 0.001);
+    }
+    // snippet: end
+    assert_eq!(
+        world.penetration(shape, at, LAYER_ALL, &mut found),
+        0,
+        "settled: {at:?}"
+    );
+    // Out along the beam's face (its local Z axis, (sin 30°, cos 30°) in
+    // XZ), a short move and not up over the beam.
+    let moved = at - body;
+    assert!(close(moved.y, 0.0, 2e-3), "{moved:?}");
+    let along_face = moved.x * 0.5 + moved.z * 0.866;
+    assert!(close(
+        along_face.abs(),
+        (moved.x * moved.x + moved.z * moved.z).sqrt(),
+        5e-3
+    ));
+    assert!(moved.x * moved.x + moved.z * moved.z < 1.0, "{moved:?}");
+}

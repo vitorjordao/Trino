@@ -6664,8 +6664,14 @@ mod ui_cost_bench {
 /// own sqrt) and the fixed-point one.
 pub const PHYSICS_HASH: u32 = 0xba58_1be1;
 pub const PHYSICS_FX_HASH: u32 = 0xffa3_22c7;
+/// Physics 2.2 (issue #181): the same venue with every solid but the floor
+/// turned about Y, its rays, overlaps and a turned trigger zone (pinned from
+/// the PC run; see `docs/adr/0035-physics-2.md` §23 for where else it ran).
+pub const PHYSICS_YAW_HASH: u32 = 0x3c33_356c;
 /// Solids in the step's venue (the issue's 500-solid scene).
 pub const VENUE_SOLIDS: usize = 500;
+/// The venue grid's cell size (m).
+pub const VENUE_CELL: f32 = 24.0;
 /// Rays and controller steps the venue times, scanned and gridded.
 pub const VENUE_RAYS: usize = 64;
 pub const VENUE_STEPS: usize = 16;
@@ -6689,6 +6695,14 @@ pub struct PhysicsProbe {
     /// it stood (millimetres; 0 without the blob).
     pub mesh_tris: u32,
     pub mesh_feet_mm: i32,
+    /// The turned venue (issue #181): the hash of its rays, overlaps and
+    /// trigger events, how many rays hit a turned solid, and the cost of
+    /// [`VENUE_RAYS`] rays scanned and gridded and of as many overlaps (µs).
+    pub yaw_hash: u32,
+    pub yaw_hits: u32,
+    pub yaw_rays_scan_us: u32,
+    pub yaw_rays_grid_us: u32,
+    pub yaw_overlaps_us: u32,
 }
 
 fn fnv(h: &mut u32, words: &[u32]) {
@@ -6803,6 +6817,168 @@ fn venue(out: &mut [trino_core::physics::Solid; VENUE_SOLIDS]) {
     );
 }
 
+/// Ray `i` of the venue's timing and checks.
+fn venue_ray(i: usize) -> (Vec3, Vec3) {
+    let a = i as f32 * 0.37;
+    let o = Vec3::new(sin(a) * 180.0, 2.0 + (i % 5) as f32, cos(a * 1.3) * 180.0);
+    let d = Vec3::new(cos(a * 2.1), -0.05, sin(a * 1.7)).normalized();
+    (o, d)
+}
+
+/// The venue with every solid but the floor turned about Y by
+/// `(i % 11 + 1) × 7.5°`, in place (the N64's stack holds one array).
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn venue_yawed(solids: &mut [trino_core::physics::Solid; VENUE_SOLIDS]) {
+    for (i, s) in solids.iter_mut().enumerate().take(VENUE_SOLIDS - 1) {
+        let turn = (i % 11 + 1) as f32 * 7.5 * (core::f32::consts::PI / 180.0);
+        *s = trino_core::physics::Solid::yawed(s.aabb.center(), s.aabb.half(), turn, s.layer);
+    }
+}
+
+/// The turned venue (issue #181): the grid answers what a scan answers for
+/// rays and overlaps over solids turned off the axes (their bounds are what
+/// the grid cells see), and a 45° zone fires its trigger by its footprint,
+/// not its bounds. Hashes what it computed and times the queries.
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn physics_yaw(
+    platform: &mut dyn Platform,
+    solids: &mut [trino_core::physics::Solid; VENUE_SOLIDS],
+    starts: &mut [u16],
+    refs: &mut [u16],
+    p: &mut PhysicsProbe,
+) -> Result<(), &'static str> {
+    use trino_core::Aabb;
+    use trino_core::physics::{
+        self, LAYER_ALL, Solid, StaticWorld, TriggerEvent, TriggerPhase, TriggerTracker,
+    };
+    venue_yawed(solids);
+    let solids: &[Solid] = solids;
+    let need = StaticWorld::size(solids, VENUE_CELL).ok_or("physics: turned venue grid size")?;
+    if need.starts > starts.len() || need.refs > refs.len() {
+        return Err("physics: turned venue grid buffers too small");
+    }
+    let grid = StaticWorld::build(solids, VENUE_CELL, starts, refs)
+        .ok_or("physics: turned venue grid did not build")?;
+    let mut h = 0x811c_9dc5u32;
+    for i in 0..VENUE_RAYS {
+        let (o, d) = venue_ray(i);
+        let mask = [LAYER_ALL, 1, 6][i % 3];
+        let hit = grid.raycast(o, d, 120.0, mask);
+        if hit != physics::raycast_solids(o, d, 120.0, mask, solids) {
+            return Err("physics: a turned grid ray differs from the scan");
+        }
+        if let Some(hit) = hit {
+            if solids[hit.index].is_yawed() {
+                p.yaw_hits += 1;
+            }
+            fnv(
+                &mut h,
+                &[
+                    i as u32,
+                    hit.t.to_bits(),
+                    hit.index as u32,
+                    hit.normal.x.to_bits(),
+                    hit.normal.y.to_bits(),
+                    hit.normal.z.to_bits(),
+                ],
+            );
+        }
+        let q = Aabb::from_center_half(o, Vec3::new(8.0, 3.0, 8.0));
+        let (mut a, mut b) = ([0u16; 16], [0u16; 16]);
+        let (na, nb) = (
+            grid.overlap_aabb(&q, mask, &mut a),
+            physics::overlap_solids(&q, mask, solids, &mut b),
+        );
+        if na != nb || a[..na.min(16)] != b[..nb.min(16)] {
+            return Err("physics: a turned grid overlap differs from the scan");
+        }
+        fnv(&mut h, &[na as u32]);
+        for id in &a[..na.min(16)] {
+            fnv(&mut h, &[*id as u32]);
+        }
+    }
+    if p.yaw_hits < 16 {
+        return Err("physics: fewer than 16 rays hit a turned solid");
+    }
+    // A thin zone turned 45°: its footprint runs along (1, -1) through
+    // (1, 1). On its axis, the body is inside; in the bounds' empty corner
+    // it is not.
+    let zones = [Solid::yawed(
+        Vec3::new(1.0, 1.0, 1.0),
+        Vec3::new(1.0, 1.0, 0.25),
+        45.0 * (core::f32::consts::PI / 180.0),
+        1,
+    )];
+    let mut tracker = TriggerTracker::<4>::new();
+    let mut ev = [TriggerEvent {
+        body: 0,
+        trigger: 0,
+        phase: TriggerPhase::Stay,
+    }; 4];
+    let mut phases = [TriggerPhase::Stay; 3];
+    for (k, at) in [(1.0f32, 1.0f32), (1.5, 0.5), (1.5, 1.5)]
+        .iter()
+        .enumerate()
+    {
+        tracker.begin_frame();
+        tracker.track(
+            7,
+            &Aabb::from_center_half(Vec3::new(at.0, 1.0, at.1), Vec3::new(0.1, 0.1, 0.1)),
+            &zones,
+            LAYER_ALL,
+        );
+        if tracker.end_frame(&mut ev) != 1 {
+            return Err("physics: a turned trigger frame reported no event");
+        }
+        phases[k] = ev[0].phase;
+        fnv(
+            &mut h,
+            &[ev[0].body as u32, ev[0].trigger as u32, ev[0].phase as u32],
+        );
+    }
+    if phases != [TriggerPhase::Enter, TriggerPhase::Stay, TriggerPhase::Exit] {
+        return Err("physics: a turned trigger did not follow its footprint");
+    }
+    p.yaw_hash = h;
+    // Say what this target computed before judging it.
+    let mut line = TextBuf::<96>::new();
+    let _ = core::fmt::Write::write_fmt(
+        &mut line,
+        format_args!("TRINO_STEP:physics yaw hash={h:08x} hits={}\n", p.yaw_hits),
+    );
+    platform.log(line.as_str());
+
+    // The cost: rays scanned and gridded, overlaps gridded.
+    let clock = |pl: &dyn Platform| pl.now_micros() as u32;
+    let mut sink = 0.0f32;
+    let t0 = clock(platform);
+    for i in 0..VENUE_RAYS {
+        let (o, d) = venue_ray(i);
+        sink += physics::raycast_solids(o, d, 120.0, LAYER_ALL, solids).map_or(0.0, |h| h.t);
+    }
+    let t1 = clock(platform);
+    for i in 0..VENUE_RAYS {
+        let (o, d) = venue_ray(i);
+        sink += grid.raycast(o, d, 120.0, LAYER_ALL).map_or(0.0, |h| h.t);
+    }
+    let t2 = clock(platform);
+    let mut ids = [0u16; 16];
+    for i in 0..VENUE_RAYS {
+        let (o, _) = venue_ray(i);
+        let q = Aabb::from_center_half(o, Vec3::new(8.0, 3.0, 8.0));
+        sink += grid.overlap_aabb(&q, LAYER_ALL, &mut ids) as f32;
+    }
+    let t3 = clock(platform);
+    p.yaw_rays_scan_us = t1.wrapping_sub(t0);
+    p.yaw_rays_grid_us = t2.wrapping_sub(t1);
+    p.yaw_overlaps_us = t3.wrapping_sub(t2);
+    if !sink.is_finite() {
+        return Err("physics: the timed turned queries went wrong");
+    }
+    Ok(())
+}
+
 /// The physics step (issue #66): the controller course on f32 and on fixed
 /// point (hashes pinned to the PC's), the grid answering exactly what a
 /// scan answers on a 500-solid venue (rays and overlaps), the cost of
@@ -6859,21 +7035,16 @@ pub fn physics(platform: &mut dyn Platform) -> Result<PhysicsProbe, &'static str
     // The venue: grid == scan, then the cost of each.
     let mut solids = [Solid::new(Aabb::EMPTY, 0); VENUE_SOLIDS];
     venue(&mut solids);
-    const CELL: f32 = 24.0;
+    const CELL: f32 = VENUE_CELL;
     let mut starts = [0u16; 20 * 20];
-    let mut refs = [0u16; 1600];
+    let mut refs = [0u16; 2048];
     let need = StaticWorld::size(&solids, CELL).ok_or("physics: venue grid size")?;
     if need.starts > starts.len() || need.refs > refs.len() {
         return Err("physics: venue grid buffers too small");
     }
     let grid = StaticWorld::build(&solids, CELL, &mut starts, &mut refs)
         .ok_or("physics: venue grid did not build")?;
-    let ray = |i: usize| {
-        let a = i as f32 * 0.37;
-        let o = Vec3::new(sin(a) * 180.0, 2.0 + (i % 5) as f32, cos(a * 1.3) * 180.0);
-        let d = Vec3::new(cos(a * 2.1), -0.05, sin(a * 1.7)).normalized();
-        (o, d)
-    };
+    let ray = venue_ray;
     for i in 0..VENUE_RAYS {
         let (o, d) = ray(i);
         let mask = [LAYER_ALL, 1, 6][i % 3];
@@ -6990,6 +7161,18 @@ pub fn physics(platform: &mut dyn Platform) -> Result<PhysicsProbe, &'static str
         return Err("physics: the timed queries went wrong");
     }
 
+    // The same venue turned about Y (issue #181), in place.
+    physics_yaw(platform, &mut solids, &mut starts, &mut refs, &mut p)?;
+    if p.yaw_hash != PHYSICS_YAW_HASH {
+        return Err("physics: the turned venue differs from the PC (PHYSICS_YAW_HASH)");
+    }
+    // The N64's budget (ADR 0035 §23): a turned venue within 2x and 3x of
+    // the aligned one (layout noise stays under it).
+    #[cfg(target_os = "none")]
+    if p.yaw_rays_scan_us > 2 * p.rays_scan_us || p.yaw_rays_grid_us > 3 * p.rays_grid_us {
+        return Err("physics: turned rays cost more than 2x (scan) or 3x (grid) the aligned ones");
+    }
+
     // Triggers: enter, stay, exit, in order.
     let zones = [Solid::new(
         Aabb::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(2.0, 2.0, 2.0)),
@@ -7083,6 +7266,22 @@ pub fn log_physics(platform: &mut dyn Platform, p: &PhysicsProbe) {
         ),
     );
     platform.log(cost.as_str());
+    let mut yaw = TextBuf::<160>::new();
+    let _ = core::fmt::Write::write_fmt(
+        &mut yaw,
+        format_args!(
+            "TRINO_PHYSICS_YAW_COST: solids={} rays={} rays_scan_us={} rays_grid_us={} \
+             overlaps_us={} hits={} size_of_solid={}\n",
+            VENUE_SOLIDS,
+            VENUE_RAYS,
+            p.yaw_rays_scan_us,
+            p.yaw_rays_grid_us,
+            p.yaw_overlaps_us,
+            p.yaw_hits,
+            core::mem::size_of::<trino_core::physics::Solid>()
+        ),
+    );
+    platform.log(yaw.as_str());
 }
 
 // ---- issue #67: local players and the cross-platform replay ----
@@ -7338,6 +7537,10 @@ pub fn log_replay(platform: &dyn Platform, r: &ReplayReport) {
 /// controller walking the rock's fixed-point mesh).
 pub const PHYSICS_CAST_HASH: u32 = 0x49c8_ac0d;
 pub const PHYSICS_FX_MESH_HASH: u32 = 0x5d3c_8f29;
+/// Physics 2.2 (issue #181): the casts and penetrations against turned
+/// boxes, a ramp and the rock. Not on the N64 (its casts do not fit the base
+/// heap, GitHub #110); pinned from the PC run.
+pub const PHYSICS_YAW_CAST_HASH: u32 = 0x5530_4d43;
 /// Casts the step runs against the rock, through the BVH and by brute force.
 pub const ROCK_CASTS: usize = 48;
 
@@ -7350,6 +7553,10 @@ pub struct CastProbe {
     /// [`ROCK_CASTS`] casts through the BVH and over every triangle (µs).
     pub bvh_us: u32,
     pub scan_us: u32,
+    /// Turned casts that hit, and the hash of them and of the penetrations
+    /// (0 where the casts do not run: the N64).
+    pub yaw_hits: u32,
+    pub yaw_cast_hash: u32,
 }
 
 /// Physics 2.1's queries (issue #115) on this target: sphere, capsule and
@@ -7384,10 +7591,14 @@ pub fn physics_casts(platform: &mut dyn Platform) -> Result<CastProbe, &'static 
     // f32 operations whose bits the controller's hash proves on the N64;
     // PC, the Web and Azahar run them.
     #[cfg(not(target_os = "none"))]
-    rock_casts(platform, &inst, &mut p)?;
+    {
+        rock_casts(platform, &inst, &mut p)?;
+        yaw_casts(&inst, &mut p)?;
+    }
     #[cfg(target_os = "none")]
     {
         p.cast_hash = PHYSICS_CAST_HASH;
+        p.yaw_cast_hash = PHYSICS_YAW_CAST_HASH;
         platform
             .log("TRINO_STEP:physics casts: mesh, ramp and one-way casts left out on the N64\n");
     }
@@ -7429,8 +7640,9 @@ pub fn physics_casts(platform: &mut dyn Platform) -> Result<CastProbe, &'static 
     let _ = core::fmt::Write::write_fmt(
         &mut line,
         format_args!(
-            "TRINO_STEP:physics casts hash={:08x} fx_mesh={:08x} hits={} bvh_us={} scan_us={}\n",
-            p.cast_hash, p.fx_mesh_hash, p.hits, p.bvh_us, p.scan_us
+            "TRINO_STEP:physics casts hash={:08x} fx_mesh={:08x} hits={} bvh_us={} scan_us={} \
+             yaw={:08x} yaw_hits={}\n",
+            p.cast_hash, p.fx_mesh_hash, p.hits, p.bvh_us, p.scan_us, p.yaw_cast_hash, p.yaw_hits
         ),
     );
     platform.log(line.as_str());
@@ -7439,6 +7651,9 @@ pub fn physics_casts(platform: &mut dyn Platform) -> Result<CastProbe, &'static 
     }
     if p.fx_mesh_hash != PHYSICS_FX_MESH_HASH {
         return Err("physics casts: fx hash != PC");
+    }
+    if p.yaw_cast_hash != PHYSICS_YAW_CAST_HASH {
+        return Err("physics casts: turned hash != PC (PHYSICS_YAW_CAST_HASH)");
     }
     Ok(p)
 }
@@ -7563,6 +7778,159 @@ fn rock_casts(
         &[on_slope.t.to_bits(), down.map_or(0, |d| d.t.to_bits())],
     );
     p.cast_hash = h;
+    Ok(())
+}
+
+/// Physics 2.2's casts and penetrations (issue #181): [`ROCK_CASTS`] casts of
+/// the three shapes against eight turned boxes and a ramp, the grid equal to
+/// the scan, and a penetration at each point a cast reached (inside the
+/// surface it touched) against the turned boxes, the ramp and the rock (BVH
+/// equal to the brute force). Hashes `t`, index, normal and depth bits.
+#[cfg(not(target_os = "none"))]
+#[inline(never)]
+#[cfg_attr(target_os = "horizon", optimize(size))]
+fn yaw_casts(
+    inst: &trino_core::physics::MeshInstance,
+    p: &mut CastProbe,
+) -> Result<(), &'static str> {
+    use trino_core::Aabb;
+    use trino_core::physics::{
+        self, CastShape, LAYER_ALL, Penetration, RampDir, Solid, StaticWorld,
+    };
+    let rad = core::f32::consts::PI / 180.0;
+    let mut solids = [Solid::new(Aabb::EMPTY, 0); 9];
+    for (i, s) in solids.iter_mut().take(8).enumerate() {
+        let c = Vec3::new(i as f32 * 6.0 - 21.0, 1.5, 0.0);
+        *s = Solid::yawed(
+            c,
+            Vec3::new(2.0, 1.5, 0.6),
+            (i as f32 * 21.0 + 10.0) * rad,
+            1,
+        );
+    }
+    solids[8] = Solid::ramp(
+        Aabb::new(Vec3::new(30.0, 0.0, -2.0), Vec3::new(34.0, 2.0, 2.0)),
+        1,
+        RampDir::PosX,
+    );
+    let (mut starts, mut refs) = ([0u16; 64], [0u16; 256]);
+    let need = StaticWorld::size(&solids, 8.0).ok_or("physics casts: turned grid size")?;
+    if need.starts > starts.len() || need.refs > refs.len() {
+        return Err("physics casts: turned grid buffers too small");
+    }
+    let grid = StaticWorld::build(&solids, 8.0, &mut starts, &mut refs)
+        .ok_or("physics casts: turned grid")?;
+    let shape = |i: usize| match i % 3 {
+        0 => CastShape::Sphere { radius: 0.4 },
+        1 => CastShape::Capsule {
+            radius: 0.3,
+            height: 1.4,
+        },
+        _ => CastShape::Box {
+            half: Vec3::new(0.3, 0.55, 0.3),
+        },
+    };
+    let zero = Penetration {
+        index: 0,
+        normal: Vec3::ZERO,
+        depth: 0.0,
+    };
+    let mut h = 0x811c_9dc5u32;
+    let pen_hash = |h: &mut u32, tag: u32, c: &Penetration| {
+        fnv(
+            h,
+            &[
+                tag,
+                c.index as u32,
+                c.normal.x.to_bits(),
+                c.normal.y.to_bits(),
+                c.normal.z.to_bits(),
+                c.depth.to_bits(),
+            ],
+        );
+    };
+    for i in 0..ROCK_CASTS {
+        let a = i as f32 * 0.43;
+        let from = Vec3::new(
+            sin(a) * 24.0 + 4.0,
+            0.6 + (i % 5) as f32 * 0.8,
+            cos(a * 1.3) * 5.0,
+        );
+        let to = Vec3::new(
+            -sin(a * 0.7) * 24.0 + 4.0,
+            0.6 + (i % 3) as f32,
+            -cos(a) * 5.0,
+        );
+        let fast = grid.shape_cast(shape(i), from, to, LAYER_ALL);
+        if fast != physics::shape_cast_solids(shape(i), from, to, LAYER_ALL, &solids) {
+            return Err("physics casts: a turned grid cast differs from the scan");
+        }
+        let probe = if let Some(hit) = fast {
+            p.yaw_hits += 1;
+            fnv(
+                &mut h,
+                &[
+                    i as u32,
+                    hit.t.to_bits(),
+                    hit.index as u32,
+                    hit.inside as u32,
+                    hit.normal.x.to_bits(),
+                    hit.normal.y.to_bits(),
+                    hit.normal.z.to_bits(),
+                ],
+            );
+            // Inside the surface it touched: its centre, 5 cm along -normal.
+            from + (to - from) * hit.fraction - hit.normal * 0.05
+        } else {
+            from
+        };
+        let (mut a, mut b) = ([zero; 4], [zero; 4]);
+        let (na, nb) = (
+            grid.penetration(shape(i), probe, LAYER_ALL, &mut a),
+            physics::penetration_solids(shape(i), probe, LAYER_ALL, &solids, &mut b),
+        );
+        if na != nb || a != b {
+            return Err("physics casts: a turned grid penetration differs from the scan");
+        }
+        for c in &a[..na.min(4)] {
+            pen_hash(&mut h, i as u32, c);
+        }
+    }
+    if p.yaw_hits < (ROCK_CASTS / 3) as u32 {
+        return Err("physics casts: turned hits");
+    }
+    // The ramp (a point under its slope) and the rock (BVH == brute force).
+    let ball = CastShape::Sphere { radius: 0.3 };
+    let mut out = [zero; 2];
+    if physics::penetration_solids(
+        ball,
+        Vec3::new(32.0, 0.9, 0.0),
+        LAYER_ALL,
+        &solids,
+        &mut out,
+    ) != 1
+        || out[0].index != 8
+    {
+        return Err("physics casts: the ramp did not push");
+    }
+    pen_hash(&mut h, 1000, &out[0]);
+    let mut rock_hits = 0;
+    for i in 0..ROCK_CASTS {
+        let a = i as f32 * 0.61;
+        let c = Vec3::new(sin(a) * 2.0, 1.2 + (i % 4) as f32 * 0.4, cos(a * 1.3) * 2.0);
+        let fast = inst.penetration(shape(i), c);
+        if fast != physics::penetration_mesh_scan(shape(i), c, inst) {
+            return Err("physics casts: rock penetration BVH != brute force");
+        }
+        if let Some(c) = fast {
+            rock_hits += 1;
+            pen_hash(&mut h, 2000 + i as u32, &c);
+        }
+    }
+    if rock_hits == 0 {
+        return Err("physics casts: the rock never pushed");
+    }
+    p.yaw_cast_hash = h;
     Ok(())
 }
 

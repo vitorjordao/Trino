@@ -357,7 +357,10 @@ moves *into* the body (a door that swings shut, a platform that rises, a crate a
 drops on it). `World::penetration` answers that: every solid the shape overlaps, with
 the unit `normal` out of the solid and the `depth` to move along it (the shortest way, per
 solid; a box turned about Y pushes along its own face). Several overlapping solids are
-yours to resolve: take the deepest, move, ask again. Four rounds settle a corner.
+yours to resolve: take the deepest, move, ask again. Four rounds settle a corner; a body
+pinched between two solids closer than it is wide never settles (each push moves it into the
+other), so the loop stops after four rounds and `pinched` says so: the body is left on the
+last push and the game decides (crush it, push it along the gap, or leave it).
 
 <!-- snippet: crates/core/tests/physics_penetration.rs#push-out -->
 ```rust
@@ -373,6 +376,10 @@ for _ in 0..4 {
     };
     at += hit.normal * (hit.depth + 0.001);
 }
+// Still inside something after four rounds: a body pinched between two
+// solids that close on it has nowhere to go, each push moves it into the
+// other. `at` is the last push; crush the body, or leave it.
+let pinched = world.penetration(shape, at, LAYER_ALL, &mut []) > 0;
 ```
 
 Move by the depth plus a small skin (a move of exactly `depth` only touches). A

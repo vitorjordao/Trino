@@ -636,6 +636,31 @@ fn a_corner_settles_in_four_rounds() {
 /// The game's resolve loop for a body something moved into
 /// (docs/COOKBOOK.md): a beam turned 30° is dropped onto a capsule, and the
 /// loop moves it out the short way, along the beam's own face.
+/// The cookbook's resolve loop (`docs/COOKBOOK.md`, "Push a body out of what
+/// moved into it"): where the body ends and whether it is still inside
+/// something.
+fn push_out(world: &World, shape: CastShape, mut at: Vec3) -> (Vec3, bool) {
+    // snippet: push-out
+    let mut found = [Penetration {
+        index: 0,
+        normal: Vec3::ZERO,
+        depth: 0.0,
+    }; 8];
+    for _ in 0..4 {
+        let n = world.penetration(shape, at, LAYER_ALL, &mut found);
+        let Some(hit) = deepest(&found[..n.min(found.len())]) else {
+            break;
+        };
+        at += hit.normal * (hit.depth + 0.001);
+    }
+    // Still inside something after four rounds: a body pinched between two
+    // solids that close on it has nowhere to go, each push moves it into the
+    // other. `at` is the last push; crush the body, or leave it.
+    let pinched = world.penetration(shape, at, LAYER_ALL, &mut []) > 0;
+    // snippet: end
+    (at, pinched)
+}
+
 #[test]
 fn the_resolve_loop_pushes_a_body_out_of_a_moved_box() {
     let floor = [Solid::new(
@@ -660,21 +685,13 @@ fn the_resolve_loop_pushes_a_body_out_of_a_moved_box() {
         world.penetration(shape, body, LAYER_ALL, &mut []) > 0,
         "the beam is on the body"
     );
-    let mut at = body;
-    // snippet: push-out
+    let (at, pinched) = push_out(&world, shape, body);
+    assert!(!pinched, "a beam on one side leaves room: {at:?}");
     let mut found = [Penetration {
         index: 0,
         normal: Vec3::ZERO,
         depth: 0.0,
     }; 8];
-    for _ in 0..4 {
-        let n = world.penetration(shape, at, LAYER_ALL, &mut found);
-        let Some(hit) = deepest(&found[..n.min(found.len())]) else {
-            break;
-        };
-        at += hit.normal * (hit.depth + 0.001);
-    }
-    // snippet: end
     assert_eq!(
         world.penetration(shape, at, LAYER_ALL, &mut found),
         0,
@@ -691,6 +708,48 @@ fn the_resolve_loop_pushes_a_body_out_of_a_moved_box() {
         5e-3
     ));
     assert!(moved.x * moved.x + moved.z * moved.z < 1.0, "{moved:?}");
+}
+
+/// Pinched between two solids closer than the body is wide, the loop gives
+/// up after four rounds and says so: `pinched`, the body left on the last
+/// push (still inside one wall, by about the skin), never a hang and never
+/// a body shot across the level.
+#[test]
+fn the_resolve_loop_reports_a_body_pinched_between_two_solids() {
+    // Two walls 0.4 m apart; the capsule is 0.6 m wide.
+    let walls = [
+        Solid::new(Aabb::new(v(-5.0, -5.0, -5.0), v(-0.2, 10.0, 5.0)), 1),
+        Solid::new(Aabb::new(v(0.2, -5.0, -5.0), v(5.0, 10.0, 5.0)), 1),
+    ];
+    let (mut starts, mut refs) = ([0u16; 32], [0u16; 32]);
+    let statics = StaticWorld::build(&walls, 10.0, &mut starts, &mut refs).unwrap();
+    let world = World {
+        statics,
+        dynamics: &[],
+    };
+    for x in [-0.05, 0.0, 0.05] {
+        let start = v(x, 2.0, 0.0);
+        let (at, pinched) = push_out(&world, K, start);
+        assert!(pinched, "x {x}: {at:?}");
+        // The pushes alternate by about the 0.1 m of overlap on each side:
+        // the body stays between the walls and does not creep.
+        assert!(at.x.abs() < 0.2 && close(at.y, 2.0, 1e-5), "x {x}: {at:?}");
+    }
+    // The same two walls wide enough apart: settled.
+    let wide = [
+        Solid::new(Aabb::new(v(-5.0, -5.0, -5.0), v(-0.4, 10.0, 5.0)), 1),
+        Solid::new(Aabb::new(v(0.4, -5.0, -5.0), v(5.0, 10.0, 5.0)), 1),
+    ];
+    let statics = StaticWorld::build(&wide, 10.0, &mut starts, &mut refs).unwrap();
+    let world = World {
+        statics,
+        dynamics: &[],
+    };
+    let (at, pinched) = push_out(&world, K, v(0.0, 2.0, 0.0));
+    assert!(!pinched && near(at, v(0.0, 2.0, 0.0), 1e-6), "{at:?}");
+    // One wall that moved onto the body: pushed clear, settled.
+    let (at, pinched) = push_out(&world, K, v(-0.3, 2.0, 0.0));
+    assert!(!pinched && at.x > -0.1, "{at:?}");
 }
 
 // ---- closed and thin meshes (ADR 0035 §19: front contacts first) ----

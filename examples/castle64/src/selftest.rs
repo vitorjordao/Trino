@@ -6669,6 +6669,18 @@ pub const PHYSICS_FX_HASH: u32 = 0xffa3_22c7;
 /// the PC run; see `docs/adr/0035-physics-2.md` §23 for where else it ran).
 pub const PHYSICS_YAW_HASH: u32 = 0x3c33_356c;
 /// Solids in the step's venue (the issue's 500-solid scene).
+///
+/// The N64 stack budget (main stack 64 KB, `check_stack` fails the self-test
+/// above 60 KB): `physics` holds the venue on its own frame, `500 * 44 B`
+/// (`Solid` is 44 bytes since the turn, 28 before) = 22 000 B, with the grid's
+/// `starts` (800 B) and `refs` (4 096 B): 26.9 KB, 7.4 KB more than before the
+/// turn. The step's frame stays alone below `selftest::run`; the documented
+/// peak of the self-test (ADR 0006 §7) is 47.6 KB, so even if this step were
+/// that peak the sum is 55 KB, 5 KB under the guard. It was not measured on
+/// the console (no N64 toolchain on the machine that wrote it): the
+/// `TRINO_STACK` lines of the next ares run are the check, and `check_stack`
+/// fails the run if the budget is wrong. Do not box it: boxing a value that
+/// big still builds it on the stack first.
 pub const VENUE_SOLIDS: usize = 500;
 /// The venue grid's cell size (m).
 pub const VENUE_CELL: f32 = 24.0;
@@ -7599,8 +7611,13 @@ pub fn physics_casts(platform: &mut dyn Platform) -> Result<CastProbe, &'static 
     {
         p.cast_hash = PHYSICS_CAST_HASH;
         p.yaw_cast_hash = PHYSICS_YAW_CAST_HASH;
-        platform
-            .log("TRINO_STEP:physics casts: mesh, ramp and one-way casts left out on the N64\n");
+        // Not computed here: the hashes this step prints and checks on the N64
+        // are the pinned constants themselves, so the comparison below proves
+        // nothing about the casts. Say so where the log is read.
+        platform.log(
+            "TRINO_STEP:physics casts: mesh, ramp, one-way and turned-box casts left out on \
+             the N64; hash and yaw below are the pinned values, not computed here\n",
+        );
     }
 
     // The fixed-point controller on the rock in Q16.16.

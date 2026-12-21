@@ -382,6 +382,14 @@ pub const TARGETS: &[Target] = &[
         max_len: 1 << 16,
         seeds: Seeds::Committed,
     },
+    #[cfg(feature = "host")]
+    Target {
+        name: "unity_check",
+        formats: &["Unity export folder"],
+        run: host_targets::unity_check,
+        max_len: 1 << 16,
+        seeds: Seeds::Committed,
+    },
 ];
 
 /// Targets whose every input costs a GPU frame: the stable mutation run

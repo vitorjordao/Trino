@@ -457,3 +457,90 @@ pub fn unity_json(data: &[u8]) {
     let back = json::parse(&canonical).expect("the canonical form parses");
     assert_eq!(json::to_canonical(&back), canonical);
 }
+
+/// A Unity export as one input (issue #172): the files of a folder, each as
+/// `name NUL`, a `u32` length (little endian) and its bytes.
+pub fn unity_archive(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (name, bytes) in files {
+        out.extend(name.as_bytes());
+        out.push(0);
+        out.extend((bytes.len() as u32).to_le_bytes());
+        out.extend(*bytes);
+    }
+    out
+}
+
+/// The files of [`unity_archive`]: a name that is not a plain relative path
+/// of `[a-z0-9_./-]` ends the reading, as does anything cut short.
+pub fn unity_files(data: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let mut files = Vec::new();
+    let mut at = 0;
+    while files.len() < 24 {
+        let Some(end) = data[at..].iter().position(|b| *b == 0) else {
+            break;
+        };
+        let name = &data[at..at + end];
+        let Some(len) = data.get(at + end + 1..at + end + 5) else {
+            break;
+        };
+        let len = u32::from_le_bytes([len[0], len[1], len[2], len[3]]) as usize;
+        let start = at + end + 5;
+        let Some(body) = data.get(start..start.saturating_add(len)) else {
+            break;
+        };
+        let Ok(name) = std::str::from_utf8(name) else {
+            break;
+        };
+        let plain = !name.is_empty()
+            && !name.starts_with('/')
+            && name
+                .split('/')
+                .all(|part| !part.is_empty() && part != "." && part != "..")
+            && name
+                .bytes()
+                .all(|b| matches!(b, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'.' | b'/' | b'-'));
+        if !plain {
+            break;
+        }
+        files.push((name.to_string(), body.to_vec()));
+        at = start + len;
+    }
+    files
+}
+
+/// A Unity export's whole validator (issue #172): the input is a folder of
+/// files; the eleven groups of checks run over it, and its report must
+/// read back as JSON. Nothing in a damaged export may panic, overflow or
+/// loop (a clip of an absurd length, a table of a billion entries).
+pub fn unity_check(data: &[u8]) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use trino_unity::json;
+    use trino_unity::{Options, check};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    let files = unity_files(data);
+    if files.is_empty() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!(
+        "trino-fuzz-unity-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let written = files.iter().all(|(name, body)| {
+        let path = dir.join(name);
+        path.parent()
+            .is_none_or(|p| std::fs::create_dir_all(p).is_ok())
+            && std::fs::write(&path, body).is_ok()
+    });
+    if written {
+        let report = check(&dir, &Options::default());
+        assert_eq!(report.ok(), report.errors.is_empty());
+        keep(report.text().len());
+        let value = json::parse(&report.json()).expect("the report's JSON parses");
+        assert_eq!(json::to_canonical(&value), report.json());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

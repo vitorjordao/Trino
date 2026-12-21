@@ -382,5 +382,162 @@ pub fn generated_host() -> Vec<(&'static str, String, Vec<u8>)> {
         .as_bytes()
         .to_vec(),
     ));
+    out.push((
+        "unity_check",
+        "export".to_string(),
+        unity_export_seed(false),
+    ));
+    out.push((
+        "unity_check",
+        "long-clip".to_string(),
+        unity_export_seed(true),
+    ));
     out
+}
+
+/// A small Unity export as one input of the `unity_check` target (issue
+/// #172): a model with a two-joint rig and a sampled clip, a mesh, the
+/// project settings and the manifest; it passes every group. With `huge` the
+/// clip's `length` is absurd, which once overflowed the frame count.
+#[cfg(feature = "host")]
+pub fn unity_export_seed(huge: bool) -> Vec<u8> {
+    use trino_unity::json;
+    use trino_unity::tuxb::{self, Elem};
+
+    let canon = |text: &str| json::to_canonical(&json::parse(text).expect("the seed's JSON"));
+    let le = |v: &[f32]| -> Vec<u8> { v.iter().flat_map(|f| f.to_le_bytes()).collect() };
+    let mesh = tuxb::encode(
+        tuxb::KIND_MESH,
+        &[
+            (
+                b"POS ",
+                Elem::F32,
+                3,
+                0,
+                &le(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]),
+            ),
+            (
+                b"IDX ",
+                Elem::U32,
+                1,
+                0,
+                &[0u32, 1, 2]
+                    .iter()
+                    .flat_map(|i| i.to_le_bytes())
+                    .collect::<Vec<u8>>(),
+            ),
+        ],
+    );
+    let rest = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+    let frames: Vec<f32> = rest.iter().cycle().take(10 * 2 * 16).copied().collect();
+    let clip = tuxb::encode(
+        tuxb::KIND_CLIP,
+        &[(b"TRS ", Elem::F32, 10, 0, &le(&frames))],
+    );
+    let (mesh_hash, clip_hash) = (
+        trino_unity::sha256::bin_name(&mesh),
+        trino_unity::sha256::bin_name(&clip),
+    );
+
+    let guid = |c: char| c.to_string().repeat(32);
+    let (model_guid, mesh_guid) = (guid('4'), guid('2'));
+    let model_file = format!("models/Rig.{model_guid}.json");
+    let mesh_file = format!("meshes/Tri.{mesh_guid}.json");
+    let bounds = r#"{"center": [0.5, 0.5, 0], "extents": [0.5, 0.5, 0]}"#;
+    let object = |id: &str, name: &str, path: &str, parent: &str| {
+        format!(
+            r#"{{"id": "{id}", "name": "{name}", "path": "{path}", "parent": {parent},
+               "local": {{"t": [0, 0, 0], "r": [0, 0, 0, 1], "s": [1, 1, 1]}},
+               "world": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]}}"#
+        )
+    };
+    let length = if huge { "1E+30" } else { "0.5" };
+    let model = canon(&format!(
+        r#"{{"kind": "models", "guid": "{model_guid}", "path": "Assets/Game/Rig.fbx",
+            "importer": "ModelImporter", "main": "100",
+            "model_import": {{"global_scale": 1, "file_scale": 1, "use_file_scale": true,
+              "use_file_units": true, "bake_axis_conversion": false, "animation_type": "generic",
+              "source_avatar": null, "import_blend_shapes": true, "import_animation": true,
+              "weld_vertices": true, "optimize_bones": false, "mesh_compression": "off",
+              "index_format": "auto", "normals": "import", "tangents": "calculate_mikk",
+              "material_import_mode": "none", "max_bones_per_vertex": 4,
+              "external_objects": []}},
+            "objects": [{}, {}],
+            "clips": [{{"file_id": "7400000", "name": "Walk", "length": {length},
+              "frame_rate": 30, "loop": true, "loop_pose": false, "wrap_mode": "loop",
+              "legacy": false, "human_motion": false, "has_root_curves": false,
+              "has_motion_curves": false,
+              "root": {{"keep_original_orientation": true, "keep_original_position_y": true,
+                       "keep_original_position_xz": false, "loop_blend_orientation": false,
+                       "loop_blend_position_y": false, "loop_blend_position_xz": false,
+                       "height_from_feet": false, "mirror": false, "orientation_offset_y": 0,
+                       "level": 0}},
+              "average_speed": [0, 0, 0], "average_angular_speed": 0, "events": [], "curves": [],
+              "samples": [{{"rig": {{"file_id": "100", "guid": "{model_guid}",
+                                    "type": "UnityEngine.GameObject"}},
+                           "joints": ["100", "101"], "frame_count": 16, "data": "{clip_hash}",
+                           "missing_paths": []}}]}}]}}"#,
+        object("100", "Rig", "Rig", "null"),
+        object("101", "Joint", "Rig/Joint", "\"100\""),
+    ));
+    let meshes = canon(&format!(
+        r#"{{"kind": "meshes", "guid": "{mesh_guid}", "path": "Assets/Game/Tri.asset",
+            "importer": "NativeFormatImporter", "main": "4300000",
+            "meshes": [{{"file_id": "4300000", "name": "Tri", "origin": "asset",
+              "data": "{mesh_hash}", "vertex_count": 3, "index_count": 3,
+              "source_index_format": 16, "bounds": {bounds},
+              "submeshes": [{{"index_start": 0, "index_count": 3, "topology": "triangles",
+                             "bounds": {bounds}}}],
+              "bones_per_vertex": 0, "bind_pose_count": 0, "readable": true}}]}}"#
+    ));
+    let layers = (0..32)
+        .map(|i| if i == 0 { "\"Default\"" } else { "\"\"" })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let project = canon(&format!(
+        r#"{{"color_space": "linear", "render_pipeline": {{"name": "builtin", "asset": null}},
+            "physics": {{"gravity": [0, -9.81, 0], "default_solver_iterations": 6,
+              "default_contact_offset": 0.01, "bounce_threshold": 2, "sleep_threshold": 0.005,
+              "queries_hit_triggers": true, "auto_sync_transforms": false,
+              "simulation_mode": "fixed_update"}},
+            "time": {{"fixed_timestep": 0.02, "maximum_allowed_timestep": 0.333333343,
+                     "time_scale": 1}},
+            "layers": [{layers}], "collision_matrix": [{matrix}], "tags": ["Untagged"],
+            "sorting_layers": [{{"name": "Default", "unique_id": 0}}],
+            "quality": {{"current": 0, "levels": []}}}}"#,
+        matrix = vec!["4294967295"; 32].join(", ")
+    ));
+    let mut bins = [
+        (&mesh_hash, "mesh", mesh.len()),
+        (&clip_hash, "clip", clip.len()),
+    ];
+    bins.sort();
+    let bin = |(hash, kind, bytes): &(&String, &str, usize)| {
+        format!(r#"{{"hash": "{hash}", "kind": "{kind}", "bytes": {bytes}}}"#)
+    };
+    let manifest = canon(&format!(
+        r#"{{"format": "trino-unity-export", "format_version": 2, "format_revision": 0,
+            "exporter_version": "seed", "unity_version": "6000.3.24f1",
+            "build_target": "StandaloneLinux64", "product_name": "Seed", "commit": null,
+            "roots": ["Assets"], "scenes": [],
+            "assets": [
+              {{"guid": "{model_guid}", "path": "Assets/Game/Rig.fbx", "file": "{model_file}",
+                "kind": "models", "main": "100", "main_type": "UnityEngine.GameObject"}},
+              {{"guid": "{mesh_guid}", "path": "Assets/Game/Tri.asset", "file": "{mesh_file}",
+                "kind": "meshes", "main": "4300000", "main_type": "UnityEngine.Mesh"}}],
+            "external": [], "bins": [{}], "diagnostics": []}}"#,
+        bins.iter().map(bin).collect::<Vec<_>>().join(","),
+    ));
+    let (mesh_bin, clip_bin) = (
+        format!("bin/{mesh_hash}.tuxb"),
+        format!("bin/{clip_hash}.tuxb"),
+    );
+    crate::host_targets::unity_archive(&[
+        ("manifest.json", manifest.as_bytes()),
+        ("project.json", project.as_bytes()),
+        (&model_file, model.as_bytes()),
+        (&mesh_file, meshes.as_bytes()),
+        (&mesh_bin, &mesh),
+        (&clip_bin, &clip),
+    ])
 }

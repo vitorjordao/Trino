@@ -121,7 +121,10 @@ namespace Trino.UnityExport
                     {
                         continue; // Handled by per-rig sampling (§8.2)
                     }
-                    if (clip.isHumanMotion && b.type == typeof(Animator))
+                    // A humanoid clip's muscles, root, motion and IK goals are the Avatar's to play and are
+                    // skipped (counted in `skipped_curves`); any other Animator curve, such as a parameter
+                    // the clip drives, is exported like every other curve.
+                    if (clip.isHumanMotion && b.type == typeof(Animator) && IsHumanoidCurveName(b.propertyName))
                     {
                         skippedCurves++;
                         continue;
@@ -189,6 +192,41 @@ namespace Trino.UnityExport
             }
 
             return entry;
+        }
+
+        private static HashSet<string> _humanMuscleNames;
+
+        /// <summary>
+        /// The Animator curves of a humanoid clip that the Avatar plays: the muscles (the names of
+        /// HumanTrait.MuscleName), RootT/RootQ, MotionT/MotionQ and the hand and foot IK goals.
+        /// </summary>
+        private static bool IsHumanoidCurveName(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            if (_humanMuscleNames == null)
+            {
+                _humanMuscleNames = new HashSet<string>(HumanTrait.MuscleName, StringComparer.Ordinal);
+            }
+            if (_humanMuscleNames.Contains(name)) return true;
+            int dot = name.LastIndexOf('.');
+            switch (dot > 0 ? name.Substring(0, dot) : name)
+            {
+                case "RootT":
+                case "RootQ":
+                case "MotionT":
+                case "MotionQ":
+                case "LeftFootT":
+                case "LeftFootQ":
+                case "RightFootT":
+                case "RightFootQ":
+                case "LeftHandT":
+                case "LeftHandQ":
+                case "RightHandT":
+                case "RightHandQ":
+                    return true;
+                default:
+                    return false;
+            }
         }
 
         /// <summary>
@@ -359,25 +397,36 @@ namespace Trino.UnityExport
                     + $"{pair.RigDocPath}#{pair.RigObjectId} (the first: '{missingPathsList[0]}')");
             }
 
-            // Instantiate the rig in the preview scene and sample every frame.
-            GameObject instance = UnityEngine.Object.Instantiate(sourceRig);
+            // Instantiate the rig under a holder that is already in the preview scene, so that the copy
+            // never exists in a scene of the project (its Awake and OnEnable run there, never in the
+            // project's scenes: §8.2).
+            var holder = new GameObject("TrinoRigHolder");
+            SceneManager.MoveGameObjectToScene(holder, previewScene);
+            GameObject instance = UnityEngine.Object.Instantiate(sourceRig, holder.transform, false);
             instance.name = sourceRig.name;
-            instance.transform.SetParent(null, false);
-            SceneManager.MoveGameObjectToScene(instance, previewScene);
 
-            var instJoints = new List<GameObject>();
-            CollectSubtreeDfs(instance, instJoints);
-            int jointCount = instJoints.Count;
+            // The copy's joints are matched to the source's by walking both trees together, comparing
+            // names: a script that adds or removes children while the copy wakes up does not shift
+            // the others. A joint with no counterpart keeps its rest pose.
+            int jointCount = sourceJoints.Count;
+            var transforms = new Transform[jointCount];
+            int next = 0;
+            int unmatched = 0;
+            MatchJoints(sourceRig.transform, instance.transform, transforms, ref next, ref unmatched);
+            if (unmatched > 0)
+            {
+                ctx.AddDiagnostic("warning", "rig_instance_differs", $"{clipDocPath}#{pair.ClipFileId}",
+                    $"{unmatched} joint(s) of rig {pair.RigDocPath}#{pair.RigObjectId} have no counterpart in its copy "
+                    + "(a script changed the hierarchy while the copy woke up): they keep their rest pose");
+            }
 
             // The rest pose is the rig document's own `local` values.
-            var transforms = new Transform[jointCount];
             var restPos = new Vector3[jointCount];
             var restRot = new Quaternion[jointCount];
             var restScale = new Vector3[jointCount];
             for (int j = 0; j < jointCount; j++)
             {
                 Transform src = sourceJoints[j].transform;
-                transforms[j] = instJoints[j].transform;
                 restPos[j] = src.localPosition;
                 restRot[j] = src.localRotation;
                 restScale[j] = src.localScale;
@@ -394,6 +443,7 @@ namespace Trino.UnityExport
                 {
                     for (int j = 0; j < jointCount; j++)
                     {
+                        if (transforms[j] == null) continue;
                         transforms[j].localPosition = restPos[j];
                         transforms[j].localRotation = restRot[j];
                         transforms[j].localScale = restScale[j];
@@ -406,9 +456,10 @@ namespace Trino.UnityExport
 
                     for (int j = 0; j < jointCount; j++)
                     {
-                        Vector3 p = transforms[j].localPosition;
-                        Quaternion r = transforms[j].localRotation;
-                        Vector3 sc = transforms[j].localScale;
+                        bool known = transforms[j] != null;
+                        Vector3 p = known ? transforms[j].localPosition : restPos[j];
+                        Quaternion r = known ? transforms[j].localRotation : restRot[j];
+                        Vector3 sc = known ? transforms[j].localScale : restScale[j];
                         trs[o++] = p.x; trs[o++] = p.y; trs[o++] = p.z;
                         trs[o++] = r.x; trs[o++] = r.y; trs[o++] = r.z; trs[o++] = r.w;
                         trs[o++] = sc.x; trs[o++] = sc.y; trs[o++] = sc.z;
@@ -418,7 +469,7 @@ namespace Trino.UnityExport
             finally
             {
                 if (startedMode) AnimationMode.StopAnimationMode();
-                UnityEngine.Object.DestroyImmediate(instance);
+                UnityEngine.Object.DestroyImmediate(holder);
             }
 
             byte[] trsBytes = new byte[trs.Length * 4];
@@ -442,6 +493,44 @@ namespace Trino.UnityExport
                 .Set("rig", rigRef);
         }
 
+        /// <summary>
+        /// Walks a rig and its copy together in depth-first order, filling `matched[i]` with the copy's
+        /// transform for the i-th joint of the rig (null for one with no namesake among the copy's children).
+        /// </summary>
+        private static void MatchJoints(Transform src, Transform copy, Transform[] matched, ref int next, ref int unmatched)
+        {
+            int index = next++;
+            matched[index] = copy;
+            if (copy == null) unmatched++;
+            var taken = new HashSet<int>();
+            for (int c = 0; c < src.childCount; c++)
+            {
+                Transform sc = src.GetChild(c);
+                Transform cc = null;
+                if (copy != null)
+                {
+                    if (c < copy.childCount && copy.GetChild(c).name == sc.name)
+                    {
+                        cc = copy.GetChild(c);
+                        taken.Add(c);
+                    }
+                    else
+                    {
+                        for (int k = 0; k < copy.childCount; k++)
+                        {
+                            if (!taken.Contains(k) && copy.GetChild(k).name == sc.name)
+                            {
+                                cc = copy.GetChild(k);
+                                taken.Add(k);
+                                break;
+                            }
+                        }
+                    }
+                }
+                MatchJoints(sc, cc, matched, ref next, ref unmatched);
+            }
+        }
+
         private static void CollectSubtreeDfs(GameObject root, List<GameObject> outList)
         {
             outList.Add(root);
@@ -453,7 +542,7 @@ namespace Trino.UnityExport
             }
         }
 
-        public static JsonObj ExportAnimatorController(AnimatorController ac, string fileId, ExportContext ctx, string diagWhere)
+        public static JsonObj ExportAnimatorController(AnimatorController ac, string fileId, ExportContext ctx, DocumentScope scope, string diagWhere)
         {
             var paramsArr = new JsonArr();
             AnimatorControllerParameter[] parameters = ac.parameters;
@@ -470,21 +559,71 @@ namespace Trino.UnityExport
 
             var layersArr = new JsonArr();
             AnimatorControllerLayer[] layers = ac.layers;
+            var pathsOfLayer = new List<(Dictionary<AnimatorState, string> states, Dictionary<AnimatorStateMachine, string> machines)>();
+            for (int i = 0; i < layers.Length; i++)
+            {
+                var statePaths = new Dictionary<AnimatorState, string>();
+                var machinePaths = new Dictionary<AnimatorStateMachine, string>();
+                // A synced layer has no machine of its own: its states are those of the layer it syncs with.
+                if (layers[i].syncedLayerIndex < 0 && layers[i].stateMachine != null)
+                {
+                    IndexMachinePaths(layers[i].stateMachine, "", statePaths, machinePaths);
+                }
+                pathsOfLayer.Add((statePaths, machinePaths));
+            }
+
             for (int i = 0; i < layers.Length; i++)
             {
                 AnimatorControllerLayer layer = layers[i];
-                var statePaths = new Dictionary<AnimatorState, string>();
-                var machinePaths = new Dictionary<AnimatorStateMachine, string>();
-                IndexMachinePaths(layer.stateMachine, "", statePaths, machinePaths);
+                var statePaths = pathsOfLayer[i].states;
+                var machinePaths = pathsOfLayer[i].machines;
+                int synced = layer.syncedLayerIndex;
+                bool isSynced = synced >= 0 && synced < layers.Length && synced != i;
+
+                JsonNode machine = JsonNull.Instance;
+                var overrides = new JsonArr();
+                if (isSynced)
+                {
+                    // Spec §8.3: `machine` is null and `synced_layer` is the source layer; what the layer
+                    // changes is `state_overrides`, one entry per state of the source with its own motion
+                    // or its own behaviours (the motion of a state the layer leaves alone is the source's).
+                    var sourceStates = pathsOfLayer[synced].states;
+                    var ordered = new List<KeyValuePair<AnimatorState, string>>(sourceStates);
+                    ordered.Sort((a, b) => string.CompareOrdinal(a.Value, b.Value));
+                    for (int k = 0; k < ordered.Count; k++)
+                    {
+                        AnimatorState st = ordered[k].Key;
+                        Motion overrideMotion = layer.GetOverrideMotion(st);
+                        StateMachineBehaviour[] overrideBehaviours = layer.GetOverrideBehaviours(st);
+                        if (overrideMotion == null && (overrideBehaviours == null || overrideBehaviours.Length == 0)) continue;
+                        overrides.Add(new JsonObj()
+                            .Set("behaviours", ExportBehaviours(overrideBehaviours, ctx, scope, diagWhere))
+                            .Set("motion", ExportMotion(overrideMotion, ctx, diagWhere))
+                            .Set("state", ordered[k].Value));
+                    }
+                }
+                else
+                {
+                    if (synced >= 0)
+                    {
+                        ctx.AddDiagnostic("warning", "bad_synced_layer", diagWhere,
+                            $"Layer '{layer.name}' syncs with layer {synced}, which is not another layer of the controller: exported as a layer with its own machine");
+                    }
+                    if (layer.stateMachine != null)
+                    {
+                        machine = ExportStateMachine(layer.stateMachine, null, statePaths, machinePaths, ctx, scope, diagWhere);
+                    }
+                }
 
                 layersArr.Add(new JsonObj()
                     .Set("avatar_mask", ctx.MakeReference(layer.avatarMask, null, false, diagWhere))
                     .Set("blending", layer.blendingMode == AnimatorLayerBlendingMode.Additive ? "additive" : "override")
                     .Set("default_weight", layer.defaultWeight)
                     .Set("ik_pass", layer.iKPass)
-                    .Set("machine", ExportStateMachine(layer.stateMachine, statePaths, machinePaths, ctx, diagWhere))
+                    .Set("machine", machine)
                     .Set("name", layer.name)
-                    .Set("synced_layer", layer.syncedLayerIndex));
+                    .Set("state_overrides", overrides)
+                    .Set("synced_layer", isSynced ? synced : -1));
             }
 
             return new JsonObj()
@@ -508,7 +647,8 @@ namespace Trino.UnityExport
             {
                 AnimatorState st = states[i].state;
                 if (st == null) continue;
-                string p = string.IsNullOrEmpty(prefix) ? st.name : prefix + "/" + st.name;
+                string seg = ExportContext.EscapePathSegment(st.name);
+                string p = string.IsNullOrEmpty(prefix) ? seg : prefix + "/" + seg;
                 statePaths[st] = p;
             }
 
@@ -517,16 +657,19 @@ namespace Trino.UnityExport
             {
                 AnimatorStateMachine sub = subs[i].stateMachine;
                 if (sub == null) continue;
-                string subPrefix = string.IsNullOrEmpty(prefix) ? sub.name : prefix + "/" + sub.name;
+                string subSeg = ExportContext.EscapePathSegment(sub.name);
+                string subPrefix = string.IsNullOrEmpty(prefix) ? subSeg : prefix + "/" + subSeg;
                 IndexMachinePaths(sub, subPrefix, statePaths, machinePaths);
             }
         }
 
         private static JsonObj ExportStateMachine(
             AnimatorStateMachine sm,
+            AnimatorStateMachine parent,
             Dictionary<AnimatorState, string> statePaths,
             Dictionary<AnimatorStateMachine, string> machinePaths,
             ExportContext ctx,
+            DocumentScope scope,
             string diagWhere)
         {
             var statesArr = new JsonArr();
@@ -543,6 +686,7 @@ namespace Trino.UnityExport
                 }
 
                 statesArr.Add(new JsonObj()
+                    .Set("behaviours", ExportBehaviours(st.behaviours, ctx, scope, diagWhere))
                     .Set("cycle_offset", st.cycleOffset)
                     .Set("cycle_offset_parameter", st.cycleOffsetParameterActive ? (st.cycleOffsetParameter ?? "") : "")
                     .Set("foot_ik", st.iKOnFeet)
@@ -564,7 +708,7 @@ namespace Trino.UnityExport
             for (int i = 0; i < subs.Length; i++)
             {
                 if (subs[i].stateMachine == null) continue;
-                subMachinesArr.Add(ExportStateMachine(subs[i].stateMachine, statePaths, machinePaths, ctx, diagWhere));
+                subMachinesArr.Add(ExportStateMachine(subs[i].stateMachine, sm, statePaths, machinePaths, ctx, scope, diagWhere));
             }
 
             var anyTransArr = new JsonArr();
@@ -581,14 +725,28 @@ namespace Trino.UnityExport
                 entryTransArr.Add(ExportTransitionBase(entryTrans[i], statePaths, machinePaths));
             }
 
+            // The transitions that leave a sub-machine for its parent's states (spec §8.3): only the
+            // conditions and the destination apply to them. The root machine has none.
+            var exitTransArr = new JsonArr();
+            if (parent != null)
+            {
+                AnimatorTransition[] exitTrans = parent.GetStateMachineTransitions(sm);
+                for (int i = 0; i < exitTrans.Length; i++)
+                {
+                    exitTransArr.Add(ExportTransitionBase(exitTrans[i], statePaths, machinePaths));
+                }
+            }
+
             JsonNode defaultState = sm.defaultState != null
                 ? (JsonNode)new JsonStr(sm.defaultState.name)
                 : JsonNull.Instance;
 
             return new JsonObj()
                 .Set("any_state_transitions", anyTransArr)
+                .Set("behaviours", ExportBehaviours(sm.behaviours, ctx, scope, diagWhere))
                 .Set("default_state", defaultState)
                 .Set("entry_transitions", entryTransArr)
+                .Set("exit_transitions", exitTransArr)
                 .Set("machines", subMachinesArr)
                 .Set("name", sm.name)
                 .Set("states", statesArr);
@@ -620,6 +778,7 @@ namespace Trino.UnityExport
             AnimatorCondition[] conds = tr.conditions;
             for (int i = 0; i < conds.Length; i++)
             {
+                // Written as stored: the Editor keeps the threshold of an int parameter as a whole number.
                 condsArr.Add(new JsonObj()
                     .Set("mode", ConditionModeName(conds[i].mode))
                     .Set("parameter", conds[i].parameter ?? "")
@@ -640,6 +799,35 @@ namespace Trino.UnityExport
                 .Set("to_exit", tr.isExit)
                 .Set("to_machine", toMachine)
                 .Set("to_state", toState);
+        }
+
+        /// <summary>
+        /// The StateMachineBehaviours of a state, a machine or a synced layer's override (§8.3), each
+        /// as a `scriptable_objects` entry. One whose script cannot be loaded is a `missing_script`
+        /// diagnostic and is left out: there is nothing to dump.
+        /// </summary>
+        private static JsonArr ExportBehaviours(StateMachineBehaviour[] behaviours, ExportContext ctx, DocumentScope scope, string diagWhere)
+        {
+            var arr = new JsonArr();
+            if (behaviours == null) return arr;
+            for (int i = 0; i < behaviours.Length; i++)
+            {
+                StateMachineBehaviour b = behaviours[i];
+                if (b == null)
+                {
+                    ctx.AddDiagnostic("warning", "missing_script", diagWhere,
+                        $"Behaviour {i} of a state or machine has no script (the class was deleted or renamed): left out");
+                    continue;
+                }
+                string fileId = "0";
+                if (AssetDatabase.Contains(b)
+                    && AssetDatabase.TryGetGUIDAndLocalFileIdentifier(b, out string _, out long fid))
+                {
+                    fileId = fid.ToString(CultureInfo.InvariantCulture);
+                }
+                arr.Add(MaterialTextureAudioExporter.ExportScriptableObject(b, fileId, ctx, scope, diagWhere));
+            }
+            return arr;
         }
 
         private static JsonNode ExportMotion(Motion m, ExportContext ctx, string diagWhere)
@@ -701,7 +889,7 @@ namespace Trino.UnityExport
                 case AnimatorControllerParameterType.Int: return "int";
                 case AnimatorControllerParameterType.Bool: return "bool";
                 case AnimatorControllerParameterType.Trigger: return "trigger";
-                default: return JsonHelpers.ToSnakeCase(t.ToString());
+                default: return JsonHelpers.EnumSnake(t);
             }
         }
 
@@ -715,7 +903,7 @@ namespace Trino.UnityExport
                 case AnimatorConditionMode.Less: return "less";
                 case AnimatorConditionMode.Equals: return "equals";
                 case AnimatorConditionMode.NotEqual: return "not_equal";
-                default: return JsonHelpers.ToSnakeCase(m.ToString());
+                default: return JsonHelpers.EnumSnake(m);
             }
         }
 
@@ -728,7 +916,7 @@ namespace Trino.UnityExport
                 case TransitionInterruptionSource.Destination: return "destination";
                 case TransitionInterruptionSource.SourceThenDestination: return "source_then_destination";
                 case TransitionInterruptionSource.DestinationThenSource: return "destination_then_source";
-                default: return JsonHelpers.ToSnakeCase(s.ToString());
+                default: return JsonHelpers.EnumSnake(s);
             }
         }
 
@@ -741,7 +929,7 @@ namespace Trino.UnityExport
                 case BlendTreeType.FreeformDirectional2D: return "freeform_directional_2d";
                 case BlendTreeType.FreeformCartesian2D: return "freeform_cartesian_2d";
                 case BlendTreeType.Direct: return "direct";
-                default: return JsonHelpers.ToSnakeCase(t.ToString());
+                default: return JsonHelpers.EnumSnake(t);
             }
         }
     }

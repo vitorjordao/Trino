@@ -769,7 +769,7 @@ namespace Trino.UnityExport
                 for (int i = 0; i < controllers.Count; i++)
                 {
                     string fidStr = controllers[i].fid.ToString(CultureInfo.InvariantCulture);
-                    ctrlArr.Add(AnimationExporter.ExportAnimatorController(controllers[i].obj, fidStr, ctx, $"{assetPath}#{fidStr}"));
+                    ctrlArr.Add(AnimationExporter.ExportAnimatorController(controllers[i].obj, fidStr, ctx, scope, $"{assetPath}#{fidStr}"));
                 }
                 doc.Set("controllers", ctrlArr);
             }

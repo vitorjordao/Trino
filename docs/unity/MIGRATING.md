@@ -55,7 +55,7 @@ code translates, and how far the result is from the original.
 | Box, sphere, capsule, mesh colliders | The same shapes | **Today**; a rotated box collides as its bounding box ([#181](https://github.com/vitorjordao/Trino/issues/181)) |
 | Rigidbody player | A character controller (a box), or your own mover over shape casts | **Today** |
 | Rigidbody dynamics, joints, cloth | None | Simulate the few you need in the game |
-| Coroutines | Timers and sequences in your state | **By hand** (step 4.5) |
+| Coroutines | Timers and sequences in your state | **A recipe** ([step 4.5](#45-coroutines), the cookbook) |
 | ScriptableObjects | RON or blob assets the game reads | **By hand**; typed tables are **not yet** ([#184](https://github.com/vitorjordao/Trino/issues/184)) |
 | uGUI built in scenes | `ui/*.ui.ron` screens | **By hand** |
 | uGUI built from code, animated | Draw calls from your game | **Today**; per-glyph text and clipping are **not yet** ([#196](https://github.com/vitorjordao/Trino/issues/196)) |
@@ -402,7 +402,7 @@ Unity's meaning and validate it against the vectors of step 1:
 | `Quaternion.Euler` | Z, then X, then Y, in degrees (`EulerOrder::Zxy`, in radians, in the engine) |
 | `Vector3.normalized` | Returns zero below a length of 1e-5 |
 | `AnimationCurve.Evaluate` | Cubic Hermite, tangents scaled by the key interval, weighted keys, wrap modes |
-| `System.Random(seed)` | .NET's subtractive generator: a level generated from a seed needs the same one |
+| `System.Random(seed)` | .NET's subtractive generator: a level generated from a seed needs the same one. The core's `Rng` is SplitMix64, not .NET's: a port that must reproduce a seeded level keeps its own generator |
 
 Use `Vec2` and `Vec3` from `trino-core` so nothing converts at the renderer's border.
 The core has the general-purpose helpers ([#183](https://github.com/vitorjordao/Trino/issues/183),
@@ -454,8 +454,14 @@ render: read the state, interpolate bodies by acc / fixed_dt, change nothing
 ```
 
 Pause and hit-stop stay what they were (writes to the time scale), and whatever read
-`Time.unscaledDeltaTime` reads `unscaled_dt`. A `FixedStep` helper for the accumulator
-is planned ([#182](https://github.com/vitorjordao/Trino/issues/182)).
+`Time.unscaledDeltaTime` reads `unscaled_dt`. `trino_core::FixedStep` is the accumulator:
+`FixedStep::new(50)` is Unity's 0.02 s, `advance(dt)` returns the steps to run (capped, so a
+long frame cannot start a spiral) and `Steps::alpha`, the fraction of a step for the
+interpolated draw. Its time is whole microseconds, so the same `dt` series gives the same
+counts on every target and in a recording. `Time.timeScale = 0` is a `dt` of 0. The
+recipe is in [COOKBOOK.md](../COOKBOOK.md#run-a-simulation-at-a-fixed-step); the random
+numbers that decide what the game does belong in the state (`trino_core::Rng`, hashed with
+`Rng::hash_into`), and the cosmetic ones in another generator outside it.
 
 ### 4.4 MonoBehaviours
 
@@ -495,7 +501,10 @@ choosing:
 | Cost | Rewriting each routine | Writing the executor once |
 
 A fight or a cutscene that must replay from a recording wants the first. A long scripted
-death scene that nothing else depends on may take the second.
+death scene that nothing else depends on may take the second. The cookbook has the first
+as code: [a timer and a table of beats](../COOKBOOK.md#timers-and-sequences-as-data-what-a-coroutine-becomes),
+and [a checkpoint as a copy of the plain state](../COOKBOOK.md#a-checkpoint-is-a-copy-of-plain-state),
+which is what a respawn becomes when the cursor is data.
 
 ### 4.6 ScriptableObjects
 

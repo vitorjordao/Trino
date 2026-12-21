@@ -118,3 +118,44 @@ Measured on the console clock: a full castle64 hub frame spends about **670 ms**
 emulated N64 time in render (CPU T&L + submit), against a 33 ms budget at 30 fps
 (`TRINO_PERF` in `cargo xtask test n64`). CPU T&L throughput is now the top N64
 risk. See `docs/BACKLOG.md` and ADR 0005.
+
+## Update (December 2026): the world's handedness, and glTF (GitHub #171)
+
+The convention was folklore, and `Camera3`'s comment said the opposite of the code. It
+is now written down and pinned:
+
+- **World space is Y-up and left-handed:** +X right, +Y up, +Z forward (Unity's frame).
+  `Mat34::look_at` builds the right vector as `up × forward`; the projection sends view
+  +X to the right of the screen and flips Y into the Y-down screen space.
+- **Front faces** have their geometric normal `(b − a) × (c − a)` toward the camera,
+  which is clockwise on screen.
+- **Pinned by** `crates/core/tests/tessellate.rs`:
+  `world_handedness_is_left_handed_x_right_y_up_z_forward`, and
+  `every_cpu_projection_puts_plus_x_on_the_right_and_plus_y_on_top` over the core's five
+  projections (the base T&L, its lit copy, water, ripple rings, billboards). Flipping an
+  axis in `look_at` or in any of the five fails them. The hardware paths (the N64's RSP,
+  the PICA200, the PC's GPU T&L) are held to this CPU reference by their own oracles.
+
+glTF is right-handed (+Y up, +Z toward the viewer). The bake copies its numbers as they
+are: the model keeps facing +Z and its faces keep their winding, but it is drawn mirrored
+left to right. That default stays, so existing projects and every golden are
+byte-identical. `[models.*] mirror_x = true` reflects the model across the YZ plane at
+bake time, `S = diag(−1, 1, 1)`:
+
+- positions and normals: `v' = S·v`;
+- each triangle swaps its second and third index (a reflection reverses the winding);
+- a joint's inverse bind: `M' = S·M·S`;
+- rest and clip transforms: `t' = (−tx, ty, tz)`, `q' = (x, −y, −z, w)`, scale unchanged.
+  `S·(T·R·K)·S = (S·T·S)·(S·R·S)·K`, and `S·R·S` is the rotation about the mirrored axis
+  by the opposite angle;
+- a root motion track `[x, z, yaw]` becomes `[−x, z, −yaw]`.
+
+What the bake derives afterwards (bounds, AO, collision meshes, impostors, exported
+poses) comes from the mirrored mesh. TMDL is unchanged: a mirrored model is an ordinary
+blob, so no backend or runtime code is involved.
+
+Not chosen:
+- **The mirror as the default.** It would flip the models of every existing project and
+  move every golden.
+- **Negating Z instead of X.** It would turn the model's front away from +Z, which the
+  engine and the Blender workflow both call forward.

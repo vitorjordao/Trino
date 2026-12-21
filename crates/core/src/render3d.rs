@@ -1346,8 +1346,9 @@ impl<'a> Mesh<'a> {
     }
 }
 
-/// Perspective camera. World space is Y-up, right-handed; the projection
-/// flips into the engine's Y-down screen space.
+/// Perspective camera. World space is Y-up, **left-handed** (+X right,
+/// +Y up, +Z forward — the same frame as Unity); the projection flips Y
+/// into the engine's Y-down screen space.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Camera3 {
     pub eye: Vec3,

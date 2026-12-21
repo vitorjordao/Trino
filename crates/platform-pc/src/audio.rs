@@ -858,23 +858,29 @@ pub fn decode_blob_limit(
             // lewton reserves what a codebook's header says before reading
             // it: a damaged file asked for 40 GB (`tsn2_decode`, #121).
             trino_core::vorbis::check(payload).map_err(|e| format!("Vorbis: {e:?}"))?;
-            let mut r = OggStreamReader::new(std::io::Cursor::new(payload))
-                .map_err(|e| format!("Vorbis: {e}"))?;
-            let rate = r.ident_hdr.audio_sample_rate;
-            let mut out = Vec::new();
-            while out.len() < limit
-                && let Some(p) = r
-                    .read_dec_packet_generic::<InterleavedSamples<f32>>()
-                    .map_err(|e| format!("Vorbis: {e}"))?
-            {
-                let c = p.channel_count.max(1);
-                out.extend(
-                    p.samples
-                        .chunks(c)
-                        .map(|f| f.iter().sum::<f32>() / c as f32),
-                );
-            }
-            Ok((rate, out))
+            // lewton does its floor arithmetic in plain integers: a damaged
+            // file overflows or indexes out of range there (the fuzzer's
+            // `tsn2_decode` finds), which is a refused sound, not a crash.
+            std::panic::catch_unwind(|| {
+                let mut r = OggStreamReader::new(std::io::Cursor::new(payload))
+                    .map_err(|e| format!("Vorbis: {e}"))?;
+                let rate = r.ident_hdr.audio_sample_rate;
+                let mut out = Vec::new();
+                while out.len() < limit
+                    && let Some(p) = r
+                        .read_dec_packet_generic::<InterleavedSamples<f32>>()
+                        .map_err(|e| format!("Vorbis: {e}"))?
+                {
+                    let c = p.channel_count.max(1);
+                    out.extend(
+                        p.samples
+                            .chunks(c)
+                            .map(|f| f.iter().sum::<f32>() / c as f32),
+                    );
+                }
+                Ok((rate, out))
+            })
+            .unwrap_or_else(|_| Err("Vorbis: the decoder failed on a damaged file".into()))
         }
     }
 }

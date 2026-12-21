@@ -112,6 +112,7 @@ pub fn tsn2_decode(data: &[u8]) {
     // A prefix of the audio (issue #121): the setup header and the first
     // packets are where a bad file goes wrong; minutes of valid audio
     // only cost the fuzzer time.
+    let _quiet = LewtonPanics::new();
     keep(
         trino_platform_pc::audio::decode_blob_limit(
             blob.codec,
@@ -121,6 +122,42 @@ pub fn tsn2_decode(data: &[u8]) {
         )
         .map(|(r, s)| (r, s.len())),
     );
+}
+
+thread_local! {
+    static IN_DECODE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While alive, a panic raised inside lewton does not stop the fuzzer.
+/// `decode_blob_limit` turns lewton's panics on damaged files (a `u32` that
+/// overflows in its floor, an index out of range) into an `Err`; libFuzzer's
+/// own panic hook aborts before that unwinding gets a say, so the hook is
+/// wrapped once to let those through. A panic anywhere else still aborts.
+struct LewtonPanics;
+
+impl LewtonPanics {
+    fn new() -> Self {
+        static HOOK: std::sync::Once = std::sync::Once::new();
+        HOOK.call_once(|| {
+            let previous = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                let in_lewton = info
+                    .location()
+                    .is_some_and(|l| l.file().replace('\\', "/").contains("/lewton-"));
+                if !(IN_DECODE.with(|d| d.get()) && in_lewton) {
+                    previous(info);
+                }
+            }));
+        });
+        IN_DECODE.with(|d| d.set(true));
+        Self
+    }
+}
+
+impl Drop for LewtonPanics {
+    fn drop(&mut self) {
+        IN_DECODE.with(|d| d.set(false));
+    }
 }
 
 /// The samples `tsn2_decode` decodes of a payload at most.

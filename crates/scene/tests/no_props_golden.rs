@@ -1,8 +1,20 @@
 //! A scene without `props` bakes **byte for byte as before** (issue #174,
 //! ADR 0051): the TSCN stays the v9 blob it was and the exported code is the
-//! text it was. The goldens were written by the engine before the props
+//! text it was, plus an empty `PROPS`. The goldens were written by the engine before the props
 //! existed (`TRINO_WRITE_GOLDEN=<dir>` writes them again, only to be run on a
 //! checkout that predates a format change on purpose).
+//!
+//! Provenance: both files are what `main` (commit `b4839225`, a throwaway
+//! worktree with this test's scene and `to_tscn` / `to_rust`) writes,
+//! byte for byte. SHA-256 of `every_component.tscn`:
+//! `26cbcf2774bd2d1070f136ab4d3b3a93e7f382d7760226b8e93ab5a04d0fc420`; of
+//! `every_component.rs.txt`:
+//! `723c60b266dea203ffdaec80650af7115f713ac26b89ca3bd8a16a146eb4a354`.
+//! (`turned_boxes.tscn` is the physics branch's writer's: see
+//! `tscn_ladder.rs`.)
+//!
+//! The exported code is main's text plus the empty `PROPS` every module now
+//! ends with (the golden file stays main's; the test appends it).
 
 mod common;
 

@@ -22,6 +22,11 @@
 //! - Game logic finds things by **name and tag** (`spawn`, `coin`,
 //!   `player`, `goal`, `water`, `patrol`, `pushable`), never by hardcoded
 //!   positions.
+//! - **Authored data** (issue #174, ADR 0051): the warp pad's three fields
+//!   (`to`, an entity reference, `lift` and `keep_speed`) are `props` the scene
+//!   carries (`PROPS` in the exported code, `BakedScene::props` in the baked
+//!   scene); the game reads them once, at reset, and never looks a node up by
+//!   a hard-coded name for them.
 //! - **The river** (issue #49, [`river`]): the hero and a patrolling robot
 //!   wade through it, the hero can shove the loose crate off the bank and
 //!   watch it float away. Whatever enters the water starts a ripple
@@ -56,8 +61,8 @@ use trino_core::scene::{BakedScene, SceneNode};
 use trino_core::{
     Ambience, AmbientOcclusion, Audio, BlobId, Button, Camera3, Color, Emitter, EntityId,
     EntityStore, FontId, Game, InputState, Light, Listener, Mat34, Material, ModelParams, MusicId,
-    ParticleSystem, Platform, Renderer, RippleBuffer, Screen, ShadowPlane, ShadowSettings, SoundId,
-    SpriteId, TextAlign, TextBuf, TextParams, Vec2, Vec3, spatialize,
+    ParticleSystem, Platform, PropsSection, Renderer, RippleBuffer, Screen, ShadowPlane,
+    ShadowSettings, SoundId, SpriteId, TextAlign, TextBuf, TextParams, Vec2, Vec3, spatialize,
 };
 
 /// Receivers a showcase level keeps (no allocator on the consoles).
@@ -80,8 +85,8 @@ mod scene_n64 {
     include!("showcase_gen_n64.rs");
 }
 
-pub use scene::NODES;
-pub use scene_n64::NODES as NODES_N64;
+pub use scene::{NODES, PROPS};
+pub use scene_n64::{NODES as NODES_N64, PROPS as PROPS_N64};
 
 /// The exported scene's camera, light, ambient occlusion, stereo and
 /// clear color.
@@ -89,8 +94,9 @@ pub mod scene_consts {
     pub use super::scene::{AO, CAMERA, CLEAR, LIGHT, POST, STEREO};
 }
 
-/// Live entities: the whole exported scene fits with room to spare.
-pub const CAPACITY: usize = 128;
+/// Live entities: the whole exported scene fits (129 nodes; the warp pad's
+/// two markers, issue #174, took the 128 the scene had filled but two).
+pub const CAPACITY: usize = 130;
 const FONT: FontId = FontId::from_path("fonts/trino5x7");
 /// The same scene baked as data (`[scenes.showcase]` in the manifest).
 pub const BAKED: BlobId = BlobId::from_path("scenes/showcase");
@@ -189,6 +195,17 @@ impl Wader {
     }
 }
 
+/// The warp pad (issue #174): the hero stepping on its trigger is put at
+/// `to` (plus `lift` above it), keeping its speed or not. All three come
+/// from the scene's authored `props` of the pad (`kind: "warp"`).
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Warp {
+    trigger: EntityId,
+    to: Vec3,
+    lift: f32,
+    keep_speed: bool,
+}
+
 /// The loose crate's state (`pushable`): on the ground (pushed by the
 /// hero), falling, or floating downstream until it respawns.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -248,6 +265,8 @@ pub struct ShowcaseGame {
     patrol: (Vec3, Vec3),
     patrol_t: f32,
     walker_wade: Wader,
+    /// The warp pad the scene authors (`props` of kind `warp`), if any.
+    warp: Option<Warp>,
     /// The loose crate (tag `pushable`), where it respawns, its state.
     pushable: Option<EntityId>,
     crate_home: Vec3,
@@ -350,15 +369,27 @@ impl ShowcaseGame {
         if self.n64 { NODES_N64 } else { NODES }
     }
 
+    /// The typed data of [`Self::nodes`] (`props`: `PROPS`, or `PROPS_N64`),
+    /// indexed by the same node numbers.
+    pub fn props(&self) -> PropsSection<'static> {
+        #[cfg(target_os = "none")]
+        {
+            PROPS_N64
+        }
+        #[cfg(not(target_os = "none"))]
+        if self.n64 { PROPS_N64 } else { PROPS }
+    }
+
     /// The level from the exported code (`showcase_gen.rs`, or on the N64
     /// `showcase_gen_n64.rs`).
     pub fn with_screen(screen: Vec2) -> Self {
         #[cfg(target_os = "none")]
-        let nodes = NODES_N64;
+        let (nodes, props) = (NODES_N64, PROPS_N64);
         #[cfg(not(target_os = "none"))]
-        let nodes = NODES;
+        let (nodes, props) = (NODES, PROPS);
         let mut game = Self::from_scene(
             nodes.iter().copied(),
+            props,
             scene::CAMERA,
             scene::LIGHT,
             scene::CLEAR,
@@ -392,6 +423,7 @@ impl ShowcaseGame {
     pub fn from_baked(baked: &BakedScene, screen: Vec2) -> Self {
         let mut game = Self::from_scene(
             baked.nodes(),
+            baked.props_section(),
             baked.camera(),
             baked.light(),
             baked.clear(),
@@ -404,6 +436,7 @@ impl ShowcaseGame {
 
     pub fn from_scene(
         nodes: impl IntoIterator<Item = SceneNode>,
+        props: PropsSection<'static>,
         camera: Camera3,
         light: Light,
         clear: Color,
@@ -412,7 +445,7 @@ impl ShowcaseGame {
         // Every field is set by `reset_from_scene`; the store is filled in
         // place (no temporary copy of the bulk of the state).
         let mut game = Self::blank();
-        game.reset_from_scene(nodes, camera, light, clear, screen);
+        game.reset_from_scene(nodes, props, camera, light, clear, screen);
         game
     }
 
@@ -461,6 +494,7 @@ impl ShowcaseGame {
                 wet: false,
                 timer: 0.0,
             },
+            warp: None,
             pushable: None,
             crate_home: Vec3::ZERO,
             crate_state: CrateState::Resting,
@@ -543,6 +577,7 @@ impl ShowcaseGame {
                 wet: false,
                 timer: 0.0,
             });
+            core::ptr::addr_of_mut!((*p).warp).write(None);
             core::ptr::addr_of_mut!((*p).pushable).write(None);
             core::ptr::addr_of_mut!((*p).crate_home).write(Vec3::ZERO);
             core::ptr::addr_of_mut!((*p).crate_state).write(CrateState::Resting);
@@ -579,6 +614,7 @@ impl ShowcaseGame {
     pub fn reset(&mut self, screen: Vec2) {
         self.reset_from_scene(
             self.nodes().iter().copied(),
+            self.props(),
             scene::CAMERA,
             scene::LIGHT,
             scene::CLEAR,
@@ -595,6 +631,7 @@ impl ShowcaseGame {
     pub fn reset_from_scene(
         &mut self,
         nodes: impl IntoIterator<Item = SceneNode>,
+        props: PropsSection<'static>,
         camera: Camera3,
         light: Light,
         clear: Color,
@@ -638,6 +675,7 @@ impl ShowcaseGame {
             patrol,
             patrol_t,
             walker_wade,
+            warp,
             pushable,
             crate_home,
             crate_state,
@@ -733,6 +771,23 @@ impl ShowcaseGame {
         }
         *patrol_t = 0.0;
         *walker_wade = Wader::default();
+        // The warp pad's authored fields (issue #174): a node's props are
+        // found by its index, and the entity its `to` points at by the
+        // same index (the scene was just spawned in order).
+        *warp = None;
+        for p in props.iter().filter(|p| p.kind() == "warp") {
+            let at = |node: usize| world.iter().nth(node).map(|(id, e)| (id, e.position()));
+            if let (Some((trigger, _)), Some((_, to))) =
+                (at(p.node()), p.get_ref("to").and_then(at))
+            {
+                *warp = Some(Warp {
+                    trigger,
+                    to,
+                    lift: p.get_f32("lift").unwrap_or(0.0),
+                    keep_speed: p.get_bool("keep_speed").unwrap_or(false),
+                });
+            }
+        }
         *pushable = world.with_tag("pushable").next();
         *crate_home = pushable
             .and_then(|id| world.get(id))
@@ -1226,6 +1281,13 @@ impl ShowcaseGame {
                 self.coins += 1;
             } else if e.has_tag("goal") && self.coins == self.total_coins {
                 self.reached_goal = true;
+            } else if let Some(w) = self.warp.filter(|w| w.trigger == id) {
+                // Put the hero at the pad's authored destination.
+                let speed = self.vel;
+                self.teleport_hero(w.to + Vec3::new(0.0, w.lift, 0.0));
+                if w.keep_speed {
+                    self.vel = speed;
+                }
             }
         }
     }
@@ -1705,8 +1767,14 @@ pub fn check_baked_in(
             return Err("baked node differs from the exported code");
         }
     }
+    // The typed data rides in the blob as it does in the code: the same
+    // bytes (a v11 TSCN's section against the exported table).
+    if baked.props_section().bytes() != game.props().bytes() {
+        return Err("baked props differ from the exported code");
+    }
     game.reset_from_scene(
         baked.nodes(),
+        baked.props_section(),
         baked.camera(),
         baked.light(),
         baked.clear(),
@@ -1750,6 +1818,60 @@ mod tests {
         fn play_music(&mut self, _: trino_core::MusicId, _: bool) {}
         fn stop_music(&mut self) {}
         fn set_master_volume(&mut self, _: f32) {}
+    }
+
+    /// The warp pad reads three authored fields (issue #174): `to`, an
+    /// entity reference to the exit marker, `lift` and `keep_speed`.
+    #[test]
+    fn the_warp_pad_reads_its_authored_props() {
+        let mut g = ShowcaseGame::new();
+        let at = |n: &str| NODES.iter().position(|x| x.name == n).unwrap();
+        let (pad, exit) = (at("gameplay/warp-pad"), at("gameplay/warp-exit"));
+        // The data is the scene's: the pad's node has props of kind warp,
+        // and the reference is the exit's node index.
+        let p = PROPS.props(pad).unwrap();
+        assert_eq!(p.kind(), "warp");
+        assert_eq!(p.get_ref("to"), Some(exit));
+        assert_eq!(p.get_f32("lift"), Some(0.25));
+        assert_eq!(p.get_bool("keep_speed"), Some(false));
+        assert!(PROPS.props(exit).is_none(), "the exit marker has none");
+        // The game took all three.
+        let w = g.warp.expect("the pad is read at reset");
+        assert_eq!(w.to, NODES[exit].position());
+        assert_eq!((w.lift, w.keep_speed), (0.25, false));
+        assert_eq!(g.world.get(w.trigger).unwrap().name, "gameplay/warp-pad");
+        // Stepping on it puts the hero at the exit, `lift` above, at rest.
+        g.teleport_hero(NODES[pad].position());
+        g.vel = Vec3::new(1.0, 0.0, 1.0);
+        g.update(&InputState::default(), &mut NullAudio, 1.0 / 60.0);
+        let want = NODES[exit].position() + Vec3::new(0.0, 0.25 + HERO_HALF.y, 0.0);
+        assert!(
+            (g.pos - want).dot(g.pos - want) < 1e-6,
+            "{:?} {want:?}",
+            g.pos
+        );
+        assert_eq!(g.vel, Vec3::ZERO, "`keep_speed` is false");
+        // With the third field on, the speed it came with is kept.
+        let mut k = ShowcaseGame::new();
+        k.warp = k.warp.map(|w| Warp {
+            keep_speed: true,
+            ..w
+        });
+        k.teleport_hero(NODES[pad].position());
+        k.vel = Vec3::new(0.0, 0.0, 2.0);
+        k.pickups();
+        assert_eq!(k.vel.z, 2.0);
+        assert!((k.pos.x - NODES[exit].position().x).abs() < 1e-4);
+        // A scene without the data has no pad.
+        g.reset_from_scene(
+            NODES.iter().copied(),
+            PropsSection::EMPTY,
+            scene_consts::CAMERA,
+            scene_consts::LIGHT,
+            scene_consts::CLEAR,
+            Vec2::new(320.0, 240.0),
+        );
+        assert!(g.warp.is_none());
     }
 
     #[test]

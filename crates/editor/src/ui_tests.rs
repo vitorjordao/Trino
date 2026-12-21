@@ -5350,12 +5350,51 @@ fn turned_colliders_draw_turned() {
         let i = item(name);
         let p = i.collider.unwrap().path(&i.matrix);
         assert_eq!(p, ColliderPath::Bounds(why), "{name}");
-        let (text, warn) = crate::viewport::path_label(p);
+        let (text, warn) = crate::viewport::path_label(p, &i.matrix);
         assert!(warn && text.contains("bounding box"), "{text}");
     }
-    let (text, warn) = crate::viewport::path_label(col.path(&beam.matrix));
+    let (text, warn) = crate::viewport::path_label(col.path(&beam.matrix), &beam.matrix);
     assert!(
         !warn && text.contains("30.0°") && text.contains("exact"),
         "{text}"
+    );
+}
+
+/// A box repeats every 90° and the engine stores its turn folded to ±45°:
+/// the Inspector says the angle as authored (a 60° box used to read -30.0°)
+/// and the stored one when they differ.
+#[test]
+fn the_inspector_shows_the_authored_angle_of_a_box_turned_past_45_degrees() {
+    let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let scene = trino_scene::Scene::load(
+        &repo.join("xtask/tests/physics_fixtures/turned_quarters.scene.ron"),
+    )
+    .unwrap();
+    let resolved = trino_scene::resolve(&scene, &trino_scene::Library::default(), 0.0);
+    let label = |name: &str| {
+        let i = resolved
+            .items
+            .iter()
+            .find(|i| i.name == name)
+            .unwrap_or_else(|| panic!("no entity {name}"));
+        let (text, warn) =
+            crate::viewport::path_label(i.collider.unwrap().path(&i.matrix), &i.matrix);
+        assert!(!warn, "{text}");
+        text
+    };
+    let t = label("beam-60");
+    assert!(
+        t.contains("turned 60.0° (stored as -30.0°") && !t.contains("turned -30.0°"),
+        "{t}"
+    );
+    let t = label("beam-140");
+    assert!(t.contains("turned 140.0° (stored as -40.0°"), "{t}");
+    let t = label("beam-minus-110");
+    assert!(t.contains("turned -110.0° (stored as -20.0°"), "{t}");
+    // Under 45° there is nothing to explain.
+    let t = label("beam-30");
+    assert!(
+        t.contains("turned 30.0° about Y") && !t.contains("stored"),
+        "{t}"
     );
 }

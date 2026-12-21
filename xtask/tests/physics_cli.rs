@@ -110,6 +110,70 @@ fn check_reports_each_problem_and_fails() {
 
 const TURNED: &str = "xtask/tests/physics_fixtures/turned.scene.ron";
 
+const QUARTERS: &str = "xtask/tests/physics_fixtures/turned_quarters.scene.ron";
+
+/// A box repeats every 90° and is stored folded to ±45°: the check shows the
+/// angle as authored, and the stored one when it differs (a 60° box used to
+/// read -30.0°).
+#[test]
+fn check_shows_the_authored_angle_of_a_box_turned_past_45_degrees() {
+    let o = xtask(&["physics", "check", QUARTERS, "--json"]);
+    assert!(o.status.success(), "{}{}", text(&o.stdout), text(&o.stderr));
+    let r = json(&o);
+    let s = &r["scenes"][0];
+    let angles = |name: &str| {
+        let c = s["colliders"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["entity"] == name)
+            .unwrap_or_else(|| panic!("no collider {name}: {s}"))
+            .clone();
+        (
+            c["yaw_deg"].as_f64().unwrap(),
+            c["yaw_stored_deg"].as_f64().unwrap(),
+        )
+    };
+    for (name, authored, stored) in [
+        ("beam-60", 60.0, -30.0),
+        ("beam-140", 140.0, -40.0),
+        ("beam-minus-110", -110.0, -20.0),
+        ("beam-30", 30.0, 30.0),
+    ] {
+        let (a, st) = angles(name);
+        assert!((a - authored).abs() < 0.1, "{name}: authored {a}");
+        assert!((st - stored).abs() < 0.1, "{name}: stored {st}");
+    }
+    let o = xtask(&["physics", "check", QUARTERS]);
+    let out = text(&o.stdout);
+    assert!(
+        out.contains("yawed: `beam-60` 60.0° (stored as -30.0°"),
+        "{out}"
+    );
+    assert!(
+        out.contains("yawed: `beam-minus-110` -110.0° (stored as -20.0°"),
+        "{out}"
+    );
+    // A turn the fold left alone is one number.
+    assert!(out.contains("yawed: `beam-30` 30.0°\n"), "{out}");
+    let infos: Vec<&str> = s["issues"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["message"].as_str())
+        .collect();
+    assert!(
+        infos
+            .iter()
+            .any(|m| m.contains("`beam-60` is turned 60.0° (stored as -30.0°")),
+        "{infos:?}"
+    );
+    assert!(
+        !infos.iter().any(|m| m.contains("-30.0° about")),
+        "{infos:?}"
+    );
+}
+
 #[test]
 fn check_reports_each_colliders_path() {
     let o = xtask(&["physics", "check", TURNED, "--json"]);

@@ -2975,7 +2975,14 @@ fn filled_prism(
 
 /// What the Inspector says about the path a collider takes (ADR 0035 §24),
 /// and whether it is a warning.
-pub(crate) fn path_label(path: trino_core::physics::ColliderPath) -> (String, bool) {
+///
+/// `matrix` is the collider's world matrix: a box repeats every 90°, so the
+/// engine stores a turn folded to ±45° (60° as -30°) and the label shows the
+/// angle as authored, and the stored one when they differ.
+pub(crate) fn path_label(
+    path: trino_core::physics::ColliderPath,
+    matrix: &trino_core::Mat34,
+) -> (String, bool) {
     use trino_core::physics::{BoundsReason, ColliderPath};
     match path {
         ColliderPath::Box => ("Path: aligned box, exact".into(), false),
@@ -2985,11 +2992,21 @@ pub(crate) fn path_label(path: trino_core::physics::ColliderPath) -> (String, bo
         ColliderPath::Mesh => ("Path: triangle mesh".into(), false),
         ColliderPath::Yawed(y) => {
             let (ax, az) = y.axis();
+            let stored = (-az).atan2(ax).to_degrees();
+            let authored = (-matrix.m[2][0]).atan2(matrix.m[0][0]).to_degrees();
+            let d = (authored - stored).rem_euclid(360.0);
+            let angle = if !(0.05..=359.95).contains(&d) {
+                format!("{authored:.1}°")
+            } else {
+                format!(
+                    "{authored:.1}° (stored as {stored:.1}°: the same box, a box repeats \
+                     every 90°)"
+                )
+            };
             (
                 format!(
-                    "Path: box turned {:.1}° about Y, exact in rays, casts, overlaps and \
-                     triggers (the character controller meets its bounds)",
-                    (-az).atan2(ax).to_degrees()
+                    "Path: box turned {angle} about Y, exact in rays, casts, overlaps and \
+                     triggers (the character controller meets its bounds)"
                 ),
                 false,
             )

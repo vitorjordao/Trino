@@ -79,9 +79,9 @@ pub struct Level {
     pub meshes: Vec<(String, String, trino_core::Mat34, Option<Vec<u8>>)>,
     pub mesh_cells: Vec<u8>,
     pub characters: Vec<(String, Vec3, Character)>,
-    /// The path every collider takes in the engine (entity, path), in the
-    /// scene's order.
-    pub paths: Vec<(String, ColliderPath)>,
+    /// The path every collider takes in the engine (entity, path, the angle
+    /// its matrix turns it by about Y), in the scene's order.
+    pub paths: Vec<(String, ColliderPath, f32)>,
     pub warnings: Vec<String>,
 }
 
@@ -119,7 +119,11 @@ impl Level {
             let Some(c) = item.collider else {
                 continue;
             };
-            level.paths.push((item.name.clone(), c.path(&item.matrix)));
+            level.paths.push((
+                item.name.clone(),
+                c.path(&item.matrix),
+                authored_degrees(&item.matrix),
+            ));
             if let Some(t) = c.world_trigger(&item.matrix) {
                 level.triggers.push((item.name.clone(), t, item.cell));
             } else if let Some(s) = c.world_solid(&item.matrix) {
@@ -323,11 +327,31 @@ fn reason_name(r: BoundsReason) -> &'static str {
     }
 }
 
-/// The turn in degrees, in the sense of `transform.rot.y` (exact `atan2`:
-/// the core's is ~5e-3 off).
+/// The turn the engine stores, in degrees, in the sense of `transform.rot.y`
+/// (exact `atan2`: the core's is ~5e-3 off). A box looks the same every 90°,
+/// so the stored turn is folded to ±45°: 60° is stored as -30°.
 fn yaw_degrees(y: &physics::Yaw) -> f32 {
     let (ax, az) = y.axis();
     (-az).atan2(ax).to_degrees()
+}
+
+/// The angle a world matrix turns a box by about Y, as authored, in
+/// (-180, 180] and the sense of `transform.rot.y`.
+fn authored_degrees(m: &trino_core::Mat34) -> f32 {
+    (-m.m[2][0]).atan2(m.m[0][0]).to_degrees()
+}
+
+/// A turn for people: the authored angle, and the stored one when folding
+/// changed the box's angle (60° is stored as -30°: the same box).
+fn turn_text(authored: f32, y: &physics::Yaw) -> String {
+    let stored = yaw_degrees(y);
+    // Equal modulo 360°, within the engine's own tolerance of a degree.
+    let d = (authored - stored).rem_euclid(360.0);
+    if d < 0.05 || d > 359.95 {
+        format!("{authored:.1}°")
+    } else {
+        format!("{authored:.1}° (stored as {stored:.1}°: the same box, a box repeats every 90°)")
+    }
 }
 
 fn check(root: &Path, args: &[&str]) -> ExitCode {
@@ -447,7 +471,7 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
             }
         }
         // The path each collider takes (ADR 0035 §24).
-        for (name, path) in &level.paths {
+        for (name, path, authored) in &level.paths {
             match path {
                 ColliderPath::Bounds(why @ (BoundsReason::Tilted | BoundsReason::Sheared)) => {
                     issues.push((
@@ -471,9 +495,9 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
                     issues.push((
                         Severity::Info,
                         format!(
-                            "`{name}` is turned {:.1}° about Y: exact in rays, casts, overlaps \
+                            "`{name}` is turned {} about Y: exact in rays, casts, overlaps \
                              and triggers{}",
-                            yaw_degrees(y),
+                            turn_text(*authored, y),
                             if is_trigger {
                                 ""
                             } else {
@@ -581,7 +605,7 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
         let one_way = count(|k| *k == SurfaceKind::OneWay);
         let ramps = count(|k| matches!(k, SurfaceKind::Ramp(_)));
         let mut path_counts = std::collections::BTreeMap::<&str, usize>::new();
-        for (_, p) in &level.paths {
+        for (_, p, _) in &level.paths {
             *path_counts.entry(path_name(*p)).or_default() += 1;
         }
         failed |= issues.iter().any(|(s, _)| *s == Severity::Error);
@@ -605,10 +629,10 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
                     .collect();
                 println!("  paths: {}", counts.join(", "));
             }
-            for (name, p) in &level.paths {
+            for (name, p, authored) in &level.paths {
                 match p {
                     ColliderPath::Yawed(y) => {
-                        println!("  yawed: `{name}` {:.1}°", yaw_degrees(y));
+                        println!("  yawed: `{name}` {}", turn_text(*authored, y));
                     }
                     ColliderPath::Bounds(why) => {
                         println!("  bounds: `{name}` ({})", reason_name(*why));
@@ -640,10 +664,15 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
                 "step_height": c.step_height,
             })).collect::<Vec<_>>(),
             "paths": path_counts,
-            "colliders": level.paths.iter().map(|(n, p)| {
+            "colliders": level.paths.iter().map(|(n, p, authored)| {
                 let mut c = json!({ "entity": n, "path": path_name(*p) });
                 match p {
-                    ColliderPath::Yawed(y) => c["yaw_deg"] = json!(yaw_degrees(y)),
+                    ColliderPath::Yawed(y) => {
+                        // The angle as authored, and the one the engine stores
+                        // (a box repeats every 90°, so it folds to ±45°).
+                        c["yaw_deg"] = json!(authored);
+                        c["yaw_stored_deg"] = json!(yaw_degrees(y));
+                    }
                     ColliderPath::Bounds(why) => c["reason"] = json!(reason_name(*why)),
                     _ => {}
                 }

@@ -94,11 +94,13 @@ impl<'a> Gradient<'a> {
     }
 
     /// The color at `t`.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn evaluate(&self, t: f32) -> Color {
         let (r, g, b) = self.rgb(t);
         Color::rgba(r, g, b, self.alpha(t))
     }
 
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn rgb(&self, t: f32) -> (u8, u8, u8) {
         let k = self.colors;
         let c = |i: usize| k[i].color;
@@ -109,6 +111,7 @@ impl<'a> Gradient<'a> {
         (mix(a.r, b.r, f), mix(a.g, b.g, f), mix(a.b, b.b, f))
     }
 
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn alpha(&self, t: f32) -> u8 {
         let k = self.alphas;
         match segment(k.len(), &|i| k[i].time, t, self.mode) {
@@ -122,6 +125,7 @@ impl<'a> Gradient<'a> {
 /// `n` keys with times `time(i)`; `None` for no keys. Outside the keys, and
 /// in `Fixed` mode, both indices are the same key.
 #[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 fn segment(
     n: usize,
     time: &dyn Fn(usize) -> f32,
@@ -162,6 +166,7 @@ fn segment(
 
 /// `a + (b - a) * f` rounded half up to a byte.
 #[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 fn mix(a: u8, b: u8, f: f32) -> u8 {
     if f == 0.0 {
         return a;

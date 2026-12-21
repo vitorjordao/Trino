@@ -75,6 +75,7 @@ pub fn floor(x: f32) -> f32 {
 }
 
 /// `t` wrapped into `[0, len)`: `t - floor(t / len) * len`. `len <= 0` gives 0.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn repeat(t: f32, len: f32) -> f32 {
     if !is_greater(len, 0.0) {
         return 0.0;
@@ -126,6 +127,7 @@ pub fn move_towards(current: f32, target: f32, max_delta: f32) -> f32 {
 
 /// The shortest signed rotation from `current` to `target`, in radians, in
 /// `(-pi, pi]`: `delta_angle(0.1, TAU - 0.1)` is `-0.2`, not `TAU - 0.2`.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn delta_angle(current: f32, target: f32) -> f32 {
     let d = repeat(target - current, TAU);
     if d > PI { d - TAU } else { d }
@@ -134,6 +136,7 @@ pub fn delta_angle(current: f32, target: f32) -> f32 {
 /// [`move_towards`] along the shortest arc: `current` turned toward `target`
 /// by at most `max_delta` radians. It returns `current + delta_angle(..)` once
 /// it arrives, which may differ from `target` by a whole turn (the same angle).
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn move_towards_angle(current: f32, target: f32, max_delta: f32) -> f32 {
     move_towards(current, current + delta_angle(current, target), max_delta)
 }
@@ -164,6 +167,7 @@ fn exp_neg(x: f32) -> f32 {
 ///
 /// Unity's `Mathf.SmoothDamp` is the same spring with a different
 /// approximation of the exponential: the two agree to about three digits.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn smooth_damp(
     current: f32,
     target: f32,

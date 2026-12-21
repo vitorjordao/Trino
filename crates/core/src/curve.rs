@@ -129,6 +129,7 @@ impl<'a> Curve<'a> {
     /// Check that the keys are finite and in strictly increasing time (what
     /// [`evaluate`](Curve::evaluate) assumes). Tangents may be infinite
     /// (steps) but not NaN.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn validate(&self) -> Result<(), CurveError> {
         if self.keys.is_empty() {
             return Err(CurveError::Empty);
@@ -150,6 +151,7 @@ impl<'a> Curve<'a> {
     }
 
     /// The value at `t`. No keys give 0, one key its value.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn evaluate(&self, t: f32) -> f32 {
         let keys = self.keys;
         let (first, last) = match (keys.first(), keys.last()) {
@@ -184,6 +186,7 @@ impl<'a> Curve<'a> {
 }
 
 /// `t` brought inside `[first, last]` by `mode`.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 fn wrap_time(t: f32, first: f32, last: f32, mode: Wrap) -> f32 {
     let span = last - first;
     match mode {
@@ -204,6 +207,7 @@ fn wrap_time(t: f32, first: f32, last: f32, mode: Wrap) -> f32 {
 }
 
 /// The Hermite segment from `k0` to `k1` at `t` (`k0.time <= t < k1.time`).
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 fn hermite(k0: &CurveKey, k1: &CurveKey, t: f32) -> f32 {
     let dt = k1.time - k0.time;
     let stepped = abs(k0.out_tangent) == f32::INFINITY || abs(k1.in_tangent) == f32::INFINITY;

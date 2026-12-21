@@ -26,6 +26,7 @@ const PI_LO: f32 = 9.676_536e-4;
 /// itself, so a normalized vector is unit length to 1e-7, not 5e-6. The raster's
 /// `sqrt` stays as it is: changing it would change every recorded hash.
 #[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub(crate) fn sqrt(x: f32) -> f32 {
     if !crate::scalar::is_greater(x, 0.0) {
         return 0.0;
@@ -50,6 +51,7 @@ fn abs(x: f32) -> f32 {
 /// everywhere: near a zero the error stays that small in absolute terms, so
 /// it is no longer a few ulp of a result that is itself tiny.
 #[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub(crate) fn sin_cos(x: f32) -> (f32, f32) {
     // x = k * pi + r with r in [-pi/2, pi/2]; sin and cos change sign with
     // the parity of k.
@@ -74,6 +76,7 @@ pub(crate) fn sin_cos(x: f32) -> (f32, f32) {
 }
 
 /// `atan(u)` for `0 <= u <= tan(pi/8)`: the Taylor series to `u^15`.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 fn atan_small(u: f32) -> f32 {
     let s = u * u;
     u * (1.0
@@ -85,6 +88,7 @@ fn atan_small(u: f32) -> f32 {
 
 /// `atan(a)` for `0 <= a <= 1`, reduced by `atan(a) = pi/4 - atan((1-a)/(1+a))`
 /// when `a` is past `tan(pi/8)`.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 fn atan_unit(a: f32) -> f32 {
     if a > 0.414_213_57 {
         FRAC_PI_4 - atan_small((1.0 - a) / (1.0 + a))
@@ -96,6 +100,7 @@ fn atan_unit(a: f32) -> f32 {
 /// `atan2(y, x)` in `(-pi, pi]`, within 3 ulp of the correctly rounded result
 /// (measured over the grid of the tests); `atan2(0, 0)` is 0.
 #[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub(crate) fn atan2(y: f32, x: f32) -> f32 {
     let (ax, ay) = (abs(x), abs(y));
     if ax == 0.0 && ay == 0.0 {

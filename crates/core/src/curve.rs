@@ -159,10 +159,10 @@ impl<'a> Curve<'a> {
         if keys.len() == 1 || t.is_nan() {
             return first.value;
         }
-        let t = if t < first.time {
-            wrap_time(t, first.time, last.time, self.pre)
-        } else if t > last.time {
-            wrap_time(t, first.time, last.time, self.post)
+        // One call site: `wrap_time` is a copy of its own in the binary.
+        let t = if t < first.time || t > last.time {
+            let mode = if t < first.time { self.pre } else { self.post };
+            wrap_time(t, first.time, last.time, mode)
         } else {
             t
         };

@@ -102,7 +102,7 @@ impl<'a> Gradient<'a> {
     fn rgb(&self, t: f32) -> (u8, u8, u8) {
         let k = self.colors;
         let c = |i: usize| k[i].color;
-        let Some((i, j, f)) = segment(k.len(), |i| k[i].time, t, self.mode) else {
+        let Some((i, j, f)) = segment(k.len(), &|i| k[i].time, t, self.mode) else {
             return (255, 255, 255);
         };
         let (a, b) = (c(i), c(j));
@@ -111,7 +111,7 @@ impl<'a> Gradient<'a> {
 
     fn alpha(&self, t: f32) -> u8 {
         let k = self.alphas;
-        match segment(k.len(), |i| k[i].time, t, self.mode) {
+        match segment(k.len(), &|i| k[i].time, t, self.mode) {
             Some((i, j, f)) => mix(k[i].alpha, k[j].alpha, f),
             None => 255,
         }
@@ -121,9 +121,10 @@ impl<'a> Gradient<'a> {
 /// Which two keys `t` lies between and how far (`0..1`) from the first, for
 /// `n` keys with times `time(i)`; `None` for no keys. Outside the keys, and
 /// in `Fixed` mode, both indices are the same key.
+#[inline(never)]
 fn segment(
     n: usize,
-    time: impl Fn(usize) -> f32,
+    time: &dyn Fn(usize) -> f32,
     t: f32,
     mode: GradientMode,
 ) -> Option<(usize, usize, f32)> {
@@ -160,6 +161,7 @@ fn segment(
 }
 
 /// `a + (b - a) * f` rounded half up to a byte.
+#[inline(never)]
 fn mix(a: u8, b: u8, f: f32) -> u8 {
     if f == 0.0 {
         return a;

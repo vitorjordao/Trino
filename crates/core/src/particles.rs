@@ -238,44 +238,55 @@ impl<const N: usize> ParticleSystem<N> {
     /// fraction of its life, `0..1`. [`ParticleLook::LINEAR`] is `draw`'s own
     /// arithmetic, so a system that sets no look draws what it always drew.
     pub fn draw_with(&self, renderer: &mut dyn Renderer, look: &ParticleLook) {
-        let e = &self.emitter;
-        for p in self.particles() {
-            let t = (p.age / p.life).clamp(0.0, 1.0);
-            let size = match &look.size {
-                Some(curve) => curve.evaluate(t),
-                None => e.size.0 + (e.size.1 - e.size.0) * t,
-            };
-            let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) as u8;
-            let (c0, c1) = e.color;
-            let tint = match &look.color {
-                Some(gradient) => gradient.evaluate(t),
-                None => Color::rgba(
-                    mix(c0.r, c1.r),
-                    mix(c0.g, c1.g),
-                    mix(c0.b, c1.b),
-                    mix(c0.a, c1.a),
-                ),
-            };
-            let region = (e.frames > 0).then(|| {
-                let f = ((t * e.frames as f32) as u16).min(e.frames - 1);
-                Rect::new(
-                    f as f32 * e.frame_size.x,
-                    0.0,
-                    e.frame_size.x,
-                    e.frame_size.y,
-                )
-            });
-            renderer.draw_billboard(
-                e.sprite,
-                p.pos,
-                &BillboardParams {
-                    size: Vec2::new(size, size),
-                    rotation: p.roll,
-                    tint,
-                    region,
-                },
-            );
-        }
+        draw_particles(&self.emitter, self.particles(), renderer, look);
+    }
+}
+
+/// The body of [`ParticleSystem::draw_with`], on slices so that it is one
+/// copy in the binary whatever the system's capacity `N` (a console ROM
+/// counts its bytes).
+fn draw_particles(
+    e: &Emitter,
+    particles: &[Particle],
+    renderer: &mut dyn Renderer,
+    look: &ParticleLook,
+) {
+    for p in particles {
+        let t = (p.age / p.life).clamp(0.0, 1.0);
+        let size = match &look.size {
+            Some(curve) => curve.evaluate(t),
+            None => e.size.0 + (e.size.1 - e.size.0) * t,
+        };
+        let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) as u8;
+        let (c0, c1) = e.color;
+        let tint = match &look.color {
+            Some(gradient) => gradient.evaluate(t),
+            None => Color::rgba(
+                mix(c0.r, c1.r),
+                mix(c0.g, c1.g),
+                mix(c0.b, c1.b),
+                mix(c0.a, c1.a),
+            ),
+        };
+        let region = (e.frames > 0).then(|| {
+            let f = ((t * e.frames as f32) as u16).min(e.frames - 1);
+            Rect::new(
+                f as f32 * e.frame_size.x,
+                0.0,
+                e.frame_size.x,
+                e.frame_size.y,
+            )
+        });
+        renderer.draw_billboard(
+            e.sprite,
+            p.pos,
+            &BillboardParams {
+                size: Vec2::new(size, size),
+                rotation: p.roll,
+                tint,
+                region,
+            },
+        );
     }
 }
 

@@ -6691,31 +6691,55 @@ pub struct MathHelpersReport {
 
 /// A float from an integer recipe, in `[lo, lo + 0.01 * modulus)`: the same
 /// number on every target, with no table and no random generator.
+#[inline(never)]
 fn recipe(i: u32, mul: u32, add: u32, modulus: u32, lo: f32) -> f32 {
     ((i * mul + add) % modulus) as i32 as f32 * 0.01 + lo
 }
 
-/// Fold one float into a hash, refusing what differs between targets (a NaN, a
-/// subnormal: the N64 flushes them).
-fn put_f32(h: &mut trino_core::StateHasher, v: f32) -> Result<(), &'static str> {
-    if !trino_core::determinism::is_portable(v) {
-        return Err("math helpers: a helper returned a NaN or a subnormal");
+/// A running hash of the sweeps' floats that notes, instead of stopping at,
+/// a float the targets disagree on (a NaN, a subnormal: the N64 flushes
+/// them). One copy of each `put`: the sweeps call them hundreds of times, and
+/// the ROM keeps the bytes of every inlined copy.
+struct Fold {
+    hash: trino_core::StateHasher,
+    refused: bool,
+}
+
+impl Fold {
+    fn new() -> Fold {
+        Fold {
+            hash: trino_core::StateHasher::new(),
+            refused: false,
+        }
     }
-    h.u32(v.to_bits());
-    Ok(())
-}
 
-fn put_vec3(h: &mut trino_core::StateHasher, v: Vec3) -> Result<(), &'static str> {
-    put_f32(h, v.x)?;
-    put_f32(h, v.y)?;
-    put_f32(h, v.z)
-}
+    #[inline(never)]
+    fn f32(&mut self, v: f32) {
+        self.refused |= !trino_core::determinism::is_portable(v);
+        self.hash.u32(v.to_bits());
+    }
 
-fn put_quat(h: &mut trino_core::StateHasher, q: trino_core::Quat) -> Result<(), &'static str> {
-    put_f32(h, q.x)?;
-    put_f32(h, q.y)?;
-    put_f32(h, q.z)?;
-    put_f32(h, q.w)
+    #[inline(never)]
+    fn vec3(&mut self, v: Vec3) {
+        self.f32(v.x);
+        self.f32(v.y);
+        self.f32(v.z);
+    }
+
+    #[inline(never)]
+    fn quat(&mut self, q: trino_core::Quat) {
+        self.f32(q.x);
+        self.f32(q.y);
+        self.f32(q.z);
+        self.f32(q.w);
+    }
+
+    fn finish(self) -> Result<u64, &'static str> {
+        if self.refused {
+            return Err("math helpers: a helper returned a NaN or a subnormal");
+        }
+        Ok(self.hash.value())
+    }
 }
 
 /// The quaternion, vector and scalar helpers over a fixed sweep, hashed.
@@ -6723,8 +6747,8 @@ fn put_quat(h: &mut trino_core::StateHasher, q: trino_core::Quat) -> Result<(), 
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 fn math_sweep() -> Result<u64, &'static str> {
     use trino_core::scalar;
-    use trino_core::{EulerOrder, Quat, StateHasher};
-    let mut h = StateHasher::new();
+    use trino_core::{EulerOrder, Quat};
+    let mut h = Fold::new();
     for i in 0..48u32 {
         let e = Vec3::new(
             recipe(i, 7, 3, 620, -3.1),
@@ -6748,38 +6772,38 @@ fn math_sweep() -> Result<u64, &'static str> {
         );
         for order in [EulerOrder::Zxy, EulerOrder::Xyz, EulerOrder::Zyx] {
             let q = Quat::from_euler(order, e);
-            put_quat(&mut h, q)?;
-            put_vec3(&mut h, q.to_euler(order))?;
+            h.quat(q);
+            h.vec3(q.to_euler(order));
         }
         let q = Quat::from_euler(EulerOrder::Zxy, e);
         let q2 = Quat::from_euler(EulerOrder::Zxy, e2);
-        put_vec3(&mut h, q.rotate(v))?;
-        put_quat(&mut h, q.inverse())?;
-        put_f32(&mut h, q.angle(q2))?;
-        put_quat(&mut h, q.slerp(q2, 0.35))?;
-        put_quat(&mut h, q.slerp_unclamped(q2, 1.6))?;
-        put_quat(&mut h, Quat::angle_axis(e.x, v))?;
-        put_quat(&mut h, Quat::from_to(v, w))?;
-        put_quat(&mut h, Quat::look_rotation(v, w))?;
-        put_vec3(&mut h, v.project_on_plane(w))?;
-        put_f32(&mut h, v.signed_angle(w, e))?;
-        put_vec3(&mut h, v.clamp_magnitude(0.9))?;
+        h.vec3(q.rotate(v));
+        h.quat(q.inverse());
+        h.f32(q.angle(q2));
+        h.quat(q.slerp(q2, 0.35));
+        h.quat(q.slerp_unclamped(q2, 1.6));
+        h.quat(Quat::angle_axis(e.x, v));
+        h.quat(Quat::from_to(v, w));
+        h.quat(Quat::look_rotation(v, w));
+        h.vec3(v.project_on_plane(w));
+        h.f32(v.signed_angle(w, e));
+        h.vec3(v.clamp_magnitude(0.9));
         let (a, b) = (e.x, e2.z);
-        put_f32(&mut h, scalar::lerp(a, b, 0.3))?;
-        put_f32(&mut h, scalar::lerp_unclamped(a, b, 1.7))?;
-        put_f32(&mut h, scalar::inverse_lerp(a, b, e.y))?;
-        put_f32(&mut h, scalar::move_towards(a, b, 0.7))?;
-        put_f32(&mut h, scalar::delta_angle(a, b))?;
-        put_f32(&mut h, scalar::move_towards_angle(a, b, 0.4))?;
+        h.f32(scalar::lerp(a, b, 0.3));
+        h.f32(scalar::lerp_unclamped(a, b, 1.7));
+        h.f32(scalar::inverse_lerp(a, b, e.y));
+        h.f32(scalar::move_towards(a, b, 0.7));
+        h.f32(scalar::delta_angle(a, b));
+        h.f32(scalar::move_towards_angle(a, b, 0.4));
         let mut vel = 0.0;
         let mut x = a;
         for _ in 0..8 {
             x = scalar::smooth_damp(x, b, &mut vel, 0.3, 4.0, 1.0 / 30.0);
-            put_f32(&mut h, x)?;
+            h.f32(x);
         }
-        put_f32(&mut h, vel)?;
+        h.f32(vel);
     }
-    Ok(h.value())
+    h.finish()
 }
 
 /// The generated curve read at 2001 times, from before its first key to 1.5
@@ -6793,12 +6817,12 @@ fn curve_sweep() -> Result<u64, &'static str> {
     curve
         .validate()
         .map_err(|_| "math helpers: the generated curve is invalid")?;
-    let mut h = trino_core::StateHasher::new();
+    let mut h = Fold::new();
     for i in 0..2001u32 {
         let t = i as i32 as f32 * 0.001_25 - 0.5;
-        put_f32(&mut h, curve.evaluate(t))?;
+        h.f32(curve.evaluate(t));
     }
-    Ok(h.value())
+    h.finish()
 }
 
 // snippet: cookbook-curve-look
@@ -6838,7 +6862,9 @@ fn gradient_sweep() -> u64 {
         let g = Gradient::new(&SPARK_COLORS, &SPARK_ALPHAS, mode);
         for i in 0..301u32 {
             let c = g.evaluate(i as i32 as f32 * 0.004 - 0.1);
-            h.bytes(&[c.r, c.g, c.b, c.a]);
+            // The four bytes in order: what `bytes(&[r, g, b, a])` hashes, through the
+            // `u32` the other steps use (the ROM keeps one copy of each).
+            h.u32(u32::from_le_bytes([c.r, c.g, c.b, c.a]));
         }
     }
     h.value()
@@ -6868,7 +6894,8 @@ pub fn math_helpers() -> Result<MathHelpersReport, &'static str> {
 
 /// `TRINO_STEP:math helpers math=… curve=… gradient=…`.
 pub fn log_math_helpers(platform: &dyn Platform, r: &MathHelpersReport) {
-    let mut line = TextBuf::<128>::new();
+    // 192 like the physics step's line: one `TextBuf` size in the ROM.
+    let mut line = TextBuf::<192>::new();
     let _ = core::fmt::Write::write_fmt(
         &mut line,
         format_args!(

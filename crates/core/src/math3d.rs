@@ -454,6 +454,7 @@ impl EulerOrder {
 
 /// `v` scaled to length 1 with the accurate root (zero below a length of 1e-6,
 /// like [`Vec3::normalized`], which keeps the raster's coarser root).
+#[inline(never)]
 fn unit3(v: Vec3) -> Vec3 {
     let len = crate::trig::sqrt(v.dot(v));
     if len < 1e-6 {
@@ -463,6 +464,7 @@ fn unit3(v: Vec3) -> Vec3 {
 }
 
 /// `q` scaled to length 1 with the accurate root (the identity for a zero one).
+#[inline(never)]
 fn unit4(q: Quat) -> Quat {
     let len = crate::trig::sqrt(q.dot(q));
     if len > 1e-12 {
@@ -474,6 +476,7 @@ fn unit4(q: Quat) -> Quat {
 }
 
 /// A unit quaternion about one coordinate axis.
+#[inline(never)]
 fn axis_quat(axis: usize, angle: f32) -> Quat {
     let (s, c) = crate::trig::sin_cos(angle * 0.5);
     match axis {
@@ -491,23 +494,45 @@ fn quat_from_basis(x: Vec3, y: Vec3, z: Vec3) -> Quat {
     let (m10, m11, m12) = (x.y, y.y, z.y);
     let (m20, m21, m22) = (x.z, y.z, z.z);
     let trace = m00 + m11 + m22;
-    let q = if trace > 0.0 {
-        let s = crate::trig::sqrt(trace + 1.0) * 2.0;
-        Quat::new((m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25 * s)
+    // The branch with the largest of w, x, y, z: `s` is four times that
+    // component, which is `0.25 * s` and sits at `big`; the others are
+    // `numerator / s`. One division loop instead of one per branch, with the
+    // same arithmetic in each.
+    let (s, num, big) = if trace > 0.0 {
+        (
+            crate::trig::sqrt(trace + 1.0) * 2.0,
+            [m21 - m12, m02 - m20, m10 - m01, 0.0],
+            3,
+        )
     } else if m00 > m11 && m00 > m22 {
-        let s = crate::trig::sqrt(1.0 + m00 - m11 - m22) * 2.0;
-        Quat::new(0.25 * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s)
+        (
+            crate::trig::sqrt(1.0 + m00 - m11 - m22) * 2.0,
+            [0.0, m01 + m10, m02 + m20, m21 - m12],
+            0,
+        )
     } else if m11 > m22 {
-        let s = crate::trig::sqrt(1.0 + m11 - m00 - m22) * 2.0;
-        Quat::new((m01 + m10) / s, 0.25 * s, (m12 + m21) / s, (m02 - m20) / s)
+        (
+            crate::trig::sqrt(1.0 + m11 - m00 - m22) * 2.0,
+            [m01 + m10, 0.0, m12 + m21, m02 - m20],
+            1,
+        )
     } else {
-        let s = crate::trig::sqrt(1.0 + m22 - m00 - m11) * 2.0;
-        Quat::new((m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s)
+        (
+            crate::trig::sqrt(1.0 + m22 - m00 - m11) * 2.0,
+            [m02 + m20, m12 + m21, 0.0, m10 - m01],
+            2,
+        )
     };
+    let mut c = [0.0f32; 4];
+    for (i, out) in c.iter_mut().enumerate() {
+        *out = if i == big { 0.25 * s } else { num[i] / s };
+    }
+    let q = Quat::new(c[0], c[1], c[2], c[3]);
     unit4(q)
 }
 
 /// A direction perpendicular to the unit vector `v`, unit length.
+#[inline(never)]
 fn any_perpendicular(v: Vec3) -> Vec3 {
     let pick = if crate::scalar::abs(v.x) < 0.9 {
         Vec3::new(1.0, 0.0, 0.0)

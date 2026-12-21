@@ -2225,6 +2225,17 @@ cargo test --workspace
   first). Diff `mips64-elf-size -A` and `nm -S` against main, trim (no closures with
   `impl Fn`, no `sort_unstable` for small lists, no generic-per-call iterator adaptors),
   and keep the base self-test's peak under the 128 KB margin.
+  Without the container, a host proxy sizes the real MIPS code (rustc's, not x86's):
+  build `trino-app-n64` as `xtask` does (nightly pin, `-Zbuild-std=core,alloc`, the
+  target JSON, release), then `rust-lld -flavor gnu -m elf32btsmip -static --gc-sections
+  -e trino_rust_main --unresolved-symbols=ignore-all` on the `.a`, and read `.text` and
+  the symbol table of the ELF on `origin/main` and on the branch (#209: the proxy said
+  +22.0 KB, CI's heap total −22.9 KB). It leaves out libdragon, newlib and the shim, so
+  trust the *difference*. **Generic code a ROM links twice is the first thing to look
+  for:** the UI solver was instantiated per `TextMeasure` (the renderer and
+  `CellMeasure`), ~30 KB twice; it is one `dyn` solver now (−25 KB). Thin LTO also
+  flips inlining of shared helpers with any change anywhere (a dead-on-N64 mesh fix
+  moved the solver +8.7 KB): diff symbols, not just totals.
 - **A scene in its own asset group can't be a `BakedScene`** (`'static` bytes; a
   `group_blob` lives until the unload). Read its physics through `TscnView`.
 - **Gather controller candidates by bounding boxes.** `overlap_aabb` is exact for ramps

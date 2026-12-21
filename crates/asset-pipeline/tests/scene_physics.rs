@@ -26,11 +26,19 @@ fn leak(b: Vec<u8>) -> &'static [u8] {
 
 /// The same blob as v8: no physics pointer in the environment, the
 /// section left as unreferenced data.
-fn as_v8(v10: &[u8]) -> Vec<u8> {
-    let mut b = v10.to_vec();
+fn as_v8(blob: &[u8]) -> Vec<u8> {
+    let mut b = blob.to_vec();
+    let props = u16::from_le_bytes([b[4], b[5]]) == trino_core::scene::TSCN_PROPS_VERSION;
     b[4..6].copy_from_slice(&8u16.to_le_bytes());
     let at = TSCN_HEADER + TSCN_ENV_V8_BYTES;
-    b.drain(at..at + TSCN_ENV_PHYSICS_BYTES);
+    // A v11 blob's environment also ends with the props pointer.
+    let pointers = TSCN_ENV_PHYSICS_BYTES
+        + if props {
+            trino_core::scene::TSCN_ENV_PROPS_BYTES
+        } else {
+            0
+        };
+    b.drain(at..at + pointers);
     b
 }
 
@@ -66,8 +74,9 @@ fn bufs() -> Bufs {
 #[test]
 fn baked_and_gathered_physics_are_the_same_parts() {
     let blob = bake_scene(&assets(), "scenes/interior.scene.ron").unwrap();
+    // The interior has no turned box and no props: the v9 blob it always was.
     let v10 = BakedScene::parse(leak(blob.clone())).unwrap();
-    assert_eq!(v10.version(), 10);
+    assert_eq!(v10.version(), 9);
     let section = v10.physics().expect("the bake wrote a physics section");
     let (parts, solids, triggers, meshes, _) = section.counts();
     assert_eq!((parts, solids, triggers, meshes), (4, 7, 1, 0));
@@ -207,24 +216,25 @@ fn a_scene_without_turned_boxes_bakes_the_v9_section() {
     }
 }
 
-/// The same blob as a v9 one: the version word patched (a v9 section is a
-/// v10 one with no turned boxes, so a yaw-free bake is a v9 blob).
-fn as_v9(v10: &[u8]) -> Vec<u8> {
-    let mut b = v10.to_vec();
-    b[4..6].copy_from_slice(&9u16.to_le_bytes());
+/// The same blob with the version word patched (a v9 section is a v10 one
+/// with no turned boxes: a yaw-free bake is a v9 blob, and a v10 one with
+/// the word patched reads the same).
+fn with_version(blob: &[u8], v: u16) -> Vec<u8> {
+    let mut b = blob.to_vec();
+    b[4..6].copy_from_slice(&v.to_le_bytes());
     b
 }
 
 #[test]
 fn a_v9_blob_parses_as_a_v10_one_without_turned_boxes() {
     let blob = bake_scene(&assets(), "scenes/interior.scene.ron").unwrap();
-    let v10 = BakedScene::parse(leak(blob.clone())).unwrap();
-    let v9 = BakedScene::parse(leak(as_v9(&blob))).unwrap();
+    let v10 = BakedScene::parse(leak(with_version(&blob, 10))).unwrap();
+    let v9 = BakedScene::parse(leak(blob.clone())).unwrap();
     assert_eq!((v9.version(), v10.version()), (9, 10));
     let (a, b) = (v9.physics().unwrap(), v10.physics().unwrap());
     assert_eq!((a.counts(), a.yawed()), (b.counts(), 0));
-    // Version 11 and 7 stay refused.
-    for v in [11u16, 7] {
+    // Version 12 and 7 stay refused.
+    for v in [12u16, 7] {
         let mut other = blob.clone();
         other[4..6].copy_from_slice(&v.to_le_bytes());
         assert!(BakedScene::parse(leak(other)).is_err(), "version {v}");

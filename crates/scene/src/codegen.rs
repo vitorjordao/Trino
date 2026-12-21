@@ -439,7 +439,62 @@ pub fn to_rust_graded(
         );
     }
     let _ = writeln!(out, "];");
-    (out, resolved.warnings)
+    let mut warnings = resolved.warnings.clone();
+    // Typed game data (issue #174, ADR 0051): only for a scene that has
+    // props, so every other scene's module is what it always was. The same
+    // bytes the TSCN carries, read by the same `PropsSection`.
+    if !resolved.props.is_empty() {
+        match crate::props::write_section(&resolved.props) {
+            Ok(bytes) => props_table(&mut out, &resolved, &bytes),
+            Err(e) => warnings.push(e),
+        }
+    }
+    (out, warnings)
+}
+
+/// The props table: a comment per node, then the section as bytes.
+fn props_table(out: &mut String, resolved: &crate::Resolved, bytes: &[u8]) {
+    let names: Vec<&str> = resolved
+        .items
+        .iter()
+        .filter(|i| i.exported())
+        .map(|i| i.name.as_str())
+        .collect();
+    let _ = writeln!(
+        out,
+        "\n// Typed game data of the nodes (`props`): one entry per node that has any,\n\
+         // its index in `NODES`. Read it with `PROPS.props(node)`; entity fields are\n\
+         // node indices into `NODES`."
+    );
+    for n in &resolved.props {
+        let at = names.get(n.node as usize).copied().unwrap_or("?");
+        let fields: Vec<String> = n
+            .fields
+            .iter()
+            .map(|f| format!("{}: {}", f.key, crate::props::describe(&f.value)))
+            .collect();
+        let _ = writeln!(
+            out,
+            "// node {} \"{}\" kind \"{}\": {}",
+            n.node,
+            esc(at).replace('\n', " "),
+            esc(&n.kind).replace('\n', " "),
+            fields.join(", ").replace('\n', " ")
+        );
+    }
+    let _ = writeln!(
+        out,
+        "#[allow(unused_imports)]\nuse trino_core::PropsSection;\npub static PROPS_BYTES: [u8; {}] = [",
+        bytes.len()
+    );
+    for row in bytes.chunks(16) {
+        let cells: Vec<String> = row.iter().map(|b| format!("0x{b:02x}")).collect();
+        let _ = writeln!(out, "    {},", cells.join(", "));
+    }
+    let _ = writeln!(
+        out,
+        "];\npub static PROPS: PropsSection<'static> = PropsSection::new(&PROPS_BYTES);"
+    );
 }
 
 /// A [`trino_core::ShadowCast`] as a Rust expression.

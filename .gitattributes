@@ -22,3 +22,4 @@
 fuzz/seeds/** -text
 fuzz/regressions/** -text
 fuzz/corpus/** -text
+*.tscn binary

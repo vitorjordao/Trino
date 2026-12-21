@@ -60,6 +60,10 @@ pub struct DrawItem {
     /// Its high-contrast outline (`outline`, issue #96): the model's
     /// bounding sphere in its own space unless a radius was authored.
     pub outline: Option<trino_core::scene::NodeOutline>,
+    /// Its typed game data (`props`, issue #174), entity references made
+    /// absolute name paths (`./x` expanded inside a prefab); the baked
+    /// version is in [`Resolved::props`].
+    pub props: Option<crate::PropsComponent>,
 }
 
 impl DrawItem {
@@ -93,7 +97,11 @@ impl DrawItem {
     /// Whether this item becomes a game-side `SceneNode` (codegen, TSCN):
     /// 2D-only sprites stay in the editor.
     pub fn exported(&self) -> bool {
-        self.sprite.is_none() || self.model.is_some() || self.vis.is_some() || self.glow.is_some()
+        self.sprite.is_none()
+            || self.model.is_some()
+            || self.vis.is_some()
+            || self.glow.is_some()
+            || self.props.is_some()
     }
 
     /// Model to draw for a camera at `eye` (LOD applied; `None` for an
@@ -205,6 +213,11 @@ pub struct Resolved {
     /// The scene's post-processing (`environment.post`, `None` when off;
     /// issue #64).
     pub post: Option<trino_core::PostSettings>,
+    /// The props of the nodes that have any, references resolved to node
+    /// indices (the index among the exported items: `BakedScene::node(i)`,
+    /// the exported `NODES[i]`), ascending by node. What the TSCN's props
+    /// section and the exported code carry (`crate::props::write_section`).
+    pub props: Vec<crate::NodeProps>,
 }
 
 impl Resolved {
@@ -267,6 +280,9 @@ struct Ctx<'a> {
     cells: Vec<String>,
     /// Portals waiting for cell names: (item index, a, b).
     portals: Vec<(usize, String, String)>,
+    /// Name path of the prefab instance's root the entities being visited
+    /// belong to (what `./x` in a prop reference is relative to).
+    scope: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -300,6 +316,7 @@ pub fn resolve_for(scene: &Scene, lib: &Library, time: f32, target: Target) -> R
         cell: NO_CELL,
         cells: Vec::new(),
         portals: Vec::new(),
+        scope: None,
     };
     let p2 = Parent2D {
         pos: [0.0; 2],
@@ -310,6 +327,7 @@ pub fn resolve_for(scene: &Scene, lib: &Library, time: f32, target: Target) -> R
         visit(&mut ctx, e, &[i], &Mat34::IDENTITY, p2, "", false);
     }
     link_portals(&mut ctx);
+    link_props(&mut ctx);
     ctx.out
 }
 
@@ -347,6 +365,112 @@ fn link_portals(ctx: &mut Ctx) {
             }
         }
     }
+}
+
+/// The absolute name path a prop reference names (see [`crate::props`]):
+/// `./x` is relative to the prefab instance's root, `""` stays unset.
+fn absolute_ref(scope: Option<&str>, r: &str) -> Result<String, String> {
+    match (r, scope) {
+        (".", Some(s)) => Ok(s.to_string()),
+        (r, Some(s)) if r.starts_with("./") => Ok(format!("{s}/{}", &r[2..])),
+        (".", None) => Err("`.` is relative to a prefab, and this entity is not in one".into()),
+        (r, None) if r.starts_with("./") => Err(format!(
+            "`{r}` is relative to a prefab, and this entity is not in one"
+        )),
+        (r, _) => Ok(r.to_string()),
+    }
+}
+
+/// Resolve every item's entity references to node indices, check the
+/// props against each other and fill [`Resolved::props`] (issue #174).
+fn link_props(ctx: &mut Ctx) {
+    use trino_core::props::NO_NODE;
+    if !ctx.out.items.iter().any(|i| i.props.is_some()) {
+        return;
+    }
+    // Item index -> node index (the exported ones), name -> item indices.
+    let mut node_of: Vec<Option<u32>> = Vec::with_capacity(ctx.out.items.len());
+    let mut by_name: std::collections::BTreeMap<&str, Vec<usize>> = Default::default();
+    let mut next = 0u32;
+    for (i, item) in ctx.out.items.iter().enumerate() {
+        node_of.push(item.exported().then(|| {
+            next += 1;
+            next - 1
+        }));
+        by_name.entry(item.name.as_str()).or_default().push(i);
+    }
+    let mut problems: Vec<String> = Vec::new();
+    let mut resolved: Vec<crate::NodeProps> = Vec::new();
+    // kind -> key -> (type, first entity that has it).
+    let mut schema: std::collections::BTreeMap<
+        &str,
+        std::collections::BTreeMap<&str, (crate::PropType, &str)>,
+    > = Default::default();
+    for (i, item) in ctx.out.items.iter().enumerate() {
+        let (Some(props), Some(node)) = (&item.props, node_of[i]) else {
+            continue;
+        };
+        let mut fields = Vec::with_capacity(props.fields.len());
+        for f in &props.fields {
+            let value = f.value.map_refs(&mut |target: &String| {
+                if target.is_empty() {
+                    return Ok(NO_NODE);
+                }
+                let hits = by_name.get(target.as_str()).map_or(&[][..], |v| &v[..]);
+                match hits {
+                    [] => Err(format!(
+                        "props `{}` refers to `{target}`, which is not in the scene \
+                         (a typo, or the entity is hidden or left out on this platform)",
+                        f.key
+                    )),
+                    [one] => node_of[*one].ok_or_else(|| {
+                        format!(
+                            "props `{}` refers to `{target}`, which is not a scene node \
+                             (a sprite-only entity)",
+                            f.key
+                        )
+                    }),
+                    many => Err(format!(
+                        "props `{}` refers to `{target}`, but {} entities have that name",
+                        f.key,
+                        many.len()
+                    )),
+                }
+            });
+            match value {
+                Ok(value) => fields.push(crate::PropField {
+                    key: f.key.clone(),
+                    value,
+                }),
+                Err(e) => problems.push(format!("{}: {e}", item.name)),
+            }
+            // The type of a key is the type it has on every entity of its kind.
+            let ty = f.value.ty();
+            let known = schema
+                .entry(props.kind.as_str())
+                .or_default()
+                .entry(f.key.as_str())
+                .or_insert((ty, item.name.as_str()));
+            if known.0 != ty {
+                problems.push(format!(
+                    "{}: props `{}` is {}, but `{}` has it as {} in kind `{}`",
+                    item.name,
+                    f.key,
+                    ty.label(),
+                    known.1,
+                    known.0.label(),
+                    props.kind
+                ));
+            }
+        }
+        resolved.push(crate::NodeProps {
+            node,
+            kind: props.kind.clone(),
+            fields,
+        });
+    }
+    ctx.out.warnings.extend(problems);
+    ctx.out.props = resolved;
 }
 
 fn visit(
@@ -603,6 +727,37 @@ fn visit(
         None => None,
     };
     let anim_graph = e.anim_graph.clone().filter(|_| model.is_some());
+    let props = e.props.as_ref().map(|p| {
+        for problem in p.problems() {
+            ctx.out.warnings.push(format!("{name}: {problem}"));
+        }
+        let mut abs = p.clone();
+        for f in &mut abs.fields {
+            let scope = ctx.scope.as_deref();
+            let mut problems = Vec::new();
+            let mapped = f
+                .value
+                .map_refs(&mut |r: &String| match absolute_ref(scope, r) {
+                    Ok(a) => Ok(a),
+                    Err(e) => {
+                        problems.push(format!("{name}: props `{}` refers to {e}", f.key));
+                        Err(())
+                    }
+                });
+            ctx.out.warnings.extend(problems);
+            // An unusable reference keeps its text: the link step names it
+            // once more only if it also fails there, so drop the value.
+            if let Ok(v) = mapped {
+                f.value = v;
+            } else {
+                f.value = match &f.value {
+                    crate::PropValue::Entities(_) => crate::PropValue::Entities(Vec::new()),
+                    _ => crate::PropValue::Entity(String::new()),
+                };
+            }
+        }
+        abs
+    });
     ctx.out.items.push(DrawItem {
         owner: owner.to_vec(),
         name: name.clone(),
@@ -629,6 +784,7 @@ fn visit(
         semantic,
         semantic_names,
         outline,
+        props,
     });
 
     if let Some(inst) = &e.prefab {
@@ -647,10 +803,20 @@ fn visit(
                             inst.path
                         ));
                     }
+                    if let Some(prefab) = ctx.lib.prefabs.get(&inst.path) {
+                        for o in &inst.overrides {
+                            for p in o.props_problems(&prefab.root) {
+                                ctx.out.warnings.push(format!("{name}: {p}"));
+                            }
+                        }
+                    }
                     ctx.stack.push(inst.path.clone());
+                    // The prefab's parts name their own parts as `./x`.
+                    let outer_scope = ctx.scope.replace(format!("{name}/{}", root.name));
                     // The instanced prefab is the object itself: it takes the
                     // variant's scale like a model would.
                     visit(ctx, &root, owner, &matrix, own, &name, true);
+                    ctx.scope = outer_scope;
                     ctx.stack.pop();
                 }
                 Err(err) => ctx.out.warnings.push(format!("{name}: {err}")),

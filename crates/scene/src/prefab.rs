@@ -12,14 +12,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::Entity;
 
-/// v6: a model's semantic slot colors (`palette`) and an entity's
+/// v7: an entity's `props` (issue #174, ADR 0051), and an instance's override
+/// of a prop's value. v6: a model's semantic slot colors (`palette`) and an entity's
 /// high-contrast `outline` (issue #96). v5: an entity's `shadow` (issue
 /// #57, ADR 0025: what it casts, whether it receives). v4: the consoles'
 /// hardware tiers' variants and LOD starts (`n64_expanded`, `n3ds_new`,
 /// issue #54). v3: the Web's (`web`, issue #47). v2: entities may carry
-/// per-platform variants (`platforms`, see [`crate::platform`]). v1 to v5
-/// files load unchanged and save as v6.
-pub const PREFAB_VERSION: u32 = 6;
+/// per-platform variants (`platforms`, see [`crate::platform`]). v1 to v6
+/// files load unchanged and save as v7.
+pub const PREFAB_VERSION: u32 = 7;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Prefab {
@@ -97,6 +98,10 @@ pub struct Override {
     pub tint: Option<[u8; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visible: Option<bool>,
+    /// New values for fields of the target's `props` (issue #174): each key
+    /// must exist there with the same type, or `scene check` says so.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub props: Vec<crate::PropField>,
 }
 
 impl Override {
@@ -113,7 +118,65 @@ impl Override {
         if let Some(v) = self.visible {
             entity.visible = v;
         }
+        // A key the target has, with the same type: a different type or a
+        // new key is left out here, and reported by `props_problems`.
+        if let Some(props) = entity.props.as_mut() {
+            for f in &self.props {
+                if let Some(slot) = props
+                    .fields
+                    .iter_mut()
+                    .find(|x| x.key == f.key && x.value.ty() == f.value.ty())
+                {
+                    slot.value = f.value.clone();
+                }
+            }
+        }
     }
+
+    /// What is wrong with this override's props against the entity it
+    /// targets in the prefab (`target` as in [`find_by_name_path_ref`]): no
+    /// props there, a key the prefab does not have, a different type.
+    pub fn props_problems(&self, prefab_root: &Entity) -> Vec<String> {
+        if self.props.is_empty() {
+            return Vec::new();
+        }
+        let Some(target) = find_by_name_path_ref(prefab_root, &self.target) else {
+            return Vec::new(); // a stale target: reported on its own
+        };
+        let Some(base) = target.props.as_ref() else {
+            return vec![format!(
+                "override of `{}` sets props, but it has none in the prefab",
+                self.target
+            )];
+        };
+        let mut out = Vec::new();
+        for f in &self.props {
+            match base.get(&f.key) {
+                None => out.push(format!(
+                    "override of `{}` sets the prop `{}`, which the prefab does not have",
+                    self.target, f.key
+                )),
+                Some(v) if v.ty() != f.value.ty() => out.push(format!(
+                    "override of `{}` sets the prop `{}` as {}, but it is {} in the prefab",
+                    self.target,
+                    f.key,
+                    f.value.ty().label(),
+                    v.ty().label()
+                )),
+                Some(_) => {}
+            }
+        }
+        out
+    }
+}
+
+/// [`find_by_name_path`] without changing the tree.
+pub fn find_by_name_path_ref<'a>(root: &'a Entity, target: &str) -> Option<&'a Entity> {
+    let mut e = root;
+    for name in target.split('/').filter(|s| !s.is_empty()) {
+        e = e.children.iter().find(|c| c.name == name)?;
+    }
+    Some(e)
 }
 
 /// Find the entity addressed by a `/`-joined name path below `root`.

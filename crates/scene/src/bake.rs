@@ -3,7 +3,10 @@
 //! a level baked as data and the same level exported as code draw and
 //! collide identically (tested in `xtask/tests/showcase_render.rs`).
 
-use trino_core::scene::{TSCN_ENV_BYTES, TSCN_HEADER, TSCN_MAGIC, TSCN_NODE_BYTES, TSCN_VERSION};
+use trino_core::scene::{
+    TSCN_BASE_VERSION, TSCN_ENV_BYTES, TSCN_ENV_PROPS_BYTES, TSCN_HEADER, TSCN_MAGIC,
+    TSCN_NODE_BYTES, TSCN_PROPS_VERSION, TSCN_VERSION,
+};
 use trino_core::{Color, Shading, Shape};
 
 use crate::{Library, Scene, Target, resolve_for};
@@ -30,9 +33,26 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     let resolved = resolve_for(scene, lib, 0.0, target);
     let items: Vec<_> = resolved.items.iter().filter(|i| i.exported()).collect();
 
+    // The props section (v11, issue #174): written only for a scene that
+    // has props, which is then a v11 blob. The writer picks the lowest
+    // version that holds the scene (`trino_core::scene::TSCN_VERSION`'s
+    // table, ADR 0051): without turned boxes and props the blob is the v9
+    // one it always was, byte for byte.
+    let mut warnings = resolved.warnings.clone();
+    let props = match crate::props::write_section(&resolved.props) {
+        Ok(bytes) if !resolved.props.is_empty() => Some(bytes),
+        Ok(_) => None,
+        Err(e) => {
+            warnings.push(e);
+            None
+        }
+    };
+
     let mut out = Vec::new();
     out.extend_from_slice(TSCN_MAGIC);
-    out.extend_from_slice(&TSCN_VERSION.to_le_bytes());
+    // The version is patched at the end, once the physics section says
+    // whether a box is turned.
+    out.extend_from_slice(&TSCN_BASE_VERSION.to_le_bytes());
     out.extend_from_slice(&[0, 0]);
     out.extend_from_slice(&(items.len() as u32).to_le_bytes());
 
@@ -71,6 +91,11 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     let physics_at = out.len();
     out.extend_from_slice(&[0; 8]);
     debug_assert_eq!(out.len(), TSCN_HEADER + TSCN_ENV_BYTES);
+    // The props section's (offset, length), patched at the end (v11).
+    let props_at = out.len();
+    if props.is_some() {
+        out.extend_from_slice(&[0; TSCN_ENV_PROPS_BYTES]);
+    }
 
     let mut strings = Vec::new();
     fn intern(strings: &mut Vec<u8>, s: &str) -> (u32, u32) {
@@ -287,14 +312,27 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
         .iter()
         .map(|it| it.collider.map(|c| (it.cell, c, it.matrix)))
         .collect();
+    let mut version = TSCN_BASE_VERSION;
     if let Some(section) = physics_section(&nodes) {
+        // A section that turns a box is v10's; a v9 one has none.
+        if trino_core::physics::BakedPhysics::parse(&section).is_ok_and(|p| p.yawed() > 0) {
+            version = TSCN_VERSION;
+        }
         let at = strings.len() as u32;
         strings.extend_from_slice(&section);
         out[physics_at..physics_at + 4].copy_from_slice(&at.to_le_bytes());
         out[physics_at + 4..physics_at + 8].copy_from_slice(&(section.len() as u32).to_le_bytes());
     }
+    if let Some(section) = &props {
+        version = TSCN_PROPS_VERSION;
+        let at = strings.len() as u32;
+        strings.extend_from_slice(section);
+        out[props_at..props_at + 4].copy_from_slice(&at.to_le_bytes());
+        out[props_at + 4..props_at + 8].copy_from_slice(&(section.len() as u32).to_le_bytes());
+    }
+    out[4..6].copy_from_slice(&version.to_le_bytes());
     out.extend_from_slice(&strings);
-    (out, resolved.warnings)
+    (out, warnings)
 }
 
 /// The physics section of the nodes (per node: its cell, collider and

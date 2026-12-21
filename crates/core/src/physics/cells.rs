@@ -647,6 +647,10 @@ const MESH_BYTES: usize = 8;
 const PART_BYTES: usize = 56;
 /// A turned box's record: `u32` index, `f32` ax, az, half_x, half_z.
 const YAW_BYTES: usize = 20;
+/// How far from 1 a stored turn's `ax² + az²` may be: the core's `sqrt` is
+/// ~5e-6 off, so a baked direction is unit to ~1e-5; 1e-4 refuses anything
+/// that is not meant to be one (ADR 0035 §20).
+pub const YAW_UNIT_TOLERANCE: f32 = 1e-4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SectionError {
@@ -656,6 +660,18 @@ pub enum SectionError {
     /// The turned boxes' table is damaged: an index out of range or not
     /// ascending, or a float that is not finite.
     BadYaw,
+    /// A turn's direction `(ax, az)` is not a unit vector (`|ax² + az² − 1|`
+    /// is over [`YAW_UNIT_TOLERANCE`]).
+    YawNotUnit,
+    /// A turn is not in the canonical form the writer folds to: `ax > 0` and
+    /// `−ax < az <= ax` (a quarter turn is the same box with the halves
+    /// swapped, so a baked turn never needs more than ±45°).
+    YawNotCanonical,
+    /// A turned box has a negative half extent.
+    YawNegativeHalf,
+    /// A ramp is turned: ramps are never baked with a turn (their slope
+    /// direction is one of four, a turned ramp stays on its bounds).
+    YawOnRamp,
     /// A caller buffer is too small (or there are more than 65 535 turned
     /// boxes, which the header's `u16` cannot count).
     Buffer,
@@ -763,6 +779,14 @@ pub fn write_section(
     let yawed = yawed_count(parts);
     if out.len() < need || yawed > u16::MAX as usize {
         return Err(SectionError::Buffer);
+    }
+    // The reader refuses a turned ramp, so the writer never writes one.
+    let ramp = |s: &Solid| s.is_yawed() && matches!(s.kind, SurfaceKind::Ramp(_));
+    if parts
+        .iter()
+        .any(|p| p.solids().iter().chain(p.triggers).any(ramp))
+    {
+        return Err(SectionError::YawOnRamp);
     }
     let solids: usize = parts.iter().map(|p| p.len()).sum();
     let triggers: usize = parts.iter().map(|p| p.triggers.len()).sum();
@@ -927,14 +951,30 @@ impl<'a> BakedPhysics<'a> {
         if next != b.solids || next_t != b.triggers {
             return Err(SectionError::BadPart);
         }
-        // The turned boxes: ascending indices in range, finite floats.
+        // The turned boxes: ascending indices in range, finite floats, a unit
+        // direction in the canonical form, halves that are not negative, and
+        // never on a ramp.
         let (mut last, total) = (None::<usize>, b.solids + b.triggers);
         for k in 0..b.yawed {
             let at = b.yaw_at(k);
             let i = get_u32(data, at) as usize;
-            let finite = (1..5).all(|f| get_f32(data, at + f * 4).is_finite());
+            let f = |n: usize| get_f32(data, at + 4 + n * 4);
+            let finite = (0..4).all(|n| f(n).is_finite());
             if i >= total || last.is_some_and(|l| i <= l) || !finite {
                 return Err(SectionError::BadYaw);
+            }
+            let (ax, az, hx, hz) = (f(0), f(1), f(2), f(3));
+            if (ax * ax + az * az - 1.0).abs() > YAW_UNIT_TOLERANCE {
+                return Err(SectionError::YawNotUnit);
+            }
+            if !(ax > 0.0 && az > -ax && az <= ax) {
+                return Err(SectionError::YawNotCanonical);
+            }
+            if hx < 0.0 || hz < 0.0 {
+                return Err(SectionError::YawNegativeHalf);
+            }
+            if data[SECTION_HEADER + i * SOLID_BYTES + 26] == 2 {
+                return Err(SectionError::YawOnRamp);
             }
             last = Some(i);
         }

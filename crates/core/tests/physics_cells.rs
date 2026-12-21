@@ -487,6 +487,108 @@ fn the_section_round_trips_turned_boxes_bit_for_bit() {
     );
 }
 
+/// A section of one turned box (index 0) and an aligned ramp (index 1) in
+/// one cell, and where its single turn record starts.
+fn turn_and_ramp() -> (Vec<u8>, usize) {
+    let b = |c: Vec3| Aabb::from_center_half(c, v(2.0, 1.0, 0.5));
+    let solids = [
+        Solid::yawed(v(0.0, 1.0, 0.0), v(2.0, 1.0, 0.5), 30f32.to_radians(), 1),
+        Solid::ramp(b(v(10.0, 1.0, 0.0)), 1, physics::RampDir::PosX),
+    ];
+    let (mut u, mut p) = (vec![], vec![]);
+    let built = parts(&solids, &[0, 0], &[], &[], &mut u, &mut p);
+    let mut bytes = vec![0u8; section_bytes(built, 0)];
+    write_section(built, &[], &mut bytes).unwrap();
+    let table = bytes.len() - 20;
+    (bytes, table)
+}
+
+/// The reader refuses turns the writer never writes, each with its own
+/// error (ADR 0035 §20): hand-made bytes in the one record of a section.
+#[test]
+fn the_reader_refuses_turns_the_writer_never_writes() {
+    let (bytes, table) = turn_and_ramp();
+    assert!(BakedPhysics::parse(&bytes).is_ok());
+    // (ax, az, half_x, half_z) as the record stores them, and the error.
+    let record = |ax: f32, az: f32, hx: f32, hz: f32| {
+        let mut b = bytes.clone();
+        for (k, f) in [ax, az, hx, hz].into_iter().enumerate() {
+            b[table + 4 + k * 4..table + 8 + k * 4].copy_from_slice(&f.to_bits().to_le_bytes());
+        }
+        BakedPhysics::parse(&b).err()
+    };
+    let h = core::f32::consts::FRAC_1_SQRT_2;
+    // The unit tolerance: ax² + az² within 1e-4 of 1 is read, beyond is not.
+    assert_eq!(record(0.9, 0.1, 2.0, 0.5), Some(SectionError::YawNotUnit));
+    assert_eq!(
+        record(1.0002, 0.0, 2.0, 0.5),
+        Some(SectionError::YawNotUnit)
+    );
+    assert_eq!(record(0.9, 0.0, 2.0, 0.5), Some(SectionError::YawNotUnit));
+    assert_eq!(record(0.0, 0.0, 2.0, 0.5), Some(SectionError::YawNotUnit));
+    assert_eq!(record(0.6, 0.0, 2.0, 0.5), Some(SectionError::YawNotUnit));
+    assert_eq!(record(0.8660254 * 1.00002, -0.5 * 1.00002, 2.0, 0.5), None);
+    assert_eq!(
+        record(0.8660254 * 1.0002, -0.5 * 1.0002, 2.0, 0.5),
+        Some(SectionError::YawNotUnit)
+    );
+    // Unit, but not folded: az past ax, ax <= 0, az at -ax (+45° folds).
+    assert_eq!(
+        record(0.6, 0.8, 2.0, 0.5),
+        Some(SectionError::YawNotCanonical)
+    );
+    assert_eq!(
+        record(-0.8, 0.6, 2.0, 0.5),
+        Some(SectionError::YawNotCanonical)
+    );
+    assert_eq!(
+        record(0.0, 1.0, 2.0, 0.5),
+        Some(SectionError::YawNotCanonical)
+    );
+    assert_eq!(
+        record(-1.0, 0.0, 2.0, 0.5),
+        Some(SectionError::YawNotCanonical)
+    );
+    assert_eq!(record(h, -h, 2.0, 0.5), Some(SectionError::YawNotCanonical));
+    // The canonical forms are read: az = ax (+45°), az in (-ax, 0), no turn.
+    assert_eq!(record(h, h, 2.0, 0.5), None);
+    assert_eq!(record(0.8, -0.6, 2.0, 0.5), None);
+    assert_eq!(record(1.0, 0.0, 2.0, 0.5), None);
+    // A negative half, either one (a zero half is a flat box and is read).
+    assert_eq!(
+        record(0.8660254, -0.5, -2.0, 0.5),
+        Some(SectionError::YawNegativeHalf)
+    );
+    assert_eq!(
+        record(0.8660254, -0.5, 2.0, -0.5),
+        Some(SectionError::YawNegativeHalf)
+    );
+    assert_eq!(record(0.8660254, -0.5, 0.0, 0.0), None);
+    // A turn on the ramp (index 1), not on the box.
+    let mut ramp = bytes.clone();
+    ramp[table..table + 4].copy_from_slice(&1u32.to_le_bytes());
+    assert_eq!(
+        BakedPhysics::parse(&ramp).err(),
+        Some(SectionError::YawOnRamp)
+    );
+}
+
+/// A turned ramp never reaches the bytes: the writer refuses it too.
+#[test]
+fn the_writer_refuses_a_turned_ramp() {
+    let b = Aabb::from_center_half(v(0.0, 1.0, 0.0), v(2.0, 1.0, 0.5));
+    let mut ramp = Solid::yawed(v(0.0, 1.0, 0.0), v(2.0, 1.0, 0.5), 0.5, 1);
+    ramp.kind = Solid::ramp(b, 1, physics::RampDir::PosX).kind;
+    let (mut u, mut p) = (vec![], vec![]);
+    let solids = [ramp];
+    let built = parts(&solids, &[0], &[], &[], &mut u, &mut p);
+    let mut bytes = vec![0u8; section_bytes(built, 0)];
+    assert_eq!(
+        write_section(built, &[], &mut bytes),
+        Err(SectionError::YawOnRamp)
+    );
+}
+
 #[test]
 fn a_section_without_turns_is_the_v9_section() {
     // Everything aligned: the header's second `u16` stays 0 and the bytes

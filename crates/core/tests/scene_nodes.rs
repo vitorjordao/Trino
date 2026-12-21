@@ -575,3 +575,39 @@ fn draw_nodes_with_swaps_semantic_slots_and_rings_outlined_nodes() {
     // No camera, no ring.
     assert_eq!(draw(&NodeAccess::new(Some(&colors), &hc, None)).len(), 1);
 }
+
+/// The fuzz seeds of a turned scene (ADR 0035 §20): the good one loads, and
+/// each damaged copy (a direction that is not unit, one that is not folded,
+/// a negative half, a turn on a ramp) is refused as a damaged physics
+/// section, not read.
+#[test]
+fn damaged_turn_seeds_are_refused_as_a_physics_section() {
+    let good: &[u8] = include_bytes!("../../../fuzz/seeds/tscn/turned_v10");
+    let view = scene::TscnView::parse(good).unwrap();
+    assert_eq!(view.physics().map(|p| p.yawed()), Some(3));
+    let bad: [(&str, &[u8]); 4] = [
+        (
+            "not_unit",
+            include_bytes!("../../../fuzz/seeds/tscn/turned_v10_not_unit"),
+        ),
+        (
+            "not_canonical",
+            include_bytes!("../../../fuzz/seeds/tscn/turned_v10_not_canonical"),
+        ),
+        (
+            "negative_half",
+            include_bytes!("../../../fuzz/seeds/tscn/turned_v10_negative_half"),
+        ),
+        (
+            "on_ramp",
+            include_bytes!("../../../fuzz/seeds/tscn/turned_v10_on_ramp"),
+        ),
+    ];
+    for (name, bytes) in bad {
+        assert_eq!(
+            scene::TscnView::parse(bytes).err(),
+            Some(SceneError::BadPhysics),
+            "{name}"
+        );
+    }
+}

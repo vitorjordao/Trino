@@ -604,18 +604,31 @@ impl<'a> MeshInstance<'a> {
     }
 
     /// The way out of the mesh for `shape` centred `c` (ADR 0035 §19): one
-    /// contact, the **deepest** triangle's (the lowest triangle on ties),
-    /// `index` being the triangle. `None` when it overlaps no triangle.
-    /// Equals [`penetration_mesh_scan`].
+    /// contact, `index` being the triangle. `None` when it overlaps no
+    /// triangle. A triangle pushes toward its front; the centre in front of
+    /// a triangle's plane makes it a *front* contact, behind it the far side
+    /// of a closed mesh (or a one-sided one seen from behind). The deepest
+    /// front contact wins (the lowest triangle on ties); with no front
+    /// contact, the **shallowest** behind one (the nearest way out of a
+    /// closed mesh the centre is inside of). Equals
+    /// [`penetration_mesh_scan`].
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn penetration(&self, shape: CastShape, c: Vec3) -> Option<Penetration> {
+        self.penetration_classed(shape, c).map(|(p, _)| p)
+    }
+
+    /// [`MeshInstance::penetration`] and whether the contact is a front one
+    /// (the centre in front of the triangle's plane): what
+    /// [`penetration_meshes`] prefers across meshes.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn penetration_classed(&self, shape: CastShape, c: Vec3) -> Option<(Penetration, bool)> {
         let q = grown(&shape.bounds(c));
-        let mut best: Option<Penetration> = None;
+        let mut best = MeshPen::default();
         self.mesh.for_each_tri(&self.local_query(&q), |t| {
-            keep_deepest(&mut best, shape, c, &self.triangle(t), t);
+            best.keep(shape, c, &self.triangle(t), t);
             true
         });
-        best
+        best.get()
     }
 
     /// Triangles meeting a world box (tools, overlays): returns how many,
@@ -717,10 +730,11 @@ pub fn overlap_shape_mesh_scan(
 }
 
 /// One triangle's contact with a shape centred `c` (`None` without an
-/// overlap or on a degenerate triangle): the unit direction out and the
-/// depth. A triangle pushes toward its **front** (its winding's normal `n`),
-/// so a body that sank past a floor comes back up (casts stay two-sided).
-/// With `s` the centre's signed distance from the triangle's plane:
+/// overlap or on a degenerate triangle): the unit direction out, the depth
+/// and whether it is a *front* contact (`s >= 0`). A triangle pushes toward
+/// its **front** (its winding's normal `n`), so a body that sank past a
+/// one-sided floor comes back up (casts stay two-sided). With `s` the
+/// centre's signed distance from the triangle's plane:
 /// - round shapes: the centre in front of its closest point `q` on the
 ///   triangle (extruded by the capsule's half segment) goes away from `q`
 ///   (`r - |c - q|`); on, inside or behind, along `n` with `r + e - s`,
@@ -728,7 +742,7 @@ pub fn overlap_shape_mesh_scan(
 /// - a box: the smallest overlap over the triangle's axes, and when that
 ///   points behind the triangle, `n` with `h·|n| - s`.
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
-fn tri_penetration(shape: CastShape, c: Vec3, t: &[Vec3; 3]) -> Option<(Vec3, f32)> {
+fn tri_penetration(shape: CastShape, c: Vec3, t: &[Vec3; 3]) -> Option<(Vec3, f32, bool)> {
     if !tri_overlaps(shape, c, t) {
         return None;
     }
@@ -760,26 +774,50 @@ fn tri_penetration(shape: CastShape, c: Vec3, t: &[Vec3; 3]) -> Option<(Vec3, f3
             }
         }
     };
-    Some((dir, if depth > 0.0 { depth } else { 0.0 }))
+    Some((dir, if depth > 0.0 { depth } else { 0.0 }, s >= 0.0))
 }
 
-/// Replace `best` by triangle `tri`'s contact when it is deeper, or equally
-/// deep with a lower triangle (the BVH does not visit in index order).
-fn keep_deepest(
-    best: &mut Option<Penetration>,
-    shape: CastShape,
-    c: Vec3,
-    t: &[Vec3; 3],
-    tri: usize,
-) {
-    if let Some((normal, depth)) = tri_penetration(shape, c, t)
-        && best.is_none_or(|b| depth > b.depth || (depth == b.depth && tri < b.index))
-    {
-        *best = Some(Penetration {
+/// What a mesh query has seen so far: the deepest front contact and the
+/// shallowest behind one (the lowest triangle on ties: the BVH does not
+/// visit in index order).
+#[derive(Clone, Copy, Default)]
+struct MeshPen {
+    front: Option<Penetration>,
+    back: Option<Penetration>,
+}
+
+impl MeshPen {
+    fn keep(&mut self, shape: CastShape, c: Vec3, t: &[Vec3; 3], tri: usize) {
+        let Some((normal, depth, front)) = tri_penetration(shape, c, t) else {
+            return;
+        };
+        let p = Penetration {
             index: tri,
             normal,
             depth,
-        });
+        };
+        if front {
+            if self
+                .front
+                .is_none_or(|b| depth > b.depth || (depth == b.depth && tri < b.index))
+            {
+                self.front = Some(p);
+            }
+        } else if self
+            .back
+            .is_none_or(|b| depth < b.depth || (depth == b.depth && tri < b.index))
+        {
+            self.back = Some(p);
+        }
+    }
+
+    /// The front contact if any, else the behind one.
+    fn get(&self) -> Option<(Penetration, bool)> {
+        match (self.front, self.back) {
+            (Some(p), _) => Some((p, true)),
+            (None, Some(p)) => Some((p, false)),
+            _ => None,
+        }
     }
 }
 
@@ -791,30 +829,40 @@ pub fn penetration_mesh_scan(
     c: Vec3,
     mesh: &MeshInstance,
 ) -> Option<Penetration> {
-    let mut best = None;
+    let mut best = MeshPen::default();
     for t in 0..mesh.mesh.triangle_count() {
-        keep_deepest(&mut best, shape, c, &mesh.triangle(t), t);
+        best.keep(shape, c, &mesh.triangle(t), t);
     }
-    best
+    best.get().map(|(p, _)| p)
 }
 
-/// The deepest contact over several meshes as (mesh index, contact), the
-/// lowest (mesh, triangle) on ties.
+/// The contact over several meshes as (mesh index, contact): a front
+/// contact beats a behind one, the deepest front or the shallowest behind
+/// wins, the lowest mesh on ties (the rule of [`MeshInstance::penetration`]
+/// across meshes).
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn penetration_meshes(
     shape: CastShape,
     c: Vec3,
     meshes: &[&MeshInstance],
 ) -> Option<(usize, Penetration)> {
-    let mut best: Option<(usize, Penetration)> = None;
+    let mut best: Option<(usize, Penetration, bool)> = None;
     for (mi, m) in meshes.iter().enumerate() {
-        if let Some(p) = m.penetration(shape, c)
-            && best.is_none_or(|(_, b)| p.depth > b.depth)
+        if let Some((p, front)) = m.penetration_classed(shape, c)
+            && best.is_none_or(|(_, b, bf)| {
+                (front && !bf)
+                    || (front == bf
+                        && if front {
+                            p.depth > b.depth
+                        } else {
+                            p.depth < b.depth
+                        })
+            })
         {
-            best = Some((mi, p));
+            best = Some((mi, p, front));
         }
     }
-    best
+    best.map(|(mi, p, _)| (mi, p))
 }
 
 /// Keep the `out.len()` lowest values in `out[..kept]` (unordered).

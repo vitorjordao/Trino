@@ -692,3 +692,247 @@ fn the_resolve_loop_pushes_a_body_out_of_a_moved_box() {
     ));
     assert!(moved.x * moved.x + moved.z * moved.z < 1.0, "{moved:?}");
 }
+
+// ---- closed and thin meshes (ADR 0035 §19: front contacts first) ----
+
+/// A closed box mesh 10 × `thick` × 10 m whose top face is at y = `top`,
+/// every triangle wound outward.
+fn slab_blob(top: f32, thick: f32) -> Vec<u8> {
+    let (lo, hi, h) = (top - thick, top, 5.0);
+    let verts = [
+        v(-h, lo, -h),
+        v(h, lo, -h),
+        v(h, lo, h),
+        v(-h, lo, h),
+        v(-h, hi, -h),
+        v(h, hi, -h),
+        v(h, hi, h),
+        v(-h, hi, h),
+    ];
+    let quads = [
+        [0u16, 1, 2, 3],
+        [4, 5, 6, 7],
+        [0, 1, 5, 4],
+        [1, 2, 6, 5],
+        [2, 3, 7, 6],
+        [3, 0, 4, 7],
+    ];
+    let centre = v(0.0, (lo + hi) * 0.5, 0.0);
+    let mut tris = Vec::new();
+    for q in quads {
+        for (a, b, c) in [(q[0], q[1], q[2]), (q[0], q[2], q[3])] {
+            let (pa, pb, pc) = (verts[a as usize], verts[b as usize], verts[c as usize]);
+            let (e1, e2) = (pb - pa, pc - pa);
+            let n = v(
+                e1.y * e2.z - e1.z * e2.y,
+                e1.z * e2.x - e1.x * e2.z,
+                e1.x * e2.y - e1.y * e2.x,
+            );
+            tris.push(if n.dot(pa - centre) >= 0.0 {
+                [a, b, c]
+            } else {
+                [a, c, b]
+            });
+        }
+    }
+    tcol(&verts, &tris)
+}
+
+fn solid_mesh(blob: &[u8]) -> MeshInstance<'_> {
+    MeshInstance::new(MeshCollider::parse(blob).unwrap(), Mat34::IDENTITY)
+}
+
+/// The three shapes of the closed-mesh tests, each at a height where its
+/// centre is `above` the slab's top face.
+fn shapes_at(y: f32) -> [(CastShape, Vec3); 3] {
+    [
+        (CastShape::Sphere { radius: 0.5 }, v(0.0, y, 0.0)),
+        (K, v(0.0, y, 0.0)),
+        (
+            CastShape::Box {
+                half: v(0.3, 0.5, 0.3),
+            },
+            v(0.0, y, 0.0),
+        ),
+    ]
+}
+
+/// A slab thinner than the shape's overlap, seen from above and from below,
+/// pushes the way the shape came from: the near face, never the far one.
+#[test]
+fn a_thin_closed_slab_pushes_out_the_near_face() {
+    for thick in [0.05f32, 0.01] {
+        let blob = slab_blob(0.0, thick);
+        let slab = solid_mesh(&blob);
+        // Sphere r 0.5 at y 0.3: +Y by 0.20 (the slab is 0.35 under it).
+        let p = slab
+            .penetration(CastShape::Sphere { radius: 0.5 }, v(0.0, 0.3, 0.0))
+            .unwrap();
+        assert!(
+            near(p.normal, v(0.0, 1.0, 0.0), 1e-5) && close(p.depth, 0.2, 1e-5),
+            "{thick}: {p:?}"
+        );
+        // Capsule (axis ±0.3): centre 0.5 above the top, depth 0.3 + 0.3 - 0.5.
+        let p = slab.penetration(K, v(0.0, 0.5, 0.0)).unwrap();
+        assert!(
+            near(p.normal, v(0.0, 1.0, 0.0), 1e-5) && close(p.depth, 0.1, 1e-5),
+            "{thick}: {p:?}"
+        );
+        // Box half-y 0.5 at y 0.3: its bottom is 0.2 under the top face.
+        let boxs = CastShape::Box {
+            half: v(0.3, 0.5, 0.3),
+        };
+        let p = slab.penetration(boxs, v(0.0, 0.3, 0.0)).unwrap();
+        assert!(
+            near(p.normal, v(0.0, 1.0, 0.0), 1e-5) && close(p.depth, 0.2, 1e-5),
+            "{thick}: {p:?}"
+        );
+        // From below: the mirror, -Y by 0.20 through the bottom face.
+        let bottom = -thick;
+        let p = slab
+            .penetration(CastShape::Sphere { radius: 0.5 }, v(0.0, bottom - 0.3, 0.0))
+            .unwrap();
+        assert!(
+            near(p.normal, v(0.0, -1.0, 0.0), 1e-5) && close(p.depth, 0.2, 1e-5),
+            "{thick}: {p:?}"
+        );
+        let p = slab.penetration(K, v(0.0, bottom - 0.5, 0.0)).unwrap();
+        assert!(
+            near(p.normal, v(0.0, -1.0, 0.0), 1e-5) && close(p.depth, 0.1, 1e-5),
+            "{thick}: {p:?}"
+        );
+        let p = slab.penetration(boxs, v(0.0, bottom - 0.3, 0.0)).unwrap();
+        assert!(
+            near(p.normal, v(0.0, -1.0, 0.0), 1e-5) && close(p.depth, 0.2, 1e-5),
+            "{thick}: {p:?}"
+        );
+        // The BVH answers what the brute force answers, and moving out by
+        // the depth leaves the slab.
+        for (shape, c) in shapes_at(0.3).into_iter().chain(shapes_at(bottom - 0.3)) {
+            let p = slab.penetration(shape, c).unwrap();
+            assert_eq!(Some(p), penetration_mesh_scan(shape, c, &slab));
+            assert!(
+                slab.penetration(shape, c + p.normal * (p.depth + 1e-4))
+                    .is_none()
+            );
+        }
+    }
+}
+
+/// A one-sided floor seen from behind (a deep penetration: the centre under
+/// it) still pushes up: with no front contact the behind one is taken.
+#[test]
+fn a_one_sided_floor_pushes_a_body_under_it_back_up() {
+    let blob = floor_blob();
+    let floor = solid_mesh(&blob);
+    let up = v(0.0, 1.0, 0.0);
+    // r 0.5 and the centre 0.2 under the plane: 0.7.
+    let p = floor
+        .penetration(CastShape::Sphere { radius: 0.5 }, v(1.0, -0.2, 1.0))
+        .unwrap();
+    assert!(
+        near(p.normal, up, 1e-5) && close(p.depth, 0.7, 1e-5),
+        "{p:?}"
+    );
+    // The capsule's reach along the normal adds its half segment: 0.8.
+    let p = floor.penetration(K, v(1.0, -0.2, 1.0)).unwrap();
+    assert!(
+        near(p.normal, up, 1e-5) && close(p.depth, 0.8, 1e-5),
+        "{p:?}"
+    );
+    // The box: half-y 0.5, h·|n| - s = 0.7.
+    let boxs = CastShape::Box {
+        half: v(0.3, 0.5, 0.3),
+    };
+    let p = floor.penetration(boxs, v(1.0, -0.2, 1.0)).unwrap();
+    assert!(
+        near(p.normal, up, 1e-5) && close(p.depth, 0.7, 1e-5),
+        "{p:?}"
+    );
+}
+
+/// The centre inside a closed mesh: every contact is a behind one and the
+/// shallowest wins, the nearest way out (the face the centre is closest to).
+#[test]
+fn inside_a_closed_mesh_the_nearest_face_is_the_way_out() {
+    let blob = slab_blob(0.0, 1.0);
+    let slab = solid_mesh(&blob);
+    let ball = CastShape::Sphere { radius: 0.5 };
+    let p = slab.penetration(ball, v(0.0, -0.2, 0.0)).unwrap();
+    assert!(
+        near(p.normal, v(0.0, 1.0, 0.0), 1e-5) && close(p.depth, 0.7, 1e-5),
+        "{p:?}"
+    );
+    let p = slab.penetration(ball, v(0.0, -0.8, 0.0)).unwrap();
+    assert!(
+        near(p.normal, v(0.0, -1.0, 0.0), 1e-5) && close(p.depth, 0.7, 1e-5),
+        "{p:?}"
+    );
+    for c in [v(0.0, -0.2, 0.0), v(0.0, -0.8, 0.0)] {
+        let p = slab.penetration(ball, c).unwrap();
+        assert_eq!(Some(p), penetration_mesh_scan(ball, c, &slab));
+        assert!(
+            slab.penetration(ball, c + p.normal * (p.depth + 1e-4))
+                .is_none()
+        );
+    }
+}
+
+/// Two faces of one mesh at a concave corner (a floor and a wall): both are
+/// front contacts, so the deepest wins and the loop takes the other next.
+#[test]
+fn a_concave_corner_in_one_mesh_takes_the_deepest_front_face() {
+    let verts = [
+        v(-5.0, 0.0, -5.0),
+        v(-5.0, 0.0, 5.0),
+        v(2.0, 0.0, -5.0),
+        v(2.0, 0.0, 5.0),
+        v(2.0, 4.0, -5.0),
+        v(2.0, 4.0, 5.0),
+    ];
+    // The floor faces +Y, the wall (x = 2) faces -X.
+    let blob = tcol(&verts, &[[0, 1, 2], [2, 1, 3], [2, 3, 4], [4, 3, 5]]);
+    let inst = solid_mesh(&blob);
+    let ball = CastShape::Sphere { radius: 0.5 };
+    // 0.2 over the floor and 0.2 from the wall: floor 0.3, wall 0.3, a tie:
+    // the lowest triangle (the floor's).
+    let p = inst.penetration(ball, v(1.8, 0.2, 0.0)).unwrap();
+    assert!(
+        near(p.normal, v(0.0, 1.0, 0.0), 1e-5) && close(p.depth, 0.3, 1e-5),
+        "{p:?}"
+    );
+    // 0.4 over the floor, 0.2 from the wall: the wall's 0.3 is deeper.
+    let p = inst.penetration(ball, v(1.8, 0.4, 0.0)).unwrap();
+    assert!(
+        near(p.normal, v(-1.0, 0.0, 0.0), 1e-5) && close(p.depth, 0.3, 1e-5),
+        "{p:?}"
+    );
+    assert_eq!(
+        Some(p),
+        penetration_mesh_scan(ball, v(1.8, 0.4, 0.0), &inst)
+    );
+}
+
+/// Across meshes a front contact beats a behind one: a body inside a thick
+/// slab and in front of a floor is pushed out by the floor.
+#[test]
+fn across_meshes_a_front_contact_beats_a_behind_one() {
+    let (sb, fb) = (slab_blob(0.0, 1.0), floor_blob());
+    let slab = solid_mesh(&sb);
+    let floor = MeshInstance::new(
+        MeshCollider::parse(&fb).unwrap(),
+        Mat34::from_rotation_scale_translation(Vec3::ZERO, v(1.0, 1.0, 1.0), v(0.0, -0.5, 0.0)),
+    );
+    let ball = CastShape::Sphere { radius: 0.5 };
+    let c = v(0.0, -0.2, 0.0);
+    let (mi, p) = penetration_meshes(ball, c, &[&slab, &floor]).unwrap();
+    assert_eq!(mi, 1, "{p:?}");
+    assert!(
+        near(p.normal, v(0.0, 1.0, 0.0), 1e-5) && close(p.depth, 0.2, 1e-5),
+        "{p:?}"
+    );
+    // Alone, the slab's behind contact is all there is.
+    let (mi, p) = penetration_meshes(ball, c, &[&slab]).unwrap();
+    assert_eq!(mi, 0);
+    assert!(close(p.depth, 0.7, 1e-5), "{p:?}");
+}

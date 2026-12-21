@@ -55,6 +55,91 @@ def generate_sprite_sheet():
     write_png_rgba(os.path.join(TEX_DIR, "SpriteSheet.png"), w, h, px)
 
 
+def generate_big_sprite_sheet():
+    # 64x32 RGBA PNG, two 32x32 tiles. The importer's maximum size is set below it (32), so the
+    # imported texture is 32x16 and the sprites' rects must still be in the source's pixels.
+    w, h = 64, 32
+    px = bytearray(w * h * 4)
+    for y in range(h):
+        for x in range(w):
+            i = (y * w + x) * 4
+            lx = x % 32
+            border = lx < 3 or lx >= 29 or y < 3 or y >= 29
+            if x < 32:
+                px[i : i + 4] = bytes([230, 170, 40, 255] if border else [60, 160, 90, 255])
+            else:
+                px[i : i + 4] = bytes([140, 60, 200, 255] if border else [250, 240, 120, 230])
+    write_png_rgba(os.path.join(TEX_DIR, "SheetBig.png"), w, h, px)
+
+
+def generate_tga():
+    # 16x16 uncompressed 32-bit Targa (bottom-left origin): a diagonal gradient with alpha.
+    w, h = 16, 16
+    header = struct.pack("<BBBHHBHHHHBB", 0, 0, 2, 0, 0, 0, 0, 0, w, h, 32, 8)
+    body = bytearray()
+    for y in range(h):
+        for x in range(w):
+            r = x * 17
+            g = y * 17
+            b = (x + y) * 8
+            a = 255 if (x + y) % 5 else 160
+            body.extend([b & 255, g & 255, r & 255, a])
+    with open(os.path.join(TEX_DIR, "Gradient.tga"), "wb") as f:
+        f.write(header + bytes(body))
+
+
+def generate_exr():
+    # 16x8 OpenEXR, uncompressed, 32-bit float RGB: values from 0 to 8, so a reader that clamps
+    # to [0, 1] shows. Written by hand (the format is a header, an offset table and scanlines).
+    w, h = 16, 8
+
+    def attr(name, kind, payload):
+        return name.encode() + b"\0" + kind.encode() + b"\0" + struct.pack("<i", len(payload)) + payload
+
+    chans = b""
+    for c in ("B", "G", "R"):
+        chans += c.encode() + b"\0" + struct.pack("<iBBBBii", 2, 0, 0, 0, 0, 1, 1)
+    chans += b"\0"
+    box = struct.pack("<iiii", 0, 0, w - 1, h - 1)
+    header = b"\x76\x2f\x31\x01" + struct.pack("<I", 2)
+    header += attr("channels", "chlist", chans)
+    header += attr("compression", "compression", b"\0")
+    header += attr("dataWindow", "box2i", box)
+    header += attr("displayWindow", "box2i", box)
+    header += attr("lineOrder", "lineOrder", b"\0")
+    header += attr("pixelAspectRatio", "float", struct.pack("<f", 1.0))
+    header += attr("screenWindowCenter", "v2f", struct.pack("<ff", 0.0, 0.0))
+    header += attr("screenWindowWidth", "float", struct.pack("<f", 1.0))
+    header += b"\0"
+    line_size = w * 3 * 4
+    table_start = len(header)
+    first_line = table_start + 8 * h
+    offsets = b"".join(struct.pack("<Q", first_line + y * (8 + line_size)) for y in range(h))
+    lines = b""
+    for y in range(h):
+        r = [8.0 * x / (w - 1) for x in range(w)]
+        g = [8.0 * y / (h - 1)] * w
+        b = [0.25 + 0.5 * ((x + y) % 2) for x in range(w)]
+        row = b"".join(struct.pack("<%df" % w, *chan) for chan in (b, g, r))
+        lines += struct.pack("<ii", y, len(row)) + row
+    with open(os.path.join(TEX_DIR, "Sky.exr"), "wb") as f:
+        f.write(header + offsets + lines)
+
+
+def generate_package_pixel():
+    # 8x8 PNG in the fixture's own package (tools/unity/fixture-package): a texture whose asset
+    # path ("Packages/...") is not where its file lives, like one from a registry package.
+    w, h = 8, 8
+    px = bytearray(w * h * 4)
+    for y in range(h):
+        for x in range(w):
+            i = (y * w + x) * 4
+            px[i : i + 4] = bytes([30 * x + 10, 30 * y + 10, 200, 255])
+    out_dir = os.path.join(os.path.dirname(os.path.dirname(FIXTURE)), "unity", "fixture-package", "Textures")
+    os.makedirs(out_dir, exist_ok=True)
+    write_png_rgba(os.path.join(out_dir, "PackagePixel.png"), w, h, px)
+
+
 def generate_brick_jpeg():
     # 16x16 brick pattern via PNG -> ffmpeg JPEG (deterministic).
     w, h = 16, 16
@@ -116,7 +201,17 @@ def generate_beep_ogg():
 
 
 if __name__ == "__main__":
-    generate_sprite_sheet()
-    generate_brick_jpeg()
-    generate_beep_ogg()
-    print("Generated SpriteSheet.png, Brick.jpg, Beep.ogg")
+    import sys
+
+    # `generate_media.py v2` writes only what export version 2 added, so the files of the first
+    # fixture stay byte for byte as they are (an encoder's version can change a JPEG or an Ogg).
+    only_v2 = "v2" in sys.argv[1:]
+    if not only_v2:
+        generate_sprite_sheet()
+        generate_brick_jpeg()
+        generate_beep_ogg()
+    generate_big_sprite_sheet()
+    generate_tga()
+    generate_exr()
+    generate_package_pixel()
+    print("Generated the fixture's media" + (" (version 2 additions only)" if only_v2 else ""))

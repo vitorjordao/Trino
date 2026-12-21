@@ -1,15 +1,16 @@
 {
   "dependencies": {
+    "com.trino.fixture-art": "file:../../fixture-package",
     "com.trino.unity-export": "file:../../exporter",
     "com.unity.2d.sprite": "1.0.0",
-    "com.unity.render-pipelines.universal": "17.3.0",
-    "com.unity.ugui": "2.0.0",
     "com.unity.modules.animation": "1.0.0",
     "com.unity.modules.audio": "1.0.0",
     "com.unity.modules.imageconversion": "1.0.0",
     "com.unity.modules.particlesystem": "1.0.0",
     "com.unity.modules.physics": "1.0.0",
     "com.unity.modules.ui": "1.0.0",
-    "com.unity.modules.uielements": "1.0.0"
+    "com.unity.modules.uielements": "1.0.0",
+    "com.unity.render-pipelines.universal": "17.3.0",
+    "com.unity.ugui": "2.0.0"
   }
 }

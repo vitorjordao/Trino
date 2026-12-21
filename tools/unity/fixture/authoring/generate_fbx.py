@@ -6,6 +6,11 @@
 
 Run with:
   ~/.local/bin/blender -b --python tools/unity/fixture/authoring/generate_fbx.py
+
+  3. Assets/Models/ClusterModel.fbx (added for export version 2): an object with three child
+     objects, for the model prefab that removes one of them (`removed_objects` of a model
+     instance, spec section 6.2). Run only this one, so the two files above stay as they are:
+  ~/.local/bin/blender -b --python tools/unity/fixture/authoring/generate_fbx.py -- cluster
 """
 
 import math
@@ -270,6 +275,48 @@ def build_humanoid_hero():
     print(f"Exported {out_path}")
 
 
+def build_cluster():
+    clear_scene()
+    scene = bpy.context.scene
+    scene.render.fps = 30
+
+    root = bpy.data.objects.new("ClusterModel", None)
+    scene.collection.objects.link(root)
+
+    def add_part(name, offset, size):
+        mesh = bpy.data.meshes.new(name + "_Mesh")
+        bm = bmesh.new()
+        bmesh.ops.create_cube(bm, size=size)
+        bm.to_mesh(mesh)
+        bm.free()
+        obj = bpy.data.objects.new(name, mesh)
+        scene.collection.objects.link(obj)
+        obj.parent = root
+        obj.location = offset
+        return obj
+
+    add_part("PartA", (0.0, 0.0, 0.0), 0.5)
+    add_part("PartB", (1.0, 0.0, 0.0), 0.4)
+    add_part("PartC", (-1.0, 0.0, 0.0), 0.3)
+
+    out_path = os.path.join(MODELS_DIR, "ClusterModel.fbx")
+    bpy.ops.export_scene.fbx(
+        filepath=out_path,
+        use_selection=False,
+        apply_scale_options="FBX_SCALE_ALL",
+        bake_anim=False,
+        add_leaf_bones=False,
+    )
+    print(f"Exported {out_path}")
+
+
 if __name__ == "__main__":
-    build_asymmetric_f()
-    build_humanoid_hero()
+    import sys
+
+    wanted = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else ["f", "hero"]
+    if "f" in wanted:
+        build_asymmetric_f()
+    if "hero" in wanted:
+        build_humanoid_hero()
+    if "cluster" in wanted:
+        build_cluster()

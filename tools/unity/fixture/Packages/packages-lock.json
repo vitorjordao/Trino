@@ -1,5 +1,11 @@
 {
   "dependencies": {
+    "com.trino.fixture-art": {
+      "version": "file:../../fixture-package",
+      "depth": 0,
+      "source": "local",
+      "dependencies": {}
+    },
     "com.trino.unity-export": {
       "version": "file:../../exporter",
       "depth": 0,

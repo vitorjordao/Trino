@@ -17,28 +17,28 @@
     "platforms": [
       {
         "compression": "compressed",
-        "format": "AutomaticCompressed",
+        "format": "Automatic",
         "max_size": 2048,
         "overridden": false,
         "target": "Android"
       },
       {
         "compression": "compressed",
-        "format": "AutomaticCompressed",
+        "format": "Automatic",
         "max_size": 64,
         "overridden": true,
         "target": "Standalone"
       },
       {
         "compression": "compressed",
-        "format": "AutomaticCompressed",
+        "format": "Automatic",
         "max_size": 2048,
         "overridden": false,
         "target": "WebGL"
       },
       {
         "compression": "compressed",
-        "format": "AutomaticCompressed",
+        "format": "Automatic",
         "max_size": 2048,
         "overridden": false,
         "target": "iOS"

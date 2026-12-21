@@ -161,6 +161,7 @@
               "value": 0
             },
             {
+              "enum_type": "UnityEngine.Rendering.CompareFunction",
               "kind": "enum",
               "name": "stencilCompareFunction",
               "type": "Enum",
@@ -170,6 +171,7 @@
               }
             },
             {
+              "enum_type": "UnityEngine.Rendering.StencilOp",
               "kind": "enum",
               "name": "passOperation",
               "type": "Enum",
@@ -179,6 +181,7 @@
               }
             },
             {
+              "enum_type": "UnityEngine.Rendering.StencilOp",
               "kind": "enum",
               "name": "failOperation",
               "type": "Enum",
@@ -188,6 +191,7 @@
               }
             },
             {
+              "enum_type": "UnityEngine.Rendering.StencilOp",
               "kind": "enum",
               "name": "zFailOperation",
               "type": "Enum",
@@ -205,6 +209,7 @@
           "value": true
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.RenderingMode",
           "kind": "enum",
           "name": "m_RenderingMode",
           "type": "Enum",
@@ -214,6 +219,7 @@
           }
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.DepthPrimingMode",
           "kind": "enum",
           "name": "m_DepthPrimingMode",
           "type": "Enum",
@@ -223,6 +229,7 @@
           }
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.CopyDepthMode",
           "kind": "enum",
           "name": "m_CopyDepthMode",
           "type": "Enum",
@@ -232,6 +239,7 @@
           }
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.DepthFormat",
           "kind": "enum",
           "name": "m_DepthAttachmentFormat",
           "type": "Enum",
@@ -241,6 +249,7 @@
           }
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.DepthFormat",
           "kind": "enum",
           "name": "m_DepthTextureFormat",
           "type": "Enum",
@@ -256,6 +265,7 @@
           "value": false
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.IntermediateTextureMode",
           "kind": "enum",
           "name": "m_IntermediateTextureMode",
           "type": "Enum",

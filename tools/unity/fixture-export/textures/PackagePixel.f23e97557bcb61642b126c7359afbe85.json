@@ -1,0 +1,70 @@
+{
+  "guid": "f23e97557bcb61642b126c7359afbe85",
+  "importer": "TextureImporter",
+  "kind": "textures",
+  "main": "2800000",
+  "path": "Packages/com.trino.fixture-art/Textures/PackagePixel.png",
+  "texture_import": {
+    "alpha_is_transparency": false,
+    "alpha_source": "from_input",
+    "aniso": 1,
+    "compression": "compressed",
+    "filter": "bilinear",
+    "max_size": 2048,
+    "mipmaps": true,
+    "npot_scale": "to_nearest",
+    "pixels_per_unit": 100,
+    "platforms": [
+      {
+        "compression": "compressed",
+        "format": "Automatic",
+        "max_size": 2048,
+        "overridden": false,
+        "target": "Android"
+      },
+      {
+        "compression": "compressed",
+        "format": "Automatic",
+        "max_size": 2048,
+        "overridden": false,
+        "target": "Standalone"
+      },
+      {
+        "compression": "compressed",
+        "format": "Automatic",
+        "max_size": 2048,
+        "overridden": false,
+        "target": "WebGL"
+      },
+      {
+        "compression": "compressed",
+        "format": "Automatic",
+        "max_size": 2048,
+        "overridden": false,
+        "target": "iOS"
+      }
+    ],
+    "readable": false,
+    "shape": "2d",
+    "sprite_mode": "none",
+    "srgb": true,
+    "type": "default",
+    "wrap_u": "repeat",
+    "wrap_v": "repeat",
+    "wrap_w": "repeat"
+  },
+  "textures": [
+    {
+      "file_id": "2800000",
+      "format": "DXT1",
+      "height": 8,
+      "image": "textures/PackagePixel.f23e97557bcb61642b126c7359afbe85.png",
+      "image_origin": "source",
+      "mip_count": 4,
+      "name": "PackagePixel",
+      "source_height": 8,
+      "source_width": 8,
+      "width": 8
+    }
+  ]
+}

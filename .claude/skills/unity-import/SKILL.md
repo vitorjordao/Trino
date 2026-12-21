@@ -149,6 +149,15 @@ outside `Assets/` and its output (200 MB) is deleted after the run.
   run by PID only.
 - **Unity writes `Library/`, `Logs/`, `UserSettings/` into the fixture.** They are
   ignored by `tools/unity/fixture/.gitignore`; add paths by name when committing.
+- **Authoring a skinned mesh for the fixture:** `Mesh.SetBoneWeights` with the
+  variable-count arrays drops every weight when one vertex has no influence. A mesh with an
+  unweighted vertex is written with the `BoneWeight[]` setter (see `FixtureCases.cs`).
+- **An imported material's `RenderType` tag** appears only after the render pipeline first
+  loads it, so one session sees it and another does not: the exporter leaves the tags of
+  a model's materials out (spec §9.1). Check a change to the material export with a fresh
+  `Library/` and a warm one: `diff -r` of the two exports must be empty.
+- **A missing prefab's placeholder has `GlobalObjectId` `0-0`:** the exporter names it by
+  its `PrefabInstance` (spec §6.2).
 - **No `Cargo.toml` under `tools/unity/`:** cargo scans the whole repository for git
   dependencies.
 
@@ -156,8 +165,7 @@ outside `Assets/` and its output (200 MB) is deleted after the run.
 
 - The importer (#173): everything in spec §11.
 - Incremental export: every run writes everything.
-- `StateMachineBehaviour`s on controller states, TextAssets, fonts and audio mixers
-  (listed in `manifest.external`).
+- TextAssets, fonts and audio mixers (listed in `manifest.external`).
 - A clip that no Animator plays on a rig is exported with its curves and no samples,
   unless `-trinoExportClipPairs` names its rig.
 - Unity versions other than 6000.3.24f1, and a run on a full game project: the scale

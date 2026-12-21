@@ -434,12 +434,7 @@
         "z_test": null,
         "z_write": true
       },
-      "tags": [
-        {
-          "name": "RenderType",
-          "value": "Opaque"
-        }
-      ],
+      "tags": [],
       "urp": {
         "base_color": [0.9063317, 0.9063317, 0.9063317, 1],
         "base_map": {
@@ -850,12 +845,7 @@
         "z_test": null,
         "z_write": true
       },
-      "tags": [
-        {
-          "name": "RenderType",
-          "value": "Opaque"
-        }
-      ],
+      "tags": [],
       "urp": {
         "base_color": [0.9063317, 0.9063317, 0.9063317, 1],
         "base_map": {

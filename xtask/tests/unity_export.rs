@@ -16,6 +16,7 @@ use trino_unity::tuxb::{self, Elem};
 use trino_unity::{Document, Export, Options, Report, Resolved, check, sha256};
 
 const SCENE: &str = "Assets/Scenes/FixtureScene.unity";
+const CASES_SCENE: &str = "Assets/Scenes/CasesScene.unity";
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -112,7 +113,6 @@ fn resolved_entry<'a>(
 // ---------------------------------------------------------------------------
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn the_checked_in_export_passes_every_group() {
     let report = check(&fixture(), &Options::default());
     assert!(report.ok(), "{}", report.text());
@@ -143,27 +143,28 @@ fn the_checked_in_export_passes_every_group() {
     let sum = report.summary.expect("a summary");
     assert_eq!(sum.exporter_version, "1.0.0");
     assert_eq!(sum.unity_version, "6000.3.24f1");
-    assert_eq!(sum.scenes, 1);
-    assert_eq!(sum.documents["prefabs"], 4);
-    assert_eq!(sum.documents["models"], 2);
-    assert_eq!(sum.documents["clips"], 2);
-    assert_eq!(sum.documents["controllers"], 2);
-    assert_eq!(sum.prefab_instances, 8);
-    assert_eq!(sum.modifications, 96);
+    assert_eq!(sum.scenes, 2);
+    assert_eq!(sum.documents["prefabs"], 10);
+    assert_eq!(sum.documents["models"], 3);
+    assert_eq!(sum.documents["clips"], 7);
+    assert_eq!(sum.documents["controllers"], 4);
+    assert_eq!(sum.prefab_instances, 20);
+    assert_eq!(sum.modifications, 198);
     assert_eq!(
         (sum.meshes, sum.skinned_meshes, sum.submeshes),
-        (6, 1, 7),
+        (14, 4, 15),
         "meshes, skinned, submeshes"
     );
-    assert_eq!((sum.vertices, sum.indices), (197, 648));
+    assert_eq!((sum.vertices, sum.indices), (289, 786));
     assert_eq!(
         (sum.clips, sum.clip_samples, sum.sampled_frames),
-        (4, 3, 48)
+        (9, 10, 154)
     );
-    assert_eq!(sum.bins, 8);
+    assert_eq!(sum.bins, 22);
     assert_eq!(sum.components_by_kind["missing_script"], 1);
-    assert_eq!(sum.references["missing"], 1);
-    assert_eq!(sum.diagnostics["warning"], 2);
+    assert_eq!(sum.references["missing"], 4);
+    assert_eq!(sum.diagnostics["warning"], 14);
+    assert_eq!(sum.diagnostics["info"], 1);
 }
 
 fn xtask(args: &[&str]) -> Output {
@@ -180,7 +181,6 @@ fn text(bytes: &[u8]) -> String {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn the_command_reports_as_text_and_as_json() {
     let o = xtask(&["unity", "check-export", "tools/unity/fixture-export"]);
     let out = text(&o.stdout);
@@ -188,7 +188,7 @@ fn the_command_reports_as_text_and_as_json() {
     assert!(out.contains("checked: manifest, text, ids, transforms, references, prefabs, binaries, meshes, animation, media\n"), "{out}");
     assert!(out.ends_with("ok\n"), "{out}");
     assert!(
-        out.contains("objects: 143 (8 prefab instances, 96 modifications)"),
+        out.contains("objects: 250 (20 prefab instances, 198 modifications)"),
         "{out}"
     );
 
@@ -208,10 +208,10 @@ fn the_command_reports_as_text_and_as_json() {
     assert_eq!(r["passed"].as_array().unwrap().len(), 10);
     assert_eq!(r["errors"].as_array().unwrap().len(), 0);
     assert_eq!(r["warnings"].as_array().unwrap().len(), 3);
-    assert_eq!(r["summary"]["objects"], 143);
+    assert_eq!(r["summary"]["objects"], 250);
     assert_eq!(
         r["summary"]["components_by_type"]["UnityEngine.BoxCollider"],
-        7
+        9
     );
     assert_eq!(json::to_canonical(&json::parse(&out).unwrap()), out);
 
@@ -262,21 +262,25 @@ fn the_command_refuses_what_it_does_not_know() {
 // ---------------------------------------------------------------------------
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn the_manifest_lists_the_scene_the_assets_and_what_stayed_outside() {
     let e = load();
     let m = &e.manifest;
     assert_eq!(m.str("format"), Some("trino-unity-export"));
-    assert_eq!(m.at("format_version").as_u64(), Some(1));
+    assert_eq!(m.at("format_version").as_u64(), Some(2));
+    assert_eq!(m.str("build_target"), Some("StandaloneLinux64"));
     assert_eq!(m.str("product_name"), Some("TrinoUnityFixture"));
     assert_eq!(nums_or_strs(m.at("roots")), ["Assets"]);
 
     let scenes = m.arr("scenes");
-    assert_eq!(scenes.len(), 1);
+    // The Build Settings list three scenes and the second one has no file
+    // (`missing_scene`): the build index counts the ones that exist.
+    assert_eq!(scenes.len(), 2);
     assert_eq!(scenes[0].str("path"), Some(SCENE));
     assert_eq!(scenes[0].at("build_index").as_i64(), Some(0));
-    assert_eq!(m.arr("assets").len(), 27);
-    assert_eq!(m.arr("bins").len(), 8);
+    assert_eq!(scenes[1].str("path"), Some(CASES_SCENE));
+    assert_eq!(scenes[1].at("build_index").as_i64(), Some(1));
+    assert_eq!(m.arr("assets").len(), 50);
+    assert_eq!(m.arr("bins").len(), 22);
 
     // Importers by their names: native assets and the scene are read from
     // the .meta (Unity reports all of them as the base `AssetImporter`).
@@ -295,7 +299,7 @@ fn the_manifest_lists_the_scene_the_assets_and_what_stayed_outside() {
 
     // Scripts and what lives in packages are external: named, not exported.
     let external = m.arr("external");
-    assert_eq!(external.len(), 174);
+    assert_eq!(external.len(), 177);
     let script = external
         .iter()
         .find(|x| x.str("path") == Some("Assets/Scripts/FixtureBehaviour.cs"))
@@ -303,19 +307,32 @@ fn the_manifest_lists_the_scene_the_assets_and_what_stayed_outside() {
     assert_eq!(script.str("type"), Some("UnityEditor.MonoScript"));
     assert!(e.is_external(script.str("guid").unwrap(), "11500000"));
 
-    // Both diagnostics are fixture content, and neither is an error.
-    let codes: Vec<(&str, &str)> = m
+    // Every diagnostic is fixture content, and none is an error.
+    let mut codes: Vec<(&str, &str)> = m
         .arr("diagnostics")
         .iter()
         .map(|d| (d.str("code").unwrap(), d.str("severity").unwrap()))
         .collect();
-    assert_eq!(
-        codes,
-        [
-            ("missing_script", "warning"),
-            ("missing_reference", "warning")
-        ]
-    );
+    codes.sort_unstable();
+    let mut want = vec![
+        ("missing_reference", "warning"),
+        ("missing_reference", "warning"),
+        ("missing_reference", "warning"),
+        ("missing_reference", "warning"),
+        ("missing_scene", "warning"),
+        ("missing_script", "warning"),
+        ("orphan_override", "warning"),
+        ("orphan_override", "warning"),
+        ("orphan_override", "warning"),
+        ("orphan_override", "warning"),
+        ("platform_override", "info"),
+        ("rig_instance_differs", "warning"),
+        ("rig_instance_differs", "warning"),
+        ("rig_instance_differs", "warning"),
+        ("unweighted_vertex", "warning"),
+    ];
+    want.sort_unstable();
+    assert_eq!(codes, want);
 }
 
 fn nums_or_strs(value: &Value) -> Vec<&str> {
@@ -328,7 +345,6 @@ fn nums_or_strs(value: &Value) -> Vec<&str> {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn objects_are_depth_first_with_escaped_and_numbered_paths() {
     let e = load();
     let scene = doc(&e, SCENE);
@@ -377,7 +393,6 @@ fn objects_are_depth_first_with_escaped_and_numbered_paths() {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn a_rotated_box_collider_keeps_its_quaternion_and_its_world_matrix() {
     let e = load();
     let scene = doc(&e, SCENE);
@@ -412,7 +427,6 @@ fn a_rotated_box_collider_keeps_its_quaternion_and_its_world_matrix() {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn rotations_on_three_axes_negative_and_non_uniform_scales() {
     let e = load();
     let scene = doc(&e, SCENE);
@@ -443,7 +457,6 @@ fn rotations_on_three_axes_negative_and_non_uniform_scales() {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn a_nested_prefab_instance_is_expanded_and_keeps_its_overrides() {
     let e = load();
     let scene = doc(&e, SCENE);
@@ -599,7 +612,6 @@ fn moved_target<'a>(on_leaf: &[&'a Value]) -> &'a Value {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn variants_and_model_instances_say_what_they_are() {
     let e = load();
     let scene = doc(&e, SCENE);
@@ -645,7 +657,6 @@ fn variants_and_model_instances_say_what_they_are() {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn a_mesh_with_two_submeshes_keeps_its_ranges_and_its_winding() {
     let e = load();
     let model = doc(&e, "Assets/Models/AsymmetricF.fbx");
@@ -707,7 +718,6 @@ fn a_mesh_with_two_submeshes_keeps_its_ranges_and_its_winding() {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn a_skinned_mesh_has_weights_bind_poses_and_bones() {
     let e = load();
     let model = doc(&e, "Assets/Models/HumanoidHero.fbx");
@@ -774,7 +784,6 @@ fn sampled(trs: &tuxb::Stream, joints: usize, frame: usize, joint: usize) -> Vec
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn a_humanoid_clip_is_sampled_on_its_rig() {
     let e = load();
     let clips = doc(&e, "Assets/Animations/HeroWalk.anim");
@@ -857,7 +866,6 @@ fn a_humanoid_clip_is_sampled_on_its_rig() {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn a_generic_clip_and_a_property_curve() {
     let e = load();
     let scene = doc(&e, SCENE);
@@ -912,7 +920,6 @@ fn a_generic_clip_and_a_property_curve() {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn a_script_keeps_every_field_its_curve_and_its_references() {
     let e = load();
     let scene = doc(&e, SCENE);
@@ -1037,7 +1044,6 @@ fn a_script_keeps_every_field_its_curve_and_its_references() {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn a_persistent_unity_event_call_names_its_target_and_method() {
     let e = load();
     let scene = doc(&e, SCENE);
@@ -1076,7 +1082,6 @@ fn a_persistent_unity_event_call_names_its_target_and_method() {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn built_in_scene_embedded_and_shared_meshes() {
     let e = load();
     let scene = doc(&e, SCENE);
@@ -1143,7 +1148,6 @@ fn built_in_scene_embedded_and_shared_meshes() {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn colliders_bodies_lights_and_the_camera_are_typed() {
     let e = load();
     let scene = doc(&e, SCENE);
@@ -1234,7 +1238,6 @@ fn colliders_bodies_lights_and_the_camera_are_typed() {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn materials_textures_sprites_and_audio() {
     let e = load();
 
@@ -1339,7 +1342,6 @@ fn materials_textures_sprites_and_audio() {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn a_controller_keeps_layers_states_transitions_and_blend_trees() {
     let e = load();
     let controller_doc = doc(&e, "Assets/Animations/HeroController.controller");
@@ -1405,7 +1407,6 @@ fn a_controller_keeps_layers_states_transitions_and_blend_trees() {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn scriptable_objects_and_the_project_settings() {
     let e = load();
     let config_doc = doc(&e, "Assets/Data/ConfigA.asset");
@@ -1436,6 +1437,487 @@ fn scriptable_objects_and_the_project_settings() {
     let scene = doc(&e, SCENE);
     let (pipeline, _, _) = resolved_entry(&e, scene, project.at("render_pipeline").at("asset"));
     assert_eq!(pipeline.path, "Assets/Settings/FixtureURP.asset");
+}
+
+// ---------------------------------------------------------------------------
+// The cases version 2 added (`Assets/Cases/`, `Assets/Scenes/CasesScene.unity`)
+// ---------------------------------------------------------------------------
+
+/// The prefab-instance record of the object at `path` (it is on the root).
+fn instance_of<'a>(doc: &'a Document, path: &str) -> &'a Value {
+    object(doc, path).at("instance")
+}
+
+fn properties(mods: &[Value]) -> Vec<&str> {
+    mods.iter().map(|m| m.str("property").unwrap()).collect()
+}
+
+#[test]
+fn an_override_whose_target_is_gone_is_kept_apart() {
+    let e = load();
+    let scene = doc(&e, CASES_SCENE);
+    // The prefab lost its box collider and a child object after the scene
+    // was saved: what the instance still says about them is not lost.
+    let root = object(scene, "OrphanInstance");
+    let instance = root.at("instance");
+    assert_eq!(instance.str("asset_kind"), Some("prefab"));
+    assert_eq!(
+        properties(instance.arr("orphan_modifications")),
+        [
+            "m_Height",
+            "m_LocalPosition.y",
+            "m_Size.x",
+            "m_Size.y",
+            "m_Size.z"
+        ]
+    );
+    // An orphan names no target (there is none), only the property and the
+    // value; the override of the sphere that is still there is a modification.
+    let orphan = &instance.arr("orphan_modifications")[0];
+    assert!(orphan.get("target").is_none(), "{orphan:?}");
+    assert_eq!(orphan.str("value"), Some("3"));
+    let radius = instance
+        .arr("modifications")
+        .iter()
+        .find(|m| m.str("property") == Some("m_Radius"))
+        .expect("the override of the sphere that is still there");
+    assert_eq!(radius.str("target_path"), Some("Part"));
+    assert_eq!(radius.str("value"), Some("0.9"));
+    // The members that are gone are not objects of the instance.
+    assert!(scene.object_at("OrphanInstance/Part").is_some());
+    assert!(scene.object_at("OrphanInstance/Doomed").is_none());
+    assert!(
+        root.arr("components")
+            .iter()
+            .all(|c| c.str("kind") != Some("box_collider"))
+    );
+}
+
+#[test]
+fn a_prefab_added_inside_an_instance_is_the_root_of_its_own() {
+    let e = load();
+    let scene = doc(&e, CASES_SCENE);
+    let prefab_b = doc(&e, "Assets/Prefabs/PrefabB.prefab");
+    let host = object(scene, "AddedNestedHost");
+    let inner = object(scene, "AddedNestedHost/Extra/InnerB");
+    let inner_id = inner.str("id").unwrap();
+
+    // The outer instance lists it as an added object; the added object is
+    // the root of an instance of PrefabB, renamed on the way.
+    assert!(
+        host.at("instance")
+            .arr("added_objects")
+            .iter()
+            .any(|id| id.as_str() == Some(inner_id)),
+        "{:?}",
+        host.at("instance").arr("added_objects")
+    );
+    assert_eq!(inner.at("prefab").str("root"), Some(inner_id));
+    assert_ne!(inner.str("id"), host.str("id"));
+    let (asset_doc, asset_root) = resolved_object(&e, scene, inner.at("instance").at("asset"));
+    assert_eq!(asset_doc.path, prefab_b.path);
+    assert_eq!(asset_root.str("path"), Some("PrefabB"));
+    // Its source is the root of PrefabB, not a member of the outer prefab.
+    assert_eq!(inner.at("prefab").str("source"), asset_root.str("id"));
+    assert_eq!(
+        inner.at("instance").arr("modifications")[0].str("value"),
+        Some("InnerB")
+    );
+    // Its members belong to it, not to the outer instance; the outer
+    // instance's own PrefabB is still there.
+    let leaf = object(scene, "AddedNestedHost/Extra/InnerB/Leaf");
+    assert_eq!(leaf.at("prefab").str("root"), Some(inner_id));
+    let outer_leaf = object(scene, "AddedNestedHost/PrefabB/Leaf");
+    assert_eq!(
+        outer_leaf.at("prefab").str("root"),
+        host.str("id"),
+        "the outer instance's nested prefab"
+    );
+}
+
+#[test]
+fn an_instance_of_a_prefab_that_is_gone_keeps_its_id_and_its_overrides() {
+    let e = load();
+    let scene = doc(&e, CASES_SCENE);
+    let guid = "629a6ae59e6870651b4625284d61de21";
+    let mut ids = Vec::new();
+    for name in ["DoomedInstance", "DoomedInstanceToo"] {
+        let path = format!("{name} (Missing Prefab with guid: {guid})");
+        let root = object(scene, &path);
+        let id = root.str("id").unwrap();
+        // Unity gives the placeholder no id of its own (all zeros): it is the
+        // instance's.
+        assert!(id.ends_with("-0") && id != "0-0", "{id}");
+        ids.push(id);
+        let instance = root.at("instance");
+        assert_eq!(instance.str("asset_kind"), Some("missing"));
+        assert_eq!(instance.at("asset").at("missing").as_bool(), Some(true));
+        assert!(instance.arr("modifications").is_empty());
+        assert!(
+            properties(instance.arr("orphan_modifications")).contains(&"m_LocalPosition.x"),
+            "{instance:?}"
+        );
+        // The root is annotated like any other, with the root the instance
+        // still stores for the asset.
+        assert_eq!(root.at("prefab").str("root"), Some(id));
+        assert_eq!(root.at("prefab").str("source"), Some("7464024051123647107"));
+    }
+    assert_ne!(ids[0], ids[1], "two missing instances are two objects");
+
+    // The same inside a prefab asset: the id is the instance's file id.
+    let host = doc(&e, "Assets/Cases/HostOfMissing.prefab");
+    assert_eq!(host.json.arr("objects").len(), 2);
+    let nested = host
+        .json
+        .arr("objects")
+        .iter()
+        .find(|o| o.at("instance").str("asset_kind") == Some("missing"))
+        .expect("the nested instance of a prefab that is gone");
+    assert_eq!(nested.at("prefab").str("root"), nested.str("id"));
+    assert_eq!(
+        nested.at("prefab").str("source"),
+        Some("4596925932307956301")
+    );
+    assert_ne!(nested.str("id"), Some("0"));
+
+    let manifest = e.manifest.arr("diagnostics");
+    let missing = manifest
+        .iter()
+        .filter(|d| d.str("code") == Some("missing_reference"))
+        .count();
+    assert_eq!(
+        missing, 4,
+        "the two in the scene, the nested one, a script's"
+    );
+}
+
+#[test]
+fn a_controller_keeps_synced_layers_sub_machines_and_behaviours() {
+    let e = load();
+    let controller_doc = doc(&e, "Assets/Cases/CaseController.controller");
+    let controller = entry(controller_doc, "controllers", "CaseController");
+    let layers = controller.arr("layers");
+    assert_eq!(layers.len(), 2);
+
+    // The base layer: a state named with a `/` (escaped, like a path), a
+    // behaviour on a state, a sub-machine with an entry and an exit.
+    let machine = layers[0].at("machine");
+    assert_eq!(layers[0].at("synced_layer").as_i64(), Some(-1));
+    let states = machine.arr("states");
+    assert_eq!(states[0].str("name"), Some("Idle"));
+    assert_eq!(states[1].str("name"), Some("Run/Fast"));
+    let to_fast = &states[0].arr("transitions")[0];
+    assert_eq!(to_fast.str("to_state"), Some("Run\\/Fast"));
+    assert_eq!(
+        machine.arr("any_state_transitions")[0].str("to_state"),
+        Some("Run\\/Fast")
+    );
+    let behaviour = &states[0].arr("behaviours")[0];
+    assert_eq!(
+        behaviour.at("script").str("class"),
+        Some("Trino.Fixture.FixtureStateBehaviour")
+    );
+    assert_eq!(
+        field(behaviour.arr("fields"), "label").as_str(),
+        Some("idle")
+    );
+    assert_eq!(field(behaviour.arr("fields"), "amount").as_f64(), Some(2.5));
+    assert_eq!(field(behaviour.arr("fields"), "times").as_i64(), Some(3));
+    // A transition into a state of the sub-machine, and one into the machine.
+    assert_eq!(
+        states[0].arr("transitions")[1].str("to_state"),
+        Some("Sub/Inner")
+    );
+    assert_eq!(
+        states[1].arr("transitions")[0].str("to_machine"),
+        Some("Sub")
+    );
+
+    let subs = machine.arr("machines");
+    assert_eq!(subs.len(), 1);
+    let sub = &subs[0];
+    assert_eq!(sub.str("name"), Some("Sub"));
+    assert_eq!(sub.str("default_state"), Some("Inner"));
+    assert_eq!(
+        sub.arr("entry_transitions")[0].str("to_state"),
+        Some("Sub/Inner")
+    );
+    let exit = &sub.arr("exit_transitions")[0];
+    assert_eq!(exit.str("to_state"), Some("Idle"));
+    assert_eq!(exit.arr("conditions")[0].str("mode"), Some("if_not"));
+    // A state of the sub-machine that leaves it (`to_exit`), and a behaviour
+    // on the sub-machine itself.
+    let inner = &sub.arr("states")[0];
+    assert_eq!(
+        inner.arr("transitions")[0].at("to_exit").as_bool(),
+        Some(true)
+    );
+    assert_eq!(
+        field(sub.arr("behaviours")[0].arr("fields"), "label").as_str(),
+        Some("sub")
+    );
+
+    // The synced layer has no machine of its own: it names the layer it
+    // follows and the motion and behaviours it puts in place of a state's.
+    let synced = &layers[1];
+    assert_eq!(synced.str("name"), Some("Synced"));
+    assert!(synced.at("machine").is_null());
+    assert_eq!(synced.at("synced_layer").as_i64(), Some(0));
+    assert_eq!(synced.at("default_weight").as_f64(), Some(0.75));
+    let overrides = synced.arr("state_overrides");
+    assert_eq!(overrides.len(), 1);
+    assert_eq!(overrides[0].str("state"), Some("Idle"));
+    let clip = overrides[0].at("motion").at("clip");
+    let (_, _, overriding) = resolved_entry(&e, controller_doc, clip);
+    assert_eq!(overriding.str("name"), Some("CaseOverride"));
+    assert_eq!(
+        field(overrides[0].arr("behaviours")[0].arr("fields"), "label").as_str(),
+        Some("synced")
+    );
+}
+
+#[test]
+fn every_clip_of_a_controller_is_sampled_on_every_rig_that_plays_it() {
+    let e = load();
+    let clips = |path: &str, name: &str| {
+        let d = doc(&e, path);
+        entry(d, "clips", name)
+    };
+    // CaseOverride is in no state of the base layer: only the synced layer's
+    // override reaches it, and it is sampled all the same, on both rigs that
+    // use the controller (the second one's script changes its hierarchy while
+    // its copy wakes up: `rig_instance_differs`).
+    for name in ["CaseOverride", "CaseSpin", "CaseBob"] {
+        let clip = clips(&format!("Assets/Cases/{name}.anim"), name);
+        let samples = clip.arr("samples");
+        assert_eq!(samples.len(), 2, "{name}");
+        let joints: Vec<usize> = samples.iter().map(|s| s.arr("joints").len()).collect();
+        assert_eq!(joints, [3, 4], "{name}");
+        assert!(samples.iter().all(|s| s.arr("missing_paths").is_empty()));
+    }
+    let diagnostics = e.manifest.arr("diagnostics");
+    let differs = diagnostics
+        .iter()
+        .filter(|d| d.str("code") == Some("rig_instance_differs"))
+        .count();
+    assert_eq!(differs, 3);
+
+    // A legacy clip (played by an `Animation` component) says so and has no
+    // samples: nothing in a controller drives it.
+    let legacy = clips("Assets/Cases/CaseLegacy.anim", "CaseLegacy");
+    assert_eq!(legacy.at("legacy").as_bool(), Some(true));
+    assert_eq!(legacy.str("wrap_mode"), Some("loop"));
+    assert!(legacy.arr("samples").is_empty());
+    let scene = doc(&e, CASES_SCENE);
+    let holder = component(object(scene, "LegacyHolder"), "other");
+    assert_eq!(holder.str("type"), Some("UnityEngine.Animation"));
+
+    // A Humanoid clip that also drives a parameter of its Animator: the
+    // muscles are counted, the parameter's curve is exported.
+    let param = clips("Assets/Cases/HeroWalkParam.anim", "HeroWalkParam");
+    assert_eq!(param.at("human_motion").as_bool(), Some(true));
+    assert_eq!(param.at("skipped_curves").as_u64(), Some(130));
+    let curves = param.arr("curves");
+    assert_eq!(curves.len(), 1);
+    assert_eq!(curves[0].str("property"), Some("SpeedParam"));
+    assert_eq!(param.arr("samples").len(), 1);
+}
+
+#[test]
+fn textures_from_a_package_tga_and_exr_are_copied_as_they_are() {
+    let e = load();
+    for (path, name, ext, magic, width, height) in [
+        (
+            "Assets/Textures/Gradient.tga",
+            "Gradient",
+            "tga",
+            None,
+            16,
+            16,
+        ),
+        (
+            "Assets/Textures/Sky.exr",
+            "Sky",
+            "exr",
+            Some([0x76, 0x2f, 0x31, 0x01]),
+            16,
+            8,
+        ),
+        (
+            "Packages/com.trino.fixture-art/Textures/PackagePixel.png",
+            "PackagePixel",
+            "png",
+            Some([0x89, b'P', b'N', b'G']),
+            8,
+            8,
+        ),
+    ] {
+        let d = doc(&e, path);
+        let t = entry(d, "textures", name);
+        assert_eq!(t.str("image_origin"), Some("source"), "{path}");
+        assert_eq!(
+            (
+                t.at("source_width").as_u64(),
+                t.at("source_height").as_u64()
+            ),
+            (Some(width), Some(height)),
+            "{path}"
+        );
+        let image = t.str("image").unwrap();
+        assert!(image.ends_with(&format!(".{ext}")), "{image}");
+        let bytes = std::fs::read(e.dir.join(image)).unwrap();
+        if let Some(magic) = magic {
+            assert_eq!(bytes[..4], magic, "{path}");
+        }
+    }
+    // The package's texture is in a package: its asset path is not where its
+    // bytes were read from, and nothing in the export says where that was.
+    let text = std::fs::read_to_string(e.dir.join("manifest.json")).unwrap();
+    assert!(!text.contains("fixture-package"), "a machine path leaked");
+}
+
+#[test]
+fn a_sprite_sheet_imported_below_its_source_keeps_the_source_s_pixels() {
+    let e = load();
+    let sheet = doc(&e, "Assets/Textures/SheetBig.png");
+    let texture = entry(sheet, "textures", "SheetBig");
+    // 64x32 on disk, imported at 32x16 (maximum size 32).
+    assert_eq!(
+        (
+            texture.at("source_width").as_u64(),
+            texture.at("source_height").as_u64()
+        ),
+        (Some(64), Some(32))
+    );
+    assert_eq!(
+        (texture.at("width").as_u64(), texture.at("height").as_u64()),
+        (Some(32), Some(16))
+    );
+    // Rects, borders and the scale are in the source's pixels, and agree:
+    // a 32-pixel sprite at 32 pixels per unit is one unit wide.
+    let left = entry(sheet, "sprites", "BigLeft");
+    close(&nums(left.at("rect")), &[0.0, 0.0, 32.0, 32.0], 0.0);
+    close(&nums(left.at("border")), &[4.0, 4.0, 4.0, 4.0], 0.0);
+    assert_eq!(left.at("pixels_per_unit").as_f64(), Some(32.0));
+    let right = entry(sheet, "sprites", "BigRight");
+    close(&nums(right.at("rect")), &[32.0, 0.0, 32.0, 32.0], 0.0);
+    close(&nums(right.at("pivot")), &[0.25, 0.75], 1e-7);
+    assert_eq!(right.at("pixels_per_unit").as_f64(), Some(32.0));
+}
+
+#[test]
+fn skinned_meshes_with_many_influences_no_influence_blend_shapes_and_32_bit_indices() {
+    let e = load();
+    let d = doc(&e, "Assets/Cases/SkinMany.asset");
+    let streams = |name: &str| {
+        let m = entry(d, "meshes", name);
+        let bytes = e.read_bin(m.str("data").unwrap()).unwrap();
+        (m, bytes)
+    };
+
+    // Six influences on a vertex: the weights are wider than four.
+    let (many, bytes) = streams("SkinMany");
+    assert_eq!(many.at("bones_per_vertex").as_u64(), Some(6));
+    assert_eq!(many.at("bind_pose_count").as_u64(), Some(6));
+    let t = tuxb::parse(&bytes).unwrap();
+    let bix = t.stream(b"BIX ").unwrap();
+    let bwt = t.stream(b"BWT ").unwrap();
+    assert_eq!((bix.elem, bix.components, bix.count), (Elem::U16, 6, 4));
+    assert_eq!((bwt.elem, bwt.components, bwt.count), (Elem::F32, 6, 4));
+    for v in bwt.f32s().collect::<Vec<_>>().chunks(6) {
+        assert!((v.iter().sum::<f32>() - 1.0).abs() < 1e-4, "{v:?}");
+    }
+
+    // A vertex that follows no bone: all its weights are 0, and it is said.
+    let (_, bytes) = streams("SkinUnweighted");
+    let t = tuxb::parse(&bytes).unwrap();
+    let bwt = t.stream(b"BWT ").unwrap();
+    let w: Vec<f32> = bwt.f32s().collect();
+    assert!(
+        w.chunks(bwt.components as usize)
+            .any(|v| v.iter().all(|x| *x == 0.0)),
+        "{w:?}"
+    );
+    let unweighted = e
+        .manifest
+        .arr("diagnostics")
+        .iter()
+        .filter(|x| x.str("code") == Some("unweighted_vertex"))
+        .count();
+    assert_eq!(unweighted, 1, "a mesh is written once, so said once");
+
+    // Blend shapes: one frame, then two (their weights and stream indices),
+    // with the normals' deltas on the first only.
+    let (blend, bytes) = streams("SkinBlend");
+    let shapes = blend.arr("blend_shapes");
+    assert_eq!(shapes.len(), 2);
+    assert_eq!(shapes[0].str("name"), Some("Smile"));
+    assert_eq!(shapes[0].arr("frames").len(), 1);
+    assert_eq!(shapes[1].str("name"), Some("Wide"));
+    let frames: Vec<(u64, f64)> = shapes[1]
+        .arr("frames")
+        .iter()
+        .map(|f| {
+            (
+                f.at("index").as_u64().unwrap(),
+                f.at("weight").as_f64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(frames, [(1, 50.0), (2, 100.0)]);
+    let t = tuxb::parse(&bytes).unwrap();
+    for frame in 0..3 {
+        let p = t.stream_at(b"BSDP", frame).unwrap();
+        assert_eq!((p.elem, p.components, p.count), (Elem::F32, 3, 4));
+    }
+    assert!(t.stream_at(b"BSDN", 0).is_some());
+    assert!(t.stream_at(b"BSDN", 1).is_none());
+
+    // Indices that do not fit in 16 bits are 32-bit in Unity and say so; the
+    // stream is `u32` either way.
+    let (wide, bytes) = streams("Index32Quad");
+    assert_eq!(wide.at("source_index_format").as_u64(), Some(32));
+    assert_eq!(
+        entry(d, "meshes", "SkinMany")
+            .at("source_index_format")
+            .as_u64(),
+        Some(16)
+    );
+    let t = tuxb::parse(&bytes).unwrap();
+    assert_eq!(t.stream(b"IDX ").unwrap().elem, Elem::U32);
+}
+
+#[test]
+fn a_model_instance_that_removes_an_object_names_it() {
+    let e = load();
+    let model = doc(&e, "Assets/Models/ClusterModel.fbx");
+    let part_b = object(model, "ClusterModel/PartB");
+    let part_b_id = part_b.str("id").unwrap();
+
+    // A prefab that is an instance of the model with PartB deleted: the
+    // removal is on the instance, and PartB is not among the objects.
+    let variant = doc(&e, "Assets/Cases/ClusterRemoved.prefab");
+    let root = &variant.json.arr("objects")[0];
+    assert_eq!(root.at("instance").str("asset_kind"), Some("model"));
+    let removed = root.at("instance").arr("removed_objects");
+    assert_eq!(removed.len(), 1);
+    assert_eq!(removed[0].str("target_path"), Some("PartB"));
+    assert_eq!(removed[0].at("target").str("file_id"), Some(part_b_id));
+    assert!(variant.object_at("ClusterRemoved/PartB").is_none());
+    assert!(variant.object_at("ClusterRemoved/PartA").is_some());
+    assert!(variant.object_at("ClusterRemoved/PartC").is_some());
+
+    // The same removal made by a scene instance of the model itself.
+    let scene = doc(&e, CASES_SCENE);
+    let removed = instance_of(scene, "ClusterModelRemovedHere").arr("removed_objects");
+    assert_eq!(removed.len(), 1);
+    assert_eq!(removed[0].str("target_path"), Some("PartC"));
+    assert!(scene.object_at("ClusterModelRemovedHere/PartC").is_none());
+    assert!(scene.object_at("ClusterModelRemovedHere/PartB").is_some());
+
+    // The scene's instance of the variant: PartB is gone there as well, and
+    // it inherits the removal instead of repeating it.
+    assert!(scene.object_at("ClusterRemoved/PartB").is_none());
 }
 
 // ---------------------------------------------------------------------------
@@ -1647,7 +2129,6 @@ fn fails(dir: &Path, group: &str, code: &str, file: &str) -> Report {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn a_dangling_reference_fails_by_name() {
     // A reference to an object that is not in the scene.
     let dir = damaged("dangling-local");
@@ -1695,7 +2176,6 @@ fn a_dangling_reference_fails_by_name() {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn a_wrong_hash_fails_by_name() {
     let dir = damaged("hash");
     let hash = data_of(
@@ -1739,7 +2219,6 @@ fn a_wrong_hash_fails_by_name() {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn an_index_out_of_range_fails_by_name() {
     let dir = damaged("index");
     let model = file_of(&dir, "Assets/Models/AsymmetricF.fbx");
@@ -1796,7 +2275,6 @@ fn an_index_out_of_range_fails_by_name() {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn json_that_is_not_canonical_fails_by_name() {
     let scene = file_of(&fixture(), SCENE);
 
@@ -1894,13 +2372,12 @@ fn json_that_is_not_canonical_fails_by_name() {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn a_manifest_that_does_not_match_the_folder_fails_by_name() {
     let scene = file_of(&fixture(), SCENE);
 
     let dir = damaged("version");
     edit(&dir, "manifest.json", |m| {
-        *member(m, "format_version") = num("2")
+        *member(m, "format_version") = num("3")
     });
     fails(&dir, "manifest", "unknown_version", "manifest.json");
 
@@ -1943,7 +2420,6 @@ fn a_manifest_that_does_not_match_the_folder_fails_by_name() {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn broken_ids_and_transforms_fail_by_name() {
     let scene = file_of(&fixture(), SCENE);
 
@@ -2008,7 +2484,6 @@ fn broken_ids_and_transforms_fail_by_name() {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn broken_prefab_annotations_fail_by_name() {
     let scene = file_of(&fixture(), SCENE);
 
@@ -2072,10 +2547,35 @@ fn broken_prefab_annotations_fail_by_name() {
         items(member(instance, "added_objects")).push(json::s(extra));
     });
     fails(&dir, "prefabs", "bad_added", &scene);
+
+    // Version 2: the root of an instance added inside another one says it is
+    // the root of its own, not of the outer instance.
+    let cases = file_of(&fixture(), CASES_SCENE);
+    let dir = damaged("added-root");
+    edit(&dir, &cases, |d| {
+        let host = object_mut(d, "AddedNestedHost")
+            .str("id")
+            .unwrap()
+            .to_string();
+        let inner = object_mut(d, "AddedNestedHost/Extra/InnerB");
+        *member(member(inner, "prefab"), "root") = json::s(host);
+    });
+    fails(&dir, "prefabs", "bad_prefab_root", &cases);
+
+    // The root of an instance whose prefab is gone is annotated all the same.
+    let dir = damaged("missing-root");
+    edit(&dir, &cases, |d| {
+        let other = object_mut(d, "OrphanInstance")
+            .str("id")
+            .unwrap()
+            .to_string();
+        let name = "DoomedInstance (Missing Prefab with guid: 629a6ae59e6870651b4625284d61de21)";
+        *member(member(object_mut(d, name), "prefab"), "root") = json::s(other);
+    });
+    fails(&dir, "prefabs", "bad_prefab_root", &cases);
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn broken_animation_and_media_fail_by_name() {
     let clips = file_of(&fixture(), "Assets/Animations/HeroWalk.anim");
     let controller = file_of(&fixture(), "Assets/Animations/HeroController.controller");
@@ -2153,7 +2653,6 @@ fn broken_animation_and_media_fail_by_name() {
 }
 
 #[test]
-#[ignore = "needs Part 2: regenerate tools/unity/fixture-export (format_version 2) with the Unity exporter"]
 fn two_exports_that_differ_fail_the_determinism_group() {
     let dir = damaged("differs");
     // Still a valid export on its own: another time scale.

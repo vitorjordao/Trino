@@ -33,12 +33,15 @@
                 "to_state": "Action"
               }
             ],
+            "behaviours": [],
             "default_state": "Locomotion",
             "entry_transitions": [],
+            "exit_transitions": [],
             "machines": [],
             "name": "Base Layer",
             "states": [
               {
+                "behaviours": [],
                 "cycle_offset": 0,
                 "cycle_offset_parameter": "",
                 "foot_ik": false,
@@ -120,6 +123,7 @@
                 "write_defaults": true
               },
               {
+                "behaviours": [],
                 "cycle_offset": 0,
                 "cycle_offset_parameter": "",
                 "foot_ik": false,
@@ -144,6 +148,7 @@
             ]
           },
           "name": "Base Layer",
+          "state_overrides": [],
           "synced_layer": -1
         },
         {
@@ -153,12 +158,15 @@
           "ik_pass": false,
           "machine": {
             "any_state_transitions": [],
+            "behaviours": [],
             "default_state": "UpperIdle",
             "entry_transitions": [],
+            "exit_transitions": [],
             "machines": [],
             "name": "UpperBody",
             "states": [
               {
+                "behaviours": [],
                 "cycle_offset": 0,
                 "cycle_offset_parameter": "",
                 "foot_ik": false,
@@ -183,6 +191,7 @@
             ]
           },
           "name": "UpperBody",
+          "state_overrides": [],
           "synced_layer": -1
         }
       ],

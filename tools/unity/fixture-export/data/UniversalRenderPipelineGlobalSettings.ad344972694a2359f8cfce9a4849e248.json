@@ -13,6 +13,7 @@
           "type": "ShaderStrippingSetting",
           "value": [
             {
+              "enum_type": "UnityEngine.Rendering.ShaderStrippingSetting+Version",
               "kind": "enum",
               "name": "m_Version",
               "type": "Enum",
@@ -28,6 +29,7 @@
               "value": true
             },
             {
+              "enum_type": "UnityEngine.Rendering.ShaderVariantLogLevel",
               "kind": "enum",
               "name": "m_ShaderVariantLogLevel",
               "type": "Enum",
@@ -50,6 +52,7 @@
           "type": "URPShaderStrippingSetting",
           "value": [
             {
+              "enum_type": "UnityEngine.Rendering.Universal.URPShaderStrippingSetting+Version",
               "kind": "enum",
               "name": "m_Version",
               "type": "Enum",
@@ -79,6 +82,7 @@
           ]
         },
         {
+          "enum_type": "UnityEngine.Rendering.ShaderVariantLogLevel",
           "kind": "enum",
           "name": "m_ShaderVariantLogLevel",
           "type": "Enum",

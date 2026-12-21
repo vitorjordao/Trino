@@ -1519,13 +1519,13 @@ since #122.
     transforms, references, prefabs, binaries, meshes, animation, media, determinism),
     each failure named with its file and id.
   - **The fixture:** `tools/unity/fixture` (Unity 6000.3 URP, built from text) and its
-    checked-in export `tools/unity/fixture-export` (41 files, 0.9 MB), which the tests
+    checked-in export `tools/unity/fixture-export` (83 files, 1.2 MB; version 2 cases from `authoring/FixtureCases.cs`), which the tests
     read without Unity (`xtask/tests/unity_export.rs`, `crates/unity/tests/check.rs`).
   - **Measured** (Unity 6000.3.24f1): a scene of 10,177 objects and 3,174 procedural
     meshes (2.38 M vertices) exports in 8.8 s (41.5 s with Unity's start), 196 MB, and
     validates in 1.9 s.
-  - **Not done:** the importer (#173), incremental export, StateMachineBehaviours, a run
-    on a Unity version other than 6000.3.24f1.
+  - **Not done:** the importer (#173), incremental export, a run on a Unity version other
+    than 6000.3.24f1.
 
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,
 Select = Right Shift, D-pad = arrows, stick = WASD; L2/R2/L3/R3 have no default key

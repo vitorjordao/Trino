@@ -41,6 +41,134 @@
       "path": "Assets/Audio/Beep.ogg"
     },
     {
+      "file": "clips/CaseBob.5aefe1028bdbfa6df8e9a9d6b2becd40.json",
+      "guid": "5aefe1028bdbfa6df8e9a9d6b2becd40",
+      "kind": "clips",
+      "main": "7400000",
+      "main_type": "UnityEngine.AnimationClip",
+      "path": "Assets/Cases/CaseBob.anim"
+    },
+    {
+      "file": "controllers/CaseController.10531e5fd1b051ce9bc6062360d07d6c.json",
+      "guid": "10531e5fd1b051ce9bc6062360d07d6c",
+      "kind": "controllers",
+      "main": "9100000",
+      "main_type": "UnityEditor.Animations.AnimatorController",
+      "path": "Assets/Cases/CaseController.controller"
+    },
+    {
+      "file": "controllers/CaseHeroController.56d9f9caff0c41d3685a61b79627f302.json",
+      "guid": "56d9f9caff0c41d3685a61b79627f302",
+      "kind": "controllers",
+      "main": "9100000",
+      "main_type": "UnityEditor.Animations.AnimatorController",
+      "path": "Assets/Cases/CaseHeroController.controller"
+    },
+    {
+      "file": "clips/CaseLegacy.c5d96a7b08b5161c1896eac297d6170f.json",
+      "guid": "c5d96a7b08b5161c1896eac297d6170f",
+      "kind": "clips",
+      "main": "7400000",
+      "main_type": "UnityEngine.AnimationClip",
+      "path": "Assets/Cases/CaseLegacy.anim"
+    },
+    {
+      "file": "clips/CaseOverride.49d985f9bc6fc5c28b5fcfd63f1f0206.json",
+      "guid": "49d985f9bc6fc5c28b5fcfd63f1f0206",
+      "kind": "clips",
+      "main": "7400000",
+      "main_type": "UnityEngine.AnimationClip",
+      "path": "Assets/Cases/CaseOverride.anim"
+    },
+    {
+      "file": "materials/CasePackage.869b983bd08225f17972f9781122ed82.json",
+      "guid": "869b983bd08225f17972f9781122ed82",
+      "kind": "materials",
+      "main": "2100000",
+      "main_type": "UnityEngine.Material",
+      "path": "Assets/Cases/CasePackage.mat"
+    },
+    {
+      "file": "prefabs/CaseRig.93275438853e33f2690463be8e4d3a17.json",
+      "guid": "93275438853e33f2690463be8e4d3a17",
+      "kind": "prefabs",
+      "main": "3827302660293224643",
+      "main_type": "UnityEngine.GameObject",
+      "path": "Assets/Cases/CaseRig.prefab"
+    },
+    {
+      "file": "clips/CaseSpin.814fe0ad33f506493b0533e9b002d60d.json",
+      "guid": "814fe0ad33f506493b0533e9b002d60d",
+      "kind": "clips",
+      "main": "7400000",
+      "main_type": "UnityEngine.AnimationClip",
+      "path": "Assets/Cases/CaseSpin.anim"
+    },
+    {
+      "file": "materials/CaseTextured.d451ad532c6f96e6886542331d6ff432.json",
+      "guid": "d451ad532c6f96e6886542331d6ff432",
+      "kind": "materials",
+      "main": "2100000",
+      "main_type": "UnityEngine.Material",
+      "path": "Assets/Cases/CaseTextured.mat"
+    },
+    {
+      "file": "prefabs/ClusterRemoved.f755ab98a44ed9b26a41af77251b4f8c.json",
+      "guid": "f755ab98a44ed9b26a41af77251b4f8c",
+      "kind": "prefabs",
+      "main": "4171515451223403468",
+      "main_type": "UnityEngine.GameObject",
+      "path": "Assets/Cases/ClusterRemoved.prefab"
+    },
+    {
+      "file": "clips/HeroWalkParam.7d0ce7ff0a61b6a7e91c6b8dc53bf774.json",
+      "guid": "7d0ce7ff0a61b6a7e91c6b8dc53bf774",
+      "kind": "clips",
+      "main": "7400000",
+      "main_type": "UnityEngine.AnimationClip",
+      "path": "Assets/Cases/HeroWalkParam.anim"
+    },
+    {
+      "file": "prefabs/HostOfMissing.154dd9a42b23b8cd39253d854966b0a5.json",
+      "guid": "154dd9a42b23b8cd39253d854966b0a5",
+      "kind": "prefabs",
+      "main": "6316180258189942867",
+      "main_type": "UnityEngine.GameObject",
+      "path": "Assets/Cases/HostOfMissing.prefab"
+    },
+    {
+      "file": "prefabs/MutatingRig.a1a0685d7a4ac2d7bb2f901e61811a0d.json",
+      "guid": "a1a0685d7a4ac2d7bb2f901e61811a0d",
+      "kind": "prefabs",
+      "main": "189292110009849438",
+      "main_type": "UnityEngine.GameObject",
+      "path": "Assets/Cases/MutatingRig.prefab"
+    },
+    {
+      "file": "prefabs/OrphanSource.0db523b4b5bd46c0c8e900d488e9d461.json",
+      "guid": "0db523b4b5bd46c0c8e900d488e9d461",
+      "kind": "prefabs",
+      "main": "379036945697555783",
+      "main_type": "UnityEngine.GameObject",
+      "path": "Assets/Cases/OrphanSource.prefab"
+    },
+    {
+      "file": "prefabs/SkinCases.807944a41c5bf8a4fb4e3d21756cd479.json",
+      "guid": "807944a41c5bf8a4fb4e3d21756cd479",
+      "kind": "prefabs",
+      "main": "5363172586114409648",
+      "main_type": "UnityEngine.GameObject",
+      "path": "Assets/Cases/SkinCases.prefab"
+    },
+    {
+      "file": "meshes/SkinMany.e4aca784352a16d5393acc5423b90481.json",
+      "guid": "e4aca784352a16d5393acc5423b90481",
+      "kind": "meshes",
+      "main": "4300000",
+      "main_type": "UnityEngine.Mesh",
+      "path": "Assets/Cases/SkinMany.asset"
+    },
+    {
       "file": "data/Bouncy.6d498af182a80a2338c80e114b5dc461.json",
       "guid": "6d498af182a80a2338c80e114b5dc461",
       "kind": "data",
@@ -121,6 +249,14 @@
       "path": "Assets/Models/AsymmetricF.fbx"
     },
     {
+      "file": "models/ClusterModel.ca2bea71f3a49b4acb6b1eb138d22816.json",
+      "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+      "kind": "models",
+      "main": "919132149155446097",
+      "main_type": "UnityEngine.GameObject",
+      "path": "Assets/Models/ClusterModel.fbx"
+    },
+    {
       "file": "models/HumanoidHero.6224cd65a8c07673e8e6c3b4f763342d.json",
       "guid": "6224cd65a8c07673e8e6c3b4f763342d",
       "kind": "models",
@@ -185,6 +321,30 @@
       "path": "Assets/Textures/Brick.jpg"
     },
     {
+      "file": "textures/Gradient.2f773c6db5bee875f9a4df0cc1db031d.json",
+      "guid": "2f773c6db5bee875f9a4df0cc1db031d",
+      "kind": "textures",
+      "main": "2800000",
+      "main_type": "UnityEngine.Texture2D",
+      "path": "Assets/Textures/Gradient.tga"
+    },
+    {
+      "file": "textures/SheetBig.f2c318c17d8d57c34b6c4f61ba148724.json",
+      "guid": "f2c318c17d8d57c34b6c4f61ba148724",
+      "kind": "textures",
+      "main": "2800000",
+      "main_type": "UnityEngine.Texture2D",
+      "path": "Assets/Textures/SheetBig.png"
+    },
+    {
+      "file": "textures/Sky.f8d6d0759d4bc25ceaf0955773d6ca5f.json",
+      "guid": "f8d6d0759d4bc25ceaf0955773d6ca5f",
+      "kind": "textures",
+      "main": "2800000",
+      "main_type": "UnityEngine.Texture2D",
+      "path": "Assets/Textures/Sky.exr"
+    },
+    {
       "file": "textures/SpriteSheet.ecfeccd9602a5aba7bbc2a43a8f36b41.json",
       "guid": "ecfeccd9602a5aba7bbc2a43a8f36b41",
       "kind": "textures",
@@ -209,6 +369,30 @@
       "path": "Library/unity default resources"
     },
     {
+      "file": "textures/PackagePixel.f23e97557bcb61642b126c7359afbe85.json",
+      "guid": "f23e97557bcb61642b126c7359afbe85",
+      "kind": "textures",
+      "main": "2800000",
+      "main_type": "UnityEngine.Texture2D",
+      "path": "Packages/com.trino.fixture-art/Textures/PackagePixel.png"
+    },
+    {
+      "file": "materials/Lit.31321ba15b8f8eb4c954353edc038b1d.json",
+      "guid": "31321ba15b8f8eb4c954353edc038b1d",
+      "kind": "materials",
+      "main": "2100000",
+      "main_type": "UnityEngine.Material",
+      "path": "Packages/com.unity.render-pipelines.universal/Runtime/Materials/Lit.mat"
+    },
+    {
+      "file": "materials/Sprite-Unlit-Default.9dfc825aed78fcd4ba02077103263b40.json",
+      "guid": "9dfc825aed78fcd4ba02077103263b40",
+      "kind": "materials",
+      "main": "2100000",
+      "main_type": "UnityEngine.Material",
+      "path": "Packages/com.unity.render-pipelines.universal/Runtime/Materials/Sprite-Unlit-Default.mat"
+    },
+    {
       "file": "materials/unity_builtin_extra.0000000000000000f000000000000000.json",
       "guid": "0000000000000000f000000000000000",
       "kind": "materials",
@@ -219,8 +403,28 @@
   ],
   "bins": [
     {
+      "bytes": 408,
+      "hash": "06eef5ba7c804fb40f58797cdcbe0d1a",
+      "kind": "mesh"
+    },
+    {
       "bytes": 13936,
       "hash": "3012bbdc2c5c3225f83fb6aafbe4a335",
+      "kind": "mesh"
+    },
+    {
+      "bytes": 1984,
+      "hash": "3dee2b78b025b48f136c29f70d988604",
+      "kind": "clip"
+    },
+    {
+      "bytes": 1264,
+      "hash": "3e6e1277427c0315733ae70e831837e8",
+      "kind": "mesh"
+    },
+    {
+      "bytes": 248,
+      "hash": "3fd128b70f9c15863d961425ed57d31f",
       "kind": "mesh"
     },
     {
@@ -234,8 +438,23 @@
       "kind": "clip"
     },
     {
+      "bytes": 840,
+      "hash": "69761c245b0655b2b552049f4f5b9a44",
+      "kind": "mesh"
+    },
+    {
+      "bytes": 2144,
+      "hash": "6ca1d41b87e1282a58c054ab032d24a6",
+      "kind": "clip"
+    },
+    {
       "bytes": 312,
       "hash": "6e941fb04c003c4f90e5caa7dccce9b0",
+      "kind": "mesh"
+    },
+    {
+      "bytes": 1264,
+      "hash": "83efd454992832352b4cb5fa3bba570a",
       "kind": "mesh"
     },
     {
@@ -244,8 +463,23 @@
       "kind": "mesh"
     },
     {
+      "bytes": 2624,
+      "hash": "99a1d3e5e3bf499f92f70783e7ea9c3f",
+      "kind": "clip"
+    },
+    {
+      "bytes": 672,
+      "hash": "9f32586bed17d9a3db759d96316f5825",
+      "kind": "mesh"
+    },
+    {
       "bytes": 26304,
       "hash": "a4aa5bd7d7eec53f439391aa8de7b29c",
+      "kind": "clip"
+    },
+    {
+      "bytes": 1984,
+      "hash": "a8d3ea3add313c87f41f3e47ec80f9d7",
       "kind": "clip"
     },
     {
@@ -254,13 +488,100 @@
       "kind": "mesh"
     },
     {
+      "bytes": 1624,
+      "hash": "d1a92267269b17bd054bd5a2d2a9a2d5",
+      "kind": "clip"
+    },
+    {
       "bytes": 704,
       "hash": "d3b51ea92c986f039d734334dbdcc584",
       "kind": "clip"
+    },
+    {
+      "bytes": 800,
+      "hash": "d91663c7078525def7cae5008be97219",
+      "kind": "mesh"
+    },
+    {
+      "bytes": 2624,
+      "hash": "f320a06da74ea8602200be24df744e3d",
+      "kind": "clip"
+    },
+    {
+      "bytes": 1264,
+      "hash": "ff618ba82ba7f0d14860fb7466ddead6",
+      "kind": "mesh"
     }
   ],
+  "build_target": "StandaloneLinux64",
   "commit": null,
   "diagnostics": [
+    {
+      "code": "rig_instance_differs",
+      "message": "1 joint(s) of rig Assets/Cases/MutatingRig.prefab#189292110009849438 have no counterpart in its copy (a script changed the hierarchy while the copy woke up): they keep their rest pose",
+      "severity": "warning",
+      "where": "Assets/Cases/CaseBob.anim#7400000"
+    },
+    {
+      "code": "rig_instance_differs",
+      "message": "1 joint(s) of rig Assets/Cases/MutatingRig.prefab#189292110009849438 have no counterpart in its copy (a script changed the hierarchy while the copy woke up): they keep their rest pose",
+      "severity": "warning",
+      "where": "Assets/Cases/CaseOverride.anim#7400000"
+    },
+    {
+      "code": "rig_instance_differs",
+      "message": "1 joint(s) of rig Assets/Cases/MutatingRig.prefab#189292110009849438 have no counterpart in its copy (a script changed the hierarchy while the copy woke up): they keep their rest pose",
+      "severity": "warning",
+      "where": "Assets/Cases/CaseSpin.anim#7400000"
+    },
+    {
+      "code": "missing_reference",
+      "message": "The prefab asset of instance 'DoomedNested (Missing Prefab with guid: 20c4fda7027368187a3976fa18a16f91)' is missing (GUID 20c4fda7027368187a3976fa18a16f91, file id 4596925932307956301): its overrides are in orphan_modifications.",
+      "severity": "warning",
+      "where": "Assets/Cases/HostOfMissing.prefab#-532684689538320762"
+    },
+    {
+      "code": "orphan_override",
+      "message": "11 override(s) of instance 'DoomedNested (Missing Prefab with guid: 20c4fda7027368187a3976fa18a16f91)' name an object or component that is not in its prefab asset any more (m_LocalPosition.x, m_LocalPosition.y, m_LocalPosition.z, ...): kept in orphan_modifications, with no target.",
+      "severity": "warning",
+      "where": "Assets/Cases/HostOfMissing.prefab#-532684689538320762"
+    },
+    {
+      "code": "unweighted_vertex",
+      "message": "1 vertex(es) of mesh 'SkinUnweighted' have no bone influence: their weights are all 0 and they follow no bone",
+      "severity": "warning",
+      "where": "Assets/Cases/SkinMany.asset#6674703427932019443"
+    },
+    {
+      "code": "orphan_override",
+      "message": "5 override(s) of instance 'OrphanInstance' name an object or component that is not in its prefab asset any more (m_Height, m_LocalPosition.y, m_Size.x, ...): kept in orphan_modifications, with no target.",
+      "severity": "warning",
+      "where": "Assets/Scenes/CasesScene.unity#379036945697555783-271396208"
+    },
+    {
+      "code": "missing_reference",
+      "message": "The prefab asset of instance 'DoomedInstanceToo (Missing Prefab with guid: 629a6ae59e6870651b4625284d61de21)' is missing (GUID 629a6ae59e6870651b4625284d61de21, file id 7464024051123647107): its overrides are in orphan_modifications.",
+      "severity": "warning",
+      "where": "Assets/Scenes/CasesScene.unity#761176220-0"
+    },
+    {
+      "code": "orphan_override",
+      "message": "11 override(s) of instance 'DoomedInstanceToo (Missing Prefab with guid: 629a6ae59e6870651b4625284d61de21)' name an object or component that is not in its prefab asset any more (m_LocalPosition.x, m_LocalPosition.y, m_LocalPosition.z, ...): kept in orphan_modifications, with no target.",
+      "severity": "warning",
+      "where": "Assets/Scenes/CasesScene.unity#761176220-0"
+    },
+    {
+      "code": "missing_reference",
+      "message": "The prefab asset of instance 'DoomedInstance (Missing Prefab with guid: 629a6ae59e6870651b4625284d61de21)' is missing (GUID 629a6ae59e6870651b4625284d61de21, file id 7464024051123647107): its overrides are in orphan_modifications.",
+      "severity": "warning",
+      "where": "Assets/Scenes/CasesScene.unity#968287194-0"
+    },
+    {
+      "code": "orphan_override",
+      "message": "11 override(s) of instance 'DoomedInstance (Missing Prefab with guid: 629a6ae59e6870651b4625284d61de21)' name an object or component that is not in its prefab asset any more (m_LocalPosition.x, m_LocalPosition.y, m_LocalPosition.z, ...): kept in orphan_modifications, with no target.",
+      "severity": "warning",
+      "where": "Assets/Scenes/CasesScene.unity#968287194-0"
+    },
     {
       "code": "missing_script",
       "message": "Missing script component on GameObject",
@@ -272,6 +593,18 @@
       "message": "Unresolved object reference",
       "severity": "warning",
       "where": "Assets/Scenes/FixtureScene.unity#349090068-0"
+    },
+    {
+      "code": "missing_scene",
+      "message": "The Build Settings list this scene as enabled, but its file is not in the project: it is not exported.",
+      "severity": "warning",
+      "where": "Assets/Scenes/RemovedScene.unity"
+    },
+    {
+      "code": "platform_override",
+      "message": "Texture 'Brick' has import settings of its own for the Linux64 platform (max size 64, format Automatic): width, height, format and mip_count are as imported for it.",
+      "severity": "info",
+      "where": "Assets/Textures/Brick.jpg#2800000"
     }
   ],
   "exporter_version": "1.0.0",
@@ -386,6 +719,13 @@
       "guid": "12dc59547ea167a4ab435097dd0f9add",
       "name": "Hidden/CoreSRP/CoreCopy",
       "path": "Packages/com.unity.render-pipelines.core/Shaders/CoreCopy.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "13c02b14c4d048fa9653293d54f6e0e1",
+      "name": "Universal Render Pipeline/2D/Sprite-Unlit-Default",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/2D/Sprite-Unlit-Default.shader",
       "type": "UnityEngine.Shader"
     },
     {
@@ -1264,6 +1604,13 @@
       "type": "UnityEditor.MonoScript"
     },
     {
+      "file_id": "11500000",
+      "guid": "dc8cbd30b329d5d6abf9d1b7feb438b0",
+      "name": "FixtureStateBehaviour",
+      "path": "Assets/Scripts/FixtureStateBehaviour.cs",
+      "type": "UnityEditor.MonoScript"
+    },
+    {
       "file_id": "2800000",
       "guid": "dd77ffd079630404e879388999033049",
       "name": "Thin02",
@@ -1346,6 +1693,13 @@
       "name": "Hidden/Universal Render Pipeline/StencilDeferred",
       "path": "Packages/com.unity.render-pipelines.universal/Shaders/Utils/StencilDeferred.shader",
       "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "11500000",
+      "guid": "e938a3d75a0bd088b9f81c878fa3a8d6",
+      "name": "FixtureRigMutator",
+      "path": "Assets/Scripts/FixtureRigMutator.cs",
+      "type": "UnityEditor.MonoScript"
     },
     {
       "file_id": "11500000",
@@ -1497,7 +1851,7 @@
   ],
   "format": "trino-unity-export",
   "format_revision": 0,
-  "format_version": 1,
+  "format_version": 2,
   "product_name": "TrinoUnityFixture",
   "roots": ["Assets"],
   "scenes": [
@@ -1507,6 +1861,13 @@
       "guid": "380854f79493cbf658e7b539377dad42",
       "name": "FixtureScene",
       "path": "Assets/Scenes/FixtureScene.unity"
+    },
+    {
+      "build_index": 1,
+      "file": "scenes/CasesScene.bd38884f442255f5bbe70859f207a0c0.json",
+      "guid": "bd38884f442255f5bbe70859f207a0c0",
+      "name": "CasesScene",
+      "path": "Assets/Scenes/CasesScene.unity"
     }
   ],
   "unity_version": "6000.3.24f1"

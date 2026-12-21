@@ -1,0 +1,39 @@
+{
+  "clips": [
+    {
+      "average_angular_speed": 0,
+      "average_speed": [0, 0, 0],
+      "curves": [],
+      "events": [],
+      "file_id": "7400000",
+      "frame_rate": 30,
+      "has_motion_curves": false,
+      "has_root_curves": false,
+      "human_motion": false,
+      "legacy": true,
+      "length": 1,
+      "loop": false,
+      "loop_pose": false,
+      "name": "CaseLegacy",
+      "root": {
+        "height_from_feet": false,
+        "keep_original_orientation": false,
+        "keep_original_position_xz": false,
+        "keep_original_position_y": true,
+        "level": 0,
+        "loop_blend_orientation": false,
+        "loop_blend_position_xz": false,
+        "loop_blend_position_y": false,
+        "mirror": false,
+        "orientation_offset_y": 0
+      },
+      "samples": [],
+      "wrap_mode": "loop"
+    }
+  ],
+  "guid": "c5d96a7b08b5161c1896eac297d6170f",
+  "importer": "NativeFormatImporter",
+  "kind": "clips",
+  "main": "7400000",
+  "path": "Assets/Cases/CaseLegacy.anim"
+}

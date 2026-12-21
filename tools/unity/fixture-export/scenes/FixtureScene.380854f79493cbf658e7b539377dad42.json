@@ -564,6 +564,7 @@
             "value": "PrefabA_Renamed"
           }
         ],
+        "orphan_modifications": [],
         "removed_components": [
           {
             "target": {
@@ -831,6 +832,7 @@
             "value": "PrefabAVariant"
           }
         ],
+        "orphan_modifications": [],
         "removed_components": [],
         "removed_objects": []
       },
@@ -1144,6 +1146,7 @@
             "value": "0"
           }
         ],
+        "orphan_modifications": [],
         "removed_components": [],
         "removed_objects": []
       },
@@ -1483,6 +1486,7 @@
             "value": "AsymmetricF_Anim"
           }
         ],
+        "orphan_modifications": [],
         "removed_components": [],
         "removed_objects": []
       },
@@ -1938,6 +1942,7 @@
             "value": ""
           }
         ],
+        "orphan_modifications": [],
         "removed_components": [],
         "removed_objects": []
       },
@@ -11993,6 +11998,7 @@
         {
           "fields": [
             {
+              "enum_type": "UnityEngine.UI.CanvasScaler+ScaleMode",
               "kind": "enum",
               "name": "m_UiScaleMode",
               "type": "Enum",
@@ -12020,6 +12026,7 @@
               "value": [800, 600]
             },
             {
+              "enum_type": "UnityEngine.UI.CanvasScaler+ScreenMatchMode",
               "kind": "enum",
               "name": "m_ScreenMatchMode",
               "type": "Enum",
@@ -12035,6 +12042,7 @@
               "value": 0
             },
             {
+              "enum_type": "UnityEngine.UI.CanvasScaler+Unit",
               "kind": "enum",
               "name": "m_PhysicalUnit",
               "type": "Enum",
@@ -12088,6 +12096,7 @@
               "value": true
             },
             {
+              "enum_type": "UnityEngine.UI.GraphicRaycaster+BlockingObjects",
               "kind": "enum",
               "name": "m_BlockingObjects",
               "type": "Enum",
@@ -12212,6 +12221,7 @@
               }
             },
             {
+              "enum_type": "UnityEngine.UI.Image+Type",
               "kind": "enum",
               "name": "m_Type",
               "type": "Enum",
@@ -12233,6 +12243,7 @@
               "value": true
             },
             {
+              "enum_type": "UnityEngine.UI.Image+FillMethod",
               "kind": "enum",
               "name": "m_FillMethod",
               "type": "Enum",
@@ -12392,6 +12403,7 @@
                   "value": 14
                 },
                 {
+                  "enum_type": "UnityEngine.FontStyle",
                   "kind": "enum",
                   "name": "m_FontStyle",
                   "type": "Enum",
@@ -12419,6 +12431,7 @@
                   "value": 40
                 },
                 {
+                  "enum_type": "UnityEngine.TextAnchor",
                   "kind": "enum",
                   "name": "m_Alignment",
                   "type": "Enum",
@@ -12440,6 +12453,7 @@
                   "value": true
                 },
                 {
+                  "enum_type": "UnityEngine.HorizontalWrapMode",
                   "kind": "enum",
                   "name": "m_HorizontalOverflow",
                   "type": "Enum",
@@ -12449,6 +12463,7 @@
                   }
                 },
                 {
+                  "enum_type": "UnityEngine.VerticalWrapMode",
                   "kind": "enum",
                   "name": "m_VerticalOverflow",
                   "type": "Enum",
@@ -12605,6 +12620,7 @@
               "value": "hello \"trino\"\nline2"
             },
             {
+              "enum_type": "Trino.Fixture.FixtureMode",
               "kind": "enum",
               "name": "mode",
               "type": "Enum",
@@ -12614,6 +12630,7 @@
               }
             },
             {
+              "enum_type": "Trino.Fixture.FixtureFlags",
               "kind": "enum",
               "name": "flags",
               "type": "Enum",
@@ -12809,6 +12826,7 @@
                             "value": "OnFixtureSignal"
                           },
                           {
+                            "enum_type": "UnityEngine.Events.PersistentListenerMode",
                             "kind": "enum",
                             "name": "m_Mode",
                             "type": "Enum",
@@ -12861,6 +12879,7 @@
                             ]
                           },
                           {
+                            "enum_type": "UnityEngine.Events.UnityEventCallState",
                             "kind": "enum",
                             "name": "m_CallState",
                             "type": "Enum",

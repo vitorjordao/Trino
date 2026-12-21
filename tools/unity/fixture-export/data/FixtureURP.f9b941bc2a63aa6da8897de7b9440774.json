@@ -20,6 +20,7 @@
           "value": 13
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.RendererType",
           "kind": "enum",
           "name": "m_RendererType",
           "type": "Enum",
@@ -67,6 +68,7 @@
           "value": false
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.Downsampling",
           "kind": "enum",
           "name": "m_OpaqueDownsampling",
           "type": "Enum",
@@ -88,6 +90,7 @@
           "value": true
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.HDRColorBufferPrecision",
           "kind": "enum",
           "name": "m_HDRColorBufferPrecision",
           "type": "Enum",
@@ -97,6 +100,7 @@
           }
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.MsaaQuality",
           "kind": "enum",
           "name": "m_MSAA",
           "type": "Enum",
@@ -112,6 +116,7 @@
           "value": 1
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.UpscalingFilterSelection",
           "kind": "enum",
           "name": "m_UpscalingFilter",
           "type": "Enum",
@@ -139,6 +144,7 @@
           "value": true
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.LODCrossFadeDitheringType",
           "kind": "enum",
           "name": "m_LODCrossFadeDitheringType",
           "type": "Enum",
@@ -148,6 +154,7 @@
           }
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.ShEvalMode",
           "kind": "enum",
           "name": "m_ShEvalMode",
           "type": "Enum",
@@ -157,6 +164,7 @@
           }
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.LightProbeSystem",
           "kind": "enum",
           "name": "m_LightProbeSystem",
           "type": "Enum",
@@ -166,6 +174,7 @@
           }
         },
         {
+          "enum_type": "UnityEngine.Rendering.ProbeVolumeTextureMemoryBudget",
           "kind": "enum",
           "name": "m_ProbeVolumeMemoryBudget",
           "type": "Enum",
@@ -175,6 +184,7 @@
           }
         },
         {
+          "enum_type": "UnityEngine.Rendering.ProbeVolumeBlendingTextureMemoryBudget",
           "kind": "enum",
           "name": "m_ProbeVolumeBlendingMemoryBudget",
           "type": "Enum",
@@ -208,6 +218,7 @@
           "value": false
         },
         {
+          "enum_type": "UnityEngine.Rendering.ProbeVolumeSHBands",
           "kind": "enum",
           "name": "m_ProbeVolumeSHBands",
           "type": "Enum",
@@ -217,6 +228,7 @@
           }
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.LightRenderingMode",
           "kind": "enum",
           "name": "m_MainLightRenderingMode",
           "type": "Enum",
@@ -232,6 +244,7 @@
           "value": true
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.ShadowResolution",
           "kind": "enum",
           "name": "m_MainLightShadowmapResolution",
           "type": "Enum",
@@ -241,6 +254,7 @@
           }
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.LightRenderingMode",
           "kind": "enum",
           "name": "m_AdditionalLightsRenderingMode",
           "type": "Enum",
@@ -262,6 +276,7 @@
           "value": false
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.ShadowResolution",
           "kind": "enum",
           "name": "m_AdditionalLightsShadowmapResolution",
           "type": "Enum",
@@ -379,6 +394,7 @@
           "value": 64
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.SoftShadowQuality",
           "kind": "enum",
           "name": "m_SoftShadowQuality",
           "type": "Enum",
@@ -388,6 +404,7 @@
           }
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.LightCookieResolution",
           "kind": "enum",
           "name": "m_AdditionalLightsCookieResolution",
           "type": "Enum",
@@ -397,6 +414,7 @@
           }
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.LightCookieFormat",
           "kind": "enum",
           "name": "m_AdditionalLightsCookieFormat",
           "type": "Enum",
@@ -436,6 +454,7 @@
           "value": false
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.PipelineDebugLevel",
           "kind": "enum",
           "name": "m_DebugLevel",
           "type": "Enum",
@@ -445,6 +464,7 @@
           }
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.StoreActionsOptimization",
           "kind": "enum",
           "name": "m_StoreActionsOptimization",
           "type": "Enum",
@@ -460,6 +480,7 @@
           "value": true
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.ColorGradingMode",
           "kind": "enum",
           "name": "m_ColorGradingMode",
           "type": "Enum",
@@ -499,6 +520,7 @@
           "value": true
         },
         {
+          "enum_type": "UnityEngine.Rendering.GPUResidentDrawerMode",
           "kind": "enum",
           "name": "m_GPUResidentDrawerMode",
           "type": "Enum",
@@ -520,6 +542,7 @@
           "value": false
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.ShadowQuality",
           "kind": "enum",
           "name": "m_ShadowType",
           "type": "Enum",
@@ -535,6 +558,7 @@
           "value": false
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.ShadowResolution",
           "kind": "enum",
           "name": "m_LocalShadowsAtlasResolution",
           "type": "Enum",
@@ -550,6 +574,7 @@
           "value": 0
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.ShadowResolution",
           "kind": "enum",
           "name": "m_ShadowAtlasResolution",
           "type": "Enum",
@@ -559,6 +584,7 @@
           }
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.VolumeFrameworkUpdateMode",
           "kind": "enum",
           "name": "m_VolumeFrameworkUpdateMode",
           "type": "Enum",
@@ -623,6 +649,7 @@
           ]
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset+PrefilteringModeMainLightShadows",
           "kind": "enum",
           "name": "m_PrefilteringModeMainLightShadows",
           "type": "Enum",
@@ -632,6 +659,7 @@
           }
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset+PrefilteringModeAdditionalLights",
           "kind": "enum",
           "name": "m_PrefilteringModeAdditionalLight",
           "type": "Enum",
@@ -641,6 +669,7 @@
           }
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset+PrefilteringMode",
           "kind": "enum",
           "name": "m_PrefilteringModeAdditionalLightShadows",
           "type": "Enum",
@@ -656,6 +685,7 @@
           "value": false
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset+PrefilteringMode",
           "kind": "enum",
           "name": "m_PrefilteringModeForwardPlus",
           "type": "Enum",
@@ -665,6 +695,7 @@
           }
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset+PrefilteringMode",
           "kind": "enum",
           "name": "m_PrefilteringModeDeferredRendering",
           "type": "Enum",
@@ -674,6 +705,7 @@
           }
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset+PrefilteringMode",
           "kind": "enum",
           "name": "m_PrefilteringModeScreenSpaceOcclusion",
           "type": "Enum",
@@ -863,6 +895,7 @@
           "value": 0
         },
         {
+          "enum_type": "UnityEngine.Rendering.Universal.ShadowCascadesOption",
           "kind": "enum",
           "name": "m_ShadowCascades",
           "type": "Enum",

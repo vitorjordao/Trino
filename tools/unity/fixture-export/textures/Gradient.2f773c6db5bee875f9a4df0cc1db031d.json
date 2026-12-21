@@ -1,0 +1,70 @@
+{
+  "guid": "2f773c6db5bee875f9a4df0cc1db031d",
+  "importer": "TextureImporter",
+  "kind": "textures",
+  "main": "2800000",
+  "path": "Assets/Textures/Gradient.tga",
+  "texture_import": {
+    "alpha_is_transparency": true,
+    "alpha_source": "from_input",
+    "aniso": 1,
+    "compression": "compressed",
+    "filter": "bilinear",
+    "max_size": 2048,
+    "mipmaps": true,
+    "npot_scale": "to_nearest",
+    "pixels_per_unit": 100,
+    "platforms": [
+      {
+        "compression": "compressed",
+        "format": "Automatic",
+        "max_size": 2048,
+        "overridden": false,
+        "target": "Android"
+      },
+      {
+        "compression": "compressed",
+        "format": "Automatic",
+        "max_size": 2048,
+        "overridden": false,
+        "target": "Standalone"
+      },
+      {
+        "compression": "compressed",
+        "format": "Automatic",
+        "max_size": 2048,
+        "overridden": false,
+        "target": "WebGL"
+      },
+      {
+        "compression": "compressed",
+        "format": "Automatic",
+        "max_size": 2048,
+        "overridden": false,
+        "target": "iOS"
+      }
+    ],
+    "readable": false,
+    "shape": "2d",
+    "sprite_mode": "none",
+    "srgb": true,
+    "type": "default",
+    "wrap_u": "repeat",
+    "wrap_v": "repeat",
+    "wrap_w": "repeat"
+  },
+  "textures": [
+    {
+      "file_id": "2800000",
+      "format": "DXT5",
+      "height": 16,
+      "image": "textures/Gradient.2f773c6db5bee875f9a4df0cc1db031d.tga",
+      "image_origin": "source",
+      "mip_count": 5,
+      "name": "Gradient",
+      "source_height": 16,
+      "source_width": 16,
+      "width": 16
+    }
+  ]
+}

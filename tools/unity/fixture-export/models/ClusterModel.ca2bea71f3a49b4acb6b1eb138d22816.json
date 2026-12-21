@@ -1,0 +1,295 @@
+{
+  "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+  "importer": "ModelImporter",
+  "kind": "models",
+  "main": "919132149155446097",
+  "meshes": [
+    {
+      "bind_pose_count": 0,
+      "bones_per_vertex": 0,
+      "bounds": {
+        "center": [0, 0, 0],
+        "extents": [0.15, 0.15, 0.15]
+      },
+      "data": "ff618ba82ba7f0d14860fb7466ddead6",
+      "file_id": "-6253280771811800630",
+      "index_count": 36,
+      "name": "PartC",
+      "origin": "model",
+      "readable": false,
+      "source_index_format": 16,
+      "submeshes": [
+        {
+          "bounds": {
+            "center": [0, 0, 0],
+            "extents": [0.15, 0.15, 0.15]
+          },
+          "index_count": 36,
+          "index_start": 0,
+          "topology": "triangles"
+        }
+      ],
+      "vertex_count": 24
+    },
+    {
+      "bind_pose_count": 0,
+      "bones_per_vertex": 0,
+      "bounds": {
+        "center": [0, 0, 0],
+        "extents": [0.25, 0.25, 0.25]
+      },
+      "data": "3e6e1277427c0315733ae70e831837e8",
+      "file_id": "921696488686464882",
+      "index_count": 36,
+      "name": "PartA",
+      "origin": "model",
+      "readable": false,
+      "source_index_format": 16,
+      "submeshes": [
+        {
+          "bounds": {
+            "center": [0, 0, 0],
+            "extents": [0.25, 0.25, 0.25]
+          },
+          "index_count": 36,
+          "index_start": 0,
+          "topology": "triangles"
+        }
+      ],
+      "vertex_count": 24
+    },
+    {
+      "bind_pose_count": 0,
+      "bones_per_vertex": 0,
+      "bounds": {
+        "center": [0, 0, 0],
+        "extents": [0.2, 0.2, 0.2]
+      },
+      "data": "83efd454992832352b4cb5fa3bba570a",
+      "file_id": "8773109358262647383",
+      "index_count": 36,
+      "name": "PartB",
+      "origin": "model",
+      "readable": false,
+      "source_index_format": 16,
+      "submeshes": [
+        {
+          "bounds": {
+            "center": [0, 0, 0],
+            "extents": [0.2, 0.2, 0.2]
+          },
+          "index_count": 36,
+          "index_start": 0,
+          "topology": "triangles"
+        }
+      ],
+      "vertex_count": 24
+    }
+  ],
+  "model_import": {
+    "animation_type": "none",
+    "bake_axis_conversion": false,
+    "external_objects": [],
+    "file_scale": 1,
+    "global_scale": 1,
+    "import_animation": false,
+    "import_blend_shapes": true,
+    "index_format": "auto",
+    "material_import_mode": "import_via_material_description",
+    "max_bones_per_vertex": 4,
+    "mesh_compression": "off",
+    "normals": "import",
+    "optimize_bones": true,
+    "source_avatar": null,
+    "tangents": "calculate_mikk",
+    "use_file_scale": true,
+    "use_file_units": true,
+    "weld_vertices": true
+  },
+  "objects": [
+    {
+      "id": "919132149155446097",
+      "local": {
+        "r": [-0.7071068, 0, 0, 0.7071067],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "ClusterModel",
+      "parent": null,
+      "path": "ClusterModel",
+      "world": [1, 0, 0, 0, 0, -1.1920929E-07, 0.99999994, 0, 0, -0.99999994, -1.1920929E-07, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "6700526990453819938",
+          "kind": "mesh_filter",
+          "props": {
+            "mesh": {
+              "file_id": "921696488686464882",
+              "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+              "type": "UnityEngine.Mesh"
+            }
+          },
+          "type": "UnityEngine.MeshFilter"
+        },
+        {
+          "id": "855853423856599574",
+          "kind": "mesh_renderer",
+          "props": {
+            "bounds_local": {
+              "center": [0, 0, 0],
+              "extents": [0.25, 0.25, 0.25]
+            },
+            "bounds_world": {
+              "center": [0, 0, 0],
+              "extents": [0.25, 0.25, 0.25]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "2100000",
+                "guid": "31321ba15b8f8eb4c954353edc038b1d",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "sorting_layer_id": 0,
+            "sorting_order": 0
+          },
+          "type": "UnityEngine.MeshRenderer"
+        }
+      ],
+      "id": "-6712260176843598461",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "PartA",
+      "parent": "919132149155446097",
+      "path": "ClusterModel/PartA",
+      "world": [1, 0, 0, 0, 0, -1.1920929E-07, 0.99999994, 0, 0, -0.99999994, -1.1920929E-07, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "-6213569780704518007",
+          "kind": "mesh_filter",
+          "props": {
+            "mesh": {
+              "file_id": "8773109358262647383",
+              "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+              "type": "UnityEngine.Mesh"
+            }
+          },
+          "type": "UnityEngine.MeshFilter"
+        },
+        {
+          "id": "1871323606673530849",
+          "kind": "mesh_renderer",
+          "props": {
+            "bounds_local": {
+              "center": [0, 0, 0],
+              "extents": [0.2, 0.2, 0.2]
+            },
+            "bounds_world": {
+              "center": [-1, 0, 0],
+              "extents": [0.2, 0.200000018, 0.200000018]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "2100000",
+                "guid": "31321ba15b8f8eb4c954353edc038b1d",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "sorting_layer_id": 0,
+            "sorting_order": 0
+          },
+          "type": "UnityEngine.MeshRenderer"
+        }
+      ],
+      "id": "-2467723699467457988",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [-1, 0, 0]
+      },
+      "name": "PartB",
+      "parent": "919132149155446097",
+      "path": "ClusterModel/PartB",
+      "world": [1, 0, 0, -1, 0, -1.1920929E-07, 0.99999994, 0, 0, -0.99999994, -1.1920929E-07, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "3797609337400730279",
+          "kind": "mesh_filter",
+          "props": {
+            "mesh": {
+              "file_id": "-6253280771811800630",
+              "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+              "type": "UnityEngine.Mesh"
+            }
+          },
+          "type": "UnityEngine.MeshFilter"
+        },
+        {
+          "id": "-919280791150849353",
+          "kind": "mesh_renderer",
+          "props": {
+            "bounds_local": {
+              "center": [0, 0, 0],
+              "extents": [0.15, 0.15, 0.15]
+            },
+            "bounds_world": {
+              "center": [1, 0, 0],
+              "extents": [0.15, 0.15, 0.15]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "2100000",
+                "guid": "31321ba15b8f8eb4c954353edc038b1d",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "sorting_layer_id": 0,
+            "sorting_order": 0
+          },
+          "type": "UnityEngine.MeshRenderer"
+        }
+      ],
+      "id": "-2407808605815617538",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [1, 0, 0]
+      },
+      "name": "PartC",
+      "parent": "919132149155446097",
+      "path": "ClusterModel/PartC",
+      "world": [1, 0, 0, 1, 0, -1.1920929E-07, 0.99999994, 0, 0, -0.99999994, -1.1920929E-07, 0]
+    }
+  ],
+  "path": "Assets/Models/ClusterModel.fbx"
+}

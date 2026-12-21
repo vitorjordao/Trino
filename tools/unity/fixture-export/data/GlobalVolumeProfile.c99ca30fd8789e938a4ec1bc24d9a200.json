@@ -158,6 +158,7 @@
               "value": true
             },
             {
+              "enum_type": "UnityEngine.Rendering.Universal.BloomFilterMode",
               "kind": "enum",
               "name": "m_Value",
               "type": "Enum",
@@ -180,6 +181,7 @@
               "value": true
             },
             {
+              "enum_type": "UnityEngine.Rendering.Universal.BloomDownscaleMode",
               "kind": "enum",
               "name": "m_Value",
               "type": "Enum",
@@ -227,6 +229,7 @@
               "value": null
             },
             {
+              "enum_type": "UnityEngine.Rendering.TextureDimension",
               "kind": "enum",
               "name": "dimension",
               "type": "Enum",

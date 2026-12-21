@@ -10,12 +10,15 @@
           "ik_pass": false,
           "machine": {
             "any_state_transitions": [],
+            "behaviours": [],
             "default_state": "Spin",
             "entry_transitions": [],
+            "exit_transitions": [],
             "machines": [],
             "name": "Base Layer",
             "states": [
               {
+                "behaviours": [],
                 "cycle_offset": 0,
                 "cycle_offset_parameter": "",
                 "foot_ik": false,
@@ -40,6 +43,7 @@
             ]
           },
           "name": "Base Layer",
+          "state_overrides": [],
           "synced_layer": -1
         }
       ],

@@ -306,6 +306,8 @@ These are what Unity writes in its own files, so they survive renaming, reorderi
 reparenting, and a reimport of the Library. The exporter loads scenes from disk and
 never exports an unsaved object. Two objects of a document with the same id, a GameObject
 and a component, or two of either, are an `id_collision` error.
+The one object Unity gives no id is the placeholder of an instance whose prefab is gone
+(§6.2): it takes the id of the instance's own record.
 
 A hierarchy path was rejected as the id: renaming one parent would change the id of
 every descendant and every reference to them. The path is still exported, for names:
@@ -419,7 +421,7 @@ On the instance root:
 | `removed_components` | [obj] | R | `target` (ref into the asset), `target_path` |
 | `removed_objects` | [obj] | R | The same |
 
-An instance whose prefab asset is gone has `asset_kind` `"missing"` and `asset` `{"missing": true}`, with a `missing_reference` diagnostic that gives the GUID and file id the instance still stores when Unity can say them; all its overrides are then orphans (there is no asset to be a target in).
+An instance whose prefab asset is gone has `asset_kind` `"missing"` and `asset` `{"missing": true}`, with a `missing_reference` diagnostic that gives the GUID and file id the instance still stores when Unity can say them; all its overrides are then orphans (there is no asset to be a target in). Its root is annotated like any other (`prefab.root` is its own id), with a `source` that is the file id the instance still stores for the asset's root, or `"0"` when Unity cannot say. Unity makes a placeholder object for such an instance, named `"<name> (Missing Prefab with guid: <guid>)"` (the name is exported as it is), and the placeholder has no id of its own: its `GlobalObjectId` is all zeros. The export gives it the id of its `PrefabInstance` record, which the scene or the prefab file does store (`"<id>-0"` in a scene), so two missing instances are two objects.
 
 Every modification is listed, Unity's default ones included (the root's name, position
 and rotation): the importer decides which fit what a Trino instance can override.
@@ -692,7 +694,7 @@ imported clip):
 | `average_angular_speed` | f32 | R | rad/s, as Unity gives it |
 | `events` | [obj] | R | `time` (f32, s), `function` (str), `float` (f32), `int` (i32), `string` (str), `object` (ref) |
 | `curves` | [obj] | R | In Unity's order: the float bindings, then the object-reference ones. Every binding that is not a Transform's: `path`, `component_type` (C# full name), `property`, and `curve` (§6.3) or `object_keys` ([`time`, `value` (ref)]). A material's or a blend shape's animation is here |
-| `skipped_curves` | u32 | O | Animator bindings of a Humanoid clip that are muscles, root (`RootT`, `RootQ`), motion (`MotionT`, `MotionQ`) or hand and foot IK goals: only Unity evaluates them, and `samples` replaces them. Any other Animator binding (a parameter the clip drives) is in `curves`. Default 0 |
+| `skipped_curves` | u32 | O | Animator bindings of a Humanoid clip that are muscles (the body's, and the forty finger muscles a clip names `LeftHand.Index.1 Stretched` or `RightHand.Thumb.Spread`), root (`RootT`, `RootQ`), motion (`MotionT`, `MotionQ`) or hand and foot IK goals: only Unity evaluates them, and `samples` replaces them. Any other Animator binding (a parameter the clip drives) is in `curves`. Default 0 |
 | `samples` | [obj] | R | One per rig the clip plays on (§8.2) |
 
 ### 8.2 Samples and the clip binary
@@ -809,7 +811,7 @@ An entry of `materials`:
 | `keywords` | [str] | R | Enabled keywords, sorted |
 | `disabled_passes` | [str] | R | Sorted. Read from the serialized material (`disabledShaderPasses`), not asked pass by pass |
 | `instancing`, `double_sided_gi` | bool | R | |
-| `tags` | [obj] | R | Overridden tags: `name`, `value` |
+| `tags` | [obj] | R | Overridden tags: `name`, `value`. `[]` for a material imported from a model file: the render pipeline sets its `RenderType` the first time something loads it, so one read of it may or may not see the tag, and the same project would export two ways |
 | `properties` | [obj] | R | Every property the shader declares, in the shader's order |
 | `state` | obj | R | Render state read from well-known properties |
 | `urp` | obj | O | Only for `Universal Render Pipeline/Lit`, `Simple Lit`, `Unlit` and `Baked Lit` |
@@ -914,7 +916,9 @@ platform modules the exporting Editor has installed).
 
 An entry of `sprites`: `file_id`, `name`, `texture` (ref), `rect` (`[x, y, width,
 height]`, pixels, origin at the bottom left), `pivot` (vec2, 0 to 1 inside the rect),
-`border` (vec4: left, bottom, right, top, pixels), `pixels_per_unit` (f32). `rect` and
+`border` (vec4: left, bottom, right, top, pixels), `pixels_per_unit` (f32, the importer's, which
+goes with the source's pixels: `Sprite.pixelsPerUnit` is halved when the texture is imported at half
+its size, to keep the sprite's size in the world). `rect` and
 `border` are **in the pixels of the source image** (`source_width` by `source_height`),
 the ones the sprite editor shows, not of the imported texture: a texture whose `max_size`
 is below its source is imported smaller, and `Sprite.rect` would then be in the smaller
@@ -1114,7 +1118,8 @@ nothing is mirrored. `xtask` already writes `.glb` files by hand (`showcase_asse
 acceptance test of #172 and the input of #173's tests. Everything in it is authored
 here: the two FBX files by a Blender script, the images and the sound by a few lines of
 Python (`tools/unity/fixture/authoring/`), and the scene, prefabs, materials, clips and
-controllers by an Editor script (`Assets/Editor/FixtureBuilder.cs`), so the project can
+controllers by Editor scripts (`Assets/Editor/FixtureBuilder.cs` for the first scene,
+`authoring/FixtureCases.cs` for the cases that version 2 added), so the project can
 be rebuilt from text. It contains:
 
 | Content | It exercises |
@@ -1135,7 +1140,23 @@ be rebuilt from text. It contains:
 | A ScriptableObject referencing another | `data/` |
 | A URP Lit material (transparent, two-sided, emissive, with tiling), an Unlit one, and one with a custom shader | `properties`, `state`, `urp` |
 | A PNG with a sprite sheet (two rects, a border), and a JPEG with a size override on one platform | §9.2 |
-| *Added for version 2* (the cases below were found missing by a review of the first exporter; each is built by `FixtureBuilder.cs` and exported before the fixture's export is regenerated): a scene instance whose prefab lost a component the instance still overrides; a prefab added inside an instance; an instance of a prefab that was deleted; a controller with a synced layer that overrides a state's motion, a sub-machine with an exit transition, a `StateMachineBehaviour` on a state and on a machine, and a state named with a `/`; a scene the Build Settings list whose file was deleted; a TGA and an EXR texture; a sprite sheet whose texture has a `max_size` below its source; a skinned mesh with a vertex that has no influence, one with more than four influences, blend shapes, 32-bit indices; a model prefab with a removed object; a legacy clip; a humanoid clip that drives a user parameter | §6.2, §8.3, §9.2, §7.1, `missing_scene`, the diagnostics of §4.1 |
+| *Added for version 2* (`Assets/Scenes/CasesScene.unity` and `Assets/Cases/`, built by `authoring/FixtureCases.cs`; the first fixture is untouched, so its ids stay) | |
+| A scene instance of a prefab that lost a component and a child object the instance still overrides, beside an override whose target is still there | `modifications` and `orphan_modifications`, `orphan_override` |
+| An instance of a prefab added inside another instance (a nested instance that is an added object of the outer one) | `added_objects`; the added root is the root of its own instance |
+| Two scene instances of a prefab that was deleted after the scene was saved, and a prefab asset holding an instance of another that was deleted | `asset_kind` `"missing"`, `missing_reference`, the id of a placeholder |
+| A controller with a synced layer that overrides a state's motion and behaviours, a sub-machine with an exit transition, entry transition and a `to_exit`, a `StateMachineBehaviour` on a state and on the sub-machine, a state named with a `/`, a transition into a machine and into a state of one | §8.3 |
+| A clip played only by a synced layer's override; a rig whose script changes its hierarchy when its copy wakes up (adds a child in front, removes one) | §8.2: every clip of a controller is sampled, `rig_instance_differs` |
+| A Humanoid clip that also drives a parameter of its Animator; a legacy clip played by an `Animation` component | `curves` and `skipped_curves`, `legacy` |
+| A scene the Build Settings list as enabled whose file is not in the project | `missing_scene`, `build_index` |
+| A TGA and an EXR texture (float, values up to 8); a PNG of a local package (its asset path is `Packages/...` and the file is elsewhere) | §9.2 `image_origin` `"source"` |
+| A sprite sheet of 64x32 imported at a maximum size of 32 (a 32x16 texture), two sprites with borders and a custom pivot | §9.2 `rect` in the source's pixels |
+| Skinned meshes: six influences on a vertex and five on another; a vertex with no influence (the `BoneWeight[]` setter: the variable-count one drops every weight when one vertex has none); blend shapes with one and two frames, normals deltas on one; a mesh with 32-bit indices | §7.1 `BIX `/`BWT `, `BSD*`, `source_index_format` |
+| A prefab that is an instance of a model with one of its objects removed, and a model instance with one removed in the scene | `removed_objects` of a `"model"` |
+
+The cases are rebuilt with `authoring/build_cases.sh` (Unity in batch mode, `tools/unity/fixture/authoring/FixtureCases.cs`
+copied into `Assets/Editor` for the run) and the media they need with `generate_media.py v2` and
+`generate_fbx.py -- cluster`. The orphan override and the missing prefabs are made after the scene is saved, and the scene
+is never saved again, so the file keeps what its instances still override and the prefabs they still name.
 
 The fixture's export is committed beside it (`tools/unity/fixture-export/`, written by
 the command in [tools/unity/README.md](../../tools/unity/README.md)), so the importer's

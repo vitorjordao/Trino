@@ -11,11 +11,12 @@ into Trino scenes, prefabs and assets is #173.
 | Folder | What it is |
 |---|---|
 | `exporter/` | The package `com.trino.unity-export`: C# under `Editor/`, an Editor-only assembly, no dependency beyond Unity's own modules |
-| `fixture/` | A minimal Unity 6000.3 URP project that covers the format (spec §12.1), built from text by `Assets/Editor/FixtureBuilder.cs` and the scripts in `authoring/` |
+| `fixture/` | A minimal Unity 6000.3 URP project that covers the format (spec §12.1), built from text by `Assets/Editor/FixtureBuilder.cs`, `authoring/FixtureCases.cs` and the scripts in `authoring/` |
+| `fixture-package/` | A local Unity package (`com.trino.fixture-art`, one 8×8 texture) that the fixture depends on by path, so a texture's asset path is not where its bytes are |
 | `fixture-export/` | The fixture's export, checked in: what the validator's and the importer's tests read, so they need no Unity |
 
-The whole tree is 2.6 MB (the exporter 0.3 MB, the fixture 1.4 MB, its export 0.9 MB in
-41 files). There is no `Cargo.toml` under `tools/unity/` and Unity's `Library/`, `Temp/`,
+The whole tree is 3.2 MB (the exporter 0.3 MB, the fixture 1.8 MB, its export 1.2 MB in
+83 files). There is no `Cargo.toml` under `tools/unity/` and Unity's `Library/`, `Temp/`,
 `Logs/` and `UserSettings/` are ignored by `fixture/.gitignore`.
 
 Every line of the exporter was written here over Unity's public Editor API
@@ -180,9 +181,10 @@ run writes everything, which is what makes two runs comparable.
 
 | What | Made by |
 |---|---|
-| `Assets/Models/*.fbx` (an asymmetric letter F with two submeshes and a generic clip; a Humanoid of 37 bones with a skinned mesh and a walk) | `blender -b --python tools/unity/fixture/authoring/generate_fbx.py` (Blender 5.2) |
-| `Assets/Textures/*`, `Assets/Audio/Beep.ogg` (a 32×16 PNG, a 16×16 JPEG, a 0.2 s beep) | `python3 tools/unity/fixture/authoring/generate_media.py` (needs `ffmpeg` for the JPEG and the Ogg) |
-| The scene, prefabs, materials, clips, controllers, ScriptableObjects, the URP assets and the import settings | `Assets/Editor/FixtureBuilder.cs` |
+| `Assets/Models/*.fbx` (an asymmetric letter F with two submeshes and a generic clip; a Humanoid of 37 bones with a skinned mesh and a walk; three cubes under an empty root) | `blender -b --python tools/unity/fixture/authoring/generate_fbx.py` (Blender 5.2; `-- cluster` writes only the three cubes) |
+| `Assets/Textures/*`, `Assets/Audio/Beep.ogg`, `fixture-package/Textures/PackagePixel.png` (a 32×16 PNG, a 16×16 JPEG, a 0.2 s beep; for version 2 a 64×32 sprite sheet, a 16×16 TGA, a 16×8 float EXR, the package's 8×8 PNG) | `python3 tools/unity/fixture/authoring/generate_media.py` (needs `ffmpeg` for the JPEG and the Ogg; `generate_media.py v2` writes only the version 2 files, so the others stay byte for byte) |
+| The first scene, prefabs, materials, clips, controllers, ScriptableObjects, the URP assets and the import settings | `Assets/Editor/FixtureBuilder.cs` |
+| The version 2 cases: `Assets/Scenes/CasesScene.unity` and `Assets/Cases/` (spec §12.1) | `authoring/FixtureCases.cs`, run by `authoring/build_cases.sh` |
 | `Assets/Scripts/*.cs`, `Assets/Shaders/SimpleCustom.shader` | Written by hand |
 
 The project is checked in as built. To export it again (what wrote `fixture-export/`),
@@ -209,7 +211,15 @@ cargo test -p xtask --test unity_export
 A change of the exporter that changes no byte of `fixture-export/` needs no commit
 there; one that does is reviewed as a diff of text, like a golden.
 
-To rebuild the fixture itself (after changing `FixtureBuilder.cs` or an authoring
+To rebuild the cases of version 2 (`FixtureCases.cs` copies itself into `Assets/Editor` for
+the run and removes the copy; it deletes and writes `Assets/Cases` and `CasesScene.unity`
+again, and leaves the first scene and its ids alone):
+
+```
+bash tools/unity/fixture/authoring/build_cases.sh
+```
+
+To rebuild the first scene (after changing `FixtureBuilder.cs` or an authoring
 script):
 
 ```
@@ -217,8 +227,11 @@ script):
     -executeMethod Trino.Fixture.Editor.FixtureBuilder.BuildAll -quit -logFile -
 ```
 
-It rebuilds the scene and the prefabs with new file ids, so the export and the ids the
-tests quote change with it: export again and update `xtask/tests/unity_export.rs`.
+Either rebuild gives the scene and the prefabs new file ids, so the export and the ids the
+tests quote change with it: export again and update `xtask/tests/unity_export.rs`. Run only
+one Unity at a time, and only on the fixture: a second instance on the same machine slows
+both, and the first import of a fresh `Library/` takes about a minute. The export is the
+same with a fresh `Library/` and with a warm one (`diff -r` of the two is empty).
 
 ### Scale test
 

@@ -217,7 +217,26 @@ pub struct Resolved {
     /// indices (the index among the exported items: `BakedScene::node(i)`,
     /// the exported `NODES[i]`), ascending by node. What the TSCN's props
     /// section and the exported code carry (`crate::props::write_section`).
+    /// A reference that is an error (see [`Resolved::props_errors`]) is
+    /// unset here, element by element: the field keeps its type and a list
+    /// its length.
     pub props: Vec<crate::NodeProps>,
+    /// The props problems among [`Resolved::warnings`] (each is in both):
+    /// broken, ambiguous or misplaced references, wrong types, bad values,
+    /// refused overrides. `scene check`, the bake and `scene export` all
+    /// refuse a scene that has any, on the platform it has them on.
+    pub props_errors: Vec<String>,
+}
+
+impl Resolved {
+    /// A props problem: a warning every tool shows, and an error for the
+    /// tools that write the scene out ([`Resolved::props_errors`]).
+    fn props_problem(&mut self, message: String) {
+        if !self.props_errors.contains(&message) {
+            self.warnings.push(message.clone());
+            self.props_errors.push(message);
+        }
+    }
 }
 
 impl Resolved {
@@ -412,38 +431,43 @@ fn link_props(ctx: &mut Ctx) {
         };
         let mut fields = Vec::with_capacity(props.fields.len());
         for f in &props.fields {
+            // One rule at every stage (ADR 0051 §3): a reference that cannot
+            // be resolved is an error, and reads as unset, element by
+            // element; the field and the list's length stay.
+            let mut unset = |why: String| {
+                problems.push(format!("{}: props `{}` refers to {why}", item.name, f.key));
+                NO_NODE
+            };
             let value = f.value.map_refs(&mut |target: &String| {
                 if target.is_empty() {
-                    return Ok(NO_NODE);
+                    return Ok::<u32, std::convert::Infallible>(NO_NODE);
                 }
                 let hits = by_name.get(target.as_str()).map_or(&[][..], |v| &v[..]);
-                match hits {
-                    [] => Err(format!(
-                        "props `{}` refers to `{target}`, which is not in the scene \
-                         (a typo, or the entity is hidden or left out on this platform)",
-                        f.key
+                Ok(match hits {
+                    [] => unset(format!(
+                        "`{target}`, which is not in the scene \
+                         (a typo, or the entity is hidden or left out on this platform)"
                     )),
-                    [one] => node_of[*one].ok_or_else(|| {
-                        format!(
-                            "props `{}` refers to `{target}`, which is not a scene node \
-                             (a sprite-only entity)",
-                            f.key
-                        )
-                    }),
-                    many => Err(format!(
-                        "props `{}` refers to `{target}`, but {} entities have that name",
-                        f.key,
+                    [one] => match node_of[*one] {
+                        Some(n) => n,
+                        None => unset(format!(
+                            "`{target}`, which is not a scene node (a sprite-only entity)"
+                        )),
+                    },
+                    many => unset(format!(
+                        "`{target}`, but {} entities have that name",
                         many.len()
                     )),
-                }
+                })
             });
-            match value {
-                Ok(value) => fields.push(crate::PropField {
-                    key: f.key.clone(),
-                    value,
-                }),
-                Err(e) => problems.push(format!("{}: {e}", item.name)),
-            }
+            let value = match value {
+                Ok(v) => v,
+                Err(never) => match never {},
+            };
+            fields.push(crate::PropField {
+                key: f.key.clone(),
+                value,
+            });
             // The type of a key is the type it has on every entity of its kind.
             let ty = f.value.ty();
             let known = schema
@@ -469,7 +493,17 @@ fn link_props(ctx: &mut Ctx) {
             fields,
         });
     }
-    ctx.out.warnings.extend(problems);
+    // What the writer refuses is a `scene check` error first; this only
+    // speaks when nothing above did.
+    if problems.is_empty()
+        && ctx.out.props_errors.is_empty()
+        && let Err(e) = crate::props::write_section(&resolved)
+    {
+        problems.push(e);
+    }
+    for p in problems {
+        ctx.out.props_problem(p);
+    }
     ctx.out.props = resolved;
 }
 
@@ -729,32 +763,30 @@ fn visit(
     let anim_graph = e.anim_graph.clone().filter(|_| model.is_some());
     let props = e.props.as_ref().map(|p| {
         for problem in p.problems() {
-            ctx.out.warnings.push(format!("{name}: {problem}"));
+            ctx.out.props_problem(format!("{name}: {problem}"));
         }
         let mut abs = p.clone();
+        let scope = ctx.scope.clone();
+        let mut bad = Vec::new();
         for f in &mut abs.fields {
-            let scope = ctx.scope.as_deref();
-            let mut problems = Vec::new();
-            let mapped = f
-                .value
-                .map_refs(&mut |r: &String| match absolute_ref(scope, r) {
-                    Ok(a) => Ok(a),
+            // A relative reference outside a prefab is an error and reads as
+            // unset (`""`), element by element (the rule of `link_props`).
+            let value = f.value.map_refs(&mut |r: &String| {
+                Ok::<String, std::convert::Infallible>(match absolute_ref(scope.as_deref(), r) {
+                    Ok(a) => a,
                     Err(e) => {
-                        problems.push(format!("{name}: props `{}` refers to {e}", f.key));
-                        Err(())
+                        bad.push(format!("{name}: props `{}` refers to {e}", f.key));
+                        String::new()
                     }
-                });
-            ctx.out.warnings.extend(problems);
-            // An unusable reference keeps its text: the link step names it
-            // once more only if it also fails there, so drop the value.
-            if let Ok(v) = mapped {
-                f.value = v;
-            } else {
-                f.value = match &f.value {
-                    crate::PropValue::Entities(_) => crate::PropValue::Entities(Vec::new()),
-                    _ => crate::PropValue::Entity(String::new()),
-                };
-            }
+                })
+            });
+            f.value = match value {
+                Ok(v) => v,
+                Err(never) => match never {},
+            };
+        }
+        for m in bad {
+            ctx.out.props_problem(m);
         }
         abs
     });
@@ -806,8 +838,15 @@ fn visit(
                     if let Some(prefab) = ctx.lib.prefabs.get(&inst.path) {
                         for o in &inst.overrides {
                             for p in o.props_problems(&prefab.root) {
-                                ctx.out.warnings.push(format!("{name}: {p}"));
+                                ctx.out.props_problem(format!("{name}: {p}"));
                             }
+                        }
+                        // A path from the scene root written in the prefab
+                        // file names one entity for every instance (once per
+                        // prefab, however many instances).
+                        for p in prefab.absolute_refs() {
+                            ctx.out
+                                .props_problem(format!("prefab `{}`: {p}", inst.path));
                         }
                     }
                     ctx.stack.push(inst.path.clone());

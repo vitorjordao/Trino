@@ -43,7 +43,9 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
         Ok(bytes) if !resolved.props.is_empty() => Some(bytes),
         Ok(_) => None,
         Err(e) => {
-            warnings.push(e);
+            if !warnings.contains(&e) {
+                warnings.push(e);
+            }
             None
         }
     };
@@ -314,9 +316,15 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
         .collect();
     let mut version = TSCN_BASE_VERSION;
     if let Some(section) = physics_section(&nodes) {
-        // A section that turns a box is v10's; a v9 one has none.
-        if trino_core::physics::BakedPhysics::parse(&section).is_ok_and(|p| p.yawed() > 0) {
-            version = TSCN_VERSION;
+        // A section that turns a box is v10's; a v9 one has none. One this
+        // writer cannot read back is a bug, never a silent v9.
+        match trino_core::physics::BakedPhysics::parse(&section) {
+            Ok(p) if p.yawed() > 0 => version = TSCN_VERSION,
+            Ok(_) => {}
+            Err(e) => warnings.push(format!(
+                "the physics section this bake wrote does not parse back ({e:?}): \
+                 the scene cannot say its TSCN version"
+            )),
         }
         let at = strings.len() as u32;
         strings.extend_from_slice(&section);

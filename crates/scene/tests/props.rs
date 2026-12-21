@@ -231,9 +231,9 @@ fn the_section_the_tscn_carries_is_the_one_codegen_writes() {
         .collect();
     assert_eq!((bytes.len(), len), (want.len(), want.len()));
     assert_eq!(bytes, want, "codegen");
-    assert!(
-        code.contains("pub static PROPS: PropsSection<'static> = PropsSection::new(&PROPS_BYTES);")
-    );
+    assert!(code.contains(
+        "pub static PROPS: PropsSection<'static> =\n    PropsSection::new(&PROPS_BYTES).for_nodes("
+    ));
     // The comments name the node and what it says, for a human diff.
     assert!(code.contains("// node 1 \"walker\" kind \"patrol\": speed: 1.5, end: -> node 7"));
     // The generated tables validate against the generated nodes.
@@ -518,4 +518,215 @@ fn the_writer_refuses_entries_out_of_order() {
     assert!(props::write_section(&[n(2), n(1)]).is_err());
     assert!(props::write_section(&[n(1), n(2)]).is_ok());
     assert!(props::write_section(&[]).is_ok());
+}
+
+/// The validator refuses only what the writer never writes (ADR 0051 §7):
+/// what the writer accepts parses, and what the validator refuses (empty,
+/// long or repeated keys, an empty kind, NaN, too many fields) the writer
+/// refuses too.
+#[test]
+fn what_the_writer_writes_the_validator_accepts_and_the_reverse() {
+    let node = |node, kind: &str, fields: Vec<PropField<u32>>| props::NodeProps {
+        node,
+        kind: kind.into(),
+        fields,
+    };
+    let f = |k: &str, v: PropValue<u32>| PropField {
+        key: k.into(),
+        value: v,
+    };
+    // Every type, lists between scalars, and the same text on two nodes
+    // (one pool string for both).
+    let good = vec![
+        node(
+            0,
+            "a",
+            vec![
+                f("t", PropValue::Text("shared".into())),
+                f("l", PropValue::F32s(vec![1.0, 2.0])),
+                f("n", PropValue::I32(-1)),
+                f("s", PropValue::Texts(vec!["shared".into(), "x".into()])),
+                f("v", PropValue::Vec3s(vec![[1.0; 3]])),
+                f("e", PropValue::Entities(vec![1, trino_core::NO_NODE])),
+                f("c", PropValue::Color([1, 2, 3, 4])),
+                f("as", PropValue::Asset("models/x".into())),
+                f("b", PropValue::Bool(true)),
+                f("v2", PropValue::Vec2([0.5, -0.5])),
+            ],
+        ),
+        node(1, "b", vec![f("t", PropValue::Text("shared".into()))]),
+    ];
+    let bytes = props::write_section(&good).unwrap();
+    PropsSection::parse_for(&bytes, 2).unwrap();
+    let many: Vec<_> = (0..props::MAX_FIELDS)
+        .map(|i| f(&format!("k{i}"), PropValue::I32(i as i32)))
+        .collect();
+    PropsSection::parse(&props::write_section(&[node(0, "m", many.clone())]).unwrap()).unwrap();
+    let long = "k".repeat(props::MAX_NAME_BYTES + 1);
+    let mut over = many;
+    over.push(f("extra", PropValue::I32(0)));
+    for bad in [
+        node(0, "", vec![]),
+        node(0, &long, vec![]),
+        node(0, "x", vec![f("", PropValue::I32(1))]),
+        node(0, "x", vec![f(&long, PropValue::I32(1))]),
+        node(
+            0,
+            "x",
+            vec![f("a", PropValue::I32(1)), f("a", PropValue::I32(2))],
+        ),
+        node(0, "x", vec![f("a", PropValue::F32(f32::NAN))]),
+        node(
+            0,
+            "x",
+            vec![f("a", PropValue::Vec2s(vec![[0.0, f32::INFINITY]]))],
+        ),
+        node(0, "x", over),
+    ] {
+        assert!(props::write_section(&[bad]).is_err());
+    }
+}
+
+/// One rule for a reference that is an error, whatever stage finds it (ADR
+/// 0051 §3): it reads as unset, element by element; the field keeps its type
+/// and a list its length and its good elements.
+#[test]
+fn a_bad_reference_reads_as_unset_and_keeps_the_field_at_every_stage() {
+    let lib = library();
+    let mut s = one(PropsComponent::new("k")
+        // Found nowhere (the link stage).
+        .with("to", PropValue::Entity("nowhere".into()))
+        // Relative outside a prefab (the visit stage).
+        .with("rel", PropValue::Entity("./x".into()))
+        // One bad element in a list of three.
+        .with(
+            "all",
+            PropValue::Entities(vec!["other".into(), "typo".into(), "./y".into()]),
+        )
+        .with("ok", PropValue::I32(5)));
+    s.entities.push(Entity::new("tail"));
+    let r = resolve(&s, &lib, 0.0);
+    assert!(!r.warnings.is_empty(), "every bad reference is an error");
+    let p = &r.props[0];
+    let keys: Vec<&str> = p.fields.iter().map(|f| f.key.as_str()).collect();
+    assert_eq!(keys, ["to", "rel", "all", "ok"], "no field is dropped");
+    let no = trino_core::NO_NODE;
+    assert_eq!(p.fields[0].value, PropValue::Entity(no));
+    assert_eq!(p.fields[1].value, PropValue::Entity(no));
+    assert_eq!(p.fields[2].value, PropValue::Entities(vec![1, no, no]));
+    // The bake carries the same: unset reads `None`, the list keeps its
+    // length and its good element.
+    let (blob, _) = bake::to_tscn(&s, &lib);
+    let baked = BakedScene::parse(leak(blob)).unwrap();
+    let b = baked.props(0).unwrap();
+    assert_eq!((b.get_ref("to"), b.get_ref("rel")), (None, None));
+    let all = b.get_list("all").unwrap();
+    assert_eq!(
+        (all.len(), all.entity(0), all.entity(1)),
+        (3, Some(1), None)
+    );
+    assert_eq!(b.get_i32("ok"), Some(5));
+}
+
+/// A prefab names its own parts relative to its root: a path from the scene
+/// root written in the prefab file would point every instance at the first
+/// instance's part. It is refused, naming the prefab, the part and the key.
+#[test]
+fn an_absolute_path_inside_a_prefab_is_refused() {
+    let mut lib = library();
+    let mut root = lib.prefabs["prefabs/lamp"].root.clone();
+    root.children[1].props = Some(
+        PropsComponent::new("flicker")
+            .with("rate", PropValue::F32(4.0))
+            .with("base", PropValue::Entity("lamp-1/lamp/post".into()))
+            .with("self", PropValue::Entity(".".into())),
+    );
+    lib.prefabs.insert("prefabs/lamp".into(), Prefab::new(root));
+    let mut s = Scene::new("two");
+    for (name, x) in [("lamp-1", 0.0), ("lamp-2", 4.0)] {
+        let mut e = Entity::new(name).at([x, 0.0, 0.0]);
+        e.prefab = Some(PrefabInstance::new("prefabs/lamp"));
+        s.entities.push(e);
+    }
+    let w = problems(&s, &lib);
+    let hits: Vec<&String> = w
+        .iter()
+        .filter(|m| m.starts_with("prefab `prefabs/lamp`:"))
+        .collect();
+    assert_eq!(hits.len(), 1, "once per prefab: {w:?}");
+    assert!(
+        hits[0].contains("`lamp/bulb`")
+            && hits[0].contains("`base`")
+            && hits[0].contains("`./post`"),
+        "{w:?}"
+    );
+    // The same path written in the scene, on an instance's override, is
+    // the scene's to write: no error.
+    let mut lib = library();
+    let mut root = lib.prefabs["prefabs/lamp"].root.clone();
+    root.children[1].props =
+        Some(PropsComponent::new("flicker").with("base", PropValue::Entity(String::new())));
+    lib.prefabs.insert("prefabs/lamp".into(), Prefab::new(root));
+    let mut over = s.clone();
+    over.entities[1]
+        .prefab
+        .as_mut()
+        .unwrap()
+        .overrides
+        .push(Override {
+            target: "bulb".into(),
+            props: vec![PropField::new(
+                "base",
+                PropValue::Entity("lamp-1/lamp/post".into()),
+            )],
+            ..Override::default()
+        });
+    assert!(
+        problems(&over, &lib).is_empty(),
+        "{:?}",
+        problems(&over, &lib)
+    );
+}
+
+/// The exported `PROPS` holds references to `NODES` like the baked reader:
+/// it is built `for_nodes(NODES.len())`.
+#[test]
+fn the_exported_props_are_bounded_to_the_exported_nodes() {
+    let (s, lib) = (scene(), library());
+    let (code, _) = codegen::to_rust(&s, &lib);
+    let (blob, _) = bake::to_tscn(&s, &lib);
+    let nodes = BakedScene::parse(leak(blob)).unwrap().node_count();
+    assert!(
+        code.contains(&format!(
+            "pub static PROPS: PropsSection<'static> =\n    PropsSection::new(&PROPS_BYTES).for_nodes({nodes});"
+        )),
+        "{}",
+        code.split("pub static PROPS:").nth(1).unwrap_or("no PROPS")
+    );
+}
+
+/// Every exported module has `PROPS`, so a game's `pub use
+/// scene_n64::PROPS` compiles whichever variant a platform has: here the
+/// only entity with props is left out on the N64.
+#[test]
+fn every_platforms_module_has_props_even_without_any() {
+    let mut s = one(PropsComponent::new("k").with("n", PropValue::I32(1)));
+    s.entities[0].platforms.n64 = Some(Variant {
+        disabled: true,
+        ..Variant::default()
+    });
+    let lib = Library::default();
+    let pc = codegen::to_rust_for(&s, &lib, Target::Pc).0;
+    assert!(pc.contains("pub static PROPS_BYTES"), "the PC has props");
+    let n64 = codegen::to_rust_for(&s, &lib, Target::N64).0;
+    assert!(
+        n64.contains(
+            "pub static PROPS: trino_core::PropsSection<'static> = trino_core::PropsSection::EMPTY;"
+        ),
+        "{n64}"
+    );
+    assert!(!n64.contains("PROPS_BYTES"));
+    // A scene with no props at all has it too.
+    let none = codegen::to_rust(&Scene::new("empty"), &lib).0;
+    assert!(none.contains("pub static PROPS: trino_core::PropsSection<'static>"));
 }

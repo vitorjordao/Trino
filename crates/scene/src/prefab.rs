@@ -38,6 +38,64 @@ impl Prefab {
         }
     }
 
+    /// Entity references written in the prefab (its parts' `props` and its
+    /// nested instances' overrides) that are a path from the scene root
+    /// instead of relative to the prefab's root (`./x`, `.`) or unset
+    /// (`""`): such a path names one entity of the scene, so every instance
+    /// would point at the same one, usually the first instance's part
+    /// (issue #174, ADR 0051 §3). Each message names the part and the key.
+    pub fn absolute_refs(&self) -> Vec<String> {
+        fn relative(r: &str) -> bool {
+            r.is_empty() || r == "." || r.starts_with("./")
+        }
+        // `lamp-1/lamp/bulb` in a prefab whose root is `lamp`: `./bulb`.
+        fn suggest(r: &str, root: &str) -> String {
+            if let Some(i) = r.find(&format!("/{root}/")) {
+                return format!("./{}", &r[i + root.len() + 2..]);
+            }
+            if r.ends_with(&format!("/{root}")) {
+                return ".".to_string();
+            }
+            "./<path below the prefab's root>".to_string()
+        }
+        fn walk(e: &Entity, path: &str, root: &str, out: &mut Vec<String>) {
+            let mut fields: Vec<(&str, &crate::PropField)> = Vec::new();
+            if let Some(p) = &e.props {
+                fields.extend(p.fields.iter().map(|f| ("", f)));
+            }
+            if let Some(inst) = &e.prefab {
+                for o in &inst.overrides {
+                    fields.extend(o.props.iter().map(|f| (o.target.as_str(), f)));
+                }
+            }
+            for (target, f) in fields {
+                for r in f.value.refs() {
+                    if relative(r) {
+                        continue;
+                    }
+                    let what = if target.is_empty() {
+                        format!("part `{path}`")
+                    } else {
+                        format!("part `{path}`'s override of `{target}`")
+                    };
+                    out.push(format!(
+                        "{what}: props `{}` refers to `{r}`, a path from the scene root inside \
+                         a prefab, which would point every instance at that one entity: write \
+                         it relative to the prefab's root (`{}`)",
+                        f.key,
+                        suggest(r, root)
+                    ));
+                }
+            }
+            for c in &e.children {
+                walk(c, &format!("{path}/{}", c.name), root, out);
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.root, &self.root.name, &self.root.name, &mut out);
+        out
+    }
+
     pub fn from_ron(text: &str) -> Result<Prefab, String> {
         let mut p: Prefab = ron::from_str(text).map_err(|e| format!("prefab parse error: {e}"))?;
         if p.version > PREFAB_VERSION {

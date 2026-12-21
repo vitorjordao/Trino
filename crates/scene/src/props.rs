@@ -50,10 +50,15 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use trino_core::PropKind;
-use trino_core::props::{NO_NODE, PROP_LIST, PROPS_ENTRY_BYTES, PROPS_FIELD_BYTES, PROPS_HEADER};
+use trino_core::props::{
+    NO_NODE, PROP_LIST, PROPS_ENTRY_BYTES, PROPS_FIELD_BYTES, PROPS_HEADER, PROPS_MAX_FIELDS,
+    PROPS_MAX_NAME,
+};
 
-/// Longest key or kind, in bytes.
-pub const MAX_NAME_BYTES: usize = 255;
+/// Longest key or kind, in bytes (the format's limit).
+pub const MAX_NAME_BYTES: usize = PROPS_MAX_NAME;
+/// Most fields one entity may have (the format's limit).
+pub const MAX_FIELDS: usize = PROPS_MAX_FIELDS;
 
 /// An entity's props: what the game switches on (`kind`) and its fields.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
@@ -163,6 +168,15 @@ impl<R> PropValue<R> {
         }
     }
 
+    /// The entity references it holds (one, or a list's).
+    pub fn refs(&self) -> Vec<&R> {
+        match self {
+            PropValue::Entity(r) => vec![r],
+            PropValue::Entities(rs) => rs.iter().collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// A number that is NaN or infinite (a scene must bake the same bits on
     /// every target).
     fn has_non_finite(&self) -> bool {
@@ -236,6 +250,12 @@ impl PropsComponent {
         if self.kind.len() > MAX_NAME_BYTES {
             out.push(format!("props kind is over {MAX_NAME_BYTES} bytes"));
         }
+        if self.fields.len() > MAX_FIELDS {
+            out.push(format!(
+                "props has {} fields, more than the {MAX_FIELDS} an entity may have",
+                self.fields.len()
+            ));
+        }
         let mut seen: Vec<&str> = Vec::new();
         for f in &self.fields {
             if f.key.is_empty() {
@@ -281,6 +301,15 @@ fn too_big(what: &str) -> String {
 
 /// The props section's bytes ([`trino_core::props`]) for `nodes`, ascending
 /// by node. Strings are written once. Deterministic.
+///
+/// It writes only what `PropsSection::parse` accepts, and that is what keeps
+/// the validator linear (ADR 0051 §7): the pool is whole strings appended
+/// one after another (valid UTF-8 as a whole), each list's words are
+/// appended when its field is written (lists follow one another in field
+/// order and never overlap), unused payload words are zero, and it refuses
+/// an empty or too long kind or key, a key twice in one node, more than
+/// [`MAX_FIELDS`] fields and a non-finite float (all of them `scene check`
+/// errors first).
 pub fn write_section(nodes: &[NodeProps]) -> Result<Vec<u8>, String> {
     let mut pool: Vec<u8> = Vec::new();
     let mut entries: Vec<[u32; 5]> = Vec::new();
@@ -303,6 +332,40 @@ pub fn write_section(nodes: &[NodeProps]) -> Result<Vec<u8>, String> {
             return Err("props entries must ascend by node".into());
         }
         prev = Some(n.node);
+        let name_ok = |s: &str| !s.is_empty() && s.len() <= MAX_NAME_BYTES;
+        if !name_ok(&n.kind) {
+            return Err(format!(
+                "props of node {}: the kind must be 1 to {MAX_NAME_BYTES} bytes",
+                n.node
+            ));
+        }
+        if n.fields.len() > MAX_FIELDS {
+            return Err(format!(
+                "props of node {}: {} fields, more than {MAX_FIELDS}",
+                n.node,
+                n.fields.len()
+            ));
+        }
+        for (i, f) in n.fields.iter().enumerate() {
+            if !name_ok(&f.key) {
+                return Err(format!(
+                    "props of node {}: a key must be 1 to {MAX_NAME_BYTES} bytes",
+                    n.node
+                ));
+            }
+            if n.fields[..i].iter().any(|g| g.key == f.key) {
+                return Err(format!(
+                    "props of node {}: the key `{}` twice",
+                    n.node, f.key
+                ));
+            }
+            if f.value.has_non_finite() {
+                return Err(format!(
+                    "props of node {}: `{}` is not a finite number",
+                    n.node, f.key
+                ));
+            }
+        }
         let (ko, kl) = put(&n.kind, &mut pool)?;
         entries.push([
             n.node,
@@ -313,9 +376,6 @@ pub fn write_section(nodes: &[NodeProps]) -> Result<Vec<u8>, String> {
         ]);
         for f in &n.fields {
             let (o, l) = put(&f.key, &mut pool)?;
-            if l > 0xffff {
-                return Err(format!("props key `{}` is too long", f.key));
-            }
             let kt = |tag: u8| l | (u32::from(tag) << 16);
             let ty = f.value.ty();
             let list_tag = if ty.list { PROP_LIST } else { 0 };

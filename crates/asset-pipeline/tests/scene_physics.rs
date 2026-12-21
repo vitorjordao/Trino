@@ -9,7 +9,9 @@ use trino_asset_pipeline::bake_scene;
 use trino_core::physics::{
     self, CellPart, CellWorld, CharacterController, ControllerConfig, Solid, V3,
 };
-use trino_core::scene::{TSCN_ENV_PHYSICS_BYTES, TSCN_ENV_V8_BYTES, TSCN_HEADER};
+use trino_core::scene::{
+    TSCN_ENV_BYTES, TSCN_ENV_PHYSICS_BYTES, TSCN_ENV_V8_BYTES, TSCN_HEADER, TSCN_NODE_BYTES,
+};
 use trino_core::vis::NO_CELL;
 use trino_core::{Aabb, BakedScene, Cells};
 
@@ -169,4 +171,37 @@ fn the_interior_streams_its_physics_with_its_rooms() {
             )
             .is_some()
     );
+}
+
+/// FNV-1a, 32 bits.
+fn fnv(bytes: &[u8]) -> u32 {
+    bytes.iter().fold(0x811c_9dc5u32, |h, &b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    })
+}
+
+/// The physics section's raw bytes: the environment's last 8 bytes are
+/// (offset from the strings, length).
+fn section_bytes(blob: &[u8]) -> &[u8] {
+    let word = |at: usize| u32::from_le_bytes(blob[at..at + 4].try_into().unwrap()) as usize;
+    let nodes = word(8);
+    let strings = TSCN_HEADER + TSCN_ENV_BYTES + nodes * TSCN_NODE_BYTES;
+    let e = TSCN_HEADER + TSCN_ENV_V8_BYTES;
+    let (off, len) = (word(e), word(e + 4));
+    &blob[strings + off..strings + off + len]
+}
+
+/// Physics 2.2 (issue #181, ADR 0035 §20): a scene without a turned box bakes
+/// the section it baked before the change. The values were read on the
+/// untouched tree (b4839225), before any code moved.
+#[test]
+fn a_scene_without_turned_boxes_bakes_the_v9_section() {
+    for (scene, len, pin) in [
+        ("scenes/interior.scene.ron", 510usize, 0xf793_032b_u32),
+        ("scenes/physics-venue.scene.ron", 7072, 0xa248_d0cc),
+    ] {
+        let blob = bake_scene(&assets(), scene).unwrap();
+        let bytes = section_bytes(&blob);
+        assert_eq!((bytes.len(), fnv(bytes)), (len, pin), "{scene}");
+    }
 }

@@ -1,7 +1,8 @@
 //! Physics 2.1 (issue #115): the scene bake writes every cell's physics and
-//! grid into the TSCN (v9), and a v8 blob (no section) loads the same
-//! parts by gathering its nodes at load — the migration of ADR 0005 §3.
-//! Then the interior's rooms stream their physics with their cells.
+//! grid into the TSCN (v9, v10 with the turned boxes of Physics 2.2, #181),
+//! and a v8 blob (no section) loads the same parts by gathering its nodes at
+//! load — the migration of ADR 0005 §3. A v9 blob (no turned boxes) still
+//! parses. Then the interior's rooms stream their physics with their cells.
 
 use std::path::PathBuf;
 
@@ -9,7 +10,9 @@ use trino_asset_pipeline::bake_scene;
 use trino_core::physics::{
     self, CellPart, CellWorld, CharacterController, ControllerConfig, Solid, V3,
 };
-use trino_core::scene::{TSCN_ENV_PHYSICS_BYTES, TSCN_ENV_V8_BYTES, TSCN_HEADER};
+use trino_core::scene::{
+    TSCN_ENV_BYTES, TSCN_ENV_PHYSICS_BYTES, TSCN_ENV_V8_BYTES, TSCN_HEADER, TSCN_NODE_BYTES,
+};
 use trino_core::vis::NO_CELL;
 use trino_core::{Aabb, BakedScene, Cells};
 
@@ -23,8 +26,8 @@ fn leak(b: Vec<u8>) -> &'static [u8] {
 
 /// The same blob as v8: no physics pointer in the environment, the
 /// section left as unreferenced data.
-fn as_v8(v9: &[u8]) -> Vec<u8> {
-    let mut b = v9.to_vec();
+fn as_v8(v10: &[u8]) -> Vec<u8> {
+    let mut b = v10.to_vec();
     b[4..6].copy_from_slice(&8u16.to_le_bytes());
     let at = TSCN_HEADER + TSCN_ENV_V8_BYTES;
     b.drain(at..at + TSCN_ENV_PHYSICS_BYTES);
@@ -63,23 +66,23 @@ fn bufs() -> Bufs {
 #[test]
 fn baked_and_gathered_physics_are_the_same_parts() {
     let blob = bake_scene(&assets(), "scenes/interior.scene.ron").unwrap();
-    let v9 = BakedScene::parse(leak(blob.clone())).unwrap();
-    assert_eq!(v9.version(), 9);
-    let section = v9.physics().expect("the bake wrote a physics section");
+    let v10 = BakedScene::parse(leak(blob.clone())).unwrap();
+    assert_eq!(v10.version(), 10);
+    let section = v10.physics().expect("the bake wrote a physics section");
     let (parts, solids, triggers, meshes, _) = section.counts();
     assert_eq!((parts, solids, triggers, meshes), (4, 7, 1, 0));
     let v8 = BakedScene::parse(leak(as_v8(&blob))).unwrap();
     assert_eq!(v8.version(), 8);
     assert!(v8.physics().is_none());
-    assert_eq!(v8.node_count(), v9.node_count());
+    assert_eq!(v8.node_count(), v10.node_count());
     for i in 0..v8.node_count() {
-        assert_eq!(v8.node(i).name, v9.node(i).name);
-        assert_eq!(v8.node(i).matrix, v9.node(i).matrix);
+        assert_eq!(v8.node(i).name, v10.node(i).name);
+        assert_eq!(v8.node(i).matrix, v10.node(i).matrix);
     }
     let (mut a, mut b) = (bufs(), bufs());
     let (mut pa, mut pb) = (vec![BLANK; 8], vec![BLANK; 8]);
     let (baked, _) = physics::load_scene(
-        &v9.view(),
+        &v10.view(),
         &mut a.solids,
         &mut a.sc,
         &mut a.triggers,
@@ -169,4 +172,131 @@ fn the_interior_streams_its_physics_with_its_rooms() {
             )
             .is_some()
     );
+}
+
+/// FNV-1a, 32 bits.
+fn fnv(bytes: &[u8]) -> u32 {
+    bytes.iter().fold(0x811c_9dc5u32, |h, &b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    })
+}
+
+/// The physics section's raw bytes: the environment's last 8 bytes are
+/// (offset from the strings, length).
+fn section_bytes(blob: &[u8]) -> &[u8] {
+    let word = |at: usize| u32::from_le_bytes(blob[at..at + 4].try_into().unwrap()) as usize;
+    let nodes = word(8);
+    let strings = TSCN_HEADER + TSCN_ENV_BYTES + nodes * TSCN_NODE_BYTES;
+    let e = TSCN_HEADER + TSCN_ENV_V8_BYTES;
+    let (off, len) = (word(e), word(e + 4));
+    &blob[strings + off..strings + off + len]
+}
+
+/// Physics 2.2 (issue #181, ADR 0035 §20): a scene without a turned box bakes
+/// the section it baked before the change. The values were read on the
+/// untouched tree (b4839225), before any code moved.
+#[test]
+fn a_scene_without_turned_boxes_bakes_the_v9_section() {
+    for (scene, len, pin) in [
+        ("scenes/interior.scene.ron", 510usize, 0xf793_032b_u32),
+        ("scenes/physics-venue.scene.ron", 7072, 0xa248_d0cc),
+    ] {
+        let blob = bake_scene(&assets(), scene).unwrap();
+        let bytes = section_bytes(&blob);
+        assert_eq!((bytes.len(), fnv(bytes)), (len, pin), "{scene}");
+    }
+}
+
+/// The same blob as a v9 one: the version word patched (a v9 section is a
+/// v10 one with no turned boxes, so a yaw-free bake is a v9 blob).
+fn as_v9(v10: &[u8]) -> Vec<u8> {
+    let mut b = v10.to_vec();
+    b[4..6].copy_from_slice(&9u16.to_le_bytes());
+    b
+}
+
+#[test]
+fn a_v9_blob_parses_as_a_v10_one_without_turned_boxes() {
+    let blob = bake_scene(&assets(), "scenes/interior.scene.ron").unwrap();
+    let v10 = BakedScene::parse(leak(blob.clone())).unwrap();
+    let v9 = BakedScene::parse(leak(as_v9(&blob))).unwrap();
+    assert_eq!((v9.version(), v10.version()), (9, 10));
+    let (a, b) = (v9.physics().unwrap(), v10.physics().unwrap());
+    assert_eq!((a.counts(), a.yawed()), (b.counts(), 0));
+    // Version 11 and 7 stay refused.
+    for v in [11u16, 7] {
+        let mut other = blob.clone();
+        other[4..6].copy_from_slice(&v.to_le_bytes());
+        assert!(BakedScene::parse(leak(other)).is_err(), "version {v}");
+    }
+}
+
+/// Every part of a scene's physics, the baked way and the gathered way
+/// (a v8 blob), with the turned boxes compared by value.
+#[test]
+fn turned_boxes_bake_and_gather_the_same_parts() {
+    let blob = bake_scene(&assets(), "scenes/showcase.scene.ron").unwrap();
+    let v10 = BakedScene::parse(leak(blob.clone())).unwrap();
+    let v8 = BakedScene::parse(leak(as_v8(&blob))).unwrap();
+    let section = v10.physics().expect("the bake wrote a physics section");
+    let (parts, solids, triggers, meshes, u16s) = section.counts();
+    // The showcase's three crates and two rocks are turned off the axes
+    // (8°, 12°, -20°, 25°, 50°): the section stores their turns.
+    assert!(section.yawed() >= 5, "turned boxes: {}", section.yawed());
+    let load = |scene: &BakedScene| {
+        let mut b = Bufs {
+            solids: vec![Solid::new(Aabb::EMPTY, 0); solids + 8],
+            sc: vec![0; solids + 8],
+            triggers: vec![Solid::new(Aabb::EMPTY, 0); triggers + 8],
+            tc: vec![0; triggers + 8],
+            meshes: vec![(0, 0); meshes + 8],
+            u16s: vec![0; u16s + 4096],
+        };
+        let mut p = vec![BLANK; parts + 8];
+        let (out, _) = physics::load_scene(
+            &scene.view(),
+            &mut b.solids,
+            &mut b.sc,
+            &mut b.triggers,
+            &mut b.tc,
+            &mut b.meshes,
+            &mut b.u16s,
+            &mut p,
+        )
+        .unwrap();
+        out.iter()
+            .map(|x| {
+                (
+                    x.cell,
+                    x.solids().to_vec(),
+                    x.triggers.to_vec(),
+                    x.grid.map(|g| g.raw().3 * g.raw().4),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let (baked, gathered) = (load(&v10), load(&v8));
+    assert_eq!(baked, gathered);
+    let turned: usize = baked
+        .iter()
+        .map(|p| p.1.iter().chain(&p.2).filter(|s| s.is_yawed()).count())
+        .sum();
+    assert_eq!(turned, section.yawed());
+    // A turned box answers as its real faces: a ray along X at the loose
+    // crate's height meets it where the bounds would not.
+    let crate_ = baked
+        .iter()
+        .flat_map(|p| p.1.iter())
+        .find(|s| s.is_yawed())
+        .unwrap();
+    let c = crate_.aabb.center();
+    let h = physics::raycast_solids(
+        trino_core::Vec3::new(c.x - 10.0, c.y, c.z),
+        trino_core::Vec3::new(1.0, 0.0, 0.0),
+        20.0,
+        physics::LAYER_ALL,
+        core::slice::from_ref(crate_),
+    )
+    .unwrap();
+    assert!(h.t > 10.0 - crate_.aabb.half().x + 1e-4, "{h:?}");
 }

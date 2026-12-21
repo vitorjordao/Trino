@@ -20,6 +20,7 @@
 //! they would cover is covered by the edges and vertices around them.
 
 use super::controller::RampDir;
+use super::world::PARALLEL;
 use super::{Aabb, SKIN};
 use crate::math::Vec3;
 use crate::math3d::sqrt;
@@ -300,7 +301,9 @@ impl Convex {
 
     /// A sphere of radius `r` centered `c`, moving along `dir` (unit) up to
     /// `limit`, that does not start inside: its first contact (distance and
-    /// normal out of the polytope).
+    /// normal out of the polytope). A tangent graze of an edge or a corner
+    /// is not a contact (see [`graze`]); a start on a face that moves along
+    /// or away from it is free.
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub(crate) fn sphere_sweep(
         &self,
@@ -321,7 +324,7 @@ impl Convex {
                 let v0 = self.vert(self.faces[f][0]);
                 let n = if k & 1 == 0 { nf } else { -nf };
                 let denom = n.dot(dir);
-                if denom >= -1e-12 {
+                if denom >= -PARALLEL {
                     continue;
                 }
                 let t = (n.dot(v0) + r - n.dot(c)) / denom;
@@ -346,7 +349,7 @@ impl Convex {
                 let qb = m.dot(dir) - md * nd / ee;
                 let qc = m.dot(m) - md * md / ee - r * r;
                 let disc = qb * qb - qa * qc;
-                if disc < 0.0 {
+                if disc < 0.0 || grazes_edge(m, ed, ee, dir, r) {
                     continue;
                 }
                 let t = (-qb - sqrt(disc)) / qa;
@@ -359,14 +362,14 @@ impl Convex {
                 let oc = c - self.v[k - (2 * self.nf + self.ne) as usize];
                 let hb = oc.dot(dir);
                 let disc = hb * hb - (oc.dot(oc) - r * r);
-                if disc < 0.0 {
+                if disc < 0.0 || grazes_vertex(oc, dir, r) {
                     continue;
                 }
                 let t = -hb - sqrt(disc);
                 (t, unit_or_zero(oc + dir * t))
             };
             if (0.0..=best).contains(&t) && (found.is_none() || t < best) {
-                best = t;
+                best = if t > 0.0 { t } else { 0.0 };
                 found = Some(n);
             }
         }
@@ -440,7 +443,7 @@ impl Convex {
                 continue;
             }
             let s = dir.dot(ax);
-            if s.abs() < 1e-9 {
+            if s.abs() < PARALLEL {
                 ok = cp + r > lo && cp - r < hi;
                 continue;
             }
@@ -454,12 +457,80 @@ impl Convex {
                 normal = n;
             }
             t_out = t_out.min(exit);
-            ok = t_in <= t_out;
+            ok = t_in < t_out;
         }
         if !separated {
             return Err(());
         }
-        Ok((ok && t_in <= limit && t_out >= 0.0).then(|| (t_in.max(0.0), normal)))
+        // The swept box meets the polytope's interior over (t_in, t_out): a
+        // start on a face that moves along or away from it has `t_out <= 0`
+        // and is free, like every other cast path (ADR 0035 §18).
+        Ok((ok && t_in <= limit && t_out > 0.0)
+            .then_some((if t_in > 0.0 { t_in } else { 0.0 }, normal)))
+    }
+
+    /// The way out for a sphere of radius `r` centred `c` that overlaps the
+    /// polytope: the unit direction to move it and the depth. Outside the
+    /// polytope (the centre's distance `> 1e-6`) it is away from the closest
+    /// point (`depth = r - distance`); inside, the outward normal of the
+    /// nearest face (the first of equals, in the face list), `depth =
+    /// distance + r`. A flat polytope: the first face's normal, `r`.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub(crate) fn push_round(&self, c: Vec3, r: f32) -> (Vec3, f32) {
+        let (q, d2) = self.closest(c);
+        if d2 > 1e-12 {
+            let d = sqrt(d2);
+            return ((c - q) * (1.0 / d), r - d);
+        }
+        let up = Vec3::new(0.0, 1.0, 0.0);
+        let Some(centroid) = self.centroid else {
+            let first = (0..self.nf as usize).find_map(|f| self.normal(f));
+            return (first.unwrap_or(up), r);
+        };
+        let mut best = (up, f32::INFINITY);
+        for f in 0..self.nf as usize {
+            let Some(n) = self.normal(f) else {
+                continue;
+            };
+            let v0 = self.vert(self.faces[f][0]);
+            let out = if n.dot(centroid - v0) > 0.0 { -n } else { n };
+            let dist = -out.dot(c - v0);
+            if dist < best.1 {
+                best = (out, dist);
+            }
+        }
+        (best.0, best.1 + r)
+    }
+
+    /// The way out for a box (centre `c`, half extents `h`) that overlaps
+    /// the polytope: the smallest overlap over the separating axes of
+    /// [`box_cast`](Self::box_cast), `+axis` before `-axis`, the first of
+    /// equals winning.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub(crate) fn push_box(&self, c: Vec3, h: Vec3) -> (Vec3, f32) {
+        let mut axes = [Vec3::ZERO; MAX_AXES];
+        let na = self.axes(&mut axes);
+        let mut best = (Vec3::new(0.0, 1.0, 0.0), f32::INFINITY);
+        for &ax in &axes[..na] {
+            let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+            for &v in &self.v[..self.nv as usize] {
+                let p = v.dot(ax);
+                lo = lo.min(p);
+                hi = hi.max(p);
+            }
+            let (cp, r) = (
+                c.dot(ax),
+                h.x * ax.x.abs() + h.y * ax.y.abs() + h.z * ax.z.abs(),
+            );
+            let (plus, minus) = (hi - (cp - r), (cp + r) - lo);
+            if plus < best.1 {
+                best = (ax, plus);
+            }
+            if minus < best.1 {
+                best = (-ax, minus);
+            }
+        }
+        best
     }
 
     /// Does the box (center `c`, half extents `h`) overlap the polytope?
@@ -467,6 +538,38 @@ impl Convex {
     pub(crate) fn overlaps_box(&self, c: Vec3, h: Vec3) -> bool {
         self.box_cast(c, h, Vec3::ZERO, 0.0).is_err()
     }
+}
+
+/// How close to tangent counts as a graze, as a fraction of `r · (|m| + r)`
+/// (the scale of the rounding left in the test: the offset of the centre
+/// from the edge or corner is found by subtracting numbers as big as `|m|`,
+/// the distance from the vertex). A sphere resting on a flat mesh floor and
+/// sliding across an internal edge meets the edge cylinders and the corner
+/// spheres at exactly that tangent, and without this a hair of rounding
+/// makes it a hit a few millionths deep. About `1e-6 · (|m| + r)` metres of
+/// penetration are a graze.
+const GRAZE_MESH: f32 = 2e-6;
+
+/// Does a sphere of radius `r` whose centre is `m` from a point of the edge
+/// `ed` (squared length `ee`) only graze its cylinder moving along `dir`?
+/// The test is the cylinder's own, on the offset of the path from the edge
+/// line, a vector as small as `r` (not on the big `m`).
+#[inline]
+fn grazes_edge(m: Vec3, ed: Vec3, ee: f32, dir: Vec3, r: f32) -> bool {
+    let p = m - ed * (m.dot(ed) / ee);
+    let dp = dir - ed * (dir.dot(ed) / ee);
+    let (a, b) = (dp.dot(dp), p.dot(dp));
+    b * b - a * (p.dot(p) - r * r) <= GRAZE_MESH * a * r * (sqrt(m.dot(m)) + r)
+}
+
+/// Does a sphere of radius `r` whose centre is `oc` from a corner only
+/// graze it moving along `dir` (the path's distance from the corner is `r`
+/// within the rounding)?
+#[inline]
+fn grazes_vertex(oc: Vec3, dir: Vec3, r: f32) -> bool {
+    let a = dir.dot(dir);
+    let perp = oc - dir * (oc.dot(dir) / a);
+    a * (r * r - perp.dot(perp)) <= GRAZE_MESH * a * r * (sqrt(oc.dot(oc)) + r)
 }
 
 #[inline]

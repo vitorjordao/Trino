@@ -2,7 +2,7 @@
 //! same solids answers, shape casts match analytic contacts, layers filter,
 //! triggers report Enter / Stay / Exit.
 
-use trino_core::physics::{self, CastShape, shape_cast_solids};
+use trino_core::physics::{self, CastShape, SurfaceKind, shape_cast_solids};
 use trino_core::{
     Aabb, LAYER_ALL, Solid, StaticWorld, TriggerEvent, TriggerPhase, TriggerTracker, Vec3, World,
 };
@@ -40,6 +40,32 @@ fn venue() -> Vec<Solid> {
         .collect()
 }
 
+/// The same venue with every third solid turned about its centre by
+/// `(i % 11 + 1) × 7.5°` (never a quarter turn), every ninth of those a
+/// one-way box: Physics 2.2's turned boxes among aligned ones.
+fn venue_yawed() -> Vec<Solid> {
+    venue()
+        .into_iter()
+        .enumerate()
+        .map(|(i, s)| {
+            if i % 3 != 1 {
+                return s;
+            }
+            let angle = ((i % 11 + 1) as f32 * 7.5).to_radians();
+            let mut t = Solid::yawed(s.aabb.center(), s.aabb.half(), angle, s.layer);
+            if (i / 3) % 9 == 8 {
+                t.kind = SurfaceKind::OneWay;
+            }
+            t
+        })
+        .collect()
+}
+
+/// Both venues: the grid must answer what the scan answers on each.
+fn venues() -> [Vec<Solid>; 2] {
+    [venue(), venue_yawed()]
+}
+
 fn build<'a>(solids: &'a [Solid], s: &'a mut Vec<u16>, r: &'a mut Vec<u16>) -> StaticWorld<'a> {
     let size = StaticWorld::size(solids, 16.0).unwrap();
     s.resize(size.starts, 0);
@@ -49,123 +75,126 @@ fn build<'a>(solids: &'a [Solid], s: &'a mut Vec<u16>, r: &'a mut Vec<u16>) -> S
 
 #[test]
 fn grid_overlaps_equal_a_scan() {
-    let solids = venue();
-    let (mut s, mut r) = (vec![], vec![]);
-    let grid = build(&solids, &mut s, &mut r);
-    let mut rng = Rng(7);
-    let (mut a, mut b) = ([0u16; 600], [0u16; 600]);
-    let mut total = 0;
-    for _ in 0..400 {
-        let c = v(
-            rng.range(-220.0, 220.0),
-            rng.range(-2.0, 10.0),
-            rng.range(-220.0, 220.0),
-        );
-        let q = Aabb::from_center_half(
-            c,
-            v(
-                rng.range(0.1, 20.0),
-                rng.range(0.1, 5.0),
-                rng.range(0.1, 20.0),
-            ),
-        );
-        let mask = [LAYER_ALL, 1, 6, 8][(rng.next() * 4.0) as usize % 4];
-        let n = grid.overlap_aabb(&q, mask, &mut a);
-        let m = physics::overlap_solids(&q, mask, &solids, &mut b);
-        assert_eq!(n, m, "query {c:?} mask {mask}");
-        assert_eq!(a[..n], b[..m], "query {c:?} mask {mask}");
-        // A short buffer keeps the same (lowest) indices as the scan.
-        let (mut sa, mut sb) = ([0u16; 3], [0u16; 3]);
-        let (n3, m3) = (
-            grid.overlap_aabb(&q, mask, &mut sa),
-            physics::overlap_solids(&q, mask, &solids, &mut sb),
-        );
-        assert_eq!(n3, m3);
-        assert_eq!(sa[..n3.min(3)], sb[..m3.min(3)], "short buffer {c:?}");
-        assert_eq!(grid.any_overlap(&q, mask), m > 0);
-        total += m;
+    for solids in venues() {
+        let (mut s, mut r) = (vec![], vec![]);
+        let grid = build(&solids, &mut s, &mut r);
+        let mut rng = Rng(7);
+        let (mut a, mut b) = ([0u16; 600], [0u16; 600]);
+        let mut total = 0;
+        for _ in 0..400 {
+            let c = v(
+                rng.range(-220.0, 220.0),
+                rng.range(-2.0, 10.0),
+                rng.range(-220.0, 220.0),
+            );
+            let q = Aabb::from_center_half(
+                c,
+                v(
+                    rng.range(0.1, 20.0),
+                    rng.range(0.1, 5.0),
+                    rng.range(0.1, 20.0),
+                ),
+            );
+            let mask = [LAYER_ALL, 1, 6, 8][(rng.next() * 4.0) as usize % 4];
+            let n = grid.overlap_aabb(&q, mask, &mut a);
+            let m = physics::overlap_solids(&q, mask, &solids, &mut b);
+            assert_eq!(n, m, "query {c:?} mask {mask}");
+            assert_eq!(a[..n], b[..m], "query {c:?} mask {mask}");
+            // A short buffer keeps the same (lowest) indices as the scan.
+            let (mut sa, mut sb) = ([0u16; 3], [0u16; 3]);
+            let (n3, m3) = (
+                grid.overlap_aabb(&q, mask, &mut sa),
+                physics::overlap_solids(&q, mask, &solids, &mut sb),
+            );
+            assert_eq!(n3, m3);
+            assert_eq!(sa[..n3.min(3)], sb[..m3.min(3)], "short buffer {c:?}");
+            assert_eq!(grid.any_overlap(&q, mask), m > 0);
+            total += m;
+        }
+        assert!(total > 100, "the queries must hit something: {total}");
     }
-    assert!(total > 100, "the queries must hit something: {total}");
 }
 
 #[test]
 fn grid_rays_equal_a_scan() {
-    let solids = venue();
-    let (mut s, mut r) = (vec![], vec![]);
-    let grid = build(&solids, &mut s, &mut r);
-    let mut rng = Rng(99);
-    let mut hits = 0;
-    for _ in 0..2000 {
-        let o = v(
-            rng.range(-230.0, 230.0),
-            rng.range(-1.0, 9.0),
-            rng.range(-230.0, 230.0),
-        );
-        let d = v(
-            rng.range(-1.0, 1.0),
-            rng.range(-0.3, 0.3),
-            rng.range(-1.0, 1.0),
-        );
-        let l = (d.x * d.x + d.y * d.y + d.z * d.z).sqrt();
-        let d = v(d.x / l, d.y / l, d.z / l);
-        let mask = [LAYER_ALL, 2, 5][(rng.next() * 3.0) as usize % 3];
-        let g = grid.raycast(o, d, 150.0, mask);
-        let b = physics::raycast_solids(o, d, 150.0, mask, &solids);
-        assert_eq!(g, b, "ray {o:?} -> {d:?} mask {mask}");
-        hits += g.is_some() as usize;
-    }
-    assert!(hits > 200, "rays must hit: {hits}");
-    // Axis-aligned rays (a zero component) and a vertical one.
-    for d in [v(1.0, 0.0, 0.0), v(0.0, 0.0, -1.0), v(0.0, -1.0, 0.0)] {
-        let o = v(-210.0, 20.0, 3.0);
-        let o = if d.y != 0.0 {
-            v(solids[0].aabb.center().x, 30.0, solids[0].aabb.center().z)
-        } else {
-            o
-        };
-        assert_eq!(
-            grid.raycast(o, d, 500.0, LAYER_ALL),
-            physics::raycast_solids(o, d, 500.0, LAYER_ALL, &solids)
-        );
+    for solids in venues() {
+        let (mut s, mut r) = (vec![], vec![]);
+        let grid = build(&solids, &mut s, &mut r);
+        let mut rng = Rng(99);
+        let mut hits = 0;
+        for _ in 0..2000 {
+            let o = v(
+                rng.range(-230.0, 230.0),
+                rng.range(-1.0, 9.0),
+                rng.range(-230.0, 230.0),
+            );
+            let d = v(
+                rng.range(-1.0, 1.0),
+                rng.range(-0.3, 0.3),
+                rng.range(-1.0, 1.0),
+            );
+            let l = (d.x * d.x + d.y * d.y + d.z * d.z).sqrt();
+            let d = v(d.x / l, d.y / l, d.z / l);
+            let mask = [LAYER_ALL, 2, 5][(rng.next() * 3.0) as usize % 3];
+            let g = grid.raycast(o, d, 150.0, mask);
+            let b = physics::raycast_solids(o, d, 150.0, mask, &solids);
+            assert_eq!(g, b, "ray {o:?} -> {d:?} mask {mask}");
+            hits += g.is_some() as usize;
+        }
+        assert!(hits > 200, "rays must hit: {hits}");
+        // Axis-aligned rays (a zero component) and a vertical one.
+        for d in [v(1.0, 0.0, 0.0), v(0.0, 0.0, -1.0), v(0.0, -1.0, 0.0)] {
+            let o = v(-210.0, 20.0, 3.0);
+            let o = if d.y != 0.0 {
+                v(solids[0].aabb.center().x, 30.0, solids[0].aabb.center().z)
+            } else {
+                o
+            };
+            assert_eq!(
+                grid.raycast(o, d, 500.0, LAYER_ALL),
+                physics::raycast_solids(o, d, 500.0, LAYER_ALL, &solids)
+            );
+        }
     }
 }
 
 #[test]
 fn grid_shape_casts_equal_a_scan() {
-    let solids = venue();
-    let (mut s, mut r) = (vec![], vec![]);
-    let grid = build(&solids, &mut s, &mut r);
-    let mut rng = Rng(31337);
-    let shapes = [
-        CastShape::Sphere { radius: 0.4 },
-        CastShape::Capsule {
-            radius: 0.4,
-            height: 1.8,
-        },
-        CastShape::Box {
-            half: v(0.4, 0.9, 0.4),
-        },
-    ];
-    let mut hits = 0;
-    for k in 0..600 {
-        let from = v(
-            rng.range(-200.0, 200.0),
-            rng.range(0.0, 9.0),
-            rng.range(-200.0, 200.0),
-        );
-        let to = from
-            + v(
-                rng.range(-30.0, 30.0),
-                rng.range(-4.0, 4.0),
-                rng.range(-30.0, 30.0),
+    for solids in venues() {
+        let (mut s, mut r) = (vec![], vec![]);
+        let grid = build(&solids, &mut s, &mut r);
+        let mut rng = Rng(31337);
+        let shapes = [
+            CastShape::Sphere { radius: 0.4 },
+            CastShape::Capsule {
+                radius: 0.4,
+                height: 1.8,
+            },
+            CastShape::Box {
+                half: v(0.4, 0.9, 0.4),
+            },
+        ];
+        let mut hits = 0;
+        for k in 0..600 {
+            let from = v(
+                rng.range(-200.0, 200.0),
+                rng.range(0.0, 9.0),
+                rng.range(-200.0, 200.0),
             );
-        let shape = shapes[k % 3];
-        let g = grid.shape_cast(shape, from, to, LAYER_ALL);
-        let b = shape_cast_solids(shape, from, to, LAYER_ALL, &solids);
-        assert_eq!(g, b, "{shape:?} {from:?} -> {to:?}");
-        hits += g.is_some() as usize;
+            let to = from
+                + v(
+                    rng.range(-30.0, 30.0),
+                    rng.range(-4.0, 4.0),
+                    rng.range(-30.0, 30.0),
+                );
+            let shape = shapes[k % 3];
+            let g = grid.shape_cast(shape, from, to, LAYER_ALL);
+            let b = shape_cast_solids(shape, from, to, LAYER_ALL, &solids);
+            assert_eq!(g, b, "{shape:?} {from:?} -> {to:?}");
+            hits += g.is_some() as usize;
+        }
+        assert!(hits > 100, "casts must hit: {hits}");
     }
-    assert!(hits > 100, "casts must hit: {hits}");
 }
 
 #[test]
@@ -358,33 +387,78 @@ fn triggers_report_enter_stay_exit_in_order() {
 
 #[test]
 fn trigger_grids_find_zones_like_a_scan() {
-    let zones: Vec<Solid> = (0..40)
+    let aligned: Vec<Solid> = (0..40)
         .map(|i| {
             let x = i as f32 * 5.0;
             Solid::new(Aabb::new(v(x, 0.0, 0.0), v(x + 3.0, 2.0, 3.0)), 1)
         })
         .collect();
+    // The same zones, every other one turned about its centre.
+    let turned: Vec<Solid> = aligned
+        .iter()
+        .enumerate()
+        .map(|(i, z)| {
+            if i % 2 == 0 {
+                return *z;
+            }
+            let angle = (10.0 + i as f32 * 3.0).to_radians();
+            Solid::yawed(z.aabb.center(), z.aabb.half(), angle, z.layer)
+        })
+        .collect();
+    let mut rng = Rng(5150);
+    let mut entered = 0;
+    for zones in [aligned, turned] {
+        let (mut s, mut r) = (vec![], vec![]);
+        let g = build(&zones, &mut s, &mut r);
+        let blank = TriggerEvent {
+            body: 0,
+            trigger: 0,
+            phase: TriggerPhase::Stay,
+        };
+        for _ in 0..120 {
+            let c = v(rng.range(-2.0, 200.0), 1.0, rng.range(-1.0, 4.0));
+            let body = Aabb::from_center_half(c, v(1.0, 1.0, 1.0));
+            let (mut a, mut b) = (TriggerTracker::<8>::new(), TriggerTracker::<8>::new());
+            a.begin_frame();
+            b.begin_frame();
+            a.track(1, &body, &zones, LAYER_ALL);
+            b.track_in(1, &body, &g, LAYER_ALL);
+            let (mut ea, mut eb) = ([blank; 8], [blank; 8]);
+            let (na, nb) = (a.end_frame(&mut ea), b.end_frame(&mut eb));
+            assert_eq!(ea[..na], eb[..nb], "{c:?}");
+            entered += na;
+        }
+    }
+    assert!(entered > 20, "bodies must enter zones: {entered}");
+}
+
+#[test]
+fn dynamics_follow_the_statics_when_turned() {
+    // A floor and a crate, each turned 20° about its own centre.
+    let a20 = 20.0f32.to_radians();
+    let statics = [Solid::yawed(v(2.0, -0.5, 2.0), v(2.0, 0.5, 2.0), a20, 1)];
+    let dynamics = [Solid::yawed(v(1.5, 0.5, 1.5), v(0.5, 0.5, 0.5), a20, 2)];
     let (mut s, mut r) = (vec![], vec![]);
-    let g = build(&zones, &mut s, &mut r);
-    let body = Aabb::from_center_half(v(52.0, 1.0, 1.0), v(1.0, 1.0, 1.0));
-    let (mut a, mut b) = (TriggerTracker::<8>::new(), TriggerTracker::<8>::new());
-    a.begin_frame();
-    b.begin_frame();
-    a.track(1, &body, &zones, LAYER_ALL);
-    b.track_in(1, &body, &g, LAYER_ALL);
-    let (mut ea, mut eb) = (
-        [TriggerEvent {
-            body: 0,
-            trigger: 0,
-            phase: TriggerPhase::Stay,
-        }; 8],
-        [TriggerEvent {
-            body: 0,
-            trigger: 0,
-            phase: TriggerPhase::Stay,
-        }; 8],
-    );
-    let (na, nb) = (a.end_frame(&mut ea), b.end_frame(&mut eb));
-    assert_eq!(ea[..na], eb[..nb]);
-    assert_eq!(na, 1);
+    let size = StaticWorld::size(&statics, 2.0).unwrap();
+    s.resize(size.starts, 0);
+    r.resize(size.refs, 0);
+    let world = World {
+        statics: StaticWorld::build(&statics, 2.0, &mut s, &mut r).unwrap(),
+        dynamics: &dynamics,
+    };
+    let down = |x: f32, z: f32, mask| world.raycast(v(x, 5.0, z), v(0.0, -1.0, 0.0), 10.0, mask);
+    let h = down(1.5, 1.5, LAYER_ALL).unwrap();
+    assert_eq!((h.index, h.t), (1, 4.0), "the crate is hit first");
+    let h = down(1.5, 1.5, 1).unwrap();
+    assert_eq!((h.index, h.t), (0, 5.0), "the mask skips the crate");
+    // The floor's bounds reach (4.4, 4.4); its turned footprint does not.
+    assert!(statics[0].aabb.contains(v(4.4, -0.5, 4.4)));
+    assert!(down(4.4, 4.4, LAYER_ALL).is_none());
+    let mut out = [0u16; 4];
+    let q = Aabb::from_center_half(v(4.4, -0.5, 4.4), v(0.1, 0.1, 0.1));
+    assert_eq!(world.overlap_aabb(&q, LAYER_ALL, &mut out), 0);
+    assert_eq!(world.overlap_bounds(&q, LAYER_ALL, &mut out), 1);
+    let q = Aabb::new(v(1.2, -0.5, 1.2), v(1.8, 0.5, 1.8));
+    assert_eq!(world.overlap_aabb(&q, LAYER_ALL, &mut out), 2);
+    assert_eq!(out[..2], [0, 1]);
 }

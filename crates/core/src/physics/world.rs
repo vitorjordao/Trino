@@ -4,7 +4,8 @@
 //! are reduced in a fixed order, ties go to the lowest index), so the grid
 //! answers exactly what a scan of the same slice would.
 //!
-//! - [`Solid`]: an [`Aabb`] plus a layer bit. A query carries a `mask`; a
+//! - [`Solid`]: an [`Aabb`] plus a layer bit, and the turn about Y of a
+//!   box ([`Yaw`]; `aabb` is then its bounds). A query carries a `mask`; a
 //!   solid takes part when `solid.layer & mask != 0` ([`LAYER_ALL`] = all).
 //! - [`StaticWorld`]: a uniform XZ grid over a slice of level solids, built
 //!   once (at load, or from a baked scene) into two caller-owned `u16`
@@ -20,9 +21,11 @@
 
 use super::controller::{RampDir, SurfaceKind};
 use super::convex::{Convex, one_way_takes};
+use super::penetration::box_vs_box;
+use super::yaw::{Yaw, absf};
 use super::{Aabb, RayHit, ray_box};
 use crate::math::Vec3;
-use crate::math3d::{sqrt, to_i32};
+use crate::math3d::{cos, sin, sqrt, to_i32};
 
 /// Every layer: the mask of a query that ignores layers.
 pub const LAYER_ALL: u16 = 0xFFFF;
@@ -32,13 +35,22 @@ pub const LAYER_ALL: u16 = 0xFFFF;
 /// [`CharacterController`](super::CharacterController), rays, overlaps and
 /// shape casts: a ramp is its wedge everywhere (issue #115), a one-way box
 /// stops casts that start above it and is its box to a (motionless)
-/// overlap.
+/// overlap. A box turned about Y carries its [`Yaw`]: rays, shape casts,
+/// overlaps and triggers see its real faces, and everything else (the grid,
+/// the controller) its bounds, `aabb` (Physics 2.2, issue #181).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Solid {
+    /// The solid's bounds: its box when it is not turned, the turned box's
+    /// bounding box when [`yaw`](Solid::yaw) is set. The grid, the
+    /// controller and everything that does not know about turns read it.
     pub aabb: Aabb,
     /// Layer bits (a solid usually has one set).
     pub layer: u16,
     pub kind: SurfaceKind,
+    /// The turn about Y of a box (Physics 2.2): [`Yaw::NONE`] for every
+    /// other solid. Rays, shape casts, overlaps and triggers test the real
+    /// box, cut by `aabb` (ADR 0035 §17).
+    pub yaw: Yaw,
 }
 
 impl Solid {
@@ -47,6 +59,7 @@ impl Solid {
             aabb,
             layer,
             kind: SurfaceKind::Solid,
+            yaw: Yaw::NONE,
         }
     }
 
@@ -55,6 +68,7 @@ impl Solid {
             aabb,
             layer,
             kind: SurfaceKind::OneWay,
+            yaw: Yaw::NONE,
         }
     }
 
@@ -63,12 +77,70 @@ impl Solid {
             aabb,
             layer,
             kind: SurfaceKind::Ramp(dir),
+            yaw: Yaw::NONE,
         }
+    }
+
+    /// A box of half extents `half` around `center`, turned by `yaw`
+    /// radians about Y in the sense of `transform.rot.y` (local X goes to
+    /// `(cos, 0, -sin)`). Its `aabb` is the turned box's bounding box. A
+    /// quarter turn is an aligned box with the halves swapped.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn yawed(center: Vec3, half: Vec3, yaw: f32, layer: u16) -> Solid {
+        let (y, hx, hz) = Yaw::fold(cos(yaw), -sin(yaw), half.x, half.z);
+        let h = if y.is_none() {
+            Vec3::new(hx, half.y, hz)
+        } else {
+            let (ex, ez) = y.bounds_half();
+            Vec3::new(ex, half.y, ez)
+        };
+        Solid {
+            aabb: Aabb::from_center_half(center, h),
+            layer,
+            kind: SurfaceKind::Solid,
+            yaw: y,
+        }
+    }
+
+    /// This solid turned by `yaw`, whose halves are the box's own: the
+    /// bounds are recomputed around `aabb`'s centre, keeping its Y range.
+    /// [`Yaw::NONE`] leaves the solid as it is, and so does a ramp (its
+    /// slope turns to the nearest world direction, ADR 0035 §4).
+    pub fn with_yaw(mut self, yaw: Yaw) -> Solid {
+        if matches!(self.kind, SurfaceKind::Ramp(_)) {
+            return self;
+        }
+        if !yaw.is_none() {
+            let c = self.aabb.center();
+            let (ex, ez) = yaw.bounds_half();
+            let ey = self.aabb.half().y;
+            self.aabb = Aabb::from_center_half(c, Vec3::new(ex, ey, ez));
+        }
+        self.yaw = yaw;
+        self
+    }
+
+    /// Is it a box turned off the axes?
+    #[inline]
+    pub fn is_yawed(&self) -> bool {
+        !self.yaw.is_none()
     }
 
     #[inline]
     pub(crate) fn takes(&self, mask: u16) -> bool {
         self.layer & mask != 0
+    }
+
+    /// Does `q` overlap it as a trigger zone? Its box, whatever its kind
+    /// (a ramp-kind solid used as a zone is not a wedge, as before turned
+    /// boxes), exact when the box is turned. Touching does not overlap.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub(crate) fn overlaps_zone(&self, q: &Aabb) -> bool {
+        if self.is_yawed() {
+            self.overlaps_aabb(q)
+        } else {
+            self.aabb.overlaps(q)
+        }
     }
 
     /// Does `q` overlap it? A ramp is its wedge, any other kind its box.
@@ -77,6 +149,9 @@ impl Solid {
     pub fn overlaps_aabb(&self, q: &Aabb) -> bool {
         if !self.aabb.overlaps(q) {
             return false;
+        }
+        if self.is_yawed() {
+            return yaw_overlap(&self.aabb, &self.yaw, q) > 0.0;
         }
         let SurfaceKind::Ramp(dir) = self.kind else {
             return true;
@@ -112,8 +187,21 @@ impl Solid {
     /// distance, ramps as their wedge)?
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn overlaps_shape(&self, shape: CastShape, c: Vec3) -> bool {
-        if !shape.bounds(c).overlaps(&self.aabb) {
+        let bounds = shape.bounds(c);
+        if !bounds.overlaps(&self.aabb) {
             return false;
+        }
+        if self.is_yawed() {
+            return match shape {
+                CastShape::Box { .. } => yaw_overlap(&self.aabb, &self.yaw, &bounds) > 0.0,
+                _ => {
+                    let m = self.aabb.center();
+                    shape.overlaps(
+                        self.yaw.to_local(m.x, m.z, c),
+                        &self.yaw.local_box(&self.aabb),
+                    )
+                }
+            };
         }
         match self.kind {
             SurfaceKind::Ramp(dir) => match shape {
@@ -128,6 +216,21 @@ impl Solid {
             _ => shape.overlaps(c, &self.aabb),
         }
     }
+}
+
+/// The smaller of the overlaps of `q` and the turned box (`bounds`, `yaw`)
+/// over the box's two turned axes: the bounds test already separated on X,
+/// Y and Z, so `> 0` is "they overlap" (touching does not).
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub(crate) fn yaw_overlap(bounds: &Aabb, yaw: &Yaw, q: &Aabb) -> f32 {
+    let (c, h) = (bounds.center(), q.half());
+    let q = q.center();
+    let (dx, dz) = (q.x - c.x, q.z - c.z);
+    let ((ax, az), (hx, hz)) = (yaw.axis(), yaw.half());
+    let a = absf(az);
+    let ou = hx + (h.x * ax + h.z * a) - absf(dx * ax + dz * az);
+    let ow = hz + (h.x * a + h.z * ax) - absf(-dx * az + dz * ax);
+    if ou < ow { ou } else { ow }
 }
 
 /// What an overlap query tests a solid against (one compiled query for
@@ -360,7 +463,7 @@ impl<'a> StaticWorld<'a> {
 
     /// Visit each solid whose cells meet `q` once, in cell order.
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
-    fn candidates(&self, q: &Aabb, mut f: impl FnMut(usize)) {
+    pub(super) fn candidates(&self, q: &Aabb, mut f: impl FnMut(usize)) {
         let (qx0, qx1, qz0, qz1) = span(q, self.ox, self.oz, self.inv, self.nx, self.nz);
         for z in qz0..=qz1 {
             for x in qx0..=qx1 {
@@ -740,6 +843,25 @@ pub enum CastShape {
 }
 
 impl CastShape {
+    /// The shape grown by `e` on every side: a sphere's or a capsule's
+    /// radius plus `e` (its segment unchanged), a box's half extents plus `e`.
+    /// What a body's `e`-wide skin is made of: a query with the grown shape
+    /// reports what the body merely touches, or is within `e` of (a box
+    /// turned off the axes is `e·(cos θ + sin θ) <= 1.42 e` clear at its
+    /// face).
+    pub fn grown(&self, e: f32) -> CastShape {
+        match *self {
+            CastShape::Sphere { radius } => CastShape::Sphere { radius: radius + e },
+            CastShape::Capsule { radius, height } => CastShape::Capsule {
+                radius: radius + e,
+                height: height + 2.0 * e,
+            },
+            CastShape::Box { half } => CastShape::Box {
+                half: half + Vec3::new(e, e, e),
+            },
+        }
+    }
+
     /// Bounding box with the shape centered at `c`.
     pub fn bounds(&self, c: Vec3) -> Aabb {
         let half = match *self {
@@ -800,13 +922,16 @@ pub struct ShapeHit {
     pub fraction: f32,
     /// Which solid (statics, then dynamics).
     pub index: usize,
-    /// Contact normal, pointing out of the solid (zero when `inside`).
+    /// Contact normal, pointing out of the solid. When `inside` it is the
+    /// way out: away from the closest point for a sphere or a capsule (zero
+    /// when its centre is on the surface itself), the nearest face for a box
+    /// (the direction [`Solid::penetration`] pushes along).
     pub normal: Vec3,
     /// The shape already overlapped the solid at `from`.
     pub inside: bool,
 }
 
-fn clamp3(p: Vec3, b: &Aabb) -> Vec3 {
+pub(crate) fn clamp3(p: Vec3, b: &Aabb) -> Vec3 {
     Vec3::new(
         // A box with min past max (damaged data) must not panic.
         crate::math::clamp_or(p.x, b.min.x, b.max.x),
@@ -855,12 +980,15 @@ pub fn shape_cast_solids(
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 fn cast_solid(shape: CastShape, from: Vec3, to: Vec3, s: &Solid, index: usize) -> Option<ShapeHit> {
     match s.kind {
+        SurfaceKind::Solid if s.is_yawed() => cast_yawed(shape, from, to, s, index),
         SurfaceKind::Solid => cast_one(shape, from, to, &s.aabb, index),
         SurfaceKind::OneWay => {
-            if one_way_takes(&shape, from, s.aabb.max.y) {
-                cast_one(shape, from, to, &s.aabb, index)
-            } else {
+            if !one_way_takes(&shape, from, s.aabb.max.y) {
                 None
+            } else if s.is_yawed() {
+                cast_yawed(shape, from, to, s, index)
+            } else {
+                cast_one(shape, from, to, &s.aabb, index)
             }
         }
         SurfaceKind::Ramp(dir) => cast_convex(
@@ -871,6 +999,103 @@ fn cast_solid(shape: CastShape, from: Vec3, to: Vec3, s: &Solid, index: usize) -
             index,
         ),
     }
+}
+
+/// Inclusive overlap.
+pub(crate) fn touches(a: &Aabb, b: &Aabb) -> bool {
+    a.min.x <= b.max.x
+        && b.min.x <= a.max.x
+        && a.min.y <= b.max.y
+        && b.min.y <= a.max.y
+        && a.min.z <= b.max.z
+        && b.min.z <= a.max.z
+}
+
+/// `shape` cast against a box turned about Y (a solid or a one-way box,
+/// ADR 0035 §18). A cast whose swept bounds do not touch the solid's
+/// bounds is refused first: the grid lists a solid by its bounds, so the
+/// scan and the grid must refuse the same casts. A round shape is a Y
+/// capsule in the box's frame too, so it is [`cast_one`] there, its normal
+/// turned back. A box is swept over the five separating axes two boxes
+/// that share Y have (Y, X, Z and the turned pair), like
+/// `Convex::box_cast`: the entry is the latest over the axes, the first
+/// axis in that order winning ties.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn cast_yawed(shape: CastShape, from: Vec3, to: Vec3, s: &Solid, index: usize) -> Option<ShapeHit> {
+    if !touches(&shape.bounds(from).union(&shape.bounds(to)), &s.aabb) {
+        return None;
+    }
+    let (c, y) = (s.aabb.center(), s.yaw);
+    let CastShape::Box { half } = shape else {
+        let local = y.local_box(&s.aabb);
+        let mut h = cast_one(
+            shape,
+            y.to_local(c.x, c.z, from),
+            y.to_local(c.x, c.z, to),
+            &local,
+            index,
+        )?;
+        h.normal = y.dir_to_world(h.normal);
+        return Some(h);
+    };
+    let delta = to - from;
+    let len = sqrt(delta.dot(delta));
+    let hit = |t: f32, normal: Vec3, inside: bool| ShapeHit {
+        t,
+        fraction: if len > 1e-9 { t / len } else { 0.0 },
+        index,
+        normal,
+        inside,
+    };
+    if s.overlaps_shape(shape, from) {
+        return Some(hit(0.0, box_vs_box(s, half, from).0, true));
+    }
+    if len <= 1e-9 {
+        return None;
+    }
+    let dir = delta * (1.0 / len);
+    let d = from - c;
+    let ((ax, az), (hx, hz)) = (y.axis(), y.half());
+    let (a, bh) = (absf(az), s.aabb.half());
+    // (normal, radius sum, centre offset, speed) per axis.
+    let u = Vec3::new(ax, 0.0, az);
+    let w = Vec3::new(-az, 0.0, ax);
+    let axes = [
+        (Vec3::new(1.0, 0.0, 0.0), half.x + bh.x),
+        (Vec3::new(0.0, 1.0, 0.0), half.y + bh.y),
+        (Vec3::new(0.0, 0.0, 1.0), half.z + bh.z),
+        (u, half.x * ax + half.z * a + hx),
+        (w, half.x * a + half.z * ax + hz),
+    ];
+    let (mut t_in, mut t_out, mut normal) = (f32::NEG_INFINITY, f32::INFINITY, Vec3::ZERO);
+    for (n, r) in axes {
+        let (p, v) = (d.dot(n), dir.dot(n));
+        if absf(v) < PARALLEL {
+            if absf(p) >= r {
+                return None;
+            }
+            continue;
+        }
+        let (enter, exit, out) = if v > 0.0 {
+            ((-r - p) / v, (r - p) / v, -n)
+        } else {
+            ((r - p) / v, (-r - p) / v, n)
+        };
+        if enter > t_in {
+            t_in = enter;
+            normal = out;
+        }
+        if exit < t_out {
+            t_out = exit;
+        }
+        if t_in >= t_out {
+            return None;
+        }
+    }
+    // The swept box meets the solid's interior over (t_in, t_out): a cast
+    // that starts touching and moves along or away from the face has
+    // `t_out <= 0` or no overlap at all, and is free (ADR 0035 §18).
+    (t_in <= len && t_out > 0.0).then(|| hit(if t_in > 0.0 { t_in } else { 0.0 }, normal, false))
 }
 
 /// `shape` from `from` to `to` against a convex polytope `build(seg)`
@@ -899,11 +1124,14 @@ pub(crate) fn cast_convex(
         inside,
     };
     match shape {
-        CastShape::Box { half } => match build(0.0).box_cast(from, half, dir, len) {
-            Err(()) => Some(hit(0.0, Vec3::ZERO, true)),
-            Ok(_) if len <= 1e-9 => None,
-            Ok(h) => h.map(|(t, n)| hit(t, n, false)),
-        },
+        CastShape::Box { half } => {
+            let cv = build(0.0);
+            match cv.box_cast(from, half, dir, len) {
+                Err(()) => Some(hit(0.0, cv.push_box(from, half).0, true)),
+                Ok(_) if len <= 1e-9 => None,
+                Ok(h) => h.map(|(t, n)| hit(t, n, false)),
+            }
+        }
         _ => {
             let (r, seg) = shape.round();
             let cv = build(seg);
@@ -961,7 +1189,8 @@ fn cast_one(shape: CastShape, from: Vec3, to: Vec3, b: &Aabb, index: usize) -> O
     if shape.overlaps(from, b) {
         // Out of the solid along the shortest way: from the closest point.
         let n = match shape {
-            CastShape::Box { .. } => Vec3::ZERO,
+            // The nearest face, as `penetration` takes it.
+            CastShape::Box { half } => box_vs_box(&Solid::new(*b, 0), half, from).0,
             _ => {
                 let (_, g) = shape.round_vs(b);
                 normalize_or_zero(from - clamp3(from, &g))
@@ -975,13 +1204,73 @@ fn cast_one(shape: CastShape, from: Vec3, to: Vec3, b: &Aabb, index: usize) -> O
     match shape {
         CastShape::Box { half } => {
             let grown = Aabb::new(b.min - half, b.max + half);
-            ray_box(from, dir, len, &grown).map(|(t, n)| hit(t, n, false))
+            sweep_open(from, dir, len, &grown).map(|(t, n)| hit(t, n, false))
         }
         _ => {
             let (r, g) = shape.round_vs(b);
             sphere_vs_box(from, r, dir, len, &g).map(|(t, n)| hit(t, n, false))
         }
     }
+}
+
+/// A sphere's tangent graze is not a contact: the squared chord below which
+/// a sphere that only touches an edge or a corner is not hit, as a fraction
+/// of `r²` (a depth of ~5e-9 r).
+const GRAZE: f32 = 1e-8;
+
+/// A direction component below this is parallel to the face or axis it is
+/// tested against: the cast neither enters nor leaves through it, it only
+/// asks whether the start is inside its slab. One value for every cast path
+/// (aligned boxes, turned boxes, ramps and mesh triangles), so a box at yaw
+/// 0 and the same box turned a hair answer alike; it also swallows the
+/// rounding of a direction that is meant to lie along a face (the core's
+/// `sqrt` is off by up to 5e-6, and a unit axis `ax` of a face is too).
+pub(crate) const PARALLEL: f32 = 1e-6;
+
+/// Slab test of one box for a cast (ADR 0035 §18): the earliest `t` in
+/// `0 ..= limit` at which a point moving along `dir` from `origin` is
+/// inside `b`'s **open** interior, with the face normal it enters through
+/// (zero when it starts inside). A start exactly on a face that moves along
+/// it or away from it never enters the interior: `None`. Moving into it
+/// from the face is `t = 0` with that face's normal.
+fn sweep_open(origin: Vec3, dir: Vec3, limit: f32, b: &Aabb) -> Option<(f32, Vec3)> {
+    let (mut t_in, mut t_out, mut normal) = (f32::NEG_INFINITY, f32::INFINITY, Vec3::ZERO);
+    for axis in 0..3 {
+        let (o, d, min, max, unit) = match axis {
+            0 => (origin.x, dir.x, b.min.x, b.max.x, Vec3::new(1.0, 0.0, 0.0)),
+            1 => (origin.y, dir.y, b.min.y, b.max.y, Vec3::new(0.0, 1.0, 0.0)),
+            _ => (origin.z, dir.z, b.min.z, b.max.z, Vec3::new(0.0, 0.0, 1.0)),
+        };
+        if absf(d) < PARALLEL {
+            if o <= min || o >= max {
+                return None;
+            }
+            continue;
+        }
+        let (mut t0, mut t1) = ((min - o) / d, (max - o) / d);
+        let mut sign = -1.0;
+        if t0 > t1 {
+            core::mem::swap(&mut t0, &mut t1);
+            sign = 1.0;
+        }
+        if t0 > t_in {
+            t_in = t0;
+            normal = unit * sign;
+        }
+        t_out = t_out.min(t1);
+        if t_in >= t_out {
+            return None;
+        }
+    }
+    if t_in > limit || t_out <= 0.0 {
+        return None;
+    }
+    // Never `-0.0`: entering a face exactly at the start is `t = 0`.
+    Some(if t_in >= 0.0 {
+        (if t_in > 0.0 { t_in } else { 0.0 }, normal)
+    } else {
+        (0.0, Vec3::ZERO)
+    })
 }
 
 /// A sphere of radius `r` centered `c`, moving along `dir` (normalized)
@@ -994,7 +1283,7 @@ fn sphere_vs_box(c: Vec3, r: f32, dir: Vec3, limit: f32, b: &Aabb) -> Option<(f3
     let found = core::cell::Cell::new(false);
     let take = |t: f32| {
         if (0.0..=best.get()).contains(&t) {
-            best.set(t);
+            best.set(if t > 0.0 { t } else { 0.0 });
             found.set(true);
         }
     };
@@ -1009,7 +1298,7 @@ fn sphere_vs_box(c: Vec3, r: f32, dir: Vec3, limit: f32, b: &Aabb) -> Option<(f3
         g
     };
     for a in 0..3 {
-        if let Some((t, _)) = ray_box(c, dir, best.get(), &e(a)) {
+        if let Some((t, _)) = sweep_open(c, dir, best.get(), &e(a)) {
             take(t);
         }
     }
@@ -1031,7 +1320,9 @@ fn sphere_vs_box(c: Vec3, r: f32, dir: Vec3, limit: f32, b: &Aabb) -> Option<(f3
                 }
                 let hb = o1 * v1 + o2 * v2;
                 let disc = hb * hb - a2 * (o1 * o1 + o2 * o2 - r * r);
-                if disc < 0.0 {
+                // A tangent graze (the sphere's surface meeting the edge
+                // without entering it) is not a contact.
+                if disc <= GRAZE * r * r * a2 {
                     continue;
                 }
                 let t = (-hb - sqrt(disc)) / a2;
@@ -1049,7 +1340,7 @@ fn sphere_vs_box(c: Vec3, r: f32, dir: Vec3, limit: f32, b: &Aabb) -> Option<(f3
                 let oc = c - Vec3::new(cx, cy, cz);
                 let hb = oc.dot(dir);
                 let disc = hb * hb - (oc.dot(oc) - r * r);
-                if disc >= 0.0 {
+                if disc > GRAZE * r * r {
                     take(-hb - sqrt(disc));
                 }
             }
@@ -1139,7 +1430,7 @@ impl<const N: usize> TriggerTracker<N> {
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn track(&mut self, body: u16, aabb: &Aabb, triggers: &[Solid], mask: u16) {
         for (i, t) in triggers.iter().enumerate() {
-            if t.takes(mask) && t.aabb.overlaps(aabb) {
+            if t.takes(mask) && t.overlaps_zone(aabb) {
                 self.touch(body, i as u16);
             }
         }
@@ -1300,6 +1591,20 @@ pub fn raycast_solids(
 /// slope, entered through the slope with the slope's normal).
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub(crate) fn ray_solid(origin: Vec3, dir: Vec3, limit: f32, s: &Solid) -> Option<(f32, Vec3)> {
+    if s.is_yawed() {
+        // The bounds reject (and cut: a turned box a ulp outside its bounds
+        // is never hit, so the grid, which lists the solid by its bounds,
+        // answers what a scan does), then the slab test in the box's frame.
+        let (tb, _) = ray_box(origin, dir, limit, &s.aabb)?;
+        let c = s.aabb.center();
+        let (t, n) = ray_box(
+            s.yaw.to_local(c.x, c.z, origin),
+            s.yaw.dir_to_local(dir),
+            limit,
+            &s.yaw.local_box(&s.aabb),
+        )?;
+        return Some((if t > tb { t } else { tb }, s.yaw.dir_to_world(n)));
+    }
     let SurfaceKind::Ramp(rd) = s.kind else {
         return ray_box(origin, dir, limit, &s.aabb);
     };

@@ -519,7 +519,8 @@ impl SceneNode {
 ///   (v9, issue #115) and the physics section the environment's last
 ///   8 bytes point to (u32 offset into the data table, u32 length; 0 = none):
 ///   every cell's solids, triggers, mesh colliders and grid
-///   (`physics::BakedPhysics`)
+///   (`physics::BakedPhysics`; v10: its header counts the boxes turned
+///   about Y and a table of their turns ends it)
 /// ```
 ///
 /// [`BakedScene::parse`] validates everything up front (bounds, UTF-8), so
@@ -535,15 +536,19 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// colliders and the character component. v8: then their semantic slot
 /// colors, palette and high-contrast outline (56 bytes, issue #96). v9:
 /// the environment ends with where the physics section is (8 bytes,
-/// issue #115): every cell's solids and their grid, baked. v8 blobs still
-/// load (no section: the physics is gathered and gridded at load, as
-/// before); older ones are refused: rebake the scene.
-pub const TSCN_VERSION: u16 = 9;
+/// issue #115): every cell's solids and their grid, baked. v10: the
+/// section's header counts the boxes turned about Y and a table of their
+/// turns follows the section's `u16` table (issue #181, ADR 0035 §20); the
+/// layout is otherwise v9's. v9 blobs load (no turned boxes: their boxes
+/// keep the bounds they were baked with) and v8 blobs still load (no
+/// section: the physics is gathered and gridded at load, as before); older
+/// ones are refused: rebake the scene.
+pub const TSCN_VERSION: u16 = 10;
 pub const TSCN_HEADER: usize = 12;
 pub const TSCN_ENV_BYTES: usize = TSCN_ENV_V8_BYTES + TSCN_ENV_PHYSICS_BYTES;
 /// The environment of a v8 blob (read by the migration in `parse`).
 pub const TSCN_ENV_V8_BYTES: usize = 68 + TSCN_ENV_SHADOW_BYTES;
-/// The physics section's (offset, length) at the end of the environment (v9).
+/// The physics section's (offset, length) at the end of the environment (v9+).
 pub const TSCN_ENV_PHYSICS_BYTES: usize = 8;
 /// The shadows block at the end of the environment (v5).
 pub const TSCN_ENV_SHADOW_BYTES: usize = 16;
@@ -593,7 +598,7 @@ pub enum SceneError {
     Truncated,
     /// A string reference points outside the table or is not UTF-8.
     BadString,
-    /// The physics section (v9) is damaged.
+    /// The physics section (v9, v10) is damaged.
     BadPhysics,
 }
 
@@ -681,10 +686,11 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
         return Err(SceneError::BadMagic);
     }
     let version = u16::from_le_bytes([bytes[4], bytes[5]]);
-    // The migration (ADR 0005 §3): a v8 blob is a v9 one without the
-    // physics section's pointer.
+    // The migration (ADR 0005 §3): a v9 blob is a v10 one without turned
+    // boxes (its section's reserved field is 0), a v8 blob is a v9 one
+    // without the physics section's pointer.
     let env = match version {
-        TSCN_VERSION => TSCN_ENV_BYTES,
+        TSCN_VERSION | 9 => TSCN_ENV_BYTES,
         8 => TSCN_ENV_V8_BYTES,
         _ => return Err(SceneError::UnsupportedVersion(version)),
     };
@@ -749,7 +755,7 @@ impl<'a> TscnView<'a> {
         self.node_count
     }
 
-    /// The baked physics section (v9), if any.
+    /// The baked physics section (v9, v10), if any.
     pub fn physics(&self) -> Option<crate::physics::BakedPhysics<'a>> {
         tscn_physics(self.bytes, self.env, self.strings)
             .ok()
@@ -1320,7 +1326,7 @@ mod tests {
         b.extend_from_slice(&512u16.to_le_bytes());
         f(&mut b, &[30.0]);
         b.extend_from_slice(&[90, 0, 0, 0, 10, 20, 30, 120]);
-        b.extend_from_slice(&[0; 8]); // no physics section (v9)
+        b.extend_from_slice(&[0; 8]); // no physics section
         assert_eq!(b.len(), TSCN_HEADER + TSCN_ENV_BYTES);
         // name "a/door" @0 (6), tags "door\nx" @6 (6)
         for v in [0u32, 6, 6, 6] {

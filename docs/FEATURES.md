@@ -175,7 +175,9 @@ and overlaps with layer masks, sphere/capsule/box casts exact against boxes, ram
 triangle meshes, `TriggerTracker` (Enter/Stay/Exit), and `CharacterController<S>` with
 steps, snap-down, slopes, one-way and moving platforms, coyote time and jump buffering,
 in `f32` or the Q16.16 `Fx`. Mesh colliders bake from the manifest (`collision = ...`)
-to `TCOL`; `CellWorld` streams physics per portal cell.
+to `TCOL`; `CellWorld` streams physics per portal cell. A box turned about Y is exact in
+rays, casts, overlaps and triggers (a tilted one collides as its bounds), and
+`penetration` says how deep a shape overlaps a solid or mesh and which way is out.
 
 | | PC | Web | N64 | 3DS |
 |---|---|---|---|---|
@@ -185,7 +187,7 @@ to `TCOL`; `CellWorld` streams physics per portal cell.
 Read more: [ARCHITECTURE.md](ARCHITECTURE.md#physics-issue-66-adr-0035),
 [PLATFORMS.md](PLATFORMS.md#physics-on-each-platform-adr-0035),
 [ADR 0035](adr/0035-physics-2.md); the worked example
-`scenes/physics_playground.scene.ron`; `cargo xtask physics check|query|layers`.
+`scenes/physics_playground.scene.ron`; `cargo xtask physics check|query|layers` (`query --penetration` too).
 
 ## Audio
 

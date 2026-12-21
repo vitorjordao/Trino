@@ -67,7 +67,7 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     f32s(&mut out, &[s.distance]);
     out.extend_from_slice(&[s.softness, 0, 0, 0]);
     rgba(&mut out, s.color);
-    // The physics section's (offset, length), patched at the end (v9).
+    // The physics section's (offset, length), patched at the end (v9+).
     let physics_at = out.len();
     out.extend_from_slice(&[0; 8]);
     debug_assert_eq!(out.len(), TSCN_HEADER + TSCN_ENV_BYTES);
@@ -281,7 +281,7 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
         );
         debug_assert_eq!(out.len() - start, TSCN_NODE_BYTES);
     }
-    // Physics (v9, issue #115): every cell's solids, triggers and mesh
+    // Physics (v9, issue #115; v10 adds the turned boxes, #181): every cell's solids, triggers and mesh
     // colliders, gridded by the core's own code (what a v8 load did).
     let nodes: Vec<_> = items
         .iter()

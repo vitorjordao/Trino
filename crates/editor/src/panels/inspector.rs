@@ -89,6 +89,13 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     // project's layers.
     let collision_models: Vec<String> = app.project.collision_models();
     let layer_names: Vec<String> = app.lib.physics.layers.clone();
+    // The path the entity's collider takes under its world matrix.
+    let collider_path = app
+        .doc
+        .scene
+        .draw_name(path)
+        .and_then(|n| app.resolved.items.iter().find(|i| i.name == n))
+        .and_then(|i| i.collider.map(|c| (c.path(&i.matrix), i.matrix)));
     // Animation graphs (issue #65): name, model, states and parameters.
     let graphs: Vec<(String, trino_scene::anim::AnimGraphDef)> =
         trino_scene::anim::graph_files(&app.project.root)
@@ -800,6 +807,11 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                             }
                         });
                 });
+                if let Some((p, matrix)) = collider_path {
+                    let (text, warn) = crate::viewport::path_label(p, &matrix);
+                    let color = if warn { c::WARN } else { c::TEXT_WEAK };
+                    ui.label(RichText::new(text).color(color).small());
+                }
                 if matches!(col.shape, ShapeDef::Box { .. }) {
                     theme::prop(ui, "One-way", |ui| {
                         ui.checkbox(&mut col.one_way, "solid from above")

@@ -215,7 +215,9 @@ fn draw_mesh(mesh: &Mesh) {
 /// outline, the environment, shadows and receivers. `BakedScene` borrows `'static` (console blobs are), so the
 /// input is leaked for the call and freed after every view is gone.
 fn physics_section(view: &trino_core::scene::TscnView) {
-    use trino_core::physics::{self, CellPart, CellWorld, LAYER_ALL, Solid};
+    use trino_core::physics::{
+        self, CastShape, CellPart, CellWorld, LAYER_ALL, Penetration, Solid,
+    };
     let blank = Solid::new(trino_core::Aabb::EMPTY, 0);
     let (mut solids, mut sc) = (vec![blank; 256], vec![0u8; 256]);
     let (mut triggers, mut tc) = (vec![blank; 64], vec![0u8; 64]);
@@ -252,6 +254,28 @@ fn physics_section(view: &trino_core::scene::TscnView) {
                     LAYER_ALL,
                     &mut out,
                 ));
+                // Physics 2.2 (issue #181): the turned boxes a v10 section
+                // decodes meet a capsule cast and a penetration query.
+                let capsule = CastShape::Capsule {
+                    radius: 0.3,
+                    height: 1.2,
+                };
+                keep(w.shape_cast(
+                    capsule,
+                    Vec3::new(-60.0, 1.0, 0.0),
+                    Vec3::new(60.0, 1.0, 0.0),
+                    LAYER_ALL,
+                ));
+                let mut pen = [Penetration {
+                    index: 0,
+                    normal: Vec3::ZERO,
+                    depth: 0.0,
+                }; 8];
+                for k in 0..8 {
+                    let c = Vec3::new(k as f32 * 12.0 - 12.0, 1.0, 0.0);
+                    keep(w.penetration(capsule, c, LAYER_ALL, &mut pen));
+                    keep(physics::deepest(&pen));
+                }
             }
         }
     }
@@ -288,8 +312,8 @@ pub fn tscn(data: &[u8]) {
                 keep(node.semantic());
                 keep(node.outline());
             }
-            // v9's physics section (issue #115): decoded and queried, and
-            // the v8 path's gather and grid over the same nodes.
+            // v9's and v10's physics section (issues #115, #181): decoded and
+            // queried, and the v8 path's gather and grid over the same nodes.
             physics_section(&scene.view());
             keep(scene.find("player"));
         }

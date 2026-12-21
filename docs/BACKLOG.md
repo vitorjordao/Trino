@@ -575,6 +575,31 @@ Not done (ADR 0042 §4): the consoles draw no dynamic meshes yet (P2 above).
 Not done (ADR 0041 › Limits): two physical 3DS units, a real Internet session, a physical
 flashcart; late spectators; a portable Solid Eleven snapshot.
 
+## Done — physics 2.2: turned boxes exact in every query, penetration, TSCN v10 (2026-12-21, branch `feat/physics-obb`, GitHub #181, ADR 0035 §16–§24)
+
+| Item | Evidence |
+|---|---|
+| `Yaw`, `box_turn`, `Solid::yaw` (44 bytes), `Solid::yawed`/`with_yaw`; `Solid::aabb` stays the bounds | `physics_yaw.rs` (17); the five older hashes did not move (`0xba581be1`, `0xffa322c7`, `0x49c8ac0d`, `0x5d3c8f29`, `0x9974afd8`) |
+| Rays, overlaps, triggers, shape casts exact against a turned box; grid = scan on turned venues | `physics_yaw.rs`, `physics_world.rs`, `physics_casts.rs`, `physics_cells.rs` (both venues) |
+| `penetration` on solids (sphere, Y-capsule, box; ramps; one-way never) and meshes (a front triangle first, else the nearest way out of a closed mesh); `deepest`; the cookbook's resolve loop, which says when a body is pinched | `physics_penetration.rs` (20: thin closed slabs and planks from both sides, a one-sided floor, a concave corner, pinched bodies; tolerances `depth + 2e-6` / `depth - 1e-4`) |
+| TSCN v10: the section stores the turns; v9 and v8 load (a real v9 blob too); a damaged table is `BadYaw`, a non-unit, non-folded or negative-half turn or a turned ramp has its own error | `physics_cells.rs` (5 new), `scene_physics.rs` (3 new: the v9 bytes pinned, v9 blob, showcase baked = gathered), `scene_nodes.rs` (the damaged fuzz seeds, the real v9 blob), the fuzz target and seeds |
+| `Collider::path`; `physics check` paths and exact turned overlaps; `physics query --penetration`; the editor's turned prisms and Inspector line (the angle as authored, and the folded one when a box is turned past 45°) | `physics_cli.rs` (4 new), `turned_colliders_draw_turned`, `the_inspector_shows_the_authored_angle_of_a_box_turned_past_45_degrees` |
+| Self-test: the turned venue (`PHYSICS_YAW_HASH` `0x3c33356c`, `TRINO_PHYSICS_YAW_COST:`) and turned casts and penetrations (`PHYSICS_YAW_CAST_HASH` `0xb0da1865`) | `engine_checks.rs::physics_steps_pin_the_turned_venue_and_casts_on_pc`; PC only |
+
+Deviations from the issue and the plan:
+
+- "in `f32` and `Fx`": the queries are `f32` only, before and after; the controller (the only `Fx` consumer) keeps the bounds. Nothing is in `Fx` (ADR §18, §24).
+- "yawed (or fully oriented)": yawed. Tilted boxes are reported by `physics check` (a warning).
+- "the hash is pinned on every target": pinned from the PC run only; not yet reproduced in ares or Azahar. `PHYSICS_YAW_CAST_HASH` runs where the other casts run (not on the N64).
+- "pushed out along the shortest axis": per solid, exactly; overlapping solids are resolved by the game's loop (deepest first).
+- Plan corrections found while implementing: the box-cast axis order is X, Y, Z (the plan's text said Y, X, Z); the core's `sin`/`cos` are ~1e-3 off, so analytic tests use 2e-3 and 5e-3; a "tie on Y" at 45° cannot be exact, so the test uses a strictly shallowest Y plus the symmetric ±w tie; a move by exactly `depth` only touches (tests move by `depth + 2e-6`, measured: the window is 1.8e-7 above and 1.3e-5 below); the plan's 2 000 random draws gave too few hits (4 000); `with_yaw` ignores ramps; the editor test is a plain unit test of the gizmo's pure parts, not a GPU harness.
+
+Review rework (the independent review of the first version): mesh penetration no longer picks the far face of a thin closed mesh (ADR §19); a cast that starts in exact contact hits only when it moves into the face, one rule for the aligned and the turned path (§18); the v10 reader refuses turns the writer never writes (§20); a ramp-kind trigger zone is its box again (§18); the tools show the authored angle (§22); the approximations of `sin`/`cos`/`sqrt` are stated with their measured worst cases (§17); on the N64 the cast hashes are assigned, not computed, and the stack budget is worked out (§21, §23). `PHYSICS_YAW_CAST_HASH` moved from `0x55304d43` to `0x09a01739` with the mesh rule to `0x7e971d56` with its face-before-edge refinement and to `0xb0da1865` with the nearest-face normal of a box that starts inside; it was new in this change.
+
+The 4 MB N64 pass (#209 review): the branch's image grew ~22.8 KB (CI: heap total 2,118,096 against 2,140,960 on main; the runtime heap use is +184 B), and the pass ran out at the palette meshes. A host proxy (the real MIPS codegen, linked with `--gc-sections`, AGENTS.md › Pitfalls) put it at +22.0 KB: ~9 KB the turned boxes' code and self-test steps (`physics_venue`, `physics_yaw`, `physics_hub`, `ray_box`, `box_turn`, `BakedPhysics::parse`), ~13 KB Thin-LTO reshuffling of the UI solver. The solver was linked twice (`Solver<dyn Renderer>`, `Solver<CellMeasure>`, ~30 KB each); it is one `dyn TextMeasure` solver now: the branch is −25.5 KB against main in the proxy, so no step is skipped on the 4 MB pass. Not measured on the console (ares): the next CI run reports `TRINO_HEAP`.
+
+Not done: the console runs (the N64 gate, the heap gate, the 8-layout sweep, Azahar's cast and penetration times: no console toolchain on the authoring machine; ADR §23's cells say so); follow-ups of ADR §24 (the controller against turned boxes, queries in `Fx`, fully oriented boxes, a merged multi-contact resolver).
+
 ## Done — physics 2.1: physics per cell, exact casts against meshes and ramps, fixed-point meshes, a baked grid, castle64 on the controller's options (2026-11-02, branch `feat/115-physics21`, GitHub #115, ADR 0035 §10–§15)
 
 | Item | Evidence |

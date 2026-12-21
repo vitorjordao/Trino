@@ -410,7 +410,7 @@ pub fn collision_line(
         line.push_str(&format!(" · mesh {tris}/{} tris", caps.max_collision_tris));
     }
     // Physics per cell (issue #115): the cells and the bytes of the baked
-    // physics section (TSCN v9) the bake writes.
+    // physics section (TSCN v10) the bake writes.
     let nodes: Vec<_> = resolved
         .items
         .iter()

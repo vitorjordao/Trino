@@ -251,6 +251,13 @@ See `scenes/interior.scene.ron` for a working portal example.
   - `--drop` settles a character at those feet.
 - **Layers:** `cargo xtask physics layers [add|remove|set a b on|off]` edits
   `assets/physics.ron`, the same file as the editor's Project › Physics page.
+- **Turned colliders (issue #181, ADR 0035 §17):** a `Box` under an entity turned about Y
+  (`rot: (0, deg, 0)`, any parent scale that keeps it a box) is exact in rays, casts,
+  overlaps and triggers; the engine's `CharacterController` still meets its bounding box.
+  Pitch or roll (`rot.x`/`rot.z`), a turn under a non-uniform parent scale and a ramp not
+  on a quarter turn collide as their bounding box: `physics check` warns and names the fix
+  (a `Ramp` on a quarter turn or a `Mesh` collider). `physics query ... --penetration`
+  asks how deep a shape sits in what the scene has.
 - **Physics per cell (issue #115, ADR 0035 §13):** a collider under a `Cell` entity is in
   that cell's physics; it loads and unloads with the cell. The bake writes every cell's
   solids, triggers and grid into the TSCN (v9's physics section), and v8 blobs still load

@@ -125,7 +125,7 @@ caps; it runs on the PC, the Web and the 3DS and is **left out of the N64 ROM**:
 code the base console's heap has no room for (ADR 0052 › Consequences), and the N64 draws no
 dynamic meshes. The browsers (`cargo xtask test web`) and Azahar (`cargo xtask test 3ds`, the
 CI run of this change: 148 vertices, `hash=0x2c3340accc68da73`, `drawable=false`, on the old and
-the New 3DS) reproduce the PC's hash; the N64 has no result because it does not run the step.
+the New 3DS) reproduce the PC's hash; the N64 has no result because it does not run the step, and its ROM carries not even the step's log line (the 4 MB tier's heap has a few hundred bytes of margin, and a first version that logged "left out" tipped it over).
 
 ## Out of scope
 

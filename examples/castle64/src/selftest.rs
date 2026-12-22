@@ -182,9 +182,14 @@ pub fn engine_checks(
     platform.log("TRINO_STEP:sim helpers\n");
     let sim = sim_helpers()?;
     log_sim_helpers(platform, &sim);
-    platform.log("TRINO_STEP:ribbon\n");
-    let rb = ribbon(renderer)?;
-    log_ribbon(platform, &rb);
+    // The N64 leaves the step out entirely, not even a log line: its base
+    // console's heap has no bytes to spare (see `ribbon`).
+    #[cfg(not(target_os = "none"))]
+    {
+        platform.log("TRINO_STEP:ribbon\n");
+        let rb = ribbon(renderer)?;
+        log_ribbon(platform, &rb);
+    }
     platform.log("TRINO_STEP:accessibility\n");
     if accessibility(renderer, platform)? {
         platform
@@ -6936,6 +6941,7 @@ impl Fold {
         self.hash.u32(v.to_bits());
     }
 
+    #[cfg(not(target_os = "none"))]
     #[inline(never)]
     fn u32(&mut self, v: u32) {
         self.hash.u32(v);
@@ -9259,7 +9265,7 @@ pub const RIBBON_VERTICES: u32 = 148;
 /// What the `ribbon` step saw.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct RibbonReport {
-    /// [`RIBBON_HASH`] as computed (0 on the N64, which leaves it out).
+    /// [`RIBBON_HASH`] as computed.
     pub hash: u64,
     pub vertices: u32,
     /// The target draws dynamic meshes (`Caps::max_dynamic_vertices` above
@@ -9421,69 +9427,51 @@ fn ribbon_sweep() -> Result<(u64, u32), &'static str> {
 /// nothing, where it draws none (the consoles). Drawing is the `dynamic mesh`
 /// step's and the PC's goldens' business.
 ///
-/// **The N64 leaves the step out**: the writer's code is memory the base
-/// console's heap has no room for, and it draws nothing there.
+/// **The N64 leaves the step out**, with its log line: the writer's code is
+/// memory the base console's heap has no room for (the 4 MB tier is within a
+/// few hundred bytes of its limit), and it draws nothing there.
+#[cfg(not(target_os = "none"))]
 #[inline(never)]
-#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+#[cfg_attr(target_os = "horizon", optimize(size))]
 pub fn ribbon(renderer: &dyn Renderer) -> Result<RibbonReport, &'static str> {
-    #[cfg(target_os = "none")]
-    {
-        let _ = (renderer, RIBBON_HASH, RIBBON_VERTICES);
-        Ok(RibbonReport {
-            hash: 0,
-            vertices: 0,
-            drawable: false,
-        })
+    use trino_core::{Alignment, DynVertex, RibbonError, RibbonStyle, RibbonWriter};
+    let (hash, vertices) = ribbon_sweep()?;
+    if hash != RIBBON_HASH || vertices != RIBBON_VERTICES {
+        return Err("ribbon: the strands differ from the PC's (RIBBON_HASH)");
     }
-    #[cfg(not(target_os = "none"))]
-    {
-        use trino_core::{Alignment, DynVertex, RibbonError, RibbonStyle, RibbonWriter};
-        let (hash, vertices) = ribbon_sweep()?;
-        if hash != RIBBON_HASH || vertices != RIBBON_VERTICES {
-            return Err("ribbon: the strands differ from the PC's (RIBBON_HASH)");
-        }
-        let max = renderer.caps().max_dynamic_vertices as usize;
-        let mut v = [DynVertex::new(Vec3::ZERO, Vec3::ZERO, Color::WHITE); 4];
-        let mut i = [0u16; 6];
-        let mut w = RibbonWriter::new(&mut v, &mut i).with_max_vertices(max);
-        let style = RibbonStyle::new(Alignment::ViewDirection {
-            forward: Vec3::new(0.0, 0.0, 1.0),
-        });
-        let drawable = max > 0;
-        let got = w.line(&[Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)], &style);
-        match (drawable, got) {
-            (true, Ok(())) if w.counts() == (4, 6) => {}
-            (false, Err(RibbonError::TooManyVertices { max: 0, .. })) if w.counts() == (0, 0) => {}
-            _ => return Err("ribbon: the writer ignores the target's dynamic mesh limit"),
-        }
-        Ok(RibbonReport {
-            hash,
-            vertices,
-            drawable,
-        })
+    let max = renderer.caps().max_dynamic_vertices as usize;
+    let mut v = [DynVertex::new(Vec3::ZERO, Vec3::ZERO, Color::WHITE); 4];
+    let mut i = [0u16; 6];
+    let mut w = RibbonWriter::new(&mut v, &mut i).with_max_vertices(max);
+    let style = RibbonStyle::new(Alignment::ViewDirection {
+        forward: Vec3::new(0.0, 0.0, 1.0),
+    });
+    let drawable = max > 0;
+    let got = w.line(&[Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)], &style);
+    match (drawable, got) {
+        (true, Ok(())) if w.counts() == (4, 6) => {}
+        (false, Err(RibbonError::TooManyVertices { max: 0, .. })) if w.counts() == (0, 0) => {}
+        _ => return Err("ribbon: the writer ignores the target's dynamic mesh limit"),
     }
+    Ok(RibbonReport {
+        hash,
+        vertices,
+        drawable,
+    })
 }
 
-/// `TRINO_STEP:ribbon hash=… vertices=… drawable=…` (on the N64: one line
-/// naming what was left out).
+/// `TRINO_STEP:ribbon hash=... vertices=... drawable=...`.
+#[cfg(not(target_os = "none"))]
 pub fn log_ribbon(platform: &dyn Platform, r: &RibbonReport) {
-    #[cfg(target_os = "none")]
-    {
-        let _ = r;
-        platform.log("TRINO_STEP:ribbon left out on the N64 (it draws no dynamic meshes)\n");
-    }
-    #[cfg(not(target_os = "none"))]
-    {
-        let mut line = TextBuf::<112>::new();
-        let _ = core::fmt::Write::write_fmt(
-            &mut line,
-            format_args!(
-                "TRINO_STEP:ribbon hash={:#018x} vertices={} drawable={}\n",
-                r.hash, r.vertices, r.drawable
-            ),
-        );
-        platform.log(line.as_str());
-    }
+    let mut line = TextBuf::<112>::new();
+    let _ = core::fmt::Write::write_fmt(
+        &mut line,
+        format_args!(
+            "TRINO_STEP:ribbon hash={:#018x} vertices={} drawable={}\n",
+            r.hash, r.vertices, r.drawable
+        ),
+    );
+    platform.log(line.as_str());
 }
 
 #[cfg(test)]

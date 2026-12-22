@@ -55,7 +55,7 @@ repeat until they fit). Masters above 44.1 kHz bake at 44.1 kHz. A sound plays o
 channel at a time: re-triggering restarts it. `codec = { n64 = "opus" }` links libopus
 (+99 KB of ROM) and costs ~4.6 ms of a 60 Hz frame while it plays; keep it for long music.
 
-**Ogg masters** (ADR 0057): `file = "sounds/x.ogg"` works like a WAV, and with `codec = "auto"` the PC
+**Ogg masters** (ADR 0061): `file = "sounds/x.ogg"` works like a WAV, and with `codec = "auto"` the PC
 and the Web ship the file's bytes unchanged (no second lossy pass); `codec = "vorbis"`, `"pcm"` or a
 `sample_rate` other than the master's bake from the decoded samples, and so do the consoles.
 `audio inspect` says "shipped as it is". **Filters and holds** are runtime calls, not assets:

@@ -294,7 +294,7 @@ A bus can be **filtered** (`Audio::set_bus_filter(bus, Some(BusFilter::LowPass {
 (`Audio::pause_bus(Bus::Sfx)` freezes the gameplay's sounds, loops included, while the UI bus and the
 music play on; `resume_bus` goes on from the same sample). Both are the PC's and the Web's; the 3DS
 holds a bus too, the N64 does neither, and `audio_features()` says which: a game checks
-`filters(&kind)` and `bus_pause` and does without (ADR 0057). `set_music_pan` places the music in the
+`filters(&kind)` and `bus_pause` and does without (ADR 0061). `set_music_pan` places the music in the
 stereo field on every target.
 
 The player's own volumes come from the game (`Audio::set_bus_volume`/`set_bus_muted`, e.g.

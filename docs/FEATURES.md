@@ -223,7 +223,7 @@ PC and the Web.
 
 Read more: [ARCHITECTURE.md](ARCHITECTURE.md#audio-issue-53),
 [ADR 0021](adr/0021-audio-pipeline.md), [ADR 0044](adr/0044-bongo-kart-audio-study.md)
-(pitch, voice pools, music layers, filters), [ADR 0057](adr/0057-audio-bus-followups.md)
+(pitch, voice pools, music layers, filters), [ADR 0061](adr/0061-audio-bus-followups.md)
 (high-pass and band-pass filters, `pause_bus`, the music's pan, a wider pitch range, Ogg masters); skill
 [`add-asset`](../.agents/skills/add-asset/SKILL.md); `cargo xtask audio
 inspect|report|preview|mix`.

@@ -248,7 +248,7 @@ Things to know:
   `TRINO_AUDIO:` with resident and streaming bytes and underruns (a poll that finds all
   four 40 ms output buffers empty: the game went ~160 ms without polling). A bus filter
   would run on the CPU after the RSP's mix, on the whole output: 0.9-1.9 ms a frame in fixed point
-  ([ADR 0057](adr/0057-audio-bus-followups.md) §4), so the N64 reports `bus_filter` and `bus_pause`
+  ([ADR 0061](adr/0061-audio-bus-followups.md) §4), so the N64 reports `bus_filter` and `bus_pause`
   as false (libdragon can't hold a channel).
 - **Asset groups and RAM** ([ADR 0022](adr/0022-asset-groups-and-memory.md)): boot assets
   load at boot, a group's from its `groups/<name>.tbnd` file list for 4 ms a frame

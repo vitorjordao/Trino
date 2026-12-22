@@ -20,7 +20,7 @@
 //! The pitch range is the portable 0.5..=2. **Bus filters stay out** (the
 //! DSP's per-channel biquads exist, but a bus is many channels that start and
 //! end on their own, and `ndspChnReset` clears a channel's filter; the CPU
-//! has no room for one): `ADR 0057 §4`.
+//! has no room for one): `ADR 0061 §4`.
 //!
 //! **Buses:** every channel remembers its bus and its own gains (volume,
 //! pan); a [`BusMixer`] gives each bus its gain (master × bus × ducking,

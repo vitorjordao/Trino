@@ -656,13 +656,13 @@ since #122.
     voice limit, virtual loops, `Doppler`; `update` once a frame.
   - Tests: `crates/core/tests/{voices,audio}.rs`, `crates/platform-pc/tests/audio_music.rs`,
     the `audio control` step; WAVs from `crates/platform-pc/tests/audio_evidence.rs`.
-- **Audio follow-ups (2026-12-22, ADR 0057, GitHub #198):** every new field is in
+- **Audio follow-ups (2026-12-22, ADR 0061, GitHub #198):** every new field is in
   `AudioFeatures` and every new method has a default.
   - **Bus filters:** `BusFilter::{LowPass, HighPass, BandPass { low_hz, high_hz }}` (12 dB/octave
     Butterworth edges; a band-pass is a high-pass then a low-pass), `AudioFeatures::{bus_filter,
     bus_filter_high_pass}`, `filters(&kind)`. PC: two stages per bus, a shape change or on/off
     cross-fades 5 ms (no click), a moving cutoff glides; Web: a high-pass and a low-pass node that
-    glide to open. Not on the consoles (ADR 0057 §4).
+    glide to open. Not on the consoles (ADR 0061 §4).
   - **`pause_bus` / `resume_bus` / `bus_paused`:** holds everything on a bus (loops and stream
     decoders too) and continues from the same sample; `Bus::Master` holds all; a sound started on a
     held bus starts held; a held bus ducks nothing. PC, Web and 3DS (`ndspChnSetPaused`); the N64

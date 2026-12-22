@@ -1,8 +1,7 @@
-# ADR 0057: Audio follow-ups — high-pass and band-pass bus filters, pausing a bus, the music's pan, a wider pitch range, Ogg masters shipped as they are
+# ADR 0061: Audio follow-ups — high-pass and band-pass bus filters, pausing a bus, the music's pan, a wider pitch range, Ogg masters shipped as they are
 
 Status: accepted (December 2026). GitHub #198, the follow-up of ADR 0044 §4 (bus filters),
-which named the missing pieces. The number was the next free one when this was written; other
-open PRs also took numbers, so it may change.
+which named the missing pieces.
 
 Like ADR 0044 it is new methods with defaults on `Audio` and new fields on `AudioFeatures`: no
 `GAME_API_VERSION` bump, and a backend that implements none of it behaves as before.

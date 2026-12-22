@@ -313,8 +313,10 @@ impl UiCore<[SlotData]> {
         }
         let t = ((x - track.pos.x) / track.size.x).clamp(0.0, 1.0);
         let step = step.max(1);
-        let raw = min as f32 + t * (max - min) as f32;
-        let snapped = min + (floor((raw - min as f32) / step as f32 + 0.5) as i32) * step;
+        let raw = min as f32 + t * (i64::from(max) - i64::from(min)) as f32;
+        let snapped = min.saturating_add(
+            (floor((raw - min as f32) / step as f32 + 0.5) as i32).saturating_mul(step),
+        );
         let next = crate::math::clamp_or_i32(snapped, min.min(max), max.max(min));
         let now = self.values.get(node.bind, s.item).and_then(|v| v.int());
         if now == Some(next) {

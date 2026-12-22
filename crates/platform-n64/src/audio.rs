@@ -29,7 +29,7 @@
 //!
 //! **Music pan** (#198) is the music channel's left/right gains. **Pausing a
 //! bus and the bus filters are refused** ([`Audio::audio_features`] says so,
-//! ADR 0057 §3 and §4): libdragon's mixer has no way to hold a channel where
+//! ADR 0061 §3 and §4): libdragon's mixer has no way to hold a channel where
 //! it is (stopping loses the place), and the RSP mixes every channel in one
 //! pass, so there is no per-bus signal for a filter to run on.
 //!

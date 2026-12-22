@@ -109,12 +109,14 @@ run (`TRINO_HEADLESS`) and a test through `PcRenderer::new_headless` get it too.
   follows a hand) has it: `Renderer::marker_world` is the attach point of a prop.
 - The base N64 pays for the code, not for the data. Linked with `--gc-sections`, the parser, the
   marker walk and the three provided `Renderer` queries came to +14.4 KB of text on the first
-  cut (`marker_world` re-deriving the pose a second time, every helper optimized for speed). The
-  queries are now `optimize(size)` on the consoles and `marker_world` goes through
-  `joint_world`: +7.0 KB of text and +0.4 KB of read-only data against `main`. The self-test's
-  top free block before the palette meshes was 50 168 bytes on `main`, 40 744 with the first
-  cut (the 10 KB allocation of the palette meshes failed) and 46 216 with the size-optimized
-  queries and a memo of 552 slots (a 45 968-byte allocation of the micro scenes failed). The
-  base memo went 568 → 536 slots (`MEMO_SLOTS_BASE`, the same lever as the audio and the
-  surface layers: eight sets, ~10 KB), which pays the remaining code with margin. The
-  Expansion Pak tier is not touched.
+  cut (`marker_world` re-deriving the pose a second time, every helper optimized for speed).
+  The queries are now `optimize(size)` on the consoles and `marker_world` goes through
+  `joint_world`; `MeshLayout` keeps no span for the sections (see `with_markers`). Against
+  `main` with the ribbons (ADR 0058) the image is +8.0 KB of text and +0.4 KB of read-only
+  data. The base memo is the lever the audio, the surface layers and the ribbons pulled
+  (`MEMO_SLOTS_BASE`, 536 slots since the ribbons); the markers did not need another trim on
+  top of it. In the CI self-test of the base console, before the ribbons: top free block
+  50 168 bytes on `main` (49 016 with the skeleton tier), 40 744 with the first cut (the
+  palette meshes' 10 KB allocation failed), 46 216 with the size-optimized queries at 552
+  slots (a 45 968-byte allocation failed) and 51 720 at 536 slots. The Expansion Pak tier is
+  not touched.

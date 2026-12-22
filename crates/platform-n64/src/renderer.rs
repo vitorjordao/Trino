@@ -276,8 +276,8 @@ const MEMO_SLOTS: usize = 1024;
 /// 45 832 bytes before the palette meshes at 568 and failed a 10 KB allocation;
 /// 568 → 544 first, then 528 once the next step's 46 KB block was 632 bytes
 /// short; the self-test's palette blobs were also built at their size then),
-/// and the model markers' queries (ADR 0057: +7.4 KB of code in the linked image) stay
-/// on 528 rather than 536 for the two together.
+/// and the model markers' queries (ADR 0057: +8 KB of linked code) with them:
+/// 536 → 528 for the two together.
 const MEMO_SLOTS_BASE: usize = 528;
 /// A memo entry: the command, then `RspPan` (s, q, r2) and the view
 /// translation the command was made for, as float bits, then a colored

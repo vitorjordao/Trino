@@ -78,7 +78,28 @@ pub const BATCH_TRIS: usize = (GRID_N - 1) * (GRID_N - 1) * 4;
 /// the camera, -Z), colors, indices, plus a `BNDS` bounding sphere so the
 /// whole-mesh cull applies.
 fn tmdl(positions: &[Vec3], indices: &[u16], center: Vec3, radius: f32) -> Vec<u8> {
-    let mut b = Vec::new();
+    tmdl_cap(0, positions, indices, center, radius)
+}
+
+/// The slotted blob of the palette meshes ([`with_slots`] on a [`tmdl`]),
+/// built in one allocation of its exact size: a growing `Vec` holds up to
+/// twice what it needs (a 10 KB blob held 16 KB) and leaves blocks of every
+/// size behind it, and these blobs stay registered on the base N64's last
+/// free block.
+fn tmdl_slotted(
+    positions: &[Vec3],
+    indices: &[u16],
+    center: Vec3,
+    radius: f32,
+    slots: &[u8],
+) -> Vec<u8> {
+    let size = 12 + positions.len() * 28 + indices.len() * 2 + 24 + 8 + slots.len();
+    with_slots(tmdl_cap(size, positions, indices, center, radius), slots)
+}
+
+/// [`tmdl`] with room for `cap` bytes from the start.
+fn tmdl_cap(cap: usize, positions: &[Vec3], indices: &[u16], center: Vec3, radius: f32) -> Vec<u8> {
+    let mut b = Vec::with_capacity(cap);
     b.extend_from_slice(TMDL_MAGIC);
     b.extend_from_slice(&(positions.len() as u32).to_le_bytes());
     b.extend_from_slice(&(indices.len() as u32).to_le_bytes());
@@ -111,16 +132,12 @@ fn grid_slot(x: usize, y: usize) -> u8 {
     ((x / 4 + y / 4) % 5) as u8
 }
 
-/// `blob` with a `SLOT` section (one color slot per vertex) appended, and
-/// trimmed to its size.
+/// `blob` with a `SLOT` section (one color slot per vertex) appended.
 fn with_slots(mut blob: Vec<u8>, slots: &[u8]) -> Vec<u8> {
+    blob.reserve_exact(8 + slots.len());
     blob.extend_from_slice(b"SLOT");
     blob.extend_from_slice(&(slots.len() as u32).to_le_bytes());
     blob.extend_from_slice(slots);
-    // The blob stays registered while the palette checks clone it (the
-    // oracle's `to_vec`): its doubling slack is heap the base N64's last
-    // free block cannot spare (a 10 KB blob held 16 KB).
-    blob.shrink_to_fit();
     blob
 }
 
@@ -251,7 +268,7 @@ fn register_meshes(r: &mut N64Renderer, palette: bool) -> bool {
         }
     }
     if palette {
-        let figure = with_slots(tmdl(&fpos, &fidx, Vec3::ZERO, fhalf * 1.5), &fslots);
+        let figure = tmdl_slotted(&fpos, &fidx, Vec3::ZERO, fhalf * 1.5, &fslots);
         // castle64's textured card, its vertices in slots 0..=4 in turn.
         let card = r.mesh_blob(CARD).map(|b| {
             let n = trino_core::render3d::Mesh::from_tmdl(&b).map_or(0, |m| m.vertex_count);
@@ -260,10 +277,10 @@ fn register_meshes(r: &mut N64Renderer, palette: bool) -> bool {
         });
         return r.register_mesh(
             GRID_SLOTS.0,
-            with_slots(tmdl(&pos, &idx, Vec3::ZERO, r_grid), &grid_slots),
+            tmdl_slotted(&pos, &idx, Vec3::ZERO, r_grid, &grid_slots),
         ) && r.register_mesh(
             BUMPY_SLOTS.0,
-            with_slots(tmdl(&bumpy, &bidx, Vec3::ZERO, r_grid), &bumpy_slots),
+            tmdl_slotted(&bumpy, &bidx, Vec3::ZERO, r_grid, &bumpy_slots),
         ) && r.register_mesh(RIGID_SLOTS.0, rigid_grid(&pos, n_grid_half(), r_grid, true))
             && r.register_mesh(FIGURE.0, figure)
             && card.is_some_and(|b| r.register_mesh(CARD_SLOTS.0, b));
@@ -423,11 +440,14 @@ pub fn run(r: &mut N64Renderer, frames: u32, prewarmed: bool) {
     heap("before");
     match register_meshes(r, true) {
         true => {
+            heap("after registering");
             palette_checks(r);
+            heap("after checking");
             for (suffix, rsp) in [("", false), ("-rsp", true)] {
                 r.set_rsp(rsp);
                 measure(r, "micro-palette", suffix, Set::Crowd, frames);
             }
+            heap("after measuring");
         }
         false => runtime::log("TRINO_TEST_FAIL:rsp palette: the slotted meshes were rejected\n"),
     }

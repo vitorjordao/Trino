@@ -255,8 +255,8 @@ const GRAVE_FRAMES: u32 = 4;
 /// memo of 1024 slots left ~5 pairs of a 100-draw frame sharing a slot,
 /// rebuilding each other every frame (GitHub #139).
 const MEMO_SLOTS: usize = 1024;
-/// The memo on the base N64 (4 MB): 568 slots (~173 KB instead of ~312 KB),
-/// 142 sets of [`memo::WAYS`]. The gated scenes draw at most ~70–100 draws
+/// The memo on the base N64 (4 MB): 544 slots (~170 KB instead of ~312 KB),
+/// 136 sets of [`memo::WAYS`]. The gated scenes draw at most ~70–100 draws
 /// a frame (Solid Eleven's match; castle64 ~27), and a set's LRU keeps a
 /// frame's draws (GitHub #139): 100 draws over 144 sets leave a set with
 /// more than four about once in ten frames' layouts. 768 direct-mapped
@@ -266,8 +266,11 @@ const MEMO_SLOTS: usize = 1024;
 /// #67). 640 → 576 paid for the audio's code (Bongo-Kart #175–#179: the
 /// top block 46.7 → 66 KB before the palette meshes); 576 → 568 for the
 /// surface layers' code (ADR 0047: the top block 54 888 → 54 568 bytes
-/// failed a 10 KB allocation of the palette meshes; two sets, ~2.5 KB).
-const MEMO_SLOTS_BASE: usize = 568;
+/// failed a 10 KB allocation of the palette meshes; two sets, ~2.5 KB);
+/// 568 → 544 for the submeshes' code (ADR 0055: the image grew 7.3 KB, 6 KB of
+/// it code, and CI's top block went 50 168 → 45 832 bytes and failed a 10 KB
+/// allocation of the palette meshes; six sets, 7.5 KB).
+const MEMO_SLOTS_BASE: usize = 544;
 /// A memo entry: the command, then `RspPan` (s, q, r2) and the view
 /// translation the command was made for, as float bits, then a colored
 /// command's color words (`rsp::color_words`) or a textured command's

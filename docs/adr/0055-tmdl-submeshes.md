@@ -198,6 +198,17 @@ The baked forms carry it two ways, byte for byte the same:
 - **N64 memory**: a ranged model's RSP copies together hold its vertices once plus the seams'
   (each range's copy has only the vertices it uses), and no whole copy; the memo is one entry
   per range per placement. A model with ranges and few materials costs about what the model did.
+  The submesh code itself is not free on the base 4 MB N64: the castle64 image grew 7.3 KB
+  (code +6.0 KB, data +1.3 KB, the 8 bytes `SceneNode` and `ModelParams` gained per baked node),
+  measured on the linked ELF of CI against `main`. The per-submesh RSP copies live in a short
+  `Vec` beside the existing `BTreeMap<u32, RspMesh>` (a second map keyed by `(model, slot)` was a
+  second instantiation of the map's code, 9 KB), and the cold paths are size-optimized. The
+  self-test's heap on the base tier (no Expansion Pak) has so little headroom that this still
+  tipped it (the top free block went from 50 168 to 45 832 bytes before the palette meshes,
+  whose allocation then failed), so, as for the audio and the surface layers (ADR 0047), the base
+  tier's memo went 568 → 544 slots (`MEMO_SLOTS_BASE`, six sets of four, 7.5 KB). The gated scenes
+  draw at most ~100 models a frame. With the Expansion Pak nothing changes (the memo keeps its
+  size and the heap is 6 MB).
 - **The 8-submesh limit** is a bake error, not a silent merge.
 
 ### 7. Not done, and why

@@ -108,6 +108,7 @@ fn strider_frame(
         eye,
         target: Vec3::new(0.0, 0.4, 0.0),
         fov_y: 0.9,
+        ..Camera3::DEFAULT
     });
     r.set_light(&trino_core::DEFAULT_LIGHT);
     ground(r, slope, step);
@@ -178,6 +179,7 @@ fn anim_evidence_shots() {
             eye: Vec3::new(3.0, 1.2, 0.6),
             target: Vec3::new(0.0, 0.4, 0.6),
             fov_y: 0.8,
+            ..Camera3::DEFAULT
         });
         r.set_light(&trino_core::DEFAULT_LIGHT);
         ground(&mut r, 0.0, 0.0);
@@ -224,6 +226,7 @@ fn anim_evidence_shots() {
             eye: Vec3::new(1.6, 1.4, 2.4),
             target: Vec3::new(0.0, 1.0, 0.0),
             fov_y: 0.9,
+            ..Camera3::DEFAULT
         });
         r.set_light(&trino_core::DEFAULT_LIGHT);
         r.draw_model(

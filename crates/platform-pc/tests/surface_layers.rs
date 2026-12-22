@@ -178,6 +178,7 @@ fn frame(
         eye: Vec3::new(0.0, 9.0, -6.0),
         target: Vec3::new(0.0, 0.0, 2.0),
         fov_y: 60f32.to_radians(),
+        ..Camera3::DEFAULT
     });
     r.set_light(light.unwrap_or(&DEFAULT_LIGHT));
     // (Asked every frame: the renderer interns by value.)

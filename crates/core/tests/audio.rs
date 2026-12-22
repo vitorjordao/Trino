@@ -177,6 +177,7 @@ fn spatialize_falls_off_quadratically_and_pans_by_side() {
         eye: Vec3::new(0.0, 2.0, 0.0),
         target: Vec3::new(0.0, 2.0, 10.0),
         fov_y: 1.0,
+        ..Camera3::DEFAULT
     };
     let l = Listener::from_camera(&cam);
     assert_eq!(l.pos, cam.eye);

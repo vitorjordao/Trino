@@ -596,6 +596,7 @@ mod tests {
             eye: Vec3::new(1.0, 2.0, -3.0),
             target: Vec3::ZERO,
             fov_y: 1.0,
+            ..trino_core::Camera3::DEFAULT
         };
         let light = Vec3::new(0.0, -1.0, 0.0);
         let fit = trino_core::shadow::map_fit(&camera, 1.5, light, 40.0, 2048, &[]).unwrap();

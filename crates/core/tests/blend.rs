@@ -32,6 +32,7 @@ fn ctx() -> TnlContext {
         eye: Vec3::new(0.0, 0.0, -4.0),
         target: Vec3::ZERO,
         fov_y: 1.0,
+        ..Camera3::DEFAULT
     };
     TnlContext::new(&cam, &DEFAULT_LIGHT, Vec2::new(320.0, 240.0))
 }

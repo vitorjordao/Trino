@@ -109,6 +109,7 @@ fn contexts() -> Vec<TnlContext> {
         eye: Vec3::new(2.0, 3.0, -6.0),
         target: Vec3::ZERO,
         fov_y: 1.0,
+        ..Camera3::DEFAULT
     };
     let warm = Light {
         color: Color::rgb(255, 220, 180),

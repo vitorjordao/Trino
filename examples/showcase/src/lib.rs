@@ -512,6 +512,7 @@ impl ShowcaseGame {
                 eye: Vec3::ZERO,
                 target: Vec3::ZERO,
                 fov_y: 1.0,
+                ..Camera3::DEFAULT
             },
             scene_yaw: 0.0,
             n64: cfg!(target_os = "none"),
@@ -595,6 +596,7 @@ impl ShowcaseGame {
                 eye: Vec3::ZERO,
                 target: Vec3::ZERO,
                 fov_y: 1.0,
+                ..Camera3::DEFAULT
             });
             core::ptr::addr_of_mut!((*p).scene_yaw).write(0.0);
             core::ptr::addr_of_mut!((*p).n64).write(cfg!(target_os = "none"));
@@ -823,6 +825,7 @@ impl ShowcaseGame {
             eye: target + Vec3::new(cp * sin(self.yaw), sin(pitch), -cp * cos(self.yaw)) * dist,
             target,
             fov_y: self.camera_fov,
+            ..Camera3::DEFAULT
         }
     }
 

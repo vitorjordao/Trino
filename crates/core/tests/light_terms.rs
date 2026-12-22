@@ -31,6 +31,7 @@ fn camera() -> Camera3 {
         eye: Vec3::new(0.0, 0.0, -4.0),
         target: Vec3::ZERO,
         fov_y: 1.0,
+        ..Camera3::DEFAULT
     }
 }
 

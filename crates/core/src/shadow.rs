@@ -29,7 +29,7 @@ use crate::caps::Caps;
 use crate::math::{Color, Vec2, Vec3};
 use crate::math3d::{Mat34, sqrt};
 use crate::render::{ModelParams, Shading};
-use crate::render3d::{Mesh, NEAR_PLANE, ScreenTri, TnlContext, TnlScratch, TnlStats};
+use crate::render3d::{Mesh, ScreenTri, TnlContext, TnlScratch, TnlStats};
 
 /// How a target draws shadows ([`crate::Caps::shadow_tier`]), from the
 /// cheapest. Ordered: a game's [`ShadowSettings::tier_max`] and the PC's
@@ -810,10 +810,11 @@ pub fn blob_tris(
     }
     let mut n = 4;
     let (lx, ly) = ctx.guard();
+    let near = ctx.near();
     // The near plane, then the guard band's sides (inlined: the N64 builds
     // a blob per caster per frame).
     let side = |k: usize, v: Vec3| match k {
-        0 => v.z - NEAR_PLANE,
+        0 => v.z - near,
         1 => lx * v.z - v.x,
         2 => lx * v.z + v.x,
         3 => ly * v.z - v.y,
@@ -854,7 +855,7 @@ pub fn blob_tris(
     for i in 0..n {
         let v = poly[i].0;
         pts[i] = Vec2::new(center.x + v.x * focal / v.z, center.y - v.y * focal / v.z);
-        z[i] = shadow_z(caps, 1.0 - NEAR_PLANE / v.z);
+        z[i] = shadow_z(caps, 1.0 - near / v.z);
         col[i] = ctx.fogged(blob.color, v.z);
     }
     let (min, max) = pts[..n].iter().fold(
@@ -915,12 +916,13 @@ impl ReceiverClip {
             poly[k] = ctx.view_point(plane.at(corners[k]));
         }
         let mut n = 4;
-        if poly[..4].iter().any(|v| v.z < NEAR_PLANE) {
+        let near = ctx.near();
+        if poly[..4].iter().any(|v| v.z < near) {
             let mut next = [Vec3::ZERO; 8];
             let mut m = 0;
             for i in 0..n {
                 let (a, b) = (poly[i], poly[(i + 1) % n]);
-                let (da, db) = (a.z - NEAR_PLANE, b.z - NEAR_PLANE);
+                let (da, db) = (a.z - near, b.z - near);
                 if da >= 0.0 {
                     next[m] = a;
                     m += 1;
@@ -1088,7 +1090,7 @@ pub fn planar_tris(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render3d::{Camera3, DEFAULT_LIGHT};
+    use crate::render3d::{Camera3, DEFAULT_LIGHT, NEAR_PLANE};
 
     fn close(a: Vec3, b: Vec3) -> bool {
         let d = a - b;
@@ -1311,6 +1313,7 @@ mod tests {
             eye: Vec3::new(0.0, 4.0, -6.0),
             target: Vec3::ZERO,
             fov_y: 1.0,
+            ..Camera3::DEFAULT
         };
         TnlContext::new(&cam, &DEFAULT_LIGHT, Vec2::new(320.0, 240.0))
     }
@@ -1452,6 +1455,7 @@ mod tests {
                 eye: Vec3::new(0.0, 0.3, -0.2),
                 target: Vec3::new(0.0, 0.0, 1.0),
                 fov_y: 1.0,
+                ..Camera3::DEFAULT
             },
             &DEFAULT_LIGHT,
             Vec2::new(320.0, 240.0),
@@ -1571,6 +1575,7 @@ mod tests {
             eye: Vec3::new(1.0, 4.0, -8.0),
             target: Vec3::new(0.0, 0.5, 2.0),
             fov_y: 1.0,
+            ..Camera3::DEFAULT
         };
         let light = Vec3::new(0.45, -0.8, 0.35);
         let high = (Vec3::new(0.0, 30.0, 4.0), 1.0);
@@ -1607,6 +1612,7 @@ mod tests {
             eye: Vec3::new(0.0, 3.0, -6.0),
             target: Vec3::new(0.0, 0.0, 0.0),
             fov_y: 1.0,
+            ..Camera3::DEFAULT
         };
         let a = map_fit(&base, 1.5, light, 40.0, 1024, &[]).unwrap();
         for dx in [0.013f32, 0.21, 0.37, 1.9] {

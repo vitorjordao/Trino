@@ -146,6 +146,7 @@ fn begin(r: &mut PcRenderer) {
         eye: Vec3::new(0.0, 0.0, -4.0),
         target: Vec3::ZERO,
         fov_y: 60f32.to_radians(),
+        ..Camera3::DEFAULT
     });
     r.set_light(&DEFAULT_LIGHT);
     r.draw_model_matrix(
@@ -312,6 +313,7 @@ fn additive_draws_write_no_depth_and_hide_behind_walls() {
             eye: Vec3::new(0.0, 0.0, -4.0),
             target: Vec3::ZERO,
             fov_y: 60f32.to_radians(),
+            ..Camera3::DEFAULT
         });
         r.draw_model_matrix(
             BLOCK,

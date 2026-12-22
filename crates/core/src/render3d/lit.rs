@@ -11,8 +11,8 @@
 //! consoles' common path is the code it was before local lights existed.
 
 use super::{
-    DEPTH_SPLIT, MAX_POLY, NEAR, SPLIT_STACK, ScreenTri, Setup, TnlContext, TnlScratch, TnlStats,
-    VCACHE, ViewLight, lerp_color, model_space_light, split_policy,
+    DEPTH_SPLIT, MAX_POLY, SPLIT_STACK, ScreenTri, Setup, TnlContext, TnlScratch, TnlStats, VCACHE,
+    ViewLight, lerp_color, model_space_light, split_policy,
 };
 use crate::light::MAX_VERTEX_LIGHTS;
 use crate::math::{Color, Vec2, Vec3};
@@ -491,7 +491,8 @@ fn cull(
     let s = model.axis_scales_sq();
     let r2 = r * r * s.x.max(s.y).max(s.z);
     let outside = |d: f32, lim: f32| d < 0.0 && d * d > r2 * (lim * lim + 1.0);
-    let behind = c.z <= NEAR && (NEAR - c.z) * (NEAR - c.z) >= r2;
+    let near = ctx.near;
+    let behind = c.z <= near && (near - c.z) * (near - c.z) >= r2;
     if behind
         || outside(lim_x * c.z - c.x, lim_x)
         || outside(lim_x * c.z + c.x, lim_x)
@@ -532,7 +533,7 @@ fn every_triangle_out(ctx: &TnlContext, mesh: &Mesh, mv: &Mat34, margin: f32) ->
     for (i, code) in codes[..mesh.vertex_count].iter_mut().enumerate() {
         let v = mv.transform_point(mesh.position(i));
         let d = [
-            NEAR - v.z,
+            ctx.near - v.z,
             v.x - lx * v.z,
             -v.x - lx * v.z,
             v.y - ly * v.z,
@@ -560,6 +561,7 @@ fn setup<'a>(
     Setup {
         focal: ctx.focal,
         center: ctx.center,
+        near: ctx.near,
         lim_x: ctx.lim_x,
         lim_y: ctx.lim_y,
         ldir: ctx.ldir,
@@ -1044,7 +1046,8 @@ fn ring_tri(
     emit: &mut dyn FnMut(ScreenTri),
 ) {
     let (lim_x, lim_y) = (s.lim_x, s.lim_y);
-    if tri.iter().all(|v| v.z <= NEAR) {
+    let near = s.near;
+    if tri.iter().all(|v| v.z <= near) {
         return;
     }
     let fogged = |v: Vec3| s.fog(color, v.z);
@@ -1052,7 +1055,7 @@ fn ring_tri(
         poly_a[k] = (tri[k], fogged(tri[k]), Vec2::new(0.5, 0.5));
     }
     let inside = |v: Vec3| {
-        v.z > NEAR
+        v.z > near
             && v.x >= -lim_x * v.z
             && v.x <= lim_x * v.z
             && v.y >= -lim_y * v.z
@@ -1061,7 +1064,7 @@ fn ring_tri(
     let mut n = 3;
     if !tri.iter().all(|&v| inside(v)) {
         stats.clipped += 1;
-        n = clip_frustum(poly_a, poly_b, lim_x, lim_y);
+        n = clip_frustum(poly_a, poly_b, near, lim_x, lim_y);
         if n < 3 {
             return;
         }
@@ -1089,7 +1092,7 @@ fn ring_tri(
             inv.swap(0, 1);
             pts.swap(0, 1);
         }
-        let zn = |inv: f32| 1.0 - NEAR * inv;
+        let zn = |inv: f32| 1.0 - near * inv;
         stats.emitted += 1;
         emit(ScreenTri {
             pts,
@@ -1277,10 +1280,11 @@ fn clip_plane<V: Vert>(
 fn clip_frustum<V: Vert>(
     poly_a: &mut [V; MAX_POLY],
     poly_b: &mut [V; MAX_POLY],
+    near: f32,
     lim_x: f32,
     lim_y: f32,
 ) -> usize {
-    let mut n = clip_plane(poly_a, 3, poly_b, |v| v.z - NEAR);
+    let mut n = clip_plane(poly_a, 3, poly_b, |v| v.z - near);
     n = clip_plane(poly_b, n, poly_a, |v| lim_x * v.z - v.x);
     n = clip_plane(poly_a, n, poly_b, |v| lim_x * v.z + v.x);
     n = clip_plane(poly_b, n, poly_a, |v| lim_y * v.z - v.y);
@@ -1321,6 +1325,7 @@ fn joints<
     // Water is shaded from its displaced normals (never faceted).
     let flat = !WATER && s.params.shading == Shading::Flat && ls.water.is_none();
     let (lim_x, lim_y, focal, center) = (s.lim_x, s.lim_y, s.focal, s.center);
+    let near = s.near;
     let mut tag = [u32::MAX; VCACHE];
     let textured = mesh.has_uvs();
     let uv_scroll = ls.water.as_ref().map(|w| w.uv);
@@ -1410,7 +1415,7 @@ fn joints<
         ];
         let v = [vertex(idx[0]), vertex(idx[1]), vertex(idx[2])];
         let vs = [v[0].0, v[1].0, v[2].0];
-        if vs[0].z <= NEAR && vs[1].z <= NEAR && vs[2].z <= NEAR {
+        if vs[0].z <= near && vs[1].z <= near && vs[2].z <= near {
             continue;
         }
         if !s.params.double_sided && (vs[1] - vs[0]).cross(vs[2] - vs[0]).dot(vs[0]) >= 0.0 {
@@ -1447,7 +1452,7 @@ fn joints<
         };
 
         let inside = |v: Vec3| {
-            v.z > NEAR
+            v.z > near
                 && v.x >= -lim_x * v.z
                 && v.x <= lim_x * v.z
                 && v.y >= -lim_y * v.z
@@ -1464,7 +1469,7 @@ fn joints<
         let mut n_poly = 3;
         if !(inside(vs[0]) && inside(vs[1]) && inside(vs[2])) {
             stats.clipped += 1;
-            n_poly = clip_frustum(poly_a, poly_b, lim_x, lim_y);
+            n_poly = clip_frustum(poly_a, poly_b, near, lim_x, lim_y);
             if n_poly < 3 {
                 continue;
             }
@@ -1541,7 +1546,7 @@ fn joints<
                     inv.swap(0, 1);
                 }
                 let depth = v0.z.max(v1.z).max(v2.z);
-                let zn = |inv: f32| 1.0 - NEAR * inv;
+                let zn = |inv: f32| 1.0 - near * inv;
                 stats.emitted += 1;
                 emit.tri(
                     ScreenTri {

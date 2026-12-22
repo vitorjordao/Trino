@@ -106,6 +106,7 @@ fn frame_air(r: &mut PcRenderer, ao: bool, post: Option<PostSettings>, air: bool
         eye: Vec3::new(0.0, 3.0, -6.0),
         target: Vec3::new(0.0, 0.4, 0.0),
         fov_y: 60f32.to_radians(),
+        ..Camera3::DEFAULT
     });
     r.set_light(&if air {
         trino_core::Light {

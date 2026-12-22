@@ -107,7 +107,7 @@ impl SetKey {
                 0.0,
             ],
             sky: [c(sky.r), c(sky.g), c(sky.b), fog as u32 as f32],
-            fog: [l.fog.near, l.fog.far, trino_core::render3d::NEAR_PLANE, 0.0],
+            fog: [l.fog.near, l.fog.far, self.camera.near_plane(), 0.0],
             eye: [eye.x, eye.y, eye.z, 0.0],
             fwd: [fwd.x, fwd.y, fwd.z, 0.0],
             scroll: [scroll.x, scroll.y, 0.0, 0.0],

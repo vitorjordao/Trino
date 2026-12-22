@@ -467,6 +467,10 @@ props: Some((
   whose key has another type in another scene.
 - Nested structs, enums and `UnityEvent`s are not a field type: use one field per member,
   an int for an enum, and a game-side table for events.
+- **From a Unity project:** the Unity export (step 3.2) already holds every serialized
+  field of every component, with its references resolved. Read the values from there
+  instead of writing an Editor script per game; `cargo xtask unity import` does it by a
+  rules file ([IMPORT.md](IMPORT.md#the-rules-file)).
 
 ## 4. Port the code
 

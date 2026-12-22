@@ -108,7 +108,9 @@ run (`TRINO_HEADLESS`) and a test through `PcRenderer::new_headless` get it too.
   cut (`marker_world` re-deriving the pose a second time, every helper optimized for speed). The
   queries are now `optimize(size)` on the consoles and `marker_world` goes through
   `joint_world`: +7.0 KB of text and +0.4 KB of read-only data against `main`. The self-test's
-  top free block before the palette meshes was 50 168 bytes on `main` and 40 744 with the first
-  cut, and the 10 KB allocation of the palette meshes failed. The base memo went 568 → 552
-  slots (`MEMO_SLOTS_BASE`, the same lever as the audio and the surface layers: four sets,
-  ~5 KB), which pays the remaining code with margin. The Expansion Pak tier is not touched.
+  top free block before the palette meshes was 50 168 bytes on `main`, 40 744 with the first
+  cut (the 10 KB allocation of the palette meshes failed) and 46 216 with the size-optimized
+  queries and a memo of 552 slots (a 45 968-byte allocation of the micro scenes failed). The
+  base memo went 568 → 536 slots (`MEMO_SLOTS_BASE`, the same lever as the audio and the
+  surface layers: eight sets, ~10 KB), which pays the remaining code with margin. The
+  Expansion Pak tier is not touched.

@@ -350,8 +350,9 @@ cell's groups in the inspector.
 TMDL is the engine's portable mesh format: positions, normals, vertex colors, and
 optional sections for UVs and a texture (`TXUV`, `TXID`), bounds (`BNDS`), a skeleton
 (`SKEL`), clips (`ANIM`, or compressed `ANMC`), smooth-skin weights (`SKW2`), color slots
-(`SLOT`), foot IK chains (`IKCH`), root motion (`ROOT`) and timeline events (`AEVT`). New
-data goes into new sections; unknown tags are skipped.
+(`SLOT`), foot IK chains (`IKCH`), root motion (`ROOT`), timeline events (`AEVT`) and
+submeshes (`SUBM`, several materials per model). New data goes into new sections; unknown
+tags are skipped.
 
 - **Handedness (`mirror_x = true`):** glTF is **right-handed** (+Y up, +Z toward the
   viewer in Blender's Front view), while Trino's world is **left-handed** (+X right, +Y
@@ -383,6 +384,25 @@ data goes into new sections; unknown tags are skipped.
   sampled at `anim_fps`.
 - Color slots (`_SLOT` in glTF) let one model be recolored per draw with
   `ModelParams::palette`.
+- **Several materials per model** (`submeshes = true`, issue #177,
+  [ADR 0054](adr/0054-tmdl-submeshes.md)): by default every glTF material of a model merges
+  into one batch. With `submeshes = true` on `[models.<name>]` each material is its own
+  *submesh*, an index range of the same vertices (TMDL `SUBM`: up to 8 ranges of 36 bytes,
+  `first_index`, `index_count`, `texture`, `material`, an opacity flag and a bounding sphere;
+  ranges ascend by glTF material index, the default material last, and one material's
+  primitives merge). `textures = { wall = "sprites/brick", "#1" = "sprites/tile" }` bakes a
+  texture per material, keyed by the material's name, `#<index>`, or `#default` (a primitive
+  with no material); a material left out takes `texture`, else its vertex colors. A model
+  baked without the key is the blob it always was, byte for byte; with one material used no
+  section is written. `cargo xtask model inspect` lists the ranges (triangles, material,
+  texture, opacity). Drawing: `ModelParams::submesh` (0 = every range, `n` = range `n - 1`
+  alone, `only_submesh(i)`) and `Renderer::draw_model_submeshes(model, matrix, material,
+  params, &[SubmeshSurface])`, one surface per range; a scene entity sets
+  `materials: ["materials/wall", "materials/roof"]` on its `model` (one material file per
+  range, `""` keeps the entity's `material`). Every platform draws one batch per range
+  (PC and Web: one GPU stream, or one instanced call, per range; 3DS and N64: one resident
+  copy and one draw per range), the shadow is cast once for the whole model, and `scene
+  budget` counts a draw per range. A scene with such an entity bakes to TSCN v12 (below).
 - Clip data (issue #65, [ADR 0034](adr/0034-animation-graphs-and-clip-data.md), the
   `animation` skill): `events.<clip> = [{ at = 0.25, name = "foot_l" }]` (`sfx:x` carries
   `sounds/x`), `root_motion = ["walk"]` (the root's ground motion leaves the clip for a
@@ -406,7 +426,7 @@ float parameter), parameters (floats, bools, triggers) and transitions with cond
 simulate --script` plays it headless. Format and semantics: ADR 0034, the `animation`
 skill.
 
-**The gate:** `cargo xtask model inspect <file|models/x> [--anim] [--compressed] [--json]` bakes a model exactly
+**The gate:** `cargo xtask model inspect <file|models/x> [--submeshes] [--anim] [--compressed] [--json]` bakes a model exactly
 like the engine and reports triangles, joints, clips, bounds and the estimated N64 cost
 per draw. On the N64 the budget is CPU and RSP time, not a triangle count.
 
@@ -468,6 +488,20 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   20-byte fields (key, tag, three words), the lists' words and a UTF-8 pool; `scene check`
   reports broken references, wrong types, an `Asset` the manifest does not declare and a key
   typed differently in two scenes.
+- **Materials per submesh** (`materials` on an entity's `model`, scene v9 and prefab v7
+  unchanged, TSCN v12, [ADR 0054](adr/0054-tmdl-submeshes.md)): `model: Some((path:
+  "models/house", materials: ["materials/wall", "materials/roof"]))`. Entry `i` is the material
+  file of submesh `i` (see Models); `""` keeps the entity's `material`, and the entity's `tint`
+  multiplies each. At most 8; an unknown material is a warning. A scene where some node has
+  them bakes **TSCN v12**: v11's environment plus 8 bytes (the surfaces section's offset and
+  length; a v12 blob always has the props pointer, 0 when it has no props), and a section
+  `u32 count`, `count` ascending node indices, `count` 164-byte blocks (a count byte, three
+  reserved, up to 8 surface records of 20 bytes: flags, gloss, filter, detail scale, tint,
+  emissive, texture, detail sprite). Other scenes stay the v9, v10 or v11 blob they were, byte
+  for byte. `scene export` writes the same block as `surfaces: Some(&node_surfaces(&[..]))` on
+  the node (`None` for the rest). Read with `SceneNode::submesh_surfaces()`;
+  `draw_nodes` draws one batch per surface. `BakedScene::validate_surfaces` checks a section
+  (`parse` does not look at it, like props).
 - **Collision** (TSCN v7, [ADR 0035](adr/0035-physics-2.md)):
   - **Colliders.** An entity's `collider: Some((shape: Box(size: (1, 1, 1)), offset: (0,
     0.5, 0), trigger: false, layer: "world", one_way: false))`.

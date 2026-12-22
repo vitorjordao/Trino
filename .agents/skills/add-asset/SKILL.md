@@ -101,6 +101,19 @@ collision = "visual"        # optional: its triangles as a mesh collider (or "au
   variant needs the key too. A `.prim.ron` ignores it (it is built in the engine's
   frame), and a `model pose` export is written already mirrored (declared without it).
   Proof: `cargo test -p trino-asset-pipeline --test mirror_x`.
+- **Several materials (`submeshes = true`, issue #177, ADR 0054)**: by default a glTF's
+  materials merge into one batch. `submeshes = true` keeps one range per glTF material
+  (TMDL `SUBM`, at most 8, ascending by material index, the default material last;
+  more is a bake error). `textures = { wall = "sprites/brick", "#1" = "sprites/tile",
+  "#default" = "sprites/plain" }` bakes a texture per range: key by material name,
+  `#<index>` or `#default`, each a sprite of the manifest (`textures` needs `submeshes`).
+  A material left out takes the model's `texture`, else its vertex colors. One material used
+  writes no section. `cargo xtask model inspect` lists the ranges. A scene gives each range a
+  material with `materials: [..]` on the entity's `model` (see `scene-authoring`); code draws
+  a range with `ModelParams::only_submesh(i)` or all with `draw_model_submeshes`. Each range
+  is a batch: on the N64 keep the textures TMEM-sized, and expect the draw count to go up by
+  one per range (`scene budget` counts them). Proof: `cargo test -p trino-asset-pipeline
+  --test submeshes`.
 - **Colors**: by default the color is baked into the vertices, from COLOR_0, else the
   base-color texture sampled at the vertex UV, else the base-color factor.
 - **Textures**: add `texture = "sprites/<tex>"` and the mesh keeps its UVs and draws

@@ -1046,6 +1046,21 @@ pub struct ModelComponent {
     /// ```
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub palette: Vec<SlotColorDef>,
+    /// One material per submesh of a model baked with several (issue #177,
+    /// ADR 0054; the manifest's `submeshes = true`): entry `i` is a material
+    /// file (`"materials/wood"`) for submesh `i`, in the order `cargo xtask
+    /// model inspect` lists them; `""` keeps `material` (or the default
+    /// surface) for that one. Give one entry per submesh: a submesh with
+    /// none is not drawn. The entity's `tint` multiplies each. Empty (the
+    /// usual) draws the model whole with `material`, as before. A material's
+    /// water is ignored here (a water surface is a whole model's). Platform
+    /// variants swap `model` and `material`, never this list.
+    ///
+    /// ```ron
+    /// materials: ["materials/wall", "materials/roof"]
+    /// ```
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub materials: Vec<String>,
 }
 
 /// One color slot of a [`ModelComponent`] (issue #96).
@@ -1222,6 +1237,7 @@ impl ModelComponent {
             anim: None,
             lod: Vec::new(),
             palette: Vec::new(),
+            materials: Vec::new(),
         }
     }
 

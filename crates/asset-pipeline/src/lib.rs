@@ -66,7 +66,8 @@ pub use loader::{
 pub use manifest::{Manifest, Platform};
 pub use model::{
     MeshData, ModelOptions, bake_model, bake_model_tmdl, bake_scene, bake_scene_for, clip_names,
-    compression_report, joint_names, joints, manifest_model_bounds,
+    compression_report, joint_names, joints, manifest_model_bounds, manifest_model_facts,
+    material_names,
 };
 pub use primitive::{Pivot, Primitive, Shape};
 pub use resolve::resolve_source;

@@ -235,6 +235,28 @@ See `scenes/interior.scene.ron` for a working portal example.
 - Game code draws both with `trino_core::scene::draw_nodes_with(.., &NodeAccess::new(
   data, &settings, Some(&camera)))`; plain `draw_nodes` keeps the base colors.
 
+### Materials per submesh: `materials` (TSCN v12; issue #177, ADR 0054)
+
+A model baked with `submeshes = true` (see `add-asset`) has one range per glTF material. The
+entity gives each range a material file, in the order `cargo xtask model inspect` lists them:
+
+```ron
+model: Some((path: "models/house", materials: ["materials/wall", "materials/roof"]))
+```
+
+- `""` keeps the entity's `material` for that range; the entity's `tint` multiplies each.
+  Give **one entry per submesh**: a range with no entry is not drawn (`scene check` warns when the
+  count differs from the model's submeshes). At most 8. Works on
+  prefab parts and through prefab overrides. An unknown material is a warning; a material's
+  `water` is ignored on a range.
+- Platform variants swap `model` and `material`, not `materials`: a variant that swaps in a
+  model with another range count needs its own entity.
+- `scene budget` counts one draw per range (with each range's RSP/GPU plan); `draw_nodes` and
+  the editor draw one batch per range, the shadow once.
+- **Baked:** a scene with such an entity bakes as TSCN v12 (the others keep their v9 to v11
+  bytes); `scene export` writes `surfaces: Some(&node_surfaces(&[..]))` on the node. Read with
+  `SceneNode::submesh_surfaces()`; `BakedScene::validate_surfaces()` checks a section.
+
 ### Game data: `props` (scene v9, prefab v7, TSCN v11; issue #174, ADR 0053)
 
 An entity (a scene one, or a part of a prefab) can carry typed data a game reads: a `kind`

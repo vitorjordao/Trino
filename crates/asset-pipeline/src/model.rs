@@ -20,7 +20,11 @@
 //!   animation into a clip at a fixed rate (`anim_fps`, default 15) —
 //!   `trino_core::render3d::Mesh::pose` plays them back on every target;
 //! - always appends a bounding sphere covering every animation frame, used
-//!   for whole-mesh frustum culling.
+//!   for whole-mesh frustum culling;
+//! - with `submeshes = true` (issue #177, ADR 0054) keeps the primitives of
+//!   each **material** as an index range instead of merging them: the
+//!   `SUBM` section, one range per material, each with its own baked
+//!   texture (`textures`), bounds and opacity.
 //!
 //! `*.prim.ron` sources are procedural placeholder meshes instead
 //! ([`crate::primitive`]) — same TMDL output, so swapping a placeholder for
@@ -352,6 +356,25 @@ pub struct MeshData {
     /// Color slot per vertex (0..=4, glTF `_SLOT`) -> `SLOT` (written only
     /// when some vertex has a non-zero slot). Empty = no slots.
     pub slots: Vec<u8>,
+    /// The index array split by material (`SUBM`, issue #177): ascending,
+    /// disjoint, covering `indices`. Written only with two or more, so a
+    /// model without them encodes as it always did. Empty = one submesh.
+    pub submeshes: Vec<SubmeshData>,
+}
+
+/// One submesh of a [`MeshData`]: the triangles of one material.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SubmeshData {
+    /// First index and index count in [`MeshData::indices`] (multiples of 3).
+    pub first_index: u32,
+    pub index_count: u32,
+    /// Its baked texture (a sprite handle); `None` inherits the model's.
+    pub texture: Option<u32>,
+    /// The glTF material index, [`trino_core::render3d::NO_MATERIAL`] for
+    /// the default material.
+    pub material: u32,
+    /// The glTF material's name, for messages (not baked).
+    pub name: Option<String>,
 }
 
 fn section(blob: &mut Vec<u8>, tag: &[u8; 4], body: &[u8]) {
@@ -432,7 +455,23 @@ impl MeshData {
     pub fn optimize_vertex_order(&mut self) {
         let n = self.positions.len();
         let mut tris: Vec<[u32; 3]> = self.indices.as_chunks::<3>().0.to_vec();
-        tris.sort_by_key(|t| t[0].min(t[1]).min(t[2]));
+        // Each submesh keeps its own triangles (its range of the index
+        // array); without submeshes, one range: the whole array.
+        let whole = [(0, tris.len())];
+        let ranges: Vec<(usize, usize)> = if self.submeshes.is_empty() {
+            whole.to_vec()
+        } else {
+            self.submeshes
+                .iter()
+                .map(|r| {
+                    let a = r.first_index as usize / 3;
+                    (a, a + r.index_count as usize / 3)
+                })
+                .collect()
+        };
+        for (a, b) in ranges {
+            tris[a..b].sort_by_key(|t| t[0].min(t[1]).min(t[2]));
+        }
         let mut remap = vec![u32::MAX; n];
         let mut order = Vec::with_capacity(n);
         for i in tris.iter().flatten() {
@@ -592,7 +631,14 @@ impl MeshData {
             }
         }
 
-        if let Some(tex) = self.texture {
+        // Submeshes (`SUBM`): only two or more are a split; each one's
+        // texture needs the UVs as the model's does.
+        let split = self.submeshes.len() >= 2;
+        if split {
+            self.check_submeshes()?;
+        }
+        let ranged_texture = split && self.submeshes.iter().any(|r| r.texture.is_some());
+        if self.texture.is_some() || ranged_texture {
             if self.uvs.len() != self.positions.len() {
                 return Err(format!(
                     "textured model has {} UVs for {} vertices (export TEXCOORD_0)",
@@ -605,7 +651,9 @@ impl MeshData {
                 put_f32s(&mut body, uv);
             }
             section(&mut blob, b"TXUV", &body);
-            section(&mut blob, b"TXID", &tex.to_le_bytes());
+            if let Some(tex) = self.texture {
+                section(&mut blob, b"TXID", &tex.to_le_bytes());
+            }
         }
 
         if self.slots.iter().any(|&s| s != 0) {
@@ -624,7 +672,7 @@ impl MeshData {
 
         // Bounds over the bind pose and every sampled frame, evaluated by
         // the engine's own pose code (what the runtime will draw).
-        let (center, radius) = {
+        let (center, radius, sub_spheres) = {
             let mesh = Mesh::from_tmdl(&blob).map_err(|e| format!("TMDL self-check: {e:?}"))?;
             let mut poses: Vec<Option<AnimRef>> = vec![None];
             for n in 0..mesh.clip_count() {
@@ -633,53 +681,124 @@ impl MeshData {
                     poses.push(Some(AnimRef::new(clip.id, f as f32 / clip.fps.max(1e-6))));
                 }
             }
-            let mut lo = [f32::MAX; 3];
-            let mut hi = [f32::MIN; 3];
-            let mut posed: Vec<Vec3> = Vec::new();
-            let mut skin = [Mat34::IDENTITY; MAX_JOINTS];
-            for pose in &poses {
-                let joints = mesh.pose(*pose, &mut skin);
-                for (i, p) in self.positions.iter().enumerate() {
-                    let v = Vec3::new(p[0], p[1], p[2]);
-                    let mut candidates = [v; 2];
-                    if joints > 0 {
-                        let j = self.skeleton.as_ref().unwrap().joint_of_vertex[i] as usize;
-                        candidates = [skin[j].transform_point(v); 2];
-                        // A blended vertex lies between its two joints'
-                        // positions: covering both covers it.
-                        if let Some(&[j2, w]) = self.blend.get(i)
-                            && w != 0
-                        {
-                            candidates[1] = skin[j2 as usize].transform_point(v);
+            let (c, r) = self.sphere(&mesh, &poses, None);
+            // One per submesh, over the vertices its triangles use.
+            let spheres: Vec<(Vec3, f32)> = if split {
+                self.submeshes
+                    .iter()
+                    .map(|sub| {
+                        let mut used = vec![false; self.positions.len()];
+                        let (a, n) = (sub.first_index as usize, sub.index_count as usize);
+                        for &i in &self.indices[a..a + n] {
+                            used[i as usize] = true;
                         }
-                    }
-                    for v in candidates {
-                        for (k, c) in [v.x, v.y, v.z].into_iter().enumerate() {
-                            lo[k] = lo[k].min(c);
-                            hi[k] = hi[k].max(c);
-                        }
-                        posed.push(v);
-                    }
-                }
-            }
-            let c = Vec3::new(
-                (lo[0] + hi[0]) * 0.5,
-                (lo[1] + hi[1]) * 0.5,
-                (lo[2] + hi[2]) * 0.5,
-            );
-            let r = posed
-                .iter()
-                .map(|p| {
-                    let d = *p - c;
-                    (d.x * d.x + d.y * d.y + d.z * d.z).sqrt()
-                })
-                .fold(0.0f32, f32::max);
-            (c, r * 1.001 + 1e-4)
+                        self.sphere(&mesh, &poses, Some(&used))
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            (c, r, spheres)
         };
         let mut body = Vec::new();
         put_f32s(&mut body, &[center.x, center.y, center.z, radius]);
         section(&mut blob, b"BNDS", &body);
+        if split {
+            let mut body = (self.submeshes.len() as u32).to_le_bytes().to_vec();
+            for (sub, (c, r)) in self.submeshes.iter().zip(&sub_spheres) {
+                let (a, n) = (sub.first_index as usize, sub.index_count as usize);
+                let opaque = self.indices[a..a + n]
+                    .iter()
+                    .all(|&i| self.colors[i as usize][3] == 255);
+                for w in [
+                    sub.first_index,
+                    sub.index_count,
+                    sub.texture.unwrap_or(0),
+                    sub.material,
+                    opaque as u32,
+                ] {
+                    body.extend_from_slice(&w.to_le_bytes());
+                }
+                put_f32s(&mut body, &[c.x, c.y, c.z, *r]);
+            }
+            section(&mut blob, b"SUBM", &body);
+            Mesh::from_tmdl(&blob).map_err(|e| format!("TMDL self-check (SUBM): {e:?}"))?;
+        }
         Ok(blob)
+    }
+
+    /// The submeshes cover the index array, in order, in whole triangles,
+    /// and fit the engine's limit.
+    fn check_submeshes(&self) -> Result<(), String> {
+        use trino_core::render3d::MAX_SUBMESHES;
+        if self.submeshes.len() > MAX_SUBMESHES {
+            return Err(format!(
+                "{} materials exceed the engine limit of {MAX_SUBMESHES} submeshes per model — \
+                 merge materials that look alike or split the model",
+                self.submeshes.len()
+            ));
+        }
+        let mut next = 0u32;
+        for r in &self.submeshes {
+            if r.first_index != next || r.index_count == 0 || r.index_count % 3 != 0 {
+                return Err("submeshes must be whole triangles, in order, with no gaps".into());
+            }
+            next += r.index_count;
+        }
+        if next as usize != self.indices.len() {
+            return Err("submeshes must cover every index".into());
+        }
+        Ok(())
+    }
+
+    /// The bounding sphere over the bind pose and every sampled frame of
+    /// the vertices `keep` marks (all of them when `None`).
+    fn sphere(&self, mesh: &Mesh, poses: &[Option<AnimRef>], keep: Option<&[bool]>) -> (Vec3, f32) {
+        let mut lo = [f32::MAX; 3];
+        let mut hi = [f32::MIN; 3];
+        let mut posed: Vec<Vec3> = Vec::new();
+        let mut skin = [Mat34::IDENTITY; MAX_JOINTS];
+        for pose in poses {
+            let joints = mesh.pose(*pose, &mut skin);
+            for (i, p) in self.positions.iter().enumerate() {
+                if keep.is_some_and(|k| !k[i]) {
+                    continue;
+                }
+                let v = Vec3::new(p[0], p[1], p[2]);
+                let mut candidates = [v; 2];
+                if joints > 0 {
+                    let j = self.skeleton.as_ref().unwrap().joint_of_vertex[i] as usize;
+                    candidates = [skin[j].transform_point(v); 2];
+                    // A blended vertex lies between its two joints'
+                    // positions: covering both covers it.
+                    if let Some(&[j2, w]) = self.blend.get(i)
+                        && w != 0
+                    {
+                        candidates[1] = skin[j2 as usize].transform_point(v);
+                    }
+                }
+                for v in candidates {
+                    for (k, c) in [v.x, v.y, v.z].into_iter().enumerate() {
+                        lo[k] = lo[k].min(c);
+                        hi[k] = hi[k].max(c);
+                    }
+                    posed.push(v);
+                }
+            }
+        }
+        let c = Vec3::new(
+            (lo[0] + hi[0]) * 0.5,
+            (lo[1] + hi[1]) * 0.5,
+            (lo[2] + hi[2]) * 0.5,
+        );
+        let r = posed
+            .iter()
+            .map(|p| {
+                let d = *p - c;
+                (d.x * d.x + d.y * d.y + d.z * d.z).sqrt()
+            })
+            .fold(0.0f32, f32::max);
+        (c, r * 1.001 + 1e-4)
     }
 }
 
@@ -717,6 +836,16 @@ pub struct ModelOptions {
     /// left-handed world. Default `false`. A fake object (`.prim.ron`) is
     /// built in the engine's own frame and ignores it.
     pub mirror_x: bool,
+    /// Keep the primitives of each glTF **material** as an index range of
+    /// their own (TMDL `SUBM`, issue #177, ADR 0054) instead of merging
+    /// them. Default `false`: a model bakes as it always did. With one
+    /// material used (or none), no section is written.
+    pub submeshes: bool,
+    /// A baked texture per material, for `submeshes`: the glTF material's
+    /// name, or `#<index>` (`#default` for the material a primitive without
+    /// one gets), to a sprite logical path. A material left out takes the
+    /// model's `texture`, if any, else its vertex colors.
+    pub textures: std::collections::BTreeMap<String, String>,
 }
 
 impl Default for ModelOptions {
@@ -733,7 +862,25 @@ impl Default for ModelOptions {
             anim_compression: None,
             ik: None,
             mirror_x: false,
+            submeshes: false,
+            textures: Default::default(),
         }
+    }
+}
+
+impl ModelOptions {
+    /// The sprite a glTF material draws with under [`ModelOptions::textures`]:
+    /// by name, then by `#<index>` (`#default` without a material).
+    fn material_texture(&self, name: Option<&str>, index: Option<usize>) -> Option<&str> {
+        if !self.submeshes || self.textures.is_empty() {
+            return None;
+        }
+        let by_name = name.and_then(|n| self.textures.get(n));
+        let by_index = match index {
+            Some(i) => self.textures.get(&format!("#{i}")),
+            None => self.textures.get("#default"),
+        };
+        by_name.or(by_index).map(String::as_str)
     }
 }
 
@@ -763,12 +910,16 @@ pub fn bake_model(path: &Path, opts: &ModelOptions) -> Result<Vec<u8>, String> {
         .file_name()
         .map(|n| n.to_string_lossy())
         .unwrap_or_default();
+    // A glTF with one material that has its own texture (`submeshes`): the
+    // model's texture, when the manifest names none.
+    let mut gltf_texture = None;
     let mut data = if name.ends_with(".prim.ron") {
         // Built in the engine's frame: no handedness to convert, so
         // `mirror_x` does not apply.
         crate::primitive::Primitive::load(path)?.build()
     } else {
         let mut data = load_gltf(path, opts)?;
+        gltf_texture = data.texture;
         data.optimize_vertex_order();
         data
     };
@@ -780,8 +931,14 @@ pub fn bake_model(path: &Path, opts: &ModelOptions) -> Result<Vec<u8>, String> {
         let lut = trino_core::Lut::parse(blob).map_err(|e| err(&format!("grading: {e:?}")))?;
         crate::lut::grade_mesh(&mut data, &lut);
     }
-    data.texture = opts.texture.as_deref().map(trino_core::asset_id);
-    if data.texture.is_none() {
+    data.texture = opts
+        .texture
+        .as_deref()
+        .map(trino_core::asset_id)
+        .or(gltf_texture);
+    // UVs ride along when the model or one of its submeshes is textured.
+    let ranged = data.submeshes.iter().any(|r| r.texture.is_some());
+    if data.texture.is_none() && !ranged {
         data.uvs.clear();
     }
     data.anim_compression = opts.anim_compression;
@@ -987,6 +1144,23 @@ pub fn clip_names(path: &Path) -> Vec<String> {
         .collect()
 }
 
+/// The glTF materials' names by material index (the `submeshes` bake's
+/// `textures` keys; `#<index>` for one without a name). Empty for a file that
+/// is not a glTF. Tools only: the TMDL keeps the index.
+pub fn material_names(path: &Path) -> Vec<String> {
+    let Ok(gltf) = gltf::Gltf::open(path) else {
+        return Vec::new();
+    };
+    gltf.materials()
+        .enumerate()
+        .map(|(i, m)| {
+            m.name()
+                .map(String::from)
+                .unwrap_or_else(|| format!("#{i}"))
+        })
+        .collect()
+}
+
 /// The skeleton's joint names in TMDL joint order (glTF node names; what a
 /// layer mask or `ik` names). Empty for a model without a skeleton or a
 /// fake object. Tools only: the TMDL keeps no names.
@@ -1121,6 +1295,57 @@ fn node_trs(node: &gltf::Node) -> Trs {
     Trs { t, r, s }
 }
 
+/// Regroup the merged index array by glTF material (issue #177): each
+/// material's primitives become one contiguous range, the ranges in
+/// ascending material order (the default material last), so a model's
+/// submesh order does not depend on how the exporter ordered its nodes. The
+/// vertices stay as the primitives wrote them. With fewer than two
+/// materials nothing is split (the model bakes as before), and a lone
+/// material's texture becomes the model's. `prims` is one
+/// `(material, name, texture, first index, end index)` per primitive.
+type PrimSpanTuple = (Option<usize>, Option<String>, Option<u32>, usize, usize);
+
+fn group_submeshes(data: &mut MeshData, prims: &[PrimSpanTuple]) -> Result<(), String> {
+    use trino_core::render3d::NO_MATERIAL;
+    let key = |m: Option<usize>| m.map_or(NO_MATERIAL, |i| i as u32);
+    let mut materials: Vec<u32> = prims.iter().map(|p| key(p.0)).collect();
+    materials.sort_unstable();
+    materials.dedup();
+    if materials.len() < 2 {
+        // One material: no split. Its own texture is the model's.
+        if let Some(t) = prims.first().and_then(|p| p.2) {
+            data.texture = Some(t);
+        }
+        return Ok(());
+    }
+    let old = std::mem::take(&mut data.indices);
+    for m in materials {
+        let first = data.indices.len();
+        let mut name = None;
+        let mut texture = None;
+        for p in prims.iter().filter(|p| key(p.0) == m) {
+            data.indices.extend_from_slice(&old[p.3..p.4]);
+            name = name.or_else(|| p.1.clone());
+            texture = texture.or(p.2);
+        }
+        let count = data.indices.len() - first;
+        if !count.is_multiple_of(3) {
+            return Err("a material's primitives are not whole triangles".into());
+        }
+        if count == 0 {
+            continue;
+        }
+        data.submeshes.push(SubmeshData {
+            first_index: first as u32,
+            index_count: count as u32,
+            texture,
+            material: m,
+            name,
+        });
+    }
+    Ok(())
+}
+
 fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
     let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
     let (doc, buffers, images) = gltf::import(path).map_err(|e| err(&e))?;
@@ -1206,6 +1431,16 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
     let local = |j: usize, trs: &Trs| Trs::from_matrix(&mat_mul(pre[j], trs.matrix()));
 
     let mut data = MeshData::default();
+    // Per primitive: its material (index, name), its texture and its span of
+    // `data.indices` — what `submeshes` groups by material.
+    struct PrimSpan {
+        material: Option<usize>,
+        name: Option<String>,
+        texture: Option<u32>,
+        first: usize,
+        end: usize,
+    }
+    let mut spans: Vec<PrimSpan> = Vec::new();
     let mut joint_of_vertex: Vec<u8> = Vec::new();
     // (second joint, weight) per vertex — only kept with `opts.smooth`.
     let mut blend_of_vertex: Vec<[u8; 2]> = Vec::new();
@@ -1271,7 +1506,11 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
             };
             // Textured models keep UVs and sample at runtime; the vertex
             // color is then COLOR_0 or the factor (the texture modulates it).
-            let textured = opts.texture.is_some();
+            // A material with its own texture (`submeshes`) is textured too.
+            let material_name = primitive.material().name().map(String::from);
+            let material_texture =
+                opts.material_texture(material_name.as_deref(), primitive.material().index());
+            let textured = opts.texture.is_some() || material_texture.is_some();
             let tex_set = pbr.base_color_texture().map_or(0, |i| i.tex_coord());
             let prim_uv: Vec<[f32; 2]> = reader
                 .read_tex_coords(tex_set)
@@ -1370,11 +1609,29 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
                 data.uvs
                     .extend(std::iter::repeat_n([0.0, 0.0], prim_pos.len()));
             }
+            let first = data.indices.len();
             match reader.read_indices() {
                 Some(idx) => data.indices.extend(idx.into_u32().map(|i| base + i)),
                 None => data.indices.extend(base..data.positions.len() as u32),
             }
+            spans.push(PrimSpan {
+                material: primitive.material().index(),
+                name: material_name,
+                texture: material_texture.map(trino_core::asset_id),
+                first,
+                end: data.indices.len(),
+            });
         }
+    }
+    if opts.submeshes {
+        group_submeshes(
+            &mut data,
+            &spans
+                .iter()
+                .map(|p| (p.material, p.name.clone(), p.texture, p.first, p.end))
+                .collect::<Vec<_>>(),
+        )
+        .map_err(|e| err(&e))?;
     }
 
     if !rigged {
@@ -1663,12 +1920,24 @@ pub fn tmdl_bounds(blob: &[u8]) -> Option<([f32; 3], [f32; 3])> {
 /// `<assets_root>/manifest.toml`, keyed by logical path (`models/<name>`)
 /// — what `Auto` scene colliders use. Models that fail to bake are skipped
 /// (the bake itself reports them).
-pub fn manifest_model_bounds(
-    assets_root: &Path,
-) -> std::collections::BTreeMap<String, ([f32; 3], [f32; 3])> {
-    let mut out = std::collections::BTreeMap::new();
+pub fn manifest_model_bounds(assets_root: &Path) -> ModelBoundsMap {
+    manifest_model_facts(assets_root).0
+}
+
+/// `models/<name>` to the bind-pose box `(min, max)`.
+pub type ModelBoundsMap = std::collections::BTreeMap<String, ([f32; 3], [f32; 3])>;
+/// `models/<name>` to its submesh count (models with ranges only).
+pub type SubmeshCounts = std::collections::BTreeMap<String, usize>;
+
+/// [`manifest_model_bounds`] and, for each model with submeshes (TMDL
+/// `SUBM`, issue #177), how many it has (`models/<name>` to the count; a
+/// model drawn as one batch is not listed): what `scene check` compares a
+/// scene's `materials` against.
+pub fn manifest_model_facts(assets_root: &Path) -> (ModelBoundsMap, SubmeshCounts) {
+    let mut bounds = std::collections::BTreeMap::new();
+    let mut submeshes = std::collections::BTreeMap::new();
     let Ok(manifest) = crate::Manifest::load(&assets_root.join("manifest.toml")) else {
-        return out;
+        return (bounds, submeshes);
     };
     for (name, decl) in &manifest.models {
         let Ok(source) = crate::resolve_source(assets_root, crate::Platform::Pc, &decl.file) else {
@@ -1678,10 +1947,15 @@ pub fn manifest_model_bounds(
             continue;
         };
         if let Some(b) = tmdl_bounds(&blob) {
-            out.insert(format!("models/{name}"), b);
+            bounds.insert(format!("models/{name}"), b);
+        }
+        if let Ok(mesh) = trino_core::render3d::Mesh::from_tmdl(&blob)
+            && mesh.submesh_count() > 0
+        {
+            submeshes.insert(format!("models/{name}"), mesh.submesh_count());
         }
     }
-    out
+    (bounds, submeshes)
 }
 
 #[cfg(test)]

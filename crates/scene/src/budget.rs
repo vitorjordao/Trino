@@ -648,135 +648,165 @@ pub fn estimate<'m>(
         let Ok(mesh) = Mesh::from_tmdl(blob) else {
             continue;
         };
-        b.draws += 1;
-        let stats = tessellate_with(
-            &ctx,
-            &mut scratch,
-            &mesh,
-            &item.matrix,
-            &item.params,
-            &mut |_| {},
-        );
-        // The outline's copy (high contrast on): unlit, solid, both faces.
-        if let Some(o) = &item.outline {
-            let ring = o.at(&item.matrix);
-            if let Some(m) = ring.matrix(camera, screen.y, &item.matrix) {
-                b.outlines.draws += 1;
-                b.outlines.tris += (mesh.index_count / 3) as u32;
-                if console == Target::N64 && rsp_plan(&ctx, &mesh, &m, &ring.params()).is_ok() {
-                    b.outlines.rsp += 1;
+        // The draws it makes: one, or one per submesh for a model that has
+        // ranges (issue #177, ADR 0054), each under its own entry of the
+        // entity's surfaces when it draws its own model under them (a range
+        // with no entry is not drawn; no entries draw every range as is).
+        let own = item.model.as_ref().map(|m| m.0) == Some(id);
+        let surfaces: &[trino_core::SubmeshSurface] = if own { &item.surfaces } else { &[] };
+        let whole_tris = (mesh.index_count / 3) as u32;
+        let mut units: Vec<(Mesh, trino_core::ModelParams, u8)> = Vec::new();
+        if item.params.submesh == 0 && mesh.submesh_count() > 0 {
+            let ranges = mesh.submesh_count();
+            let drawn = if surfaces.is_empty() {
+                ranges
+            } else {
+                ranges.min(surfaces.len())
+            };
+            for i in 0..drawn {
+                let base = surfaces
+                    .get(i)
+                    .map_or(item.params, |surface| surface.over(&item.params));
+                let mut p = base.only_submesh(i);
+                if i > 0 {
+                    p.shadow = trino_core::shadow::ShadowCast::None;
                 }
+                units.push((mesh.with_submesh(i as u8 + 1), p, i as u8 + 1));
             }
+        } else {
+            let sel = item.params.submesh;
+            units.push((mesh.with_submesh(sel), item.params, sel));
         }
-        if item.params.water.is_some() && item.params.palette.is_some() && mesh.has_slots() {
-            b.water_palettes
-                .push((item.name.clone(), mesh.slots_used().count_ones()));
-        }
-        b.tnl.add(&stats);
-        if stats.culled > 0 {
-            b.wasted.push(item.name.clone());
-        }
-        if item.params.shadow.casts() {
-            b.shadows.casters += 1;
-            match shadows.plan(item.params.shadow) {
-                ShadowPlan::Blob { .. } => b.shadows.blobs += 1,
-                ShadowPlan::Map => b.shadows.mapped += 1,
-                ShadowPlan::Planar => {
-                    b.shadows.planar += 1;
-                    // The N64 flattens it through the CPU T&L: about the
-                    // caster's own T&L again.
-                    if console == Target::N64 {
-                        b.cpu_tnl.add(&stats);
+        for (mesh, params, slot) in units {
+            let params = &params;
+            b.draws += 1;
+            let stats =
+                tessellate_with(&ctx, &mut scratch, &mesh, &item.matrix, params, &mut |_| {});
+            // The outline's copy (high contrast on): unlit, solid, both faces.
+            if let Some(o) = item.outline.as_ref().filter(|_| slot <= 1) {
+                let ring = o.at(&item.matrix);
+                if let Some(m) = ring.matrix(camera, screen.y, &item.matrix) {
+                    b.outlines.draws += 1;
+                    b.outlines.tris += whole_tris;
+                    if console == Target::N64 && rsp_plan(&ctx, &mesh, &m, &ring.params()).is_ok() {
+                        b.outlines.rsp += 1;
                     }
                 }
-                ShadowPlan::None => {}
             }
-        }
-        if item.params.water.is_some() {
-            let texture = mesh.texture_for(&item.params);
-            let detail = texture.and(item.params.detail.map(|d| d.sprite));
-            b.water.push(WaterDraw {
-                name: item.name.clone(),
-                tris: stats.emitted,
-                cycles: if detail.is_some() { 2 } else { 1 },
-                texture,
-                detail,
-            });
-        }
-        if console == Target::N3ds {
-            match gpu_mesh_check(&mesh)
-                .and_then(|_| gpu_check(&ctx, &mesh, &item.matrix, &item.params))
-            {
-                Ok(_) => {
-                    b.gpu_draws += 1;
-                    b.gpu_tris += (mesh.index_count / 3) as u32;
+            if params.water.is_some() && params.palette.is_some() && mesh.has_slots() {
+                b.water_palettes
+                    .push((item.name.clone(), mesh.slots_used().count_ones()));
+            }
+            b.tnl.add(&stats);
+            if stats.culled > 0 && b.wasted.last() != Some(&item.name) {
+                b.wasted.push(item.name.clone());
+            }
+            if params.shadow.casts() {
+                b.shadows.casters += 1;
+                match shadows.plan(params.shadow) {
+                    ShadowPlan::Blob { .. } => b.shadows.blobs += 1,
+                    ShadowPlan::Map => b.shadows.mapped += 1,
+                    ShadowPlan::Planar => {
+                        b.shadows.planar += 1;
+                        // The N64 flattens it through the CPU T&L: about the
+                        // caster's own T&L again.
+                        if console == Target::N64 {
+                            b.cpu_tnl.add(&stats);
+                        }
+                    }
+                    ShadowPlan::None => {}
+                }
+            }
+            if params.water.is_some() {
+                let texture = mesh.texture_for(params);
+                let detail = texture.and(params.detail.map(|d| d.sprite));
+                b.water.push(WaterDraw {
+                    name: item.name.clone(),
+                    tris: stats.emitted,
+                    cycles: if detail.is_some() { 2 } else { 1 },
+                    texture,
+                    detail,
+                });
+            }
+            if console == Target::N3ds {
+                match gpu_mesh_check(&mesh)
+                    .and_then(|_| gpu_check(&ctx, &mesh, &item.matrix, params))
+                {
+                    Ok(_) => {
+                        b.gpu_draws += 1;
+                        b.gpu_tris += (mesh.index_count / 3) as u32;
+                        b.paths.push(path(item, RenderPath::Hardware));
+                    }
+                    Err(r) => {
+                        b.cpu_draws += 1;
+                        b.cpu_tnl.add(&stats);
+                        count(&mut gpu_reasons, r);
+                        b.paths.push(path(item, RenderPath::Cpu(r.label())));
+                    }
+                }
+                continue;
+            }
+            if matches!(console, Target::Pc | Target::Web) {
+                // A glossy draw is shaded per pixel on the PC: the GPU path's lit
+                // pipelines (the estimate has no local lights or wetness, the
+                // other two reasons).
+                let per_pixel = params.gloss > 0 && params.shading != trino_core::Shading::Unlit;
+                match pc_gpu_mesh_check(&mesh)
+                    .and_then(|_| pc_gpu_check(&ctx, &mesh, &item.matrix, params))
+                {
+                    Ok(()) => {
+                        let texture = mesh.texture_for(params).map_or(0, |t| t.0);
+                        // Water takes its own pipelines and bind group (the
+                        // water sets, the depth copy).
+                        let pipe = if params.water.is_some() {
+                            WEB_WATER
+                        } else if per_pixel {
+                            WEB_LIT
+                        } else {
+                            WEB_GPU
+                        };
+                        // One call per submesh: a range is its own batch.
+                        web_call(
+                            pipe,
+                            id.0 ^ (slot as u32).wrapping_mul(0x9E37_79B1),
+                            texture,
+                        );
+                        b.pc_gpu_draws += 1;
+                        b.pc_gpu_tris += (mesh.index_count / 3) as u32;
+                        b.paths.push(path(item, RenderPath::Hardware));
+                    }
+                    Err(r) => {
+                        let texture = mesh.texture_for(params).map_or(0, |t| t.0);
+                        web_call(WEB_TRIS, 0, texture);
+                        b.cpu_draws += 1;
+                        b.cpu_tnl.add(&stats);
+                        count(&mut pc_reasons, r);
+                        b.paths.push(path(item, RenderPath::Cpu(r.label())));
+                    }
+                }
+                continue;
+            }
+            if console != Target::N64 {
+                continue;
+            }
+            match rsp_plan(&ctx, &mesh, &item.matrix, params) {
+                // One draw however many commands (a rigid mesh sends one per
+                // joint on screen): `rsp_draws + cpu_draws` stays `draws`.
+                Ok((_, tris)) => {
+                    b.rsp_draws += 1;
+                    b.rsp_tris += tris;
+                    if params.water.is_some() {
+                        b.rsp_water_draws += 1;
+                        b.rsp_water_tris += tris;
+                    }
                     b.paths.push(path(item, RenderPath::Hardware));
                 }
                 Err(r) => {
                     b.cpu_draws += 1;
                     b.cpu_tnl.add(&stats);
-                    count(&mut gpu_reasons, r);
+                    count(&mut reasons, r);
                     b.paths.push(path(item, RenderPath::Cpu(r.label())));
                 }
-            }
-            continue;
-        }
-        if matches!(console, Target::Pc | Target::Web) {
-            // A glossy draw is shaded per pixel on the PC: the GPU path's lit
-            // pipelines (the estimate has no local lights or wetness, the
-            // other two reasons).
-            let per_pixel =
-                item.params.gloss > 0 && item.params.shading != trino_core::Shading::Unlit;
-            match pc_gpu_mesh_check(&mesh)
-                .and_then(|_| pc_gpu_check(&ctx, &mesh, &item.matrix, &item.params))
-            {
-                Ok(()) => {
-                    let texture = mesh.texture_for(&item.params).map_or(0, |t| t.0);
-                    // Water takes its own pipelines and bind group (the
-                    // water sets, the depth copy).
-                    let pipe = if item.params.water.is_some() {
-                        WEB_WATER
-                    } else if per_pixel {
-                        WEB_LIT
-                    } else {
-                        WEB_GPU
-                    };
-                    web_call(pipe, id.0, texture);
-                    b.pc_gpu_draws += 1;
-                    b.pc_gpu_tris += (mesh.index_count / 3) as u32;
-                    b.paths.push(path(item, RenderPath::Hardware));
-                }
-                Err(r) => {
-                    let texture = mesh.texture_for(&item.params).map_or(0, |t| t.0);
-                    web_call(WEB_TRIS, 0, texture);
-                    b.cpu_draws += 1;
-                    b.cpu_tnl.add(&stats);
-                    count(&mut pc_reasons, r);
-                    b.paths.push(path(item, RenderPath::Cpu(r.label())));
-                }
-            }
-            continue;
-        }
-        if console != Target::N64 {
-            continue;
-        }
-        match rsp_plan(&ctx, &mesh, &item.matrix, &item.params) {
-            // One draw however many commands (a rigid mesh sends one per
-            // joint on screen): `rsp_draws + cpu_draws` stays `draws`.
-            Ok((_, tris)) => {
-                b.rsp_draws += 1;
-                b.rsp_tris += tris;
-                if item.params.water.is_some() {
-                    b.rsp_water_draws += 1;
-                    b.rsp_water_tris += tris;
-                }
-                b.paths.push(path(item, RenderPath::Hardware));
-            }
-            Err(r) => {
-                b.cpu_draws += 1;
-                b.cpu_tnl.add(&stats);
-                count(&mut reasons, r);
-                b.paths.push(path(item, RenderPath::Cpu(r.label())));
             }
         }
     }

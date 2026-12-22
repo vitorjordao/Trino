@@ -111,6 +111,16 @@ pub use pose_cache::{POSE_CACHE_ENTRIES, PoseCache, PoseCacheEntry};
 ///   color; slot `s` multiplies the vertex RGB by entry `s - 1` of the
 ///   draw's [`ModelParams::palette`] (before tint and lighting). Baked only
 ///   when some vertex has a non-zero slot (glTF attribute `_SLOT`).
+/// - `SUBM` (issue #177, ADR 0054): the index array split into **submeshes**,
+///   one per material. `u32 count` (1..=[`MAX_SUBMESHES`]), then per submesh
+///   [`SUBMESH_BYTES`] bytes: `u32 first_index, u32 index_count` (both
+///   multiples of 3, the ranges ascending and disjoint), `u32 texture`
+///   (sprite handle, 0 = the model's `TXID`), `u32 material` (the source
+///   material slot, [`NO_MATERIAL`] = none), `u32 flags` (bit 0: every
+///   vertex it uses is opaque), `center f32*3, radius f32` (its bounding
+///   sphere, over every animation frame). A draw names one submesh
+///   ([`ModelParams::submesh`]) or all of them. Written only when a model
+///   has two or more, so every other model is byte for byte what it was.
 pub const TMDL_MAGIC: &[u8; 4] = b"TMDL";
 
 /// The body of the first section `tag` of a TMDL blob, if any (sections
@@ -145,6 +155,45 @@ pub const MAX_SLOT: u8 = 4;
 /// N64-era characters used.
 pub const MAX_JOINTS: usize = 32;
 
+/// Most submeshes (`SUBM`) a model may have: the materials of one mesh.
+/// A model with more is refused at the bake, with the way out (merge
+/// materials), and by [`Mesh::from_tmdl`].
+pub const MAX_SUBMESHES: usize = 8;
+
+/// Bytes of one `SUBM` record.
+pub const SUBMESH_BYTES: usize = 36;
+
+/// [`Submesh::material`] of a submesh whose source has no material slot (a
+/// fake object, or the glTF default material).
+pub const NO_MATERIAL: u32 = u32::MAX;
+
+/// One submesh of a model (`SUBM`): the triangles that share a material.
+/// [`Mesh::submesh`] reads it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Submesh {
+    /// Its first index in the model's index array (a multiple of 3).
+    pub first_index: u32,
+    /// Its indices (a multiple of 3): `index_count / 3` triangles.
+    pub index_count: u32,
+    /// Its baked default texture; `None` = the model's ([`Mesh::default_texture`]).
+    pub texture: Option<SpriteId>,
+    /// The source material's slot (a glTF material index), or [`NO_MATERIAL`].
+    /// Tools and the importers map a submesh back to its material by it.
+    pub material: u32,
+    /// Every vertex it uses is opaque: a translucent submesh next to an
+    /// opaque one draws each its own way.
+    pub opaque: bool,
+    /// Its bounding sphere in model space, over every animation frame.
+    pub bounds: (Vec3, f32),
+}
+
+impl Submesh {
+    /// Triangles in it.
+    pub const fn triangles(&self) -> u32 {
+        self.index_count / 3
+    }
+}
+
 const JOINT_BYTES: usize = 4 + 12 * 4 + 10 * 4;
 const SAMPLE_BYTES: usize = 10 * 4;
 const CLIP_HEADER: usize = 16;
@@ -169,6 +218,8 @@ pub struct Mesh<'a> {
     blend: Option<&'a [u8]>,
     /// `SLOT`: color slot (0..=[`MAX_SLOT`]) per vertex.
     slots: Option<&'a [u8]>,
+    /// `SUBM`: the submesh records (empty: one submesh, the whole mesh).
+    submeshes: &'a [[u8; SUBMESH_BYTES]],
     /// Every vertex color has alpha 255 (checked once, at parse).
     opaque: bool,
     /// Every normal has unit length (checked once, at parse): the
@@ -225,6 +276,7 @@ pub struct MeshLayout {
     texture: Option<SpriteId>,
     blend: Option<Span>,
     slots: Option<Span>,
+    submeshes: Span,
     opaque: bool,
     unit_normals: bool,
     axis_normals: bool,
@@ -237,6 +289,23 @@ impl MeshLayout {
     /// the mesh.
     pub fn bounds(&self) -> Option<(Vec3, f32)> {
         self.bounds
+    }
+
+    /// The model's submeshes ([`Mesh::submesh_count`]) without rebuilding
+    /// the mesh: 0 for a model without a `SUBM` section.
+    #[inline]
+    pub fn submesh_count(&self) -> usize {
+        self.submeshes.len / SUBMESH_BYTES
+    }
+
+    /// The [`ModelParams::submesh`] a draw of this model needs in a table
+    /// keyed by `(model, submesh)` (the PC's resident GPU meshes, the RSP
+    /// copies): the selection itself for a model with submeshes, and 0 for
+    /// one without (its one submesh is the whole mesh, whichever of 0 and 1
+    /// the draw names).
+    #[inline]
+    pub fn submesh_slot(&self, sel: u8) -> u8 {
+        if self.submeshes.len == 0 { 0 } else { sel }
     }
 }
 
@@ -425,6 +494,7 @@ impl<'a> Mesh<'a> {
             texture: None,
             blend: None,
             slots: None,
+            submeshes: &[],
             opaque: true,
             unit_normals: true,
             axis_normals: true,
@@ -570,6 +640,7 @@ impl<'a> Mesh<'a> {
                     }
                     mesh.slots = Some(&body[..v]);
                 }
+                b"SUBM" => mesh.submeshes = mesh.parse_submeshes(body)?,
                 _ => {} // unknown section: skip
             }
             at = body_at + len;
@@ -601,6 +672,7 @@ impl<'a> Mesh<'a> {
             texture: self.texture,
             blend: self.blend.map(span),
             slots: self.slots.map(span),
+            submeshes: span(self.submeshes.as_flattened()),
             opaque: self.opaque,
             unit_normals: self.unit_normals,
             axis_normals: self.axis_normals,
@@ -637,6 +709,7 @@ impl<'a> Mesh<'a> {
             texture: l.texture,
             blend: l.blend.map(|b| b.get(blob)),
             slots: l.slots.map(|s| s.get(blob)),
+            submeshes: l.submeshes.get(blob).as_chunks().0,
             opaque: l.opaque,
             unit_normals: l.unit_normals,
             axis_normals: l.axis_normals,
@@ -680,6 +753,117 @@ impl<'a> Mesh<'a> {
     /// The longest edge squared ([`Mesh::longest_edge2`]) as checked at parse.
     pub fn max_edge2(&self) -> f32 {
         self.max_edge2
+    }
+
+    /// Validate a `SUBM` body against the index array and the colors:
+    /// ranges in bounds, whole triangles, ascending and disjoint, a sound
+    /// sphere, and the `opaque` bit the colors say.
+    fn parse_submeshes(&self, body: &'a [u8]) -> Result<&'a [[u8; SUBMESH_BYTES]], MeshError> {
+        if body.len() < 4 {
+            return Err(MeshError::BadSection);
+        }
+        let count = rd_u32(body, 0) as usize;
+        let Some(end) = count
+            .checked_mul(SUBMESH_BYTES)
+            .and_then(|n| n.checked_add(4))
+            .filter(|&e| (1..=MAX_SUBMESHES).contains(&count) && e <= body.len())
+        else {
+            return Err(MeshError::BadSection);
+        };
+        let records: &[[u8; SUBMESH_BYTES]] = body[4..end].as_chunks().0;
+        let mut next = 0usize;
+        for r in records {
+            let at = |k: usize| rd_u32(r, k * 4);
+            let (first, n) = (at(0) as usize, at(1) as usize);
+            let stop = first.checked_add(n);
+            if n == 0
+                || first % 3 != 0
+                || n % 3 != 0
+                || first < next
+                || stop.is_none_or(|e| e > self.index_count)
+            {
+                return Err(MeshError::BadSection);
+            }
+            next = first + n;
+            let sphere = [rd_f32(r, 20), rd_f32(r, 24), rd_f32(r, 28), rd_f32(r, 32)];
+            if sphere.iter().any(|f| !f.is_finite()) || sphere[3] < 0.0 {
+                return Err(MeshError::BadSection);
+            }
+            let opaque = self.indices[first..next]
+                .iter()
+                .all(|&b| self.colors[u16::from_le_bytes(b) as usize][3] == 255);
+            if at(4) != opaque as u32 {
+                return Err(MeshError::BadSection);
+            }
+        }
+        Ok(records)
+    }
+
+    /// Submeshes this model has: 0 without a `SUBM` section (the whole mesh
+    /// is the one submesh, [`Mesh::submesh_draws`] is 1), else 1 to
+    /// [`MAX_SUBMESHES`].
+    #[inline]
+    pub fn submesh_count(&self) -> usize {
+        self.submeshes.len()
+    }
+
+    /// Submesh `i` (0-based), when the model has a `SUBM` section and `i`
+    /// is one of its submeshes.
+    pub fn submesh(&self, i: usize) -> Option<Submesh> {
+        let r = self.submeshes.get(i)?;
+        let at = |k: usize| rd_u32(r, k * 4);
+        Some(Submesh {
+            first_index: at(0),
+            index_count: at(1),
+            texture: Some(at(2)).filter(|&t| t != 0).map(SpriteId),
+            material: at(3),
+            opaque: at(4) & 1 != 0,
+            bounds: (rd_vec3(r, 20), rd_f32(r, 32)),
+        })
+    }
+
+    /// How many draws a [`ModelParams::submesh`] of 0 makes of this mesh:
+    /// one per submesh, or 1 for a model without the section. A backend
+    /// that draws more than one loops over this and draws submesh
+    /// [`ModelParams::only_submesh`]`(i)` each time.
+    #[inline]
+    pub fn submesh_draws(&self) -> usize {
+        self.submeshes.len().max(1)
+    }
+
+    /// This mesh as [`ModelParams::submesh`] `sel` selects it: `0` is the
+    /// mesh itself; `n` ≥ 1 is submesh `n - 1` alone, with its own indices,
+    /// default texture, bounds and opacity (the vertices stay shared, so
+    /// nothing is copied). A model without `SUBM` has one submesh, the whole
+    /// mesh; any `sel` past the submeshes selects **nothing** (no triangles),
+    /// so a scene with more materials than a model has submeshes draws the
+    /// extra ones as empty, never as a second copy of the mesh.
+    #[inline]
+    pub fn with_submesh(self, sel: u8) -> Mesh<'a> {
+        if sel == 0 {
+            return self;
+        }
+        let i = sel as usize - 1;
+        match self.submesh(i) {
+            Some(s) => {
+                let first = s.first_index as usize;
+                let n = s.index_count as usize;
+                Mesh {
+                    indices: &self.indices[first..first + n],
+                    index_count: n,
+                    texture: s.texture.or(self.texture),
+                    bounds: Some(s.bounds),
+                    opaque: s.opaque,
+                    ..self
+                }
+            }
+            None if self.submeshes.is_empty() && i == 0 => self,
+            None => Mesh {
+                indices: &[],
+                index_count: 0,
+                ..self
+            },
+        }
     }
 
     fn parse_skeleton(body: &'a [u8], v: usize) -> Result<Skeleton<'a>, MeshError> {

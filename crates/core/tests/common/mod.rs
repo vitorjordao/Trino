@@ -197,7 +197,9 @@ impl Renderer for Recorder {
     ) {
         let mut emitted = 0;
         if let Some(blob) = self.meshes.get(&model.0) {
-            let mesh = Mesh::from_tmdl(blob).expect("validated on add");
+            let mesh = Mesh::from_tmdl(blob)
+                .expect("validated on add")
+                .with_submesh(params.submesh);
             let tris = &mut self.tris;
             let stats = render3d::tessellate(
                 &mesh,

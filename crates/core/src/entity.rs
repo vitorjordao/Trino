@@ -476,6 +476,7 @@ mod tests {
             glow: None,
             character: None,
             access: None,
+            surfaces: None,
         }
     }
 

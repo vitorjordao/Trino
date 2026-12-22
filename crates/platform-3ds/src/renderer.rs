@@ -69,8 +69,11 @@ pub struct N3dsRenderer {
     /// TMDL blobs with their validated layout (parsed once, at register).
     meshes: BTreeMap<u32, (Vec<u8>, MeshLayout)>,
     /// The GPU T&L copies of the meshes that can take that path
-    /// ([`gpu_mesh_check`]): shim handle and triangle count.
-    gpu_meshes: BTreeMap<u32, (*mut c_void, u32)>,
+    /// ([`gpu_mesh_check`]): shim handle and triangle count, by `(model,
+    /// slot)`: slot 0 is a whole mesh, a model with submeshes (ADR 0054) has
+    /// one copy per submesh under slots 1.. (each with only its own
+    /// vertices).
+    gpu_meshes: BTreeMap<(u32, u8), (*mut c_void, u32)>,
     /// Why each other mesh can never take it.
     gpu_mesh_rejects: BTreeMap<u32, GpuReject>,
     /// This frame's and the last frame's model draws left on the CPU, by
@@ -293,8 +296,15 @@ impl N3dsRenderer {
         self.pose_cache.clear();
         self.gpu_mesh_rejects.remove(&id);
         let now = self.frame_no;
-        if let Some((ptr, _)) = self.gpu_meshes.remove(&id) {
-            self.grave.push((now, Grave::Mesh(ptr)));
+        let keys: Vec<(u32, u8)> = self
+            .gpu_meshes
+            .range((id, 0)..=(id, u8::MAX))
+            .map(|(k, _)| *k)
+            .collect();
+        for k in keys {
+            if let Some((ptr, _)) = self.gpu_meshes.remove(&k) {
+                self.grave.push((now, Grave::Mesh(ptr)));
+            }
         }
         if let Some(ptr) = self.gpu_water_meshes.remove(&id)
             && !ptr.is_null()
@@ -598,7 +608,7 @@ impl N3dsRenderer {
                 };
                 if self.gpu_on
                     && params.anim.is_none()
-                    && let Some(&(ptr, tris)) = self.gpu_meshes.get(&model.0)
+                    && let Some(&(ptr, tris)) = self.gpu_meshes.get(&(model.0, 0))
                     && let Some(uniforms) =
                         gpu_shadow_uniforms(ctx, &self.caps, &self.shadows, sphere, &d)
                 {
@@ -823,34 +833,42 @@ impl N3dsRenderer {
         };
         let check = gpu_mesh_check(&mesh);
         if check.is_ok() {
-            let mut verts = Vec::with_capacity(mesh.vertex_count * GPU_VERTEX_BYTES);
-            for i in 0..mesh.vertex_count {
-                let (p, n, c) = (mesh.position(i), mesh.normal(i), mesh.color(i));
-                for f in [p.x, p.y, p.z, n.x, n.y, n.z] {
-                    verts.extend_from_slice(&f.to_ne_bytes());
-                }
-                verts.extend_from_slice(&[c.r, c.g, c.b, c.a]);
-            }
-            let idx: Vec<u16> = (0..mesh.index_count).map(|i| mesh.index(i)).collect();
-            let ptr = unsafe {
-                ffi::trino_gpu_mesh(
-                    verts.as_ptr(),
-                    mesh.vertex_count as u32,
-                    idx.as_ptr(),
-                    idx.len() as u32,
-                )
+            // A model with submeshes has a GPU copy per submesh (slots
+            // 1..), each with just the vertices its triangles use; one
+            // without, the whole mesh (slot 0).
+            let slots = match mesh.submesh_count() {
+                0 => 0..=0,
+                n => 1..=n as u8,
             };
-            if ptr.is_null() {
-                // Linear memory is short: this mesh keeps the CPU path.
-                crate::runtime::log(&alloc::format!(
-                    "TRINO_WARN: no linear memory for the GPU copy of model {id:08x} \
-                     ({} vertices): CPU T&L\n",
-                    mesh.vertex_count
-                ));
-                self.gpu_mesh_rejects.insert(id, GpuReject::NoGpuMemory);
-            } else {
-                self.gpu_meshes
-                    .insert(id, (ptr, (mesh.index_count / 3) as u32));
+            for slot in slots {
+                let part = mesh.with_submesh(slot);
+                let (verts, idx) = if slot == 0 {
+                    gpu_mesh_data(&part, None)
+                } else {
+                    let used = used_vertices(&part);
+                    gpu_mesh_data(&part, Some(&used))
+                };
+                let vertex_count = (verts.len() / GPU_VERTEX_BYTES) as u32;
+                let ptr = unsafe {
+                    ffi::trino_gpu_mesh(
+                        verts.as_ptr(),
+                        vertex_count,
+                        idx.as_ptr(),
+                        idx.len() as u32,
+                    )
+                };
+                if ptr.is_null() {
+                    // Linear memory is short: this mesh keeps the CPU path.
+                    crate::runtime::log(&alloc::format!(
+                        "TRINO_WARN: no linear memory for the GPU copy of model {id:08x} \
+                         ({} vertices): CPU T&L\n",
+                        part.vertex_count
+                    ));
+                    self.gpu_mesh_rejects.insert(id, GpuReject::NoGpuMemory);
+                } else {
+                    self.gpu_meshes
+                        .insert((id, slot), (ptr, (part.index_count / 3) as u32));
+                }
             }
         } else if let Err(r) = check {
             self.gpu_mesh_rejects.insert(id, r);
@@ -893,11 +911,12 @@ impl N3dsRenderer {
     fn gpu_plan(
         &self,
         model: ModelId,
+        slot: u8,
         mesh: &Mesh,
         matrix: &Mat34,
         params: &ModelParams,
     ) -> Result<(*mut c_void, u32, [f32; GPU_UNIFORM_FLOATS], u32), GpuReject> {
-        let Some(&(ptr, tris)) = self.gpu_meshes.get(&model.0) else {
+        let Some(&(ptr, tris)) = self.gpu_meshes.get(&(model.0, slot)) else {
             return Err(self
                 .gpu_mesh_rejects
                 .get(&model.0)
@@ -939,6 +958,51 @@ impl Default for N3dsRenderer {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The vertices of `mesh`'s triangles, in first-use order: what a GPU copy
+/// of one submesh holds (a copy of every vertex per submesh would multiply
+/// the model's linear memory by its submeshes).
+fn used_vertices(mesh: &Mesh) -> Vec<u16> {
+    let mut seen = alloc::vec![false; mesh.vertex_count];
+    let mut used = Vec::new();
+    for i in 0..mesh.index_count {
+        let v = mesh.index(i);
+        if !core::mem::replace(&mut seen[v as usize], true) {
+            used.push(v);
+        }
+    }
+    used
+}
+
+/// A GPU T&L copy's vertex and index bytes ([`GPU_VERTEX_BYTES`] a vertex:
+/// position, normal, color): every vertex of `mesh` with its indices as
+/// they are, or (`used` from [`used_vertices`]) only those, the indices
+/// renumbered to them.
+fn gpu_mesh_data(mesh: &Mesh, used: Option<&[u16]>) -> (Vec<u8>, Vec<u16>) {
+    let count = used.map_or(mesh.vertex_count, <[u16]>::len);
+    let mut verts = Vec::with_capacity(count * GPU_VERTEX_BYTES);
+    for k in 0..count {
+        let i = used.map_or(k, |u| u[k] as usize);
+        let (p, n, c) = (mesh.position(i), mesh.normal(i), mesh.color(i));
+        for f in [p.x, p.y, p.z, n.x, n.y, n.z] {
+            verts.extend_from_slice(&f.to_ne_bytes());
+        }
+        verts.extend_from_slice(&[c.r, c.g, c.b, c.a]);
+    }
+    let idx = match used {
+        None => (0..mesh.index_count).map(|i| mesh.index(i)).collect(),
+        Some(u) => {
+            let mut at = alloc::vec![0u16; mesh.vertex_count];
+            for (k, &v) in u.iter().enumerate() {
+                at[v as usize] = k as u16;
+            }
+            (0..mesh.index_count)
+                .map(|i| at[mesh.index(i) as usize])
+                .collect()
+        }
+    };
+    (verts, idx)
 }
 
 /// Copy a water mesh for `trino_water_draw` (24-byte vertices: position,
@@ -1353,6 +1417,28 @@ impl Renderer for N3dsRenderer {
         if params.anim.is_some_and(|a| a.pose != 0) {
             self.prepare_pose(model, params);
         }
+        // A model with submeshes drawn whole is one batch per submesh, each
+        // with its own baked texture (ADR 0054); its shadow is the whole
+        // model's, cast once.
+        if params.submesh == 0
+            && let Some(n) = self
+                .meshes
+                .get(&model.0)
+                .map(|(_, l)| l.submesh_count())
+                .filter(|&n| n > 0)
+        {
+            if params.shadow.casts() {
+                self.cast_shadow(model, matrix, params);
+            }
+            let each = ModelParams {
+                shadow: trino_core::shadow::ShadowCast::None,
+                ..*params
+            };
+            for i in 0..n {
+                self.draw_model_matrix(model, matrix, material, &each.only_submesh(i));
+            }
+            return;
+        }
         if params.shadow.casts() {
             self.cast_shadow(model, matrix, params);
         }
@@ -1360,12 +1446,17 @@ impl Renderer for N3dsRenderer {
             self.frame_stats.not_loaded += 1;
             return;
         };
+        let slot = layout.submesh_slot(params.submesh);
         let mesh = Mesh::from_layout(tmdl, layout)
+            .with_submesh(params.submesh)
             .with_poses(&self.poses)
             .with_pose_cache(self.pose_cache.entries());
+        if params.submesh != 0 && mesh.index_count == 0 {
+            return; // a submesh the model does not have
+        }
         self.frame_stats.models += 1;
         let plan = match self.gpu_on {
-            true => match self.gpu_plan(model, &mesh, matrix, params) {
+            true => match self.gpu_plan(model, slot, &mesh, matrix, params) {
                 Ok(plan) => Some(plan),
                 Err(r) => {
                     let n = &mut self.gpu_rejects[r.index()];
@@ -1403,7 +1494,9 @@ impl Renderer for N3dsRenderer {
                 .and_then(|t| t.detail)
                 .filter(|d| self.sprites.contains_key(&d.sprite.0))
                 .map_or(1.0, |d| d.scale());
-            let plan = match self.gpu_on {
+            // The water mesh copy is the whole model's: a submesh of one
+            // takes the CPU's water.
+            let plan = match self.gpu_on && slot == 0 {
                 true => gpu_water(&ctx, &mesh, matrix, params, scale),
                 false => Err(GpuReject::Water),
             };

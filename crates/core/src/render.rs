@@ -380,6 +380,71 @@ pub struct ModelParams {
     /// texture as always. An id from [`Renderer::surface_layers`] (two bytes
     /// in the padding: every draw carries `ModelParams`, the set is 44).
     pub layers: crate::layers::LayersId,
+    /// Which submesh of the model this draw is (issue #177, ADR 0054): `0`
+    /// draws **every** submesh, each with its own baked texture and this
+    /// draw's other fields (a backend loops over
+    /// [`Mesh::submesh_draws`](crate::Mesh::submesh_draws)); `n` >= 1 draws
+    /// submesh `n - 1` alone. A model without a `SUBM` section is one
+    /// submesh: `0` and `1` draw all of it, `2` and up nothing. Set it with
+    /// [`only_submesh`](Self::only_submesh); one material per submesh is
+    /// [`Renderer::draw_model_submeshes`]. One byte, in the padding.
+    pub submesh: u8,
+}
+
+/// The surface of one submesh (issue #177, ADR 0054): the fields of a
+/// [`ModelParams`] a *material* sets, which differ from one submesh of a
+/// model to the next. [`Renderer::draw_model_submeshes`] draws submesh `i`
+/// with `surfaces[i]` over the call's params; everything a material does
+/// not set (pose, palette, shadows, water, layers) stays the call's.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct SubmeshSurface {
+    /// Replaces [`ModelParams::tint`].
+    pub tint: Color,
+    /// Replaces [`ModelParams::emissive`].
+    pub emissive: Color,
+    pub shading: Shading,
+    pub double_sided: bool,
+    /// Replaces [`ModelParams::texture`]; `None` keeps the submesh's baked one.
+    pub texture: Option<SpriteId>,
+    pub gloss: u8,
+    pub filter: TexFilter,
+    pub detail: Option<DetailTexture>,
+    pub blend: Blend,
+}
+
+impl SubmeshSurface {
+    /// The submesh surface a material's [`ModelParams`] carries.
+    pub const fn of(p: &ModelParams) -> Self {
+        SubmeshSurface {
+            tint: p.tint,
+            emissive: p.emissive,
+            shading: p.shading,
+            double_sided: p.double_sided,
+            texture: p.texture,
+            gloss: p.gloss,
+            filter: p.filter,
+            detail: p.detail,
+            blend: p.blend,
+        }
+    }
+
+    /// `base` with this surface: the params of one submesh's draw (its
+    /// [`ModelParams::submesh`] is still the caller's to set,
+    /// [`ModelParams::only_submesh`]).
+    pub const fn over(&self, base: &ModelParams) -> ModelParams {
+        ModelParams {
+            tint: self.tint,
+            emissive: self.emissive,
+            shading: self.shading,
+            double_sided: self.double_sided,
+            texture: self.texture,
+            gloss: self.gloss,
+            filter: self.filter,
+            detail: self.detail,
+            blend: self.blend,
+            ..*base
+        }
+    }
 }
 
 /// How a 3D draw's color combines with the frame ([`ModelParams::blend`]).
@@ -488,7 +553,23 @@ impl ModelParams {
         shadow: crate::shadow::ShadowCast::None,
         blend: Blend::Alpha,
         layers: crate::layers::LayersId::NONE,
+        submesh: 0,
     };
+
+    /// These parameters for submesh `i` (0-based) alone: what a backend
+    /// draws once per submesh when [`submesh`](Self::submesh) is 0. An
+    /// index past [`crate::MAX_SUBMESHES`] selects nothing.
+    pub const fn only_submesh(self, i: usize) -> Self {
+        let n = i.saturating_add(1);
+        ModelParams {
+            submesh: if n > u8::MAX as usize {
+                u8::MAX
+            } else {
+                n as u8
+            },
+            ..self
+        }
+    }
 
     /// Default surface with a tint — the common case in game code.
     pub const fn tinted(tint: Color) -> Self {
@@ -835,6 +916,37 @@ pub trait Renderer {
             material,
             params,
         );
+    }
+
+    /// Draw a model one submesh at a time, each with its own surface
+    /// (issue #177, ADR 0054): submesh `i` is drawn with `surfaces[i]` over
+    /// `params`. One [`draw_model_matrix`](Self::draw_model_matrix) per
+    /// entry, so a backend with ranges draws one batch per submesh and a
+    /// backend without them (a model with no `SUBM` section) draws entry 0
+    /// as the whole model and the others as nothing. Give one entry per
+    /// submesh: a submesh without one is not drawn, and an entry without a
+    /// submesh draws nothing. With no entries this is one plain draw. A
+    /// backend needs no code for this: it honors [`ModelParams::submesh`].
+    fn draw_model_submeshes(
+        &mut self,
+        model: ModelId,
+        matrix: &Mat34,
+        material: Material,
+        params: &ModelParams,
+        surfaces: &[SubmeshSurface],
+    ) {
+        if surfaces.is_empty() {
+            self.draw_model_matrix(model, matrix, material, params);
+            return;
+        }
+        for (i, s) in surfaces.iter().enumerate() {
+            let mut p = s.over(params).only_submesh(i);
+            if i > 0 {
+                // The shadow is the whole model's: cast by the first draw only.
+                p.shadow = crate::shadow::ShadowCast::None;
+            }
+            self.draw_model_matrix(model, matrix, material, &p);
+        }
     }
 
     /// Draw many copies of one model in one call ([`Instance`]: a matrix,

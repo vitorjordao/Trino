@@ -338,6 +338,25 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — submeshes: several materials per model (2026-12-21, branch `feat/tmdl-submeshes`, GitHub #177, ADR 0054)
+
+- **Format:** TMDL `SUBM` (up to 8 index ranges of one mesh: texture, glTF material, opacity,
+  bounding sphere), written only for a model with two or more materials and only when the
+  manifest says `submeshes = true`; every other model bakes byte for byte as before. No TMDL
+  version (unknown tags are skipped).
+- **Draw:** `ModelParams::submesh` (0 = every range, `n` = range `n - 1`) and
+  `Renderer::draw_model_submeshes` (a `SubmeshSurface` per range). PC and Web: one GPU stream
+  or one instanced call per range; 3DS and N64: one resident copy and one draw per range;
+  the shadow is cast once. The GPU path matches the CPU path under the oracle.
+- **Scenes:** `ModelComponent.materials` (scene RON v9 and prefab RON v7 unchanged),
+  `DrawItem::surfaces`, `SceneNode::surfaces`, TSCN v12 (only for a scene that uses them; the
+  others stay the v9 to v11 blob), `scene budget` counts a draw per range, `model inspect`
+  lists the ranges.
+- **Cost:** `ModelParams` 136 to 140 bytes, `SceneNode` 384 to 400 bytes on a 64-bit host.
+- **Not done:** the importer (#173) fills the manifest and `materials` from Unity's slots;
+  per-range shadows and per-range LOD; submeshes on the N64's rigid-skin path; the editor's
+  Inspector has no field for `materials` yet (RON by hand).
+
 ## Done — scene props: typed game data on entities, with references (2026-12-21, branch `feat/scene-props`, GitHub #174, ADR 0053)
 
 - **Authoring:** `props: Some((kind, fields))` on scene entities and prefab parts; nine types and

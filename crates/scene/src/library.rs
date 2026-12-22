@@ -24,6 +24,11 @@ pub struct Library {
     pub prefabs: BTreeMap<String, Prefab>,
     /// `models/<name>` -> local AABB (see [`ModelBounds`]).
     pub model_bounds: BTreeMap<String, ModelBounds>,
+    /// `models/<name>` -> how many submeshes it has (TMDL `SUBM`, issue
+    /// #177), for the models that have any. Filled with `model_bounds` by tools that bake
+    /// models; with no bounds known the check that an entity's `materials` has one
+    /// entry per submesh is skipped.
+    pub model_submeshes: BTreeMap<String, usize>,
     /// `impostors/<name>` -> the baked impostor per platform
     /// ([`crate::Target::index`]; the N64's atlas is smaller). Filled by
     /// tools that read the baked `TIMP` blobs (xtask, the asset bake, the

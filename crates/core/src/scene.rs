@@ -21,7 +21,9 @@ use crate::impostor::Impostor;
 use crate::math::{Color, Vec3};
 use crate::math3d::Mat34;
 use crate::physics::{Aabb, Character, Collider, Shape, Solid};
-use crate::render::{AnimRef, ClipId, Material, ModelId, ModelParams, Renderer, Shading};
+use crate::render::{
+    AnimRef, ClipId, Material, ModelId, ModelParams, Renderer, Shading, SubmeshSurface,
+};
 use crate::render3d::{Camera3, Fog, Light};
 use crate::shadow::{ShadowCast, ShadowPlane, ShadowSettings, ShadowTier};
 use crate::vis::VisVolume;
@@ -257,6 +259,150 @@ pub struct SceneNode {
     /// (an `EntityStore` pays them per slot: the N64 base tier's heap
     /// noticed the 44 a decoded copy cost).
     pub access: Option<&'static [u8; NODE_ACCESS_BYTES]>,
+    /// One surface per submesh of its model (issue #177, ADR 0054), `None`
+    /// for most nodes: the materials of a model with several
+    /// ([`Self::submesh_surfaces`]; [`node_surfaces`] builds the block for
+    /// exported code). A reference for the reason `access` is one.
+    pub surfaces: Option<&'static [u8; NODE_SURFACES_BYTES]>,
+}
+
+/// Bytes of one submesh's surface in a [`SceneNode::surfaces`] block:
+/// `u8` flags (bits 0-1 shading: 0 Gouraud, 1 flat, 2 unlit; bit 2 double
+/// sided; bit 3 has a texture; bit 4 has a detail layer; bit 5 additive),
+/// `u8` gloss, `u8` filter (0 default, 1 point, 2 bilinear), `u8` detail
+/// scale, tint `rgba`, emissive `rgba`, `u32` texture, `u32` detail sprite.
+pub const SURFACE_RECORD_BYTES: usize = 20;
+
+/// Bytes of a node's surfaces block ([`SceneNode::surfaces`], TSCN v12): the
+/// number of surfaces (`u8`, 1 to [`crate::MAX_SUBMESHES`]), three reserved
+/// bytes, then that many [`SURFACE_RECORD_BYTES`] records (the rest zero).
+pub const NODE_SURFACES_BYTES: usize = 4 + crate::MAX_SUBMESHES * SURFACE_RECORD_BYTES;
+
+/// A node's surfaces block from one surface per submesh (`const`: exported
+/// scenes build it in their statics). More than [`crate::MAX_SUBMESHES`]
+/// surfaces are cut (the bake refuses such a model).
+pub const fn node_surfaces(surfaces: &[SubmeshSurface]) -> [u8; NODE_SURFACES_BYTES] {
+    let mut b = [0u8; NODE_SURFACES_BYTES];
+    let n = if surfaces.len() > crate::MAX_SUBMESHES {
+        crate::MAX_SUBMESHES
+    } else {
+        surfaces.len()
+    };
+    b[0] = n as u8;
+    let mut i = 0;
+    while i < n {
+        let s = &surfaces[i];
+        let at = 4 + i * SURFACE_RECORD_BYTES;
+        let shading = match s.shading {
+            Shading::Gouraud => 0,
+            Shading::Flat => 1,
+            Shading::Unlit => 2,
+        };
+        b[at] = shading
+            | (s.double_sided as u8) << 2
+            | (s.texture.is_some() as u8) << 3
+            | (s.detail.is_some() as u8) << 4
+            | (matches!(s.blend, crate::render::Blend::Add) as u8) << 5;
+        b[at + 1] = s.gloss;
+        b[at + 2] = match s.filter {
+            crate::render::TexFilter::Default => 0,
+            crate::render::TexFilter::Point => 1,
+            crate::render::TexFilter::Bilinear => 2,
+        };
+        let (detail, scale) = match s.detail {
+            Some(d) => (d.sprite.0, d.scale_log2),
+            None => (0, 0),
+        };
+        b[at + 3] = scale;
+        let tex = match s.texture {
+            Some(t) => t.0,
+            None => 0,
+        };
+        let words = [
+            u32::from_le_bytes([s.tint.r, s.tint.g, s.tint.b, s.tint.a]),
+            u32::from_le_bytes([s.emissive.r, s.emissive.g, s.emissive.b, s.emissive.a]),
+            tex,
+            detail,
+        ];
+        let mut w = 0;
+        while w < 4 {
+            let le = words[w].to_le_bytes();
+            let mut k = 0;
+            while k < 4 {
+                b[at + 4 + w * 4 + k] = le[k];
+                k += 1;
+            }
+            w += 1;
+        }
+        i += 1;
+    }
+    b
+}
+
+/// How many surfaces a block holds (`None` for a block that says none, or
+/// more than a model can have).
+fn block_len(block: &[u8; NODE_SURFACES_BYTES]) -> Option<usize> {
+    let n = block[0] as usize;
+    (1..=crate::MAX_SUBMESHES).contains(&n).then_some(n)
+}
+
+/// A node's surfaces decoded: one per submesh of its model.
+#[derive(Clone, Copy, Debug)]
+pub struct SubmeshSurfaces {
+    list: [SubmeshSurface; crate::MAX_SUBMESHES],
+    len: usize,
+}
+
+impl SubmeshSurfaces {
+    /// The surfaces of `block` (an empty list for a damaged one).
+    pub fn decode(block: &[u8; NODE_SURFACES_BYTES]) -> Self {
+        let mut out = SubmeshSurfaces {
+            list: [SubmeshSurface::of(&ModelParams::DEFAULT); crate::MAX_SUBMESHES],
+            len: 0,
+        };
+        let Some(n) = block_len(block) else {
+            return out;
+        };
+        for (i, slot) in out.list.iter_mut().enumerate().take(n) {
+            let at = 4 + i * SURFACE_RECORD_BYTES;
+            let flags = block[at];
+            *slot = SubmeshSurface {
+                tint: rd_rgba(block, at + 4),
+                emissive: rd_rgba(block, at + 8),
+                shading: match flags & 3 {
+                    1 => Shading::Flat,
+                    2 => Shading::Unlit,
+                    _ => Shading::Gouraud,
+                },
+                double_sided: flags & 4 != 0,
+                texture: (flags & 8 != 0).then(|| crate::render::SpriteId(rd_u32(block, at + 12))),
+                gloss: block[at + 1],
+                filter: match block[at + 2] {
+                    1 => crate::render::TexFilter::Point,
+                    2 => crate::render::TexFilter::Bilinear,
+                    _ => crate::render::TexFilter::Default,
+                },
+                detail: (flags & 16 != 0).then(|| {
+                    crate::render::DetailTexture::new(
+                        crate::render::SpriteId(rd_u32(block, at + 16)),
+                        block[at + 3],
+                    )
+                }),
+                blend: if flags & 32 != 0 {
+                    crate::render::Blend::Add
+                } else {
+                    crate::render::Blend::Alpha
+                },
+            };
+        }
+        out.len = n;
+        out
+    }
+
+    /// The surfaces, submesh 0 first.
+    pub fn as_slice(&self) -> &[SubmeshSurface] {
+        &self.list[..self.len]
+    }
 }
 
 /// Bytes of a node's accessibility block ([`SceneNode::access`], TSCN v8):
@@ -425,6 +571,13 @@ impl SceneNode {
         })
     }
 
+    /// Its surface per submesh (issue #177, ADR 0054), `None` for a node
+    /// that draws its model with `params` alone: what [`draw_nodes_with`]
+    /// hands [`Renderer::draw_model_submeshes`].
+    pub fn submesh_surfaces(&self) -> Option<SubmeshSurfaces> {
+        self.surfaces.map(SubmeshSurfaces::decode)
+    }
+
     /// World position (the matrix translation).
     pub fn position(&self) -> Vec3 {
         Vec3::new(
@@ -555,22 +708,41 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// | no turned box, no props | v9 ([`TSCN_BASE_VERSION`]), byte for byte as before turned boxes existed |
 /// | turned boxes, no props | v10 ([`TSCN_VERSION`]) |
 /// | props (with or without turned boxes) | v11 ([`TSCN_PROPS_VERSION`]) |
+/// | nodes with a surface per submesh (with or without the rest) | v12 ([`TSCN_SURFACES_VERSION`]) |
 ///
 /// A v11 file with no turned box has a v9-shaped physics section (reserved
 /// field 0, no turn table): v11 is v10's layout, not a promise of turns.
-/// Readers take v8 to v11; an older reader refuses what is above its version.
+///
+/// v12 (issue #177, ADR 0054): the environment ends with where the
+/// surfaces section is (8 more bytes after the props section's, which a v12
+/// blob always has, length 0 when it has no props): for each node that
+/// draws a model with submeshes under its own materials, one surface per
+/// submesh ([`SceneNode::surfaces`]). The section is `u32 count`, `u32`
+/// node index × `count` (ascending), then `count` blocks of
+/// [`NODE_SURFACES_BYTES`] ([`node_surfaces`]). Like props, `parse` does not
+/// look at it: a damaged pointer or section answers no surfaces, and
+/// [`BakedScene::validate_surfaces`] says what is wrong.
+///
+/// Readers take v8 to v12; an older reader refuses what is above its version.
 pub const TSCN_VERSION: u16 = 10;
 /// The version of a scene with no turned box and no props (see
 /// [`TSCN_VERSION`]).
 pub const TSCN_BASE_VERSION: u16 = 9;
 /// The version of a scene that has props (see [`TSCN_VERSION`]).
 pub const TSCN_PROPS_VERSION: u16 = 11;
+/// The version of a scene with a surface per submesh on some node (see
+/// [`TSCN_VERSION`]).
+pub const TSCN_SURFACES_VERSION: u16 = 12;
 pub const TSCN_HEADER: usize = 12;
 pub const TSCN_ENV_BYTES: usize = TSCN_ENV_V8_BYTES + TSCN_ENV_PHYSICS_BYTES;
 /// The environment of a v11 blob: a v10 one and the props section's pointer.
 pub const TSCN_ENV_V11_BYTES: usize = TSCN_ENV_BYTES + TSCN_ENV_PROPS_BYTES;
 /// The props section's (offset, length) at the end of a v11 environment.
 pub const TSCN_ENV_PROPS_BYTES: usize = 8;
+/// The environment of a v12 blob: a v11 one and the surfaces section's pointer.
+pub const TSCN_ENV_V12_BYTES: usize = TSCN_ENV_V11_BYTES + TSCN_ENV_SURFACES_BYTES;
+/// The surfaces section's (offset, length) at the end of a v12 environment.
+pub const TSCN_ENV_SURFACES_BYTES: usize = 8;
 /// The environment of a v8 blob (read by the migration in `parse`).
 pub const TSCN_ENV_V8_BYTES: usize = 68 + TSCN_ENV_SHADOW_BYTES;
 /// The physics section's (offset, length) at the end of the environment (v9+).
@@ -628,6 +800,9 @@ pub enum SceneError {
     /// The props section's pointer is outside the blob, or
     /// [`BakedScene::validate_props`] found it damaged.
     BadProps,
+    /// The surfaces section's pointer (v12) is outside the blob, or
+    /// [`BakedScene::validate_surfaces`] found it damaged.
+    BadSurfaces,
 }
 
 /// A parsed baked scene, borrowing a `'static` blob (`Platform::blob`).
@@ -716,9 +891,11 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
     let version = u16::from_le_bytes([bytes[4], bytes[5]]);
     // The migration (ADR 0005 §3): a v9 blob is a v10 one without turned
     // boxes (its section's reserved field is 0), a v8 blob is a v9 one
-    // without the physics section's pointer, and a v10 one is a v11 without
-    // the props section's.
+    // without the physics section's pointer, a v10 one is a v11 without
+    // the props section's, and a v11 one is a v12 without the surfaces
+    // section's.
     let env = match version {
+        TSCN_SURFACES_VERSION => TSCN_ENV_V12_BYTES,
         TSCN_PROPS_VERSION => TSCN_ENV_V11_BYTES,
         TSCN_VERSION | TSCN_BASE_VERSION => TSCN_ENV_BYTES,
         8 => TSCN_ENV_V8_BYTES,
@@ -808,6 +985,91 @@ fn tscn_validate_props(
     }
 }
 
+/// The surfaces section's bytes of a blob laid out as `tscn_layout` says
+/// (v12): like [`tscn_props`], the pointer must name bytes inside the data
+/// table and `parse` does not look further.
+fn tscn_surfaces(bytes: &[u8], env: usize, strings: usize) -> Result<Option<&[u8]>, SceneError> {
+    if env < TSCN_ENV_V12_BYTES {
+        return Ok(None);
+    }
+    let e = TSCN_HEADER + TSCN_ENV_V11_BYTES;
+    let (off, len) = (rd_u32(bytes, e) as usize, rd_u32(bytes, e + 4) as usize);
+    if len == 0 {
+        return Ok(None);
+    }
+    let start = strings.checked_add(off).ok_or(SceneError::BadSurfaces)?;
+    let end = start.checked_add(len).ok_or(SceneError::BadSurfaces)?;
+    bytes
+        .get(start..end)
+        .map(Some)
+        .ok_or(SceneError::BadSurfaces)
+}
+
+/// Node `node`'s surface block in a surfaces section (`None`: it has none,
+/// or the section is damaged).
+fn section_surfaces(data: &[u8], node: usize) -> Option<&[u8; NODE_SURFACES_BYTES]> {
+    let count = u32::from_le_bytes(data.get(0..4)?.try_into().ok()?) as usize;
+    let table = data.get(4..count.checked_mul(4)?.checked_add(4)?)?;
+    // Ascending node indices: a binary search.
+    let (mut lo, mut hi) = (0, count);
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        let at = rd_u32(table, mid * 4) as usize;
+        match at.cmp(&node) {
+            core::cmp::Ordering::Less => lo = mid + 1,
+            core::cmp::Ordering::Greater => hi = mid,
+            core::cmp::Ordering::Equal => {
+                let start = 4 + count * 4 + mid * NODE_SURFACES_BYTES;
+                return data
+                    .get(start..start + NODE_SURFACES_BYTES)?
+                    .try_into()
+                    .ok();
+            }
+        }
+    }
+    None
+}
+
+/// Every count, node index and surface of a surfaces section
+/// ([`BakedScene::validate_surfaces`]).
+fn parse_surfaces(data: &[u8], node_count: usize) -> Result<(), SceneError> {
+    let bad = SceneError::BadSurfaces;
+    let count = u32::from_le_bytes(data.get(0..4).ok_or(bad)?.try_into().map_err(|_| bad)?);
+    let count = count as usize;
+    let want = count
+        .checked_mul(4 + NODE_SURFACES_BYTES)
+        .and_then(|n| n.checked_add(4))
+        .ok_or(bad)?;
+    if data.len() != want {
+        return Err(bad);
+    }
+    let mut last = None;
+    for k in 0..count {
+        let node = rd_u32(data, 4 + k * 4) as usize;
+        if node >= node_count || last.is_some_and(|l| l >= node) {
+            return Err(bad);
+        }
+        last = Some(node);
+        let block = &data[4 + count * 4 + k * NODE_SURFACES_BYTES..][..NODE_SURFACES_BYTES];
+        if block_len(block.try_into().map_err(|_| bad)?).is_none() {
+            return Err(bad);
+        }
+    }
+    Ok(())
+}
+
+fn tscn_validate_surfaces(
+    bytes: &[u8],
+    env: usize,
+    strings: usize,
+    node_count: usize,
+) -> Result<(), SceneError> {
+    match tscn_surfaces(bytes, env, strings)? {
+        Some(data) => parse_surfaces(data, node_count),
+        None => Ok(()),
+    }
+}
+
 /// A TSCN blob's physics without a [`BakedScene`] (which needs `'static`
 /// bytes): what a scene streamed in its own asset group
 /// (`Platform::group_blob`, borrowed until the group unloads) loads its
@@ -857,6 +1119,11 @@ impl<'a> TscnView<'a> {
     /// [`BakedScene::validate_props`].
     pub fn validate_props(&self) -> Result<(), SceneError> {
         tscn_validate_props(self.bytes, self.env, self.strings, self.node_count)
+    }
+
+    /// [`BakedScene::validate_surfaces`].
+    pub fn validate_surfaces(&self) -> Result<(), SceneError> {
+        tscn_validate_surfaces(self.bytes, self.env, self.strings, self.node_count)
     }
 
     /// Node `i`'s collider: (cell, collider, world matrix), `None` without
@@ -913,7 +1180,7 @@ impl BakedScene {
         }
     }
 
-    /// The blob's format version (8 to 11: the writer picks the lowest that
+    /// The blob's format version (8 to 12: the writer picks the lowest that
     /// holds the scene, see [`TSCN_VERSION`]).
     pub fn version(&self) -> u16 {
         u16::from_le_bytes([self.bytes[4], self.bytes[5]])
@@ -955,6 +1222,14 @@ impl BakedScene {
     /// node has none. No allocation: a reader over the blob.
     pub fn props(&self, i: usize) -> Option<crate::props::Props<'static>> {
         self.props_section().props(i)
+    }
+
+    /// Whether the surfaces section (v12) is whole: every count, node index
+    /// and surface it holds is valid. `parse` does not run it, so a console
+    /// that never calls this links none of the validator; tools, the PC host
+    /// and the fuzz target do.
+    pub fn validate_surfaces(&self) -> Result<(), SceneError> {
+        tscn_validate_surfaces(self.bytes, self.env, self.strings, self.node_count)
     }
 
     /// Raw bytes `offset..offset+len` of the data table.
@@ -1170,7 +1445,18 @@ impl BakedScene {
             .expect("validated in parse");
         let access =
             (flags & (1 << 17) != 0 || block[..16].iter().any(|&b| b != 0)).then_some(block);
+        // The surfaces per submesh (v12), borrowed from the section.
+        let surfaces = if self.env >= TSCN_ENV_V12_BYTES && flags & 1 != 0 {
+            let bytes: &'static [u8] = self.bytes;
+            tscn_surfaces(bytes, self.env, self.strings)
+                .ok()
+                .flatten()
+                .and_then(|data| section_surfaces(data, i))
+        } else {
+            None
+        };
         SceneNode {
+            surfaces,
             name,
             tags: Tags::Packed(tags),
             access,
@@ -1324,8 +1610,20 @@ pub fn draw_nodes_with(
             o.at(&matrix)
                 .draw(renderer, camera, m, &matrix, Material::VertexLit);
         }
-        if pick != LodPick::None {
-            pick.draw(renderer, &matrix, &params, eye);
+        match (pick, node.submesh_surfaces()) {
+            // The node's own model, drawn under one material per submesh
+            // (a LOD level is another model: it draws with `params`).
+            (LodPick::Model(m), Some(set)) if Some(m) == node.model => {
+                renderer.draw_model_submeshes(
+                    m,
+                    &matrix,
+                    Material::VertexLit,
+                    &params,
+                    set.as_slice(),
+                );
+            }
+            (LodPick::None, _) => {}
+            _ => pick.draw(renderer, &matrix, &params, eye),
         }
         if let Some(glow) = &node.glow {
             let at = Vec3::new(matrix.m[0][3], matrix.m[1][3], matrix.m[2][3]);
@@ -1365,6 +1663,7 @@ mod tests {
             glow: None,
             character: None,
             access: None,
+            surfaces: None,
         },
         SceneNode {
             name: "spawn",
@@ -1387,6 +1686,7 @@ mod tests {
             glow: None,
             character: None,
             access: None,
+            surfaces: None,
         },
     ];
 

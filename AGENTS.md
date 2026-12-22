@@ -581,6 +581,18 @@ since #122.
   `trino_core::props` (`PropsSection`, `Props`, never panics, no allocation),
   `BakedScene::props(node)`. The showcase's `warp-pad` reads three fields.
   Inspector (#175) and Unity importer (#173) are not done.
+- **Submeshes (2026-12-21, ADR 0054, issue #177):** several materials per model. Manifest
+  `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
+  bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;
+  one material used: no section). `ModelParams::submesh` (0 = all, `n` = range `n - 1`,
+  `only_submesh(i)`) is honoured by every backend's draw path; `Renderer::draw_model_submeshes`
+  takes a `SubmeshSurface` per range (the shadow is cast once, by the whole-model draw). Scenes:
+  `ModelComponent.materials: ["materials/a", ""]` (`""` keeps `material`), `DrawItem::surfaces`,
+  `SceneNode::surfaces` (a thin pointer to `NODE_SURFACES_BYTES`), TSCN v12 only for a scene that
+  uses them. Pitfalls: a draw site that builds a `Mesh` from a layout must call
+  `.with_submesh(params.submesh)`; resident per-mesh tables are keyed `(model, slot)` with
+  `MeshLayout::submesh_slot`; an N64 ranged model has per-range RSP copies and no whole, rigid or
+  water copy; `ModelParams` is 140 bytes and `SceneNode` 400 (pinned in `tests/props.rs`).
 - **Headless test mode (2026-12-09, ADR 0050, skill `test-all`):** a game with no window or
   display, deterministic, its picture and mix on disk (Unity's batch mode).
   `trino_runner_pc::headless::Headless<G>` drives it over `PcRenderer::new_headless`,

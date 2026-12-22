@@ -7,6 +7,7 @@
 //! | no turned box, no props | v9, byte for byte as before turned boxes existed |
 //! | turned boxes, no props | v10, exactly what the physics 2.2 writer wrote |
 //! | props, with or without turned boxes | v11: v10's layout plus the props pointer |
+//! | a surface per submesh on some node | v12: v11's layout plus the surfaces pointer |
 //!
 //! Rung 1 is pinned by `no_props_golden.rs` (bytes from `main`). Rung 2 is
 //! pinned here against bytes written by the physics 2.2 writer
@@ -17,7 +18,8 @@ use trino_core::BakedScene;
 use trino_core::physics::BakedPhysics;
 use trino_core::scene::SceneError;
 use trino_core::scene::{
-    TSCN_BASE_VERSION, TSCN_ENV_BYTES, TSCN_HEADER, TSCN_PROPS_VERSION, TSCN_VERSION, TscnView,
+    TSCN_BASE_VERSION, TSCN_ENV_BYTES, TSCN_HEADER, TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION,
+    TSCN_VERSION, TscnView,
 };
 use trino_scene::{
     ColliderComponent, Entity, Library, ModelComponent, PropValue, PropsComponent, Scene, ShapeDef,
@@ -62,6 +64,12 @@ fn with_props(mut s: Scene) -> Scene {
     s
 }
 
+/// A scene whose first node draws a model under two materials.
+fn with_materials(mut s: Scene) -> Scene {
+    s.entities[0].model.as_mut().unwrap().materials = vec!["".into(), "".into()];
+    s
+}
+
 fn version(blob: &[u8]) -> u16 {
     u16::from_le_bytes([blob[4], blob[5]])
 }
@@ -88,10 +96,10 @@ fn physics_bytes(blob: &[u8]) -> Vec<u8> {
 /// environment `version` says, the nodes.
 fn data_table_len(blob: &[u8]) -> usize {
     let env = TSCN_ENV_BYTES
-        + if version(blob) == TSCN_PROPS_VERSION {
-            8
-        } else {
-            0
+        + match version(blob) {
+            TSCN_PROPS_VERSION => 8,
+            TSCN_SURFACES_VERSION => 16,
+            _ => 0,
         };
     let nodes = u32::from_le_bytes(blob[8..12].try_into().unwrap()) as usize;
     blob.len() - (TSCN_HEADER + env + nodes * trino_core::scene::TSCN_NODE_BYTES)
@@ -185,14 +193,48 @@ fn each_version_loads_and_the_next_is_refused() {
         (bake(&straight()), TSCN_BASE_VERSION),
         (bake(&turned()), TSCN_VERSION),
         (bake(&with_props(turned())), TSCN_PROPS_VERSION),
+        (bake(&with_materials(turned())), TSCN_SURFACES_VERSION),
     ] {
         assert_eq!(version(&blob), v);
         let mut other = blob.clone();
-        other[4..6].copy_from_slice(&(TSCN_PROPS_VERSION + 1).to_le_bytes());
+        other[4..6].copy_from_slice(&(TSCN_SURFACES_VERSION + 1).to_le_bytes());
         assert_eq!(
             BakedScene::parse(Box::leak(other.into_boxed_slice())).unwrap_err(),
-            SceneError::UnsupportedVersion(TSCN_PROPS_VERSION + 1)
+            SceneError::UnsupportedVersion(TSCN_SURFACES_VERSION + 1)
         );
         assert!(BakedScene::parse(Box::leak(blob.into_boxed_slice())).is_ok());
     }
+}
+
+#[test]
+fn materials_make_it_v12_and_keep_everything_else_of_the_lower_rungs() {
+    // A scene with materials: v12, the v11 environment (props pointer, empty
+    // here) plus the surfaces pointer; the nodes and the physics are the ones
+    // the scene had without them.
+    let plain = bake(&turned());
+    let blob = bake(&with_materials(turned()));
+    assert_eq!(version(&blob), TSCN_SURFACES_VERSION);
+    assert_eq!(yawed(&blob), 1);
+    assert_eq!(physics_bytes(&blob), physics_bytes(&plain));
+    assert_eq!(
+        blob.len() - data_table_len(&blob),
+        plain.len() - data_table_len(&plain) + 16
+    );
+    let baked = BakedScene::parse(Box::leak(blob.clone().into_boxed_slice())).unwrap();
+    assert!(
+        baked.props_section().is_empty(),
+        "v12 without props has none"
+    );
+    baked.validate_surfaces().unwrap();
+    baked.validate_props().unwrap();
+    assert!(baked.node(0).surfaces.is_some());
+    // With props too.
+    let both = bake(&with_props(with_materials(turned())));
+    assert_eq!(version(&both), TSCN_SURFACES_VERSION);
+    let baked = BakedScene::parse(Box::leak(both.into_boxed_slice())).unwrap();
+    assert_eq!(baked.props(0).unwrap().get_i32("n"), Some(7));
+    assert!(baked.node(0).surfaces.is_some());
+    // The view a streamed scene is read through checks it too.
+    let view = TscnView::parse(&blob).unwrap();
+    view.validate_surfaces().unwrap();
 }

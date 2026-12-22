@@ -8,6 +8,10 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
+#[path = "support/two_materials.rs"]
+mod two_materials;
+use two_materials::write_two_material_gltf;
+
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
 }
@@ -431,4 +435,31 @@ fn model_pose_exports_a_static_model() {
         let err = String::from_utf8_lossy(&o.stderr);
         assert!(err.contains(needle), "{args:?}: {err}");
     }
+}
+
+#[test]
+fn submeshes_are_listed_in_material_order_with_their_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = write_two_material_gltf(dir.path());
+    let file = file.to_str().unwrap();
+    // Without the flag the model is one batch, as it always was.
+    let (ok, v) = json(&[file]);
+    assert!(ok, "{v}");
+    assert!(v["submeshes"].as_array().unwrap().is_empty(), "{v}");
+    // With it: one range per material, the wall (material 0) first.
+    let (ok, v) = json(&[file, "--submeshes"]);
+    assert!(ok, "{v}");
+    let ranges = v["submeshes"].as_array().unwrap();
+    assert_eq!(ranges.len(), 2, "{v}");
+    assert_eq!(v["triangles"], 2);
+    assert_eq!(ranges[0]["material_name"], "wall", "{v}");
+    assert_eq!(ranges[1]["material_name"], "roof", "{v}");
+    for r in ranges {
+        assert_eq!(r["triangles"], 1, "{v}");
+    }
+    let o = inspect(&[file, "--submeshes"]);
+    let text = String::from_utf8_lossy(&o.stdout);
+    assert!(text.contains("2 submeshes"), "{text}");
+    assert!(text.contains("submesh 0"), "{text}");
+    assert!(text.contains("wall") && text.contains("roof"), "{text}");
 }

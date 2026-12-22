@@ -151,16 +151,21 @@ const CHECK_PALETTE: trino_core::Palette = [
 /// them only while they are used (they took the block the reserve needs
 /// when registered at boot).
 fn register_meshes(r: &mut N64Renderer, palette: bool) -> bool {
-    let tri = tmdl(
-        &[
-            Vec3::new(0.0, 0.0, 0.0),
-            Vec3::new(0.0, 0.1, 0.0),
-            Vec3::new(0.1, 0.0, 0.0),
-        ],
-        &[0, 1, 2],
-        Vec3::new(0.05, 0.05, 0.0),
-        0.08,
-    );
+    // Only the non-palette call registers the triangle and the doubled grid:
+    // the palette call runs on the base N64's last free block, so it builds
+    // no vector it does not register (`idx2` alone is ~5 KB).
+    let tri = (!palette).then(|| {
+        tmdl(
+            &[
+                Vec3::new(0.0, 0.0, 0.0),
+                Vec3::new(0.0, 0.1, 0.0),
+                Vec3::new(0.1, 0.0, 0.0),
+            ],
+            &[0, 1, 2],
+            Vec3::new(0.05, 0.05, 0.0),
+            0.08,
+        )
+    });
     // ~100 px wide at z = 4 (focal ≈ 208 px): small enough that the RDP
     // never back-pressures the submit loop.
     let step = 0.128f32;
@@ -183,8 +188,10 @@ fn register_meshes(r: &mut N64Renderer, palette: bool) -> bool {
             let n = GRID_N as u16;
             for t in [[i, i + n, i + 1], [i + 1, i + n, i + n + 1]] {
                 idx.extend_from_slice(&t);
-                idx2.extend_from_slice(&t);
-                idx2.extend_from_slice(&t);
+                if !palette {
+                    idx2.extend_from_slice(&t);
+                    idx2.extend_from_slice(&t);
+                }
             }
         }
     }
@@ -211,7 +218,7 @@ fn register_meshes(r: &mut N64Renderer, palette: bool) -> bool {
             bidx.extend_from_slice(&[i, i + w, i + 1, i + 1, i + w, i + w + 1]);
         }
     }
-    debug_assert_eq!(idx2.len() / 3, BATCH_TRIS);
+    debug_assert!(palette || idx2.len() / 3 == BATCH_TRIS);
     let grid_slots: Vec<u8> = (0..GRID_N * GRID_N)
         .map(|i| grid_slot(i % GRID_N, i / GRID_N))
         .collect();
@@ -256,7 +263,7 @@ fn register_meshes(r: &mut N64Renderer, palette: bool) -> bool {
             && r.register_mesh(FIGURE.0, figure)
             && card.is_some_and(|b| r.register_mesh(CARD_SLOTS.0, b));
     }
-    r.register_mesh(TRI.0, tri)
+    r.register_mesh(TRI.0, tri.unwrap_or_default())
         && r.register_mesh(GRID.0, tmdl(&pos, &idx, Vec3::ZERO, r_grid))
         && r.register_mesh(GRID2.0, tmdl(&pos, &idx2, Vec3::ZERO, r_grid))
         && r.register_mesh(BUMPY.0, tmdl(&bumpy, &bidx, Vec3::ZERO, r_grid))

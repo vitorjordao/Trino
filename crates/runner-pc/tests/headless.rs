@@ -199,3 +199,77 @@ fn the_game_sees_a_keyboard_on_seat_zero_and_no_rumble() {
     assert_eq!(seen[2].0, 0b11, "a second seat is published as given");
     assert_eq!(seen[2].4, none);
 }
+
+/// Opens an address on its second update and quits on its fourth, as a
+/// "Feedback" and a "Quit" menu entry would, and remembers what it was told.
+#[derive(Default)]
+struct HostGame {
+    steps: u64,
+    answers: Vec<Result<(), trino_core::OpenUrlError>>,
+    can: (bool, bool),
+}
+
+impl Game for HostGame {
+    fn update(&mut self, _: &InputState, _: &mut dyn Audio, _: f32) {}
+
+    fn update_with(
+        &mut self,
+        platform: &mut dyn Platform,
+        _: &InputState,
+        _: &mut dyn Audio,
+        _: f32,
+    ) {
+        self.can = (platform.can_quit(), platform.can_open_url());
+        match self.steps {
+            1 => {
+                self.answers
+                    .push(platform.open_url("https://example.com/feedback"));
+                self.answers.push(platform.open_url("not an address"));
+            }
+            3 => platform.request_quit(),
+            _ => {}
+        }
+        self.steps += 1;
+    }
+
+    fn render(&mut self, r: &mut dyn Renderer) {
+        r.begin_frame(Color::rgb(0, 0, 0));
+        r.end_frame();
+    }
+}
+
+/// Issue #200 in a headless run: an address is accepted and logged but opens
+/// nothing (no browser starts in a test), and `request_quit` is seen by the
+/// host after the frame that asked.
+#[test]
+fn a_quit_request_ends_the_run_and_an_address_is_only_logged() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("assets");
+    common::write_project(&root);
+    let cfg = HeadlessConfig::new("host", SimProfile::N64)
+        .assets(AssetSource::bake(&root, dir.path().join("baked")));
+    let mut h = match Headless::new(cfg, |_| HostGame::default()) {
+        Ok(h) => h,
+        Err(HeadlessError::NoGpu(e)) => {
+            assert!(std::env::var("TRINO_REQUIRE_GPU").is_err(), "{e}");
+            eprintln!("skipping: {e}");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    let one = PlayersInput::single(InputState::IDLE);
+    for _ in 0..3 {
+        h.step(&one);
+        assert!(!h.quit_requested(), "nobody asked yet");
+    }
+    h.step(&one);
+    assert!(h.quit_requested(), "asked on the fourth update");
+    let g = h.game();
+    assert_eq!(g.can, (true, true), "a window host quits and opens");
+    assert_eq!(
+        g.answers,
+        [Ok(()), Err(trino_core::OpenUrlError::Invalid)],
+        "a good address is accepted, a bad one refused"
+    );
+    assert_eq!(h.opened_urls(), ["https://example.com/feedback"]);
+}

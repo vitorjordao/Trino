@@ -121,6 +121,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0057](adr/0057-model-markers-and-joint-bounds.md) | Model markers and per-joint bounds: glTF empties baked as named markers on a joint (`MRKR`), an opt-in box per joint (`JBND`), and a posed joint's or marker's world matrix from the renderer (`joint_world`, `marker_world`, `joint_bounds`) |
 | [0058](adr/0058-ribbons.md) | Ribbons: lines, trails and ropes written into the game's buffers as dynamic meshes (`RibbonWriter`, `Trail`, `Rope`): width and color along the length, camera-facing or flat, round corners and ends; the PC and the Web draw them |
 | [0059](adr/0059-tmdl-submeshes.md) | Submeshes: several materials per model (TMDL `SUBM`, up to 8 index ranges with their own texture, a draw per range on every platform, `ModelParams::submesh`, `Renderer::draw_model_submeshes`, TSCN v12 surfaces, the manifest's `submeshes = true`) |
+| [0060](adr/0060-host-services.md) | Host services: the display density in logical pixels (`display_density`, `density::picture_px`), `can_quit`/`request_quit` and `can_open_url`/`open_url` (an address check shared by both hosts, the PC's launcher without a shell, the Web's user-gesture rule); documented no-ops on the consoles |
 
 ## Plans and history
 

@@ -19,6 +19,7 @@ pub mod replay_host;
 pub mod system;
 pub mod tnl_oracle;
 pub mod trace_attach;
+pub mod url;
 
 #[cfg(feature = "tracy")]
 pub use trino_render_wgpu::tracy;

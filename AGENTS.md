@@ -1540,7 +1540,7 @@ since #122.
   `MATH_HASH` (recorded on the PC), `CURVE_HASH` and `GRADIENT_HASH`; on the N64 (heap) it
   checks only the trig primitives (`TRIG_HASH`, recorded on the PC), ADR 0052. The engine does not
   promise Unity's bits: `docs/unity/MIGRATING.md` step 4.2 lists the differences.
-- **Ribbons: lines, trails and ropes over dynamic meshes (2026-12-21, ADR 0054, GitHub #192):**
+- **Ribbons: lines, trails and ropes over dynamic meshes (2026-12-21, ADR 0055, GitHub #192):**
   `trino_core::ribbon`. `RibbonWriter::new(&mut [DynVertex], &mut [u16])` appends `Strand`s
   (`&[Vec3]` via `line`, `Trail<N>`, `Rope<N>`, or your own) as strips of quads and gives the
   `DynamicMesh` for `draw_mesh`: no allocation, several strands share one draw. `RibbonStyle`
@@ -1893,7 +1893,7 @@ cargo test --workspace
   bring the eye into the model's space. A corner sharper than `miter_limit` folds its quad
   over (a one-sided draw loses part of it): round such corners with `corner_vertices`, or
   draw double sided. A `Trail` draws a line across a teleport or a gap in `emitting`: call
-  `clear()` (ADR 0054 §7).
+  `clear()` (ADR 0055 §7).
 - **`Solid::aabb` is the bounds, not "the box".** A turned box (`Solid::yaw`) keeps
   `Collider::world_aabb`'s bits there on purpose: the grid, `grid_cell_size`, the
   controller and `cells_under` read it. Every exact test starts with the bounds test (a

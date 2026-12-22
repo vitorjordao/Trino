@@ -9330,6 +9330,7 @@ fn ribbon_sweep() -> Result<(u64, u32), &'static str> {
         eye: Vec3::new(1.0, 0.5, -6.0),
         target: Vec3::ZERO,
         fov_y: 50.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let max_vertices = trino_core::dynamic_mesh::MAX_DYNAMIC_VERTICES;
     let mut vertices = [DynVertex::new(Vec3::ZERO, Vec3::ZERO, Color::WHITE); 512];

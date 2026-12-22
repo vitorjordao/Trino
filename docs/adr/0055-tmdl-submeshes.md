@@ -206,8 +206,9 @@ The baked forms carry it two ways, byte for byte the same:
   self-test's heap on the base tier (no Expansion Pak) has so little headroom that this still
   tipped it (the top free block went from 50 168 to 45 832 bytes before the palette meshes,
   whose allocation then failed), so, as for the audio and the surface layers (ADR 0047), the base
-  tier's memo went 568 → 544 slots (`MEMO_SLOTS_BASE`, six sets of four, 7.5 KB). The gated scenes
-  draw at most ~100 models a frame. The self-test's palette step also stopped building the
+  tier's memo went 568 → 544 slots (`MEMO_SLOTS_BASE`, six sets of four, 7.5 KB), and then to 528
+  (four more sets, 5 KB: after the palette step the top block was 45 856 bytes and the water step's
+  46 488-byte allocation failed). The gated scenes draw at most ~100 models a frame. The self-test's palette step also stopped building the
   vectors it does not register (the doubled grid's indices, ~5 KB, and the triangle): it runs on
   the last free block and its need, not only the block, decides the pass. With the Expansion Pak nothing changes (the memo keeps its
   size and the heap is 6 MB).

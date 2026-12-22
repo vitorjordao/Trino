@@ -560,6 +560,14 @@ the parallel bakes, bundle decoding and the console builds.
   steps only the loaded ones, so physics streams with the level's asset groups. `TSCN` v9
   carries every cell's solids and baked grid.
 
+### Physics 2.2 (issue #181)
+
+- **Turned boxes:** a box turned about Y is exact in rays, casts, overlaps and triggers;
+  `Solid::aabb` stays its bounds (the grid and the controller read it), and every exact
+  test is cut by it. `TSCN` v10 stores each turned box's axis and halves.
+- **Penetration:** `penetration` says how deep a shape overlaps a solid or mesh and which
+  way is out; a game resolves several contacts with `deepest` in a loop.
+
 ## Players, recordings and netplay (issue #67, ADR 0036)
 
 - **Players.** `Platform::players()` gives every local player's `InputState` (four

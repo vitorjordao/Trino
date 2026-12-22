@@ -194,6 +194,14 @@ impl UiCore<[SlotData]> {
         env: &UiEnv<'_>,
         measure: &M,
     ) {
+        // One solver for every measure, not one per `M`: the solver is the
+        // largest function family of the UI (~30 KB on the N64, which linked
+        // it twice, for the renderer and for `CellMeasure`).
+        self.layout_with(screen, env, &Measure(measure));
+    }
+
+    /// [`layout`](UiCore::layout) for a measure behind a vtable.
+    fn layout_with(&mut self, screen: &UiScreen<'_>, env: &UiEnv<'_>, measure: &dyn TextMeasure) {
         let name = crate::asset::asset_id(screen.name);
         if self.name != Some(name) {
             // Another screen: start over (a hot-reloaded copy of the same
@@ -295,14 +303,24 @@ impl UiCore<[SlotData]> {
     }
 }
 
-struct Solver<'s, 'a, 'e, M: ?Sized> {
+/// A measure of any (maybe unsized) type as a `dyn TextMeasure`: what
+/// [`UiCore::layout`] hands the solver, so the solver is not generic.
+struct Measure<'m, M: ?Sized>(&'m M);
+
+impl<M: TextMeasure + ?Sized> TextMeasure for Measure<'_, M> {
+    fn text_size(&self, font: FontId, text: &str, scale: f32) -> Vec2 {
+        self.0.text_size(font, text, scale)
+    }
+}
+
+struct Solver<'s, 'a, 'e> {
     ui: &'s mut UiCore<[SlotData]>,
     screen: &'s UiScreen<'a>,
     env: &'s UiEnv<'e>,
-    measure: &'s M,
+    measure: &'s dyn TextMeasure,
 }
 
-impl<M: TextMeasure + ?Sized> Solver<'_, '_, '_, M> {
+impl Solver<'_, '_, '_> {
     fn visible(&self, n: &UiNode<'_>, item: u16) -> bool {
         n.visible_on.contains(self.env.family)
             && (n.visible_if.is_empty()

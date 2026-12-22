@@ -9,10 +9,16 @@
 //!   and the collision-triangle budget per platform (`Caps::
 //!   max_collision_tris`). Non-zero exit on an error.
 //!   Since #115 also each cell's physics (solids, triggers, meshes, its
-//!   grid) and the bytes of the scene's baked physics section (TSCN v9).
+//!   grid) and the bytes of the scene's baked physics section (TSCN v10).
+//!   Since #181 also the path each collider takes (`Collider::path`): a
+//!   box turned about Y is exact (an info), a tilted or sheared box or a
+//!   ramp off the axes collides as its bounding box (a warning), and two
+//!   turned solids are tested rectangle against rectangle for overlap.
 //! - `physics query <scene.ron> --ray x,y,z dx,dy,dz [--max m]`,
 //!   `--cast sphere:r|capsule:r,h|box:x,y,z x,y,z x,y,z`,
-//!   `--overlap x,y,z hx,hy,hz`, `--drop x,y,z [--character r,h,slope,step]
+//!   `--overlap x,y,z hx,hy,hz`, `--penetration sphere:r|capsule:r,h|box:x,y,z
+//!   x,y,z` (every contact and the deepest: push the shape out by `normal *
+//!   depth`), `--drop x,y,z [--character r,h,slope,step]
 //!   [--fixed]` `[--mask bits] [--cells bits] [--json]` — what the engine's
 //!   queries answer: the same per-cell grids (`CellWorld`, only the cells
 //!   in `--cells` loaded; default all) and mesh instances a game builds.
@@ -29,9 +35,9 @@ use std::process::ExitCode;
 use serde_json::json;
 use trino_core::Vec3;
 use trino_core::physics::{
-    self, Box3, CastShape, CellPart, CellWorld, Character, CharacterController, Fx, FxMesh, FxNode,
-    FxTri, LAYER_ALL, MeshCollider, MeshInstance, MeshQuery, Scalar, Shape, Solid, Surface,
-    SurfaceKind, V3,
+    self, BoundsReason, Box3, CastShape, CellPart, CellWorld, Character, CharacterController,
+    ColliderPath, Fx, FxMesh, FxNode, FxTri, LAYER_ALL, MeshCollider, MeshInstance, MeshQuery,
+    Penetration, Scalar, Shape, Solid, Surface, SurfaceKind, V3,
 };
 use trino_core::vis::NO_CELL;
 use trino_scene::physics::PhysicsSettings;
@@ -40,6 +46,7 @@ use trino_scene::{Scene, Target, resolve_for};
 const USAGE: &str = "xtask: usage:\n  cargo xtask physics check [scene.ron ...] [--json]\n  \
      cargo xtask physics query <scene.ron> (--ray x,y,z dx,dy,dz [--max m] | \
      --cast sphere:r|capsule:r,h|box:hx,hy,hz x,y,z x,y,z | --overlap x,y,z hx,hy,hz | \
+     --penetration sphere:r|capsule:r,h|box:hx,hy,hz x,y,z | \
      --drop x,y,z [--character r,h,slope,step] [--fixed]) [--mask bits] [--cells bits] \
      [--json]\n  \
      cargo xtask physics layers [--json] | layers add <name> | layers remove <name> | \
@@ -72,6 +79,9 @@ pub struct Level {
     pub meshes: Vec<(String, String, trino_core::Mat34, Option<Vec<u8>>)>,
     pub mesh_cells: Vec<u8>,
     pub characters: Vec<(String, Vec3, Character)>,
+    /// The path every collider takes in the engine (entity, path, the angle
+    /// its matrix turns it by about Y), in the scene's order.
+    pub paths: Vec<(String, ColliderPath, f32)>,
     pub warnings: Vec<String>,
 }
 
@@ -94,6 +104,7 @@ impl Level {
             meshes: Vec::new(),
             mesh_cells: Vec::new(),
             characters: Vec::new(),
+            paths: Vec::new(),
             warnings: r.warnings.clone(),
         };
         for item in &r.items {
@@ -108,6 +119,11 @@ impl Level {
             let Some(c) = item.collider else {
                 continue;
             };
+            level.paths.push((
+                item.name.clone(),
+                c.path(&item.matrix),
+                authored_degrees(&item.matrix),
+            ));
             if let Some(t) = c.world_trigger(&item.matrix) {
                 level.triggers.push((item.name.clone(), t, item.cell));
             } else if let Some(s) = c.world_solid(&item.matrix) {
@@ -248,6 +264,96 @@ fn overlap_volume(a: &trino_core::Aabb, b: &trino_core::Aabb) -> f32 {
         * d(a.min.z.max(b.min.z), a.max.z.min(b.max.z))
 }
 
+/// How deep two solids overlap when either is turned about Y: a separating-
+/// axis test over both footprints' axes and the vertical span, the
+/// shallowest axis (`None` when apart or touching). The bounds' volume
+/// would call two boxes that only share a corner of their bounds overlapping.
+fn turned_overlap(a: &Solid, b: &Solid) -> Option<f32> {
+    /// A solid's footprint: its centre, two perpendicular unit axes and the
+    /// halves along them.
+    struct Foot {
+        c: (f32, f32),
+        axes: [(f32, f32); 2],
+        half: [f32; 2],
+    }
+    let foot = |s: &Solid| {
+        let c = s.aabb.center();
+        if s.is_yawed() {
+            let ((ax, az), (hu, hw)) = (s.yaw.axis(), s.yaw.half());
+            Foot {
+                c: (c.x, c.z),
+                axes: [(ax, az), (-az, ax)],
+                half: [hu, hw],
+            }
+        } else {
+            let h = s.aabb.half();
+            Foot {
+                c: (c.x, c.z),
+                axes: [(1.0, 0.0), (0.0, 1.0)],
+                half: [h.x, h.z],
+            }
+        }
+    };
+    let (fa, fb) = (foot(a), foot(b));
+    let mut depth = a.aabb.max.y.min(b.aabb.max.y) - a.aabb.min.y.max(b.aabb.min.y);
+    for n in fa.axes.iter().chain(&fb.axes) {
+        let dot = |v: &(f32, f32)| (n.0 * v.0 + n.1 * v.1).abs();
+        let reach = |f: &Foot| dot(&f.axes[0]) * f.half[0] + dot(&f.axes[1]) * f.half[1];
+        let d = (n.0 * (fb.c.0 - fa.c.0) + n.1 * (fb.c.1 - fa.c.1)).abs();
+        depth = depth.min(reach(&fa) + reach(&fb) - d);
+    }
+    (depth > 0.0).then_some(depth)
+}
+
+/// The path's name in the report.
+fn path_name(p: ColliderPath) -> &'static str {
+    match p {
+        ColliderPath::Box => "box",
+        ColliderPath::Yawed(_) => "yawed",
+        ColliderPath::OneWay => "one_way",
+        ColliderPath::Wedge => "wedge",
+        ColliderPath::Mesh => "mesh",
+        ColliderPath::Trigger => "trigger",
+        ColliderPath::Bounds(_) => "bounds",
+    }
+}
+
+fn reason_name(r: BoundsReason) -> &'static str {
+    match r {
+        BoundsReason::Tilted => "tilted",
+        BoundsReason::Sheared => "sheared",
+        BoundsReason::Round => "round",
+        BoundsReason::RampOffAxis => "ramp_off_axis",
+    }
+}
+
+/// The turn the engine stores, in degrees, in the sense of `transform.rot.y`
+/// (exact `atan2`: the core's is ~5e-3 off). A box looks the same every 90°,
+/// so the stored turn is folded to ±45°: 60° is stored as -30°.
+fn yaw_degrees(y: &physics::Yaw) -> f32 {
+    let (ax, az) = y.axis();
+    (-az).atan2(ax).to_degrees()
+}
+
+/// The angle a world matrix turns a box by about Y, as authored, in
+/// (-180, 180] and the sense of `transform.rot.y`.
+fn authored_degrees(m: &trino_core::Mat34) -> f32 {
+    (-m.m[2][0]).atan2(m.m[0][0]).to_degrees()
+}
+
+/// A turn for people: the authored angle, and the stored one when folding
+/// changed the box's angle (60° is stored as -30°: the same box).
+fn turn_text(authored: f32, y: &physics::Yaw) -> String {
+    let stored = yaw_degrees(y);
+    // Equal modulo 360°, within the engine's own tolerance of a degree.
+    let d = (authored - stored).rem_euclid(360.0);
+    if d < 0.05 || d > 359.95 {
+        format!("{authored:.1}°")
+    } else {
+        format!("{authored:.1}° (stored as {stored:.1}°: the same box, a box repeats every 90°)")
+    }
+}
+
 fn check(root: &Path, args: &[&str]) -> ExitCode {
     let json = args.contains(&"--json");
     let files: Vec<&str> = args
@@ -308,6 +414,20 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
                 if a.layer & b.layer == 0 {
                     continue;
                 }
+                if a.is_yawed() || b.is_yawed() {
+                    if let Some(d) = turned_overlap(a, b)
+                        && d > 1e-3
+                    {
+                        issues.push((
+                            Severity::Warning,
+                            format!(
+                                "solids `{}` and `{}` overlap ({d:.3} m deep, turned footprints)",
+                                level.solid_names[i], level.solid_names[j]
+                            ),
+                        ));
+                    }
+                    continue;
+                }
                 let v = overlap_volume(&a.aabb, &b.aabb);
                 if v > 1e-3 {
                     issues.push((
@@ -348,6 +468,45 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
                          by name or tag"
                     ),
                 ));
+            }
+        }
+        // The path each collider takes (ADR 0035 §24).
+        for (name, path, authored) in &level.paths {
+            match path {
+                ColliderPath::Bounds(why @ (BoundsReason::Tilted | BoundsReason::Sheared)) => {
+                    issues.push((
+                        Severity::Warning,
+                        format!(
+                            "collider `{name}` is {} and collides as its bounding box: use a \
+                             Ramp or a Mesh collider",
+                            reason_name(*why)
+                        ),
+                    ));
+                }
+                ColliderPath::Bounds(BoundsReason::RampOffAxis) => issues.push((
+                    Severity::Warning,
+                    format!(
+                        "ramp `{name}` is turned off the world axes: its slope goes to the \
+                         nearest axis and it collides as its bounding box"
+                    ),
+                )),
+                ColliderPath::Yawed(y) => {
+                    let is_trigger = level.triggers.iter().any(|t| &t.0 == name);
+                    issues.push((
+                        Severity::Info,
+                        format!(
+                            "`{name}` is turned {} about Y: exact in rays, casts, overlaps \
+                             and triggers{}",
+                            turn_text(*authored, y),
+                            if is_trigger {
+                                ""
+                            } else {
+                                "; the engine's CharacterController meets its bounds"
+                            }
+                        ),
+                    ));
+                }
+                _ => {}
             }
         }
         // Ramps nobody here can walk.
@@ -445,6 +604,10 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
         let boxes = count(|k| *k == SurfaceKind::Solid);
         let one_way = count(|k| *k == SurfaceKind::OneWay);
         let ramps = count(|k| matches!(k, SurfaceKind::Ramp(_)));
+        let mut path_counts = std::collections::BTreeMap::<&str, usize>::new();
+        for (_, p, _) in &level.paths {
+            *path_counts.entry(path_name(*p)).or_default() += 1;
+        }
         failed |= issues.iter().any(|(s, _)| *s == Severity::Error);
         if !json {
             println!(
@@ -459,6 +622,24 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
                     section.unwrap_or(0)
                 ))
             );
+            if !path_counts.is_empty() {
+                let counts: Vec<String> = path_counts
+                    .iter()
+                    .map(|(k, n)| format!("{k} {n}"))
+                    .collect();
+                println!("  paths: {}", counts.join(", "));
+            }
+            for (name, p, authored) in &level.paths {
+                match p {
+                    ColliderPath::Yawed(y) => {
+                        println!("  yawed: `{name}` {}", turn_text(*authored, y));
+                    }
+                    ColliderPath::Bounds(why) => {
+                        println!("  bounds: `{name}` ({})", reason_name(*why));
+                    }
+                    _ => {}
+                }
+            }
             for (sev, msg) in &issues {
                 println!("  {}: {msg}", sev.label());
             }
@@ -482,6 +663,21 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
                 "max_slope_deg": c.max_slope_deg,
                 "step_height": c.step_height,
             })).collect::<Vec<_>>(),
+            "paths": path_counts,
+            "colliders": level.paths.iter().map(|(n, p, authored)| {
+                let mut c = json!({ "entity": n, "path": path_name(*p) });
+                match p {
+                    ColliderPath::Yawed(y) => {
+                        // The angle as authored, and the one the engine stores
+                        // (a box repeats every 90°, so it folds to ±45°).
+                        c["yaw_deg"] = json!(authored);
+                        c["yaw_stored_deg"] = json!(yaw_degrees(y));
+                    }
+                    ColliderPath::Bounds(why) => c["reason"] = json!(reason_name(*why)),
+                    _ => {}
+                }
+                c
+            }).collect::<Vec<_>>(),
             "grid": grid.map(|(c, r)| json!({ "cells": c, "refs": r, "bytes": u16s.len() * 2 })),
             "cells": cells_json,
             "section_bytes": section,
@@ -564,6 +760,7 @@ fn query_inner(root: &Path, args: &[&str]) -> Result<(), String> {
     let mut ray = None;
     let mut cast = None;
     let mut overlap = None;
+    let mut penetration = None;
     let mut drop = None;
     let mut max = 100.0f32;
     let mut mask = LAYER_ALL;
@@ -590,6 +787,7 @@ fn query_inner(root: &Path, args: &[&str]) -> Result<(), String> {
             "--ray" => ray = Some((vec3(next()?)?, vec3(next()?)?)),
             "--cast" => cast = Some((cast_shape(next()?)?, vec3(next()?)?, vec3(next()?)?)),
             "--overlap" => overlap = Some((vec3(next()?)?, vec3(next()?)?)),
+            "--penetration" => penetration = Some((cast_shape(next()?)?, vec3(next()?)?)),
             "--drop" => drop = Some(vec3(next()?)?),
             "--max" => max = next()?.parse().map_err(|e| format!("--max: {e}"))?,
             "--mask" => {
@@ -640,6 +838,7 @@ fn query_inner(root: &Path, args: &[&str]) -> Result<(), String> {
         .collect();
     let name_of = |i: usize| level.solid_names.get(i).cloned().unwrap_or_default();
     let kind_of = |i: usize| match level.solids.get(i).map(|s| s.kind) {
+        Some(SurfaceKind::Solid) if level.solids[i].is_yawed() => "yawed",
         Some(SurfaceKind::Solid) => "solid",
         Some(SurfaceKind::OneWay) => "one_way",
         Some(SurfaceKind::Ramp(_)) => "ramp",
@@ -707,7 +906,7 @@ fn query_inner(root: &Path, args: &[&str]) -> Result<(), String> {
         let triggers: Vec<String> = level
             .triggers
             .iter()
-            .filter(|(_, t, c)| live(*c) && t.layer & mask != 0 && t.aabb.overlaps(&q))
+            .filter(|(_, t, c)| live(*c) && t.layer & mask != 0 && t.overlaps_aabb(&q))
             .map(|(n, _, _)| n.clone())
             .collect();
         let meshes: Vec<serde_json::Value> = instances
@@ -722,6 +921,49 @@ fn query_inner(root: &Path, args: &[&str]) -> Result<(), String> {
             "solids": ids[..n].iter().map(|&i| name_of(i as usize)).collect::<Vec<_>>(),
             "triggers": triggers,
             "meshes": meshes,
+        })
+    } else if let Some((shape, c)) = penetration {
+        // Every solid the shape overlaps (statics, then their grids' order)
+        // and the deepest mesh triangle: move by `normal * depth` to touch.
+        let zero = Penetration {
+            index: 0,
+            normal: Vec3::ZERO,
+            depth: 0.0,
+        };
+        let mut found = vec![zero; level.solids.len().max(1)];
+        let total = world.penetration(shape, c, mask, &mut found);
+        let mut contacts: Vec<serde_json::Value> = Vec::new();
+        let mut deepest: Option<serde_json::Value> = None;
+        let mut best = 0.0f32;
+        for p in &found[..total.min(found.len())] {
+            let v = json!({
+                "entity": name_of(p.index), "kind": kind_of(p.index),
+                "normal": [p.normal.x, p.normal.y, p.normal.z], "depth": p.depth,
+            });
+            if deepest.is_none() || p.depth > best {
+                best = p.depth;
+                deepest = Some(v.clone());
+            }
+            contacts.push(v);
+        }
+        for (mi, m) in instances.iter().filter(|(_, m)| m.layer & mask != 0) {
+            if let Some(p) = m.penetration(shape, c) {
+                let v = json!({
+                    "entity": level.meshes[*mi].0, "kind": "mesh", "triangle": p.index,
+                    "normal": [p.normal.x, p.normal.y, p.normal.z], "depth": p.depth,
+                });
+                if deepest.is_none() || p.depth > best {
+                    best = p.depth;
+                    deepest = Some(v.clone());
+                }
+                contacts.push(v);
+            }
+        }
+        json!({
+            "query": "penetration",
+            "shape": format!("{shape:?}"),
+            "contacts": contacts,
+            "deepest": deepest,
         })
     } else if let Some(at) = drop {
         // A character dropped at `at` (its feet) settles for up to 4 s.
@@ -758,7 +1000,7 @@ fn query_inner(root: &Path, args: &[&str]) -> Result<(), String> {
             "normal": [c.ground_normal.x, c.ground_normal.y, c.ground_normal.z],
         })
     } else {
-        return Err("give --ray, --cast, --overlap or --drop".into());
+        return Err("give --ray, --cast, --overlap, --penetration or --drop".into());
     };
     if json {
         println!("{}", serde_json::to_string_pretty(&out).unwrap());
@@ -872,6 +1114,17 @@ fn human(v: &serde_json::Value) -> String {
             ),
         },
         "overlap" => format!("overlap: solids {} triggers {}", v["solids"], v["triggers"]),
+        "penetration" => match &v["deepest"] {
+            serde_json::Value::Null => "penetration: none".to_string(),
+            d => format!(
+                "penetration: {} contact(s), deepest `{}` ({}) {:.3} m along {}",
+                v["contacts"].as_array().map_or(0, Vec::len),
+                d["entity"].as_str().unwrap_or(""),
+                d["kind"].as_str().unwrap_or(""),
+                d["depth"].as_f64().unwrap_or(0.0),
+                d["normal"]
+            ),
+        },
         "drop" => format!(
             "drop: feet at {}, {}, on {}",
             v["feet"],

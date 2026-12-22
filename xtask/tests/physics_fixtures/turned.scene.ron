@@ -1,0 +1,35 @@
+// `cargo xtask physics check` fixture (issue #181): boxes under turns, one
+// of each path a collider can take: yawed solid, yawed trigger, tilted (the
+// bounding box, a warning), yawed one-way box and a yawed ramp (its slope
+// goes to the nearest world direction: a warning). Spaced 12 m apart on X.
+(
+    version: 7,
+    name: "physics_turned",
+    entities: [
+(
+    name: "beam-30",
+    transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 30.0, 0.0), scale: (1.0, 1.0, 1.0)),
+    collider: Some((shape: Box(size: (4.0, 2.0, 1.0)), offset: (0.0, 1.0, 0.0))),
+),
+(
+    name: "zone-45",
+    transform: (pos: (12.0, 0.0, 0.0), rot: (0.0, 45.0, 0.0), scale: (1.0, 1.0, 1.0)),
+    collider: Some((shape: Box(size: (4.0, 2.0, 1.0)), offset: (0.0, 1.0, 0.0), trigger: true)),
+),
+(
+    name: "tilted-16",
+    transform: (pos: (24.0, 0.0, 0.0), rot: (16.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+    collider: Some((shape: Box(size: (3.0, 1.0, 3.0)), offset: (0.0, 0.5, 0.0))),
+),
+(
+    name: "deck-20",
+    transform: (pos: (36.0, 0.0, 0.0), rot: (0.0, 20.0, 0.0), scale: (1.0, 1.0, 1.0)),
+    collider: Some((shape: Box(size: (4.0, 0.4, 2.0)), offset: (0.0, 0.2, 0.0), one_way: true)),
+),
+(
+    name: "ramp-30",
+    transform: (pos: (48.0, 0.0, 0.0), rot: (0.0, 30.0, 0.0), scale: (1.0, 1.0, 1.0)),
+    collider: Some((shape: Ramp(size: (3.0, 1.0, 4.0), dir: PosZ), offset: (0.0, 0.5, 0.0))),
+),
+    ],
+)

@@ -1,0 +1,198 @@
+//! The TSCN version ladder (ADR 0053 and ADR 0035 §20): the writer picks the
+//! lowest version that holds the scene, so a feature a scene does not use
+//! costs it nothing and its bytes do not change.
+//!
+//! | the scene has | written as |
+//! |---|---|
+//! | no turned box, no props | v9, byte for byte as before turned boxes existed |
+//! | turned boxes, no props | v10, exactly what the physics 2.2 writer wrote |
+//! | props, with or without turned boxes | v11: v10's layout plus the props pointer |
+//!
+//! Rung 1 is pinned by `no_props_golden.rs` (bytes from `main`). Rung 2 is
+//! pinned here against bytes written by the physics 2.2 writer
+//! (`TRINO_WRITE_GOLDEN=<dir>` writes them again, only to be run on a
+//! checkout whose writer is the one to compare against).
+
+use trino_core::BakedScene;
+use trino_core::physics::BakedPhysics;
+use trino_core::scene::SceneError;
+use trino_core::scene::{
+    TSCN_BASE_VERSION, TSCN_ENV_BYTES, TSCN_HEADER, TSCN_PROPS_VERSION, TSCN_VERSION, TscnView,
+};
+use trino_scene::{
+    ColliderComponent, Entity, Library, ModelComponent, PropValue, PropsComponent, Scene, ShapeDef,
+    bake,
+};
+
+const TURNED: &str = "turned_boxes.tscn";
+
+fn boxed(name: &str, at: [f32; 3], turn: f32) -> Entity {
+    let mut e = Entity::new(name)
+        .at(at)
+        .with_model(ModelComponent::new("models/wall"));
+    e.transform.rot = [0.0, turn, 0.0];
+    e.collider = Some(ColliderComponent {
+        shape: ShapeDef::Box {
+            size: [4.0, 2.0, 1.0],
+        },
+        ..Default::default()
+    });
+    e
+}
+
+/// Two boxes, one of them turned 30 degrees about Y, and one a quarter turn
+/// (a quarter turn is an aligned box with its halves swapped, not a turn).
+fn turned() -> Scene {
+    let mut s = Scene::new("turned");
+    s.entities.push(boxed("floor", [0.0, -0.5, 0.0], 0.0));
+    s.entities.push(boxed("wall", [5.0, 1.0, 2.0], 30.0));
+    s.entities.push(boxed("side", [-5.0, 1.0, 2.0], 90.0));
+    s
+}
+
+fn straight() -> Scene {
+    let mut s = Scene::new("straight");
+    s.entities.push(boxed("floor", [0.0, -0.5, 0.0], 0.0));
+    s.entities.push(boxed("side", [-5.0, 1.0, 2.0], 90.0));
+    s
+}
+
+fn with_props(mut s: Scene) -> Scene {
+    s.entities[0].props = Some(PropsComponent::new("k").with("n", PropValue::I32(7)));
+    s
+}
+
+fn version(blob: &[u8]) -> u16 {
+    u16::from_le_bytes([blob[4], blob[5]])
+}
+
+fn bake(s: &Scene) -> Vec<u8> {
+    let (blob, warnings) = bake::to_tscn(s, &Library::default());
+    assert!(warnings.is_empty(), "{warnings:?}");
+    blob
+}
+
+fn physics_bytes(blob: &[u8]) -> Vec<u8> {
+    let view = TscnView::parse(blob).unwrap();
+    let section = view.physics().expect("the scene has colliders");
+    // The section is the bytes the environment points at.
+    let at = TSCN_HEADER + TSCN_ENV_BYTES - 8;
+    let off = u32::from_le_bytes(blob[at..at + 4].try_into().unwrap()) as usize;
+    let len = u32::from_le_bytes(blob[at + 4..at + 8].try_into().unwrap()) as usize;
+    let strings = blob.len() - data_table_len(blob);
+    let _ = section;
+    blob[strings + off..strings + off + len].to_vec()
+}
+
+/// Where the data table starts is where the nodes end: header, the
+/// environment `version` says, the nodes.
+fn data_table_len(blob: &[u8]) -> usize {
+    let env = TSCN_ENV_BYTES
+        + if version(blob) == TSCN_PROPS_VERSION {
+            8
+        } else {
+            0
+        };
+    let nodes = u32::from_le_bytes(blob[8..12].try_into().unwrap()) as usize;
+    blob.len() - (TSCN_HEADER + env + nodes * trino_core::scene::TSCN_NODE_BYTES)
+}
+
+fn yawed(blob: &[u8]) -> usize {
+    let bytes = physics_bytes(blob);
+    BakedPhysics::parse(&bytes).unwrap().yawed()
+}
+
+#[test]
+fn a_scene_with_no_turned_box_and_no_props_is_v9() {
+    let blob = bake(&straight());
+    assert_eq!(version(&blob), TSCN_BASE_VERSION);
+    assert_eq!(yawed(&blob), 0);
+    assert_eq!(
+        blob.len() - data_table_len(&blob),
+        TSCN_HEADER + TSCN_ENV_BYTES + 2 * trino_core::scene::TSCN_NODE_BYTES
+    );
+    // A scene with no collider at all is v9 too (no physics section).
+    let mut bare = Scene::new("bare");
+    bare.entities.push(Entity::new("a"));
+    assert_eq!(version(&bake(&bare)), TSCN_BASE_VERSION);
+}
+
+#[test]
+fn a_scene_with_a_turned_box_is_the_v10_blob_the_physics_writer_wrote() {
+    let blob = bake(&turned());
+    assert_eq!(version(&blob), TSCN_VERSION);
+    assert_eq!(
+        yawed(&blob),
+        1,
+        "the 30 degree box; the quarter turn is aligned"
+    );
+    if let Ok(dir) = std::env::var("TRINO_WRITE_GOLDEN") {
+        std::fs::write(std::path::PathBuf::from(dir).join(TURNED), &blob).unwrap();
+        return;
+    }
+    let want = std::fs::read(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/golden")
+            .join(TURNED),
+    )
+    .unwrap();
+    assert!(
+        blob == want,
+        "the TSCN of a scene with turned boxes changed ({} bytes, was {})",
+        blob.len(),
+        want.len()
+    );
+    // Loads as a v10 scene whose physics sees the turn.
+    let baked = BakedScene::parse(Box::leak(blob.into_boxed_slice())).unwrap();
+    assert_eq!(baked.version(), TSCN_VERSION);
+    assert!(baked.props_section().is_empty());
+}
+
+#[test]
+fn props_make_it_v11_with_or_without_turned_boxes_and_the_physics_is_v10s() {
+    // No turned box + props: v11, with the section a v9 scene has.
+    let plain = bake(&straight());
+    let blob = bake(&with_props(straight()));
+    assert_eq!(version(&blob), TSCN_PROPS_VERSION);
+    assert_eq!(
+        yawed(&blob),
+        0,
+        "no turned box: the section's turn count is 0"
+    );
+    assert_eq!(
+        physics_bytes(&blob),
+        physics_bytes(&plain),
+        "the physics section of a v11 file with no turned box is the v9 one, byte for byte"
+    );
+    // The environment is v10's plus the props pointer, the nodes are the same.
+    assert_eq!(
+        blob.len() - data_table_len(&blob),
+        plain.len() - data_table_len(&plain) + 8
+    );
+
+    // Turned boxes + props: v11 and the v10 section.
+    let blob = bake(&with_props(turned()));
+    assert_eq!(version(&blob), TSCN_PROPS_VERSION);
+    assert_eq!(yawed(&blob), 1);
+    assert_eq!(physics_bytes(&blob), physics_bytes(&bake(&turned())));
+    let baked = BakedScene::parse(Box::leak(blob.into_boxed_slice())).unwrap();
+    assert_eq!(baked.props(0).unwrap().get_i32("n"), Some(7));
+}
+
+#[test]
+fn each_version_loads_and_the_next_is_refused() {
+    for (blob, v) in [
+        (bake(&straight()), TSCN_BASE_VERSION),
+        (bake(&turned()), TSCN_VERSION),
+        (bake(&with_props(turned())), TSCN_PROPS_VERSION),
+    ] {
+        assert_eq!(version(&blob), v);
+        let mut other = blob.clone();
+        other[4..6].copy_from_slice(&(TSCN_PROPS_VERSION + 1).to_le_bytes());
+        assert_eq!(
+            BakedScene::parse(Box::leak(other.into_boxed_slice())).unwrap_err(),
+            SceneError::UnsupportedVersion(TSCN_PROPS_VERSION + 1)
+        );
+        assert!(BakedScene::parse(Box::leak(blob.into_boxed_slice())).is_ok());
+    }
+}

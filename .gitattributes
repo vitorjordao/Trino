@@ -32,3 +32,4 @@ fuzz/corpus/** -text
 # Never touch their line endings.
 tools/unity/fixture/** -text
 tools/unity/fixture-export/** -text
+*.tscn binary

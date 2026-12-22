@@ -206,8 +206,12 @@ heap total is within 200 bytes of main's CI log.
   actors a frame on the N64 and whose profile shows entity iteration over ~1 ms. There a
   one-column query was −48 % (−387 µs) at 512. Measure with this step and the game's own
   frame (`perf ab`).
-- **Option C (authorable game components, a parallel scheduler).** No game has asked for
-  it. Editor-authored game data goes through tags, `user` and the game's own tables.
+- **Option C (authorable game components, a parallel scheduler).** The *data* half was
+  done in ADR 0053 (December 2026, issue #174): an entity can carry typed, authored `props`
+  (a kind and fields, with references to other entities), baked to a TSCN section and to
+  Rust tables, read through `BakedScene::props(node)`. The *behaviour* half is still not
+  done: no components with logic, no scheduler, no run-time registration. Game logic stays
+  the functions a game calls from `update`.
 - **3DS numbers.** Azahar times the ARM11 the same on both models (AGENTS.md), so a real
   console would be needed anyway.
 - **A cheaper `StateHasher` on the N64.** The byte-wise 64-bit FNV costs ~17–19 µs a live

@@ -7,11 +7,16 @@
 //!   warnings (missing references, prefab cycles, stale overrides).
 //!   Non-zero exit on parse errors or warnings.
 //!   It also resolves every scene for each platform and flags a variant
-//!   (or base model) the manifest does not bake for that platform.
+//!   (or base model) the manifest does not bake for that platform, an
+//!   `Asset` prop naming no asset the manifest declares, and a `props` kind
+//!   whose key has another type in another scene (issue #174).
 //! - `scene export [--platform pc|n64|3ds] <scene.ron> <out.rs>` writes the
 //!   scene as `no_std` Rust data (`trino_core::SceneNode`) for console
 //!   games, with that platform's variants applied (default `pc`; a hardware
 //!   tier, `n64_expanded` / `n3ds_new`, applies its own over its console's).
+//!   Other warnings are printed and the file is written; a `props` error on
+//!   that platform (a broken reference, a wrong type, ...) fails it with the
+//!   message `scene check` prints, as the bake does.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -132,9 +137,27 @@ pub fn load_library(root: &Path) -> Library {
     lib
 }
 
+/// A `props` problem as `scene check` prints it: `[n64]` before what only a
+/// console's variants break (the PC's are bare).
+fn platform_message(path: &Path, target: Target, w: &str) -> String {
+    if target == Target::Pc {
+        format!("{}: {w}", path.display())
+    } else {
+        format!("{}: [{}] {w}", path.display(), target.key())
+    }
+}
+
 fn check(root: &Path, files: &[&str]) -> ExitCode {
     let lib = load_library(root);
     let mut problems = lib.errors.clone();
+    let manifest = trino_asset_pipeline::Manifest::load(&root.join("assets/manifest.toml")).ok();
+    // (kind, key) -> (type, scene, entity): a kind's keys have one type in
+    // the whole project, not only in one scene (the reader's `get_f32` would
+    // see `None` in the other scene). The schema moves to the kind with #175.
+    let mut kinds: std::collections::BTreeMap<
+        (String, String),
+        (trino_scene::PropType, String, String),
+    > = Default::default();
     let scenes: Vec<PathBuf> = if files.is_empty() {
         let mut v: Vec<PathBuf> = std::fs::read_dir(root.join("scenes"))
             .map(|d| {
@@ -162,7 +185,7 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
                     // Only what the console's variants add to the PC's list.
                     for w in resolve_for(&scene, &lib, 0.0, t).warnings {
                         if !r.warnings.contains(&w) {
-                            problems.push(format!("{}: [{}] {w}", path.display(), t.key()));
+                            problems.push(platform_message(path, t, &w));
                         }
                     }
                 }
@@ -181,6 +204,39 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
                         .into_iter()
                         .map(|w| format!("{}: {w}", path.display())),
                 );
+                if let Some(manifest) = &manifest {
+                    problems.extend(
+                        trino_asset_pipeline::groups::props_asset_problems(&scene, &lib, manifest)
+                            .into_iter()
+                            .map(|w| format!("{}: {w}", path.display())),
+                    );
+                }
+                let here = path.display().to_string();
+                for item in &r.items {
+                    let Some(p) = &item.props else { continue };
+                    for f in &p.fields {
+                        let ty = f.value.ty();
+                        let key = (p.kind.clone(), f.key.clone());
+                        match kinds.get(&key) {
+                            Some((t, scene, entity)) if *t != ty && *scene != here => {
+                                problems.push(format!(
+                                    "{here}: {}: props `{}` is {}, but `{entity}` in {scene} has \
+                                     it as {} in kind `{}` (a kind's key has one type in the \
+                                     project)",
+                                    item.name,
+                                    f.key,
+                                    ty.label(),
+                                    t.label(),
+                                    p.kind
+                                ));
+                            }
+                            Some(_) => {}
+                            None => {
+                                kinds.insert(key, (ty, here.clone(), item.name.clone()));
+                            }
+                        }
+                    }
+                }
                 println!("ok  {} ({} draw items)", path.display(), r.items.len());
             }
             Err(e) => problems.push(e),
@@ -229,6 +285,21 @@ fn export(root: &Path, input: &Path, output: &Path, target: Target, grade: bool)
         Some(Ok(l)) => Some(l),
         None => None,
     };
+    // A props error on this platform fails the export as it fails `scene
+    // check` and the bake (issue #174): the file would carry a reference
+    // left unset, or a value of the wrong type, with exit code 0.
+    let errors = resolve_for(&scene, &lib, 0.0, target).props_errors;
+    if !errors.is_empty() {
+        for e in &errors {
+            eprintln!("error: {}", platform_message(&root.join(input), target, e));
+        }
+        eprintln!(
+            "xtask: not written: {} props error(s) on {}",
+            errors.len(),
+            target.key()
+        );
+        return ExitCode::FAILURE;
+    }
     let (code, warnings) = codegen::to_rust_graded(&scene, &lib, target, parsed.as_ref());
     for w in &warnings {
         eprintln!("warning: {w}");

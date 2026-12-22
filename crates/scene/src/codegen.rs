@@ -439,7 +439,85 @@ pub fn to_rust_graded(
         );
     }
     let _ = writeln!(out, "];");
-    (out, resolved.warnings)
+    let mut warnings = resolved.warnings.clone();
+    // Typed game data (issue #174, ADR 0053): the same bytes the TSCN
+    // carries, read by the same `PropsSection`. Every module has `PROPS`,
+    // empty for a scene (or a platform's variant of it) with none, so a game
+    // names `scene::PROPS` whatever the scene and the platform.
+    let bytes = if resolved.props.is_empty() {
+        None
+    } else {
+        match crate::props::write_section(&resolved.props) {
+            Ok(bytes) => Some(bytes),
+            Err(e) => {
+                if !warnings.contains(&e) {
+                    warnings.push(e);
+                }
+                None
+            }
+        }
+    };
+    match bytes {
+        Some(bytes) => props_table(&mut out, &resolved, &bytes),
+        None => {
+            let _ = writeln!(
+                out,
+                "\n// Typed game data of the nodes (`props`): none in this scene.\n\
+                 pub static PROPS: trino_core::PropsSection<'static> = \
+                 trino_core::PropsSection::EMPTY;"
+            );
+        }
+    }
+    (out, warnings)
+}
+
+/// The props table: a comment per node, then the section as bytes.
+fn props_table(out: &mut String, resolved: &crate::Resolved, bytes: &[u8]) {
+    let names: Vec<&str> = resolved
+        .items
+        .iter()
+        .filter(|i| i.exported())
+        .map(|i| i.name.as_str())
+        .collect();
+    let _ = writeln!(
+        out,
+        "\n// Typed game data of the nodes (`props`): one entry per node that has any,\n\
+         // its index in `NODES`. Read it with `PROPS.props(node)`; entity fields are\n\
+         // node indices into `NODES`."
+    );
+    for n in &resolved.props {
+        let at = names.get(n.node as usize).copied().unwrap_or("?");
+        let fields: Vec<String> = n
+            .fields
+            .iter()
+            .map(|f| format!("{}: {}", f.key, crate::props::describe(&f.value)))
+            .collect();
+        let _ = writeln!(
+            out,
+            "// node {} \"{}\" kind \"{}\": {}",
+            n.node,
+            esc(at).replace('\n', " "),
+            esc(&n.kind).replace('\n', " "),
+            fields.join(", ").replace('\n', " ")
+        );
+    }
+    let _ = writeln!(
+        out,
+        "#[allow(unused_imports)]\nuse trino_core::PropsSection;\npub static PROPS_BYTES: [u8; {}] = [",
+        bytes.len()
+    );
+    for row in bytes.chunks(16) {
+        let cells: Vec<String> = row.iter().map(|b| format!("0x{b:02x}")).collect();
+        let _ = writeln!(out, "    {},", cells.join(", "));
+    }
+    // Bounded to the nodes, as `BakedScene::props_section` is: what
+    // `PROPS.props(i).node()` and `get_ref` return always indexes `NODES`.
+    let _ = writeln!(
+        out,
+        "];\npub static PROPS: PropsSection<'static> =\n    \
+         PropsSection::new(&PROPS_BYTES).for_nodes({});",
+        names.len()
+    );
 }
 
 /// A [`trino_core::ShadowCast`] as a Rust expression.

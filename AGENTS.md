@@ -569,6 +569,19 @@ since #122.
   store vs lean struct vs columns. On the N64 at 128 entities, `Entity` slots (312 B)
   cost 4.5× a lean struct's update; columns gained −46 µs cold and lost 18 µs warm. A
   `table!` macro was not built (the criterion in ADR 0049 §3 failed).
+- **Scene props (2026-12-21, ADR 0053, issue #174):** typed game data on scene and prefab
+  entities: `props: Some((kind: "warp", fields: [(key: "to", value: Entity("a/b")), ..]))`, types
+  `I32 F32 Bool Text Vec2 Vec3 Color Asset Entity` and lists. Scene RON v9, prefab RON v7;
+  **TSCN v11 is written only for a scene that has props**; the writer picks the lowest version
+  that holds the scene (no turned box and no props: the v9 blob byte for byte,
+  `crates/scene/tests/no_props_golden.rs`; turned boxes: v10; `crates/scene/tests/tscn_ladder.rs`); `SceneNode` and `Entity` do not
+  change size. References are name paths resolved to node indices at the bake
+  (`resolve.rs::link_props`); `./x` is relative to the enclosing prefab instance. `scene
+  check` reports broken references, duplicate keys and wrong types naming the entity.
+  `scene export` writes `PROPS_BYTES` + `PROPS` (the TSCN section's bytes). Core reader:
+  `trino_core::props` (`PropsSection`, `Props`, never panics, no allocation),
+  `BakedScene::props(node)`. The showcase's `warp-pad` reads three fields.
+  Inspector (#175) and Unity importer (#173) are not done.
 - **Headless test mode (2026-12-09, ADR 0050, skill `test-all`):** a game with no window or
   display, deterministic, its picture and mix on disk (Unity's batch mode).
   `trino_runner_pc::headless::Headless<G>` drives it over `PcRenderer::new_headless`,
@@ -1268,6 +1281,29 @@ since #122.
     `0x5d3c8f29`; the N64 runs the Fx part only) and `physics cells` (the interior's rooms
     streamed with real groups, `0x9974afd8`; the venue's load timed).
 
+- **Physics 2.2 (2026-12-21, ADR 0035 §16–§24, GitHub #181):**
+  - **Turned boxes:** a `Box` under a turn about Y alone (`box_turn`, `Yaw`) is exact in
+    rays, shape casts, overlaps and triggers (`Solid` has `yaw`, 44 bytes; `Solid::yawed`,
+    `Solid::with_yaw`); a tilted or sheared box, a sphere and a capsule collide as their
+    bounding box, a ramp turned off the axes as its nearest direction.
+  - **Penetration:** `penetration` on `Solid`, `StaticWorld`, `World`, `CellWorld` and
+    `MeshInstance` (`penetration_meshes`), `deepest`: the unit normal out and the depth
+    (`docs/COOKBOOK.md` › push a body out; a mesh's contact is the deepest triangle the
+    body is in front of, else the nearest way out, so a thin closed slab pushes out the
+    face the body came from). `ShapeHit` did not change. A cast that starts in exact
+    contact hits only when it moves into the face (aligned and turned alike, ADR §18).
+  - **The controller still collides with the bounds** (both scalars); nothing is new in
+    `Fx`.
+  - **TSCN v10:** the physics section stores each turned box's axis and halves; v9 and v8
+    blobs still load.
+  - **Tools:** `Collider::path`; `physics check` lists each collider's path (`yawed`,
+    `bounds: tilted|sheared|round|ramp_off_axis`), `physics query --penetration`, the
+    editor draws turned prisms and words the path in the Inspector.
+  - **Self-test:** the `physics` step's turned venue (`PHYSICS_YAW_HASH`, the
+    `TRINO_PHYSICS_YAW_COST:` line) and the `physics casts` step's turned casts
+    (`PHYSICS_YAW_CAST_HASH`, not computed on the N64: assigned there, and the log says so).
+    Pinned from the PC run; the five older hashes did not move.
+
 - **Gamepad families (2026-10-19, #86 item 7, ADR 0028):** `trino_core::pad` —
   `PadFamily { Xbox, PlayStation, Nintendo, EightBitDo, Generic }` detected from USB ids
   then the name (`PadFamily::detect`; the PC's gilrs glue copies them through
@@ -1660,8 +1696,8 @@ cargo xtask scene check   # validate scenes/prefabs/materials (text-first loop)
 cargo xtask scene export [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] <scene.ron> <out.rs>   # scene -> no_std Rust data (that platform's variants)
 cargo xtask scene budget <scene.ron> [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] [--stereo] [--json]   # per-console frame: draws, tris, N64 CPU/RSP, off-RSP reasons, PC GPU split, unseen draws, a tier's RAM/cores; --stereo: the 3DS's two eyes
 cargo xtask model inspect <file> [--json]       # bake a model like the engine; art gate
-cargo xtask physics check [scene.ron ..] [--json]                    # colliders: overlaps, unnamed triggers, layers, mesh collision, per-platform budget
-cargo xtask physics query <scene.ron> --ray x,y,z dx,dy,dz | --drop x,y,z | --overlap c h | --cast sphere:r a b [--json]   # what the engine's queries answer
+cargo xtask physics check [scene.ron ..] [--json]                    # colliders: each one's path (turned, bounds-only), overlaps, unnamed triggers, layers, mesh collision, per-platform budget
+cargo xtask physics query <scene.ron> --ray x,y,z dx,dy,dz | --drop x,y,z | --overlap c h | --cast sphere:r a b | --penetration sphere:r|capsule:r,h|box:h x,y,z [--json]   # what the engine's queries answer; --penetration: every contact and the deepest
 cargo xtask physics layers [add|remove <name> | set <a> <b> on|off] [--json]   # assets/physics.ron (the editor's Project › Physics)
 cargo xtask texture inspect <sprites/x> [--platform pc|n64|3ds] [--json]   # format (auto: why), candidates, bytes, PSNR, memory share
 cargo xtask texture report [--platform pc|n64|3ds] [--json]                # every texture, biggest first, totals vs RGBA8
@@ -1835,6 +1871,26 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **`Solid::aabb` is the bounds, not "the box".** A turned box (`Solid::yaw`) keeps
+  `Collider::world_aabb`'s bits there on purpose: the grid, `grid_cell_size`, the
+  controller and `cells_under` read it. Every exact test starts with the bounds test (a
+  turned box is its turned shape *cut by* its bounds), which is what keeps the grid equal
+  to the scan; do not "simplify" that cut away or recompute the bounds.
+- **The core's `sin(π)` is ~1e-6, not 0, and its `sin`/`cos` are ~1e-3 off.** A quarter
+  turn must fold to an aligned box (`YAW_EPS`, 1e-4) or it becomes a box "turned by
+  0.0001°" and moves bits everywhere; tests against analytic angles use 2e-3 (5e-3 with
+  a scale), tests comparing two engine paths use `==`, and never assert the halves' order
+  at exactly 45°.
+- **"Touches" is exact in arithmetic, not in `f32`.** A shape moved by exactly a
+  penetration's `depth` can still overlap by ~1e-6 (the normal comes from the core's
+  `sqrt`): move by `depth` plus a skin, as the controller does.
+- **A turned collider must not reach the engine's controller "while you are there".**
+  `From<&Solid> for Surface<f32>` stays the bounds; `MeshQuery` has no ceiling, so a
+  turned beam routed through it would be entered from below. It is a separate issue (ADR
+  0035 §24).
+- **Physics `Solid` is 44 bytes now.** castle64's `physics` step holds `[Solid; 500]` on
+  the N64's stack: reuse one array for the turned venue (`venue_yawed(&mut solids)`)
+  instead of a second one.
 - **Trino's world is left-handed (+X right, +Y up, +Z forward) while glTF is right-handed**
   (#171): without `mirror_x = true` on `[models.*]`, a glTF bakes as-is and draws mirrored
   left-to-right (default stays `false` for existing projects). Use `mirror_x = true` in the
@@ -1947,6 +2003,13 @@ cargo test --workspace
 - **Two windowed benchmark sessions apart are not a before/after** (2026-12-09): other load
   on a desktop moved the same castle64 binary's `avg_us` by 40 % between sessions. Alternate
   the binaries run by run, both orders, and compare paired differences (ADR 0050 §7).
+- **A reference in `props` is a node index of one platform's bake** (ADR 0053): the N64's
+  scene may number nodes differently from the PC's (a variant leaves one out). Read
+  props from the table that goes with the `NODES` you loaded (`PROPS` / `PROPS_N64`, or
+  the baked blob), never mix them, and resolve to an `EntityId` at spawn.
+- **Adding a node to a scene with `EntityStore<N>` can overflow `N`** (2026-12-21): the
+  showcase filled its 128 slots and its two warp markers needed `CAPACITY` 130 before
+  "every node is a live entity" held again.
 - **`Entity` slots are cold storage, not a game's hot data** (ADR 0049): 312 bytes each on
   the N64, so a per-frame loop over an `EntityStore<128>` cost 569 µs where a 64-byte
   struct array cost 125, and its snapshot 4.5 ms. Keep per-frame fields in the game's own
@@ -2272,6 +2335,17 @@ cargo test --workspace
   first). Diff `mips64-elf-size -A` and `nm -S` against main, trim (no closures with
   `impl Fn`, no `sort_unstable` for small lists, no generic-per-call iterator adaptors),
   and keep the base self-test's peak under the 128 KB margin.
+  Without the container, a host proxy sizes the real MIPS code (rustc's, not x86's):
+  build `trino-app-n64` as `xtask` does (nightly pin, `-Zbuild-std=core,alloc`, the
+  target JSON, release), then `rust-lld -flavor gnu -m elf32btsmip -static --gc-sections
+  -e trino_rust_main --unresolved-symbols=ignore-all` on the `.a`, and read `.text` and
+  the symbol table of the ELF on `origin/main` and on the branch (#209: the proxy said
+  +22.0 KB, CI's heap total −22.9 KB). It leaves out libdragon, newlib and the shim, so
+  trust the *difference*. **Generic code a ROM links twice is the first thing to look
+  for:** the UI solver was instantiated per `TextMeasure` (the renderer and
+  `CellMeasure`), ~30 KB twice; it is one `dyn` solver now (−25 KB). Thin LTO also
+  flips inlining of shared helpers with any change anywhere (a dead-on-N64 mesh fix
+  moved the solver +8.7 KB): diff symbols, not just totals.
 - **A scene in its own asset group can't be a `BakedScene`** (`'static` bytes; a
   `group_blob` lives until the unload). Read its physics through `TscnView`.
 - **Gather controller candidates by bounding boxes.** `overlap_aabb` is exact for ramps

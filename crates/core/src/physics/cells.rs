@@ -1,8 +1,8 @@
 //! Physics per cell (issue #115): a streamed level's solids, triggers and
 //! mesh colliders load and unload with their cell (ADR 0022's
 //! [`CellGroups`](crate::vis::CellGroups)), and the grid of each cell can
-//! come baked in the scene (TSCN v9's physics section) instead of being
-//! built at load.
+//! come baked in the scene (TSCN v9's physics section, v10's with the turned
+//! boxes) instead of being built at load.
 //!
 //! - **[`CellPart`]**: one cell's solids (gridded), triggers and meshes. A
 //!   part's solids keep **fixed global indices** (`base + k`) whatever else
@@ -24,7 +24,8 @@
 //! The section (little-endian, after the scene's data table, ADR 0005 §3):
 //!
 //! ```text
-//! u16 part_count  u16 reserved  u32 solids  u32 triggers  u32 meshes  u32 u16s
+//! u16 part_count  u16 yawed (v10; reserved, 0, before)  u32 solids  u32 triggers
+//!   u32 meshes  u32 u16s
 //! solids, then triggers: f32*3 min, f32*3 max, u16 layer, u8 kind
 //!   (0 box, 1 one-way, 2 ramp), u8 ramp direction          (28 bytes each)
 //! meshes: u8 cell, u8*3 reserved, u32 node                 (8 bytes each)
@@ -34,14 +35,20 @@
 //!   u32 starts (u16 offset), u32 refs (u16 offset), u32 refs length
 //!                                                           (56 bytes each)
 //! u16 table: every part's grid starts and refs
+//! yawed records (v10, ascending, 20 bytes each): u32 index (a solid in
+//!   section order, or `solids + k` for trigger `k`), f32 ax, f32 az,
+//!   f32 half_x, f32 half_z  (the box's turn about Y, `physics::Yaw`; the
+//!   28-byte record above keeps its bounds)
 //! ```
 
 use super::controller::{RampDir, SurfaceKind};
+use super::penetration::dynamics_penetration;
 use super::scalar::MeshQuery;
-use super::world::{Probe, dynamics_into, shape_dynamics};
+use super::world::{Probe, dynamics_into, shape_dynamics, touches};
+use super::yaw::Yaw;
 use super::{
-    Aabb, CastShape, Collider, MeshInstance, RayHit, ShapeHit, Solid, StaticWorld, TriggerTracker,
-    merge_hit,
+    Aabb, CastShape, Collider, MeshInstance, Penetration, RayHit, ShapeHit, Solid, StaticWorld,
+    TriggerTracker, merge_hit,
 };
 use crate::math::Vec3;
 use crate::math3d::Mat34;
@@ -327,6 +334,33 @@ impl<'a> CellWorld<'a> {
         shape_dynamics(total, self.end, self.dynamics, shape, c, mask, out)
     }
 
+    /// Contacts of `shape` with the loaded solids ([`World::penetration`](super::World::penetration)):
+    /// ascending global indices, the lowest when `out` is short; returns how
+    /// many there are in all.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn penetration(
+        &self,
+        shape: CastShape,
+        c: Vec3,
+        mask: u16,
+        out: &mut [Penetration],
+    ) -> usize {
+        let (mut total, mut kept) = (0usize, 0usize);
+        for p in self.parts {
+            let Some(g) = p.grid.filter(|_| self.live(p.cell)) else {
+                continue;
+            };
+            let n = g.penetration(shape, c, mask, &mut out[kept..]);
+            let k = n.min(out.len() - kept);
+            for o in &mut out[kept..kept + k] {
+                o.index += p.base as usize;
+            }
+            kept += k;
+            total += n;
+        }
+        dynamics_penetration(total, self.end, self.dynamics, shape, c, mask, out)
+    }
+
     /// Record the loaded triggers on `mask` that `aabb` overlaps for `body`
     /// (trigger ids are global).
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
@@ -342,22 +376,12 @@ impl<'a> CellWorld<'a> {
                 continue;
             }
             for (k, t) in p.triggers.iter().enumerate() {
-                if t.layer & mask != 0 && t.aabb.overlaps(aabb) {
+                if t.layer & mask != 0 && t.overlaps_zone(aabb) {
                     tracker.touch(body, p.trigger_base + k as u16);
                 }
             }
         }
     }
-}
-
-/// Inclusive overlap.
-fn touches(a: &Aabb, b: &Aabb) -> bool {
-    a.min.x <= b.max.x
-        && b.min.x <= a.max.x
-        && a.min.y <= b.max.y
-        && b.min.y <= a.max.y
-        && a.min.z <= b.max.z
-        && b.min.z <= a.max.z
 }
 
 impl super::SolidSource for CellWorld<'_> {
@@ -621,14 +645,47 @@ const SECTION_HEADER: usize = 20;
 const SOLID_BYTES: usize = 28;
 const MESH_BYTES: usize = 8;
 const PART_BYTES: usize = 56;
+/// A turned box's record: `u32` index, `f32` ax, az, half_x, half_z.
+const YAW_BYTES: usize = 20;
+/// How far from 1 a stored turn's `ax² + az²` may be: the core's `sqrt` is
+/// ~5e-6 off, so a baked direction is unit to ~1e-5; 1e-4 refuses anything
+/// that is not meant to be one (ADR 0035 §20).
+pub const YAW_UNIT_TOLERANCE: f32 = 1e-4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SectionError {
     Truncated,
     BadPart,
     BadGrid,
-    /// A caller buffer is too small.
+    /// The turned boxes' table is damaged: an index out of range or not
+    /// ascending, or a float that is not finite.
+    BadYaw,
+    /// A turn's direction `(ax, az)` is not a unit vector (`|ax² + az² − 1|`
+    /// is over [`YAW_UNIT_TOLERANCE`]).
+    YawNotUnit,
+    /// A turn is not in the canonical form the writer folds to: `ax > 0` and
+    /// `−ax < az <= ax` (a quarter turn is the same box with the halves
+    /// swapped, so a baked turn never needs more than ±45°).
+    YawNotCanonical,
+    /// A turned box has a negative half extent.
+    YawNegativeHalf,
+    /// A ramp is turned: ramps are never baked with a turn (their slope
+    /// direction is one of four, a turned ramp stays on its bounds).
+    YawOnRamp,
+    /// A caller buffer is too small (or there are more than 65 535 turned
+    /// boxes, which the header's `u16` cannot count).
     Buffer,
+}
+
+/// How many solids and triggers of `parts` are turned boxes.
+fn yawed_count(parts: &[CellPart]) -> usize {
+    parts
+        .iter()
+        .map(|p| {
+            p.solids().iter().filter(|s| s.is_yawed()).count()
+                + p.triggers.iter().filter(|s| s.is_yawed()).count()
+        })
+        .sum()
 }
 
 /// Bytes [`write_section`] writes.
@@ -648,6 +705,7 @@ pub fn section_bytes(parts: &[CellPart], meshes: usize) -> usize {
         + meshes * MESH_BYTES
         + parts.len() * PART_BYTES
         + u16s * 2
+        + yawed_count(parts) * YAW_BYTES
 }
 
 fn put_u16(b: &mut [u8], at: usize, v: u16) {
@@ -705,6 +763,7 @@ fn get_solid(b: &[u8], at: usize) -> Solid {
         aabb,
         layer: get_u16(b, at + 24),
         kind,
+        yaw: Yaw::NONE,
     }
 }
 
@@ -717,8 +776,17 @@ pub fn write_section(
     out: &mut [u8],
 ) -> Result<usize, SectionError> {
     let need = section_bytes(parts, meshes.len());
-    if out.len() < need {
+    let yawed = yawed_count(parts);
+    if out.len() < need || yawed > u16::MAX as usize {
         return Err(SectionError::Buffer);
+    }
+    // The reader refuses a turned ramp, so the writer never writes one.
+    let ramp = |s: &Solid| s.is_yawed() && matches!(s.kind, SurfaceKind::Ramp(_));
+    if parts
+        .iter()
+        .any(|p| p.solids().iter().chain(p.triggers).any(ramp))
+    {
+        return Err(SectionError::YawOnRamp);
     }
     let solids: usize = parts.iter().map(|p| p.len()).sum();
     let triggers: usize = parts.iter().map(|p| p.triggers.len()).sum();
@@ -726,10 +794,11 @@ pub fn write_section(
         - SECTION_HEADER
         - (solids + triggers) * SOLID_BYTES
         - meshes.len() * MESH_BYTES
-        - parts.len() * PART_BYTES)
+        - parts.len() * PART_BYTES
+        - yawed * YAW_BYTES)
         / 2;
     put_u16(out, 0, parts.len() as u16);
-    put_u16(out, 2, 0);
+    put_u16(out, 2, yawed as u16);
     put_u32(out, 4, solids as u32);
     put_u32(out, 8, triggers as u32);
     put_u32(out, 12, meshes.len() as u32);
@@ -783,6 +852,31 @@ pub fn write_section(
         }
         at += PART_BYTES;
     }
+    // The turned boxes, ascending: solids in section order, then triggers
+    // as `solids + k` (the order they were written in, not the caller's).
+    let mut at = table + u16s * 2;
+    let mut index = 0u32;
+    let mut turned = |at: &mut usize, index: &mut u32, s: &Solid| {
+        if s.is_yawed() {
+            let ((ax, az), (hx, hz)) = (s.yaw.axis(), s.yaw.half());
+            put_u32(out, *at, *index);
+            for (k, v) in [ax, az, hx, hz].into_iter().enumerate() {
+                put_f32(out, *at + 4 + k * 4, v);
+            }
+            *at += YAW_BYTES;
+        }
+        *index += 1;
+    };
+    for p in parts {
+        for s in p.solids() {
+            turned(&mut at, &mut index, s);
+        }
+    }
+    for p in parts {
+        for s in p.triggers {
+            turned(&mut at, &mut index, s);
+        }
+    }
     Ok(need)
 }
 
@@ -795,6 +889,7 @@ pub struct BakedPhysics<'a> {
     triggers: usize,
     meshes: usize,
     u16s: usize,
+    yawed: usize,
 }
 
 impl<'a> BakedPhysics<'a> {
@@ -810,11 +905,13 @@ impl<'a> BakedPhysics<'a> {
             triggers: get_u32(data, 8) as usize,
             meshes: get_u32(data, 12) as usize,
             u16s: get_u32(data, 16) as usize,
+            yawed: get_u16(data, 2) as usize,
         };
         let need = (b.solids as u64 + b.triggers as u64) * SOLID_BYTES as u64
             + b.meshes as u64 * MESH_BYTES as u64
             + b.parts as u64 * PART_BYTES as u64
             + b.u16s as u64 * 2
+            + b.yawed as u64 * YAW_BYTES as u64
             + SECTION_HEADER as u64;
         if (data.len() as u64) < need {
             return Err(SectionError::Truncated);
@@ -854,7 +951,44 @@ impl<'a> BakedPhysics<'a> {
         if next != b.solids || next_t != b.triggers {
             return Err(SectionError::BadPart);
         }
+        // The turned boxes: ascending indices in range, finite floats, a unit
+        // direction in the canonical form, halves that are not negative, and
+        // never on a ramp.
+        let (mut last, total) = (None::<usize>, b.solids + b.triggers);
+        for k in 0..b.yawed {
+            let at = b.yaw_at(k);
+            let i = get_u32(data, at) as usize;
+            let f = |n: usize| get_f32(data, at + 4 + n * 4);
+            let finite = (0..4).all(|n| f(n).is_finite());
+            if i >= total || last.is_some_and(|l| i <= l) || !finite {
+                return Err(SectionError::BadYaw);
+            }
+            let (ax, az, hx, hz) = (f(0), f(1), f(2), f(3));
+            if (ax * ax + az * az - 1.0).abs() > YAW_UNIT_TOLERANCE {
+                return Err(SectionError::YawNotUnit);
+            }
+            if !(ax > 0.0 && az > -ax && az <= ax) {
+                return Err(SectionError::YawNotCanonical);
+            }
+            if hx < 0.0 || hz < 0.0 {
+                return Err(SectionError::YawNegativeHalf);
+            }
+            if data[SECTION_HEADER + i * SOLID_BYTES + 26] == 2 {
+                return Err(SectionError::YawOnRamp);
+            }
+            last = Some(i);
+        }
         Ok(b)
+    }
+
+    /// Where turned-box record `k` starts (after the `u16` table).
+    fn yaw_at(&self, k: usize) -> usize {
+        self.part_at(self.parts) + self.u16s * 2 + k * YAW_BYTES
+    }
+
+    /// How many boxes are turned (v10; 0 for a section baked before).
+    pub fn yawed(&self) -> usize {
+        self.yawed
     }
 
     fn part_at(&self, i: usize) -> usize {
@@ -912,6 +1046,18 @@ impl<'a> BakedPhysics<'a> {
         let table = self.part_at(self.parts);
         for (k, v) in u16s[..self.u16s].iter_mut().enumerate() {
             *v = get_u16(d, table + k * 2);
+        }
+        for k in 0..self.yawed {
+            let at = self.yaw_at(k);
+            let i = get_u32(d, at) as usize;
+            let f = |n: usize| get_f32(d, at + 4 + n * 4);
+            let yaw = Yaw::from_raw(f(0), f(1), f(2), f(3)).ok_or(SectionError::BadYaw)?;
+            let s = if i < self.solids {
+                solids.get_mut(i)
+            } else {
+                triggers.get_mut(i - self.solids)
+            };
+            s.ok_or(SectionError::BadYaw)?.yaw = yaw;
         }
         let (solids, triggers, u16s): (&'b [Solid], &'b [Solid], &'b [u16]) =
             (solids, triggers, u16s);

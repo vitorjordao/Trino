@@ -1,5 +1,5 @@
 (
-    version: 3,
+    version: 9,
     name: "showcase",
     environment: (
         clear: (132, 178, 226),
@@ -1025,6 +1025,33 @@
     ),
     tags: ["goal"],
     collider: Some((shape: Box(size: (2.0, 2.0, 2.0)), offset: (0.0, 1.0, 0.0), trigger: true)),
+),
+(
+    name: "warp-pad",
+    transform: (
+        pos: (5.0, 0.0, -6.0),
+        rot: (0.0, 0.0, 0.0),
+        scale: (1.0, 1.0, 1.0),
+    ),
+    tags: ["warp"],
+    collider: Some((shape: Box(size: (1.6, 1.0, 1.6)), offset: (0.0, 0.5, 0.0), trigger: true)),
+    props: Some((
+        kind: "warp",
+        fields: [
+            (key: "to", value: Entity("gameplay/warp-exit")),
+            (key: "lift", value: F32(0.25)),
+            (key: "keep_speed", value: Bool(false)),
+        ],
+    )),
+),
+(
+    name: "warp-exit",
+    transform: (
+        pos: (-4.5, 0.0, 7.5),
+        rot: (0.0, 0.0, 0.0),
+        scale: (1.0, 1.0, 1.0),
+    ),
+    tags: ["warp-exit"],
 )
     ],
 )

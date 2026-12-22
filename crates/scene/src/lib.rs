@@ -42,6 +42,7 @@ pub mod material;
 pub mod physics;
 pub mod platform;
 pub mod prefab;
+pub mod props;
 pub mod resolve;
 pub mod services;
 pub mod steam;
@@ -51,12 +52,14 @@ pub use library::{Library, ModelBounds};
 pub use material::{BlendDef, DetailDef, FilterDef, MaterialDef, ShadingDef, WaterDef};
 pub use platform::{PlatformVariants, Target, Variant};
 pub use prefab::{Override, Prefab, PrefabInstance};
+pub use props::{NodeProps, PropField, PropType, PropValue, PropsComponent};
 pub use resolve::{DrawItem, LodDraw, LodItem, Resolved, resolve, resolve_for};
 
 use serde::{Deserialize, Serialize};
 use trino_core::SpriteId;
 
-/// v7: shadows (issue #57, ADR 0025): `environment.shadows` and an entity's
+/// v9: typed game data on entities (`props`, issue #174, ADR 0053): a
+/// `kind` and typed fields with references to other entities. v7: shadows (issue #57, ADR 0025): `environment.shadows` and an entity's
 /// `shadow` (what its model casts, whether its top receives). v6: asset
 /// groups (issue #56): `requires`, the groups the scene needs
 /// loaded (`["boot"]` for every older file), and a cell's `groups`, what an
@@ -67,7 +70,7 @@ use trino_core::SpriteId;
 /// `web` LOD start, which follow the PC's when unset. v3 added per-platform
 /// variants (`platforms`, see [`platform`]); v2 added 3D transforms
 /// (degrees), nested children, models, prefab instances and the
-/// environment. v1 (2D-only, flat) to v6 are migrated on load.
+/// environment. v1 (2D-only, flat) to v8 are migrated on load.
 ///
 /// v3 to v6 only add fields, but they change what a scene *means* per
 /// target: an engine that ignored `platforms` would ship the PC model to a
@@ -75,7 +78,7 @@ use trino_core::SpriteId;
 /// own choices when it saves (as one that ignored the tiers would drop
 /// theirs, or one that ignored `requires` a level's groups). The bump makes
 /// such an engine refuse the file instead.
-pub const SCENE_VERSION: u32 = 8;
+pub const SCENE_VERSION: u32 = 9;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Scene {
@@ -888,6 +891,11 @@ pub struct Entity {
     /// exported code yet: a console game drives its graph itself.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub anim_graph: Option<AnimGraphComponent>,
+    /// Typed game data (issue #174, ADR 0053): a `kind` and fields the game
+    /// reads at run time (`BakedScene::props`), with references to other
+    /// entities resolved to node indices at bake time. Data only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub props: Option<PropsComponent>,
     /// What changes on PC, N64 and 3DS (model, material, scale,
     /// visibility, or not there at all) — see [`platform`].
     #[serde(default, skip_serializing_if = "PlatformVariants::is_empty")]
@@ -922,6 +930,7 @@ impl Entity {
             character: None,
             outline: None,
             anim_graph: None,
+            props: None,
             platforms: PlatformVariants::default(),
             children: Vec::new(),
         }
@@ -1481,12 +1490,13 @@ impl Scene {
             ron::from_str(text).map_err(|e| format!("scene parse error: {e}"))?;
         match versioned.version {
             SCENE_VERSION => ron::from_str(text).map_err(|e| format!("scene parse error: {e}")),
-            // v7 is v8 without semantic slot colors and outlines (issue
+            // v8 is v9 without `props` (issue #174), v7 is v8 without
+            // semantic slot colors and outlines (issue
             // #96), v6 is v7 without shadows, v5 is v6 without groups (`requires`
             // defaults to boot), v4 is v5 without the hardware tiers, v3 is
             // v4 without the Web, v2 is v3 without variants: same fields,
             // defaults fill the rest.
-            2..=7 => {
+            2..=8 => {
                 let mut scene: Scene = ron::from_str(text)
                     .map_err(|e| format!("scene parse error (v{} file): {e}", versioned.version))?;
                 scene.version = SCENE_VERSION;
@@ -1515,7 +1525,8 @@ impl Scene {
     /// Every asset the scene names, by logical path (`models/boar`,
     /// `sprites/hud`, `sounds/water`), each once, sorted: its entities'
     /// sprites, models (with their LOD levels and platform variants) and
-    /// sounds. Prefab instances' assets live in the prefab files.
+    /// sounds, and the assets its `props` name. Prefab instances' assets
+    /// live in the prefab files.
     pub fn asset_refs(&self) -> Vec<String> {
         fn walk(e: &Entity, out: &mut Vec<String>) {
             if let Some(s) = &e.sprite {
@@ -1527,6 +1538,11 @@ impl Scene {
             }
             if let Some(s) = &e.sound {
                 out.push(s.path.clone());
+            }
+            if let Some(p) = &e.props {
+                for f in &p.fields {
+                    out.extend(f.value.assets().into_iter().map(String::from));
+                }
             }
             out.extend(e.platforms.models().map(String::from));
             for c in &e.children {
@@ -2036,13 +2052,13 @@ mod tests {
             entities: [(name: "rock", model: Some((path: "models/rock")))])"#;
         let scene = Scene::from_ron(text).unwrap();
         assert_eq!(scene.version, SCENE_VERSION);
-        assert_eq!(SCENE_VERSION, 8);
+        assert_eq!(SCENE_VERSION, 9);
         assert_eq!(scene.environment.shadows, None);
         assert!(scene.entities[0].shadow.is_none());
         assert!(scene.environment.ao.is_some(), "the rest kept");
         // Saved as the current version, it reloads the same.
         let saved = scene.to_ron();
-        assert!(saved.contains("version: 8"));
+        assert!(saved.contains("version: 9"));
         assert_eq!(Scene::from_ron(&saved).unwrap(), scene);
     }
 

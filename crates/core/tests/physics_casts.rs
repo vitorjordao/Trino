@@ -14,9 +14,12 @@
 
 use trino_core::physics::{
     self, CastShape, MeshCollider, MeshInstance, RampDir, ShapeHit, overlap_shape_mesh_scan,
-    overlap_shape_solids, shape_cast_mesh_scan, shape_cast_solids, tcol_bytes, write_tcol,
+    overlap_shape_solids, shape_cast_mesh_scan, shape_cast_solids,
 };
 use trino_core::{Aabb, LAYER_ALL, Mat34, Solid, StaticWorld, Vec3};
+
+mod common;
+use common::meshes::{tcol, terrain};
 
 fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
@@ -36,37 +39,6 @@ impl Rng {
     fn v(&mut self, lo: f32, hi: f32) -> Vec3 {
         v(self.range(lo, hi), self.range(lo, hi), self.range(lo, hi))
     }
-}
-
-fn tcol(verts: &[Vec3], tris: &[[u16; 3]]) -> Vec<u8> {
-    let mut out = vec![0u8; tcol_bytes(verts.len(), tris.len())];
-    let mut order = vec![0u32; tris.len()];
-    let n = write_tcol(verts, tris, &mut order, &mut out).unwrap();
-    out.truncate(n);
-    out
-}
-
-/// A bumpy 12×12 terrain (288 triangles) with a few walls standing up.
-fn terrain() -> Vec<u8> {
-    let mut verts = Vec::new();
-    let mut tris = Vec::new();
-    let n = 13;
-    for z in 0..n {
-        for x in 0..n {
-            let (fx, fz) = (x as f32 - 6.0, z as f32 - 6.0);
-            let y = 0.4 * (fx * 0.9).sin() * (fz * 0.7).cos() + if x == 6 { 1.5 } else { 0.0 };
-            verts.push(v(fx, y, fz));
-        }
-    }
-    for z in 0..n - 1 {
-        for x in 0..n - 1 {
-            let i = (z * n + x) as u16;
-            let n16 = n as u16;
-            tris.push([i, i + n16, i + 1]);
-            tris.push([i + 1, i + n16, i + n16 + 1]);
-        }
-    }
-    tcol(&verts, &tris)
 }
 
 fn shapes() -> [CastShape; 4] {
@@ -332,12 +304,35 @@ fn mixed_venue() -> Vec<Solid> {
         .collect()
 }
 
+/// `mixed_venue` with every third box (one-way ones included) turned about
+/// its centre by `(i % 11 + 1) × 7.5°`.
+fn mixed_venue_yawed() -> Vec<Solid> {
+    mixed_venue()
+        .into_iter()
+        .enumerate()
+        .map(|(i, s)| {
+            if i % 3 != 2 || matches!(s.kind, physics::SurfaceKind::Ramp(_)) {
+                return s;
+            }
+            let angle = ((i % 11 + 1) as f32 * 7.5).to_radians();
+            let mut t = Solid::yawed(s.aabb.center(), s.aabb.half(), angle, s.layer);
+            t.kind = s.kind;
+            t
+        })
+        .collect()
+}
+
 #[test]
 fn the_grid_answers_what_the_scan_answers_with_ramps_and_one_ways() {
-    let solids = mixed_venue();
-    let size = StaticWorld::size(&solids, 16.0).unwrap();
+    for solids in [mixed_venue(), mixed_venue_yawed()] {
+        grid_equals_scan(&solids);
+    }
+}
+
+fn grid_equals_scan(solids: &[Solid]) {
+    let size = StaticWorld::size(solids, 16.0).unwrap();
     let (mut s, mut rf) = (vec![0u16; size.starts], vec![0u16; size.refs]);
-    let grid = StaticWorld::build(&solids, 16.0, &mut s, &mut rf).unwrap();
+    let grid = StaticWorld::build(solids, 16.0, &mut s, &mut rf).unwrap();
     let mut r = Rng(0xABCD);
     let mut hits = 0;
     for i in 0..600 {
@@ -355,12 +350,12 @@ fn the_grid_answers_what_the_scan_answers_with_ramps_and_one_ways() {
         let mask = [LAYER_ALL, 1, 6][i % 3];
         for shape in shapes() {
             let g = grid.shape_cast(shape, from, to, mask);
-            assert_eq!(g, shape_cast_solids(shape, from, to, mask, &solids));
+            assert_eq!(g, shape_cast_solids(shape, from, to, mask, solids));
             hits += g.is_some() as usize;
             let (mut a, mut b) = ([0u16; 16], [0u16; 16]);
             let (na, nb) = (
                 grid.overlap_shape(shape, from, mask, &mut a),
-                overlap_shape_solids(shape, from, mask, &solids, &mut b),
+                overlap_shape_solids(shape, from, mask, solids, &mut b),
             );
             assert_eq!(na, nb);
             assert_eq!(a[..na.min(16)], b[..nb.min(16)]);
@@ -369,7 +364,7 @@ fn the_grid_answers_what_the_scan_answers_with_ramps_and_one_ways() {
         let (mut a, mut b) = ([0u16; 16], [0u16; 16]);
         let (na, nb) = (
             grid.overlap_aabb(&q, mask, &mut a),
-            physics::overlap_solids(&q, mask, &solids, &mut b),
+            physics::overlap_solids(&q, mask, solids, &mut b),
         );
         assert_eq!(na, nb);
         assert_eq!(a[..na.min(16)], b[..nb.min(16)]);

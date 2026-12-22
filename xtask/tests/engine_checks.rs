@@ -440,6 +440,19 @@ fn baked_showcase_matches_code_and_plays() {
         g.update(input, &mut NullAudio, 1.0 / 60.0)
     })
     .unwrap();
+    // The scene carries typed data (issue #174): its blob is a v11 one, and
+    // the pad's reference reads back as the exit marker's node.
+    use trino_core::Platform as _;
+    let blob = platform.blob(showcase::BAKED).unwrap();
+    let scene = trino_core::BakedScene::parse(blob).unwrap();
+    assert_eq!(scene.version(), trino_core::scene::TSCN_PROPS_VERSION);
+    assert_eq!(scene.validate_props(), Ok(()));
+    let pad = scene
+        .nodes()
+        .position(|n| n.name == "gameplay/warp-pad")
+        .unwrap();
+    let to = scene.props(pad).unwrap().get_ref("to").unwrap();
+    assert_eq!(scene.node(to).name, "gameplay/warp-exit");
 }
 
 /// The PC input backend with nothing pressed — the console self-tests run
@@ -1086,4 +1099,50 @@ fn save_recovery_passes_on_an_eeprom_like_medium() {
         castle64::selftest::save(&mut p).unwrap();
         castle64::selftest::save_recovery(&mut p).unwrap_or_else(|e| panic!("{size} B: {e}"));
     }
+}
+
+/// Physics 2.2 (issue #181) on the PC: the `physics` and `physics casts`
+/// steps' turned venue and casts, run on the host without a renderer (the
+/// self-test logic the consoles run, compiled for the PC). The steps fail
+/// when a hash moves from its pin, so passing is the pin; the probe adds
+/// the structure (rays that hit turned solids, the cost line's fields).
+#[test]
+fn physics_steps_pin_the_turned_venue_and_casts_on_pc() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let baked = tempfile::tempdir().unwrap();
+    trino_asset_pipeline::bake_all(
+        &root.join("assets"),
+        trino_asset_pipeline::Platform::Pc,
+        baked.path(),
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let assets = trino_asset_pipeline::load_dir(baked.path(), None).unwrap();
+    let mut platform = PcPlatform::new(&SimProfile::N64.caps());
+    for b in assets.blobs {
+        platform.insert_blob(trino_core::BlobId(b.id), b.bytes);
+    }
+    let probe = castle64::selftest::physics(&mut platform).unwrap();
+    // The aligned course is untouched by Physics 2.2.
+    assert_eq!(probe.hash, castle64::selftest::PHYSICS_HASH);
+    assert_eq!(probe.fx_hash, castle64::selftest::PHYSICS_FX_HASH);
+    assert_eq!(probe.yaw_hash, castle64::selftest::PHYSICS_YAW_HASH);
+    assert!(
+        probe.yaw_hits >= 16,
+        "rays that hit a turned solid: {}",
+        probe.yaw_hits
+    );
+    // The cost line the consoles' runs print (`TRINO_PHYSICS_YAW_COST:`).
+    castle64::selftest::log_physics(&mut platform, &probe);
+    let casts = castle64::selftest::physics_casts(&mut platform).unwrap();
+    assert_eq!(casts.cast_hash, castle64::selftest::PHYSICS_CAST_HASH);
+    assert_eq!(casts.fx_mesh_hash, castle64::selftest::PHYSICS_FX_MESH_HASH);
+    assert_eq!(
+        casts.yaw_cast_hash,
+        castle64::selftest::PHYSICS_YAW_CAST_HASH
+    );
+    assert!(
+        casts.yaw_hits >= 16,
+        "casts that hit a turned box: {}",
+        casts.yaw_hits
+    );
 }

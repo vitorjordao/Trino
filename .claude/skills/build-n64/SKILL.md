@@ -74,6 +74,9 @@ in matching pairs and keep the restriction. Never call libdragon directly from R
   top chunk + the unclaimed `sbrk` room, `runtime::heap_top_free`, allocates nothing)
   shows it; free bytes don't. #67 added ~45 KB of code and the micro scenes' 900-triangle
   batch no longer fit. Levers, in the order they paid off:
+  - a generic the ROM links twice (the UI solver per `TextMeasure`: ~30 KB twice, now
+    one `dyn` solver); find it by diffing symbol sizes against main with the host proxy
+    in AGENTS.md › Pitfalls (no console toolchain needed), not by reading code;
   - the draw memo is the biggest boot allocation: 1 024 slots × 304 B on the Pak,
     768 on the base tier (`memo_slots`, −78 KB, no measurable frame cost), then 640
     (#139's LRU stamp), then 576 (Bongo-Kart's audio, ADR 0044: 144 sets of four ways

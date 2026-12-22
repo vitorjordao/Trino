@@ -1,0 +1,30 @@
+// `cargo xtask physics check` fixture (issue #181): boxes turned past 45°.
+// A box looks the same every 90°, so the engine stores these folded to
+// ±45° (60° as -30°, 140° as -40°, -110° as -20°) and the tools say what
+// was authored. Spaced 12 m apart on X.
+(
+    version: 7,
+    name: "physics_turned_quarters",
+    entities: [
+(
+    name: "beam-60",
+    transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 60.0, 0.0), scale: (1.0, 1.0, 1.0)),
+    collider: Some((shape: Box(size: (4.0, 2.0, 1.0)), offset: (0.0, 1.0, 0.0))),
+),
+(
+    name: "beam-140",
+    transform: (pos: (12.0, 0.0, 0.0), rot: (0.0, 140.0, 0.0), scale: (1.0, 1.0, 1.0)),
+    collider: Some((shape: Box(size: (4.0, 2.0, 1.0)), offset: (0.0, 1.0, 0.0))),
+),
+(
+    name: "beam-minus-110",
+    transform: (pos: (24.0, 0.0, 0.0), rot: (0.0, -110.0, 0.0), scale: (1.0, 1.0, 1.0)),
+    collider: Some((shape: Box(size: (4.0, 2.0, 1.0)), offset: (0.0, 1.0, 0.0))),
+),
+(
+    name: "beam-30",
+    transform: (pos: (36.0, 0.0, 0.0), rot: (0.0, 30.0, 0.0), scale: (1.0, 1.0, 1.0)),
+    collider: Some((shape: Box(size: (4.0, 2.0, 1.0)), offset: (0.0, 1.0, 0.0))),
+),
+    ],
+)

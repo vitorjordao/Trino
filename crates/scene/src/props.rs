@@ -1,0 +1,501 @@
+//! Typed game data on scene entities (`props`, issue #174, ADR 0053).
+//!
+//! An entity (and a prefab's) can carry a `kind` and a list of typed fields
+//! the game reads at run time: a patrol's speed, a door's target, a vine's
+//! length. It is data only: no behaviour. The editor shows and edits it, the
+//! bake writes it as the TSCN's props section and `scene export` as a Rust
+//! table (the same bytes, [`trino_core::props`] reads both).
+//!
+//! ```ron
+//! props: Some((
+//!     kind: "patrol",
+//!     fields: [
+//!         (key: "speed", value: F32(1.1)),
+//!         (key: "end", value: Entity("patrol-end")),
+//!         (key: "waits", value: F32s([0.0, 1.5])),
+//!     ],
+//! )),
+//! ```
+//!
+//! ## Entity references
+//!
+//! `Entity("...")` is a name path, resolved at bake time to the node's index
+//! (`BakedScene::node(i)`, the exported `NODES[i]`):
+//!
+//! - `"gameplay/patrol-end"`: from the scene root, each name between `/`,
+//!   an exact match. A prefab instance's parts continue the path with the
+//!   prefab's **root name**: instance `lamp-1` of a prefab whose root is
+//!   `lamp` has the parts `lamp-1/lamp` and `lamp-1/lamp/bulb`.
+//! - `"./bulb"` (or `"."` for the root itself), only **inside a prefab**:
+//!   relative to the root of the prefab instance the entity belongs to, so
+//!   one prefab points at its own parts whichever instance it is.
+//! - `""`: no target (a reference left unset on purpose).
+//!
+//! A reference that matches no entity, matches several, names a sprite-only
+//! entity (not a scene node), or is relative outside a prefab, is a `scene
+//! check` error that names the entity and the field. Platform variants apply:
+//! a reference to an entity a platform leaves out is broken **on that
+//! platform** (`[n64] ...`).
+//!
+//! ## Checks
+//!
+//! `scene check` (through [`crate::resolve`]'s warnings) reports, naming the
+//! entity: an empty kind or key, a key written twice, a number that is not
+//! finite, a reference as above, and a **wrong type**: a key whose type
+//! differs from the same key of the same `kind` on another entity (a game
+//! that reads `get_f32("speed")` would see `None` on the `i32` one), or a
+//! prefab instance's override that changes a field's type.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use trino_core::PropKind;
+use trino_core::props::{
+    NO_NODE, PROP_LIST, PROPS_ENTRY_BYTES, PROPS_FIELD_BYTES, PROPS_HEADER, PROPS_MAX_FIELDS,
+    PROPS_MAX_NAME,
+};
+
+/// Longest key or kind, in bytes (the format's limit).
+pub const MAX_NAME_BYTES: usize = PROPS_MAX_NAME;
+/// Most fields one entity may have (the format's limit).
+pub const MAX_FIELDS: usize = PROPS_MAX_FIELDS;
+
+/// An entity's props: what the game switches on (`kind`) and its fields.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct PropsComponent {
+    /// `"patrol"`, `"door"`: what the game switches on. Required.
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<PropField>,
+}
+
+/// One field: a key and a typed value. `R` is how an entity reference is
+/// held: the authored name path (`String`) or the baked node index (`u32`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct PropField<R = String> {
+    pub key: String,
+    pub value: PropValue<R>,
+}
+
+impl PropField {
+    pub fn new(key: impl Into<String>, value: PropValue) -> Self {
+        PropField {
+            key: key.into(),
+            value,
+        }
+    }
+}
+
+/// A field's value. Lists are one variant per element type, so a list of
+/// mixed types cannot be written.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub enum PropValue<R = String> {
+    I32(i32),
+    F32(f32),
+    Bool(bool),
+    Text(String),
+    Vec2([f32; 2]),
+    Vec3([f32; 3]),
+    /// `(r, g, b, a)`.
+    Color([u8; 4]),
+    /// An asset's logical path (`models/boar`); the game gets its handle.
+    Asset(String),
+    /// Another entity: see the module docs for the name path.
+    Entity(R),
+    I32s(Vec<i32>),
+    F32s(Vec<f32>),
+    Bools(Vec<bool>),
+    Texts(Vec<String>),
+    Vec2s(Vec<[f32; 2]>),
+    Vec3s(Vec<[f32; 3]>),
+    Colors(Vec<[u8; 4]>),
+    Assets(Vec<String>),
+    Entities(Vec<R>),
+}
+
+/// A field's type: the element type and whether it is a list.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PropType {
+    pub kind: PropKind,
+    pub list: bool,
+}
+
+impl PropType {
+    /// `f32`, `entity list`: for messages and the editor.
+    pub fn label(self) -> String {
+        if self.list {
+            format!("{} list", self.kind.label())
+        } else {
+            self.kind.label().to_string()
+        }
+    }
+}
+
+impl<R> PropValue<R> {
+    pub fn ty(&self) -> PropType {
+        use PropValue::*;
+        let (kind, list) = match self {
+            I32(_) => (PropKind::I32, false),
+            F32(_) => (PropKind::F32, false),
+            Bool(_) => (PropKind::Bool, false),
+            Text(_) => (PropKind::Str, false),
+            Vec2(_) => (PropKind::Vec2, false),
+            Vec3(_) => (PropKind::Vec3, false),
+            Color(_) => (PropKind::Color, false),
+            Asset(_) => (PropKind::Asset, false),
+            Entity(_) => (PropKind::Entity, false),
+            I32s(_) => (PropKind::I32, true),
+            F32s(_) => (PropKind::F32, true),
+            Bools(_) => (PropKind::Bool, true),
+            Texts(_) => (PropKind::Str, true),
+            Vec2s(_) => (PropKind::Vec2, true),
+            Vec3s(_) => (PropKind::Vec3, true),
+            Colors(_) => (PropKind::Color, true),
+            Assets(_) => (PropKind::Asset, true),
+            Entities(_) => (PropKind::Entity, true),
+        };
+        PropType { kind, list }
+    }
+
+    /// The asset paths it names (the scene's asset list).
+    pub fn assets(&self) -> Vec<&str> {
+        match self {
+            PropValue::Asset(a) => vec![a.as_str()],
+            PropValue::Assets(a) => a.iter().map(String::as_str).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// The entity references it holds (one, or a list's).
+    pub fn refs(&self) -> Vec<&R> {
+        match self {
+            PropValue::Entity(r) => vec![r],
+            PropValue::Entities(rs) => rs.iter().collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// A number that is NaN or infinite (a scene must bake the same bits on
+    /// every target).
+    fn has_non_finite(&self) -> bool {
+        match self {
+            PropValue::F32(v) => !v.is_finite(),
+            PropValue::Vec2(v) => v.iter().any(|x| !x.is_finite()),
+            PropValue::Vec3(v) => v.iter().any(|x| !x.is_finite()),
+            PropValue::F32s(v) => v.iter().any(|x| !x.is_finite()),
+            PropValue::Vec2s(v) => v.iter().flatten().any(|x| !x.is_finite()),
+            PropValue::Vec3s(v) => v.iter().flatten().any(|x| !x.is_finite()),
+            _ => false,
+        }
+    }
+
+    /// The same value with every entity reference mapped by `f`.
+    pub fn map_refs<S, E>(
+        &self,
+        f: &mut impl FnMut(&R) -> Result<S, E>,
+    ) -> Result<PropValue<S>, E> {
+        use PropValue::*;
+        Ok(match self {
+            Entity(r) => Entity(f(r)?),
+            Entities(rs) => Entities(rs.iter().map(&mut *f).collect::<Result<_, _>>()?),
+            I32(v) => I32(*v),
+            F32(v) => F32(*v),
+            Bool(v) => Bool(*v),
+            Text(v) => Text(v.clone()),
+            Vec2(v) => Vec2(*v),
+            Vec3(v) => Vec3(*v),
+            Color(v) => Color(*v),
+            Asset(v) => Asset(v.clone()),
+            I32s(v) => I32s(v.clone()),
+            F32s(v) => F32s(v.clone()),
+            Bools(v) => Bools(v.clone()),
+            Texts(v) => Texts(v.clone()),
+            Vec2s(v) => Vec2s(v.clone()),
+            Vec3s(v) => Vec3s(v.clone()),
+            Colors(v) => Colors(v.clone()),
+            Assets(v) => Assets(v.clone()),
+        })
+    }
+}
+
+impl PropsComponent {
+    pub fn new(kind: impl Into<String>) -> Self {
+        PropsComponent {
+            kind: kind.into(),
+            fields: Vec::new(),
+        }
+    }
+
+    /// Builder: one more field.
+    pub fn with(mut self, key: impl Into<String>, value: PropValue) -> Self {
+        self.fields.push(PropField::new(key, value));
+        self
+    }
+
+    pub fn get(&self, key: &str) -> Option<&PropValue> {
+        self.fields.iter().find(|f| f.key == key).map(|f| &f.value)
+    }
+
+    /// What is wrong with it by itself (no scene needed): an empty or long
+    /// kind or key, a key twice, a number that is not finite, an empty
+    /// asset path. Each message starts with the field, for the caller to
+    /// put the entity before it.
+    pub fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.kind.is_empty() {
+            out.push("props need a kind".to_string());
+        }
+        if self.kind.len() > MAX_NAME_BYTES {
+            out.push(format!("props kind is over {MAX_NAME_BYTES} bytes"));
+        }
+        if self.fields.len() > MAX_FIELDS {
+            out.push(format!(
+                "props has {} fields, more than the {MAX_FIELDS} an entity may have",
+                self.fields.len()
+            ));
+        }
+        let mut seen: Vec<&str> = Vec::new();
+        for f in &self.fields {
+            if f.key.is_empty() {
+                out.push("props has a field with an empty key".to_string());
+            } else if f.key.len() > MAX_NAME_BYTES {
+                out.push(format!(
+                    "props key `{}...` is over {MAX_NAME_BYTES} bytes",
+                    f.key.chars().take(16).collect::<String>()
+                ));
+            }
+            if seen.contains(&f.key.as_str()) {
+                out.push(format!("props has the key `{}` twice", f.key));
+            }
+            seen.push(&f.key);
+            if f.value.has_non_finite() {
+                out.push(format!(
+                    "props `{}` is not a finite number (NaN or infinity)",
+                    f.key
+                ));
+            }
+            if f.value.assets().iter().any(|a| a.is_empty()) {
+                out.push(format!("props `{}` names an empty asset path", f.key));
+            }
+        }
+        out
+    }
+}
+
+/// One node's props after the bake resolved its references: the node's
+/// index in the exported list and entity fields as node indices
+/// ([`NO_NODE`] when unset).
+#[derive(Clone, Debug, PartialEq)]
+pub struct NodeProps {
+    pub node: u32,
+    pub kind: String,
+    pub fields: Vec<PropField<u32>>,
+}
+
+/// Why a section cannot be written.
+fn too_big(what: &str) -> String {
+    format!("the props section is too big: {what} does not fit the format's 32-bit counts")
+}
+
+/// The props section's bytes ([`trino_core::props`]) for `nodes`, ascending
+/// by node. Strings are written once. Deterministic.
+///
+/// It writes only what `PropsSection::parse` accepts, and that is what keeps
+/// the validator linear (ADR 0053 §7): the pool is whole strings appended
+/// one after another (valid UTF-8 as a whole), each list's words are
+/// appended when its field is written (lists follow one another in field
+/// order and never overlap), unused payload words are zero, and it refuses
+/// an empty or too long kind or key, a key twice in one node, more than
+/// [`MAX_FIELDS`] fields and a non-finite float (all of them `scene check`
+/// errors first).
+pub fn write_section(nodes: &[NodeProps]) -> Result<Vec<u8>, String> {
+    let mut pool: Vec<u8> = Vec::new();
+    let mut entries: Vec<[u32; 5]> = Vec::new();
+    let mut fields: Vec<[u32; 5]> = Vec::new();
+    let mut words: Vec<u32> = Vec::new();
+    let mut strs: BTreeMap<String, (u32, u32)> = BTreeMap::new();
+    let mut put = |s: &str, pool: &mut Vec<u8>| -> Result<(u32, u32), String> {
+        if let Some(r) = strs.get(s) {
+            return Ok(*r);
+        }
+        let at = u32::try_from(pool.len()).map_err(|_| too_big("the text"))?;
+        let len = u32::try_from(s.len()).map_err(|_| too_big("a text"))?;
+        pool.extend_from_slice(s.as_bytes());
+        strs.insert(s.to_string(), (at, len));
+        Ok((at, len))
+    };
+    let mut prev: Option<u32> = None;
+    for n in nodes {
+        if prev.is_some_and(|p| n.node <= p) || n.node == NO_NODE {
+            return Err("props entries must ascend by node".into());
+        }
+        prev = Some(n.node);
+        let name_ok = |s: &str| !s.is_empty() && s.len() <= MAX_NAME_BYTES;
+        if !name_ok(&n.kind) {
+            return Err(format!(
+                "props of node {}: the kind must be 1 to {MAX_NAME_BYTES} bytes",
+                n.node
+            ));
+        }
+        if n.fields.len() > MAX_FIELDS {
+            return Err(format!(
+                "props of node {}: {} fields, more than {MAX_FIELDS}",
+                n.node,
+                n.fields.len()
+            ));
+        }
+        for (i, f) in n.fields.iter().enumerate() {
+            if !name_ok(&f.key) {
+                return Err(format!(
+                    "props of node {}: a key must be 1 to {MAX_NAME_BYTES} bytes",
+                    n.node
+                ));
+            }
+            if n.fields[..i].iter().any(|g| g.key == f.key) {
+                return Err(format!(
+                    "props of node {}: the key `{}` twice",
+                    n.node, f.key
+                ));
+            }
+            if f.value.has_non_finite() {
+                return Err(format!(
+                    "props of node {}: `{}` is not a finite number",
+                    n.node, f.key
+                ));
+            }
+        }
+        let (ko, kl) = put(&n.kind, &mut pool)?;
+        entries.push([
+            n.node,
+            ko,
+            kl,
+            u32::try_from(fields.len()).map_err(|_| too_big("the fields"))?,
+            u32::try_from(n.fields.len()).map_err(|_| too_big("the fields"))?,
+        ]);
+        for f in &n.fields {
+            let (o, l) = put(&f.key, &mut pool)?;
+            let kt = |tag: u8| l | (u32::from(tag) << 16);
+            let ty = f.value.ty();
+            let list_tag = if ty.list { PROP_LIST } else { 0 };
+            let tag = list_tag | ty.kind as u8;
+            use PropValue::*;
+            let mut elems: Vec<[u32; 3]> = Vec::new();
+            let rec = match &f.value {
+                I32(v) => [o, kt(tag), *v as u32, 0, 0],
+                F32(v) => [o, kt(tag), v.to_bits(), 0, 0],
+                Bool(v) => [o, kt(tag), u32::from(*v), 0, 0],
+                Text(s) => {
+                    let (so, sl) = put(s, &mut pool)?;
+                    [o, kt(tag), so, sl, 0]
+                }
+                Vec2(v) => [o, kt(tag), v[0].to_bits(), v[1].to_bits(), 0],
+                Vec3(v) => [o, kt(tag), v[0].to_bits(), v[1].to_bits(), v[2].to_bits()],
+                Color(c) => [o, kt(tag), u32::from_le_bytes(*c), 0, 0],
+                Asset(a) => [o, kt(tag), trino_core::asset_id(a), 0, 0],
+                Entity(e) => [o, kt(tag), *e, 0, 0],
+                I32s(v) => {
+                    elems.extend(v.iter().map(|x| [*x as u32, 0, 0]));
+                    [o, kt(tag), 0, 0, 0]
+                }
+                F32s(v) => {
+                    elems.extend(v.iter().map(|x| [x.to_bits(), 0, 0]));
+                    [o, kt(tag), 0, 0, 0]
+                }
+                Bools(v) => {
+                    elems.extend(v.iter().map(|x| [u32::from(*x), 0, 0]));
+                    [o, kt(tag), 0, 0, 0]
+                }
+                Texts(v) => {
+                    for s in v {
+                        let (so, sl) = put(s, &mut pool)?;
+                        elems.push([so, sl, 0]);
+                    }
+                    [o, kt(tag), 0, 0, 0]
+                }
+                Vec2s(v) => {
+                    elems.extend(v.iter().map(|x| [x[0].to_bits(), x[1].to_bits(), 0]));
+                    [o, kt(tag), 0, 0, 0]
+                }
+                Vec3s(v) => {
+                    elems.extend(
+                        v.iter()
+                            .map(|x| [x[0].to_bits(), x[1].to_bits(), x[2].to_bits()]),
+                    );
+                    [o, kt(tag), 0, 0, 0]
+                }
+                Colors(v) => {
+                    elems.extend(v.iter().map(|x| [u32::from_le_bytes(*x), 0, 0]));
+                    [o, kt(tag), 0, 0, 0]
+                }
+                Assets(v) => {
+                    elems.extend(v.iter().map(|x| [trino_core::asset_id(x), 0, 0]));
+                    [o, kt(tag), 0, 0, 0]
+                }
+                Entities(v) => {
+                    elems.extend(v.iter().map(|x| [*x, 0, 0]));
+                    [o, kt(tag), 0, 0, 0]
+                }
+            };
+            let mut rec = rec;
+            if ty.list {
+                rec[2] = u32::try_from(words.len()).map_err(|_| too_big("the lists"))?;
+                rec[3] = u32::try_from(elems.len()).map_err(|_| too_big("a list"))?;
+                for e in &elems {
+                    words.extend_from_slice(&e[..ty.kind.words()]);
+                }
+            }
+            fields.push(rec);
+        }
+    }
+    let count = |n: usize| u32::try_from(n).map_err(|_| too_big("the section"));
+    let mut out = Vec::with_capacity(
+        PROPS_HEADER
+            + entries.len() * PROPS_ENTRY_BYTES
+            + fields.len() * PROPS_FIELD_BYTES
+            + words.len() * 4
+            + pool.len(),
+    );
+    for v in [entries.len(), fields.len(), words.len(), pool.len()] {
+        out.extend_from_slice(&count(v)?.to_le_bytes());
+    }
+    for rec in entries.iter().chain(fields.iter()) {
+        for v in rec {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    for w in &words {
+        out.extend_from_slice(&w.to_le_bytes());
+    }
+    out.extend_from_slice(&pool);
+    Ok(out)
+}
+
+/// A one-line summary of a field's value for tools and the generated code's
+/// comments: `1.5`, `"gate"`, `-> 12`, `[3 x vec3]`.
+pub fn describe(v: &PropValue<u32>) -> String {
+    use PropValue::*;
+    let list = |n: usize, what: &str| format!("[{n} x {what}]");
+    match v {
+        I32(x) => x.to_string(),
+        F32(x) => format!("{x:?}"),
+        Bool(x) => x.to_string(),
+        Text(s) => format!("{s:?}"),
+        Vec2(x) => format!("({:?}, {:?})", x[0], x[1]),
+        Vec3(x) => format!("({:?}, {:?}, {:?})", x[0], x[1], x[2]),
+        Color(c) => format!("rgba({}, {}, {}, {})", c[0], c[1], c[2], c[3]),
+        Asset(a) => format!("{a:?}"),
+        Entity(e) if *e == NO_NODE => "unset".to_string(),
+        Entity(e) => format!("-> node {e}"),
+        I32s(x) => list(x.len(), "i32"),
+        F32s(x) => list(x.len(), "f32"),
+        Bools(x) => list(x.len(), "bool"),
+        Texts(x) => list(x.len(), "text"),
+        Vec2s(x) => list(x.len(), "vec2"),
+        Vec3s(x) => list(x.len(), "vec3"),
+        Colors(x) => list(x.len(), "color"),
+        Assets(x) => list(x.len(), "asset"),
+        Entities(x) => list(x.len(), "entity"),
+    }
+}

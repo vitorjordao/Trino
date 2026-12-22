@@ -808,6 +808,7 @@ fn water_checks(r: &mut N64Renderer) {
         eye: Vec3::new(0.0, 3.0, -2.2),
         target: Vec3::new(0.0, 0.0, 0.2),
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     });
     r.set_light(&Light {
         fog: Fog {

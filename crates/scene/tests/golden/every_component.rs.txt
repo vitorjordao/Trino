@@ -17,6 +17,7 @@ pub const CAMERA: Camera3 = Camera3 {
     eye: Vec3::new(0.0, 5.0, -10.0),
     target: Vec3::new(0.0, 0.0, 0.0),
     fov_y: 0.87266463,
+    ..Camera3::DEFAULT
 };
 pub const LIGHT: Light = Light {
     dir: Vec3::new(0.0, -1.0, 0.0),

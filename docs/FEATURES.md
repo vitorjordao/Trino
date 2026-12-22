@@ -39,6 +39,15 @@ palette, pose…): there are no free shaders, because the N64 could not run them
 **You touch:** `Renderer::draw_model`, `draw_model_matrix`, `draw_model_instances`,
 `set_camera`, `set_light`, `ModelParams`; `[models.*]` in `assets/manifest.toml`.
 
+**The camera** is `Camera3`: `eye`, `target`, `fov_y`, an `up` vector (roll; `Camera3::rolled(radians)`
+banks it, a positive angle raising the horizon on the right) and a `near` plane (clamped to
+0.025..1.0). The roll shows on every target. A near plane other than the default 0.05 gives a
+finer z-buffer (on the N64 at 100 m: 0.13 m under 0.3, 0.76 m under 0.05) but keeps every draw
+off the N64's RSP (`RspReject::CustomNear`), whose overlay bakes 0.05.
+`Camera3::world_to_screen(point, screen)` is the T&L's own projection of a world point, for HUD
+markers and speech balloons: `None` behind the near plane, a point (maybe off the picture) in
+front of it, and `world_to_screen_visible` for on-picture only. [ADR 0054](adr/0054-camera-roll-near-plane-world-to-screen.md).
+
 | | PC | Web | N64 | 3DS |
 |---|---|---|---|---|
 | Hardware vertex path | WGSL vertex stage, instanced (`pc_gpu_check`) | the same, on WebGPU or WebGL2 | Trino's RSP microcode, four overlays (`rsp_check`) | PICA200 vertex shader for static meshes (`gpu_check`) |

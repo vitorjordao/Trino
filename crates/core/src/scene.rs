@@ -1260,6 +1260,7 @@ impl BakedScene {
             eye: rd_vec3(self.bytes, e),
             target: rd_vec3(self.bytes, e + 12),
             fov_y: rd_f32(self.bytes, e + 24),
+            ..Camera3::DEFAULT
         }
     }
 

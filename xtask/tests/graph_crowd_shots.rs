@@ -118,6 +118,7 @@ fn crowd<const L: usize, const I: usize, const E: usize>(
                 eye: Vec3::new(0.0, 4.4, 7.6),
                 target: Vec3::new(0.0, 0.4, -0.3),
                 fov_y: 0.8,
+                ..Camera3::DEFAULT
             });
             r.set_light(&trino_core::DEFAULT_LIGHT);
             r.draw_model(

@@ -162,6 +162,7 @@ fn ambient_occlusion_evidence() {
             eye: Vec3::new(0.35, 0.25, -1.2),
             target: Vec3::new(0.0, 0.0, -0.1),
             fov_y: 60.0 * core::f32::consts::PI / 180.0,
+            ..trino_core::Camera3::DEFAULT
         };
         let panels: Vec<Vec<u8>> = [raw, ao]
             .into_iter()

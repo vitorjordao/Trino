@@ -13,12 +13,12 @@ use trino_core::mem::{TrimWindow, shrink_to};
 use trino_core::memo::{self, MemoKey, MemoSlot, words_eq};
 use trino_core::perf::RenderProfile;
 use trino_core::render3d::{
-    Camera3, DEFAULT_LIGHT, Light, MAX_JOINTS, Mesh, MeshLayout, NEAR_PLANE, Ring, RspDraw, RspPan,
-    RspPart, ScreenTri, TexBind, TnlContext, TnlScratch, TnlStats, WaterRsp, face_normal,
-    flat_normal, flat_ratios, painter_index, painter_key, ring_on_rsp, ripple_over_surface,
-    rsp_band, rsp_color, rsp_color_terms, rsp_eligible_mv, rsp_hull_inside, rsp_mesh_supported,
-    rsp_palette, rsp_part_bounds, rsp_rigid_check, rsp_rigid_draws, rsp_water_margin,
-    rsp_water_mesh_check, water_plane, water_rings_with, water_rsp, water_rsp_frame, water_vertex,
+    Camera3, DEFAULT_LIGHT, Light, MAX_JOINTS, Mesh, MeshLayout, Ring, RspDraw, RspPan, RspPart,
+    ScreenTri, TexBind, TnlContext, TnlScratch, TnlStats, WaterRsp, face_normal, flat_normal,
+    flat_ratios, painter_index, painter_key, ring_on_rsp, ripple_over_surface, rsp_band, rsp_color,
+    rsp_color_terms, rsp_eligible_mv, rsp_hull_inside, rsp_mesh_supported, rsp_palette,
+    rsp_part_bounds, rsp_rigid_check, rsp_rigid_draws, rsp_water_margin, rsp_water_mesh_check,
+    water_plane, water_rings_with, water_rsp, water_rsp_frame, water_vertex,
 };
 use trino_core::shadow::{self as sh, BLOB_TEXTURE_SIZE, ShadowPlan};
 use trino_core::text::{BitmapFont, GlyphIndex};
@@ -1275,7 +1275,7 @@ impl N64Renderer {
             let p = mv.transform_point(mesh.position(g));
             let ex = ((cx + p.x * focal / p.z) * 4.0) as i32;
             let ey = ((cy - p.y * focal / p.z) * 4.0) as i32;
-            let ez = ((1.0 - NEAR_PLANE / p.z) * 32767.0) as i32;
+            let ez = ((1.0 - self.tnl_ctx.near() / p.z) * 32767.0) as i32;
             dxy = dxy.max((rd16(0) - ex).abs()).max((rd16(2) - ey).abs());
             dz = dz.max((rd16(4) - ez).abs());
             let n = match flat {
@@ -2063,13 +2063,15 @@ impl Renderer for N64Renderer {
         // the T&L constants and the memo.
         if *camera != self.camera {
             let before = self.tnl_ctx.projection();
+            let near = self.tnl_ctx.near();
             self.camera = *camera;
             self.rebuild_tnl();
             // Only the view's translation moved (a pan): remembered
             // commands are patched, not dropped.
             let after = self.tnl_ctx.projection();
             let turned = (0..3).any(|r| (0..3).any(|c| before.0.m[r][c] != after.0.m[r][c]))
-                || before.1 != after.1;
+                || before.1 != after.1
+                || near != self.tnl_ctx.near();
             if turned {
                 self.memo_gen = self.memo_gen.wrapping_add(1);
             }
@@ -3380,7 +3382,7 @@ impl N64Renderer {
             };
             let ex = ((cx + p.x * focal / p.z) * 4.0) as i32;
             let ey = ((cy - p.y * focal / p.z) * 4.0) as i32;
-            let ez = ((1.0 - NEAR_PLANE / p.z) * 32767.0) as i32;
+            let ez = ((1.0 - ctx.near() / p.z) * 32767.0) as i32;
             dxy = dxy.max((rd16(0) - ex).abs()).max((rd16(2) - ey).abs());
             dz = dz.max((rd16(4) - ez).abs());
             let got = [rd(8), rd(9), rd(10), rd(11)];

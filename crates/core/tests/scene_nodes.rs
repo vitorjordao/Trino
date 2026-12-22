@@ -209,6 +209,7 @@ fn level_blob() -> &'static [u8] {
             eye: Vec3::new(0.0, 2.0, -6.0),
             target: Vec3::new(0.0, 0.5, 0.0),
             fov_y: 1.0,
+            ..Camera3::DEFAULT
         },
         light: Light {
             dir: Vec3::new(0.0, -1.0, 0.0),

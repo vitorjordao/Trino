@@ -35,7 +35,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use trino_core::render3d::{Mesh, NEAR_PLANE, TnlContext};
+use trino_core::render3d::{Mesh, TnlContext};
 use trino_core::{Color, Mat34, ModelParams, Shading};
 
 use super::OFFSCREEN_FORMAT;
@@ -251,7 +251,7 @@ fn mesh_ctx(ctx: &TnlContext) -> MeshCtx {
         proj: [
             2.0 * focal / screen.x,
             2.0 * focal / screen.y,
-            NEAR_PLANE,
+            ctx.near(),
             0.0,
         ],
         sun: [ldir.x, ldir.y, ldir.z, light.ambient],
@@ -787,7 +787,7 @@ impl GpuTnl {
         for inst in instances {
             let mv = Mat34 { m: inst.model_view };
             self.pending.push(GpuDraw {
-                depth: trino_core::render3d::pc_sort_depth(key.mesh, &mv),
+                depth: trino_core::render3d::pc_sort_depth(key.mesh, &mv, ctx.near()),
                 first: self.pending_inst.len() as u32,
                 count: 1,
                 ..draw

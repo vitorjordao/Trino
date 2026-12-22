@@ -88,6 +88,7 @@ fn camera(behind: bool) -> Camera3 {
         eye: Vec3::new(0.0, 3.0, z),
         target: Vec3::new(0.0, 0.4, 0.0),
         fov_y: 60f32.to_radians(),
+        ..Camera3::DEFAULT
     }
 }
 
@@ -185,6 +186,7 @@ fn textured_wall(r: &mut PcRenderer, t: &RenderTarget) {
         eye: Vec3::new(0.0, 0.0, -2.0),
         target: Vec3::ZERO,
         fov_y: 60f32.to_radians(),
+        ..Camera3::DEFAULT
     });
     r.set_light(&DEFAULT_LIGHT);
     let n = Vec3::new(0.0, 0.0, -1.0);

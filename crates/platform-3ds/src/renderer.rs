@@ -9,9 +9,9 @@ use alloc::vec::Vec;
 use core::ffi::c_void;
 
 use trino_core::render3d::{
-    Camera3, DEFAULT_LIGHT, GpuReject, GpuWater, Light, Mesh, MeshLayout, NEAR_PLANE, ScreenTri,
-    TexBind, TnlContext, TnlScratch, TnlStats, gpu_check_mv, gpu_mesh_check, gpu_screen_matrix,
-    gpu_water, painter_index, painter_key,
+    Camera3, DEFAULT_LIGHT, GpuReject, GpuWater, Light, Mesh, MeshLayout, ScreenTri, TexBind,
+    TnlContext, TnlScratch, TnlStats, gpu_check_mv, gpu_mesh_check, gpu_screen_matrix, gpu_water,
+    painter_index, painter_key,
 };
 use trino_core::shadow::{self as sh, BLOB_TEXTURE_SIZE, PlanarDraw, SHADOW_Z_STEPS, ShadowPlan};
 use trino_core::stereo::{Eye, LayerDepth, StereoCmd, StereoFrame, StereoMono, StereoSettings};
@@ -1081,7 +1081,7 @@ fn gpu_shadow_uniforms(
     d: &PlanarDraw,
 ) -> Option<[f32; GPU_UNIFORM_FLOATS]> {
     let (c, r) = frame.planar_bounds(ctx, sphere, d);
-    if ctx.view_point(c).z - r <= NEAR_PLANE || !ctx.sphere_visible(c, r) {
+    if ctx.view_point(c).z - r <= ctx.near() || !ctx.sphere_visible(c, r) {
         return None;
     }
     let mv = ctx.projection().0.mul(&d.matrix);

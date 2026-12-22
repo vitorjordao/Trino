@@ -73,6 +73,7 @@ fn recorder(bias: f32) -> Recorder {
         eye: at(12.0),
         target: Vec3::ZERO,
         fov_y: 1.0,
+        ..Camera3::DEFAULT
     });
     r.set_light(&DEFAULT_LIGHT);
     r.lod_bias = bias;

@@ -199,6 +199,7 @@ impl ScenePlayer {
                     * self.dist,
             target: self.target,
             fov_y: self.fov,
+            ..Camera3::DEFAULT
         };
         r.set_camera(&camera);
         r.set_light(&env.core_light());

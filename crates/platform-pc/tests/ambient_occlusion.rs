@@ -98,6 +98,7 @@ const CAMERA: Camera3 = Camera3 {
     eye: Vec3::new(0.5, 2.6, -2.8),
     target: Vec3::new(0.5, 0.3, 1.8),
     fov_y: 60.0 * core::f32::consts::PI / 180.0,
+    ..Camera3::DEFAULT
 };
 
 const SUN: Light = Light {

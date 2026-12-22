@@ -74,6 +74,7 @@ fn an_impostor_costs_one_billboard_of_two_triangles() {
         eye: eye(90.0, 40.0),
         target: Vec3::new(0.0, 2.0, 0.0),
         fov_y: 0.8,
+        ..Camera3::DEFAULT
     });
     r.begin_frame(Color::BLACK);
     let m =
@@ -159,6 +160,7 @@ fn a_lod_chain_switches_at_the_same_distances_every_time() {
             eye: e,
             target: Vec3::new(0.0, 2.0, 0.0),
             fov_y: 0.8,
+            ..Camera3::DEFAULT
         });
         r.begin_frame(Color::BLACK);
         scene::draw_nodes(&mut r, &[n], &Mat34::IDENTITY, 0.0, e);

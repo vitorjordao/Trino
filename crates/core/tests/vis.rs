@@ -101,6 +101,7 @@ fn cam(eye: Vec3, target: Vec3) -> Camera3 {
         eye,
         target,
         fov_y: 1.0,
+        ..Camera3::DEFAULT
     }
 }
 

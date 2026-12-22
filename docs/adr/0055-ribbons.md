@@ -127,6 +127,14 @@ dynamic meshes. The browsers (`cargo xtask test web`) and Azahar (`cargo xtask t
 CI run of this change: 148 vertices, `hash=0x2c3340accc68da73`, `drawable=false`, on the old and
 the New 3DS) reproduce the PC's hash; the N64 has no result because it does not run the step, and its ROM carries not even the step's log line (the 4 MB tier's heap has a few hundred bytes of margin, and a first version that logged "left out" tipped it over).
 
+The base N64's heap is a cliff: adding the module to `trino-core` changed no byte of the N64's
+code that uses it (nothing calls it there) but re-cut Thin-LTO, and the image grew 176 bytes
+(`math3d::sqrt`, `anim::ik::solve` inlined differently). That moved the base console's free top
+block before the self-test's palette meshes to 51 208 bytes, and their 10 KB allocation failed
+(`TRINO_PANIC: memory allocation of 10168 bytes failed`), as the audio's and the surface layers'
+code (ADR 0047) did before it. The base memo went 568 → 536 slots (`MEMO_SLOTS_BASE`), the same
+lever those used.
+
 ## Out of scope
 
 - **A closed loop** (Unity's `loop`): repeat the first point at the end and round the join.

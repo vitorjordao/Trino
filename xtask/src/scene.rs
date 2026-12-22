@@ -402,7 +402,8 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
             .filter(|(_, d)| d.bakes_for(target))
             .filter_map(|(name, d)| {
                 let src = trino_asset_pipeline::resolve_source(&assets, platform, &d.file).ok()?;
-                let blob = trino_asset_pipeline::bake_model(&src, &d.options()).ok()?;
+                let blob =
+                    trino_asset_pipeline::bake_model(&src, &d.options_for(platform, name)).ok()?;
                 Some((trino_core::asset_id(&format!("models/{name}")), blob))
             })
             .collect();

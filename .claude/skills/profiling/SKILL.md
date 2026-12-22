@@ -103,7 +103,7 @@ csvexport/build/tracy-csvexport run.tracy                    # zone names, count
   `trace::frame_mark(n)` (the renderers already mark frames at `begin_frame`).
 - Names are `&'static str` literals (interned, ≤ 128 per ring).
 - Put zones at stage boundaries and per draw call, **never inside the T&L** (the N64
-  I-cache: `build n64` fails if `tessellate_joints::<false, false>` passes 16 KB or a build
+  I-cache: `build n64` fails if `tessellate_joints::<false, false, false>` passes 16 KB or a build
   without `--trace` links the recorder).
 - Out-of-line work only when tracing: `if trino_core::trace::ENABLED { out_of_line() }`
   with the callee `#[inline(never)]` (the N64 renderer's `trace_counters`).

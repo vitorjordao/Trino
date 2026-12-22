@@ -1330,12 +1330,7 @@ impl Renderer for N3dsRenderer {
         a
     }
 
-    fn pose_joints(
-        &self,
-        model: ModelId,
-        anim: &trino_core::AnimRef,
-        out: &mut [Mat34; trino_core::MAX_JOINTS],
-    ) -> usize {
+    fn pose_joints(&self, model: ModelId, anim: &trino_core::AnimRef, out: &mut [Mat34]) -> usize {
         let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
             return 0;
         };

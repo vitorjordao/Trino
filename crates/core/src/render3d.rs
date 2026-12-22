@@ -95,6 +95,16 @@ pub use pose_cache::{POSE_CACHE_ENTRIES, PoseCache, PoseCacheEntry};
 ///   u8 weight2` — the vertex blends from its `SKEL` joint toward `joint2`
 ///   by `weight2 / 255` (two-bone linear blend). Meshes without it stay
 ///   rigid (the N64-era look, and cheaper).
+/// - `SKW4` (issue #178, after `SKEL`, the PC and Web tier): four-weight
+///   smooth skinning, per vertex `u8 joint1, joint2, joint3, u8 weight1,
+///   weight2, weight3`. The vertex follows its `SKEL` joint with weight
+///   `(255 - w1 - w2 - w3) / 255` and joints 1..3 with `wN / 255`; a zero
+///   weight is unused, the three weights sum to at most 255 and every
+///   joint is in range. It replaces `SKW2` when both are there. The
+///   consoles refuse it ([`MeshError::TooManyWeights`]): a model that needs
+///   it ships a per-platform variant (ADR 0009, ADR 0055). `SKEL` itself
+///   holds up to [`MAX_JOINTS_WIDE`] joints on the PC and the Web
+///   ([`POSE_JOINTS`]).
 /// - `ANMC` (issue #65, after `SKEL`, instead of `ANIM`): the clips as
 ///   compressed tracks, decoded on the fly ([`crate::anim::anmc`]).
 /// - `IKCH` (issue #65, after `SKEL`): foot IK chains, `u8 legs, u8 pelvis
@@ -150,10 +160,34 @@ pub fn tmdl_section<'a>(bytes: &'a [u8], tag: &[u8; 4]) -> Option<&'a [u8]> {
 /// [`MAX_SLOT`] entries ([`crate::Palette`]).
 pub const MAX_SLOT: u8 = 4;
 
-/// Most joints a skeleton may have. Joint matrices live on the stack during
-/// [`tessellate`] (no allocator on consoles); 32 rigid joints is above what
-/// N64-era characters used.
+/// Most joints a console skeleton may have (the N64 and the 3DS,
+/// [`Caps::max_joints`](crate::Caps::max_joints)). Joint matrices live on
+/// the stack during [`tessellate`] (no allocator on consoles); 32 rigid
+/// joints is above what N64-era characters used.
 pub const MAX_JOINTS: usize = 32;
+
+/// Most joints a skeleton may have on the PC and the Web (issue #178, ADR
+/// 0055): a humanoid with fingers is 55 to 65, a quadruped with a tail and
+/// a face rig more. The bake refuses past it, and past [`MAX_JOINTS`] for
+/// the consoles.
+pub const MAX_JOINTS_WIDE: usize = 128;
+
+/// Most weights per vertex the PC and the Web skin with (`SKW4`); the
+/// consoles keep [`MAX_CONSOLE_WEIGHTS`] (`SKW2`).
+pub const MAX_SKIN_WEIGHTS: usize = 4;
+
+/// Most weights per vertex on the N64 and the 3DS (`SKW2`, opt-in).
+pub const MAX_CONSOLE_WEIGHTS: usize = 2;
+
+/// Joints the code of this build holds on the stack: [`MAX_JOINTS`] on a
+/// console, [`MAX_JOINTS_WIDE`] elsewhere. The N64 and 3DS stacks, and
+/// their ROM, are the ones of before the tier: the wide path is not built
+/// for them.
+#[cfg(any(target_os = "none", target_os = "horizon"))]
+pub const POSE_JOINTS: usize = MAX_JOINTS;
+/// See the console value.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub const POSE_JOINTS: usize = MAX_JOINTS_WIDE;
 
 /// Most submeshes (`SUBM`) a model may have: the materials of one mesh.
 /// A model with more is refused at the bake, with the way out (merge
@@ -216,6 +250,8 @@ pub struct Mesh<'a> {
     texture: Option<SpriteId>,
     /// `SKW2`: (joint2, weight2) per vertex.
     blend: Option<&'a [u8]>,
+    /// `SKW4`: (joint1..3, weight1..3) per vertex, six bytes (PC and Web).
+    wide: Option<&'a [u8]>,
     /// `SLOT`: color slot (0..=[`MAX_SLOT`]) per vertex.
     slots: Option<&'a [u8]>,
     /// `SUBM`: the submesh records (empty: one submesh, the whole mesh).
@@ -275,6 +311,10 @@ pub struct MeshLayout {
     uvs: Option<Span>,
     texture: Option<SpriteId>,
     blend: Option<Span>,
+    // Not held on a console (it refuses `SKW4`): a layout is kept per model
+    // and per memo slot there, and the base N64's heap is tight.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    wide: Option<Span>,
     slots: Option<Span>,
     submeshes: Span,
     opaque: bool,
@@ -350,8 +390,11 @@ pub enum MeshError {
     Truncated,
     /// A section is malformed (bad length, joint index out of range, ...).
     BadSection,
-    /// More than [`MAX_JOINTS`] joints.
+    /// More joints than this build holds ([`POSE_JOINTS`]).
     TooManyJoints,
+    /// A console build met `SKW4` (four weights per vertex), which only the
+    /// PC and the Web skin ([`MAX_SKIN_WEIGHTS`]).
+    TooManyWeights,
     /// A triangle names a vertex past the vertex count (issue #68: the
     /// T&L indexes vertices straight from the index buffer).
     BadIndex,
@@ -493,6 +536,7 @@ impl<'a> Mesh<'a> {
             uvs: None,
             texture: None,
             blend: None,
+            wide: None,
             slots: None,
             submeshes: &[],
             opaque: true,
@@ -634,6 +678,28 @@ impl<'a> Mesh<'a> {
                     }
                     mesh.blend = Some(&body[..v * 2]);
                 }
+                b"SKW4" => {
+                    // Four weights per vertex: the PC and the Web only. A
+                    // console build refuses it, not skips it: drawing a
+                    // wide model rigid would be a silent wrong picture.
+                    if cfg!(any(target_os = "none", target_os = "horizon")) {
+                        return Err(MeshError::TooManyWeights);
+                    }
+                    let Some(skel) = mesh.skeleton else {
+                        return Err(MeshError::BadSection);
+                    };
+                    let Some(n) = v.checked_mul(6).filter(|&n| len >= n) else {
+                        return Err(MeshError::BadSection);
+                    };
+                    let ok = body[..n].as_chunks::<6>().0.iter().all(|r| {
+                        r[..3].iter().all(|&j| (j as usize) < skel.joint_count)
+                            && r[3] as u32 + r[4] as u32 + r[5] as u32 <= 255
+                    });
+                    if !ok {
+                        return Err(MeshError::BadSection);
+                    }
+                    mesh.wide = Some(&body[..n]);
+                }
                 b"SLOT" => {
                     if len < v || body[..v].iter().any(|&s| s > MAX_SLOT) {
                         return Err(MeshError::BadSection);
@@ -644,6 +710,10 @@ impl<'a> Mesh<'a> {
                 _ => {} // unknown section: skip
             }
             at = body_at + len;
+        }
+        // Four weights replace two.
+        if mesh.wide.is_some() {
+            mesh.blend = None;
         }
         Ok(mesh)
     }
@@ -671,6 +741,8 @@ impl<'a> Mesh<'a> {
             uvs: self.uvs.map(|u| span(u.as_flattened())),
             texture: self.texture,
             blend: self.blend.map(span),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            wide: self.wide.map(span),
             slots: self.slots.map(span),
             submeshes: span(self.submeshes.as_flattened()),
             opaque: self.opaque,
@@ -708,6 +780,13 @@ impl<'a> Mesh<'a> {
             uvs: l.uvs.map(|u| u.get(blob).as_chunks().0),
             texture: l.texture,
             blend: l.blend.map(|b| b.get(blob)),
+            wide: {
+                #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                let w = l.wide.map(|b| b.get(blob));
+                #[cfg(any(target_os = "none", target_os = "horizon"))]
+                let w = None;
+                w
+            },
             slots: l.slots.map(|s| s.get(blob)),
             submeshes: l.submeshes.get(blob).as_chunks().0,
             opaque: l.opaque,
@@ -877,7 +956,7 @@ impl<'a> Mesh<'a> {
         if j == 0 {
             return Err(MeshError::BadSection);
         }
-        if j > MAX_JOINTS {
+        if j > POSE_JOINTS {
             return Err(MeshError::TooManyJoints);
         }
         let joints_at = 4 + v;
@@ -1107,7 +1186,11 @@ impl<'a> Mesh<'a> {
     /// unknown): `out[j]` maps a bind-pose model-space vertex of joint `j`
     /// to its posed model-space position. Returns the joint count (0 for a
     /// static mesh, leaving `out` untouched).
-    pub fn pose(&self, anim: Option<AnimRef>, out: &mut [Mat34; MAX_JOINTS]) -> usize {
+    ///
+    /// `out` holds at least [`joint_count`](Self::joint_count) matrices
+    /// ([`MAX_JOINTS`] on a console; [`POSE_JOINTS`] fits any mesh this
+    /// build parses); a shorter one panics.
+    pub fn pose(&self, anim: Option<AnimRef>, out: &mut [Mat34]) -> usize {
         let Some(skel) = self.skeleton else {
             return 0;
         };
@@ -1130,10 +1213,16 @@ impl<'a> Mesh<'a> {
     /// foot IK applied: where the joints are, not the skinning matrices
     /// [`pose`](Self::pose) makes of them (an ankle's position is `out[foot]`'s
     /// translation). Returns the joint count.
-    pub fn pose_world(&self, anim: Option<AnimRef>, out: &mut [Mat34; MAX_JOINTS]) -> usize {
+    pub fn pose_world(&self, anim: Option<AnimRef>, out: &mut [Mat34]) -> usize {
         let Some(skel) = self.skeleton else {
             return 0;
         };
+        assert!(
+            out.len() >= skel.joint_count,
+            "pose buffer of {} matrices for a mesh of {} joints",
+            out.len(),
+            skel.joint_count
+        );
         if let Some(p) = self.layered(anim) {
             return Self::pose_world_layered(&skel, p, out);
         }
@@ -1151,7 +1240,7 @@ impl<'a> Mesh<'a> {
         let over = second(anim.map(|a| a.over).filter(|o| o.weight > 0.0));
 
         // Compressed clips: each joint's track offset, once per clip.
-        let mut offs = [[0u16; MAX_JOINTS]; 3];
+        let mut offs = [[0u16; POSE_JOINTS]; 3];
         if skel.compressed {
             Self::offsets_of(&skel, main, &mut offs[0]);
             Self::offsets_of(&skel, blend.map(|b| b.0), &mut offs[1]);
@@ -1219,7 +1308,7 @@ impl<'a> Mesh<'a> {
     fn pose_world_layered(
         skel: &Skeleton,
         pose: &crate::anim::AnimPose,
-        out: &mut [Mat34; MAX_JOINTS],
+        out: &mut [Mat34],
     ) -> usize {
         use crate::anim::{LayerMode, SampleRole};
         let j_count = skel.joint_count;
@@ -1340,7 +1429,7 @@ impl<'a> Mesh<'a> {
         skel: &Skeleton,
         samples: &[crate::anim::PoseSample],
         at: &pose_cache::Samples,
-        offs: &[[u16; MAX_JOINTS]; crate::anim::MAX_POSE_SAMPLES],
+        offs: &[[u16; POSE_JOINTS]; crate::anim::MAX_POSE_SAMPLES],
         cached: Option<&[Option<&PoseCacheEntry>; crate::anim::MAX_POSE_SAMPLES]>,
         j: usize,
         l: usize,
@@ -1426,7 +1515,7 @@ impl<'a> Mesh<'a> {
     }
 
     /// Each joint's track offset in a compressed clip (once per pose).
-    fn offsets_of(skel: &Skeleton, s: Option<ClipSample>, out: &mut [u16; MAX_JOINTS]) {
+    fn offsets_of(skel: &Skeleton, s: Option<ClipSample>, out: &mut [u16; POSE_JOINTS]) {
         if let Some(s) = s
             && skel.compressed
         {
@@ -1442,7 +1531,7 @@ impl<'a> Mesh<'a> {
         skel: &Skeleton,
         s: ClipSample,
         j: usize,
-        offs: &[u16; MAX_JOINTS],
+        offs: &[u16; POSE_JOINTS],
     ) -> (Vec3, Quat, Vec3) {
         if skel.compressed {
             let (.., at, n) = crate::anim::anmc::clip_header(skel.clips, s.at);
@@ -1470,17 +1559,74 @@ impl<'a> Mesh<'a> {
         lerp_trs(a, b, s.k)
     }
 
-    /// Smooth skinning data present (`SKW2`)?
+    /// Smooth skinning data present (`SKW2`, or `SKW4`)?
     pub fn has_blend(&self) -> bool {
-        self.blend.is_some()
+        self.blend.is_some() || self.has_wide_skin()
     }
 
-    /// Second joint and its weight (0..1) for vertex `i`, if blended.
+    /// Four-weight skinning data present (`SKW4`, the PC and Web tier)?
+    /// Always `false` in a console build, which refuses the section.
+    #[inline]
+    pub fn has_wide_skin(&self) -> bool {
+        !cfg!(any(target_os = "none", target_os = "horizon")) && self.wide.is_some()
+    }
+
+    /// Second joint and its weight (0..1) for vertex `i`, if blended by
+    /// `SKW2`. A four-weight mesh answers `None` here: read it with
+    /// [`influences`](Self::influences).
     #[inline]
     pub fn blend_of(&self, i: usize) -> Option<(usize, f32)> {
         let b = self.blend?;
         let w = b[i * 2 + 1];
         (w != 0).then(|| (b[i * 2] as usize, w as f32 * (1.0 / 255.0)))
+    }
+
+    /// Vertex `i`'s `SKW2` record as baked: (second joint, weight byte).
+    /// `None` without `SKW2` (and on a four-weight mesh).
+    #[inline]
+    pub fn blend_raw(&self, i: usize) -> Option<[u8; 2]> {
+        let b = self.blend?;
+        Some([b[i * 2], b[i * 2 + 1]])
+    }
+
+    /// Vertex `i`'s `SKW4` record as baked: three joints, then their three
+    /// weight bytes. `None` without `SKW4`. What the GPU path uploads, so
+    /// its weights are the CPU path's own bytes.
+    #[inline]
+    pub fn wide_raw(&self, i: usize) -> Option<[u8; 6]> {
+        if !self.has_wide_skin() {
+            return None;
+        }
+        let w = self.wide?;
+        let r = &w[i * 6..i * 6 + 6];
+        Some([r[0], r[1], r[2], r[3], r[4], r[5]])
+    }
+
+    /// The joints that move vertex `i` and their weights, whatever the
+    /// skinning: rigid `[(joint, 1), ..]`, `SKW2` two, `SKW4` up to four.
+    /// Unused slots are `(0, 0.0)`; the weights sum to 1 (to within the
+    /// byte steps of 1/255). A static mesh answers joint 0, weight 1. The
+    /// GPU path packs the same bytes, so both read the same weights.
+    #[inline]
+    pub fn influences(&self, i: usize) -> [(usize, f32); MAX_SKIN_WEIGHTS] {
+        const K: f32 = 1.0 / 255.0;
+        let j0 = self.joint_of(i);
+        if self.has_wide_skin()
+            && let Some(w) = self.wide
+        {
+            let r = &w[i * 6..i * 6 + 6];
+            let w0 = 255 - (r[3] as u32 + r[4] as u32 + r[5] as u32);
+            return [
+                (j0, w0 as f32 * K),
+                (r[0] as usize, r[3] as f32 * K),
+                (r[1] as usize, r[4] as f32 * K),
+                (r[2] as usize, r[5] as f32 * K),
+            ];
+        }
+        match self.blend_of(i) {
+            Some((j2, w)) => [(j0, 1.0 - w), (j2, w), (0, 0.0), (0, 0.0)],
+            None => [(j0, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)],
+        }
     }
 
     /// Joint driving vertex `i` (0 for static meshes).
@@ -1500,10 +1646,13 @@ impl<'a> Mesh<'a> {
     /// transforms, for tools that measure a pose (foot contact, bounds,
     /// a pose baked into a static mesh). Static meshes return the bind
     /// position.
-    pub fn posed_position(&self, i: usize, joints: &[Mat34; MAX_JOINTS], count: usize) -> Vec3 {
+    pub fn posed_position(&self, i: usize, joints: &[Mat34], count: usize) -> Vec3 {
         let p = self.position(i);
         if count == 0 || self.skeleton.is_none() {
             return p;
+        }
+        if self.has_wide_skin() {
+            return skin_wide_point(joints, count, &self.influences(i), p);
         }
         let a = joints[self.joint_of(i).min(count - 1)].transform_point(p);
         match self.blend_of(i) {
@@ -1515,10 +1664,13 @@ impl<'a> Mesh<'a> {
 
     /// Normal `i` under `joints` (rotated like the T&L does; not
     /// renormalized).
-    pub fn posed_normal(&self, i: usize, joints: &[Mat34; MAX_JOINTS], count: usize) -> Vec3 {
+    pub fn posed_normal(&self, i: usize, joints: &[Mat34], count: usize) -> Vec3 {
         let n = self.normal(i);
         if count == 0 || self.skeleton.is_none() {
             return n;
+        }
+        if self.has_wide_skin() {
+            return skin_wide_dir(joints, count, &self.influences(i), n);
         }
         let a = joints[self.joint_of(i).min(count - 1)].transform_dir(n);
         match self.blend_of(i) {
@@ -1531,6 +1683,43 @@ impl<'a> Mesh<'a> {
     fn joint_of_first(&self, j: usize) -> Option<usize> {
         (0..self.vertex_count).find(|&i| self.joint_of(i) == j)
     }
+}
+
+/// A point under four weighted joints: the sum of each joint's matrix on
+/// the point, by weight (`SKW4`). The oracle the GPU's vertex stage matches
+/// (`shaders_tnl.wgsl`'s `skin_wide`). A weight of 0 is skipped; a joint
+/// past `count` stands in as the last one, like [`Mesh::posed_position`].
+#[inline]
+pub(crate) fn skin_wide_point(
+    mats: &[Mat34],
+    count: usize,
+    inf: &[(usize, f32); MAX_SKIN_WEIGHTS],
+    p: Vec3,
+) -> Vec3 {
+    let mut out = Vec3::ZERO;
+    for &(j, w) in inf {
+        if w != 0.0 {
+            out += mats[j.min(count - 1)].transform_point(p) * w;
+        }
+    }
+    out
+}
+
+/// [`skin_wide_point`] for a direction (a normal; not renormalized).
+#[inline]
+pub(crate) fn skin_wide_dir(
+    mats: &[Mat34],
+    count: usize,
+    inf: &[(usize, f32); MAX_SKIN_WEIGHTS],
+    d: Vec3,
+) -> Vec3 {
+    let mut out = Vec3::ZERO;
+    for &(j, w) in inf {
+        if w != 0.0 {
+            out += mats[j.min(count - 1)].transform_dir(d) * w;
+        }
+    }
+    out
 }
 
 /// Perspective camera. World space is Y-up, **left-handed** (+X right,
@@ -2767,6 +2956,11 @@ pub fn rsp_rigid_check(mesh: &Mesh) -> Result<(), RspReject> {
     if mesh.joint_count() == 0 || mesh.has_blend() {
         return Err(RspReject::Blended);
     }
+    // A wide skeleton (the PC and Web tier, issue #178) has more joints
+    // than the console's parts table: it stays on the CPU T&L.
+    if mesh.joint_count() > MAX_JOINTS {
+        return Err(RspReject::Skinned);
+    }
     if mesh.has_uvs() {
         return Err(RspReject::TexturedMesh);
     }
@@ -3532,9 +3726,9 @@ pub fn tessellate(
 /// 64 KB).
 pub struct TnlScratch {
     tri: TriScratch,
-    skin: [Mat34; MAX_JOINTS],
-    world: [Mat34; MAX_JOINTS],
-    viewm: [Mat34; MAX_JOINTS],
+    skin: [Mat34; POSE_JOINTS],
+    world: [Mat34; POSE_JOINTS],
+    viewm: [Mat34; POSE_JOINTS],
 }
 
 impl TnlScratch {
@@ -3547,9 +3741,9 @@ impl TnlScratch {
                 poly_b: [NO_VERT; MAX_POLY],
                 stack: [[NO_VERT; 3]; SPLIT_STACK],
             },
-            skin: [Mat34::IDENTITY; MAX_JOINTS],
-            world: [Mat34::IDENTITY; MAX_JOINTS],
-            viewm: [Mat34::IDENTITY; MAX_JOINTS],
+            skin: [Mat34::IDENTITY; POSE_JOINTS],
+            world: [Mat34::IDENTITY; POSE_JOINTS],
+            viewm: [Mat34::IDENTITY; POSE_JOINTS],
         }
     }
 }
@@ -3662,7 +3856,14 @@ pub fn tessellate_with(
     if mesh.joint_count() == 0 {
         // Static mesh: one "joint" (the model matrix) and no joint arrays —
         // the common case stays as cheap as before skeletons existed.
-        tessellate_joints::<false, false>(mesh, &[*model], &[mv], &setup, &mut scratch.tri, emit)
+        tessellate_joints::<false, false, false>(
+            mesh,
+            &[*model],
+            &[mv],
+            &setup,
+            &mut scratch.tri,
+            emit,
+        )
     } else {
         // Only the first `joints` matrices are written (pose included) and
         // read.
@@ -3673,13 +3874,18 @@ pub fn tessellate_with(
         }
         let (world, viewm) = (&scratch.world[..joints], &scratch.viewm[..joints]);
         let tri = &mut scratch.tri;
-        if mesh.has_blend() {
-            tessellate_joints::<true, true>(mesh, world, viewm, &setup, tri, emit)
+        if mesh.has_wide_skin() {
+            tessellate_joints::<true, true, true>(mesh, world, viewm, &setup, tri, emit)
+        } else if mesh.has_blend() {
+            tessellate_joints::<true, true, false>(mesh, world, viewm, &setup, tri, emit)
         } else {
-            tessellate_joints::<true, false>(mesh, world, viewm, &setup, tri, emit)
+            tessellate_joints::<true, false, false>(mesh, world, viewm, &setup, tri, emit)
         }
     }
 }
+
+/// An unused `influences` (the paths without four weights never read it).
+const NO_INFLUENCE: [(usize, f32); MAX_SKIN_WEIGHTS] = [(0, 0.0); MAX_SKIN_WEIGHTS];
 
 /// Per-draw constants shared by the static and skinned paths.
 struct Setup<'a> {
@@ -3819,13 +4025,15 @@ impl Setup<'_> {
 /// recomputing (same inputs, same operations).
 const VCACHE: usize = 32;
 
-/// `SKINNED` / `SMOOTH` are const parameters so the static and rigid paths
-/// compile without any per-vertex joint or blend lookup. Out of line: each
+/// `SKINNED` / `SMOOTH` / `WIDE` are const parameters so the static and
+/// rigid paths compile without any per-vertex joint or blend lookup; `WIDE`
+/// (four weights, `SKW4`) is only ever true on the PC and the Web, and a
+/// console build never instantiates it. Out of line: each
 /// path is its own function, so the static one (most draws) stays compact
 /// in the N64's 16 KB instruction cache instead of being one 60 KB body
 /// with the skinned paths.
 #[inline(never)]
-fn tessellate_joints<const SKINNED: bool, const SMOOTH: bool>(
+fn tessellate_joints<const SKINNED: bool, const SMOOTH: bool, const WIDE: bool>(
     mesh: &Mesh,
     world: &[Mat34],
     viewm: &[Mat34],
@@ -3859,11 +4067,27 @@ fn tessellate_joints<const SKINNED: bool, const SMOOTH: bool>(
         verts += 1;
         let j = joint(i);
         let local = mesh.position(i);
-        let mut p = viewm[j].transform_point(local);
-        let blend = if SMOOTH { mesh.blend_of(i) } else { None };
-        if let Some((j2, w)) = blend {
-            let p2 = viewm[j2].transform_point(local);
-            p = p + (p2 - p) * w;
+        // Four weights: the sum over the vertex's joints; else the rigid
+        // joint, blended toward a second one when `SKW2` says so.
+        let inf = if WIDE {
+            mesh.influences(i)
+        } else {
+            NO_INFLUENCE
+        };
+        let mut p;
+        let blend = if SMOOTH && !WIDE {
+            mesh.blend_of(i)
+        } else {
+            None
+        };
+        if WIDE {
+            p = skin_wide_point(viewm, viewm.len(), &inf, local);
+        } else {
+            p = viewm[j].transform_point(local);
+            if let Some((j2, w)) = blend {
+                let p2 = viewm[j2].transform_point(local);
+                p = p + (p2 - p) * w;
+            }
         }
         let col = match s.params.shading {
             Shading::Flat => Color::WHITE,
@@ -3877,10 +4101,15 @@ fn tessellate_joints<const SKINNED: bool, const SMOOTH: bool>(
             }
             Shading::Gouraud => {
                 let nl = mesh.normal(i);
-                let mut n = world[j].transform_dir(nl);
-                if let Some((j2, w)) = blend {
-                    n = n + (world[j2].transform_dir(nl) - n) * w;
-                }
+                let n = if WIDE {
+                    skin_wide_dir(world, world.len(), &inf, nl)
+                } else {
+                    let mut n = world[j].transform_dir(nl);
+                    if let Some((j2, w)) = blend {
+                        n = n + (world[j2].transform_dir(nl) - n) * w;
+                    }
+                    n
+                };
                 s.shade(s.base_color(mesh, i), n.normalized(), p.z)
             }
         };
@@ -3928,6 +4157,9 @@ fn tessellate_joints<const SKINNED: bool, const SMOOTH: bool>(
             let p: [Vec3; 3] = core::array::from_fn(|k| {
                 let i = idx[k];
                 let local = mesh.position(i);
+                if WIDE {
+                    return skin_wide_point(world, world.len(), &mesh.influences(i), local);
+                }
                 let a = world[joint(i)].transform_point(local);
                 match if SMOOTH { mesh.blend_of(i) } else { None } {
                     Some((j2, w)) => a + (world[j2].transform_point(local) - a) * w,
@@ -5506,7 +5738,7 @@ pub(crate) mod tests {
     fn too_many_joints_is_an_error() {
         let mut blob = cube_tmdl();
         let mut skel = std::vec::Vec::new();
-        skel.extend_from_slice(&((MAX_JOINTS + 1) as u32).to_le_bytes());
+        skel.extend_from_slice(&((POSE_JOINTS + 1) as u32).to_le_bytes());
         section(&mut blob, b"SKEL", &skel);
         assert_eq!(
             Mesh::from_tmdl(&blob).unwrap_err(),

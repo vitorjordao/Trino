@@ -156,9 +156,10 @@ pub use render::{
     SpriteId, SpriteParams, SubmeshSurface, TexFilter, TextAlign, TextParams, Transform3,
 };
 pub use render3d::{
-    Camera3, ClipInfo, DEFAULT_LIGHT, Fog, Light, MAX_JOINTS, MAX_SUBMESHES, Mesh, MeshError,
-    MeshLayout, NO_MATERIAL, PcGpuReject, Rim, RspReject, ScreenTri, Submesh, SurfaceScratch,
-    SurfaceVert, TnlContext, TnlScratch, TnlStats, tessellate, tessellate_surface, tessellate_with,
+    Camera3, ClipInfo, DEFAULT_LIGHT, Fog, Light, MAX_CONSOLE_WEIGHTS, MAX_JOINTS, MAX_JOINTS_WIDE,
+    MAX_SKIN_WEIGHTS, MAX_SUBMESHES, Mesh, MeshError, MeshLayout, NO_MATERIAL, POSE_JOINTS,
+    PcGpuReject, Rim, RspReject, ScreenTri, Submesh, SurfaceScratch, SurfaceVert, TnlContext,
+    TnlScratch, TnlStats, tessellate, tessellate_surface, tessellate_with,
 };
 pub use replay::{Recorder, Replay, ReplayError, StateHasher};
 pub use rng::Rng;

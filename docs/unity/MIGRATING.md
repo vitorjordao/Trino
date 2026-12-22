@@ -44,7 +44,7 @@ code translates, and how far the result is from the original.
 | Scenes and prefabs | `scenes/*.scene.ron`, `prefabs/*.prefab.ron` | **Today** out of Unity, as a neutral export (step 3.2); into Trino's files is **not yet** as a tool ([#173](https://github.com/vitorjordao/Trino/issues/173)); **by hand** for small scenes |
 | Inspector fields on scene objects | `props` on the entity: a kind and typed fields, references to other entities | **Today**, by hand in the RON ([#174](https://github.com/vitorjordao/Trino/issues/174)); the Inspector is **not yet** ([#175](https://github.com/vitorjordao/Trino/issues/175)) |
 | FBX models | glTF baked to TMDL | **Today**; several materials per model with `submeshes = true` ([#177](https://github.com/vitorjordao/Trino/issues/177), up to 8); set `mirror_x = true` in the manifest so glTF matches the left-handed world |
-| Skinned characters | Rigid skeleton, or smooth skinning with 2 weights | **Today** up to 32 joints; more is **not yet** ([#178](https://github.com/vitorjordao/Trino/issues/178)) |
+| Skinned characters | Rigid skeleton, or smooth skinning with 2 weights | Up to 32 joints on every target; **up to 128 joints and 4 weights on the PC and the Web** (`skinning = "smooth4"`, [ADR 0055](../adr/0055-skeleton-tier.md)) |
 | Animator Controllers | `assets/anim/*.anim.ron` graphs | **By hand** |
 | Humanoid clips | Clips of the model's own skeleton | The Unity export samples every bone (step 3.2); into the model's clips is **not yet** as a tool ([#173](https://github.com/vitorjordao/Trino/issues/173)) |
 | Bones moved from code, arm IK | Foot IK only | **Not yet** ([#179](https://github.com/vitorjordao/Trino/issues/179)) |
@@ -245,7 +245,7 @@ Limits to plan for:
 | Unity | Trino today | Do |
 |---|---|---|
 | Several materials on one mesh | Submeshes: one range per glTF material, up to 8, each with its own texture and surface | `submeshes = true` and `textures = { .. }` on the model in the manifest, `materials: [..]` on the entity's `model`, in the order of the mesh's material slots (`cargo xtask model inspect` lists them) |
-| 4 bone weights, any bone count | 32 joints; each vertex follows one, or 2 with `skinning = "smooth"` | Reduce the rig, or wait for the PC/Web tier ([#178](https://github.com/vitorjordao/Trino/issues/178)) |
+| 4 bone weights, any bone count | 32 joints; each vertex follows one, or 2 with `skinning = "smooth"`. On the PC and the Web: 128 joints and 4 weights (`skinning = "smooth4"`) | For the N64 and the 3DS reduce the rig (a `platforms` variant, ADR 0009); the console bake of a bigger one refuses with the model, the limit and the variant key |
 | Meshes built from code in the Editor | Nothing reads them | The Unity export holds them as geometry (step 3.2); into a model is **not yet** ([#173](https://github.com/vitorjordao/Trino/issues/173)) |
 | Empties used as sockets | Lost at the bake | Keep their offsets in a table ([#180](https://github.com/vitorjordao/Trino/issues/180)) |
 | Blend shapes | None | Bake to clips, or drop |

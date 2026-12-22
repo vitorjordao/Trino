@@ -114,6 +114,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0051](adr/0051-fixed-step-and-seeded-rng.md) | A fixed-step accumulator (`FixedStep`, integer microseconds, capped catch-up, an `alpha` for drawing) and a seeded SplitMix64 `Rng` for ported simulations |
 | [0052](adr/0052-core-math-curves-gradients.md) | Core math for ports: quaternions and Euler orders, scalar helpers, keyframe `Curve`s and color `Gradient`s; f32-exact trig beside the coarse one |
 | [0053](adr/0053-scene-props.md) | Scene props: typed game data on entities (a kind and fields, with references to other entities), a separate TSCN section (v10, only for scenes that have props) and the same bytes as a Rust table |
+| [0059](adr/0059-tmdl-submeshes.md) | Submeshes: several materials per model (TMDL `SUBM`, up to 8 index ranges with their own texture, a draw per range on every platform, `ModelParams::submesh`, `Renderer::draw_model_submeshes`, TSCN v12 surfaces, the manifest's `submeshes = true`) |
 
 ## Plans and history
 

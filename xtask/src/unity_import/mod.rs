@@ -148,6 +148,12 @@ type Plan = BTreeMap<String, Vec<u8>>;
 /// The whole import. The report says what happened; an `Err` is a run that
 /// could not start (a bad export, a bad rules file).
 pub fn import(args: &Args) -> Result<Report, String> {
+    if !args.project.join("trino.toml").is_file() {
+        return Err(format!(
+            "{} is not a Trino project (no trino.toml): give --project <dir>, or run from the project's folder",
+            args.project.display()
+        ));
+    }
     if !args.export.is_dir() {
         return Err(format!("{} is not a folder", args.export.display()));
     }
@@ -433,7 +439,13 @@ pub fn import(args: &Args) -> Result<Report, String> {
     plan.insert(INDEX.to_string(), index.into_bytes());
 
     let mut report = sh.report;
-    write_plan(&args.project, &plan, &old_index, &mut report)?;
+    // An import with an error writes nothing: a half-written project is
+    // worse than none.
+    if report.errors() == 0 {
+        write_plan(&args.project, &plan, &old_index, &mut report)?;
+    } else {
+        report.not_written = true;
+    }
     Ok(report)
 }
 

@@ -13,14 +13,14 @@ cargo xtask unity import <export-dir> [--project <dir>] [--rules <file.ron>]
 | Option | What |
 |---|---|
 | `<export-dir>` | The export. It is validated first (`check-export`'s groups); an invalid export is refused with the reason |
-| `--project <dir>` | The Trino project to write into (default: `$TRINO_PROJECT`, else the current folder). It needs a `trino.toml` for `scene check` and `physics check` to read it afterwards, but the import does not |
+| `--project <dir>` | The Trino project to write into (default: `$TRINO_PROJECT`, else the current folder). It must have a `trino.toml` (the import refuses a folder that is not a project, so a run from the wrong folder writes nothing) |
 | `--rules <file.ron>` | What each of your own classes becomes ([the rules file](#the-rules-file)) |
 | `--strict` | A class with no rule fails the import (exit code 1) |
 | `--json` | The report as JSON on stdout |
 | `--plant <entity>=<mm>` | A self-test of the audit: moves one entity (a name path such as `Parent/Child`) by that many millimetres, runs the audit, **writes nothing** |
 
 The exit code is 0 when the report has no error: an audit failure, a manifest clash, more
-collision layers than the engine has, `--strict` with unmapped classes.
+collision layers than the engine has, `--strict` with unmapped classes. **An import with an error writes nothing.**
 
 ## What it writes
 

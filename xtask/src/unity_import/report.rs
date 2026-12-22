@@ -66,6 +66,8 @@ pub struct Report {
     /// Counts of what was made, by name (`scenes`, `prefabs`, `models`...).
     pub counts: BTreeMap<&'static str, usize>,
     seen: std::collections::BTreeSet<Item>,
+    /// An error stopped the run before anything was written.
+    pub not_written: bool,
 }
 
 impl Report {
@@ -182,6 +184,9 @@ impl Report {
 
     /// The summary of what a run did to the disk.
     pub fn disk_text(&self) -> String {
+        if self.not_written {
+            return "nothing written: the import has errors".to_string();
+        }
         format!(
             "{} file(s) written, {} unchanged, {} removed",
             self.written.len(),

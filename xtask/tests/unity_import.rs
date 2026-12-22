@@ -635,3 +635,32 @@ fn static_meshes_sharing_a_material_and_a_cell_get_a_merge_proposal() {
     );
     assert!(report.contains("meshes,"), "{report}");
 }
+
+#[test]
+fn an_import_with_an_error_writes_nothing_and_a_folder_without_trino_toml_is_refused() {
+    // A name the project declares itself clashes with a generated one.
+    let p = project("clash");
+    std::fs::create_dir_all(p.join("assets")).unwrap();
+    std::fs::write(
+        p.join("assets/manifest.toml"),
+        "version = 1\n\n[models.cube]\nfile = \"models/cube.glb\"\n",
+    )
+    .unwrap();
+    let o = import(&fixture(), &p, &[]);
+    let s = out(&o);
+    assert!(!o.status.success(), "{s}");
+    assert!(s.contains("already declares models.cube"), "{s}");
+    assert!(s.contains("nothing written"), "{s}");
+    assert!(!p.join("scenes").exists() && !p.join("assets/shared").exists());
+
+    // No trino.toml: refused, so a run from the wrong folder writes nothing.
+    let bare = root()
+        .join("target/test-projects")
+        .join(format!("unity-import-bare-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&bare);
+    std::fs::create_dir_all(&bare).unwrap();
+    let o = import(&fixture(), &bare, &[]);
+    assert!(!o.status.success());
+    assert!(out(&o).contains("not a Trino project"), "{}", out(&o));
+    assert_eq!(std::fs::read_dir(&bare).unwrap().count(), 0);
+}

@@ -111,11 +111,16 @@ fn grid_slot(x: usize, y: usize) -> u8 {
     ((x / 4 + y / 4) % 5) as u8
 }
 
-/// `blob` with a `SLOT` section (one color slot per vertex) appended.
+/// `blob` with a `SLOT` section (one color slot per vertex) appended, and
+/// trimmed to its size.
 fn with_slots(mut blob: Vec<u8>, slots: &[u8]) -> Vec<u8> {
     blob.extend_from_slice(b"SLOT");
     blob.extend_from_slice(&(slots.len() as u32).to_le_bytes());
     blob.extend_from_slice(slots);
+    // The blob stays registered while the palette checks clone it (the
+    // oracle's `to_vec`): its doubling slack is heap the base N64's last
+    // free block cannot spare (a 10 KB blob held 16 KB).
+    blob.shrink_to_fit();
     blob
 }
 

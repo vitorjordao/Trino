@@ -338,6 +338,24 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — ribbons: lines, trails and ropes over dynamic meshes (2026-12-21, branch `feat/ribbon`, GitHub #192, ADR 0054)
+
+| Item | Evidence |
+|---|---|
+| `trino_core::ribbon`: `RibbonWriter` over the game's slices, `RibbonStyle` (width `Curve`, color `Gradient`, `Alignment::{View, ViewDirection, Local}`, mitered or round corners, flat or round ends, `UvMode`), the `Strand` trait | `core/tests/ribbon.rs`: hand-computed quads, miters, arcs and caps, the worst-case size check and its refusal that leaves the writer unchanged, 400 wild strands that always pass `DynamicMesh::check` |
+| `Trail<N>` (lifetime, minimum vertex distance, `emitting`, `clear`, `Along::{Length, Age}`) and `Rope<N>` (Verlet, pinned ends, a free end) | `core/tests/ribbon.rs` (expiry, ring overflow, wild `dt`, sag and segment length, taut line, a hanging end, bit-equal reruns) |
+| A golden of each, drawn with back faces culled, and the CPU/GPU oracle | `platform-pc/tests/ribbon.rs`: `tests/golden/pc/ribbon_{trail,rope,line}.png`, pixel probes derived from the geometry, no new GPU buffer once a trail is full; flipping the index order fails four of the six tests |
+| Vertex count inside `Caps::max_dynamic_vertices` on every target | `the_vertex_count_stays_inside_what_each_target_takes`: the consoles' 0 refuses every strand, the PC and the Web take exactly what the worst case allows |
+| The `ribbon` self-test step: `RIBBON_HASH` recorded on the PC, the writer's cap per target | `castle64::selftest::ribbon`, `engine_checks` on the native, N64 and 3DS profiles; Azahar and the browsers by `cargo xtask test 3ds\|web` |
+| Cookbook recipe (look, trail, rope) copied from the step's own code by `doc_snippets`; `MIGRATING.md` row for `LineRenderer` and `TrailRenderer` | `doc_snippets`, `feature_matrix` |
+
+Not done (ADR 0054 › Out of scope): a closed loop, Unity's per-segment UV modes, bevel joins past
+the miter limit, shadows. A trail does not break by itself when `emitting` comes back on or the
+object teleports (call `clear`). The consoles draw no dynamic meshes, so ribbons draw there when
+the console path of ADR 0042 §4 does; the `ribbon` step is left out of the N64 ROM (heap).
+
+---
+
 ## Done — scene props: typed game data on entities, with references (2026-12-21, branch `feat/scene-props`, GitHub #174, ADR 0053)
 
 - **Authoring:** `props: Some((kind, fields))` on scene entities and prefab parts; nine types and

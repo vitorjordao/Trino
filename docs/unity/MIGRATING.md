@@ -52,6 +52,7 @@ code translates, and how far the result is from the original.
 | Custom shaders, Shader Graph | Material fields, or baked textures | **By hand**, case by case (step 3.5) |
 | Baked lighting, light probes | None | Redo with vertex colors, or keep the look real time |
 | Point and spot lights in scenes | `set_local_lights` from code | Scene component and spots are **not yet** ([#176](https://github.com/vitorjordao/Trino/issues/176)) |
+| `LineRenderer`, `TrailRenderer`, a rope you move every frame | `RibbonWriter` over a dynamic mesh, with `Trail` and `Rope` for the moving ones ([ADR 0054](../adr/0054-ribbons.md)) | **Today** on the PC and the Web ([#192](https://github.com/vitorjordao/Trino/issues/192)); the consoles draw no dynamic meshes, so draw billboards along the trail's points there |
 | Box, sphere, capsule, mesh colliders | The same shapes | **Today**; a rotated box collides as its bounding box ([#181](https://github.com/vitorjordao/Trino/issues/181)) |
 | Rigidbody player | A character controller (a box), or your own mover over shape casts | **Today** |
 | Rigidbody dynamics, joints, cloth | None | Simulate the few you need in the game |

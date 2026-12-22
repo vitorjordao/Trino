@@ -19,7 +19,8 @@ exists? [FEATURES.md](FEATURES.md).
 [Localizer](#translate-with-localizer) · [per platform](#behave-differently-per-platform) ·
 [fixed step](#run-a-simulation-at-a-fixed-step) · [timers and sequences](#timers-and-sequences-as-data-what-a-coroutine-becomes) ·
 [checkpoints](#a-checkpoint-is-a-copy-of-plain-state) ·
-[a curve and a gradient](#shape-a-value-over-time-with-a-curve-and-a-gradient)
+[a curve and a gradient](#shape-a-value-over-time-with-a-curve-and-a-gradient) ·
+[a trail, a line or a rope](#draw-a-trail-a-line-or-a-rope)
 
 ---
 
@@ -38,6 +39,7 @@ exists? [FEATURES.md](FEATURES.md).
 | a sprite that faces the camera in the world (coins, smoke) | `draw_billboard`, `ParticleSystem` | z-tested and fogged; on the N64 a billboard is far cheaper than a 3D mesh |
 | a far object at almost no cost | a LOD chain ending in an impostor (`model.lod`) | one billboard per view, baked by the engine |
 | geometry the game writes every frame | `draw_mesh` (`DynamicMesh`) | PC and Web only for now (`Caps::max_dynamic_vertices` is 0 on the consoles) |
+| a sword swipe, a comet tail, a rope, a laser (`LineRenderer`, `TrailRenderer`) | `RibbonWriter` + `Trail` / `Rope`, then `draw_mesh` | a width curve and a gradient along the strand, camera-facing or flat, round corners and ends, no allocation per frame; PC and Web only, like every dynamic mesh |
 | a mirror or a stadium screen | `begin_target` / `end_target` | PC and Web only for now (`Caps::max_targets`) |
 | bloom, a tonemap, a grading LUT | `set_post` (+ `grading` on assets for the consoles) | the Full tier on the PC and the Web, baked into colors on the consoles |
 | lamps, torches | `LocalLight` + `set_local_lights` each frame | per pixel on the PC, per vertex on the consoles (2 on the N64) |
@@ -962,3 +964,79 @@ you wrote by hand (the RON path runs it for you). A `ParticleLook` with `None` f
 leaves that side to the emitter's linear `size` and `color` ranges, so an effect baked
 before curves existed draws as it did. Rotations come with the same promise: see
 [Quaternion and scalar helpers](unity/MIGRATING.md) for the Unity names.
+
+### Draw a trail, a line or a rope
+
+A sword swipe, a comet's tail, a grappling rope and a laser are all a list of points in
+space drawn as a strip of quads: a width that changes along it, a color that fades, the
+flat side turned to the camera. `RibbonWriter` writes that strip into vertex and index
+slices you own (no allocation, so nothing is reclaimed per frame) and hands back the
+`DynamicMesh` for `draw_mesh`. The look is data, like a particle's: a `Curve` for the width
+and a `Gradient` for the color, both read from 0 at the first point to 1 at the last.
+
+<!-- snippet: examples/castle64/src/selftest.rs#cookbook-ribbon-look -->
+```rust
+// A trail's look: the width falls along it (full at the head, a thread
+// at the tail), the color goes through a gradient, and the flat side
+// turns to the camera.
+let mut style = RibbonStyle::new(Alignment::view(&camera));
+style.width = Curve::new(&RIBBON_WIDTH_KEYS, Wrap::Clamp, Wrap::Clamp);
+style.width_scale = 0.4;
+style.color = Gradient::new(&SPARK_COLORS, &SPARK_ALPHAS, GradientMode::Blend);
+style.cap_vertices = 3;
+```
+
+`Alignment::View { eye }` turns each segment to a camera at `eye`, `ViewDirection` takes one
+direction for an orthographic or 2.5D camera, and `Local { normal }` lays the ribbon flat in
+a plane. `corner_vertices` and `cap_vertices` round the corners and the ends (0 mitres the
+corners and leaves the ends flat), and `UvMode::Tile(len)` repeats a texture every `len`
+units (`DynamicMesh::textured` binds it). A `Trail` follows one moving point: call `update`
+once a frame, and the writer turns it into a ribbon:
+
+<!-- snippet: examples/castle64/src/selftest.rs#cookbook-ribbon-trail -->
+```rust
+// The trail follows a point: it keeps a position every 0.1 units, for
+// 0.6 seconds each.
+let mut trail = Trail::<32>::new(TrailConfig {
+    lifetime: 0.6,
+    min_vertex_distance: 0.1,
+    emitting: true,
+    along: Along::Age,
+});
+for frame in 0..40 {
+    trail.update(1.0 / 60.0, comet(frame));
+}
+// Write it into the game's buffers, within what the target draws;
+// `draw_mesh` takes what the writer wrote.
+let mut writer = RibbonWriter::new(&mut vertices, &mut indices).with_max_vertices(max_vertices);
+writer.strand(&trail, &style).map_err(refused)?;
+```
+
+`set_emitting(false)` lets the trail run out, `clear()` empties it (call it when the point
+teleports, or the trail draws a line across the jump), and `Along::Length` reads the curve
+and gradient along the trail's length instead of its age. A rope is the same call over a
+`Rope`, whose points a Verlet step moves between pinned ends:
+
+<!-- snippet: examples/castle64/src/selftest.rs#cookbook-ribbon-rope -->
+```rust
+// A rope of twelve points and eleven segments, 3 units long, pinned to an
+// anchor and to a hook the game moves; gravity does the rest.
+let anchor = Vec3::new(0.0, 2.0, 0.0);
+let mut rope = Rope::<12>::new(anchor, hook_at(0), 3.0, RopeConfig::DEFAULT);
+for frame in 0..60 {
+    let gravity = Vec3::new(0.0, -9.8, 0.0);
+    rope.step(1.0 / 60.0, gravity, Some(anchor), Some(hook_at(frame)));
+}
+// Several strands share one writer, so they share one `draw_mesh`.
+writer.strand(&rope, &style).map_err(refused)?;
+```
+
+Every strand is checked at its worst case first (`RibbonStyle::max_counts(points)` tells you
+how big the buffers must be) and refused whole when it doesn't fit, or when the target draws
+no dynamic meshes: `with_max_vertices(caps.max_dynamic_vertices)` makes the writer say so
+on the consoles, where a game draws billboards along the trail's points instead. Draw with
+`renderer.draw_mesh(&writer.mesh(), &Mat34::IDENTITY, &params)`, positions in world space
+and the eye too; a translucent gradient wants `Shading::Unlit`, and `double_sided: true` if
+the ribbon can be seen from behind (a `Local` one can). Step a rope from the
+[fixed step](#run-a-simulation-at-a-fixed-step) for the same bits at any frame rate. See
+[ADR 0054](adr/0054-ribbons.md).

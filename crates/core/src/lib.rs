@@ -65,6 +65,7 @@ pub mod quality;
 pub mod render;
 pub mod render3d;
 pub mod replay;
+pub mod ribbon;
 pub mod rng;
 pub mod rumble;
 pub mod save;
@@ -161,6 +162,10 @@ pub use render3d::{
     TnlStats, tessellate, tessellate_surface, tessellate_with,
 };
 pub use replay::{Recorder, Replay, ReplayError, StateHasher};
+pub use ribbon::{
+    Alignment, Along, RibbonError, RibbonStyle, RibbonWriter, Rope, RopeConfig, Strand, Trail,
+    TrailConfig, UvMode,
+};
 pub use rng::Rng;
 pub use rumble::{DutyCycle, HostedRumble, Rumble, RumbleSupport};
 pub use scene::{

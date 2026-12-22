@@ -192,6 +192,10 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   `draw_model_matrix` (hierarchies) on all three targets — `ModelParams` is the
   per-draw surface: tint (locked doors, glow pulses — no separate baked meshes),
   emissive, `Shading::{Gouraud, Flat, Unlit}`, double-sided, animation pose.
+  `Camera3` also carries an `up` vector (roll: `Camera3::rolled`, honored by every backend
+  through the view matrix) and a `near` plane (0.025..1.0, default 0.05; any other value keeps
+  every draw off the N64's RSP, `RspReject::CustomNear`), and `world_to_screen(point, screen)`
+  is the T&L's own projection for HUD markers (ADR 0054).
   Meshes outside the frustum are culled whole from a baked bounding sphere; a
   per-draw vertex cache transforms/lights shared vertices once (CPU cost is
   tracked by `xtask/tests/bench_tnl.rs`). Strict mode enforces
@@ -3057,6 +3061,11 @@ cargo test --workspace
 - Rotations are **degrees** in RON files and **radians** in `trino_core`. The core's
   sin/cos/atan2 are fast approximations (deterministic across consoles); never
   round-trip authored values through them in tools (the gizmo uses std math).
+- `Camera3` grows too: build it with `Camera3 { eye, target, fov_y, ..Camera3::DEFAULT }`
+  (`..Camera3::default()` in non-const code), never a bare literal. The near plane is
+  `TnlContext::near()`, **not** the `NEAR` constant: a new clip, cull or z-buffer value reads
+  the context (and the N64's RSP overlay bakes `NEAR_PLANE * 0x7FFF` in `rsp_trino.S`, so a
+  draw under another near plane must stay on the CPU, `rsp_band_check`).
 - `ModelParams` grows: construct it with `ModelParams::tinted(c)` or
   `ModelParams { .., ..ModelParams::DEFAULT }`, never a bare struct literal. Scene
   codegen (`crates/scene/src/codegen.rs`) still writes every field, so a new field goes

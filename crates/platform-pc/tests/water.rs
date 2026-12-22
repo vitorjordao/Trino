@@ -152,6 +152,7 @@ const CAMERA: Camera3 = Camera3 {
     eye: Vec3::new(0.0, 3.5, -6.0),
     target: Vec3::new(0.0, -0.3, 0.0),
     fov_y: 60.0 * core::f32::consts::PI / 180.0,
+    ..Camera3::DEFAULT
 };
 
 const SUN: Light = Light {
@@ -706,6 +707,7 @@ fn far_water_does_not_shimmer() {
         eye: Vec3::new(0.0, 2.0, -95.0),
         target: Vec3::new(0.0, 0.0, -40.0),
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let sea = ModelParams {
         gloss: 220,

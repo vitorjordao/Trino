@@ -84,7 +84,7 @@ pub fn to_rust_graded(
     );
     let _ = writeln!(
         out,
-        "pub const CAMERA: Camera3 = Camera3 {{\n    eye: Vec3::new({}, {}, {}),\n    target: Vec3::new({}, {}, {}),\n    fov_y: {},\n}};",
+        "pub const CAMERA: Camera3 = Camera3 {{\n    eye: Vec3::new({}, {}, {}),\n    target: Vec3::new({}, {}, {}),\n    fov_y: {},\n    ..Camera3::DEFAULT\n}};",
         f(cam.eye.x),
         f(cam.eye.y),
         f(cam.eye.z),

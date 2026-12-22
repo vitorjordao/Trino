@@ -125,6 +125,12 @@ pub fn engine_checks(
     } else {
         platform.log("TRINO_STEP:additive skipped (no read_pixel)\n");
     }
+    platform.log("TRINO_STEP:camera\n");
+    if camera(renderer)? {
+        platform.log("TRINO_STEP:camera probed roll, world_to_screen and near plane\n");
+    } else {
+        platform.log("TRINO_STEP:camera skipped (no read_pixel)\n");
+    }
     platform.log("TRINO_STEP:light terms\n");
     if light_terms(renderer)? {
         platform.log("TRINO_STEP:light terms probed sky, ground and rim\n");
@@ -267,6 +273,7 @@ pub fn trace(
         eye: Vec3::new(0.0, 0.0, -1.2),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     });
     renderer.set_light(&DEFAULT_LIGHT);
     renderer.draw_model(
@@ -687,6 +694,7 @@ pub fn texture_detail(renderer: &mut dyn Renderer) -> Result<bool, &'static str>
         eye: Vec3::new(0.0, 0.0, -1.2),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let view = camera.view();
     let half = camera.fov_y * 0.5;
@@ -843,6 +851,7 @@ fn formats_camera() -> Camera3 {
         eye: Vec3::new(0.0, 0.0, -3.0),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     }
 }
 
@@ -972,6 +981,7 @@ pub fn textured_3d(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
         eye: Vec3::new(0.0, 0.0, -1.2),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let params = ModelParams {
         shading: Shading::Unlit,
@@ -1092,6 +1102,7 @@ pub fn stereo(renderer: &mut dyn Renderer) -> Result<StereoProbe, &'static str> 
         eye: Vec3::new(0.0, 0.0, -STEREO_CONVERGENCE),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let flat = |c: Color| ModelParams {
         shading: Shading::Unlit,
@@ -1296,6 +1307,7 @@ pub fn dual_screen(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
         eye: Vec3::new(0.0, 0.0, -1.2),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let unlit = ModelParams {
         shading: Shading::Unlit,
@@ -1911,6 +1923,7 @@ pub fn billboards(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
         eye: Vec3::new(0.0, 0.0, -4.0),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let quad = |region: Rect| BillboardParams {
         size: Vec2::new(1.2, 1.2),
@@ -2621,6 +2634,7 @@ pub fn smooth_skin(renderer: &mut dyn Renderer) -> Result<(), &'static str> {
         eye: Vec3::new(0.1, 0.5, -2.0),
         target: Vec3::new(0.1, 0.5, 0.0),
         fov_y: 1.0,
+        ..Camera3::DEFAULT
     });
     renderer.draw_model(
         STRIP,
@@ -2655,6 +2669,7 @@ pub fn palette(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
         eye: Vec3::new(0.0, 0.0, -1.5),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let (red, blue) = ([230, 40, 40], [40, 60, 230]);
     let rgb = |c: [u8; 3]| Color::rgb(c[0], c[1], c[2]);
@@ -2771,6 +2786,7 @@ pub fn instancing(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
         eye: Vec3::new(0.0, 0.0, -2.0),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let (instances, palettes, params) = instancing_scene();
     let view = camera.view();
@@ -2897,6 +2913,7 @@ pub fn dynamic_mesh(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
         eye: Vec3::new(0.0, 0.0, -2.0),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let view = camera.view();
     let half = camera.fov_y * 0.5;
@@ -3038,6 +3055,7 @@ fn render_target_probe(renderer: &mut dyn Renderer) -> Result<TargetProbe, &'sta
         eye: Vec3::new(0.0, 0.0, -2.0),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let view = camera.view();
     let half = camera.fov_y * 0.5;
@@ -3207,6 +3225,7 @@ pub fn mipmaps(renderer: &mut dyn Renderer) -> Result<MipProbe, &'static str> {
         eye: Vec3::new(0.0, 0.0, -1.2),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let half = camera.fov_y * 0.5;
     let focal = cos(half) / sin(half) * screen.y * 0.5;
@@ -3315,6 +3334,7 @@ fn probe_camera() -> Camera3 {
         eye: Vec3::new(0.0, 0.0, -1.2),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     }
 }
 
@@ -3404,6 +3424,167 @@ pub fn additive(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
         .all(|c| c.r as u32 + c.g as u32 + c.b as u32 <= 3 * tol as u32)
     {
         return Err("additive: the backdrop is black under the probes");
+    }
+    Ok(true)
+}
+
+/// Does a probed pixel show the card (its quadrants are red, green, blue
+/// and white over a black frame)?
+fn card_lit(c: Color) -> bool {
+    c.r as u32 + c.g as u32 + c.b as u32 > 150
+}
+
+/// The camera's roll, near plane and `world_to_screen` (issue #193, ADR
+/// 0054), on the picture. A thin bar 4 m ahead: level, its two ends share a
+/// row; banked by 2 degrees ([`Camera3::rolled`]) the right end rises and
+/// the bar follows `world_to_screen` to each end, leaving the level rows.
+/// A card's side edges, projected by `world_to_screen`, are where the card
+/// stops. A near plane of 0.3 clips a card 0.2 m ahead (the default plane
+/// draws it) and keeps a nearer card in front of a farther one. The N64's
+/// RSP takes the rolled draws and leaves the other near plane to the CPU
+/// T&L ([`trino_core::RspReject::CustomNear`]); the 3DS and the PC take
+/// them on their GPUs. `Ok(false)` where `read_pixel` is unsupported.
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn camera(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    let caps = *renderer.caps();
+    let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
+    let level = Camera3 {
+        eye: Vec3::new(0.0, 0.0, -4.0),
+        ..Camera3::DEFAULT
+    };
+    let banked = level.rolled(2.0 * core::f32::consts::PI / 180.0);
+    let white = flat_gray(255, Blend::Alpha);
+    let mut seen = [Color::BLACK; 4];
+    let mut ends = [Color::BLACK; 2];
+
+    // The roll: a bar 6 m wide and 8 cm tall, its ends at x = -2.2 and 2.2.
+    let bar_at = Transform3 {
+        scale: Vec3::new(6.0, 0.08, 1.0),
+        ..Transform3::default()
+    };
+    let bar = [ProbeDraw {
+        model: CARD,
+        at: &bar_at,
+        params: &white,
+    }];
+    let mut rows = [(0.0f32, 0.0f32); 4];
+    for (k, x) in [-2.2f32, 2.2].into_iter().enumerate() {
+        let end = Vec3::new(x, 0.0, 0.0);
+        let (a, b) = (
+            level.world_to_screen(end, screen),
+            banked.world_to_screen(end, screen),
+        );
+        let (Some(a), Some(b)) = (a, b) else {
+            return Err("camera: a bar end projects behind the camera");
+        };
+        rows[k] = (b.x, b.y);
+        rows[2 + k] = (a.x, a.y);
+    }
+    // Level: one row. Banked: the right end (k = 1) is higher by at least
+    // a few pixels (2.2 m each way, 2 degrees, at a 4 m depth).
+    if rows[2].1 != rows[3].1 || rows[1].1 + 4.0 > rows[0].1 {
+        return Err("camera: the roll does not tilt the projected bar");
+    }
+    let scene = |camera: Camera3| ProbeScene {
+        camera,
+        light: &DEFAULT_LIGHT,
+        post: None,
+    };
+    if !probe_frames(renderer, &scene(level), &bar, &rows[2..], &mut ends) {
+        return Ok(false);
+    }
+    if !(card_lit(ends[0]) && card_lit(ends[1])) {
+        return Err("camera: the level bar is missing at its ends");
+    }
+    probe_frames(renderer, &scene(banked), &bar, &rows, &mut seen);
+    if !(card_lit(seen[0]) && card_lit(seen[1])) {
+        return Err("camera: the banked bar does not reach its projected ends");
+    }
+    if card_lit(seen[2]) || card_lit(seen[3]) {
+        return Err("camera: the banked bar still covers the level rows");
+    }
+
+    // `world_to_screen`: a 0.6 m card at (0.7, -0.4), its side edges.
+    let card_at = Transform3 {
+        position: Vec3::new(0.7, -0.4, 0.0),
+        scale: Vec3::new(0.6, 0.6, 1.0),
+        ..Transform3::default()
+    };
+    let card = [ProbeDraw {
+        model: CARD,
+        at: &card_at,
+        params: &white,
+    }];
+    let side = |dx: f32| banked.world_to_screen(Vec3::new(0.7 + dx, -0.4, 0.0), screen);
+    let (Some(l), Some(r)) = (side(-0.3), side(0.3)) else {
+        return Err("camera: a card edge projects behind the camera");
+    };
+    let probes = [
+        (l.x + 3.0, l.y),
+        (r.x - 3.0, r.y),
+        (l.x - 3.0, l.y),
+        (r.x + 3.0, r.y),
+    ];
+    probe_frames(renderer, &scene(banked), &card, &probes, &mut seen);
+    if !(card_lit(seen[0]) && card_lit(seen[1])) {
+        return Err("camera: the card does not reach its projected edges");
+    }
+    if card_lit(seen[2]) || card_lit(seen[3]) {
+        return Err("camera: the card spills past its projected edges");
+    }
+
+    // The near plane: a card 0.2 m ahead of the eye.
+    let close_at = Transform3 {
+        position: Vec3::new(0.0, 0.0, -3.8),
+        scale: Vec3::new(0.2, 0.2, 1.0),
+        ..Transform3::default()
+    };
+    let close = [ProbeDraw {
+        model: CARD,
+        at: &close_at,
+        params: &white,
+    }];
+    let mid = [(screen.x * 0.5 + 8.0, screen.y * 0.5 + 8.0)];
+    let mut got = [Color::BLACK; 1];
+    probe_frames(renderer, &scene(level), &close, &mid, &mut got);
+    if !card_lit(got[0]) {
+        return Err("camera: the default near plane clips a card 0.2 m ahead");
+    }
+    let far_plane = Camera3 { near: 0.3, ..level };
+    probe_frames(renderer, &scene(far_plane), &close, &mid, &mut got);
+    if card_lit(got[0]) {
+        return Err("camera: a near plane of 0.3 draws a card 0.2 m ahead");
+    }
+    // The z-buffer under that plane: a nearer card hides a farther one
+    // drawn after it.
+    let front_at = Transform3 {
+        position: Vec3::new(0.0, 0.0, -2.0),
+        scale: Vec3::new(1.0, 1.0, 1.0),
+        ..Transform3::default()
+    };
+    let back_at = Transform3 {
+        scale: Vec3::new(4.0, 4.0, 1.0),
+        ..Transform3::default()
+    };
+    let dim = flat_gray(70, Blend::Alpha);
+    let front = ProbeDraw {
+        model: CARD,
+        at: &front_at,
+        params: &white,
+    };
+    let back = ProbeDraw {
+        model: CARD,
+        at: &back_at,
+        params: &dim,
+    };
+    let (mut alone, mut both) = ([Color::BLACK; 1], [Color::BLACK; 1]);
+    let p = [(screen.x * 0.5 + 12.0, screen.y * 0.5 - 12.0)];
+    probe_frames(renderer, &scene(far_plane), &[front], &p, &mut alone);
+    probe_frames(renderer, &scene(far_plane), &[front, back], &p, &mut both);
+    let sum = |c: Color| c.r as i32 + c.g as i32 + c.b as i32;
+    if (sum(alone[0]) - sum(both[0])).abs() > 40 || sum(alone[0]) < 150 {
+        return Err("camera: a farther card shows through a nearer one");
     }
     Ok(true)
 }
@@ -3600,6 +3781,7 @@ pub fn ambient_occlusion(renderer: &mut dyn Renderer) -> Result<bool, &'static s
         eye: Vec3::new(0.0, 0.0, -1.5),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let view = camera.view();
     let half = camera.fov_y * 0.5;
@@ -3684,6 +3866,7 @@ pub fn post(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
         eye: Vec3::new(0.0, 0.0, -1.5),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let view = camera.view();
     let half = camera.fov_y * 0.5;
@@ -3830,6 +4013,7 @@ pub fn shadow_camera() -> Camera3 {
         eye: Vec3::new(0.0, 4.2, -6.5),
         target: Vec3::new(0.0, 0.2, 0.4),
         fov_y: 50.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     }
 }
 
@@ -4007,6 +4191,7 @@ pub fn shadow_far_camera() -> Camera3 {
         eye: Vec3::new(0.0, 3.0, -4.0),
         target: Vec3::new(0.0, 0.6, 40.0),
         fov_y: 50.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     }
 }
 
@@ -4102,6 +4287,7 @@ pub fn gpu_water_scene() -> (Camera3, ModelParams, f32, [trino_core::Ripple; 1])
         eye: Vec3::new(0.0, 5.0, -5.5),
         target: Vec3::new(0.0, 0.0, 0.3),
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let params = ModelParams {
         texture: Some(WATER_TEX),
@@ -4149,6 +4335,7 @@ pub fn water(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
         eye: Vec3::new(0.0, 3.0, -2.2),
         target: Vec3::new(0.0, 0.0, 0.2),
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let calm = Water {
         flow_speed: Vec2::new(0.2, 0.7),
@@ -4294,6 +4481,7 @@ pub fn local_lights(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
         eye: Vec3::new(0.0, 0.0, -1.5),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     // Ambient only: the global light travels away from the viewer.
     let dim = Light {
@@ -4391,6 +4579,7 @@ pub fn impostor(
         eye,
         target: center,
         fov_y: 0.6,
+        ..Camera3::DEFAULT
     };
     for _ in 0..3 {
         renderer.begin_frame(Color::BLACK);
@@ -4476,6 +4665,7 @@ pub fn particles(
         eye: Vec3::new(0.0, 1.0, -6.0),
         target: Vec3::new(0.0, 1.0, 0.0),
         fov_y: 1.0,
+        ..Camera3::DEFAULT
     });
     renderer.set_light(&DEFAULT_LIGHT);
     a.draw(renderer);
@@ -4641,6 +4831,7 @@ pub fn anim_graph(
             eye: Vec3::new(0.0, 1.0, 3.2),
             target: Vec3::new(0.0, 0.9, 0.0),
             fov_y: 1.0,
+            ..Camera3::DEFAULT
         });
         renderer.set_light(&DEFAULT_LIGHT);
         renderer.draw_model(
@@ -4756,6 +4947,7 @@ pub fn foot_ik(
             eye: Vec3::new(0.0, 0.6, 2.4),
             target: Vec3::new(0.0, 0.5, 0.0),
             fov_y: 1.0,
+            ..Camera3::DEFAULT
         });
         renderer.set_light(&DEFAULT_LIGHT);
         renderer.draw_model_matrix(
@@ -5129,6 +5321,7 @@ fn layers_frame(renderer: &mut dyn Renderer, pose: &trino_core::anim::AnimPose, 
         eye: Vec3::new(0.0, 1.1, 2.6),
         target: Vec3::new(0.0, 0.95, 0.0),
         fov_y: 1.0,
+        ..Camera3::DEFAULT
     });
     renderer.set_light(&DEFAULT_LIGHT);
     let anim = if layered {
@@ -5288,6 +5481,7 @@ pub fn portals(
             eye,
             target,
             fov_y: 1.05,
+            ..Camera3::DEFAULT
         };
         let mask = if cull {
             cells.visible(&camera, screen)
@@ -5397,6 +5591,7 @@ pub fn hw_tier(
         eye: Vec3::new(0.0, 0.0, -2.0),
         target: Vec3::ZERO,
         fov_y: 1.0,
+        ..Camera3::DEFAULT
     });
     renderer.set_light(&DEFAULT_LIGHT);
     renderer.draw_model(
@@ -5838,6 +6033,7 @@ fn draw_level(host: &mut dyn GroupHost) -> (u32, Option<Color>) {
         eye: Vec3::new(0.0, 0.0, -3.0),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let mut not_loaded = 0;
     // Several identical frames: the 3DS LCD is double-buffered.
@@ -6323,6 +6519,7 @@ pub fn accessibility(
         eye: Vec3::new(0.0, 0.0, -1.5),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let view = camera.view();
     let half = camera.fov_y * 0.5;

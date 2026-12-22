@@ -208,6 +208,7 @@ impl OrbitCam {
             eye: self.target + Self::offset(self.yaw, self.pitch) * dist,
             target: self.target,
             fov_y: fov,
+            ..Camera3::DEFAULT
         }
     }
 
@@ -225,6 +226,7 @@ impl OrbitCam {
                 eye: d * s,
                 target: Vec3::ZERO,
                 fov_y: camera.fov_y,
+                ..Camera3::DEFAULT
             },
             world: Mat34::from_rotation_scale_translation(
                 Vec3::ZERO,
@@ -1591,6 +1593,7 @@ mod tests {
             eye: Vec3::new(3.0, 4.0, -6.0),
             target: Vec3::ZERO,
             fov_y: 1.0,
+            ..Camera3::DEFAULT
         };
         let proj = Proj::new(
             &cam,
@@ -1613,6 +1616,7 @@ mod tests {
             eye: Vec3::new(0.0, 0.0, -10.0),
             target: Vec3::ZERO,
             fov_y: 1.0,
+            ..Camera3::DEFAULT
         };
         Proj::new(
             &cam,
@@ -2334,6 +2338,7 @@ mod tests {
             eye: Vec3::new(0.0, 10.0, -10.0),
             target: Vec3::ZERO,
             fov_y: 1.0,
+            ..Camera3::DEFAULT
         };
         let down = Proj::new(
             &cam,
@@ -2364,6 +2369,7 @@ mod tests {
             eye: Vec3::new(6.0, 7.0, -8.0),
             target: Vec3::ZERO,
             fov_y: 1.0,
+            ..Camera3::DEFAULT
         };
         let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 480.0));
         let proj = Proj::new(&cam, (640, 480), rect);

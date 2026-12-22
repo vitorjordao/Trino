@@ -120,6 +120,7 @@ fn resolve_flattens_every_component() {
         eye,
         target: Vec3::new(30.0, 2.0, 0.0),
         fov_y: 1.0,
+        ..Camera3::DEFAULT
     };
     let away = Camera3 {
         target: Vec3::new(10.0, 2.0, 0.0),

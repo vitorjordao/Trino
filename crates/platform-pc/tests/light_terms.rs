@@ -130,6 +130,7 @@ const CAMERA: Camera3 = Camera3 {
     eye: Vec3::new(0.0, 1.6, -4.2),
     target: Vec3::new(0.0, 0.6, 0.0),
     fov_y: 60.0 * core::f32::consts::PI / 180.0,
+    ..Camera3::DEFAULT
 };
 
 /// Dusk: a low orange sun from the right, a dim blue ambient.

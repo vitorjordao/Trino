@@ -31,7 +31,7 @@
 use crate::math::{Color, Vec3};
 use crate::math3d::{self, Mat34};
 use crate::render::{Material, ModelId, ModelParams, Renderer, Shading, Transform3};
-use crate::render3d::{Camera3, NEAR_PLANE};
+use crate::render3d::Camera3;
 use crate::shadow::ShadowCast;
 
 /// The engine's high-contrast outline color (the high-contrast theme's
@@ -79,7 +79,7 @@ impl Outline {
             return None;
         }
         let dist = math3d::sqrt(dist2);
-        if dist - self.radius <= NEAR_PLANE * 2.0 {
+        if dist - self.radius <= camera.near_plane() * 2.0 {
             return None;
         }
         let dir = to * (1.0 / dist);
@@ -178,6 +178,7 @@ mod tests {
             eye: Vec3::new(1.0, 2.0, -6.0),
             target: Vec3::new(0.0, 0.5, 0.0),
             fov_y: 60.0 * core::f32::consts::PI / 180.0,
+            ..Camera3::DEFAULT
         }
     }
 

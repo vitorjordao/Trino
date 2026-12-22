@@ -325,6 +325,7 @@ pub fn render(
             eye: center + dir * dist,
             target: center,
             fov_y: fov,
+            ..Camera3::DEFAULT
         };
         color.fill([0; 4]);
         depth.fill(f32::INFINITY);

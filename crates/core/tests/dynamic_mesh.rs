@@ -108,6 +108,7 @@ fn it_tessellates_as_the_baked_blob_with_the_same_vertices() {
         eye: Vec3::new(1.5, 1.2, -2.5),
         target: Vec3::ZERO,
         fov_y: 1.0,
+        ..Camera3::DEFAULT
     };
     let screen = Vec2::new(320.0, 240.0);
     let draw = |mesh: &Mesh, params: &ModelParams| {

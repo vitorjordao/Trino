@@ -61,6 +61,7 @@ fn a_traced_pc_frame_records_cpu_and_gpu_zones() {
         eye: Vec3::new(0.0, 1.0, -3.0),
         target: Vec3::ZERO,
         fov_y: 1.0,
+        ..Camera3::DEFAULT
     };
     // Enough frames for the timestamps of the first ones to read back.
     for _ in 0..8 {

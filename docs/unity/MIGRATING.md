@@ -247,7 +247,7 @@ Limits to plan for:
 | Several materials on one mesh | One texture and one material per model | Split the mesh per material ([#177](https://github.com/vitorjordao/Trino/issues/177)) |
 | 4 bone weights, any bone count | 32 joints; each vertex follows one, or 2 with `skinning = "smooth"` | Reduce the rig, or wait for the PC/Web tier ([#178](https://github.com/vitorjordao/Trino/issues/178)) |
 | Meshes built from code in the Editor | Nothing reads them | The Unity export holds them as geometry (step 3.2); into a model is **not yet** ([#173](https://github.com/vitorjordao/Trino/issues/173)) |
-| Empties used as sockets | Lost at the bake | Keep their offsets in a table ([#180](https://github.com/vitorjordao/Trino/issues/180)) |
+| Empties used as sockets | Baked as named markers on their joint (`MRKR`): `Renderer::marker_world(model, name, anim, &matrix)`; per-part boxes with `joint_bounds = true` (ADR 0056) | Name the empty after the Unity transform and keep it a leaf under its bone |
 | Blend shapes | None | Bake to clips, or drop |
 
 ### 3.4 Animation

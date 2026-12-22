@@ -441,3 +441,180 @@ fn posed_vertices_follow_their_joint() {
     assert_eq!(cube.posed_position(0, &out, 0), cube.position(0));
     assert_eq!(cube.posed_normal(0, &out, 0), cube.normal(0));
 }
+
+/// A `MRKR` body: `(joint or 0xFF, name, row-major 3x4 matrix)` per marker.
+fn mrkr(markers: &[(u8, &str, [f32; 12])]) -> Vec<u8> {
+    let mut b = (markers.len() as u32).to_le_bytes().to_vec();
+    for (joint, name, m) in markers {
+        b.push(*joint);
+        b.push(name.len() as u8);
+        b.extend_from_slice(name.as_bytes());
+        f32s(&mut b, m);
+    }
+    b
+}
+
+/// A `JBND` body: `(joint, min, max)` per box.
+fn jbnd(boxes: &[(u8, [f32; 3], [f32; 3])]) -> Vec<u8> {
+    let mut b = (boxes.len() as u32).to_le_bytes().to_vec();
+    for (joint, lo, hi) in boxes {
+        b.push(*joint);
+        f32s(&mut b, lo);
+        f32s(&mut b, hi);
+    }
+    b
+}
+
+fn at(x: f32, y: f32, z: f32) -> [f32; 12] {
+    [1.0, 0.0, 0.0, x, 0.0, 1.0, 0.0, y, 0.0, 0.0, 1.0, z]
+}
+
+#[test]
+fn mrkr_markers_follow_their_joint_and_survive_the_layout_round_trip() {
+    let mut blob = rigged_cube();
+    section(
+        &mut blob,
+        b"MRKR",
+        &mrkr(&[
+            (1, "hand", at(0.0, 0.5, 0.0)),
+            (0xFF, "hook", at(0.0, 3.0, 0.0)),
+        ]),
+    );
+    let m = Mesh::from_tmdl(&blob).unwrap();
+    assert_eq!(m.marker_count(), 2);
+    let k = m.marker("hand").unwrap();
+    assert_eq!((k.name, k.joint), ("hand", Some(1)));
+    assert!(near(translation(&k.local), Vec3::new(0.0, 0.5, 0.0)));
+    assert_eq!(m.marker("hook").unwrap().joint, None);
+    assert_eq!(m.marker("hand ").map(|k| k.name), None, "names match whole");
+    assert_eq!(m.markers().len(), 2, "the iterator knows its length");
+
+    // `lift` at 0.5 s raises the child joint by 1: the hand is at y 1.5 in
+    // the model, and a model matrix moves it on.
+    let lift = Some(AnimRef::new(ClipId::from_name("lift"), 0.5));
+    let model = Mat34::from_rotation_scale_translation(
+        Vec3::new(0.0, 0.0, 0.0),
+        Vec3::new(2.0, 2.0, 2.0),
+        Vec3::new(10.0, 0.0, 0.0),
+    );
+    let w = m.marker_world("hand", lift, &model).unwrap();
+    assert!(near(translation(&w), Vec3::new(10.0, 3.0, 0.0)), "{w:?}");
+    // The rest pose, and a marker under no joint that the clip does not move.
+    let rest = m.marker_world("hand", None, &Mat34::IDENTITY).unwrap();
+    assert!(near(translation(&rest), Vec3::new(0.0, 0.5, 0.0)));
+    let hook = m.marker_world("hook", lift, &Mat34::IDENTITY).unwrap();
+    assert!(near(translation(&hook), Vec3::new(0.0, 3.0, 0.0)));
+    assert!(m.marker_world("none", lift, &model).is_none());
+    // Joint matrices by index; a joint that does not exist is `None`.
+    let j = m.joint_world(1, lift, &Mat34::IDENTITY).unwrap();
+    assert!(near(translation(&j), Vec3::new(0.0, 1.0, 0.0)));
+    assert!(m.joint_world(2, lift, &model).is_none());
+
+    // The renderer keeps the layout, not the parse: the same markers.
+    let l = m.layout(&blob);
+    let again = Mesh::from_layout(&blob, &l);
+    assert_eq!(
+        again.markers().collect::<Vec<_>>(),
+        m.markers().collect::<Vec<_>>()
+    );
+
+    // No section, no markers, and the lookups say so.
+    let plain = rigged_cube();
+    let p = Mesh::from_tmdl(&plain).unwrap();
+    assert_eq!((p.marker_count(), p.marker("hand")), (0, None));
+    assert!(p.markers().next().is_none() && p.joint_bounds(0).is_none());
+}
+
+#[test]
+fn jbnd_boxes_are_per_joint_and_optional() {
+    let mut blob = rigged_cube();
+    section(
+        &mut blob,
+        b"JBND",
+        &jbnd(&[
+            (0, [-0.5, -0.5, -0.5], [0.5, 0.0, 0.5]),
+            (1, [-0.5, 0.0, -0.5], [0.5, 0.5, 0.5]),
+        ]),
+    );
+    let m = Mesh::from_tmdl(&blob).unwrap();
+    assert_eq!(
+        m.joint_bounds(1),
+        Some((Vec3::new(-0.5, 0.0, -0.5), Vec3::new(0.5, 0.5, 0.5)))
+    );
+    assert!(m.joint_bounds(0).is_some());
+    assert_eq!(m.joint_bounds(2), None);
+    let again = Mesh::from_layout(&blob, &m.layout(&blob));
+    assert_eq!(again.joint_bounds(1), m.joint_bounds(1));
+    // A joint that owns no vertices has no entry.
+    let mut one = rigged_cube();
+    section(&mut one, b"JBND", &jbnd(&[(1, [0.0; 3], [1.0; 3])]));
+    assert_eq!(Mesh::from_tmdl(&one).unwrap().joint_bounds(0), None);
+}
+
+#[test]
+fn malformed_marker_and_box_sections_are_bad_sections() {
+    let bad = |tag: &[u8; 4], body: &[u8]| {
+        let mut b = rigged_cube();
+        section(&mut b, tag, body);
+        Mesh::from_tmdl(&b).unwrap_err()
+    };
+    let ok = mrkr(&[(1, "hand", at(0.0, 0.5, 0.0))]);
+    assert!(
+        Mesh::from_tmdl(&{
+            let mut b = rigged_cube();
+            section(&mut b, b"MRKR", &ok);
+            b
+        })
+        .is_ok()
+    );
+    // Shorter than its count, a trailing byte, no count at all.
+    assert_eq!(bad(b"MRKR", &ok[..ok.len() - 1]), MeshError::BadSection);
+    assert_eq!(
+        bad(b"MRKR", &[ok.clone(), vec![0]].concat()),
+        MeshError::BadSection
+    );
+    assert_eq!(bad(b"MRKR", &[1, 0]), MeshError::BadSection);
+    // A joint the skeleton does not have; a name that is not UTF-8; more
+    // markers than the format holds; a matrix that is not finite.
+    assert_eq!(
+        bad(b"MRKR", &mrkr(&[(2, "x", at(0.0, 0.0, 0.0))])),
+        MeshError::BadSection
+    );
+    let mut not_utf8 = mrkr(&[(1, "ab", at(0.0, 0.0, 0.0))]);
+    not_utf8[6] = 0xFF;
+    assert_eq!(bad(b"MRKR", &not_utf8), MeshError::BadSection);
+    let many: Vec<(u8, &str, [f32; 12])> = vec![(1, "m", at(0.0, 0.0, 0.0)); 65];
+    assert_eq!(bad(b"MRKR", &mrkr(&many)), MeshError::BadSection);
+    assert_eq!(
+        bad(b"MRKR", &mrkr(&[(1, "x", at(f32::NAN, 0.0, 0.0))])),
+        MeshError::BadSection
+    );
+    // A marker that names a joint needs a skeleton (a static model's markers
+    // are all in model space).
+    let mut stat = cube_tmdl();
+    section(&mut stat, b"MRKR", &mrkr(&[(0, "x", at(0.0, 0.0, 0.0))]));
+    assert_eq!(Mesh::from_tmdl(&stat).unwrap_err(), MeshError::BadSection);
+    let mut stat = cube_tmdl();
+    section(&mut stat, b"MRKR", &mrkr(&[(0xFF, "x", at(1.0, 2.0, 3.0))]));
+    assert!(Mesh::from_tmdl(&stat).is_ok());
+
+    // Boxes: an inverted one, a joint that does not exist, more entries
+    // than joints, a short body.
+    let hi = [1.0; 3];
+    assert_eq!(
+        bad(b"JBND", &jbnd(&[(0, hi, [0.0; 3])])),
+        MeshError::BadSection
+    );
+    assert_eq!(
+        bad(b"JBND", &jbnd(&[(5, [0.0; 3], hi)])),
+        MeshError::BadSection
+    );
+    assert_eq!(
+        bad(
+            b"JBND",
+            &jbnd(&[(0, [0.0; 3], hi), (1, [0.0; 3], hi), (1, [0.0; 3], hi)])
+        ),
+        MeshError::BadSection
+    );
+    assert_eq!(bad(b"JBND", &[1, 0, 0, 0, 0]), MeshError::BadSection);
+}

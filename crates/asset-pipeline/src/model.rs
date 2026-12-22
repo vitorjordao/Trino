@@ -28,7 +28,9 @@
 
 use std::path::Path;
 
-use trino_core::render3d::{MAX_JOINTS, MAX_SLOT, TMDL_MAGIC};
+use trino_core::render3d::{
+    MARKER_NO_JOINT, MAX_JOINTS, MAX_MARKER_NAME, MAX_MARKERS, MAX_SLOT, TMDL_MAGIC,
+};
 use trino_core::{AnimRef, ClipId, Mat34, Mesh, Vec3};
 
 /// Column-major glTF node matrix helpers.
@@ -324,6 +326,27 @@ pub struct SkeletonData {
     pub clips: Vec<ClipData>,
 }
 
+/// A named empty of the source (`MRKR`, issue #180): a hand socket, a hinge, a
+/// pin. Where it sits at the rest pose, in its joint's space.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MarkerData {
+    /// The empty's node name.
+    pub name: String,
+    /// The joint it follows (`None`: fixed in model space).
+    pub joint: Option<u8>,
+    /// Row-major 3x4 matrix, in the joint's space (model space without one).
+    pub local: [[f32; 4]; 3],
+}
+
+/// `M' = S · M · S` for `S = diag(-1, 1, 1)` on a row-major 3x4 matrix.
+fn mirror_rows(m: &mut [[f32; 4]; 3]) {
+    m[0][1] = neg(m[0][1]);
+    m[0][2] = neg(m[0][2]);
+    m[0][3] = neg(m[0][3]);
+    m[1][0] = neg(m[1][0]);
+    m[2][0] = neg(m[2][0]);
+}
+
 /// An in-memory mesh about to become a TMDL blob — what both the glTF bake
 /// and the procedural primitives produce.
 #[derive(Clone, Debug, Default)]
@@ -352,6 +375,12 @@ pub struct MeshData {
     /// Color slot per vertex (0..=4, glTF `_SLOT`) -> `SLOT` (written only
     /// when some vertex has a non-zero slot). Empty = no slots.
     pub slots: Vec<u8>,
+    /// The source's named empties -> `MRKR` (written only when there are
+    /// any).
+    pub markers: Vec<MarkerData>,
+    /// Bake a box per joint (`JBND`, the manifest's `joint_bounds`): the
+    /// vertices each joint owns, in its own space at the bind pose.
+    pub joint_bounds: bool,
 }
 
 fn section(blob: &mut Vec<u8>, tag: &[u8; 4], body: &[u8]) {
@@ -392,6 +421,9 @@ impl MeshData {
         }
         for tri in self.indices.as_chunks_mut::<3>().0 {
             tri.swap(1, 2);
+        }
+        for m in &mut self.markers {
+            mirror_rows(&mut m.local);
         }
         if let Some(skel) = &mut self.skeleton {
             for j in &mut skel.joints {
@@ -463,6 +495,85 @@ impl MeshData {
         if let Some(skel) = &mut self.skeleton {
             permute(&mut skel.joint_of_vertex, &order);
         }
+    }
+
+    /// The `MRKR` body: the markers, checked against the format's limits.
+    fn encode_markers(&self) -> Result<Vec<u8>, String> {
+        if self.markers.len() > MAX_MARKERS {
+            return Err(format!(
+                "{} markers exceed the engine limit of {MAX_MARKERS} — drop the empties the game \
+                 never asks for",
+                self.markers.len()
+            ));
+        }
+        let joints = self.skeleton.as_ref().map_or(0, |s| s.joints.len());
+        let mut body = (self.markers.len() as u32).to_le_bytes().to_vec();
+        let mut seen = std::collections::HashSet::new();
+        for m in &self.markers {
+            if m.name.len() > MAX_MARKER_NAME {
+                return Err(format!(
+                    "marker `{}` has a name of {} bytes (at most {MAX_MARKER_NAME})",
+                    m.name,
+                    m.name.len()
+                ));
+            }
+            if !seen.insert(m.name.as_str()) {
+                return Err(format!(
+                    "two markers are called `{}` — rename one of the empties",
+                    m.name
+                ));
+            }
+            if let Some(j) = m.joint
+                && (j as usize >= joints || j == MARKER_NO_JOINT)
+            {
+                return Err(format!(
+                    "marker `{}` follows joint {j} of a skeleton of {joints}",
+                    m.name
+                ));
+            }
+            body.push(m.joint.unwrap_or(MARKER_NO_JOINT));
+            body.push(m.name.len() as u8);
+            body.extend_from_slice(m.name.as_bytes());
+            for row in &m.local {
+                put_f32s(&mut body, row);
+            }
+        }
+        Ok(body)
+    }
+
+    /// The `JBND` body: per joint that owns vertices, the box of them in the
+    /// joint's own space at the bind pose (inverse bind times position).
+    fn encode_joint_bounds(&self) -> Result<Vec<u8>, String> {
+        let Some(skel) = &self.skeleton else {
+            return Err("joint_bounds needs a skeleton (the model has none)".into());
+        };
+        let mut boxes: Vec<Option<([f32; 3], [f32; 3])>> = vec![None; skel.joints.len()];
+        for (p, &j) in self.positions.iter().zip(&skel.joint_of_vertex) {
+            let Some(joint) = skel.joints.get(j as usize) else {
+                continue;
+            };
+            let ibm = &joint.inverse_bind;
+            let q: [f32; 3] = std::array::from_fn(|r| {
+                ibm[r][0] * p[0] + ibm[r][1] * p[1] + ibm[r][2] * p[2] + ibm[r][3]
+            });
+            let b = boxes[j as usize].get_or_insert((q, q));
+            for k in 0..3 {
+                b.0[k] = b.0[k].min(q[k]);
+                b.1[k] = b.1[k].max(q[k]);
+            }
+        }
+        let owned = boxes.iter().flatten().count();
+        let mut body = (owned as u32).to_le_bytes().to_vec();
+        for (j, (lo, hi)) in boxes
+            .iter()
+            .enumerate()
+            .filter_map(|(j, b)| Some((j, (*b)?)))
+        {
+            body.push(j as u8);
+            put_f32s(&mut body, &lo);
+            put_f32s(&mut body, &hi);
+        }
+        Ok(body)
     }
 
     /// Serialize to TMDL (base arrays + `SKEL`/`ANIM` + `BNDS`).
@@ -622,6 +733,13 @@ impl MeshData {
             section(&mut blob, b"SLOT", &self.slots);
         }
 
+        if !self.markers.is_empty() {
+            section(&mut blob, b"MRKR", &self.encode_markers()?);
+        }
+        if self.joint_bounds {
+            section(&mut blob, b"JBND", &self.encode_joint_bounds()?);
+        }
+
         // Bounds over the bind pose and every sampled frame, evaluated by
         // the engine's own pose code (what the runtime will draw).
         let (center, radius) = {
@@ -717,6 +835,9 @@ pub struct ModelOptions {
     /// left-handed world. Default `false`. A fake object (`.prim.ron`) is
     /// built in the engine's own frame and ignores it.
     pub mirror_x: bool,
+    /// Bake a box per joint (`JBND`, issue #180). Default `false`: a model
+    /// without it bakes byte for byte as before.
+    pub joint_bounds: bool,
 }
 
 impl Default for ModelOptions {
@@ -733,6 +854,7 @@ impl Default for ModelOptions {
             anim_compression: None,
             ik: None,
             mirror_x: false,
+            joint_bounds: false,
         }
     }
 }
@@ -785,6 +907,7 @@ pub fn bake_model(path: &Path, opts: &ModelOptions) -> Result<Vec<u8>, String> {
         data.uvs.clear();
     }
     data.anim_compression = opts.anim_compression;
+    data.joint_bounds = opts.joint_bounds;
     data.encode().map_err(|e| err(&e))
 }
 
@@ -1376,6 +1499,53 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
             }
         }
     }
+
+    // Markers: the scene's named empties (issue #180). A node with no mesh,
+    // camera, or mesh below it; with a skin, also not a joint and with no
+    // joint below it (the exporter's armature object holds the bones). Each
+    // follows its nearest joint ancestor (a node-animated file's own joint
+    // for an empty that is one), at the matrix it has there at the rest pose.
+    data.markers = {
+        let nodes: Vec<gltf::Node> = doc.nodes().collect();
+        let mut has_mesh = vec![false; node_count];
+        let mut has_joint = vec![false; node_count];
+        for &i in preorder.iter().rev() {
+            has_mesh[i] |= nodes[i].mesh().is_some();
+            has_joint[i] |= joint_of_node.contains_key(&i);
+            if let Some(p) = parent[i] {
+                (has_mesh[p], has_joint[p]) =
+                    (has_mesh[p] | has_mesh[i], has_joint[p] | has_joint[i]);
+            }
+        }
+        preorder
+            .iter()
+            .copied()
+            .filter(|&i| {
+                nodes[i].name().is_some()
+                    && nodes[i].camera().is_none()
+                    && !has_mesh[i]
+                    && (skin.is_none() || !has_joint[i])
+            })
+            .map(|i| {
+                let (joint, local) = match joint_of_node.get(&i) {
+                    // A node-animated file: the empty is a joint itself.
+                    Some(&j) => (Some(j), IDENTITY),
+                    None => match parent[i].and_then(nearest_joint) {
+                        Some(j) => (
+                            Some(j),
+                            mat_mul(affine_inverse(&world[joint_nodes[j]]), world[i]),
+                        ),
+                        None => (None, world[i]),
+                    },
+                };
+                MarkerData {
+                    name: nodes[i].name().unwrap_or_default().to_string(),
+                    joint: joint.map(|j| j as u8),
+                    local: std::array::from_fn(|r| std::array::from_fn(|c| local[c][r])),
+                }
+            })
+            .collect()
+    };
 
     if !rigged {
         if opts.mirror_x {

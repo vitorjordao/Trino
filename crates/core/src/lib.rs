@@ -156,7 +156,7 @@ pub use render::{
     SpriteId, SpriteParams, TexFilter, TextAlign, TextParams, Transform3,
 };
 pub use render3d::{
-    Camera3, ClipInfo, DEFAULT_LIGHT, Fog, Light, MAX_JOINTS, Mesh, MeshError, MeshLayout,
+    Camera3, ClipInfo, DEFAULT_LIGHT, Fog, Light, MAX_JOINTS, Marker, Mesh, MeshError, MeshLayout,
     PcGpuReject, Rim, RspReject, ScreenTri, SurfaceScratch, SurfaceVert, TnlContext, TnlScratch,
     TnlStats, tessellate, tessellate_surface, tessellate_with,
 };

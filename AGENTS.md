@@ -218,6 +218,15 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   `[models.*] mirror_x = true` (default `false`) reflects right-handed glTF geometry,
   normals, triangle winding, skeletons (`S·M·S`), clips (`(x, -y, -z, w)`), root motion,
   bounds and collision meshes across X so models draw as Blender shows them.
+  **Model markers and joint boxes** (#180, ADR 0056): glTF empties (hand sockets, hinge and
+  pin points) bake into TMDL `MRKR` (name, joint, matrix in the joint's space at the rest
+  pose; a node with a name and no mesh/camera/mesh below it, not a bone; ≤ 64, unique
+  names ≤ 63 bytes); `[models.*] joint_bounds = true` (opt-in) bakes `JBND`, an AABB per
+  joint in its own space. A game asks the renderer, headless included:
+  `Renderer::marker_world(model, name, anim, &matrix)`, `joint_world`, `joint_bounds`
+  (backends implement only `inspect_model`); `Mesh::marker/markers/joint_bounds/
+  marker_world/joint_world` for tools and tests. A model without empties bakes byte for
+  byte as before; `model inspect` lists both.
 
 - **Scaffolding + release**: `cargo xtask new <name>` renders
   `templates/new-game/` into `examples/<name>` (game crate + its own
@@ -3057,6 +3066,13 @@ cargo test --workspace
 - **glTF custom attributes lose their underscore in the `gltf` crate:** `_SLOT` is
   `Semantic::Extras("SLOT")`. Blender exports them only with `export_attributes=True`
   (`export_glb` sets it), and always as float SCALAR, even from INT attributes.
+- **A marker is a rest-pose matrix in its joint's space, not a tracked empty.** An empty
+  animated by the clip itself (a socket that slides along its bone) keeps its rest offset;
+  animate a bone instead. The bake takes every named, meshless, cameraless node with no
+  mesh below it, so a stray light or helper empty in the export becomes a marker: delete
+  it from the export (lights are not recognised, the `gltf` crate's punctual-lights
+  feature is off). In a node-animated file (no skin) an empty is a joint, and its marker
+  is that joint's own matrix.
 - TMDL is extensible by **sections** (`BNDS`, `SKEL`, `ANIM`; unknown tags are skipped):
   add data as a new section instead of changing the base layout.
 - Rigid skeletons: ≤ 32 joints (`MAX_JOINTS`, stack-allocated), parents before children,

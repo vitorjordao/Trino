@@ -1997,6 +1997,15 @@ impl Renderer for N64Renderer {
             .pose_world(Some(*anim), out)
     }
 
+    #[cfg_attr(target_os = "none", optimize(size))]
+    fn inspect_model(&self, model: ModelId, f: &mut dyn FnMut(&Mesh<'_>)) -> bool {
+        let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
+            return false;
+        };
+        f(&Mesh::from_layout(tmdl, layout));
+        true
+    }
+
     fn set_local_lights(&mut self, lights: &[LocalLight]) {
         // Per vertex, no flush. The memo needs no new generation: a
         // remembered command is an RSP draw no light reached, and a hit

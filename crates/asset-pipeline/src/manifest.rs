@@ -278,6 +278,13 @@ pub struct ModelDecl {
     /// `false` (existing projects stay byte-identical).
     #[serde(default)]
     pub mirror_x: bool,
+    /// Bake a box per joint (TMDL `JBND`, issue #180): the vertices each
+    /// joint owns, in its own space, for hit tests against a part
+    /// (`Renderer::joint_bounds`). Default `false` (a model without it bakes
+    /// byte for byte as before). The model's glTF empties need no setting:
+    /// they bake as markers (`MRKR`) whenever the file has any.
+    #[serde(default)]
+    pub joint_bounds: bool,
 }
 
 /// One timeline event of a clip (`[models.*] events`).
@@ -317,6 +324,7 @@ impl ModelDecl {
         opts.anim_compression = self.anim_compression.and_then(|c| c.bounds());
         opts.ik = self.ik.clone();
         opts.mirror_x = self.mirror_x;
+        opts.joint_bounds = self.joint_bounds;
         opts.events = self
             .events
             .iter()

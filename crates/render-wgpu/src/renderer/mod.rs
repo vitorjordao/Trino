@@ -7265,6 +7265,14 @@ impl Renderer for PcRenderer {
             .pose_world(Some(*anim), out)
     }
 
+    fn inspect_model(&self, model: ModelId, f: &mut dyn FnMut(&Mesh<'_>)) -> bool {
+        let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
+            return false;
+        };
+        f(&Mesh::from_layout(tmdl, layout));
+        true
+    }
+
     fn set_local_lights(&mut self, lights: &[LocalLight]) {
         if let Some(r) = self.recording_state() {
             let s = r.lights(lights);

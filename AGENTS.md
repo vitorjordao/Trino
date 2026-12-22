@@ -679,7 +679,7 @@ since #122.
     download on the Web, `Unsupported` on the consoles.
   - Tests: `crates/core/tests/actions.rs`, `crates/platform-pc/tests/clock_rumble_keys.rs`,
     the Web's `keys.rs` tests, the `clock rumble input` step.
-- **Host services (2026-12-22, ADR 0057, issue #200):** three questions a shipped game asks the machine.
+- **Host services (2026-12-22, ADR 0060, issue #200):** three questions a shipped game asks the machine.
   `Platform::display_density()` is physical pixels per logical (CSS) pixel: the window's scale factor on the
   PC, `devicePixelRatio` on the Web (read every frame), 1 on the consoles; `density::picture_px(logical,
   density, pixel_scale)` sizes a touch target. `can_quit()`/`request_quit()`: the PC ends after the frame

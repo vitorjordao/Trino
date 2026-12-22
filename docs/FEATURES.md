@@ -454,7 +454,7 @@ decide whether to show the entry; the calls themselves are safe everywhere.
 Only `http` and `https` addresses with a host, plain ASCII and no credentials pass
 (`trino_core::url::check`); anything else is `Invalid`, on every platform that can open one.
 Call `open_url` in the update that sees the press: a browser spends one tab per gesture.
-[ADR 0057](adr/0057-host-services.md).
+[ADR 0060](adr/0060-host-services.md).
 
 <img src="../tests/golden/pc/services_toast_pc.png" width="400" alt="The engine's achievement popup: 'Achievement unlocked — First coin' at the top of the screen." />
 
@@ -463,7 +463,7 @@ versions sit beside it in `tests/golden/pc`).*
 
 Read more: [SHIPPING.md](SHIPPING.md), [ADR 0029](adr/0029-shipping-services-packaging.md),
 [ADR 0045](adr/0045-bongo-kart-platform-study.md) (wall clock, rumble, `ActionMap`),
-[ADR 0057](adr/0057-host-services.md) (density, quit, open a link); skill
+[ADR 0060](adr/0060-host-services.md) (density, quit, open a link); skill
 [`shipping`](../.agents/skills/shipping/SKILL.md).
 
 ## The Web target

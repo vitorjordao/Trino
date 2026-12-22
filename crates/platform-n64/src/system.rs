@@ -350,7 +350,7 @@ impl Platform for N64Platform {
         trino_core::QualitySettings::fixed(trino_core::QualityPreset::Low)
     }
 
-    // Host services (issue #200, ADR 0057) keep the trait's documented
+    // Host services (issue #200, ADR 0060) keep the trait's documented
     // defaults on the N64: `display_density` is 1 (one fixed screen),
     // `can_quit` and `can_open_url` are false, `request_quit` does nothing
     // (no operating system to return to) and `open_url` answers `Unsupported`.

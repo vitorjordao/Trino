@@ -1,4 +1,4 @@
-# ADR 0057: host services: display density, asking the host to quit, opening an address
+# ADR 0060: host services: display density, asking the host to quit, opening an address
 
 Status: accepted (December 2026). Issue #200. No format changes: three defaulted `Platform`
 methods (four, with the two `can_*` questions) and two small core modules, so the game-api

@@ -165,4 +165,16 @@ generation loses what the first kept and gains nothing.
   the bake and through `encode`; only `auto` at the master's rate ships the file.
 - **The `audio control` self-test step** (PC, browsers, ares, Azahar) holds each backend to its
   features for the three filter kinds, the pan and a held bus, plays a voice on a held bus to see it
-  outlast its own length and go on, and, where the pitch range is wide, times 3× and 0.3×.
+  outlast its own length and go on, and, where the pitch range is wide, times 3× and 0.3×. The N64
+  build keeps the read-backs (they hold its refusals) and leaves out the two behavioral phases, which
+  can't run there.
+
+## 8. The N64's memory
+
+The 4 MB tier has the least heap slack (code in the ROM is heap it doesn't get), and a first version
+of this change, which also timed the filters inside the self-test, ran it out of heap in CI. What is
+left of the N64 build is smaller than `main`'s: the filter probe is out, the two behavioral phases are
+not built for the N64, and `N64Audio::send` and the music's gains are single out-of-line copies (the
+soft-float `send` was inlined at each of its five call sites). The self-test ELF links to 1 988 360
+bytes against 1 992 264 on `main` (`mips64-elf-size`, same nightly), so the heap is 3.9 KB bigger,
+not smaller.

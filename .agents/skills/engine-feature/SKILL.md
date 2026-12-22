@@ -121,6 +121,14 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   stream at submit), rewrite the GPU copy with the blob or drop it, and prove the call
   byte for byte against a baked model with the same vertices on both PC paths
   (`crates/platform-pc/tests/dynamic_mesh.rs`), with a mutation that skips the GPU rewrite.
+- **A utility that builds a dynamic mesh from game data is core-only** (ribbons, ADR 0058):
+  a writer over the game's slices, one `&dyn Strand` entry so the geometry code exists once,
+  the worst case checked against the slices and `Caps::max_dynamic_vertices` before writing
+  (a refusal leaves the writer unchanged; the consoles' cap of 0 refuses everything). Prove
+  it by hand-computed positions in `crates/core/tests`, goldens drawn with back faces culled
+  (a wrong winding empties them; flip the index order once to see it fail) and held to the
+  CPU T&L by the oracle, and a self-test step that hashes the written vertices on every
+  target and compiles out on the N64.
 - **A pass into another texture** (render targets, ADR 0046) is the PC renderer's second
   screen at another size. `draw_commands(Dest::Target(id))` picks the views and globals.
   The T&L reads `current_screen_size()`, and its context cache keys on that size. Its

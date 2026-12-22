@@ -1555,6 +1555,19 @@ since #122.
   `MATH_HASH` (recorded on the PC), `CURVE_HASH` and `GRADIENT_HASH`; on the N64 (heap) it
   checks only the trig primitives (`TRIG_HASH`, recorded on the PC), ADR 0052. The engine does not
   promise Unity's bits: `docs/unity/MIGRATING.md` step 4.2 lists the differences.
+- **Ribbons: lines, trails and ropes over dynamic meshes (2026-12-21, ADR 0058, GitHub #192):**
+  `trino_core::ribbon`. `RibbonWriter::new(&mut [DynVertex], &mut [u16])` appends `Strand`s
+  (`&[Vec3]` via `line`, `Trail<N>`, `Rope<N>`, or your own) as strips of quads and gives the
+  `DynamicMesh` for `draw_mesh`: no allocation, several strands share one draw. `RibbonStyle`
+  (`Copy`, const): a width `Curve` times `width_scale`, a color `Gradient`, `Alignment`
+  (`View { eye }`, `ViewDirection`, `Local { normal }`), `corner_vertices` and `cap_vertices`
+  (0 = mitered corners cut at `miter_limit`, flat ends), `UvMode`. `Trail` is a `TrailRenderer`
+  (lifetime, `min_vertex_distance`, `emitting`, `clear`, `Along::{Length, Age}`); `Rope` is a
+  Verlet chain pinned at either end. A strand is checked at its worst case
+  (`RibbonStyle::max_counts`) and against `with_max_vertices(Caps::max_dynamic_vertices)`
+  before a byte is written, so consoles (cap 0) refuse every strand. The `ribbon` self-test
+  step pins `RIBBON_HASH` (recorded on the PC; left out on the N64) and the writer's cap
+  behavior per target; goldens `ribbon_{trail,rope,line}` in `tests/golden/pc`.
 - **Unity export (2026-12-21, GitHub #172, `docs/unity/EXPORT_FORMAT.md`, skill
   `unity-import`):** the first half of porting a Unity game; the importer (#173) is below.
   - **The exporter** (`tools/unity/exporter`, the Unity package `com.trino.unity-export`,
@@ -1906,6 +1919,12 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A ribbon is built in the space it is drawn in.** `Alignment::View { eye }` takes the
+  eye in the mesh's own space: build in world space and draw with `Mat34::IDENTITY`, or
+  bring the eye into the model's space. A corner sharper than `miter_limit` folds its quad
+  over (a one-sided draw loses part of it): round such corners with `corner_vertices`, or
+  draw double sided. A `Trail` draws a line across a teleport or a gap in `emitting`: call
+  `clear()` (ADR 0058 §7).
 - **`window.open` with `noopener` returns `null` even when it worked (issue #200).** The Web's `open_url` calls
   `window.open(url, "_blank")` and sets `opener = null` on the tab it gets back, so a popup blocker's refusal
   (`null`) can be told from success. A browser opens a tab only inside a fresh click, key or tap and spends it on

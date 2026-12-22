@@ -182,6 +182,14 @@ pub fn engine_checks(
     platform.log("TRINO_STEP:sim helpers\n");
     let sim = sim_helpers()?;
     log_sim_helpers(platform, &sim);
+    // The N64 leaves the step out entirely, not even a log line: its base
+    // console's heap has no bytes to spare (see `ribbon`).
+    #[cfg(not(target_os = "none"))]
+    {
+        platform.log("TRINO_STEP:ribbon\n");
+        let rb = ribbon(renderer)?;
+        log_ribbon(platform, &rb);
+    }
     platform.log("TRINO_STEP:accessibility\n");
     if accessibility(renderer, platform)? {
         platform
@@ -7049,6 +7057,12 @@ impl Fold {
         self.hash.u32(v.to_bits());
     }
 
+    #[cfg(not(target_os = "none"))]
+    #[inline(never)]
+    fn u32(&mut self, v: u32) {
+        self.hash.u32(v);
+    }
+
     #[inline(never)]
     fn vec3(&mut self, v: Vec3) {
         self.f32(v.x);
@@ -9347,5 +9361,249 @@ mod sim_helpers_tests {
     fn the_sim_helpers_step_reproduces_its_pinned_values() {
         let r = sim_helpers().unwrap_or_else(|e| panic!("{e}"));
         assert_eq!((r.rng, r.steps, r.dropped), (RNG_HASH, FIXED_STEP_HASH, 17));
+    }
+}
+
+// ----------------------------------------------------------------- ribbon --
+
+/// FNV-1a 64 (`StateHasher`) of the vertices and indices of the three strands
+/// the `ribbon` step writes (issue #192), **recorded on the PC**: a line with
+/// round corners and ends, a trail and a rope. Ribbons are plain `f32`
+/// arithmetic, the core's accurate `sqrt` and `sin_cos`, and the gradient and
+/// curve evaluators, so every target that runs the step must reproduce it
+/// (the browsers, Azahar). The hand-computed expectations of each shape are
+/// in `crates/core/tests/ribbon.rs`; this constant only holds the targets
+/// together.
+pub const RIBBON_HASH: u64 = 0x2c33_40ac_cc68_da73;
+/// Vertices the three strands write.
+pub const RIBBON_VERTICES: u32 = 148;
+
+/// What the `ribbon` step saw.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct RibbonReport {
+    /// [`RIBBON_HASH`] as computed.
+    pub hash: u64,
+    pub vertices: u32,
+    /// The target draws dynamic meshes (`Caps::max_dynamic_vertices` above
+    /// 0): the writer takes strands. Where it does not, the writer refuses
+    /// them and the step checks that.
+    pub drawable: bool,
+}
+
+/// The width of a trail along its length: full at the head, a thread at the
+/// tail.
+#[cfg(not(target_os = "none"))]
+const RIBBON_WIDTH_KEYS: [trino_core::CurveKey; 2] = [
+    trino_core::CurveKey::new(0.0, 1.0, -0.8, -0.8),
+    trino_core::CurveKey::new(1.0, 0.1, -0.8, -0.8),
+];
+
+/// Where the comet is on a frame, and where a swinging hook is.
+#[cfg(not(target_os = "none"))]
+fn comet(frame: u32) -> Vec3 {
+    Vec3::new(
+        frame as i32 as f32 * 0.05,
+        recipe(frame, 13, 5, 150, -0.75),
+        0.0,
+    )
+}
+
+#[cfg(not(target_os = "none"))]
+fn hook_at(frame: u32) -> Vec3 {
+    Vec3::new(
+        3.0 - frame as i32 as f32 * 0.01,
+        recipe(frame, 11, 3, 40, -0.2),
+        0.0,
+    )
+}
+
+/// Fold what a writer wrote: every vertex field and every index.
+#[cfg(not(target_os = "none"))]
+#[inline(never)]
+fn fold_ribbon(h: &mut Fold, mesh: &trino_core::DynamicMesh) -> Result<(), &'static str> {
+    mesh.check(trino_core::dynamic_mesh::MAX_DYNAMIC_VERTICES)
+        .map_err(|_| "ribbon: a strand is not a valid dynamic mesh")?;
+    for v in mesh.vertices {
+        h.vec3(v.position);
+        h.vec3(v.normal);
+        h.u32(u32::from_le_bytes([
+            v.color.r, v.color.g, v.color.b, v.color.a,
+        ]));
+        h.f32(v.uv.x);
+        h.f32(v.uv.y);
+    }
+    for &k in mesh.indices {
+        h.u32(k as u32);
+    }
+    Ok(())
+}
+
+/// The three strands, written and hashed.
+#[cfg(not(target_os = "none"))]
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn ribbon_sweep() -> Result<(u64, u32), &'static str> {
+    use trino_core::{
+        Alignment, Along, Curve, DynVertex, RibbonError, RibbonStyle, RibbonWriter, Rope,
+        RopeConfig, Trail, TrailConfig, UvMode, Wrap,
+    };
+    let refused = |_: RibbonError| "ribbon: a strand the step sized for was refused";
+    let camera = Camera3 {
+        eye: Vec3::new(1.0, 0.5, -6.0),
+        target: Vec3::ZERO,
+        fov_y: 50.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
+    };
+    let max_vertices = trino_core::dynamic_mesh::MAX_DYNAMIC_VERTICES;
+    let mut vertices = [DynVertex::new(Vec3::ZERO, Vec3::ZERO, Color::WHITE); 512];
+    let mut indices = [0u16; 1536];
+    let mut h = Fold::new();
+    let mut total = 0;
+
+    // A line through six points, lying in the XY plane, with round corners
+    // and ends and a texture that repeats along it.
+    let mut line_style = RibbonStyle::new(Alignment::Local {
+        normal: Vec3::new(0.0, 0.0, -1.0),
+    });
+    line_style.width = Curve::new(&RIBBON_WIDTH_KEYS, Wrap::Clamp, Wrap::Clamp);
+    line_style.width_scale = 0.5;
+    line_style.color = Gradient::new(&SPARK_COLORS, &SPARK_ALPHAS, GradientMode::Fixed);
+    line_style.corner_vertices = 2;
+    line_style.cap_vertices = 3;
+    line_style.uv = UvMode::Tile(0.9);
+    let mut points = [Vec3::ZERO; 6];
+    for (i, p) in points.iter_mut().enumerate() {
+        let k = i as u32;
+        *p = Vec3::new(
+            k as i32 as f32 * 1.3,
+            recipe(k, 7, 3, 200, -1.0),
+            recipe(k, 5, 1, 20, -0.1),
+        );
+    }
+    {
+        let mut writer = RibbonWriter::new(&mut vertices, &mut indices);
+        writer.line(&points, &line_style).map_err(refused)?;
+        fold_ribbon(&mut h, &writer.mesh())?;
+        total += writer.counts().0;
+    }
+
+    // snippet: cookbook-ribbon-look
+    // A trail's look: the width falls along it (full at the head, a thread
+    // at the tail), the color goes through a gradient, and the flat side
+    // turns to the camera.
+    let mut style = RibbonStyle::new(Alignment::view(&camera));
+    style.width = Curve::new(&RIBBON_WIDTH_KEYS, Wrap::Clamp, Wrap::Clamp);
+    style.width_scale = 0.4;
+    style.color = Gradient::new(&SPARK_COLORS, &SPARK_ALPHAS, GradientMode::Blend);
+    style.cap_vertices = 3;
+    // snippet: end
+
+    // snippet: cookbook-ribbon-trail
+    // The trail follows a point: it keeps a position every 0.1 units, for
+    // 0.6 seconds each.
+    let mut trail = Trail::<32>::new(TrailConfig {
+        lifetime: 0.6,
+        min_vertex_distance: 0.1,
+        emitting: true,
+        along: Along::Age,
+    });
+    for frame in 0..40 {
+        trail.update(1.0 / 60.0, comet(frame));
+    }
+    // Write it into the game's buffers, within what the target draws;
+    // `draw_mesh` takes what the writer wrote.
+    let mut writer = RibbonWriter::new(&mut vertices, &mut indices).with_max_vertices(max_vertices);
+    writer.strand(&trail, &style).map_err(refused)?;
+    // snippet: end
+
+    // snippet: cookbook-ribbon-rope
+    // A rope of twelve points and eleven segments, 3 units long, pinned to an
+    // anchor and to a hook the game moves; gravity does the rest.
+    let anchor = Vec3::new(0.0, 2.0, 0.0);
+    let mut rope = Rope::<12>::new(anchor, hook_at(0), 3.0, RopeConfig::DEFAULT);
+    for frame in 0..60 {
+        let gravity = Vec3::new(0.0, -9.8, 0.0);
+        rope.step(1.0 / 60.0, gravity, Some(anchor), Some(hook_at(frame)));
+    }
+    // Several strands share one writer, so they share one `draw_mesh`.
+    writer.strand(&rope, &style).map_err(refused)?;
+    // snippet: end
+    fold_ribbon(&mut h, &writer.mesh())?;
+    total += writer.counts().0;
+    let hash = h
+        .finish()
+        .map_err(|_| "ribbon: a ribbon float is a NaN or a subnormal")?;
+    Ok((hash, total as u32))
+}
+
+/// The `ribbon` step (issue #192): lines, trails and ropes written as dynamic
+/// meshes give the PC's bits on every target, and the writer keeps to the
+/// target's `Caps::max_dynamic_vertices`: it takes strands where the target
+/// draws dynamic meshes (the PC, the Web) and refuses every one, writing
+/// nothing, where it draws none (the consoles). Drawing is the `dynamic mesh`
+/// step's and the PC's goldens' business.
+///
+/// **The N64 leaves the step out**, with its log line: the writer's code is
+/// memory the base console's heap has no room for (the 4 MB tier is within a
+/// few hundred bytes of its limit), and it draws nothing there.
+#[cfg(not(target_os = "none"))]
+#[inline(never)]
+#[cfg_attr(target_os = "horizon", optimize(size))]
+pub fn ribbon(renderer: &dyn Renderer) -> Result<RibbonReport, &'static str> {
+    use trino_core::{Alignment, DynVertex, RibbonError, RibbonStyle, RibbonWriter};
+    let (hash, vertices) = ribbon_sweep()?;
+    if hash != RIBBON_HASH || vertices != RIBBON_VERTICES {
+        return Err("ribbon: the strands differ from the PC's (RIBBON_HASH)");
+    }
+    let max = renderer.caps().max_dynamic_vertices as usize;
+    let mut v = [DynVertex::new(Vec3::ZERO, Vec3::ZERO, Color::WHITE); 4];
+    let mut i = [0u16; 6];
+    let mut w = RibbonWriter::new(&mut v, &mut i).with_max_vertices(max);
+    let style = RibbonStyle::new(Alignment::ViewDirection {
+        forward: Vec3::new(0.0, 0.0, 1.0),
+    });
+    let drawable = max > 0;
+    let got = w.line(&[Vec3::ZERO, Vec3::new(1.0, 0.0, 0.0)], &style);
+    match (drawable, got) {
+        (true, Ok(())) if w.counts() == (4, 6) => {}
+        (false, Err(RibbonError::TooManyVertices { max: 0, .. })) if w.counts() == (0, 0) => {}
+        _ => return Err("ribbon: the writer ignores the target's dynamic mesh limit"),
+    }
+    Ok(RibbonReport {
+        hash,
+        vertices,
+        drawable,
+    })
+}
+
+/// `TRINO_STEP:ribbon hash=... vertices=... drawable=...`.
+#[cfg(not(target_os = "none"))]
+pub fn log_ribbon(platform: &dyn Platform, r: &RibbonReport) {
+    let mut line = TextBuf::<112>::new();
+    let _ = core::fmt::Write::write_fmt(
+        &mut line,
+        format_args!(
+            "TRINO_STEP:ribbon hash={:#018x} vertices={} drawable={}\n",
+            r.hash, r.vertices, r.drawable
+        ),
+    );
+    platform.log(line.as_str());
+}
+
+#[cfg(test)]
+mod ribbon_tests {
+    use super::*;
+
+    /// No GPU needed: the same sweep the step runs on every target. A failure
+    /// prints what it found, which is how the pins are set.
+    #[test]
+    fn the_ribbon_sweep_reproduces_its_pinned_values() {
+        let found = ribbon_sweep();
+        println!("ribbon={found:?}");
+        assert_eq!(
+            found,
+            Ok((RIBBON_HASH, RIBBON_VERTICES)),
+            "found {found:#x?}"
+        );
     }
 }

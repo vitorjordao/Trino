@@ -754,6 +754,84 @@ pub trait Renderer {
         0
     }
 
+    /// Calls `f` with the parsed mesh of `model`, as this backend holds it
+    /// (the baked markers and joint boxes live there). `false`: the model
+    /// is not loaded, or the backend keeps no mesh to show. The provided
+    /// [`joint_world`](Self::joint_world), [`marker_world`](Self::marker_world)
+    /// and [`joint_bounds`](Self::joint_bounds) are built on it and on
+    /// [`pose_joints`](Self::pose_joints).
+    fn inspect_model(
+        &self,
+        _model: ModelId,
+        _f: &mut dyn FnMut(&crate::render3d::Mesh<'_>),
+    ) -> bool {
+        false
+    }
+
+    /// Joint `joint`'s matrix in world space for a model drawn with `anim`
+    /// (`None`: the rest pose) and `matrix` (the draw's model matrix:
+    /// [`Transform3::matrix`], or the one given to `draw_model_matrix`):
+    /// the pose [`pose_joints`](Self::pose_joints) reports, so a layered
+    /// pose and foot IK count, put through `matrix`. `None`: the model has
+    /// no joint `joint`, is not loaded, or the backend can't say. Usable
+    /// between frames and from a headless run: it reads no frame state but
+    /// the pose table of the frame being built.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    fn joint_world(
+        &self,
+        model: ModelId,
+        joint: usize,
+        anim: Option<AnimRef>,
+        matrix: &crate::math3d::Mat34,
+    ) -> Option<crate::math3d::Mat34> {
+        let mut w = [crate::math3d::Mat34::IDENTITY; crate::render3d::POSE_JOINTS];
+        let n = posed_joints(self, model, anim, &mut w);
+        (joint < n).then(|| matrix.mul(&w[joint]))
+    }
+
+    /// The matrix in world space of the model's marker `name` (a glTF
+    /// empty baked into `MRKR`, issue #180: a hand socket, a hinge, a pin)
+    /// for a model drawn with `anim` and `matrix`, as
+    /// [`joint_world`](Self::joint_world) takes them. A marker under no
+    /// joint is `matrix` times its own. `None`: no such marker, the model
+    /// is not loaded, or the backend can't say.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    fn marker_world(
+        &self,
+        model: ModelId,
+        name: &str,
+        anim: Option<AnimRef>,
+        matrix: &crate::math3d::Mat34,
+    ) -> Option<crate::math3d::Mat34> {
+        let mut found = None;
+        self.inspect_model(model, &mut |m| {
+            found = m.marker(name).map(|k| (k.joint, k.local));
+        });
+        let (joint, local) = found?;
+        match joint {
+            None => Some(matrix.mul(&local)),
+            Some(j) => self
+                .joint_world(model, j, anim, matrix)
+                .map(|w| w.mul(&local)),
+        }
+    }
+
+    /// The box of the vertices joint `joint` owns, `(min, max)` in the
+    /// joint's own space (move it with [`joint_world`](Self::joint_world)):
+    /// for a hit test against a part, or "is the head inside the frame".
+    /// Baked with the manifest's `joint_bounds = true`; `None`: not baked,
+    /// the joint owns no vertex, or the model is not loaded.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    fn joint_bounds(
+        &self,
+        model: ModelId,
+        joint: usize,
+    ) -> Option<(crate::math::Vec3, crate::math::Vec3)> {
+        let mut found = None;
+        self.inspect_model(model, &mut |m| found = m.joint_bounds(joint));
+        found
+    }
+
     /// How wet the world looks, 0 (dry) to 1 (soaked): on the per-pixel
     /// tier (PC), surfaces facing up darken and turn glossy, mirroring the
     /// lights in highlights. Per-vertex targets ignore it. Cleared at
@@ -1183,6 +1261,27 @@ pub trait Renderer {
         match eye {
             crate::stereo::Eye::Right => None,
             _ => self.read_pixel(x, y),
+        }
+    }
+}
+
+/// The model-space joint matrices `r` draws `model` with for `anim`
+/// ([`Renderer::pose_joints`], or the rest pose from the mesh when `anim` is
+/// `None`): what [`Renderer::joint_world`] and [`Renderer::marker_world`]
+/// pose from.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn posed_joints<R: Renderer + ?Sized>(
+    r: &R,
+    model: ModelId,
+    anim: Option<AnimRef>,
+    out: &mut [crate::math3d::Mat34],
+) -> usize {
+    match anim {
+        Some(a) => r.pose_joints(model, &a, out),
+        None => {
+            let mut n = 0;
+            r.inspect_model(model, &mut |m| n = m.pose_world(None, out));
+            n
         }
     }
 }

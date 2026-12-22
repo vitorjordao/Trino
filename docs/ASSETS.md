@@ -350,9 +350,27 @@ cell's groups in the inspector.
 TMDL is the engine's portable mesh format: positions, normals, vertex colors, and
 optional sections for UVs and a texture (`TXUV`, `TXID`), bounds (`BNDS`), a skeleton
 (`SKEL`), clips (`ANIM`, or compressed `ANMC`), smooth-skin weights (`SKW2`, or `SKW4` on the PC and the Web), color slots
-(`SLOT`), foot IK chains (`IKCH`), root motion (`ROOT`), timeline events (`AEVT`) and
-submeshes (`SUBM`, several materials per model). New data goes into new sections; unknown
-tags are skipped.
+(`SLOT`), foot IK chains (`IKCH`), root motion (`ROOT`), timeline events (`AEVT`),
+submeshes (`SUBM`, several materials per model), model markers (`MRKR`) and per-joint boxes
+(`JBND`). New data goes into new sections; unknown tags are skipped.
+
+- **Markers (glTF empties):** a named empty (Blender: Add > Empty) is baked as a marker
+  with the joint it follows and its matrix in that joint's space at the rest pose: a hand
+  socket, a hinge, a pin. A node counts when it has a name and no mesh, no camera and no
+  mesh below it; with a skin it must not be a bone either (nor hold one: the armature
+  object is not a marker). Names are unique, at most 63 bytes; at most 64 a model. A model
+  without empties bakes byte for byte as before. In game code:
+  `renderer.marker_world(model, "hand_r", anim, &transform.matrix())` is the marker's world
+  matrix for the draw's `AnimRef` and model matrix (its position: `.transform_point(Vec3::ZERO)`);
+  `joint_world(model, joint, anim, &matrix)` is a joint's. Both read the pose the renderer
+  draws with (layered poses, foot IK), headless runs included. Animated empties are not
+  followed: a marker keeps its rest-pose matrix in its joint's space.
+- **Joint boxes (`joint_bounds = true`):** opt-in per model, an AABB for each joint that
+  owns vertices, in the joint's own space at the bind pose, for hit tests against a part
+  and "is the head inside the frame" checks: `renderer.joint_bounds(model, joint)`, moved
+  with `joint_world`. A smooth-skinned vertex counts for its heaviest joint.
+- `cargo xtask model inspect models/<name>` lists both (`--joint-bounds` asks for the boxes
+  on a raw file).
 
 - **Handedness (`mirror_x = true`):** glTF is **right-handed** (+Y up, +Z toward the
   viewer in Blender's Front view), while Trino's world is **left-handed** (+X right, +Y

@@ -49,7 +49,7 @@ fn keep<T>(v: T) {
 // ------------------------------------------------------------------ TMDL
 
 /// TMDL and every section the runtime reads (`SKEL`, `ANIM`/`ANMC`, `SKW2`, `SKW4`,
-/// `SLOT`, `TXUV`, `BNDS`, `SUBM`, `IKCH`, `ROOT`, `AEVT`): parse, read every
+/// `SLOT`, `TXUV`, `BNDS`, `SUBM`, `IKCH`, `ROOT`, `AEVT`, `MRKR`, `JBND`): parse, read every
 /// vertex and index, pose each clip, and run one draw through the CPU T&L.
 pub fn tmdl(data: &[u8]) {
     let Ok(mesh) = Mesh::from_tmdl(data) else {
@@ -59,6 +59,7 @@ pub fn tmdl(data: &[u8]) {
     };
     let layout = mesh.layout(data);
     let again = Mesh::from_layout(data, &layout);
+    keep(again.with_markers(data).markers().count());
     keep(layout.bounds());
     let v = again.vertex_count;
     for i in 0..v.min(4096) {
@@ -101,6 +102,14 @@ pub fn tmdl(data: &[u8]) {
     }
     keep((mesh.submesh_draws(), layout.submesh_count()));
     keep(mesh.ik_chains());
+    for k in mesh.markers() {
+        keep(mesh.marker(k.name));
+        keep(mesh.marker_world(k.name, None, &Mat34::IDENTITY));
+    }
+    for j in 0..mesh.joint_count() {
+        keep(mesh.joint_bounds(j));
+        keep(mesh.joint_world(j, None, &Mat34::IDENTITY));
+    }
     keep(trino_core::anim::ClipMeta::from_tmdl(data));
     keep(render3d::rsp_mesh_check(&mesh));
     keep(render3d::rsp_flat_segments(&mesh));

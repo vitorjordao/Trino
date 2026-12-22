@@ -76,6 +76,7 @@ pub const THEME: MusicId = MusicId::from_path("music/theme");
 [models.robot]
 file = "models/robot.glb"   # glTF 2.0 (.glb/.gltf), Y-up, meters
 mirror_x = true             # optional (default false): mirror right-handed glTF into Trino's left-handed world
+joint_bounds = true         # optional (default false): a box per joint (TMDL JBND), for hit tests on a part
 anim_fps = 20               # optional: clip sampling rate (default 15)
 platforms = ["pc"]          # optional: bake only for these (pc, n64, 3ds); default all
 once = ["wave"]             # optional: clips that play once (default: loop)
@@ -114,6 +115,15 @@ collision = "visual"        # optional: its triangles as a mesh collider (or "au
   is a batch: on the N64 keep the textures TMEM-sized, and expect the draw count to go up by
   one per range (`scene budget` counts them). Proof: `cargo test -p trino-asset-pipeline
   --test submeshes`.
+- **Markers (#180, ADR 0057)**: a named glTF empty (Blender: Add > Empty) with no mesh,
+  camera or mesh below it, and not a bone, bakes as a marker (TMDL `MRKR`): its joint
+  and its matrix in that joint's space at the rest pose. Names are unique (≤ 63 bytes), at
+  most 64 a model; a model without empties bakes byte for byte as before. In code:
+  `renderer.marker_world(model, "hand_r", anim, &transform.matrix())`, `joint_world(model, j,
+  anim, &matrix)`, `joint_bounds(model, j)`. Animated empties are not tracked (animate a bone);
+  a stray light/helper empty in the export becomes a marker, so drop it. `cargo xtask model
+  inspect` lists markers and (`--joint-bounds`, or the manifest key) the boxes. Proof:
+  `cargo test -p trino-asset-pipeline --test markers`, `-p trino-core --test model_markers`.
 - **Colors**: by default the color is baked into the vertices, from COLOR_0, else the
   base-color texture sampled at the vertex UV, else the base-color factor.
 - **Textures**: add `texture = "sprites/<tex>"` and the mesh keeps its UVs and draws

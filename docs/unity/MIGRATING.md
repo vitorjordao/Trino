@@ -250,7 +250,7 @@ Limits to plan for:
 | Several materials on one mesh | Submeshes: one range per glTF material, up to 8, each with its own texture and surface | `submeshes = true` and `textures = { .. }` on the model in the manifest, `materials: [..]` on the entity's `model`, in the order of the mesh's material slots (`cargo xtask model inspect` lists them) |
 | 4 bone weights, any bone count | 32 joints; each vertex follows one, or 2 with `skinning = "smooth"`. On the PC and the Web: 128 joints and 4 weights (`skinning = "smooth4"`) | For the N64 and the 3DS reduce the rig (a `platforms` variant, ADR 0009); the console bake of a bigger one refuses with the model, the limit and the variant key |
 | Meshes built from code in the Editor | Nothing reads them | The Unity export holds them as geometry (step 3.2); into a model: `cargo xtask unity import` ([IMPORT.md](IMPORT.md)) |
-| Empties used as sockets | Lost at the bake | Keep their offsets in a table ([#180](https://github.com/vitorjordao/Trino/issues/180)) |
+| Empties used as sockets | Baked as named markers on their joint (`MRKR`): `Renderer::marker_world(model, name, anim, &matrix)`; per-part boxes with `joint_bounds = true` (ADR 0057) | Name the empty after the Unity transform and keep it a leaf under its bone |
 | Blend shapes | None | Bake to clips, or drop |
 
 ### 3.4 Animation

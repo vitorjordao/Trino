@@ -12,8 +12,8 @@ use trino_core::Mesh;
 use trino_core::perf::FRAME_30FPS_US;
 
 const USAGE: &str = "xtask: usage:
-  cargo xtask model inspect <file.glb|.gltf|.prim.ron|models/name> [--fps N] [--once clip,clip] [--smooth] [--mirror-x] [--submeshes] [--anim] [--compressed] [--json]
-    (models/name: the manifest's file and options — root_motion, events, anim_fps, once, mirror_x)
+  cargo xtask model inspect <file.glb|.gltf|.prim.ron|models/name> [--fps N] [--once clip,clip] [--smooth] [--mirror-x] [--submeshes] [--joint-bounds] [--anim] [--compressed] [--json]
+    (models/name: the manifest's file and options — root_motion, events, anim_fps, once, mirror_x, joint_bounds, submeshes)
   cargo xtask model pose <models/name> [--clip C] [--time S] --name <new-model>";
 
 pub fn run(root: &Path, args: &[&str]) -> ExitCode {
@@ -41,6 +41,7 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
             "--smooth" => opts.smooth = true,
             "--mirror-x" => opts.mirror_x = true,
             "--submeshes" => opts.submeshes = true,
+            "--joint-bounds" => opts.joint_bounds = true,
             "--fps" => match it.next().and_then(|v| v.parse().ok()) {
                 Some(v) => opts.anim_fps = v,
                 None => {
@@ -138,6 +139,12 @@ pub struct Report {
     pub radius: f32,
     pub warnings: Vec<String>,
     pub errors: Vec<String>,
+    /// The model's markers (`MRKR`): name, joint (`None`: model space) and
+    /// where it sits at the rest pose, in the joint's space.
+    pub markers: Vec<(String, Option<usize>, [f32; 3])>,
+    /// A box per joint (`JBND`, manifest `joint_bounds` or `--joint-bounds`):
+    /// joint, `(min, max)` in the joint's space. Empty when not baked.
+    pub joint_bounds: Vec<(usize, [f32; 3], [f32; 3])>,
     /// Per-clip measurements (`--anim`).
     pub anim: Option<Vec<trino_asset_pipeline::anim::ClipMetrics>>,
     /// Per-clip keyframe compression (`--compressed`): what `ANMC` costs
@@ -280,6 +287,25 @@ impl Report {
             })
             .collect();
         let list = |v: &[String]| v.iter().map(|s| quote(s)).collect::<Vec<_>>().join(",");
+        let markers: Vec<String> = self
+            .markers
+            .iter()
+            .map(|(n, j, p)| {
+                format!(
+                    "{{\"name\":{},\"joint\":{},\"position\":[{},{},{}]}}",
+                    quote(n),
+                    j.map_or("null".into(), |j| j.to_string()),
+                    p[0],
+                    p[1],
+                    p[2]
+                )
+            })
+            .collect();
+        let boxes: Vec<String> = self
+            .joint_bounds
+            .iter()
+            .map(|(j, lo, hi)| format!("{{\"joint\":{j},\"min\":{lo:?},\"max\":{hi:?}}}"))
+            .collect();
         let anim = match &self.anim {
             None => "null".to_string(),
             Some(m) => format!(
@@ -329,7 +355,7 @@ impl Report {
             ),
         };
         format!(
-            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"submeshes\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"anim\":{anim},\"warnings\":[{}],\"errors\":[{}]}}",
+            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}],\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"submeshes\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"anim\":{anim},\"warnings\":[{}],\"errors\":[{}]}}",
             self.errors.is_empty(),
             quote(&self.file),
             self.bytes,
@@ -338,6 +364,8 @@ impl Report {
             self.tris,
             self.joints,
             list(&self.joint_names),
+            markers.join(","),
+            boxes.join(","),
             self.blended,
             self.slots.map_or("null".into(), |c| format!("{c:?}")),
             clips.join(","),
@@ -430,6 +458,31 @@ impl Report {
                 .map(|(i, n)| format!("{i} {n}"))
                 .collect();
             s += &format!("  joints (layer masks, ik): {}\n", names.join(", "));
+        }
+        for (name, joint, p) in &self.markers {
+            let at = joint.map_or("model space".to_string(), |j| {
+                match self.joint_names.get(j).filter(|n| !n.is_empty()) {
+                    Some(n) => format!("joint {j} {n}"),
+                    None => format!("joint {j}"),
+                }
+            });
+            s += &format!(
+                "  marker `{name}`: {at}, at ({:.3}, {:.3}, {:.3}) in its space at rest\n",
+                p[0], p[1], p[2]
+            );
+        }
+        for (j, lo, hi) in &self.joint_bounds {
+            let name = self.joint_names.get(*j).filter(|n| !n.is_empty());
+            s += &format!(
+                "  joint {j}{} box: ({:.3}, {:.3}, {:.3}) to ({:.3}, {:.3}, {:.3}) in its own space\n",
+                name.map_or(String::new(), |n| format!(" {n}")),
+                lo[0],
+                lo[1],
+                lo[2],
+                hi[0],
+                hi[1],
+                hi[2]
+            );
         }
         if let Some(c) = self.slots {
             s += &format!(
@@ -596,6 +649,22 @@ pub fn inspect(path: &Path, opts: &ModelOptions) -> Result<Report, String> {
             c
         }),
         clips,
+        markers: mesh
+            .markers()
+            .map(|k| {
+                (
+                    k.name.to_string(),
+                    k.joint,
+                    [k.local.m[0][3], k.local.m[1][3], k.local.m[2][3]],
+                )
+            })
+            .collect(),
+        joint_bounds: (0..mesh.joint_count())
+            .filter_map(|j| {
+                let (lo, hi) = mesh.joint_bounds(j)?;
+                Some((j, [lo.x, lo.y, lo.z], [hi.x, hi.y, hi.z]))
+            })
+            .collect(),
         size: [max[0] - min[0], max[1] - min[1], max[2] - min[2]],
         min,
         radius,

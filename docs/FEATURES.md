@@ -120,7 +120,16 @@ already draws.
 
 **You touch:** `ModelParams::anim` (`AnimRef`), `trino_core::anim::{AnimGraphInstance,
 GraphBlob, GraphTables, GraphInstance}`, `Renderer::push_pose`; manifest keys `events`,
-`root_motion`, `anim_compression`, `ik`; `cargo xtask model inspect`, `anim check|simulate`.
+`root_motion`, `anim_compression`, `ik`, `joint_bounds`; `Renderer::marker_world`,
+`joint_world`, `joint_bounds`; `cargo xtask model inspect`, `anim check|simulate`.
+
+**Markers and joint boxes.** A glTF empty (a hand socket, a hinge, a pin) bakes as a named
+marker on the joint it follows, so a thrown object starts at the hand:
+`renderer.marker_world(model, "hand_r", anim, &transform.matrix())` is its world matrix for
+the draw's `AnimRef` and model matrix, from the pose the renderer draws with (layered poses and
+foot IK included), and it works in a headless run. `joint_bounds = true` adds an AABB per joint
+(`renderer.joint_bounds(model, joint)`) for hit tests against a part. A model without empties
+bakes byte for byte as before. [ADR 0057](adr/0057-model-markers-and-joint-bounds.md).
 
 | `Caps::anim_layers` (layers / clip samples per pose) | PC | Web | N64 | +Pak | 3DS | New |
 |---|---|---|---|---|---|---|
@@ -135,7 +144,8 @@ tab).*
 Read more: [ADR 0004](adr/0004-authored-content.md) (rigid animation),
 [0034](adr/0034-animation-graphs-and-clip-data.md),
 [0039](adr/0039-animation-layers-2d-blend-inertialization.md),
-[0040](adr/0040-graph-tables-and-crowd-instances.md); skills
+[0040](adr/0040-graph-tables-and-crowd-instances.md),
+[0057](adr/0057-model-markers-and-joint-bounds.md) (markers); skills
 [`animation`](../.agents/skills/animation/SKILL.md),
 [`blender-asset`](../.agents/skills/blender-asset/SKILL.md).
 

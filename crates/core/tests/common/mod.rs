@@ -12,9 +12,9 @@ use trino_core::render3d::{self, Camera3, DEFAULT_LIGHT, Light, Mesh, ScreenTri}
 use trino_core::save::{self, HEADER};
 use trino_core::text::{self, BitmapFont, Glyph};
 use trino_core::{
-    Audio, BillboardParams, BlobId, Caps, Color, FontId, FrameStats, Mat34, Material, ModelId,
-    ModelParams, MusicId, Platform, Rect, Renderer, SaveError, Screen, SoundId, SoundParams,
-    SpriteId, SpriteParams, TextParams, Transform3, Vec2, Vec3, VoiceId,
+    AnimRef, Audio, BillboardParams, BlobId, Caps, Color, FontId, FrameStats, Mat34, Material,
+    ModelId, ModelParams, MusicId, Platform, Rect, Renderer, SaveError, Screen, SoundId,
+    SoundParams, SpriteId, SpriteParams, TextParams, Transform3, Vec2, Vec3, VoiceId,
 };
 
 pub const SCREEN: Vec2 = Vec2::new(320.0, 240.0);
@@ -151,6 +151,23 @@ impl Renderer for Recorder {
 
     fn lod_bias(&self) -> f32 {
         self.lod_bias
+    }
+
+    fn inspect_model(&self, model: ModelId, f: &mut dyn FnMut(&Mesh<'_>)) -> bool {
+        let Some(tmdl) = self.meshes.get(&model.0) else {
+            return false;
+        };
+        f(&Mesh::from_tmdl(tmdl).expect("valid TMDL"));
+        true
+    }
+
+    fn pose_joints(&self, model: ModelId, anim: &AnimRef, out: &mut [Mat34]) -> usize {
+        let Some(tmdl) = self.meshes.get(&model.0) else {
+            return 0;
+        };
+        Mesh::from_tmdl(tmdl)
+            .expect("valid TMDL")
+            .pose_world(Some(*anim), out)
     }
 
     fn begin_frame(&mut self, clear: Color) {

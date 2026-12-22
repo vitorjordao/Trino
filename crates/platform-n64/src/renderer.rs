@@ -275,7 +275,9 @@ const MEMO_SLOTS: usize = 1024;
 /// the image grew 7.9 KB, 6.6 KB of it code, and the top block went 50 168 →
 /// 45 832 bytes before the palette meshes at 568 and failed a 10 KB allocation;
 /// 568 → 544 first, then 528 once the next step's 46 KB block was 632 bytes
-/// short; the self-test's palette blobs were also built at their size then).
+/// short; the self-test's palette blobs were also built at their size then),
+/// and the model markers' queries (ADR 0057: +7.4 KB of code in the linked image) stay
+/// on 528 rather than 536 for the two together.
 const MEMO_SLOTS_BASE: usize = 528;
 /// A memo entry: the command, then `RspPan` (s, q, r2) and the view
 /// translation the command was made for, as float bits, then a colored
@@ -2136,6 +2138,15 @@ impl Renderer for N64Renderer {
             .with_poses(&self.poses)
             .with_pose_cache(self.pose_cache.entries())
             .pose_world(Some(*anim), out)
+    }
+
+    #[cfg_attr(target_os = "none", optimize(size))]
+    fn inspect_model(&self, model: ModelId, f: &mut dyn FnMut(&Mesh<'_>)) -> bool {
+        let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
+            return false;
+        };
+        f(&Mesh::from_layout(tmdl, layout).with_markers(tmdl));
+        true
     }
 
     fn set_local_lights(&mut self, lights: &[LocalLight]) {

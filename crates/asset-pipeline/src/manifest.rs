@@ -297,6 +297,13 @@ pub struct ModelDecl {
     /// `materials` list can still replace any of them per entity.
     #[serde(default)]
     pub textures: BTreeMap<String, String>,
+    /// Bake a box per joint (TMDL `JBND`, issue #180): the vertices each
+    /// joint owns, in its own space, for hit tests against a part
+    /// (`Renderer::joint_bounds`). Default `false` (a model without it bakes
+    /// byte for byte as before). The model's glTF empties need no setting:
+    /// they bake as markers (`MRKR`) whenever the file has any.
+    #[serde(default)]
+    pub joint_bounds: bool,
 }
 
 /// One timeline event of a clip (`[models.*] events`).
@@ -353,6 +360,7 @@ impl ModelDecl {
         opts.mirror_x = self.mirror_x;
         opts.submeshes = self.submeshes;
         opts.textures = self.textures.clone();
+        opts.joint_bounds = self.joint_bounds;
         opts.events = self
             .events
             .iter()

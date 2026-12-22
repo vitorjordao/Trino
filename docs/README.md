@@ -118,6 +118,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0054](adr/0054-camera-roll-near-plane-world-to-screen.md) | `Camera3` roll (an `up` vector), a configurable near plane with a floor for depth precision, and `world_to_screen` with the T&L's own projection |
 | [0055](adr/0055-skeleton-tier.md) | The skeleton tier: up to 128 joints and four weights per vertex on the PC and the Web; the consoles keep 32 and two and refuse a bigger model at bake time |
 | [0056](adr/0056-unity-import.md) | Unity import: an audited (1 mm), deterministic, incremental conversion of the neutral export; engine-coordinate models, prefab instances kept only when their overrides fit, a rules file for the project's classes |
+| [0058](adr/0058-ribbons.md) | Ribbons: lines, trails and ropes written into the game's buffers as dynamic meshes (`RibbonWriter`, `Trail`, `Rope`): width and color along the length, camera-facing or flat, round corners and ends; the PC and the Web draw them |
 
 ## Plans and history
 

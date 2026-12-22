@@ -1545,6 +1545,19 @@ since #122.
   `MATH_HASH` (recorded on the PC), `CURVE_HASH` and `GRADIENT_HASH`; on the N64 (heap) it
   checks only the trig primitives (`TRIG_HASH`, recorded on the PC), ADR 0052. The engine does not
   promise Unity's bits: `docs/unity/MIGRATING.md` step 4.2 lists the differences.
+- **Ribbons: lines, trails and ropes over dynamic meshes (2026-12-21, ADR 0058, GitHub #192):**
+  `trino_core::ribbon`. `RibbonWriter::new(&mut [DynVertex], &mut [u16])` appends `Strand`s
+  (`&[Vec3]` via `line`, `Trail<N>`, `Rope<N>`, or your own) as strips of quads and gives the
+  `DynamicMesh` for `draw_mesh`: no allocation, several strands share one draw. `RibbonStyle`
+  (`Copy`, const): a width `Curve` times `width_scale`, a color `Gradient`, `Alignment`
+  (`View { eye }`, `ViewDirection`, `Local { normal }`), `corner_vertices` and `cap_vertices`
+  (0 = mitered corners cut at `miter_limit`, flat ends), `UvMode`. `Trail` is a `TrailRenderer`
+  (lifetime, `min_vertex_distance`, `emitting`, `clear`, `Along::{Length, Age}`); `Rope` is a
+  Verlet chain pinned at either end. A strand is checked at its worst case
+  (`RibbonStyle::max_counts`) and against `with_max_vertices(Caps::max_dynamic_vertices)`
+  before a byte is written, so consoles (cap 0) refuse every strand. The `ribbon` self-test
+  step pins `RIBBON_HASH` (recorded on the PC; left out on the N64) and the writer's cap
+  behavior per target; goldens `ribbon_{trail,rope,line}` in `tests/golden/pc`.
 - **Unity export (2026-12-21, GitHub #172, `docs/unity/EXPORT_FORMAT.md`, skill
   `unity-import`):** the first half of porting a Unity game; the importer (#173) is below.
   - **The exporter** (`tools/unity/exporter`, the Unity package `com.trino.unity-export`,
@@ -1896,6 +1909,12 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A ribbon is built in the space it is drawn in.** `Alignment::View { eye }` takes the
+  eye in the mesh's own space: build in world space and draw with `Mat34::IDENTITY`, or
+  bring the eye into the model's space. A corner sharper than `miter_limit` folds its quad
+  over (a one-sided draw loses part of it): round such corners with `corner_vertices`, or
+  draw double sided. A `Trail` draws a line across a teleport or a gap in `emitting`: call
+  `clear()` (ADR 0058 §7).
 - **A field in `MeshLayout` is heap on the base N64 (issue #178).** The layout is kept per model and per memo
   slot, so the PC/Web-only `wide` span is `cfg`-ed out of a console build (the self-test's `palette meshes` step
   failed `memory allocation of 16384 bytes failed` with `.text` +180 bytes but a bigger layout). Compare

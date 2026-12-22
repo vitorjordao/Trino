@@ -37,6 +37,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "props"
+path = "fuzz_targets/props.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "tpfx"
 path = "fuzz_targets/tpfx.rs"
 test = false

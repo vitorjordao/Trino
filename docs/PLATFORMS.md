@@ -511,6 +511,11 @@ Physics is core code: every target runs the same bits.
   - Past a few dozen solids, put the level in a `StaticWorld` grid: on the 500-solid
     venue a ray falls from 1.8 ms to 94 µs and a controller step from 749 to 153 µs.
 - **Measuring.** `TRINO_PHYSICS_COST:` in `cargo xtask test n64|3ds` prints both ways.
+- **Turned boxes (issue #181).** `TRINO_PHYSICS_YAW_COST:` prints the same venue with
+  its solids turned about Y; the N64 self-test fails past 2x (scanned) and 3x
+  (gridded) the aligned rays. `Solid` is 44 bytes on every target. The turned casts and
+  penetrations (`PHYSICS_YAW_CAST_HASH`) run where the other exact casts run, not on the
+  N64.
 
 ## Players, recordings and netplay on each platform (ADR 0036, ADR 0041)
 

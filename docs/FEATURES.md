@@ -135,7 +135,10 @@ materials, colliders, sounds, cells and portals, environment), `prefabs/*.prefab
 (linked instances with overrides), `assets/materials/*.material.ron` and `*.prim.ron`
 fake objects (box, sphere, ramp…, baked like any glTF). The editor and any agent edit the
 same files, and a running editor or scene player reloads them. An entity's `platforms`
-block swaps its model, material or scale per target, or leaves it out.
+block swaps its model, material or scale per target, or leaves it out. An entity can also
+carry typed game data, `props` (a kind and fields, with references to other entities),
+baked next to the nodes and read without allocation with `BakedScene::props(node)`
+(ADR 0053).
 
 **You touch:** the RON files; `cargo xtask scene check|export|budget|shot`; at run time a
 `[scenes.*]` bake read by `BakedScene` or `scene export` output read as
@@ -147,7 +150,7 @@ block swaps its model, material or scale per target, or leaves it out.
 *Per-platform variants of one scene, from the editor's Game view (ADR 0009).*
 
 Read more: [ASSETS.md](ASSETS.md), [ADR 0004](adr/0004-authored-content.md),
-[0009](adr/0009-platform-aware-authoring.md); skill
+[0009](adr/0009-platform-aware-authoring.md), [0053](adr/0053-scene-props.md); skill
 [`scene-authoring`](../.agents/skills/scene-authoring/SKILL.md).
 
 ## The editor
@@ -175,7 +178,9 @@ and overlaps with layer masks, sphere/capsule/box casts exact against boxes, ram
 triangle meshes, `TriggerTracker` (Enter/Stay/Exit), and `CharacterController<S>` with
 steps, snap-down, slopes, one-way and moving platforms, coyote time and jump buffering,
 in `f32` or the Q16.16 `Fx`. Mesh colliders bake from the manifest (`collision = ...`)
-to `TCOL`; `CellWorld` streams physics per portal cell.
+to `TCOL`; `CellWorld` streams physics per portal cell. A box turned about Y is exact in
+rays, casts, overlaps and triggers (a tilted one collides as its bounds), and
+`penetration` says how deep a shape overlaps a solid or mesh and which way is out.
 
 | | PC | Web | N64 | 3DS |
 |---|---|---|---|---|
@@ -185,7 +190,7 @@ to `TCOL`; `CellWorld` streams physics per portal cell.
 Read more: [ARCHITECTURE.md](ARCHITECTURE.md#physics-issue-66-adr-0035),
 [PLATFORMS.md](PLATFORMS.md#physics-on-each-platform-adr-0035),
 [ADR 0035](adr/0035-physics-2.md); the worked example
-`scenes/physics_playground.scene.ron`; `cargo xtask physics check|query|layers`.
+`scenes/physics_playground.scene.ron`; `cargo xtask physics check|query|layers` (`query --penetration` too).
 
 ## Audio
 

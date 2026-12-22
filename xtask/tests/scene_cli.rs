@@ -339,3 +339,150 @@ fn scene_export_warns_on_dangling_references_and_fails_on_io_errors() {
         text(&o.stderr)
     );
 }
+
+/// A project with a manifest that declares one sound, a prefab whose part
+/// carries props, and the given scenes (issue #174's checks).
+fn props_project(dir: &Path, scenes: &[(&str, &str)]) {
+    project(dir);
+    std::fs::write(
+        dir.join("assets/manifest.toml"),
+        "version = 1\n\n[sounds.pop]\nfile = \"sounds/pop.wav\"\n",
+    )
+    .unwrap();
+    std::fs::create_dir_all(dir.join("prefabs")).unwrap();
+    std::fs::write(
+        dir.join("prefabs/spawner.prefab.ron"),
+        r#"(version: 7, root: (name: "spawner", children: [(name: "nozzle", props: Some((
+            kind: "spawner",
+            fields: [(key: "what", value: Asset("models/no-such-coin"))],
+        )))]))"#,
+    )
+    .unwrap();
+    std::fs::remove_file(dir.join("scenes/yard.scene.ron")).unwrap();
+    for (name, body) in scenes {
+        std::fs::write(dir.join("scenes").join(name), body).unwrap();
+    }
+}
+
+/// An `Asset` prop that names no asset the manifest declares fails `scene
+/// check`, on an entity, on a prefab part and on an instance's override,
+/// each message naming the entity and the key.
+#[test]
+fn scene_check_refuses_an_asset_prop_the_manifest_does_not_declare() {
+    let tmp = tempfile::tempdir().unwrap();
+    props_project(
+        tmp.path(),
+        &[(
+            "a.scene.ron",
+            r#"(version: 9, name: "a", entities: [
+                (name: "ok", props: Some((kind: "sfx", fields: [(key: "play", value: Asset("sounds/pop"))]))),
+                (name: "typo", props: Some((kind: "sfx", fields: [(key: "play", value: Asset("sounds/popp"))]))),
+                (name: "s-1", prefab: Some((path: "prefabs/spawner"))),
+                (name: "s-2", prefab: Some((path: "prefabs/spawner", overrides: [
+                    (target: "nozzle", props: [(key: "what", value: Asset("prefabs/coin"))]),
+                ]))),
+            ])"#,
+        )],
+    );
+    let p = tmp.path().to_str().unwrap();
+    let o = xtask(&["scene", "check", "--project", p]);
+    let err = text(&o.stderr);
+    assert!(!o.status.success(), "{err}");
+    for want in [
+        "typo: props `play` names the asset `sounds/popp`",
+        "s-1/spawner/nozzle: props `what` names the asset `models/no-such-coin`",
+        "s-2/spawner/nozzle: props `what` names the asset `prefabs/coin`",
+    ] {
+        assert!(err.contains(want), "{want}: {err}");
+    }
+    assert!(
+        !err.contains("`sounds/pop`,"),
+        "a declared asset passes: {err}"
+    );
+}
+
+/// A kind's key has one type in the whole project: two scenes that type it
+/// differently fail `scene check`, the message naming both.
+#[test]
+fn scene_check_refuses_a_kind_typed_differently_in_two_scenes() {
+    let tmp = tempfile::tempdir().unwrap();
+    props_project(
+        tmp.path(),
+        &[
+            (
+                "a.scene.ron",
+                r#"(version: 9, name: "a", entities: [(name: "pad", props: Some((kind: "warp", fields: [(key: "lift", value: F32(0.5))])))])"#,
+            ),
+            (
+                "b.scene.ron",
+                r#"(version: 9, name: "b", entities: [(name: "pad2", props: Some((kind: "warp", fields: [(key: "lift", value: I32(1))])))])"#,
+            ),
+        ],
+    );
+    let p = tmp.path().to_str().unwrap();
+    let o = xtask(&["scene", "check", "--project", p]);
+    let err = text(&o.stderr);
+    assert!(!o.status.success(), "{err}");
+    assert!(
+        err.contains("b.scene.ron: pad2: props `lift` is i32, but `pad` in ")
+            && err.contains("a.scene.ron has it as f32 in kind `warp`"),
+        "{err}"
+    );
+}
+
+/// `scene export --platform n64` of a scene whose reference names an entity
+/// the N64 leaves out fails, with the message `scene check` prints, and
+/// writes nothing (the bake fails the same way).
+#[test]
+fn scene_export_fails_on_a_reference_its_platform_leaves_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    props_project(
+        tmp.path(),
+        &[(
+            "a.scene.ron",
+            r#"(version: 9, name: "a", entities: [
+                (name: "pad", props: Some((kind: "warp", fields: [(key: "to", value: Entity("exit"))]))),
+                (name: "exit", platforms: (n64: Some((disabled: true)))),
+            ])"#,
+        )],
+    );
+    let p = tmp.path().to_str().unwrap();
+    let check = xtask(&["scene", "check", "--project", p]);
+    assert!(!check.status.success());
+    let line = text(&check.stderr)
+        .lines()
+        .find(|l| l.contains("[n64] pad: props `to` refers to `exit`"))
+        .unwrap_or_else(|| panic!("{}", text(&check.stderr)))
+        .to_string();
+    // The path before the message is spelled by each command (`check` walks the folder,
+    // `export` joins its argument), so on Windows the separators differ: compare from `[n64]`.
+    let line = line[line.find("[n64]").unwrap()..].to_string();
+    let out = tmp.path().join("a_n64.rs");
+    let o = xtask(&[
+        "scene",
+        "export",
+        "--platform",
+        "n64",
+        "scenes/a.scene.ron",
+        "a_n64.rs",
+        "--project",
+        p,
+    ]);
+    assert!(!o.status.success(), "{}", text(&o.stderr));
+    assert!(
+        text(&o.stderr).contains(&line),
+        "{}\nwant {line}",
+        text(&o.stderr)
+    );
+    assert!(!out.exists(), "nothing written");
+    // The PC keeps the exit: its export is written.
+    let o = xtask(&[
+        "scene",
+        "export",
+        "scenes/a.scene.ron",
+        "a_pc.rs",
+        "--project",
+        p,
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+}

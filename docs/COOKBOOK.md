@@ -14,6 +14,7 @@ exists? [FEATURES.md](FEATURES.md).
 [a model](#draw-a-model-with-modelparams) · [camera and light](#camera-and-light-every-frame) ·
 [sound and music](#play-a-sound-and-music) · [input](#read-input) · [saving](#save-progress) ·
 [a scene](#load-a-scene-at-run-time) · [character controller](#move-a-character-with-the-controller) ·
+[push a body out](#push-a-body-out-of-what-moved-into-it) ·
 [animation graph](#play-an-animation-graph) · [UI screen](#drive-a-ui-screen-from-code) ·
 [Localizer](#translate-with-localizer) · [per platform](#behave-differently-per-platform) ·
 [fixed step](#run-a-simulation-at-a-fixed-step) · [timers and sequences](#timers-and-sequences-as-data-what-a-coroutine-becomes) ·
@@ -53,6 +54,7 @@ exists? [FEATURES.md](FEATURES.md).
 | a coroutine, `Invoke`, `WaitForSeconds` | a `Timer` or a table of `(duration, beat)` rows and a cursor in your state | plain data: snapshots, hashes and replays take it |
 | respawn at a checkpoint, retry, rewind | a copy of the plain-state struct | the whole sim state is `Copy`, the generator included |
 | objects that come from an authored scene | `EntityStore<N>` filled from `SceneNode`s | generational handles, tags, LOD, colliders, sounds; see [ENTITIES.md](ENTITIES.md) |
+| a value the level designer sets per object (a speed, a link to another object) | `props` on the scene entity → `BakedScene::props(node)` or `PROPS` from `scene export` | typed, checked by `scene check`, a reference is a node index, no allocation; read it once at spawn (ENTITIES.md, Authored data) |
 | a level as data you change without a rebuild | `[scenes.*]` in the manifest → `BakedScene::parse` | the bake runs on every platform; live reload on the PC |
 | a level compiled into the game (no parser) | `cargo xtask scene export` → `&[SceneNode]` | `no_std` data, checked for drift by `scene_codegen` |
 | a value that changes over a life or a level (a spark's size, a light's flicker, an ease) | a `Curve` of `CurveKey`s, authored as `*.curve.ron` and exported with `cargo xtask curve export` | keyframes with tangents, a step, and a wrap before and after; plain `f32` math, the same bits on every target |
@@ -278,7 +280,8 @@ newest intact slot, calls `Game::migrate_save` for older versions and reports
 
 A `[scenes.*]` entry bakes a scene to a `TSCN` blob; `BakedScene::parse` reads it on every
 target. The showcase builds its game from the blob the same way it builds it from the
-exported code (`from_scene` takes any iterator of `SceneNode`s):
+exported code (`from_scene` takes any iterator of `SceneNode`s and the scene's
+`PropsSection`, the typed data authored on its entities):
 
 <!-- snippet: examples/showcase/src/lib.rs#baked-scene -->
 ```rust
@@ -287,6 +290,7 @@ exported code (`from_scene` takes any iterator of `SceneNode`s):
 pub fn from_baked(baked: &BakedScene, screen: Vec2) -> Self {
     let mut game = Self::from_scene(
         baked.nodes(),
+        baked.props_section(),
         baked.camera(),
         baked.light(),
         baked.clear(),
@@ -358,6 +362,96 @@ self.standing_mover = rep.standing_on.and_then(|i| solids[i].mover);
 
 `CharacterController<Fx>` runs the same code in Q16.16 for integer-deterministic sims;
 `cargo xtask physics query <scene> --drop x,y,z` answers what a body would land on.
+
+### Push a body out of what moved into it
+
+The controller resolves a body against what it walks into; it does not look at what
+moves *into* the body (a door that swings shut, a platform that rises, a crate a game
+drops on it). `World::penetration` answers that: every solid the shape overlaps, with
+the unit `normal` out of the solid and the `depth` to move along it (the shortest way, per
+solid; a box turned about Y pushes along its own face). `push_out` turns the contacts into
+one move: the shortest that clears all of them by a skin. A body in a corner or in an
+acute groove (a ramp that runs down into a wall, two walls turned toward each other) has
+a way out up the crease that pushing out of one face at a time only crawls toward, so
+the loop asks the body grown by its skin (`CastShape::grown`, so a wall it merely rests
+against counts) and moves by `push_out`. A body pinched between two solids that face
+each other closer than it is wide has no way out, and each push moves it into the other,
+so the loop stops after four rounds and `pinched` says so: the body is left on the last
+push and the game decides (crush it, push it along the gap, or leave it).
+
+<!-- snippet: crates/core/tests/physics_penetration.rs#push-out -->
+```rust
+let mut found = [Penetration {
+    index: 0,
+    normal: Vec3::ZERO,
+    depth: 0.0,
+}; 8];
+// Ask with the body grown by its skin, so what it only touches (a wall it
+// rests against) is part of the answer, and take the shortest move that
+// clears all the contacts at once: a corner or a groove has a way out
+// that pushing out of one face at a time only crawls toward.
+let skinned = shape.grown(0.001);
+for _ in 0..4 {
+    let n = world.penetration(skinned, at, LAYER_ALL, &mut found);
+    if n == 0 {
+        break;
+    }
+    at += push_out(&found[..n.min(found.len())], 0.0001);
+}
+// Still inside something after four rounds: a body pinched between two
+// solids that face each other closer than it is wide has nowhere to go,
+// each push moves it into the other. `at` is the last push; crush the
+// body, or leave it.
+let pinched = world.penetration(shape, at, LAYER_ALL, &mut []) > 0;
+```
+
+A move of exactly `depth` only touches, hence the skin. A one-way box never pushes.
+Against a mesh use `penetration_meshes` (one contact per mesh: the deepest triangle the
+body is in front of, so a thin closed slab pushes the body out of the face it came
+from; a body behind every triangle, under a one-sided floor or inside a closed mesh,
+takes the shallowest, the nearest way out); its `Penetration`s go to `push_out` like the
+solids'. `cargo xtask physics query <scene> --penetration capsule:0.3,1.2 x,y,z` prints
+the contacts and the deepest from the shell.
+
+### Move a body with casts
+
+A character mover built on `shape_cast` moves a body along a path, stops where it meets
+something and slides along it. A cast answers in terms of contact at an exact `t`, and a
+body that moves to exactly `t` is sitting on the surface, within the rounding of the
+float it was computed with: about three cast landings in ten end a rounding error
+*inside* the surface (measured over random landings on floors, turned boxes, ramps and
+mesh floors), and a cast that starts inside a solid is blocked in every direction, even
+straight up. So:
+
+- **Stop a skin short of `t`** (a millimetre is enough; the engine's `sqrt` is
+  approximate, so the contact on a mesh or a ramp is only exact to a few millionths of
+  its size), and move from there.
+- **Resolve `inside` before casting**: a hit with `inside` set means the body already
+  overlaps the solid, and `hit.normal` is the way out (the same direction `penetration`
+  takes, for a box too). Run the push-out loop above, then cast again.
+- A direction component under 1e-6 is parallel to a face: a body moving along a floor
+  with a hair of downward drift is free, and ends up to 1e-6 of the move inside, which
+  the next skin absorbs.
+- Resting exactly on a face is not a hit when the body slides along it or leaves it; it
+  is `t = 0` with the face's normal when it moves into it.
+
+<!-- snippet: crates/core/tests/physics_contact.rs#move-cast -->
+```rust
+let dir = (to - from).normalized();
+match world.shape_cast(shape, from, to, LAYER_ALL) {
+    // Inside already (pushed, or landed a rounding error deep): resolve
+    // it first, then cast again. Never move from here.
+    Some(hit) if hit.inside => from,
+    // Stop a skin short of what it hits. A body that stops exactly on `t`
+    // can end a rounding error inside, and the next cast from there is
+    // blocked in every direction.
+    Some(hit) => from + dir * (hit.t - 0.001).max(0.0),
+    None => to,
+}
+```
+
+From where the body stopped, slide along the surface it hit (project the rest of the
+move onto the plane of `hit.normal`) and cast again.
 
 ### Play an animation graph
 

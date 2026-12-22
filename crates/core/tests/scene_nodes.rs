@@ -415,8 +415,10 @@ fn baked_scene_rejects_bad_blobs() {
     // v1 (8-byte LOD records), v2 (no surface), v3 (no water), v4 (no
     // shadows), v5 (no glow), v6 (no physics), v7 (no semantic slots or
     // outline) and future versions need a rebake; v8 (no physics section)
-    // still loads (`scene_physics.rs` in the asset pipeline).
-    for v in [1u8, 2, 3, 4, 5, 6, 7, 10] {
+    // and v9 (no turned boxes) still load (`scene_physics.rs` in the asset
+    // pipeline), and so do v10 (turned boxes) and v11 (the props section,
+    // `props.rs`).
+    for v in [1u8, 2, 3, 4, 5, 6, 7, 12] {
         let mut other = good.to_vec();
         other[4] = v;
         assert_eq!(
@@ -573,4 +575,95 @@ fn draw_nodes_with_swaps_semantic_slots_and_rings_outlined_nodes() {
     assert_eq!(ringed[1].2.palette, seen[0].2.palette);
     // No camera, no ring.
     assert_eq!(draw(&NodeAccess::new(Some(&colors), &hc, None)).len(), 1);
+}
+
+/// The fuzz seeds of a turned scene (ADR 0035 §20): the good one loads, and
+/// each damaged copy (a direction that is not unit, one that is not folded,
+/// a negative half, a turn on a ramp) is refused as a damaged physics
+/// section, not read.
+#[test]
+fn damaged_turn_seeds_are_refused_as_a_physics_section() {
+    let good: &[u8] = include_bytes!("../../../fuzz/seeds/tscn/turned_v10");
+    let view = scene::TscnView::parse(good).unwrap();
+    assert_eq!(view.physics().map(|p| p.yawed()), Some(3));
+    let bad: [(&str, &[u8]); 4] = [
+        (
+            "not_unit",
+            include_bytes!("../../../fuzz/seeds/tscn/turned_v10_not_unit"),
+        ),
+        (
+            "not_canonical",
+            include_bytes!("../../../fuzz/seeds/tscn/turned_v10_not_canonical"),
+        ),
+        (
+            "negative_half",
+            include_bytes!("../../../fuzz/seeds/tscn/turned_v10_negative_half"),
+        ),
+        (
+            "on_ramp",
+            include_bytes!("../../../fuzz/seeds/tscn/turned_v10_on_ramp"),
+        ),
+    ];
+    for (name, bytes) in bad {
+        assert_eq!(
+            scene::TscnView::parse(bytes).err(),
+            Some(SceneError::BadPhysics),
+            "{name}"
+        );
+    }
+}
+
+/// A blob the v9 writer wrote (the committed fuzz seed `interior_v9`, from
+/// before turned boxes), not one rewritten from a v10: it loads as a v10
+/// scene with no turned boxes, its section decodes, and what its cells
+/// answer is what a scan of its decoded solids answers.
+#[test]
+fn a_real_v9_blob_loads_without_turned_boxes() {
+    use trino_core::LAYER_ALL;
+    use trino_core::physics::{Solid, raycast_solids};
+    let bytes: &[u8] = include_bytes!("../../../fuzz/seeds/tscn/interior_v9");
+    assert_eq!(u16::from_le_bytes([bytes[4], bytes[5]]), 9);
+    let view = scene::TscnView::parse(bytes).unwrap();
+    let section = view.physics().expect("the v9 blob has its physics section");
+    assert_eq!(section.yawed(), 0);
+    let (np, ns, nt, _, nu) = section.counts();
+    assert!(np > 0 && ns > 0, "{np} parts, {ns} solids");
+    let (mut solids, mut triggers, mut u16s) = (
+        vec![Solid::new(Aabb::EMPTY, 0); ns],
+        vec![Solid::new(Aabb::EMPTY, 0); nt],
+        vec![0u16; nu],
+    );
+    let blank = trino_core::physics::CellPart {
+        cell: 0,
+        base: 0,
+        grid: None,
+        trigger_base: 0,
+        triggers: &[],
+    };
+    let mut parts = vec![blank; np];
+    let decoded = section
+        .decode(&mut solids, &mut triggers, &mut u16s, &mut parts)
+        .unwrap();
+    assert_eq!(decoded.len(), np);
+    let all: Vec<Solid> = decoded.iter().flat_map(|p| p.solids().to_vec()).collect();
+    assert_eq!(all.len(), ns);
+    assert!(all.iter().all(|s| !s.is_yawed()), "no turned boxes in v9");
+    // Each part's grid answers a ray as a scan of its own solids does.
+    let mut hits = 0;
+    for part in decoded {
+        let Some(grid) = &part.grid else { continue };
+        let own = part.solids();
+        for (i, s) in own.iter().enumerate() {
+            let c = s.aabb.center();
+            let from = c + Vec3::new(0.0, 30.0, 0.0);
+            let dir = Vec3::new(0.0, -1.0, 0.0);
+            let (a, b) = (
+                grid.raycast(from, dir, 80.0, LAYER_ALL),
+                raycast_solids(from, dir, 80.0, LAYER_ALL, own),
+            );
+            assert_eq!(a, b, "part {} solid {i}", part.cell);
+            hits += a.is_some() as usize;
+        }
+    }
+    assert!(hits > 0, "some ray met a solid");
 }

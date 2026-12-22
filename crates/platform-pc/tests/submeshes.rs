@@ -1,4 +1,4 @@
-//! Models with submeshes (issue #177, ADR 0055) on the PC renderer: a model
+//! Models with submeshes (issue #177, ADR 0059) on the PC renderer: a model
 //! baked with two materials draws one batch per submesh, each with its own
 //! texture, on the GPU T&L path and on the CPU one, within the oracle's
 //! tolerance; per-submesh surfaces over the call's params; one instanced

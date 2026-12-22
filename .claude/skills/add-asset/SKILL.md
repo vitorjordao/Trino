@@ -101,7 +101,7 @@ collision = "visual"        # optional: its triangles as a mesh collider (or "au
   variant needs the key too. A `.prim.ron` ignores it (it is built in the engine's
   frame), and a `model pose` export is written already mirrored (declared without it).
   Proof: `cargo test -p trino-asset-pipeline --test mirror_x`.
-- **Several materials (`submeshes = true`, issue #177, ADR 0055)**: by default a glTF's
+- **Several materials (`submeshes = true`, issue #177, ADR 0059)**: by default a glTF's
   materials merge into one batch. `submeshes = true` keeps one range per glTF material
   (TMDL `SUBM`, at most 8, ascending by material index, the default material last;
   more is a bake error). `textures = { wall = "sprites/brick", "#1" = "sprites/tile",

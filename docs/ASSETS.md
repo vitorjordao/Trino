@@ -385,7 +385,7 @@ tags are skipped.
 - Color slots (`_SLOT` in glTF) let one model be recolored per draw with
   `ModelParams::palette`.
 - **Several materials per model** (`submeshes = true`, issue #177,
-  [ADR 0055](adr/0055-tmdl-submeshes.md)): by default every glTF material of a model merges
+  [ADR 0059](adr/0059-tmdl-submeshes.md)): by default every glTF material of a model merges
   into one batch. With `submeshes = true` on `[models.<name>]` each material is its own
   *submesh*, an index range of the same vertices (TMDL `SUBM`: up to 8 ranges of 36 bytes,
   `first_index`, `index_count`, `texture`, `material`, an opacity flag and a bounding sphere;
@@ -489,7 +489,7 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   reports broken references, wrong types, an `Asset` the manifest does not declare and a key
   typed differently in two scenes.
 - **Materials per submesh** (`materials` on an entity's `model`, scene v9 and prefab v7
-  unchanged, TSCN v12, [ADR 0055](adr/0055-tmdl-submeshes.md)): `model: Some((path:
+  unchanged, TSCN v12, [ADR 0059](adr/0059-tmdl-submeshes.md)): `model: Some((path:
   "models/house", materials: ["materials/wall", "materials/roof"]))`. Entry `i` is the material
   file of submesh `i` (see Models); `""` keeps the entity's `material`, and the entity's `tint`
   multiplies each. At most 8; an unknown material is a warning. A scene where some node has

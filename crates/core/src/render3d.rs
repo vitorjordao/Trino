@@ -111,7 +111,7 @@ pub use pose_cache::{POSE_CACHE_ENTRIES, PoseCache, PoseCacheEntry};
 ///   color; slot `s` multiplies the vertex RGB by entry `s - 1` of the
 ///   draw's [`ModelParams::palette`] (before tint and lighting). Baked only
 ///   when some vertex has a non-zero slot (glTF attribute `_SLOT`).
-/// - `SUBM` (issue #177, ADR 0055): the index array split into **submeshes**,
+/// - `SUBM` (issue #177, ADR 0059): the index array split into **submeshes**,
 ///   one per material. `u32 count` (1..=[`MAX_SUBMESHES`]), then per submesh
 ///   [`SUBMESH_BYTES`] bytes: `u32 first_index, u32 index_count` (both
 ///   multiples of 3, the ranges ascending and disjoint), `u32 texture`

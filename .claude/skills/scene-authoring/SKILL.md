@@ -235,7 +235,7 @@ See `scenes/interior.scene.ron` for a working portal example.
 - Game code draws both with `trino_core::scene::draw_nodes_with(.., &NodeAccess::new(
   data, &settings, Some(&camera)))`; plain `draw_nodes` keeps the base colors.
 
-### Materials per submesh: `materials` (TSCN v12; issue #177, ADR 0055)
+### Materials per submesh: `materials` (TSCN v12; issue #177, ADR 0059)
 
 A model baked with `submeshes = true` (see `add-asset`) has one range per glTF material. The
 entity gives each range a material file, in the order `cargo xtask model inspect` lists them:

@@ -1,4 +1,4 @@
-//! TMDL `SUBM` (issue #177, ADR 0055): several materials per model. The
+//! TMDL `SUBM` (issue #177, ADR 0059): several materials per model. The
 //! section's validation, `Mesh::with_submesh`, the layout round trip,
 //! `ModelParams::only_submesh`, and `Renderer::draw_model_submeshes`.
 

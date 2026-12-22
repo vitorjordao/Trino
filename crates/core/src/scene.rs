@@ -259,7 +259,7 @@ pub struct SceneNode {
     /// (an `EntityStore` pays them per slot: the N64 base tier's heap
     /// noticed the 44 a decoded copy cost).
     pub access: Option<&'static [u8; NODE_ACCESS_BYTES]>,
-    /// One surface per submesh of its model (issue #177, ADR 0055), `None`
+    /// One surface per submesh of its model (issue #177, ADR 0059), `None`
     /// for most nodes: the materials of a model with several
     /// ([`Self::submesh_surfaces`]; [`node_surfaces`] builds the block for
     /// exported code). A reference for the reason `access` is one.
@@ -571,7 +571,7 @@ impl SceneNode {
         })
     }
 
-    /// Its surface per submesh (issue #177, ADR 0055), `None` for a node
+    /// Its surface per submesh (issue #177, ADR 0059), `None` for a node
     /// that draws its model with `params` alone: what [`draw_nodes_with`]
     /// hands [`Renderer::draw_model_submeshes`].
     pub fn submesh_surfaces(&self) -> Option<SubmeshSurfaces> {
@@ -713,7 +713,7 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// A v11 file with no turned box has a v9-shaped physics section (reserved
 /// field 0, no turn table): v11 is v10's layout, not a promise of turns.
 ///
-/// v12 (issue #177, ADR 0055): the environment ends with where the
+/// v12 (issue #177, ADR 0059): the environment ends with where the
 /// surfaces section is (8 more bytes after the props section's, which a v12
 /// blob always has, length 0 when it has no props): for each node that
 /// draws a model with submeshes under its own materials, one surface per

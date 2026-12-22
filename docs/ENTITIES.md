@@ -165,7 +165,7 @@ waypoint index, a door's state) and stores an index or a kind in `user`. This is
 lets the store, the scene format and the editor stay shared by every game.
 
 **Memory.** Each slot is the whole `Entity`: 312 bytes on the N64 and wasm32, 344 on
-x86-64 (measured, see [Measurements](#measurements)). Submeshes (issue #177, ADR 0055) added
+x86-64 (measured, see [Measurements](#measurements)). Submeshes (issue #177, ADR 0059) added
 one byte to `ModelParams`, which a word of padding rounds up: 352 on x86-64 now; the consoles'
 slot grows by one word (the `entity layout` step reports their numbers). It is paid `N` times, whether the
 slot is live or not. An `EntityStore<128>` is about 40 KB of N64 RAM. Size `N` to the level.

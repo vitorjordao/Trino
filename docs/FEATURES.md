@@ -46,7 +46,7 @@ finer z-buffer (on the N64 at 100 m: 0.13 m under 0.3, 0.76 m under 0.05) but ke
 off the N64's RSP (`RspReject::CustomNear`), whose overlay bakes 0.05.
 `Camera3::world_to_screen(point, screen)` is the T&L's own projection of a world point, for HUD
 markers and speech balloons: `None` behind the near plane, a point (maybe off the picture) in
-front of it, and `world_to_screen_visible` for on-picture only. [ADR 0055](adr/0054-camera-roll-near-plane-world-to-screen.md).
+front of it, and `world_to_screen_visible` for on-picture only. [ADR 0059](adr/0054-camera-roll-near-plane-world-to-screen.md).
 
 | | PC | Web | N64 | 3DS |
 |---|---|---|---|---|
@@ -149,7 +149,7 @@ carry typed game data, `props` (a kind and fields, with references to other enti
 baked next to the nodes and read without allocation with `BakedScene::props(node)`
 (ADR 0053). A model baked with `submeshes = true` keeps one range per glTF material (up to
 8, a texture each) and an entity gives each range a material with `materials: [..]`
-(ADR 0055).
+(ADR 0059).
 
 **You touch:** the RON files; `cargo xtask scene check|export|budget|shot`; at run time a
 `[scenes.*]` bake read by `BakedScene` or `scene export` output read as
@@ -162,7 +162,7 @@ baked next to the nodes and read without allocation with `BakedScene::props(node
 
 Read more: [ASSETS.md](ASSETS.md), [ADR 0004](adr/0004-authored-content.md),
 [0009](adr/0009-platform-aware-authoring.md), [0053](adr/0053-scene-props.md),
-[0055](adr/0055-tmdl-submeshes.md); skill
+[0055](adr/0059-tmdl-submeshes.md); skill
 [`scene-authoring`](../.agents/skills/scene-authoring/SKILL.md).
 
 ## The editor

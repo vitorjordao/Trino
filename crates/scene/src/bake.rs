@@ -51,7 +51,7 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
         }
     };
 
-    // The surfaces section (v12, issue #177, ADR 0055): one surface per
+    // The surfaces section (v12, issue #177, ADR 0059): one surface per
     // submesh for the nodes that draw a model under `materials`. Written
     // only when some node has them, which makes the blob a v12 one.
     let surfaces = surfaces_section(&items);

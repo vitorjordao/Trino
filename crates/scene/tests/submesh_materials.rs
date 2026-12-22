@@ -1,4 +1,4 @@
-//! `ModelComponent.materials` (issue #177, ADR 0055): one material per
+//! `ModelComponent.materials` (issue #177, ADR 0059): one material per
 //! submesh of a model. RON, resolve, the exported code, the TSCN v12
 //! section, and what a baked scene draws.
 

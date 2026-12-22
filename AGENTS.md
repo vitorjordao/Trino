@@ -586,7 +586,7 @@ since #122.
   `trino_core::props` (`PropsSection`, `Props`, never panics, no allocation),
   `BakedScene::props(node)`. The showcase's `warp-pad` reads three fields.
   Inspector (#175) and Unity importer (#173) are not done.
-- **Submeshes (2026-12-21, ADR 0055, issue #177):** several materials per model. Manifest
+- **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest
   `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
   bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;
   one material used: no section). `ModelParams::submesh` (0 = all, `n` = range `n - 1`,
@@ -2385,7 +2385,7 @@ cargo test --workspace
   no hole for their 79 KB triangle batch (`memory allocation of 90112 bytes failed`,
   then `display_init` asserts and the run stalls) although 250 KB were free. Read
   `TRINO_HEAP … top=`, not the free bytes; the draw memo is the biggest boot allocation
-  (528 slots on the base tier since ADR 0055; 568 before), and big batches are sized once with
+  (528 slots on the base tier since ADR 0059; 568 before), and big batches are sized once with
   `N64Renderer::reserve_batch` (build-n64 skill › assets).
 - **The PC `gamepad` feature is on in workspace builds, off in `-p` builds.** `apps/pc`
   enables it by default, so `cargo test --workspace` unifies it into

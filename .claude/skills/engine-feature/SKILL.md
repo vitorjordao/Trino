@@ -21,7 +21,7 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   When a backend needs no new code, the feature is in the right place
   (`render3d`, `anim`, `vis` and `physics` are all core-only).
 - Data that grows goes in a **new section or field**, never in a changed layout:
-  - TMDL: add a tag; unknown tags are skipped (`SUBM`, #177, ADR 0055, is the latest: it
+  - TMDL: add a tag; unknown tags are skipped (`SUBM`, #177, ADR 0059, is the latest: it
     narrows index ranges of the one mesh, so an old reader draws the model whole).
   - Scene RON: add an optional, defaulted field (no version bump). Removing or
     renaming a field needs a version bump plus a migration in `Scene::from_ron`.

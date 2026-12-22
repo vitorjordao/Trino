@@ -1048,7 +1048,7 @@ pub struct ModelComponent {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub palette: Vec<SlotColorDef>,
     /// One material per submesh of a model baked with several (issue #177,
-    /// ADR 0055; the manifest's `submeshes = true`): entry `i` is a material
+    /// ADR 0059; the manifest's `submeshes = true`): entry `i` is a material
     /// file (`"materials/wood"`) for submesh `i`, in the order `cargo xtask
     /// model inspect` lists them; `""` keeps `material` (or the default
     /// surface) for that one. Give one entry per submesh: a submesh with

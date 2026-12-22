@@ -96,10 +96,23 @@ sees a channel's samples, so the only place a filter can run is after the mix, o
 as the master's filter. The 3DS's DSP has a biquad per channel, but a bus is many channels that
 come and go, and `ndspChnReset` clears a channel's filter on every start.
 
-The CPU cost of the N64's only option, one or two second-order sections over a 60 Hz frame of
-output (735 stereo samples at 44.1 kHz), measured in ares by the self-test's `audio cost` step
-(`TRINO_AUDIO_COST:filter-…`, `apps/n64`): see the PR for the numbers. That decides the pattern
-for a game that runs on the consoles:
+The CPU cost of the N64's only option, measured in ares (CI, once, with a throwaway probe that
+is not in the tree: it ran a 60 Hz frame of output, 735 stereo samples at 44.1 kHz, through
+direct-form I sections on the CPU, so the figures are per frame of 16.7 ms):
+
+| Sections | `f32` | 32-bit fixed point (Q12) |
+|---|---|---|
+| one (a low-pass or a high-pass) | 1615 us (9.7 % of the frame) | 924 us (5.5 %) |
+| two (a band-pass) | 3227 us (19.4 %) | 1889 us (11.3 %) |
+
+For scale, `N64_COST` charges ~0.5 ms for an idle `poll` and ~0.26 ms for each 44.1 kHz VADPCM voice
+(`PLATFORMS.md`): one fixed-point section costs the price of three or four voices, a band-pass of seven,
+and the CPU already spends its frame on the mix's RSP wait. That doesn't fit a filter per bus and
+only just fits one low-pass on the master, so the call is **no effect** on the N64. The probe would
+also cost heap on the 4 MB tier, which has the least slack (a first version of this change, with the
+probe in the self-test, ran that tier out of heap in CI). The 3DS needs no CPU for a DSP biquad, but
+the DSP's filter is per channel and a bus is many channels that come and go. That decides the
+pattern for a game that runs on the consoles:
 
 - **A game asks `audio_features().filters(&kind)` and does without where it is false.** On the N64
   and the 3DS a filter is no effect: the call is ignored and reads back `None`. Underwater and the

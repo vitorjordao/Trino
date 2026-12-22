@@ -541,7 +541,7 @@ either); more filter kinds; pitch on streamed sounds.
 | `set_music_pan` / `music_pan` on all four | `audio_followups.rs::music_pan_places_the_music_and_new_tracks_start_there`, the step |
 | `AudioFeatures::{pitch_min, pitch_max}` (0.25..=4 on the PC and the Web), `SoundParams::rate_in`, the pool follows the backend | `audio_followups.rs::a_voice_at_0_3_and_at_3_lasts_the_expected_time`, `core/tests/voices.rs::the_pool_keeps_the_pitch_to_the_backends_range`, the step (3x and 0.3x) |
 | `.ogg` masters ship their bytes on the PC and the Web (`auto`, the master's rate) | `asset-pipeline/tests/audio_ogg_masters.rs` |
-| The cost of a console filter, measured on the N64 (`TRINO_AUDIO_COST:filter-…`) | ADR 0057 §4 |
+| The cost of a console filter, measured once in ares (one Q12 section 0.92 ms a frame, a band-pass 1.89 ms; `f32` 1.62 and 3.23 ms) | ADR 0057 §4 |
 
 Not done: bus filters and `pause_bus` on the N64, bus filters on the 3DS (ADR 0057 §2, §4); a
 master-only filter on the N64's output.

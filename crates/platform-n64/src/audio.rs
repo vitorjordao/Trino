@@ -227,7 +227,9 @@ impl N64Audio {
     }
 
     /// Channel `ch`'s volume now: its gains × its bus's gain, the music
-    /// ducked under a stinger.
+    /// ducked under a stinger. Never inlined: its soft-float body is ~0.5 KB
+    /// at each of its call sites, and the 4 MB tier has no heap to spare.
+    #[inline(never)]
     fn send(&mut self, ch: u32) {
         let c = self.channels[ch as usize];
         let mut g = self.buses.gain(c.bus);
@@ -280,7 +282,9 @@ impl N64Audio {
         self.channel_sound[channel as usize] = sound;
     }
 
-    /// The music's left/right gains at its pan.
+    /// The music's left/right gains at its pan (one copy: the 4 MB tier has no
+    /// heap to spare for a second).
+    #[inline(never)]
     fn music_gains(&self) -> (f32, f32) {
         SoundParams {
             pan: self.music_pan,
@@ -369,6 +373,7 @@ impl Audio for N64Audio {
         }
     }
 
+    #[inline(never)]
     fn set_music_pan(&mut self, pan: f32) {
         self.music_pan = if pan.is_nan() {
             0.0

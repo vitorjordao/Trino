@@ -360,11 +360,12 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   default returns `None` goes through an out-of-line `plain(v, sentinel)` before any float
   math or compare (the N64's uninitialized-payload trap); compare float payloads by
   `to_bits()` when you must.
-- **A capability a console refuses is a measured decision, not a silent default** (ADR 0057): the
-  `audio cost` step's `filter_cost` times the only filter the N64 could run (after the RSP's mix, on the
-  whole output) with `TRINO_AUDIO_COST:filter-…` lines, the PR quotes them, and the ADR names the pattern a
-  game uses where the feature is false. A backend that can't do it reports it in the features struct and
-  the step holds it to that (read-backs: `features_read_back`).
+- **A capability a console refuses is a measured decision, not a silent default** (ADR 0057): time the
+  only version the console could run with a throwaway probe in `apps/n64` (`runtime::now_us()` around the
+  loop, printed as a `TRINO_AUDIO_COST:` line, read from CI's ares log), put the numbers in the ADR and the PR,
+  and take the probe out again: the 4 MB tier has the least heap slack and code in the ROM shrinks it. The
+  ADR names the pattern a game uses where the feature is false; the backend reports it in the features struct
+  and the step holds it to that (`features_read_back`).
 - **A value every target must reproduce is derived outside the code it checks** (the
   `sim helpers` step's `RNG_HASH` and `FIXED_STEP_HASH`, issue #182): re-implement the
   published algorithm and the hash in a few lines of Python, compute the constant there, and

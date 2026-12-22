@@ -2290,6 +2290,10 @@ pub const AUDIO_PITCH_SOUND: trino_core::SoundId =
 const AUDIO_PITCHES: [f32; 3] = [2.0, 1.0, 0.5];
 /// The PC's and the Web's wider range (#198): 3× and 0.3×, checked only
 /// where [`trino_core::AudioFeatures::pitch_min`] goes below the portable one.
+/// Not built for the N64 (`target_os = "none"`): it plays the portable range
+/// and refuses a held bus, which the read-backs hold it to, and its 4 MB tier
+/// has no heap to spare for phases that can't run there.
+#[cfg(not(target_os = "none"))]
 const AUDIO_WIDE_PITCHES: [f32; 2] = [3.0, 0.3];
 /// Frames a music check waits (a quarter of a second at 60 fps).
 const AUDIO_SETTLE: u32 = 15;
@@ -2300,9 +2304,13 @@ const AUDIO_PAUSE_FILL: u32 = 5;
 enum ControlPhase {
     Start,
     Pitch(u8),
+    #[cfg(not(target_os = "none"))]
     Wide(u8),
+    #[cfg(not(target_os = "none"))]
     BusPlay,
+    #[cfg(not(target_os = "none"))]
     BusHeld,
+    #[cfg(not(target_os = "none"))]
     BusResumed,
     Play,
     Paused,
@@ -2350,6 +2358,7 @@ pub struct AudioControl {
     /// How long each pitch played (µs), for the runners' logs.
     pub took: [u32; 3],
     /// How long the wide pitches played (µs).
+    #[cfg(not(target_os = "none"))]
     wide: [u32; 2],
 }
 
@@ -2370,6 +2379,7 @@ impl AudioControl {
             held: 0.0,
             streamed: 0,
             took: [0; 3],
+            #[cfg(not(target_os = "none"))]
             wide: [0; 2],
         }
     }
@@ -2414,17 +2424,13 @@ impl AudioControl {
                         if !(normal >= fast + fast / 2 && slow >= normal + normal / 2) {
                             return Err("audio control: pitch didn't scale the sound's length");
                         }
-                        if f.pitch_min < trino_core::PITCH_MIN {
-                            let wide = AUDIO_WIDE_PITCHES[0];
-                            self.play_at(audio, wide, ControlPhase::Wide(0), now_us)?;
-                        } else {
-                            self.bus_or_music(audio, now_us)?;
-                        }
+                        self.after_pitch(audio, now_us)?;
                     }
                 } else if self.frames > 4 * AUDIO_SOUND_TIMEOUT {
                     return Err("audio control: a pitched sound never finished");
                 }
             }
+            #[cfg(not(target_os = "none"))]
             ControlPhase::Wide(i) => {
                 let v = self.voice.ok_or("audio control: lost the pitched voice")?;
                 if !audio.voice_playing(v) {
@@ -2445,6 +2451,7 @@ impl AudioControl {
                     return Err("audio control: a wide-pitched sound never finished");
                 }
             }
+            #[cfg(not(target_os = "none"))]
             ControlPhase::BusPlay => {
                 // A quarter played, then the bus is held.
                 if now_us.wrapping_sub(self.started) >= self.took[1] / 4 {
@@ -2455,6 +2462,7 @@ impl AudioControl {
                     self.enter(ControlPhase::BusHeld);
                 }
             }
+            #[cfg(not(target_os = "none"))]
             ControlPhase::BusHeld => {
                 // Twice its length later it would be long over; held, it is
                 // still there, and goes on once released.
@@ -2471,6 +2479,7 @@ impl AudioControl {
                     self.enter(ControlPhase::BusResumed);
                 }
             }
+            #[cfg(not(target_os = "none"))]
             ControlPhase::BusResumed => {
                 let v = self.voice.ok_or("audio control: lost the held voice")?;
                 if !audio.voice_playing(v) {
@@ -2583,8 +2592,35 @@ impl AudioControl {
         Ok(())
     }
 
-    /// Holding a bus where the backend does (#198): a sound on the effects
-    /// bus is held a quarter in; else straight to the music checks.
+    /// After the pitches (#198): the wide range where the backend has it,
+    /// then a held bus where it does, then the music checks.
+    #[cfg(not(target_os = "none"))]
+    fn after_pitch(
+        &mut self,
+        audio: &mut dyn trino_core::Audio,
+        now_us: u32,
+    ) -> Result<(), &'static str> {
+        if self.features.pitch_min < trino_core::PITCH_MIN {
+            let wide = AUDIO_WIDE_PITCHES[0];
+            self.play_at(audio, wide, ControlPhase::Wide(0), now_us)
+        } else {
+            self.bus_or_music(audio, now_us)
+        }
+    }
+
+    /// The N64 plays the portable range and refuses a held bus.
+    #[cfg(target_os = "none")]
+    fn after_pitch(
+        &mut self,
+        audio: &mut dyn trino_core::Audio,
+        _now_us: u32,
+    ) -> Result<(), &'static str> {
+        self.music(audio)
+    }
+
+    /// Holding a bus where the backend does: a sound on the effects bus is
+    /// held a quarter in; else straight to the music checks.
+    #[cfg(not(target_os = "none"))]
     fn bus_or_music(
         &mut self,
         audio: &mut dyn trino_core::Audio,
@@ -2670,7 +2706,7 @@ fn features_read_back(
         };
         audio.set_bus_filter(Bus::Sfx, None);
         if !ok || audio.bus_filter(Bus::Sfx).is_some() {
-            return Err("audio control: a bus filter doesn't read back as the backend says");
+            return Err("audio control: a feature doesn't read back as the backend says");
         }
     }
     audio.set_music_pan(0.5);
@@ -2678,13 +2714,13 @@ fn features_read_back(
     let pan_ok = audio.music_pan().to_bits() == want;
     audio.set_music_pan(0.0);
     if !pan_ok {
-        return Err("audio control: the music's pan doesn't read back as the backend says");
+        return Err("audio control: a feature doesn't read back as the backend says");
     }
     audio.pause_bus(Bus::Ui);
     let held = audio.bus_paused(Bus::Ui);
     audio.resume_bus(Bus::Ui);
     if held != f.bus_pause || audio.bus_paused(Bus::Ui) {
-        return Err("audio control: a bus doesn't pause as the backend says");
+        return Err("audio control: a feature doesn't read back as the backend says");
     }
     Ok(())
 }

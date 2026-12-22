@@ -18,6 +18,7 @@ use trino_core::{
 
 use crate::input::{BINDABLE, BINDINGS, InputRequest, PcInput};
 use crate::quality::{HostedQuality, QualityRequest};
+use crate::url::{CommandOpener, UrlOpener};
 use trino_core::MAX_PLAYERS;
 use trino_core::save;
 
@@ -95,7 +96,22 @@ pub struct PcPlatform {
     /// Each player's motors as the host last saw them
     /// ([`publish_rumble`](Self::publish_rumble)).
     rumble_support: [trino_core::RumbleSupport; MAX_PLAYERS],
+    /// Physical pixels per logical pixel, as the host last read it from the
+    /// window ([`Platform::display_density`]); 1 until a host publishes.
+    density: f32,
+    /// The game asked to quit ([`Platform::request_quit`]); the host takes it
+    /// after the frame.
+    quit_requested: bool,
+    /// Opens addresses for [`Platform::open_url`] (the default browser;
+    /// `None`: this host can't).
+    url_opener: Option<Box<dyn UrlOpener>>,
+    /// The addresses the game opened, oldest first, the last
+    /// [`URL_LOG`] ([`opened_urls`](Self::opened_urls)).
+    opened_urls: Vec<String>,
 }
+
+/// How many opened addresses [`PcPlatform::opened_urls`] keeps.
+const URL_LOG: usize = 16;
 
 impl PcPlatform {
     /// No save file (saves report `Unsupported`) until
@@ -141,7 +157,39 @@ impl PcPlatform {
             } else {
                 trino_core::RumbleSupport::Unsupported
             }; MAX_PLAYERS],
+            density: trino_core::density::DEFAULT,
+            quit_requested: false,
+            url_opener: Some(Box::new(CommandOpener::system())),
+            opened_urls: Vec::new(),
         }
+    }
+
+    /// The host publishes the window's scale factor (winit's
+    /// `scale_factor`): what [`Platform::display_density`] reports,
+    /// sanitized ([`trino_core::density::sanitize`]). Call it whenever the
+    /// window's scale or monitor changes.
+    pub fn set_display_density(&mut self, ratio: f32) {
+        self.density = trino_core::density::sanitize(ratio);
+    }
+
+    /// Whether the game asked to quit since the last call
+    /// ([`Platform::request_quit`]), for the host to act on after the frame.
+    pub fn take_quit_request(&mut self) -> bool {
+        std::mem::take(&mut self.quit_requested)
+    }
+
+    /// Who opens [`Platform::open_url`]'s addresses: the default browser
+    /// until a host says otherwise ([`crate::url::NullOpener`] for a
+    /// headless run, a recording fake for a test). `None`: this host can't
+    /// open addresses, and [`Platform::can_open_url`] says so.
+    pub fn set_url_opener(&mut self, opener: Option<Box<dyn UrlOpener>>) {
+        self.url_opener = opener;
+    }
+
+    /// The addresses the game opened (the opener accepted them), oldest
+    /// first; the last 16.
+    pub fn opened_urls(&self) -> &[String] {
+        &self.opened_urls
     }
 
     /// From now on [`Platform::now_micros`] (and every timer on it: rumble,
@@ -408,6 +456,36 @@ impl Platform for PcPlatform {
     fn save_image(&mut self, name: &str, image: &trino_core::RgbaImage) -> Result<(), SaveError> {
         let dir = self.images_dir().ok_or(SaveError::Unsupported)?;
         crate::image::write_png(&dir, name, image)
+    }
+
+    fn display_density(&self) -> f32 {
+        self.density
+    }
+
+    fn can_quit(&self) -> bool {
+        true
+    }
+
+    fn request_quit(&mut self) {
+        self.quit_requested = true;
+    }
+
+    fn can_open_url(&self) -> bool {
+        self.url_opener.is_some()
+    }
+
+    fn open_url(&mut self, url: &str) -> Result<(), trino_core::OpenUrlError> {
+        trino_core::url::check(url)?;
+        let opener = self
+            .url_opener
+            .as_mut()
+            .ok_or(trino_core::OpenUrlError::Unsupported)?;
+        opener.open(url)?;
+        if self.opened_urls.len() == URL_LOG {
+            self.opened_urls.remove(0);
+        }
+        self.opened_urls.push(url.to_string());
+        Ok(())
     }
 
     fn load_group(&mut self, group: GroupId) -> LoadState {

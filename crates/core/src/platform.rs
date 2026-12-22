@@ -298,6 +298,67 @@ pub trait Platform {
     /// the picture's size changes; it also persists them.
     fn set_display(&mut self, _settings: DisplaySettings) {}
 
+    /// Physical pixels per logical (CSS) pixel of the screen the game is on
+    /// ([`crate::density`], issue #200): the browser's `devicePixelRatio`,
+    /// the window's scale factor on the PC (1.25 at "125 %", 2 on a Retina
+    /// display), **1** on the consoles, whose one fixed screen has no such
+    /// setting. It can change while the game runs (a window dragged to
+    /// another monitor, a browser zoomed): read it each frame you lay out.
+    ///
+    /// Always finite and in [`density::MIN`](crate::density::MIN)..=
+    /// [`MAX`](crate::density::MAX). Size touch targets with
+    /// [`density::picture_px`](crate::density::picture_px), which also
+    /// divides by [`DisplayInfo::pixel_scale`]. The picture's own size is
+    /// [`display`](Self::display); this is only how big a finger is.
+    fn display_density(&self) -> f32 {
+        crate::density::DEFAULT
+    }
+
+    /// Whether [`request_quit`](Self::request_quit) can end the game: `true`
+    /// on the PC, `false` in a browser (a page can't close its tab), on the
+    /// N64 (no operating system to return to) and on the 3DS. Show a "Quit"
+    /// entry only when it is.
+    fn can_quit(&self) -> bool {
+        false
+    }
+
+    /// Ask the host to end the game, as the window's close button does. The
+    /// host finishes the frame, writes what it persists (settings, saves
+    /// already written stay) and exits; the game doesn't get another
+    /// update. A documented no-op where [`can_quit`](Self::can_quit) is
+    /// `false` (the default), so a game may call it everywhere.
+    fn request_quit(&mut self) {}
+
+    /// Whether [`open_url`](Self::open_url) can open a page: `true` on the
+    /// PC and the Web, `false` on the consoles. Show a link only when it is.
+    fn can_open_url(&self) -> bool {
+        false
+    }
+
+    /// Open a web address outside the game: the system's default browser on
+    /// the PC, a new tab on the Web. `Ok` means the request was handed over;
+    /// the page loads on its own time and the game keeps running.
+    ///
+    /// Only `http` and `https` addresses pass [`crate::url::check`]
+    /// (`Invalid` otherwise, on every platform that can open one). **A
+    /// browser opens a tab only for a player's click, key press or tap:**
+    /// call this in the update that sees the press, not later, or the Web
+    /// answers [`NeedsGesture`](crate::OpenUrlError::NeedsGesture). The
+    /// consoles, and the default, answer `Unsupported`: nothing happens.
+    ///
+    /// ```ignore
+    /// if input.pressed(Button::A) && platform.can_open_url() {
+    ///     match platform.open_url("https://example.com/feedback") {
+    ///         Ok(()) => {}
+    ///         Err(OpenUrlError::NeedsGesture) => {} // try on the next press
+    ///         Err(_) => {}                          // show the address as text
+    ///     }
+    /// }
+    /// ```
+    fn open_url(&mut self, _url: &str) -> Result<(), crate::OpenUrlError> {
+        Err(crate::OpenUrlError::Unsupported)
+    }
+
     /// The quality settings in effect ([`crate::quality`], issue #55): what
     /// the player chose or the first launch's calibration picked on the PC
     /// and the Web, a fixed preset on the consoles (the N64 and the 3DS

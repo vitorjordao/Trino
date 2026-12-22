@@ -889,6 +889,131 @@ fn the_clock_rumble_input_step_passes_on_pc() {
     );
 }
 
+/// Step `host services` (issue #200): on the PC (density 1.25, a fake browser,
+/// a bad address refused and a good one never tried), on a bare platform with
+/// the trait's defaults standing for a console, and failing for a "console"
+/// that claims a service it hasn't.
+#[test]
+fn the_host_services_step_passes_on_pc_and_holds_a_console_to_its_defaults() {
+    use trino_core::trace::TracePlatform;
+    use trino_core::{OpenUrlError, Platform};
+
+    // The PC: a window at 125 %, a browser that must not be asked.
+    let mut p = PcPlatform::new(&SimProfile::Native.caps());
+    p.set_display_density(1.25);
+    p.set_url_opener(Some(Box::new(trino_platform_pc::url::NullOpener)));
+    let r = castle64::selftest::host_services(&mut p).unwrap();
+    assert!(!r.density_is_one && r.can_quit && r.can_open_url, "{r:?}");
+    assert!(p.opened_urls().is_empty(), "the step opens no address");
+    assert!(!p.take_quit_request(), "the step quits nothing it can quit");
+
+    // A console, as the trait's defaults describe one.
+    struct Console {
+        claims_quit: bool,
+        claims_url: bool,
+        density: f32,
+    }
+    impl Platform for Console {
+        fn now_micros(&self) -> u64 {
+            0
+        }
+        fn log(&self, _: &str) {}
+        fn trace_platform(&self) -> TracePlatform {
+            TracePlatform::N64
+        }
+        fn display_density(&self) -> f32 {
+            self.density
+        }
+        fn can_quit(&self) -> bool {
+            self.claims_quit
+        }
+        fn can_open_url(&self) -> bool {
+            self.claims_url
+        }
+    }
+    let honest = Console {
+        claims_quit: false,
+        claims_url: false,
+        density: 1.0,
+    };
+    let mut c = Console { ..honest };
+    let r = castle64::selftest::host_services(&mut c).unwrap();
+    assert!(r.density_is_one && !r.can_quit && !r.can_open_url);
+    // The defaults themselves: documented no-ops.
+    assert_eq!(
+        c.open_url("https://example.com/"),
+        Err(OpenUrlError::Unsupported)
+    );
+    c.request_quit();
+
+    for (what, mut bad) in [
+        (
+            "quit",
+            Console {
+                claims_quit: true,
+                ..honest
+            },
+        ),
+        (
+            "url",
+            Console {
+                claims_url: true,
+                ..honest
+            },
+        ),
+        (
+            "density",
+            Console {
+                density: 2.0,
+                ..honest
+            },
+        ),
+        (
+            "nan",
+            Console {
+                density: f32::NAN,
+                ..honest
+            },
+        ),
+        (
+            "zero",
+            Console {
+                density: 0.0,
+                ..honest
+            },
+        ),
+    ] {
+        assert!(
+            castle64::selftest::host_services(&mut bad).is_err(),
+            "a console that lies about {what} passed"
+        );
+    }
+
+    // The line the emulator harnesses read.
+    struct Line(std::cell::RefCell<String>);
+    impl Platform for Line {
+        fn now_micros(&self) -> u64 {
+            0
+        }
+        fn log(&self, m: &str) {
+            self.0.borrow_mut().push_str(m);
+        }
+    }
+    let mut l = Line(Default::default());
+    castle64::selftest::log_host_services(
+        &mut l,
+        &castle64::selftest::HostServices {
+            density_is_one: false,
+            can_quit: true,
+            can_open_url: false,
+        },
+    );
+    assert_eq!(
+        l.0.into_inner(),
+        "TRINO_STEP:host services ok density=other quit=1 url=0\n"
+    );
+}
+
 /// The `trace` step's lines (issue #62) read on the host as the emulator
 /// harnesses read them: a platform that records `log` around the PC's, the
 /// lines collected by `trino-trace`, the step's names and nesting there.

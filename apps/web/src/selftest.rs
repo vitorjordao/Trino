@@ -23,6 +23,10 @@
 //!    unloads them as on the consoles, then a soak of load/unload cycles
 //!    runs over animation frames with the heap back at its baseline after
 //!    (WebGL2 frees GPU objects only once the page's event loop turns).
+//!    `host services web` (#200) proves a good address with no gesture is
+//!    refused by `Platform::open_url`; after `audio codecs`, `open url` waits for a
+//!    new click (the harness's), opens one tab on it and proves a second request in
+//!    the same frame is refused. The harness counts the tabs.
 //! 2. The showcase demo plays every coin to the goal through the river, and
 //!    the same level baked as data plays through too.
 //! 3. castle64: gravity, a walk, a jump and the bot's whole Green Hills run
@@ -54,6 +58,9 @@ enum Stage {
     Groups(u32),
     GroupSoak(Box<GroupSoak>),
     Audio(Box<AudioRun>),
+    /// `open url`'s second half: a tab opens on a new gesture. Holds when
+    /// the stage began waiting (page clock, µs).
+    OpenUrl(Option<u64>),
     Demos,
     Castle(Box<CastleRun>),
     LoadFootball,
@@ -336,6 +343,7 @@ impl Run {
         if host.input.take_gesture() {
             host.audio.unlock();
         }
+        host.publish_host_services();
         let started = host.platform.now_micros();
         let in_budget = |host: &WebHost| host.platform.now_micros() - started < BUDGET_MS * 1000;
         match &mut self.stage {
@@ -370,6 +378,11 @@ impl Run {
                         self.fail(e.to_string());
                         return Flow::Continue;
                     }
+                }
+                host.platform.log("TRINO_STEP:host services web\n");
+                if let Err(e) = host_services_refusals(host) {
+                    self.fail(format!("host services: {e}"));
+                    return Flow::Continue;
                 }
                 host.platform.log("TRINO_STEP:ktx2 transcode\n");
                 if let Err(e) = ktx2_check(host) {
@@ -438,6 +451,11 @@ impl Run {
                 }
             }
             Stage::Audio(a) => match audio_frame(a, host, started) {
+                Ok(false) => {}
+                Ok(true) => self.stage = Stage::OpenUrl(None),
+                Err(e) => self.fail(e),
+            },
+            Stage::OpenUrl(since) => match open_url_frame(since, host, started) {
                 Ok(false) => {}
                 Ok(true) => self.stage = Stage::Demos,
                 Err(e) => self.fail(e),
@@ -635,6 +653,92 @@ impl Run {
         }
         host.end_frame();
         Flow::Continue
+    }
+}
+
+/// How long `open url` waits for the harness's click before it skips (a
+/// person who opened `?selftest` by hand may never click).
+const OPEN_URL_WAIT_US: u64 = 20_000_000;
+/// Where the harness expects the tab (`tools/web-test/run.mjs` serves it).
+const OPEN_URL_PATH: &str = "/trino-open-url-test";
+
+/// Step `host services`, the half a page can check alone (#200): the
+/// display density is the browser's `devicePixelRatio`; a page can't quit but
+/// can open addresses; a bad address is `Invalid` whatever the gesture; and
+/// **with no gesture a good address is refused and nothing opens**.
+fn host_services_refusals(host: &mut WebHost) -> Result<(), String> {
+    use trino_core::OpenUrlError as E;
+    let p = &mut host.platform;
+    let d = p.display_density();
+    if !(trino_core::density::MIN..=trino_core::density::MAX).contains(&d) {
+        return Err(format!("display_density {d} is out of range"));
+    }
+    if p.can_quit() {
+        return Err("a page claims it can quit".into());
+    }
+    p.request_quit(); // a no-op: the page is still here on the next line
+    if !p.can_open_url() {
+        return Err("a page can't open addresses".into());
+    }
+    for bad in [
+        "",
+        "javascript:alert(1)",
+        "https://a b/",
+        "ftp://example.com/",
+    ] {
+        if p.open_url(bad) != Err(E::Invalid) {
+            return Err(format!("{bad:?} was not refused as invalid"));
+        }
+    }
+    // The strict rule's own proof: a good address with no gesture to spend.
+    p.forget_gesture();
+    let url = trino_platform_web::WebPlatform::same_origin_url(OPEN_URL_PATH)
+        .ok_or("the page has no origin")?;
+    match p.open_url(&url) {
+        Err(E::NeedsGesture) => Ok(()),
+        other => Err(format!("without a gesture, open_url answered {other:?}")),
+    }
+}
+
+/// One frame of step `open url`, the other half (#200): it waits for a new
+/// click, key or tap (the harness clicks the page and expects exactly one
+/// tab), then opens a tab on it, then proves the gesture was spent: a second
+/// request in the same frame is refused. `Ok(true)` when through or skipped
+/// (nobody clicked: a hand-run self-test).
+fn open_url_frame(
+    since: &mut Option<u64>,
+    host: &mut WebHost,
+    now_us: u64,
+) -> Result<bool, String> {
+    use trino_core::OpenUrlError as E;
+    let Some(start) = *since else {
+        // Start with no gesture in hand: only a press from now on counts.
+        host.platform.forget_gesture();
+        *since = Some(now_us);
+        host.platform
+            .log("TRINO_STEP:open url waits for a gesture\n");
+        js::trino_info("open_url", "waiting");
+        return Ok(false);
+    };
+    let url = trino_platform_web::WebPlatform::same_origin_url(OPEN_URL_PATH)
+        .ok_or("open url: the page has no origin")?;
+    match host.platform.open_url(&url) {
+        Ok(()) => {
+            if host.platform.open_url(&url) != Err(E::NeedsGesture) {
+                return Err("open url: one gesture opened two tabs".into());
+            }
+            host.platform
+                .log("TRINO_STEP:open url opened one tab on a gesture and refused a second\n");
+            Ok(true)
+        }
+        Err(E::NeedsGesture) if now_us - start > OPEN_URL_WAIT_US => {
+            js::trino_info("open_url", "skipped");
+            host.platform
+                .log("TRINO_STEP:open url skipped: no gesture reached the page\n");
+            Ok(true)
+        }
+        Err(E::NeedsGesture) => Ok(false),
+        Err(e) => Err(format!("open url: {}", e.label())),
     }
 }
 

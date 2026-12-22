@@ -567,6 +567,18 @@ impl WebHost {
         self.canvas.request_pointer_lock();
     }
 
+    /// What the game reads through `Platform` and the page owns: the
+    /// display density (`devicePixelRatio`, which a zoom or another monitor
+    /// changes) and the player's last gesture (`open_url`'s rule). Once a
+    /// frame, before the game's update; [`poll_players`](Self::poll_players)
+    /// does it, a host that doesn't poll calls it itself.
+    pub fn publish_host_services(&mut self) {
+        let ratio = web_sys::window().map_or(1.0, |w| w.device_pixel_ratio());
+        self.platform.density = trino_core::density::sanitize(ratio as f32);
+        let at = self.input.shared.borrow().gesture_at_us;
+        self.platform.gesture.note(at);
+    }
+
     /// The frame's input: gestures unlock audio, the pointer maps to game
     /// pixels. Player 0 of [`poll_players`](Self::poll_players).
     pub fn poll_input(&mut self) -> trino_core::InputState {
@@ -581,6 +593,7 @@ impl WebHost {
         if self.input.take_gesture() {
             self.audio.unlock();
         }
+        self.publish_host_services();
         let px = self.input.shared.borrow().pointer_px;
         self.input.pointer = px.and_then(|(x, y)| self.renderer.window_to_pointer(x, y));
         while let Some(r) = self.platform.players.take_request() {

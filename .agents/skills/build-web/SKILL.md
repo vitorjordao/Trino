@@ -186,6 +186,20 @@ zones need `TIMESTAMP_QUERY`: none on WebGL2.
   script that launches Playwright goes through it. To see the browser's own stderr,
   run with `DEBUG=pw:browser`.
 
+## Browser-only rules a self-test must prove with the browser (issue #200)
+
+- **`open_url` is `window.open`, valid only inside a fresh user gesture.** The rule is
+  `trino_platform_web::gesture::GestureWindow` (host-tested: one second, spent by a tab,
+  forgotten). The self-test (`apps/web/src/selftest.rs`) proves a good address with no gesture is
+  refused, then waits for the harness's click; `run.mjs` counts the tabs through
+  `context.on("page")` (none before the click, exactly one after, at the page's own
+  `/trino-open-url-test`, which the harness answers with `context.route`). Never prove it from
+  `open_url`'s return value alone.
+- **`window.open(url, "_blank", "noopener")` returns `null` on success**, so the backend opens
+  without the feature and sets `tab.opener = null` itself.
+- `display_density` is `devicePixelRatio`, read every frame (a zoom changes it without a canvas
+  resize).
+
 ## GPU-less Linux (CI)
 
 What the `web` job needs, all found the hard way (reproduce with Docker:

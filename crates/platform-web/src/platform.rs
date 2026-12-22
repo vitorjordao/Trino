@@ -53,6 +53,12 @@ pub struct WebPlatform {
     /// what the pads can do, published by the runtime.
     pub(crate) rumble: trino_core::HostedRumble,
     pub(crate) rumble_support: [trino_core::RumbleSupport; trino_core::MAX_PLAYERS],
+    /// `devicePixelRatio`, published by the runtime each frame
+    /// ([`Platform::display_density`]).
+    pub(crate) density: f32,
+    /// The player's last click, key or tap, as the runtime reports it: the
+    /// rule `open_url` keeps ([`crate::gesture`]).
+    pub(crate) gesture: crate::gesture::GestureWindow,
 }
 
 /// A rebind the game asked for ([`Platform::rebind`], [`Platform::rebind_key`],
@@ -94,12 +100,27 @@ impl WebPlatform {
             capturing: None,
             rumble: trino_core::HostedRumble::new(),
             rumble_support: [trino_core::RumbleSupport::Unsupported; trino_core::MAX_PLAYERS],
+            density: trino_core::density::DEFAULT,
+            gesture: crate::gesture::GestureWindow::new(),
         }
     }
 
     /// The wall clock reads `secs` now and runs from there (`?unix=`).
     pub fn pin_clock(&mut self, secs: u64) {
         self.clock_pin = Some(trino_core::PinnedClock::new(secs, self.now_micros()));
+    }
+
+    /// Forget the player's last gesture: the next `open_url` waits for a new
+    /// one (the self-test's way to start without one).
+    pub fn forget_gesture(&mut self) {
+        self.gesture.forget();
+    }
+
+    /// An absolute address on this page's own origin (`path` starts with
+    /// `/`): what the self-test opens, and a game's own help page.
+    pub fn same_origin_url(path: &str) -> Option<String> {
+        let origin = web_sys::window()?.location().origin().ok()?;
+        Some(format!("{origin}{path}"))
     }
 
     /// Replace the system language (a host that knows better).
@@ -360,6 +381,39 @@ impl Platform for WebPlatform {
         }
         let png = crate::image::encode_png(image).ok_or(SaveError::Io)?;
         crate::image::download(&format!("{name}.png"), &png)
+    }
+
+    fn display_density(&self) -> f32 {
+        self.density
+    }
+
+    /// A page can't close its own tab: `can_quit` stays `false` and
+    /// `request_quit` the trait's no-op.
+    fn can_open_url(&self) -> bool {
+        web_sys::window().is_some()
+    }
+
+    fn open_url(&mut self, url: &str) -> Result<(), trino_core::OpenUrlError> {
+        use trino_core::OpenUrlError;
+        trino_core::url::check(url)?;
+        let window = web_sys::window().ok_or(OpenUrlError::Unsupported)?;
+        if !self.gesture.active(self.now_micros()) {
+            return Err(OpenUrlError::NeedsGesture);
+        }
+        // `_blank` without the `noopener` feature: with it the call returns
+        // nothing even when it worked, and a refusal could not be told
+        // apart. The tab is cut loose from the game right after.
+        match window.open_with_url_and_target(url, "_blank") {
+            Ok(Some(tab)) => {
+                let _ = tab.set_opener(&wasm_bindgen::JsValue::NULL);
+                self.gesture.spend();
+                crate::js::trino_info("open_url", url);
+                Ok(())
+            }
+            // The browser's popup blocker said no: its activation was gone.
+            Ok(None) => Err(OpenUrlError::NeedsGesture),
+            Err(_) => Err(OpenUrlError::Failed),
+        }
     }
 
     fn gamepad_name(&self) -> Option<&str> {

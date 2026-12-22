@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use trino_core::render3d::MAX_JOINTS;
+use trino_core::render3d::POSE_JOINTS;
 use trino_core::{AnimRef, ClipId, Mat34, Mesh, Vec3};
 
 use crate::model::MeshData;
@@ -81,7 +81,7 @@ pub struct ClipMetrics {
 
 /// Posed positions of every vertex at `anim`.
 pub fn posed(mesh: &Mesh, anim: Option<AnimRef>) -> Vec<Vec3> {
-    let mut joints = [Mat34::IDENTITY; MAX_JOINTS];
+    let mut joints = [Mat34::IDENTITY; POSE_JOINTS];
     let count = mesh.pose(anim, &mut joints);
     (0..mesh.vertex_count)
         .map(|i| mesh.posed_position(i, &joints, count))
@@ -282,7 +282,7 @@ pub fn pose_mesh(tmdl: &[u8], clip: Option<&str>, time: f32) -> Result<MeshData,
         }
         None => None,
     };
-    let mut joints = [Mat34::IDENTITY; MAX_JOINTS];
+    let mut joints = [Mat34::IDENTITY; POSE_JOINTS];
     let count = mesh.pose(anim, &mut joints);
     let mut data = MeshData::default();
     for i in 0..mesh.vertex_count {

@@ -247,6 +247,18 @@ pub struct Caps {
     /// the finished 3D. `false` on the consoles and the PC's console
     /// profiles, whose air is the per-vertex [`crate::render3d::Fog`].
     pub atmosphere: bool,
+    /// Most joints one model's skeleton may have (issue #178, ADR 0054):
+    /// 32 on the N64 and the 3DS ([`crate::MAX_JOINTS`], the rigid limb
+    /// model), 128 on the PC and the Web ([`crate::MAX_JOINTS_WIDE`]: a
+    /// humanoid with fingers is 55 to 65). The bake fails a console's
+    /// model past it, naming the model and the per-platform variant key;
+    /// strict mode panics on a model past the active profile's.
+    pub max_joints: u16,
+    /// Most weights per vertex a skin blends: 2 on the consoles (opt-in
+    /// `skinning = "smooth"`, `SKW2`), 4 on the PC and the Web
+    /// (`skinning = "smooth4"`, `SKW4`). A model that asks for four bakes
+    /// its two strongest for a console.
+    pub max_skin_weights: u8,
 }
 
 /// How a texture's texels sit in texture memory: the N64 formats the
@@ -381,6 +393,8 @@ impl Caps {
         max_targets: 0,
         surface_layers: false,
         atmosphere: false,
+        max_joints: 32,
+        max_skin_weights: 2,
     };
 
     /// An N64 with the Expansion Pak: [`Caps::N64`] with 8 MiB of RDRAM.
@@ -445,6 +459,8 @@ impl Caps {
         max_targets: 0,
         surface_layers: false,
         atmosphere: false,
+        max_joints: 32,
+        max_skin_weights: 2,
     };
 
     /// A New Nintendo 3DS (or New 2DS XL) with the speedup on: 804 MHz, the
@@ -508,6 +524,8 @@ impl Caps {
         max_targets: 4,
         surface_layers: true,
         atmosphere: true,
+        max_joints: 128,
+        max_skin_weights: 4,
     };
 
     /// A web browser (WebGPU, or WebGL2 where there is none; issue #47):
@@ -561,6 +579,8 @@ impl Caps {
         max_targets: 4,
         surface_layers: true,
         atmosphere: true,
+        max_joints: 128,
+        max_skin_weights: 4,
     };
 
     /// The same console's table for `tier`: [`Caps::N64`] ↔

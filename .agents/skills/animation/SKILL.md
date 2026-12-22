@@ -329,6 +329,12 @@ ares, Azahar and the browsers.
 
 ## Traps
 
+- **Masks past joint 31 are `TANG` v4 and PC/Web only (issue #178):** `JointMask.0` is a
+  `u32` on a console and a `u128` elsewhere (`JointBits`). Game code reads it with
+  `mask.word(0)` / `mask.has(j)` and builds it with `JointMask::from_words`, never `.0`;
+  the baker writes v4 only for a graph with layers over a model of more than 32 joints,
+  so every other graph is byte for byte what it was. Pose buffers are `[Mat34;
+  POSE_JOINTS]` (32 on a console, 128 elsewhere), not `MAX_JOINTS`.
 - **A layered pose's slot lives one frame**: `push_pose` after `begin_frame`,
   never cache the returned `AnimRef` across frames (a stale slot draws the
   folded clips, or another pose).

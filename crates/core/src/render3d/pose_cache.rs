@@ -17,7 +17,7 @@
 //! `From`/`To` samples; a clip id), never an instance: two characters in the
 //! same transition share one entry, and nothing in `AnimRef` grows.
 
-use super::{ClipSample, MAX_JOINTS, Mesh, Skeleton};
+use super::{ClipSample, Mesh, POSE_JOINTS, Skeleton};
 use crate::anim::{AnimPose, LayerMode, MAX_POSE_SAMPLES, SampleRole};
 use crate::math::Vec3;
 use crate::math3d::Quat;
@@ -138,8 +138,8 @@ pub struct PoseCacheEntry {
     /// The frame it was last used in.
     last: u32,
     /// Joints with a value (bit `j`).
-    has: u32,
-    trs: [Trs; MAX_JOINTS],
+    has: crate::anim::JointBits,
+    trs: [Trs; POSE_JOINTS],
 }
 
 impl PoseCacheEntry {
@@ -147,7 +147,7 @@ impl PoseCacheEntry {
         key: Key::EMPTY,
         last: 0,
         has: 0,
-        trs: [IDENTITY_TRS; MAX_JOINTS],
+        trs: [IDENTITY_TRS; POSE_JOINTS],
     };
 }
 
@@ -340,7 +340,7 @@ impl<S: AsRef<[PoseCacheEntry]> + AsMut<[PoseCacheEntry]>> PoseCache<S> {
         e.key = key;
         e.last = frame;
         e.has = 0;
-        for j in 0..joints.min(MAX_JOINTS) {
+        for j in 0..joints.min(POSE_JOINTS) {
             if let Some(v) = value(j) {
                 e.trs[j] = v;
                 e.has |= 1 << j;
@@ -383,7 +383,7 @@ impl Samples {
 pub(super) struct Located {
     pub loc: Samples,
     pub refs: Samples,
-    pub offs: [[u16; MAX_JOINTS]; MAX_POSE_SAMPLES],
+    pub offs: [[u16; POSE_JOINTS]; MAX_POSE_SAMPLES],
 }
 
 impl Located {
@@ -393,7 +393,7 @@ impl Located {
         let mut r = Located {
             loc: Samples::NONE,
             refs: Samples::NONE,
-            offs: [[0u16; MAX_JOINTS]; MAX_POSE_SAMPLES],
+            offs: [[0u16; POSE_JOINTS]; MAX_POSE_SAMPLES],
         };
         let layers = pose.layers();
         for (i, s) in pose.samples().iter().enumerate() {
@@ -464,6 +464,6 @@ impl PoseCacheEntry {
     /// Joint `j`'s value (`None`: the joint had none when it was filled).
     #[inline]
     pub(super) fn get(&self, j: usize) -> Option<Trs> {
-        (j < MAX_JOINTS && self.has & (1 << j) != 0).then(|| self.trs[j])
+        (j < POSE_JOINTS && self.has & (1 << j) != 0).then(|| self.trs[j])
     }
 }

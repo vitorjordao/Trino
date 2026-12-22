@@ -212,7 +212,7 @@ pub fn sample_joint(d: &[u8], at: usize, frame: f32) -> (Vec3, Quat, Vec3) {
 
 /// The byte offset of each joint's tracks in a clip body (`out[j]`, for
 /// `joints` joints): computed once per pose so each joint is O(1).
-pub fn joint_offsets(d: &[u8], joints: usize, out: &mut [u16; crate::render3d::MAX_JOINTS]) {
+pub fn joint_offsets(d: &[u8], joints: usize, out: &mut [u16; crate::render3d::POSE_JOINTS]) {
     let mut at = 0;
     for o in out.iter_mut().take(joints) {
         *o = at as u16;

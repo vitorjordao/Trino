@@ -219,7 +219,7 @@ culled ([ADR 0016](adr/0016-pc-hardware-tnl.md)).
 
 An accepted draw costs no CPU vertex work: its mesh is resident on the GPU from
 `upload_mesh` (`renderer/gpu_tnl.rs`), and `shaders_tnl.wgsl` repeats the CPU path per
-vertex — model-view transform, rigid joints and `SKW2` skinning from the CPU's pose,
+vertex — model-view transform, rigid joints and `SKW2` / `SKW4` skinning from the CPU's pose,
 Gouraud / Flat / Unlit, palette, tint, emissive, per-vertex fog — with the CPU path's
 depth (`1 − NEAR/z`) and near plane. At each batch flush the GPU draws sharing a mesh,
 texture, context and pose become one instanced call, whether they came from

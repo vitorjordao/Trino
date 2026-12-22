@@ -314,6 +314,89 @@ fn animated_and_smooth_skinned_meshes_draw_on_the_gpu() {
     assert!(a != b);
 }
 
+/// A skeleton past 32 joints with four weights per vertex (issue #178, ADR
+/// 0054): a 65-joint column (`SKW4`), the same column on 32 joints with two
+/// weights (`SKW2`) and a rigid robot in one frame, so the joint blocks of
+/// three sizes share the uniform buffer. The vertex stage sums four joints
+/// and matches the CPU path under the oracle; the draws stay on the GPU.
+#[test]
+fn a_wide_skeleton_with_four_weights_draws_the_same_on_the_gpu_and_the_cpu() {
+    use trino_asset_pipeline::SkinBudget;
+    use trino_asset_pipeline::rig::{Binding, chain};
+    const WIDE: ModelId = ModelId(8);
+    const NARROW: ModelId = ModelId(9);
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    upload(&mut r);
+    let rig = |joints, binding| {
+        let mut data = chain(joints, 130, 10, 4.0, binding, 20);
+        data.budget = Some(SkinBudget::WIDE);
+        data.encode().unwrap()
+    };
+    r.upload_mesh(WIDE, rig(65, Binding::Four));
+    r.upload_mesh(NARROW, rig(32, Binding::Two));
+    let sway = ClipId::from_name("sway");
+    let walk = ClipId::from_name("walk");
+    let frame = |r: &mut PcRenderer| {
+        begin(r, false);
+        for (k, t) in [0.1f32, 0.55, 0.9].into_iter().enumerate() {
+            let anim = AnimRef::new(sway, t);
+            let anim = if k == 2 {
+                anim.blend_to(sway, 0.3, 0.5)
+            } else {
+                anim
+            };
+            r.draw_model_matrix(
+                WIDE,
+                &at(k as f32 * 1.4 - 1.4, 0.0, 0.0, 0.3 * k as f32),
+                Material::VertexLit,
+                &ModelParams {
+                    anim: Some(anim),
+                    ..ModelParams::DEFAULT
+                },
+            );
+        }
+        r.draw_model_matrix(
+            NARROW,
+            &at(-2.2, 0.0, 1.5, 0.0),
+            Material::VertexLit,
+            &ModelParams {
+                anim: Some(AnimRef::new(sway, 0.7)),
+                ..ModelParams::DEFAULT
+            },
+        );
+        r.draw_model_matrix(
+            ROBOT,
+            &at(2.2, 0.0, 1.5, 2.6),
+            Material::VertexLit,
+            &ModelParams {
+                anim: Some(AnimRef::new(walk, 0.35)),
+                ..ModelParams::DEFAULT
+            },
+        );
+        r.end_frame();
+        r.read_offscreen()
+    };
+    let d = oracle(&mut r, "wide_skeleton", frame);
+    assert_eq!(d.gpu_draws, 5, "every draw stays on the GPU path");
+    // The pose moves the pixels: a later time is a different frame.
+    let a = frame(&mut r);
+    begin(&mut r, false);
+    r.draw_model_matrix(
+        WIDE,
+        &at(0.0, 0.0, 0.0, 0.0),
+        Material::VertexLit,
+        &ModelParams {
+            anim: Some(AnimRef::new(sway, 0.3)),
+            ..ModelParams::DEFAULT
+        },
+    );
+    r.end_frame();
+    assert!(a != r.read_offscreen());
+}
+
 /// A layered pose (issue #112): the walk with the wave over some joints
 /// and an additive layer, pushed into the renderer's pose table. The GPU
 /// path poses the same joints as the CPU path (the oracle), the table's

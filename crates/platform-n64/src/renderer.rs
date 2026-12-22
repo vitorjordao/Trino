@@ -1980,12 +1980,7 @@ impl Renderer for N64Renderer {
     }
 
     #[cfg_attr(target_os = "none", optimize(size))]
-    fn pose_joints(
-        &self,
-        model: ModelId,
-        anim: &trino_core::AnimRef,
-        out: &mut [Mat34; MAX_JOINTS],
-    ) -> usize {
+    fn pose_joints(&self, model: ModelId, anim: &trino_core::AnimRef, out: &mut [Mat34]) -> usize {
         let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
             return 0;
         };

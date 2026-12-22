@@ -101,7 +101,8 @@ are `examples/platformer` and `examples/hello-sprite` (a redesigned 2D system is
 
 glTF masters (or placeholder "fake objects") bake to TMDL, the engine's mesh format: a
 rigid skeleton of up to 32 joints (each vertex follows one, the N64-era limb model) or
-opt-in smooth skinning, clips sampled at `anim_fps`, color slots a palette recolors per
+opt-in smooth skinning (two weights; the PC and the Web take up to 128 joints and four weights
+with `skinning = "smooth4"`, [ADR 0054](adr/0054-skeleton-tier.md)), clips sampled at `anim_fps`, color slots a palette recolors per
 draw, LOD chains and impostors. Character logic is data: an animation graph
 (`assets/anim/<name>.anim.ron`) has states, 1D and 2D blend spaces, transitions, layers
 with joint masks, clip events and root motion, and returns an `AnimRef` every backend

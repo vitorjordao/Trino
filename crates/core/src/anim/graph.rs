@@ -14,14 +14,21 @@
 //! ([`GraphTables`](crate::anim::GraphTables), issue #138): see
 //! [`crate::anim::tables`].
 //!
-//! ## `TANG` v3 (little-endian; offsets from the blob's start)
+//! ## `TANG` v4 (little-endian; offsets from the blob's start)
 //!
 //! v2 (issue #112) is v1 plus layers, 2D blend spaces and inertialized
 //! transitions; a v1 blob is a v2 blob with none of them (its reserved
 //! header bytes are 0) and plays exactly as before. v3 (issue #138) is v2
 //! plus a flags byte per layer (bit 0: synced to the base's cycle) and the
 //! binds after the layer records (other models the graph serves, each with
-//! its own masks); the bake writes v3 only for a graph that uses them.
+//! its own masks); the bake writes v3 only for a graph that uses them. v4
+//! (issue #178) is v3 plus a table of **wide masks** right after the binds:
+//! per mask slot (the layer records' masks in layer order, then each bind's
+//! masks, bind by bind) three `u32` words, joints 32..128 (word `w` holds
+//! joints `32 * (w + 1) ..`); the record's own word holds joints 0..32. The
+//! bake writes v4 only for a graph with a mask that names a joint past 31
+//! (a skeleton of the PC and Web tier, [`crate::MAX_JOINTS_WIDE`]); a
+//! console build keeps the low word and ignores the rest.
 //!
 //! ```text
 //! header (32 B): "TANG" u32 version, u32 model id, u16 params, u16 clips,
@@ -69,7 +76,7 @@ use crate::render::ClipId;
 pub use super::instance::{AnimGraphInstance, Contribution, GraphInstance};
 
 pub const TANG_MAGIC: &[u8; 4] = b"TANG";
-pub const TANG_VERSION: u32 = 3;
+pub const TANG_VERSION: u32 = 4;
 /// Layer record flags (v3, at +9).
 pub const LAYER_SYNC: u8 = 1;
 /// Parameters one graph may declare (the instance keeps them inline).
@@ -98,6 +105,8 @@ pub const TRANSITION_BYTES: usize = 12;
 pub const POINT_BYTES: usize = 8;
 pub const POINT2_BYTES: usize = 12;
 pub const LAYER_BYTES: usize = 28;
+/// One mask's joints 32..128 in a v4 blob (three words).
+pub const WIDE_MASK_BYTES: usize = 12;
 /// A transition's `to` bit: inertialized (no crossfade, a decaying offset).
 pub const INERTIAL: u16 = 0x8000;
 
@@ -416,6 +425,9 @@ impl<'a> AnimGraph<'a> {
             if bytes.len() < at + 4 + g.binds * g.bind_bytes() {
                 return Err(GraphError::Truncated);
             }
+            if version >= 4 && bytes.len() < g.wide_at() + g.mask_slots() * WIDE_MASK_BYTES {
+                return Err(GraphError::Truncated);
+            }
         }
         let track = |off: u32| -> Result<(), GraphError> {
             if off != NONE32 {
@@ -628,7 +640,8 @@ impl<'a> AnimGraph<'a> {
         let at = self.layers_at + (l.max(1) - 1) * LAYER_BYTES;
         let b = self.bytes;
         let wp = rd_u16(b, at + 10);
-        let mask = if self.bind == NONE16 {
+        let mut words = [0u32; 4];
+        words[0] = if self.bind == NONE16 {
             rd_u32(b, at + 4)
         } else {
             rd_u32(
@@ -636,9 +649,27 @@ impl<'a> AnimGraph<'a> {
                 self.binds_at() + self.bind as usize * self.bind_bytes() + 4 * l.max(1),
             )
         };
+        if self.version() < 4 && words[0] == u32::MAX {
+            // Before v4 an all-ones mask is "every joint" (a model of at
+            // most 32): on a wide build that means every joint of it too.
+            words = [u32::MAX; 4];
+        }
+        if self.version() >= 4 {
+            // The mask's joints 32.. (this layer's slot of the wide table).
+            let k = l.max(1) - 1;
+            let slot = if self.bind == NONE16 {
+                k
+            } else {
+                self.layers + self.bind as usize * self.layers + k
+            };
+            let w = self.wide_at() + slot * WIDE_MASK_BYTES;
+            for (i, word) in words[1..].iter_mut().enumerate() {
+                *word = rd_u32(b, w + 4 * i);
+            }
+        }
         GraphLayer {
             id: rd_u32(b, at),
-            mask: crate::anim::JointMask(mask),
+            mask: crate::anim::JointMask::from_words(words),
             mode: if rd_u8(b, at + 8) == 1 {
                 crate::anim::LayerMode::Additive
             } else {
@@ -653,7 +684,7 @@ impl<'a> AnimGraph<'a> {
         }
     }
 
-    /// The blob's `TANG` version (1, 2 or 3).
+    /// The blob's `TANG` version (1 to 4).
     pub fn version(&self) -> u32 {
         rd_u32(self.bytes, 4)
     }
@@ -661,6 +692,16 @@ impl<'a> AnimGraph<'a> {
     /// Where the binds start (v3: past their 4-byte count).
     fn binds_at(&self) -> usize {
         self.layers_at + self.layers * LAYER_BYTES + 4
+    }
+
+    /// Where the wide masks start (v4): past the binds.
+    fn wide_at(&self) -> usize {
+        self.binds_at() + self.binds * self.bind_bytes()
+    }
+
+    /// Mask slots of the wide table: the layers' own, then each bind's.
+    fn mask_slots(&self) -> usize {
+        self.layers * (1 + self.binds)
     }
 
     /// One bind's bytes: its model id and a mask per layer.

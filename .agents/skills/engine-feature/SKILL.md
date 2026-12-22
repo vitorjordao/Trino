@@ -448,6 +448,13 @@ The emulators catch what PC tests can't:
   branch then fails to compile until its sources are touched (2026-10-19).
 - Commit locally. Push or open a PR only when the user asks.
 
+- **A limit a platform holds in a constant is a `Caps` field, and its stack arrays follow
+  the build** (issue #178): `MAX_JOINTS` stayed 32 for the consoles while the PC and the
+  Web grew to 128, so every pose buffer, offset table and bit set is sized by
+  `POSE_JOINTS` (a build-time constant) and typed by `JointBits`. Grep for the old constant
+  across `crates`, `xtask`, `examples` and `fuzz` before the first build: the type errors
+  come from places a plain `cargo check` of one crate never reaches.
+
 ## Closing: the knowledge loop (mandatory)
 
 Before you report done, ask: *what did this cost that the next agent should not pay

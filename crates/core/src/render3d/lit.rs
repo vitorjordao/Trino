@@ -18,7 +18,7 @@ use crate::light::MAX_VERTEX_LIGHTS;
 use crate::math::{Color, Vec2, Vec3};
 use crate::math3d::Mat34;
 use crate::render::{ModelParams, Shading};
-use crate::render3d::{MAX_JOINTS, Mesh};
+use crate::render3d::{MAX_SKIN_WEIGHTS, Mesh, POSE_JOINTS, skin_wide_dir, skin_wide_point};
 use crate::water::{MAX_RIPPLES, RIPPLE_WIDTH, Ripple, Water, WaveSet};
 
 /// A vertex's surface for per-pixel lighting ([`tessellate_surface`]):
@@ -130,9 +130,9 @@ pub struct SurfaceScratch {
     poly_a: [SurfVert; MAX_POLY],
     poly_b: [SurfVert; MAX_POLY],
     stack: [[SurfVert; 3]; SPLIT_STACK],
-    skin: [Mat34; MAX_JOINTS],
-    world: [Mat34; MAX_JOINTS],
-    viewm: [Mat34; MAX_JOINTS],
+    skin: [Mat34; POSE_JOINTS],
+    world: [Mat34; POSE_JOINTS],
+    viewm: [Mat34; POSE_JOINTS],
 }
 
 impl SurfaceScratch {
@@ -145,9 +145,9 @@ impl SurfaceScratch {
             poly_a: [v; MAX_POLY],
             poly_b: [v; MAX_POLY],
             stack: [[v; 3]; SPLIT_STACK],
-            skin: [Mat34::IDENTITY; MAX_JOINTS],
-            world: [Mat34::IDENTITY; MAX_JOINTS],
-            viewm: [Mat34::IDENTITY; MAX_JOINTS],
+            skin: [Mat34::IDENTITY; POSE_JOINTS],
+            world: [Mat34::IDENTITY; POSE_JOINTS],
+            viewm: [Mat34::IDENTITY; POSE_JOINTS],
         }
     }
 }
@@ -1186,9 +1186,9 @@ pub fn tessellate_surface(
 }
 
 type Joints<'a> = (
-    &'a mut [Mat34; MAX_JOINTS],
-    &'a mut [Mat34; MAX_JOINTS],
-    &'a mut [Mat34; MAX_JOINTS],
+    &'a mut [Mat34; POSE_JOINTS],
+    &'a mut [Mat34; POSE_JOINTS],
+    &'a mut [Mat34; POSE_JOINTS],
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -1206,9 +1206,16 @@ fn run<V: Vert, K: Sink<V::X> + ?Sized>(
         // Static water has its own copy: the water vertex and nothing of
         // the local lights or the faceting (a smaller body on the N64).
         if s.water.is_some() {
-            return joints::<false, false, true, V, K>(mesh, &[*model], &[mv], s, bufs, emit);
+            return joints::<false, false, true, false, V, K>(
+                mesh,
+                &[*model],
+                &[mv],
+                s,
+                bufs,
+                emit,
+            );
         }
-        return joints::<false, false, false, V, K>(mesh, &[*model], &[mv], s, bufs, emit);
+        return joints::<false, false, false, false, V, K>(mesh, &[*model], &[mv], s, bufs, emit);
     }
     let n = mesh.pose(params.anim, skin);
     for j in 0..n {
@@ -1217,10 +1224,12 @@ fn run<V: Vert, K: Sink<V::X> + ?Sized>(
     }
     let (world, viewm) = (&world[..n], &viewm[..n]);
     // Skinned water (rare) shares the lit copies' bodies.
-    if mesh.has_blend() {
-        joints::<true, true, false, V, K>(mesh, world, viewm, s, bufs, emit)
+    if mesh.has_wide_skin() {
+        joints::<true, true, false, true, V, K>(mesh, world, viewm, s, bufs, emit)
+    } else if mesh.has_blend() {
+        joints::<true, true, false, false, V, K>(mesh, world, viewm, s, bufs, emit)
     } else {
-        joints::<true, false, false, V, K>(mesh, world, viewm, s, bufs, emit)
+        joints::<true, false, false, false, V, K>(mesh, world, viewm, s, bufs, emit)
     }
 }
 
@@ -1296,6 +1305,7 @@ fn joints<
     const SKINNED: bool,
     const SMOOTH: bool,
     const WATER: bool,
+    const WIDE: bool,
     V: Vert,
     K: Sink<V::X> + ?Sized,
 >(
@@ -1352,18 +1362,39 @@ fn joints<
             cache_x[slot] = x;
             return (p, col, x);
         }
-        let mut p = viewm[j].transform_point(local);
-        let blend = if SMOOTH { mesh.blend_of(i) } else { None };
-        if let Some((j2, w)) = blend {
-            let p2 = viewm[j2].transform_point(local);
-            p = p + (p2 - p) * w;
+        // Four weights (`SKW4`, PC and Web): the sum over the vertex's
+        // joints; else the rigid joint blended toward `SKW2`'s second.
+        let inf = if WIDE {
+            mesh.influences(i)
+        } else {
+            [(0, 0.0); MAX_SKIN_WEIGHTS]
+        };
+        let blend = if SMOOTH && !WIDE {
+            mesh.blend_of(i)
+        } else {
+            None
+        };
+        let mut p;
+        if WIDE {
+            p = skin_wide_point(viewm, viewm.len(), &inf, local);
+        } else {
+            p = viewm[j].transform_point(local);
+            if let Some((j2, w)) = blend {
+                let p2 = viewm[j2].transform_point(local);
+                p = p + (p2 - p) * w;
+            }
         }
         let world_normal = || {
             let nl = mesh.normal(i);
-            let mut n = world[j].transform_dir(nl);
-            if let Some((j2, w)) = blend {
-                n = n + (world[j2].transform_dir(nl) - n) * w;
-            }
+            let n = if WIDE {
+                skin_wide_dir(world, world.len(), &inf, nl)
+            } else {
+                let mut n = world[j].transform_dir(nl);
+                if let Some((j2, w)) = blend {
+                    n = n + (world[j2].transform_dir(nl) - n) * w;
+                }
+                n
+            };
             n.normalized()
         };
         let col = match s.params.shading {
@@ -1380,9 +1411,14 @@ fn joints<
             Shading::Gouraud => s.shade(s.base_color(mesh, i), world_normal(), p.z),
         };
         let x = V::make(|| {
-            let mut wp = world[j].transform_point(local);
-            if let Some((j2, w)) = blend {
-                wp = wp + (world[j2].transform_point(local) - wp) * w;
+            let mut wp;
+            if WIDE {
+                wp = skin_wide_point(world, world.len(), &inf, local);
+            } else {
+                wp = world[j].transform_point(local);
+                if let Some((j2, w)) = blend {
+                    wp = wp + (world[j2].transform_point(local) - wp) * w;
+                }
             }
             SurfaceVert {
                 pos: wp,
@@ -1422,6 +1458,9 @@ fn joints<
             let p: [Vec3; 3] = core::array::from_fn(|k| {
                 let i = idx[k];
                 let local = mesh.position(i);
+                if WIDE {
+                    return skin_wide_point(world, world.len(), &mesh.influences(i), local);
+                }
                 let a = world[joint(i)].transform_point(local);
                 match if SMOOTH { mesh.blend_of(i) } else { None } {
                     Some((j2, w)) => a + (world[j2].transform_point(local) - a) * w,

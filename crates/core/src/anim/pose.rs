@@ -26,23 +26,36 @@ pub const MAX_POSE_SAMPLES: usize = 12;
 /// Layers one pose holds (the base layer included).
 pub const MAX_POSE_LAYERS: usize = 4;
 
-/// One bit per joint (`MAX_JOINTS` is 32): the joints a layer moves.
+/// The bits of a [`JointMask`]: one per joint a build holds
+/// ([`POSE_JOINTS`](crate::render3d::POSE_JOINTS)): 32 on a console, 128 on
+/// the PC and the Web (issue #178).
+#[cfg(any(target_os = "none", target_os = "horizon"))]
+pub type JointBits = u32;
+/// See the console value.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub type JointBits = u128;
+
+/// One bit per joint (32 on a console, 128 on the PC and the Web): the
+/// joints a layer moves.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-pub struct JointMask(pub u32);
+pub struct JointMask(pub JointBits);
 
 impl JointMask {
-    pub const ALL: JointMask = JointMask(u32::MAX);
+    pub const ALL: JointMask = JointMask(JointBits::MAX);
     pub const NONE: JointMask = JointMask(0);
+
+    /// Joints a mask of this build names.
+    pub const JOINTS: usize = JointBits::BITS as usize;
 
     /// Whether joint `j` is in the mask.
     #[inline]
     pub fn has(self, j: usize) -> bool {
-        j < 32 && self.0 & (1 << j) != 0
+        j < Self::JOINTS && self.0 & (1 << j) != 0
     }
 
     /// The mask with joint `j` added.
     pub const fn with(self, j: usize) -> JointMask {
-        if j < 32 {
+        if j < Self::JOINTS {
             JointMask(self.0 | (1 << j))
         } else {
             self
@@ -51,6 +64,28 @@ impl JointMask {
 
     pub fn count(self) -> u32 {
         self.0.count_ones()
+    }
+
+    /// The 32 bits of joints `32 * w .. 32 * w + 32` (`w` 0..4; 0 beyond
+    /// this build's joints): how a mask is stored in a `TANG` blob.
+    pub const fn word(self, w: usize) -> u32 {
+        if w < Self::JOINTS / 32 {
+            (self.0 >> (32 * w)) as u32
+        } else {
+            0
+        }
+    }
+
+    /// The mask of four 32-bit words (joints 0..128); the words past this
+    /// build's joints are dropped.
+    pub const fn from_words(words: [u32; 4]) -> JointMask {
+        let mut m: JointBits = 0;
+        let mut w = 0;
+        while w < Self::JOINTS / 32 {
+            m |= (words[w] as JointBits) << (32 * w);
+            w += 1;
+        }
+        JointMask(m)
     }
 }
 
@@ -495,7 +530,16 @@ impl AnimPose {
             h.u32(s.layer as u32 | (s.role as u32) << 8);
         }
         for l in self.layers() {
-            h.u32(l.mask.0);
+            // The low word, as ever; joints past 31 (the PC and the Web)
+            // only when the mask isn't "every joint" and names one.
+            h.u32(l.mask.word(0));
+            if l.mask != JointMask::ALL {
+                for w in 1..4 {
+                    if l.mask.word(w) != 0 {
+                        h.u32(l.mask.word(w) ^ (w as u32) << 28);
+                    }
+                }
+            }
             h.u32(l.mode as u32);
             h.u32(q(l.weight));
             h.u32(q(l.decay));

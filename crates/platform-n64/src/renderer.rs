@@ -267,10 +267,15 @@ const MEMO_SLOTS: usize = 1024;
 /// top block 46.7 → 66 KB before the palette meshes); 576 → 568 for the
 /// surface layers' code (ADR 0047: the top block 54 888 → 54 568 bytes
 /// failed a 10 KB allocation of the palette meshes; two sets, ~2.5 KB);
-/// 568 → 544 for the submeshes' code (ADR 0059: the image grew 7.3 KB, 6 KB of
-/// it code, and CI's top block went 50 168 → 45 832 bytes and failed a 10 KB
-/// allocation of the palette meshes; six sets, 7.5 KB), then 544 → 528 (the water
-/// step after them failed a 46 KB block by 632 bytes; four sets, 5 KB).
+/// 568 → 536 for the ribbons' module (ADR 0058): adding code to `trino-core`
+/// re-cut Thin-LTO and the image grew 176 bytes with no ribbon code in it
+/// (`math3d::sqrt` and `anim::ik::solve` inlined differently), which put the
+/// top block at 51 208 bytes and failed the same 10 KB allocation; eight sets,
+/// ~9.9 KB, bring it back to ~61 KB. 536 → 528 for the submeshes' code (ADR 0059:
+/// the image grew 7.9 KB, 6.6 KB of it code, and the top block went 50 168 →
+/// 45 832 bytes before the palette meshes at 568 and failed a 10 KB allocation;
+/// 568 → 544 first, then 528 once the next step's 46 KB block was 632 bytes
+/// short; the self-test's palette blobs were also built at their size then).
 const MEMO_SLOTS_BASE: usize = 528;
 /// A memo entry: the command, then `RspPan` (s, q, r2) and the view
 /// translation the command was made for, as float bits, then a colored

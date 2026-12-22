@@ -208,6 +208,27 @@ fn the_dynamic_mesh_step_draws_on_the_native_profile_only() {
     }
 }
 
+/// The `ribbon` step (issue #192) on the PC's profiles: every profile writes
+/// the same strands (the same hash), and the writer takes them where the
+/// profile draws dynamic meshes (the native one) and refuses them where it
+/// draws none (the console profiles).
+#[test]
+fn the_ribbon_step_writes_the_same_strands_and_keeps_to_the_profiles_caps() {
+    use castle64::selftest::{RIBBON_HASH, RIBBON_VERTICES, ribbon};
+    let save_dir = tempfile::tempdir().unwrap();
+    for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
+        let Some((renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        let r = ribbon(&renderer).unwrap_or_else(|e| panic!("{profile:?}: {e}"));
+        assert_eq!(
+            (r.hash, r.vertices, r.drawable),
+            (RIBBON_HASH, RIBBON_VERTICES, profile == SimProfile::Native),
+            "{profile:?}"
+        );
+    }
+}
+
 /// The `render target` step (Bongo-Kart #184): the native profile shows
 /// the target's picture through a sprite and a textured quad on both T&L
 /// paths and keeps it a frame it isn't drawn; the console profiles refuse

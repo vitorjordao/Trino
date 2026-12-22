@@ -43,6 +43,7 @@ pub mod particles;
 pub mod primitive;
 pub mod quality;
 pub mod resolve;
+pub mod rig;
 pub mod saves;
 pub mod services;
 pub mod ship;
@@ -65,8 +66,8 @@ pub use loader::{
 };
 pub use manifest::{Manifest, Platform};
 pub use model::{
-    MeshData, ModelOptions, bake_model, bake_model_tmdl, bake_scene, bake_scene_for, clip_names,
-    compression_report, joint_names, joints, manifest_model_bounds,
+    MeshData, ModelOptions, SkinBudget, bake_model, bake_model_tmdl, bake_scene, bake_scene_for,
+    clip_names, compression_report, joint_names, joints, manifest_model_bounds,
 };
 pub use primitive::{Pivot, Primitive, Shape};
 pub use resolve::resolve_source;

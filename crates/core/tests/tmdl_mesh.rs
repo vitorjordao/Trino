@@ -155,7 +155,7 @@ fn every_mesh_error() {
         bad(&|b| section(b, b"SKEL", &[1, 0])),
         MeshError::BadSection
     );
-    let many: Vec<_> = (0..=MAX_JOINTS as i32)
+    let many: Vec<_> = (0..=trino_core::POSE_JOINTS as i32)
         .map(|j| (j - 1, IDENT34, REST))
         .collect();
     assert_eq!(

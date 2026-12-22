@@ -110,7 +110,8 @@ pub fn upload(
             continue;
         };
         let source = resolve_source(&assets, platform, &decl.file)?;
-        let tmdl = trino_asset_pipeline::bake_model(&source, &decl.options())?;
+        let short = logical.strip_prefix("models/").unwrap_or(&logical);
+        let tmdl = trino_asset_pipeline::bake_model(&source, &decl.options_for(platform, short))?;
         r.upload_mesh(ModelId::from_path(&logical), tmdl);
     }
     Ok(())

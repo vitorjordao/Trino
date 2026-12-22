@@ -356,7 +356,7 @@ pub fn bake_assets(p: &Project, test_mode: bool) -> Result<(), String> {
         let source = resolve_source(&root.join("assets"), Platform::N3ds, &decl.file)?;
         // TMDL is portable: same blob on every platform, no container tool;
         // a `grading` LUT is baked into its colors here (issue #64).
-        let mut opts = decl.options();
+        let mut opts = decl.options_for(Platform::N3ds, name);
         opts.grading = manifest.console_grading(
             &root.join("assets"),
             Platform::N3ds,

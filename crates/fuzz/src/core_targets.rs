@@ -48,7 +48,7 @@ fn keep<T>(v: T) {
 
 // ------------------------------------------------------------------ TMDL
 
-/// TMDL and every section the runtime reads (`SKEL`, `ANIM`/`ANMC`, `SKW2`,
+/// TMDL and every section the runtime reads (`SKEL`, `ANIM`/`ANMC`, `SKW2`, `SKW4`,
 /// `SLOT`, `TXUV`, `BNDS`, `IKCH`, `ROOT`, `AEVT`): parse, read every
 /// vertex and index, pose each clip, and run one draw through the CPU T&L.
 pub fn tmdl(data: &[u8]) {
@@ -68,6 +68,8 @@ pub fn tmdl(data: &[u8]) {
         keep(mesh.slot(i));
         keep(mesh.joint_of_vertex(i));
         keep(mesh.blend_of(i));
+        keep(mesh.wide_raw(i));
+        keep(mesh.influences(i));
         if mesh.has_uvs() {
             keep(mesh.uv(i));
         }
@@ -86,7 +88,7 @@ pub fn tmdl(data: &[u8]) {
     keep(trino_core::anim::ClipMeta::from_tmdl(data));
     keep(render3d::rsp_mesh_check(&mesh));
     keep(render3d::rsp_flat_segments(&mesh));
-    let mut joints = [Mat34::IDENTITY; trino_core::render3d::MAX_JOINTS];
+    let mut joints = [Mat34::IDENTITY; trino_core::render3d::POSE_JOINTS];
     keep(mesh.pose(None, &mut joints));
     for c in 0..mesh.clip_count().min(8) {
         let Some(clip) = mesh.clip(c) else { continue };
@@ -116,12 +118,16 @@ pub fn tmdl(data: &[u8]) {
                 .enumerate()
             {
                 if let Some(l) = p.add_layer(PoseLayer {
-                    mask: JointMask(u32::from_le_bytes([
-                        byte(k),
-                        byte(k + 1),
-                        byte(k + 2),
-                        byte(k + 3),
-                    ])),
+                    // Four words: joints past 31 on the PC and Web tier
+                    // (issue #178), the low word alone on a console.
+                    mask: JointMask::from_words(std::array::from_fn(|w| {
+                        u32::from_le_bytes([
+                            byte(k + 4 * w),
+                            byte(k + 4 * w + 1),
+                            byte(k + 4 * w + 2),
+                            byte(k + 4 * w + 3),
+                        ])
+                    })),
                     mode,
                     weight: byte(k + 4) as f32 / 255.0,
                     decay: 0.0,
@@ -147,7 +153,7 @@ pub fn tmdl(data: &[u8]) {
             // joints, bit for bit.
             let mut cache = trino_core::render3d::PoseCache::new(std::vec::Vec::new());
             cache.prepare_growing(&layered, Some(a));
-            let mut cached = [Mat34::IDENTITY; trino_core::render3d::MAX_JOINTS];
+            let mut cached = [Mat34::IDENTITY; trino_core::render3d::POSE_JOINTS];
             let m = layered
                 .with_pose_cache(cache.entries())
                 .pose(Some(a), &mut cached);

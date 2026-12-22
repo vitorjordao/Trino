@@ -819,7 +819,7 @@ fn preview(
             ) {
                 (Some(a0), true, Some(mesh)) if mesh.ik_chains().is_some() => {
                     let chains = mesh.ik_chains().unwrap();
-                    let mut w = [trino_core::Mat34::IDENTITY; trino_core::MAX_JOINTS];
+                    let mut w = [trino_core::Mat34::IDENTITY; trino_core::POSE_JOINTS];
                     mesh.pose_world(Some(a0), &mut w);
                     let foot = |l: usize| {
                         let m = w[chains.chain[l.min(chains.legs as usize - 1)][2] as usize];
@@ -901,7 +901,7 @@ fn preview(
                 },
             );
             // The joints as this renderer posed them (its table, its IK).
-            let mut w = [trino_core::Mat34::IDENTITY; trino_core::MAX_JOINTS];
+            let mut w = [trino_core::Mat34::IDENTITY; trino_core::POSE_JOINTS];
             let n = match anim {
                 Some(a0) => r.pose_joints(id, &a0, &mut w),
                 None => 0,
@@ -1444,7 +1444,7 @@ fn graph_mode(
         g.rest = Mesh::from_tmdl(tmdl)
             .ok()
             .map(|mesh| {
-                let mut w = [trino_core::Mat34::IDENTITY; trino_core::MAX_JOINTS];
+                let mut w = [trino_core::Mat34::IDENTITY; trino_core::POSE_JOINTS];
                 let n = mesh.pose_world(None, &mut w);
                 (0..n)
                     .map(|j| {

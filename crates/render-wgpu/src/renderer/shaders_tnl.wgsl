@@ -57,9 +57,10 @@ struct MeshCtx {
 
 @group(2) @binding(0) var<uniform> ctx: MeshCtx;
 
-// A draw's joint matrices in model space (`Mesh::pose`): 32 rows of three.
+// A draw's joint matrices in model space (`Mesh::pose`): up to 128 joints,
+// three rows each (issue #178). A draw writes only its own joints' rows.
 struct Joints {
-    rows: array<vec4<f32>, 96>,
+    rows: array<vec4<f32>, 384>,
 };
 
 @group(2) @binding(1) var<uniform> joints: Joints;
@@ -71,10 +72,13 @@ struct MeshIn {
     @location(2) face: vec3<f32>,
     @location(3) color: vec4<u32>,
     @location(4) uv: vec2<f32>,
-    // x: joint, y: second joint (smooth skinning), z: color slot.
+    // x: joint, y: second joint (smooth skinning), z: color slot, w: third
+    // joint (`SKW4`).
     @location(5) skin: vec4<u32>,
-    // The second joint's weight (0 without `SKW2`).
-    @location(6) weight: f32,
+    // x: fourth joint (`SKW4`); y, z, w: the second, third and fourth
+    // joints' weights in 1/255 (`SKW2`: only y; all 0 = the first joint
+    // alone).
+    @location(6) skin2: vec4<u32>,
 };
 
 struct InstIn {
@@ -98,6 +102,10 @@ const SHADING_FLAT: u32 = 1u;
 const SHADING_UNLIT: u32 = 2u;
 const FLAG_AFFINE: u32 = 4u;
 const FLAG_SKINNED: u32 = 8u;
+// Four weights per vertex (`SKW4`).
+const FLAG_WEIGHTS4: u32 = 32u;
+// A weight byte's step (`Mesh::influences`' `1 / 255`).
+const WEIGHT_STEP: f32 = 1.0 / 255.0;
 
 struct MeshOut {
     @builtin(position) clip: vec4<f32>,
@@ -182,13 +190,28 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
     var world: vec3<f32>;
     var n: vec3<f32>;
     if (flags & FLAG_SKINNED) != 0u {
-        // Rigid joints, and the second joint blended in by its weight
-        // (0 = exactly the first: `p + (p2 - p) * 0`).
         let a = posed(v.skin.x, inst, v.pos, v.normal);
         let b = posed(v.skin.y, inst, v.pos, v.normal);
-        p = a.view + (b.view - a.view) * v.weight;
-        world = a.world + (b.world - a.world) * v.weight;
-        n = a.normal + (b.normal - a.normal) * v.weight;
+        if (flags & FLAG_WEIGHTS4) != 0u {
+            // Four weights (`skin_wide_point`): the joints' positions summed
+            // by weight; the first joint's is what the others leave of 255.
+            let c = posed(v.skin.w, inst, v.pos, v.normal);
+            let d = posed(v.skin2.x, inst, v.pos, v.normal);
+            let w0 = f32(255u - v.skin2.y - v.skin2.z - v.skin2.w) * WEIGHT_STEP;
+            let w1 = f32(v.skin2.y) * WEIGHT_STEP;
+            let w2 = f32(v.skin2.z) * WEIGHT_STEP;
+            let w3 = f32(v.skin2.w) * WEIGHT_STEP;
+            p = a.view * w0 + b.view * w1 + c.view * w2 + d.view * w3;
+            world = a.world * w0 + b.world * w1 + c.world * w2 + d.world * w3;
+            n = a.normal * w0 + b.normal * w1 + c.normal * w2 + d.normal * w3;
+        } else {
+            // Rigid joints, and the second joint blended in by its weight
+            // (0 = exactly the first: `p + (p2 - p) * 0`).
+            let w = f32(v.skin2.y) * WEIGHT_STEP;
+            p = a.view + (b.view - a.view) * w;
+            world = a.world + (b.world - a.world) * w;
+            n = a.normal + (b.normal - a.normal) * w;
+        }
     } else {
         p = xform_point(inst.mv0, inst.mv1, inst.mv2, v.pos);
         world = xform_point(inst.m0, inst.m1, inst.m2, v.pos);

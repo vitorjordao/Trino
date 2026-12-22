@@ -758,6 +758,7 @@ impl<'a> Mesh<'a> {
     /// Validate a `SUBM` body against the index array and the colors:
     /// ranges in bounds, whole triangles, ascending and disjoint, a sound
     /// sphere, and the `opaque` bit the colors say.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn parse_submeshes(&self, body: &'a [u8]) -> Result<&'a [[u8; SUBMESH_BYTES]], MeshError> {
         if body.len() < 4 {
             return Err(MeshError::BadSection);
@@ -809,6 +810,7 @@ impl<'a> Mesh<'a> {
 
     /// Submesh `i` (0-based), when the model has a `SUBM` section and `i`
     /// is one of its submeshes.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn submesh(&self, i: usize) -> Option<Submesh> {
         let r = self.submeshes.get(i)?;
         let at = |k: usize| rd_u32(r, k * 4);
@@ -838,7 +840,8 @@ impl<'a> Mesh<'a> {
     /// mesh; any `sel` past the submeshes selects **nothing** (no triangles),
     /// so a scene with more materials than a model has submeshes draws the
     /// extra ones as empty, never as a second copy of the mesh.
-    #[inline]
+    #[inline(never)]
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn with_submesh(self, sel: u8) -> Mesh<'a> {
         if sel == 0 {
             return self;

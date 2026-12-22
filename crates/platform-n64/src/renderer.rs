@@ -86,7 +86,11 @@ pub struct N64Renderer {
     /// RSP copies of the meshes the overlay can draw (`rsp.rs`), by `(model,
     /// slot)`: slot 0 is a whole mesh; a model with submeshes (ADR 0054) has
     /// one copy per submesh under slots 1.. and none whole.
-    rsp_meshes: BTreeMap<(u32, u8), RspMesh>,
+    rsp_meshes: BTreeMap<u32, RspMesh>,
+    /// The RSP copies of a model with submeshes, one per submesh `(model,
+    /// slot, copy)` with slot 1 and up (ADR 0054). A short list, not a second
+    /// map: its few entries are scanned, and the map's code is not built twice.
+    rsp_parts: Vec<(u32, u8, RspMesh)>,
     /// A mesh with submeshes was registered: a draw looks its model up
     /// before drawing (a game without them pays one flag test per draw).
     ranged: bool,
@@ -506,6 +510,7 @@ impl N64Renderer {
             caps: crate::hw::caps_of_memory(crate::runtime::memory_size()),
             profile: None,
             rsp_meshes: BTreeMap::new(),
+            rsp_parts: Vec::new(),
             ranged: false,
             rsp_on: true,
             pending_rsp: Vec::new(),
@@ -1100,6 +1105,7 @@ impl N64Renderer {
         self.rsp_rigid.remove(&id);
         self.rsp_water.remove(&id);
         if mesh.submesh_count() > 0 {
+            self.bury_rsp_copies(id);
             // A model with submeshes: an RSP copy of each (its own opacity,
             // texture and vertices), none of the whole, and no rigid or
             // water copy (those draw the whole mesh).
@@ -1109,14 +1115,14 @@ impl N64Renderer {
                 if rsp_mesh_supported(&part)
                     && let Some(rm) = rsp::build(&part)
                 {
-                    self.rsp_meshes.insert((id, slot), rm);
+                    self.rsp_parts.push((id, slot, rm));
                 }
             }
         } else {
             if rsp_mesh_supported(&mesh)
                 && let Some(rm) = rsp::build(&mesh)
             {
-                self.rsp_meshes.insert((id, 0), rm);
+                self.rsp_meshes.insert(id, rm);
             }
             // A translucent textured mesh is likely a water surface: its water copy
             // now, not on the first frame that draws it.
@@ -1201,9 +1207,7 @@ impl N64Renderer {
                 bake_flat(&mut self.rsp_flat, key, &mesh);
                 self.rsp_flat.get(&key).and_then(Option::as_ref)
             }
-            None => self
-                .rsp_meshes
-                .get(&(model.0, layout.submesh_slot(params.submesh))),
+            None => self.rsp_copy(model.0, layout.submesh_slot(params.submesh)),
         };
         let Some(rm) = rm else {
             return Err("mesh has no RSP copy".into());
@@ -1366,6 +1370,34 @@ impl N64Renderer {
         true
     }
 
+    /// The RSP copy of a model's submesh `slot` (0: the whole mesh).
+    fn rsp_copy(&self, id: u32, slot: u8) -> Option<&RspMesh> {
+        if slot == 0 {
+            return self.rsp_meshes.get(&id);
+        }
+        self.rsp_parts
+            .iter()
+            .find(|p| p.0 == id && p.1 == slot)
+            .map(|p| &p.2)
+    }
+
+    /// A model's whole and per-submesh RSP copies to the grave.
+    fn bury_rsp_copies(&mut self, id: u32) {
+        let now = self.water_frame_no;
+        if let Some(m) = self.rsp_meshes.remove(&id) {
+            self.grave.push((now, Grave::Rsp(m)));
+        }
+        let mut i = 0;
+        while i < self.rsp_parts.len() {
+            if self.rsp_parts[i].0 == id {
+                let (_, _, m) = self.rsp_parts.swap_remove(i);
+                self.grave.push((now, Grave::Rsp(m)));
+            } else {
+                i += 1;
+            }
+        }
+    }
+
     /// Forget a mesh and its RSP copies (flat, rigid, water), freed a few
     /// frames on like [`N64Renderer::unregister`]'s sprites.
     pub fn unregister_mesh(&mut self, id: u32) -> bool {
@@ -1375,16 +1407,7 @@ impl N64Renderer {
         self.pose_cache.clear();
         self.memo_gen = self.memo_gen.wrapping_add(1);
         let now = self.water_frame_no;
-        let copies: Vec<(u32, u8)> = self
-            .rsp_meshes
-            .range((id, 0)..=(id, u8::MAX))
-            .map(|(k, _)| *k)
-            .collect();
-        for k in copies {
-            if let Some(m) = self.rsp_meshes.remove(&k) {
-                self.grave.push((now, Grave::Rsp(m)));
-            }
-        }
+        self.bury_rsp_copies(id);
         let flat: Vec<FlatKey> = self
             .rsp_flat
             .keys()
@@ -1635,6 +1658,7 @@ impl N64Renderer {
     /// the whole model's, cast once. `false`: the model has none, so the
     /// draw is the common one. Out of line: only such models pay for it.
     #[inline(never)]
+    #[cfg_attr(target_os = "none", optimize(size))]
     fn draw_ranges(
         &mut self,
         model: ModelId,
@@ -1720,7 +1744,7 @@ impl N64Renderer {
         self.frame_stats.models += 1;
         // `view · model` once: the eligibility test and the command share it.
         let eligible_zone = trino_core::trace::Zone::begin("eligible");
-        let rsp = match self.rsp_meshes.get(&(model.0, slot)) {
+        let rsp = match self.rsp_copy(model.0, slot) {
             Some(rm) if self.rsp_on => {
                 let mv = self.tnl_ctx.projection().0.mul(matrix);
                 let d = rsp_eligible_mv(&self.tnl_ctx, &mesh, matrix, &mv, params);
@@ -1965,6 +1989,30 @@ fn pack_color(c: Color) -> u32 {
 }
 
 impl Renderer for N64Renderer {
+    /// One shared copy of the provided loop (ADR 0054): the default method
+    /// would be built again in every codegen unit that draws a scene.
+    #[inline(never)]
+    fn draw_model_submeshes(
+        &mut self,
+        model: ModelId,
+        matrix: &Mat34,
+        material: Material,
+        params: &ModelParams,
+        surfaces: &[trino_core::SubmeshSurface],
+    ) {
+        if surfaces.is_empty() {
+            self.draw_model_matrix(model, matrix, material, params);
+            return;
+        }
+        for (i, s) in surfaces.iter().enumerate() {
+            let mut p = s.over(params).only_submesh(i);
+            if i > 0 {
+                p.shadow = trino_core::shadow::ShadowCast::None;
+            }
+            self.draw_model_matrix(model, matrix, material, &p);
+        }
+    }
+
     fn caps(&self) -> &Caps {
         &self.caps
     }

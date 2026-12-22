@@ -66,6 +66,7 @@ fn tnl_workers_and_the_audio_stream_record_on_their_own_tracks() {
         eye: Vec3::new(0.0, 1.0, -4.0),
         target: Vec3::ZERO,
         fov_y: 1.0,
+        ..Camera3::DEFAULT
     };
 
     // A looping stream on the audio thread, drained like a mixer would.

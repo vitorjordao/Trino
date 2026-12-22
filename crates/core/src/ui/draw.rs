@@ -14,7 +14,7 @@ use crate::math3d;
 use crate::render::{
     Material, ModelParams, Renderer, Screen, SpriteParams, TextAlign, TextParams, Transform3,
 };
-use crate::render3d::{Camera3, NEAR_PLANE};
+use crate::render3d::Camera3;
 use crate::text::TextBuf;
 
 /// The text a node shows: its key in the current language (else its own
@@ -713,10 +713,11 @@ pub(super) fn model_in_box(
         eye: Vec3::ZERO,
         target: Vec3::new(0.0, 0.0, 1.0),
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let half = camera.fov_y * 0.5;
     let focal = math3d::cos(half) / math3d::sin(half) * screen.y * 0.5;
-    let depth = NEAR_PLANE * 4.0;
+    let depth = camera.near_plane() * 4.0;
     let cx = rect.pos.x + rect.size.x * 0.5;
     let cy = rect.pos.y + rect.size.y * 0.5;
     let at = Vec3::new(

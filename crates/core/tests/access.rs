@@ -957,6 +957,7 @@ fn an_outline_is_a_larger_unlit_copy_behind_the_object() {
         eye: Vec3::new(0.0, 1.0, -4.0),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let at = Transform3::default();
     let params = ModelParams::DEFAULT;

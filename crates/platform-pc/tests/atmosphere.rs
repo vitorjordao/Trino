@@ -224,6 +224,7 @@ fn camera(s: &Shot) -> Camera3 {
         eye: EYE,
         target: EYE + v(sy * cp, sp, cy * cp) * 100.0,
         fov_y: FOV_DEG.to_radians(),
+        ..Camera3::DEFAULT
     }
 }
 

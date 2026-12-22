@@ -83,6 +83,7 @@ fn cells_stream_their_groups_on_pc() {
         eye: Vec3::new(eye[0], eye[1], eye[2]),
         target: Vec3::new(target[0], target[1], target[2]),
         fov_y: 1.0,
+        ..Camera3::DEFAULT
     };
 
     // Frames as a game runs them: the host pumps, the game streams.

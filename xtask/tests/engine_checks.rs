@@ -287,6 +287,30 @@ fn the_additive_step_adds_on_every_profile() {
     }
 }
 
+/// The `camera` step (issue #193) on the native profile (both T&L paths)
+/// and each console profile: a 2 degree roll tilts a bar to where
+/// `world_to_screen` puts its ends, a card stops at its projected edges,
+/// a near plane of 0.3 clips a card 0.2 m ahead and keeps the z-buffer's
+/// order.
+#[test]
+fn the_camera_step_rolls_projects_and_clips_on_every_profile() {
+    use castle64::selftest::camera;
+    let save_dir = tempfile::tempdir().unwrap();
+    for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
+        let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        for gpu in [true, false] {
+            renderer.set_hw_tnl(gpu);
+            assert_eq!(
+                camera(&mut renderer),
+                Ok(true),
+                "{profile:?}, GPU path {gpu}"
+            );
+        }
+    }
+}
+
 /// The `light terms` step (Bongo-Kart #181) on the native profile (both
 /// T&L paths: the GPU T&L evaluates the sky, the ground and the rim, the CPU
 /// path's lit copy too) and each console profile (the CPU T&L, like the
@@ -599,6 +623,7 @@ fn instancing_evidence() {
         eye: Vec3::new(0.0, 0.0, -2.0),
         target: Vec3::ZERO,
         fov_y: 60.0 * std::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let mut frames = Vec::new();
     for one_call in [false, true] {

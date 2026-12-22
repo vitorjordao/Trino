@@ -190,6 +190,7 @@ fn sound_sources_drive_ambience() {
         eye: Vec3::new(-1.0, 0.0, 0.0),
         target: Vec3::new(-1.0, 0.0, 5.0),
         fov_y: 1.0,
+        ..Camera3::DEFAULT
     });
     amb.update(&mut audio, &near, w.sound_sources());
     assert_eq!(audio.voices.len(), 1);
@@ -213,6 +214,7 @@ fn draw_applies_lod_animation_visibility_and_cells() {
         eye: Vec3::new(0.0, 2.0, -8.0),
         target: Vec3::ZERO,
         fov_y: 1.0,
+        ..Camera3::DEFAULT
     });
     r.set_light(&DEFAULT_LIGHT);
     r.begin_frame(Color::BLACK);

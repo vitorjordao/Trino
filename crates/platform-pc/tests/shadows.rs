@@ -114,6 +114,7 @@ const CAMERA: Camera3 = Camera3 {
     eye: Vec3::new(0.0, 4.2, -6.5),
     target: Vec3::new(0.3, 0.2, 0.4),
     fov_y: 60.0 * core::f32::consts::PI / 180.0,
+    ..Camera3::DEFAULT
 };
 
 const SUN: Light = Light {
@@ -433,6 +434,7 @@ fn blobs_show_at_every_distance_on_a_large_floor() {
         eye: Vec3::new(0.0, 3.0, -4.0),
         target: Vec3::new(0.0, 0.6, 40.0),
         fov_y: 50.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     // Each a pixel or more tall on the 240-line picture.
     let at = [4.0f32, 9.0, 18.0, 35.0, 60.0, 100.0];
@@ -577,6 +579,7 @@ mod contact {
         eye: Vec3::new(1.1, 4.6, -1.6),
         target: Vec3::new(1.1, 0.0, 0.25),
         fov_y: 55.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
 
     /// Down at 37° from the vertical toward +x: a point `h` up casts

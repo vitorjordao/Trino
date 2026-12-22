@@ -436,6 +436,7 @@ fn billboards(p: &ParticleSystem<8>, look: Option<&ParticleLook>) -> Vec<(Vec2, 
         eye: Vec3::new(0.0, 0.0, -6.0),
         target: Vec3::ZERO,
         fov_y: 1.0,
+        ..Camera3::DEFAULT
     });
     r.begin_frame(Color::BLACK);
     match look {

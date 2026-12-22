@@ -114,6 +114,7 @@ fn frame(r: &mut PcRenderer, pose: &AnimPose, eye: Vec3, slope: f32) -> Vec<u8> 
         eye,
         target: Vec3::new(0.0, 0.85, 0.0),
         fov_y: 0.9,
+        ..Camera3::DEFAULT
     });
     r.set_light(&trino_core::DEFAULT_LIGHT);
     r.draw_model(

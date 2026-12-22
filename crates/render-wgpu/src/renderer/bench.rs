@@ -284,6 +284,7 @@ impl PcRenderer {
             eye: Vec3::new(9.0 * t.sin(), 4.5, -9.0 * t.cos()),
             target: Vec3::new(0.0, 0.4, 0.0),
             fov_y: 60f32.to_radians(),
+            ..Camera3::DEFAULT
         });
         self.set_light(&trino_core::render3d::DEFAULT_LIGHT);
         let lights = [

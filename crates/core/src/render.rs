@@ -668,7 +668,7 @@ pub trait Renderer {
         &self,
         _model: ModelId,
         _anim: &AnimRef,
-        _out: &mut [crate::math3d::Mat34; crate::render3d::MAX_JOINTS],
+        _out: &mut [crate::math3d::Mat34],
     ) -> usize {
         0
     }

@@ -138,6 +138,7 @@ mirror_x = true
         eye: Vec3::new(0.0, 0.0, 3.0),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let params = ModelParams {
         shading: Shading::Unlit,

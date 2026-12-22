@@ -11,14 +11,14 @@
 //! consoles' common path is the code it was before local lights existed.
 
 use super::{
-    DEPTH_SPLIT, MAX_POLY, NEAR, SPLIT_STACK, ScreenTri, Setup, TnlContext, TnlScratch, TnlStats,
-    VCACHE, ViewLight, lerp_color, model_space_light, split_policy,
+    DEPTH_SPLIT, MAX_POLY, SPLIT_STACK, ScreenTri, Setup, TnlContext, TnlScratch, TnlStats, VCACHE,
+    ViewLight, lerp_color, model_space_light, split_policy,
 };
 use crate::light::MAX_VERTEX_LIGHTS;
 use crate::math::{Color, Vec2, Vec3};
 use crate::math3d::Mat34;
 use crate::render::{ModelParams, Shading};
-use crate::render3d::{MAX_JOINTS, Mesh};
+use crate::render3d::{MAX_SKIN_WEIGHTS, Mesh, POSE_JOINTS, skin_wide_dir, skin_wide_point};
 use crate::water::{MAX_RIPPLES, RIPPLE_WIDTH, Ripple, Water, WaveSet};
 
 /// A vertex's surface for per-pixel lighting ([`tessellate_surface`]):
@@ -130,9 +130,9 @@ pub struct SurfaceScratch {
     poly_a: [SurfVert; MAX_POLY],
     poly_b: [SurfVert; MAX_POLY],
     stack: [[SurfVert; 3]; SPLIT_STACK],
-    skin: [Mat34; MAX_JOINTS],
-    world: [Mat34; MAX_JOINTS],
-    viewm: [Mat34; MAX_JOINTS],
+    skin: [Mat34; POSE_JOINTS],
+    world: [Mat34; POSE_JOINTS],
+    viewm: [Mat34; POSE_JOINTS],
 }
 
 impl SurfaceScratch {
@@ -145,9 +145,9 @@ impl SurfaceScratch {
             poly_a: [v; MAX_POLY],
             poly_b: [v; MAX_POLY],
             stack: [[v; 3]; SPLIT_STACK],
-            skin: [Mat34::IDENTITY; MAX_JOINTS],
-            world: [Mat34::IDENTITY; MAX_JOINTS],
-            viewm: [Mat34::IDENTITY; MAX_JOINTS],
+            skin: [Mat34::IDENTITY; POSE_JOINTS],
+            world: [Mat34::IDENTITY; POSE_JOINTS],
+            viewm: [Mat34::IDENTITY; POSE_JOINTS],
         }
     }
 }
@@ -491,7 +491,8 @@ fn cull(
     let s = model.axis_scales_sq();
     let r2 = r * r * s.x.max(s.y).max(s.z);
     let outside = |d: f32, lim: f32| d < 0.0 && d * d > r2 * (lim * lim + 1.0);
-    let behind = c.z <= NEAR && (NEAR - c.z) * (NEAR - c.z) >= r2;
+    let near = ctx.near;
+    let behind = c.z <= near && (near - c.z) * (near - c.z) >= r2;
     if behind
         || outside(lim_x * c.z - c.x, lim_x)
         || outside(lim_x * c.z + c.x, lim_x)
@@ -532,7 +533,7 @@ fn every_triangle_out(ctx: &TnlContext, mesh: &Mesh, mv: &Mat34, margin: f32) ->
     for (i, code) in codes[..mesh.vertex_count].iter_mut().enumerate() {
         let v = mv.transform_point(mesh.position(i));
         let d = [
-            NEAR - v.z,
+            ctx.near - v.z,
             v.x - lx * v.z,
             -v.x - lx * v.z,
             v.y - ly * v.z,
@@ -560,6 +561,7 @@ fn setup<'a>(
     Setup {
         focal: ctx.focal,
         center: ctx.center,
+        near: ctx.near,
         lim_x: ctx.lim_x,
         lim_y: ctx.lim_y,
         ldir: ctx.ldir,
@@ -1044,7 +1046,8 @@ fn ring_tri(
     emit: &mut dyn FnMut(ScreenTri),
 ) {
     let (lim_x, lim_y) = (s.lim_x, s.lim_y);
-    if tri.iter().all(|v| v.z <= NEAR) {
+    let near = s.near;
+    if tri.iter().all(|v| v.z <= near) {
         return;
     }
     let fogged = |v: Vec3| s.fog(color, v.z);
@@ -1052,7 +1055,7 @@ fn ring_tri(
         poly_a[k] = (tri[k], fogged(tri[k]), Vec2::new(0.5, 0.5));
     }
     let inside = |v: Vec3| {
-        v.z > NEAR
+        v.z > near
             && v.x >= -lim_x * v.z
             && v.x <= lim_x * v.z
             && v.y >= -lim_y * v.z
@@ -1061,7 +1064,7 @@ fn ring_tri(
     let mut n = 3;
     if !tri.iter().all(|&v| inside(v)) {
         stats.clipped += 1;
-        n = clip_frustum(poly_a, poly_b, lim_x, lim_y);
+        n = clip_frustum(poly_a, poly_b, near, lim_x, lim_y);
         if n < 3 {
             return;
         }
@@ -1089,7 +1092,7 @@ fn ring_tri(
             inv.swap(0, 1);
             pts.swap(0, 1);
         }
-        let zn = |inv: f32| 1.0 - NEAR * inv;
+        let zn = |inv: f32| 1.0 - near * inv;
         stats.emitted += 1;
         emit(ScreenTri {
             pts,
@@ -1186,9 +1189,9 @@ pub fn tessellate_surface(
 }
 
 type Joints<'a> = (
-    &'a mut [Mat34; MAX_JOINTS],
-    &'a mut [Mat34; MAX_JOINTS],
-    &'a mut [Mat34; MAX_JOINTS],
+    &'a mut [Mat34; POSE_JOINTS],
+    &'a mut [Mat34; POSE_JOINTS],
+    &'a mut [Mat34; POSE_JOINTS],
 );
 
 #[allow(clippy::too_many_arguments)]
@@ -1206,9 +1209,16 @@ fn run<V: Vert, K: Sink<V::X> + ?Sized>(
         // Static water has its own copy: the water vertex and nothing of
         // the local lights or the faceting (a smaller body on the N64).
         if s.water.is_some() {
-            return joints::<false, false, true, V, K>(mesh, &[*model], &[mv], s, bufs, emit);
+            return joints::<false, false, true, false, V, K>(
+                mesh,
+                &[*model],
+                &[mv],
+                s,
+                bufs,
+                emit,
+            );
         }
-        return joints::<false, false, false, V, K>(mesh, &[*model], &[mv], s, bufs, emit);
+        return joints::<false, false, false, false, V, K>(mesh, &[*model], &[mv], s, bufs, emit);
     }
     let n = mesh.pose(params.anim, skin);
     for j in 0..n {
@@ -1217,10 +1227,12 @@ fn run<V: Vert, K: Sink<V::X> + ?Sized>(
     }
     let (world, viewm) = (&world[..n], &viewm[..n]);
     // Skinned water (rare) shares the lit copies' bodies.
-    if mesh.has_blend() {
-        joints::<true, true, false, V, K>(mesh, world, viewm, s, bufs, emit)
+    if mesh.has_wide_skin() {
+        joints::<true, true, false, true, V, K>(mesh, world, viewm, s, bufs, emit)
+    } else if mesh.has_blend() {
+        joints::<true, true, false, false, V, K>(mesh, world, viewm, s, bufs, emit)
     } else {
-        joints::<true, false, false, V, K>(mesh, world, viewm, s, bufs, emit)
+        joints::<true, false, false, false, V, K>(mesh, world, viewm, s, bufs, emit)
     }
 }
 
@@ -1277,10 +1289,11 @@ fn clip_plane<V: Vert>(
 fn clip_frustum<V: Vert>(
     poly_a: &mut [V; MAX_POLY],
     poly_b: &mut [V; MAX_POLY],
+    near: f32,
     lim_x: f32,
     lim_y: f32,
 ) -> usize {
-    let mut n = clip_plane(poly_a, 3, poly_b, |v| v.z - NEAR);
+    let mut n = clip_plane(poly_a, 3, poly_b, |v| v.z - near);
     n = clip_plane(poly_b, n, poly_a, |v| lim_x * v.z - v.x);
     n = clip_plane(poly_a, n, poly_b, |v| lim_x * v.z + v.x);
     n = clip_plane(poly_b, n, poly_a, |v| lim_y * v.z - v.y);
@@ -1296,6 +1309,7 @@ fn joints<
     const SKINNED: bool,
     const SMOOTH: bool,
     const WATER: bool,
+    const WIDE: bool,
     V: Vert,
     K: Sink<V::X> + ?Sized,
 >(
@@ -1321,6 +1335,7 @@ fn joints<
     // Water is shaded from its displaced normals (never faceted).
     let flat = !WATER && s.params.shading == Shading::Flat && ls.water.is_none();
     let (lim_x, lim_y, focal, center) = (s.lim_x, s.lim_y, s.focal, s.center);
+    let near = s.near;
     let mut tag = [u32::MAX; VCACHE];
     let textured = mesh.has_uvs();
     let uv_scroll = ls.water.as_ref().map(|w| w.uv);
@@ -1352,18 +1367,39 @@ fn joints<
             cache_x[slot] = x;
             return (p, col, x);
         }
-        let mut p = viewm[j].transform_point(local);
-        let blend = if SMOOTH { mesh.blend_of(i) } else { None };
-        if let Some((j2, w)) = blend {
-            let p2 = viewm[j2].transform_point(local);
-            p = p + (p2 - p) * w;
+        // Four weights (`SKW4`, PC and Web): the sum over the vertex's
+        // joints; else the rigid joint blended toward `SKW2`'s second.
+        let inf = if WIDE {
+            mesh.influences(i)
+        } else {
+            [(0, 0.0); MAX_SKIN_WEIGHTS]
+        };
+        let blend = if SMOOTH && !WIDE {
+            mesh.blend_of(i)
+        } else {
+            None
+        };
+        let mut p;
+        if WIDE {
+            p = skin_wide_point(viewm, viewm.len(), &inf, local);
+        } else {
+            p = viewm[j].transform_point(local);
+            if let Some((j2, w)) = blend {
+                let p2 = viewm[j2].transform_point(local);
+                p = p + (p2 - p) * w;
+            }
         }
         let world_normal = || {
             let nl = mesh.normal(i);
-            let mut n = world[j].transform_dir(nl);
-            if let Some((j2, w)) = blend {
-                n = n + (world[j2].transform_dir(nl) - n) * w;
-            }
+            let n = if WIDE {
+                skin_wide_dir(world, world.len(), &inf, nl)
+            } else {
+                let mut n = world[j].transform_dir(nl);
+                if let Some((j2, w)) = blend {
+                    n = n + (world[j2].transform_dir(nl) - n) * w;
+                }
+                n
+            };
             n.normalized()
         };
         let col = match s.params.shading {
@@ -1380,9 +1416,14 @@ fn joints<
             Shading::Gouraud => s.shade(s.base_color(mesh, i), world_normal(), p.z),
         };
         let x = V::make(|| {
-            let mut wp = world[j].transform_point(local);
-            if let Some((j2, w)) = blend {
-                wp = wp + (world[j2].transform_point(local) - wp) * w;
+            let mut wp;
+            if WIDE {
+                wp = skin_wide_point(world, world.len(), &inf, local);
+            } else {
+                wp = world[j].transform_point(local);
+                if let Some((j2, w)) = blend {
+                    wp = wp + (world[j2].transform_point(local) - wp) * w;
+                }
             }
             SurfaceVert {
                 pos: wp,
@@ -1410,7 +1451,7 @@ fn joints<
         ];
         let v = [vertex(idx[0]), vertex(idx[1]), vertex(idx[2])];
         let vs = [v[0].0, v[1].0, v[2].0];
-        if vs[0].z <= NEAR && vs[1].z <= NEAR && vs[2].z <= NEAR {
+        if vs[0].z <= near && vs[1].z <= near && vs[2].z <= near {
             continue;
         }
         if !s.params.double_sided && (vs[1] - vs[0]).cross(vs[2] - vs[0]).dot(vs[0]) >= 0.0 {
@@ -1422,6 +1463,9 @@ fn joints<
             let p: [Vec3; 3] = core::array::from_fn(|k| {
                 let i = idx[k];
                 let local = mesh.position(i);
+                if WIDE {
+                    return skin_wide_point(world, world.len(), &mesh.influences(i), local);
+                }
                 let a = world[joint(i)].transform_point(local);
                 match if SMOOTH { mesh.blend_of(i) } else { None } {
                     Some((j2, w)) => a + (world[j2].transform_point(local) - a) * w,
@@ -1447,7 +1491,7 @@ fn joints<
         };
 
         let inside = |v: Vec3| {
-            v.z > NEAR
+            v.z > near
                 && v.x >= -lim_x * v.z
                 && v.x <= lim_x * v.z
                 && v.y >= -lim_y * v.z
@@ -1464,7 +1508,7 @@ fn joints<
         let mut n_poly = 3;
         if !(inside(vs[0]) && inside(vs[1]) && inside(vs[2])) {
             stats.clipped += 1;
-            n_poly = clip_frustum(poly_a, poly_b, lim_x, lim_y);
+            n_poly = clip_frustum(poly_a, poly_b, near, lim_x, lim_y);
             if n_poly < 3 {
                 continue;
             }
@@ -1541,7 +1585,7 @@ fn joints<
                     inv.swap(0, 1);
                 }
                 let depth = v0.z.max(v1.z).max(v2.z);
-                let zn = |inv: f32| 1.0 - NEAR * inv;
+                let zn = |inv: f32| 1.0 - near * inv;
                 stats.emitted += 1;
                 emit.tri(
                     ScreenTri {

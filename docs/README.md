@@ -115,7 +115,9 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0051](adr/0051-fixed-step-and-seeded-rng.md) | A fixed-step accumulator (`FixedStep`, integer microseconds, capped catch-up, an `alpha` for drawing) and a seeded SplitMix64 `Rng` for ported simulations |
 | [0052](adr/0052-core-math-curves-gradients.md) | Core math for ports: quaternions and Euler orders, scalar helpers, keyframe `Curve`s and color `Gradient`s; f32-exact trig beside the coarse one |
 | [0053](adr/0053-scene-props.md) | Scene props: typed game data on entities (a kind and fields, with references to other entities), a separate TSCN section (v10, only for scenes that have props) and the same bytes as a Rust table |
-| [0054](adr/0054-unity-import.md) | Unity import: an audited (1 mm), deterministic, incremental conversion of the neutral export; engine-coordinate models, prefab instances kept only when their overrides fit, a rules file for the project's classes |
+| [0054](adr/0054-camera-roll-near-plane-world-to-screen.md) | `Camera3` roll (an `up` vector), a configurable near plane with a floor for depth precision, and `world_to_screen` with the T&L's own projection |
+| [0055](adr/0055-skeleton-tier.md) | The skeleton tier: up to 128 joints and four weights per vertex on the PC and the Web; the consoles keep 32 and two and refuse a bigger model at bake time |
+| [0056](adr/0056-unity-import.md) | Unity import: an audited (1 mm), deterministic, incremental conversion of the neutral export; engine-coordinate models, prefab instances kept only when their overrides fit, a rules file for the project's classes |
 
 ## Plans and history
 

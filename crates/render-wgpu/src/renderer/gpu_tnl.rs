@@ -35,7 +35,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use trino_core::render3d::{Mesh, NEAR_PLANE, TnlContext};
+use trino_core::render3d::{Mesh, TnlContext};
 use trino_core::{Color, Mat34, ModelParams, Shading};
 
 use super::OFFSCREEN_FORMAT;
@@ -68,10 +68,12 @@ pub struct MeshVertex {
     pub face: [f32; 3],
     pub color: [u8; 4],
     pub uv: [f32; 2],
-    /// Joint, second joint (`SKW2`), color slot, unused.
+    /// Joint, second joint (`SKW2`, `SKW4`), color slot, third joint
+    /// (`SKW4`).
     pub skin: [u8; 4],
-    /// The second joint's weight (0 = the first joint only).
-    pub weight: f32,
+    /// Fourth joint (`SKW4`), then the second, third and fourth joints'
+    /// weights in 1/255 (`SKW2`: only the second; 0 = the first joint only).
+    pub skin2: [u8; 4],
 }
 
 /// One drawn copy (`InstIn`).
@@ -110,14 +112,21 @@ struct MeshCtx {
     eye: [f32; 4],
 }
 
-/// Joint matrices of one draw: 32 joints × 3 rows (`Joints`).
-const JOINT_ROWS: usize = 3 * trino_core::render3d::MAX_JOINTS;
+/// Joint matrices of one draw: up to 128 joints × 3 rows (`Joints`, issue
+/// #178). The binding window is that big; a draw writes only its own
+/// joints' rows, and the next block starts at the next uniform offset
+/// alignment, so a 26-joint rig costs less to upload than it did.
+const JOINT_ROWS: usize = 3 * trino_core::render3d::MAX_JOINTS_WIDE;
 type JointBlock = [[f32; 4]; JOINT_ROWS];
+/// Bytes of the binding window.
+const JOINT_BLOCK_BYTES: u64 = (JOINT_ROWS * 16) as u64;
 
 const SHADING_FLAT: u32 = 1;
 const SHADING_UNLIT: u32 = 2;
 const FLAG_AFFINE: u32 = 4;
 const FLAG_SKINNED: u32 = 8;
+/// Four weights per vertex (`SKW4`): the vertex stage sums four joints.
+const FLAG_WEIGHTS4: u32 = 32;
 /// Shaded per pixel (the lit pipelines); bits 8..16 the gloss, 16..19 the
 /// light set, 19..27 the light mask.
 const FLAG_LIT: u32 = 16;
@@ -172,16 +181,24 @@ pub fn mesh_vertices_into(mesh: &Mesh, out: &mut Vec<MeshVertex>) {
             } else {
                 trino_core::Vec2::ZERO
             };
-            let joint = if skinned { mesh.joint_of_vertex(i) } else { 0 };
-            let (joint2, weight) = mesh.blend_of(i).unwrap_or((joint, 0.0));
+            let joint = if skinned { mesh.joint_of_vertex(i) } else { 0 } as u8;
+            // Four weights: the three extra joints and their bytes; two:
+            // the second joint and its byte; else the first joint alone.
+            let (skin, skin2) = if let Some([j1, j2, j3, w1, w2, w3]) = mesh.wide_raw(i) {
+                ([joint, j1, mesh.slot(i), j2], [j3, w1, w2, w3])
+            } else if let Some([j1, w1]) = mesh.blend_raw(i).filter(|b| b[1] != 0) {
+                ([joint, j1, mesh.slot(i), 0], [0, w1, 0, 0])
+            } else {
+                ([joint, joint, mesh.slot(i), 0], [0; 4])
+            };
             out.push(MeshVertex {
                 pos: [p[k].x, p[k].y, p[k].z],
                 normal: [n.x, n.y, n.z],
                 face: [face.x, face.y, face.z],
                 color: [c.r, c.g, c.b, c.a],
                 uv: [uv.x, uv.y],
-                skin: [joint as u8, joint2 as u8, mesh.slot(i), 0],
-                weight,
+                skin,
+                skin2,
             });
         }
     }
@@ -210,6 +227,11 @@ pub fn instance(
         | if affine { FLAG_AFFINE } else { 0 }
         | if mesh.joint_count() != 0 {
             FLAG_SKINNED
+        } else {
+            0
+        }
+        | if mesh.has_wide_skin() {
+            FLAG_WEIGHTS4
         } else {
             0
         }
@@ -251,7 +273,7 @@ fn mesh_ctx(ctx: &TnlContext) -> MeshCtx {
         proj: [
             2.0 * focal / screen.x,
             2.0 * focal / screen.y,
-            NEAR_PLANE,
+            ctx.near(),
             0.0,
         ],
         sun: [ldir.x, ldir.y, ldir.z, light.ambient],
@@ -385,10 +407,10 @@ pub struct GpuTnl {
     /// [`write_mesh`](Self::write_mesh)'s vertex stream, kept between
     /// calls.
     stream: Vec<MeshVertex>,
-    /// Bytes between two context / joint blocks (the device's uniform
-    /// offset alignment).
+    /// Bytes between two context blocks (the device's uniform offset
+    /// alignment), and the alignment of a joint block's start.
     ctx_stride: u64,
-    joint_stride: u64,
+    joint_align: u64,
     ctx_buf: wgpu::Buffer,
     joint_buf: wgpu::Buffer,
     inst_buf: wgpu::Buffer,
@@ -398,7 +420,12 @@ pub struct GpuTnl {
     /// order and draw calls.
     ctxs: Vec<MeshCtx>,
     last_ctx: Option<MeshCtx>,
-    joints: Vec<JointBlock>,
+    /// The frame's joint blocks, one after another: each starts at the
+    /// device's offset alignment and holds its draw's joints' rows (block 0,
+    /// at 0, is the identity). [`GpuDraw::joints`] is a block's byte offset.
+    joint_rows: Vec<[f32; 4]>,
+    /// The last block's byte offset (the buffer reaches a window past it).
+    joint_last: u32,
     instances: Vec<GpuInstance>,
     batches: Vec<GpuBatch>,
     /// The current batch (between two flushes of the renderer's batch).
@@ -410,17 +437,16 @@ pub struct GpuTnl {
     /// The groups 0..2 and WebGL2 flag the pipelines were built with.
     source: MeshSource,
     /// Posing scratch.
-    skin: Box<[Mat34; trino_core::render3d::MAX_JOINTS]>,
+    skin: Box<[Mat34; trino_core::render3d::POSE_JOINTS]>,
 }
 
 fn align(n: u64, to: u64) -> u64 {
     n.div_ceil(to) * to
 }
 
-fn identity_block() -> JointBlock {
-    let mut b = [[0.0; 4]; JOINT_ROWS];
-    b[..3].copy_from_slice(&Mat34::IDENTITY.m);
-    b
+/// The frame's joint rows with only the identity block in them.
+fn identity_rows() -> Vec<[f32; 4]> {
+    Mat34::IDENTITY.m.to_vec()
 }
 
 /// The pipelines of one target ([`pipe_index`]): opaque (plain, lit,
@@ -550,9 +576,9 @@ impl GpuTnl {
         };
         let pipelines = pipelines(device, &src, 1, OFFSCREEN_FORMAT);
         let a = device.limits().min_uniform_buffer_offset_alignment as u64;
-        let (ctx_stride, joint_stride) = (align(ctx_size, a), align(joint_size, a));
+        let ctx_stride = align(ctx_size, a);
         let ctx_buf = uniform(device, "trino-tnl-ctx", ctx_stride * 16);
-        let joint_buf = uniform(device, "trino-tnl-joints", joint_stride * 4);
+        let joint_buf = uniform(device, "trino-tnl-joints", align(joint_size, a) * 4);
         let inst_buf = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("trino-tnl-instances"),
             size: INSTANCE_STRIDE * 256,
@@ -569,21 +595,22 @@ impl GpuTnl {
             buffers_created: 0,
             stream: Vec::new(),
             ctx_stride,
-            joint_stride,
+            joint_align: a,
             ctx_buf,
             joint_buf,
             inst_buf,
             bg,
             ctxs: Vec::new(),
             last_ctx: None,
-            joints: vec![identity_block()],
+            joint_rows: identity_rows(),
+            joint_last: 0,
             instances: Vec::new(),
             batches: Vec::new(),
             pending: Vec::new(),
             pending_inst: Vec::new(),
             opaque_done: false,
             source: src,
-            skin: Box::new([Mat34::IDENTITY; trino_core::render3d::MAX_JOINTS]),
+            skin: Box::new([Mat34::IDENTITY; trino_core::render3d::POSE_JOINTS]),
         }
     }
 
@@ -724,7 +751,8 @@ impl GpuTnl {
     pub fn begin_frame(&mut self) {
         self.ctxs.clear();
         self.last_ctx = None;
-        self.joints.truncate(1);
+        self.joint_rows.truncate(3);
+        self.joint_last = 0;
         self.instances.clear();
         self.batches.clear();
         self.pending.clear();
@@ -747,13 +775,17 @@ impl GpuTnl {
         let joints = if key.mesh.joint_count() == 0 {
             0
         } else {
-            let n = key.mesh.pose(key.params.anim, &mut self.skin);
-            let mut block = identity_block();
-            for (j, m) in self.skin[..n].iter().enumerate() {
-                block[j * 3..j * 3 + 3].copy_from_slice(&m.m);
+            let n = key.mesh.pose(key.params.anim, &mut self.skin[..]);
+            // The block starts at the next uniform offset alignment and
+            // holds just this pose's joints.
+            let align_rows = (self.joint_align / 16).max(1) as usize;
+            let at = self.joint_rows.len().next_multiple_of(align_rows);
+            self.joint_rows.resize(at, [0.0; 4]);
+            for m in &self.skin[..n] {
+                self.joint_rows.extend_from_slice(&m.m);
             }
-            self.joints.push(block);
-            self.joints.len() as u32 - 1
+            self.joint_last = (at * 16) as u32;
+            self.joint_last
         };
         let draw = GpuDraw {
             model: key.model,
@@ -776,7 +808,7 @@ impl GpuTnl {
         for inst in instances {
             let mv = Mat34 { m: inst.model_view };
             self.pending.push(GpuDraw {
-                depth: trino_core::render3d::pc_sort_depth(key.mesh, &mv),
+                depth: trino_core::render3d::pc_sort_depth(key.mesh, &mv, ctx.near()),
                 first: self.pending_inst.len() as u32,
                 count: 1,
                 ..draw
@@ -932,13 +964,12 @@ impl GpuTnl {
             );
             grown = true;
         }
-        let joint_bytes = strided(&self.joints, self.joint_stride);
-        if joint_bytes.len() as u64 > self.joint_buf.size() {
-            self.joint_buf = uniform(
-                device,
-                "trino-tnl-joints",
-                (joint_bytes.len() as u64).next_power_of_two(),
-            );
+        let joint_bytes: &[u8] = bytemuck::cast_slice(&self.joint_rows);
+        // The last block's whole binding window must lie in the buffer,
+        // though a narrow pose writes only the start of it.
+        let joint_need = (joint_bytes.len() as u64).max(self.joint_last as u64 + JOINT_BLOCK_BYTES);
+        if joint_need > self.joint_buf.size() {
+            self.joint_buf = uniform(device, "trino-tnl-joints", joint_need.next_power_of_two());
             grown = true;
         }
         if grown {
@@ -954,7 +985,7 @@ impl GpuTnl {
             });
         }
         queue.write_buffer(&self.ctx_buf, 0, &ctx_bytes);
-        queue.write_buffer(&self.joint_buf, 0, &joint_bytes);
+        queue.write_buffer(&self.joint_buf, 0, joint_bytes);
         queue.write_buffer(&self.inst_buf, 0, inst_bytes);
         (ctx_bytes.len() + joint_bytes.len() + inst_bytes.len()) as u32
     }
@@ -1005,10 +1036,7 @@ impl GpuTnl {
             pass.set_bind_group(
                 2,
                 &self.bg,
-                &[
-                    (b.ctx as u64 * self.ctx_stride) as u32,
-                    (b.joints as u64 * self.joint_stride) as u32,
-                ],
+                &[(b.ctx as u64 * self.ctx_stride) as u32, b.joints],
             );
             pass.set_vertex_buffer(0, mesh.buf.slice(..));
             pass.draw(0..mesh.verts, b.instances.clone());
@@ -1182,7 +1210,7 @@ pub(super) fn pipelines(
         3 => Uint8x4,
         4 => Float32x2,
         5 => Uint8x4,
-        6 => Float32,
+        6 => Uint8x4,
     ];
     let instance_attrs = wgpu::vertex_attr_array![
         7 => Float32x4,
@@ -1363,13 +1391,13 @@ mod tests {
 
     #[test]
     fn layouts_match_the_shader() {
-        // MeshIn: 3 + 3 + 3 floats, 4 bytes, 2 floats, 4 bytes, 1 float.
+        // MeshIn: 3 + 3 + 3 floats, 4 bytes, 2 floats, 4 bytes, 4 bytes.
         assert_eq!(MESH_VERTEX_STRIDE, 56);
         // InstIn: two 3x4 matrices and two uvec4.
         assert_eq!(INSTANCE_STRIDE, 128);
         // Ten vec4f: #181 added the ground, the rim and the eye.
         assert_eq!(core::mem::size_of::<MeshCtx>(), 160);
-        assert_eq!(core::mem::size_of::<JointBlock>(), 1536);
-        assert_eq!(identity_block()[..3], Mat34::IDENTITY.m);
+        assert_eq!(core::mem::size_of::<JointBlock>(), 6144);
+        assert_eq!(identity_rows()[..], Mat34::IDENTITY.m[..]);
     }
 }

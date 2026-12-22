@@ -109,6 +109,7 @@ fn floor_frame(r: &mut PcRenderer, texture: SpriteId) -> Vec<u8> {
         eye: Vec3::new(0.0, 1.2, -2.0),
         target: Vec3::new(0.0, 0.7, 10.0),
         fov_y: 60f32.to_radians(),
+        ..Camera3::DEFAULT
     });
     r.set_light(&DEFAULT_LIGHT);
     let params = ModelParams {

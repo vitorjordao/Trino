@@ -1,4 +1,4 @@
-# ADR 0054: Unity import — an audited, deterministic conversion of the neutral export
+# ADR 0056: Unity import — an audited, deterministic conversion of the neutral export
 
 Status: accepted (December 2026). Issue #173 (the first part: scenes, prefabs, models, materials,
 colliders, props, report; skinned meshes, clips, controllers and audio are the second). Documentation

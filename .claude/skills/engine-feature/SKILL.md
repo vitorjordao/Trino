@@ -31,7 +31,10 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
     does not: the host and the dylib share `trino-core`, and a core change
     already needs a restart (rule written in `crates/game-api/src/lib.rs`;
     `second_screen` and the typed screen API followed it).
-- `ModelParams` and similar structs grow. Use `..ModelParams::DEFAULT` everywhere.
+- `ModelParams`, `Camera3` and similar structs grow. Use `..ModelParams::DEFAULT` /
+  `..Camera3::DEFAULT` everywhere (`Camera3` had 180 literals when it got `up` and `near`:
+  the rewrite was a script that matched braces, then `cargo fmt`; check its output, it also
+  "fixed" a `fn f() -> &Camera3 {` and a format string).
   A new `ModelParams` field also needs three more things:
   - **Scene codegen:** `crates/scene/src/codegen.rs` writes every field, so add it to
     the template, then regenerate `examples/showcase/src/showcase_gen.rs` with
@@ -55,7 +58,7 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   branches: the static body grew 15.6 → 18.0 KB, past the I-cache, and every unlit draw
   got 10–35 % slower in ares. `tessellate_with` dispatches a draw to the lit copy only
   when the feature applies. After a T&L change, compare `mips64-elf-nm -S` of
-  `tessellate_joints::<false, false>` (16 252 bytes on 2026-10-26; `build n64` fails it
+  `tessellate_joints::<false, false, false>` (16 252 bytes on 2026-10-26; `build n64` fails it
   past 16 384) and the `micro-*` scenes with the
   main branch's ROM.
 - **A new surface or light feature must reach the N64's RSP path too.** Most N64 draws
@@ -447,6 +450,13 @@ The emulators catch what PC tests can't:
   checkouts' path crates overwrite each other's rlibs (same metadata hash), and the
   branch then fails to compile until its sources are touched (2026-10-19).
 - Commit locally. Push or open a PR only when the user asks.
+
+- **A limit a platform holds in a constant is a `Caps` field, and its stack arrays follow
+  the build** (issue #178): `MAX_JOINTS` stayed 32 for the consoles while the PC and the
+  Web grew to 128, so every pose buffer, offset table and bit set is sized by
+  `POSE_JOINTS` (a build-time constant) and typed by `JointBits`. Grep for the old constant
+  across `crates`, `xtask`, `examples` and `fuzz` before the first build: the type errors
+  come from places a plain `cargo check` of one crate never reaches.
 
 ## Closing: the knowledge loop (mandatory)
 

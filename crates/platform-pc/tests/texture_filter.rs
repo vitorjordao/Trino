@@ -112,6 +112,7 @@ const CAMERA: Camera3 = Camera3 {
     eye: Vec3::new(0.0, 0.0, -1.2),
     target: Vec3::ZERO,
     fov_y: 60.0 * core::f32::consts::PI / 180.0,
+    ..Camera3::DEFAULT
 };
 
 fn base() -> ModelParams {

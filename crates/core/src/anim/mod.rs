@@ -33,7 +33,7 @@ pub use graph::{
 pub use ik::{FootIk, IkPose};
 pub use instance::{AnimGraphInstance, Contribution, GraphInstance};
 pub use pose::{
-    AnimLayers, AnimPose, FoldReport, FootSlope, JointMask, LayerMode, MAX_POSE_LAYERS,
+    AnimLayers, AnimPose, FoldReport, FootSlope, JointBits, JointMask, LayerMode, MAX_POSE_LAYERS,
     MAX_POSE_SAMPLES, PoseLayer, PoseSample, SampleRole, inertial_decay,
 };
 pub use tables::{GraphRef, GraphSource, GraphTables};

@@ -587,6 +587,7 @@ mod tests {
             eye: Vec3::new(1.0, 1.0, 2.0),
             target,
             fov_y: 1.0,
+            ..Camera3::DEFAULT
         };
         let screen = Vec2::new(320.0, 240.0);
         let through = cells.visible(&cam(Vec3::new(8.0, 1.0, 2.0)), screen);

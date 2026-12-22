@@ -92,6 +92,7 @@ const CAMERA: Camera3 = Camera3 {
     eye: Vec3::new(0.0, 2.2, -5.0),
     target: Vec3::new(0.0, 0.8, 0.0),
     fov_y: 60.0 * core::f32::consts::PI / 180.0,
+    ..Camera3::DEFAULT
 };
 
 /// Zero parallax on the middle pillar; the ball in front pops out, the far

@@ -103,7 +103,8 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   the real `.glb` later and every reference stays (same handle). Editor: Create › Fake
   object (Shift+A, live preview), live parameter editing in the Inspector.
 - **Rigid animation**: glTF node animations / skins bake into a TMDL skeleton (≤ 32
-  joints, each vertex follows one joint — the N64-era limb model) + clips sampled at
+  joints on the N64 and the 3DS, ≤ 128 on the PC and the Web — the skeleton tier, ADR 0055; each
+  vertex follows one joint — the N64-era limb model) + clips sampled at
   `anim_fps`; `ModelParams::anim` poses a draw; evaluated in `trino_core` on the stack,
   so all three targets animate with no backend code. `cargo xtask model inspect` is the
   art acceptance gate (tris, joints, clips, bounds, N64 budget and calibrated
@@ -192,6 +193,10 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   `draw_model_matrix` (hierarchies) on all three targets — `ModelParams` is the
   per-draw surface: tint (locked doors, glow pulses — no separate baked meshes),
   emissive, `Shading::{Gouraud, Flat, Unlit}`, double-sided, animation pose.
+  `Camera3` also carries an `up` vector (roll: `Camera3::rolled`, honored by every backend
+  through the view matrix) and a `near` plane (0.025..1.0, default 0.05; any other value keeps
+  every draw off the N64's RSP, `RspReject::CustomNear`), and `world_to_screen(point, screen)`
+  is the T&L's own projection for HUD markers (ADR 0054).
   Meshes outside the frustum are culled whole from a baked bounding sphere; a
   per-draw vertex cache transforms/lights shared vertices once (CPU cost is
   tracked by `xtask/tests/bench_tnl.rs`). Strict mode enforces
@@ -247,6 +252,10 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   - **Runtime entities**: `EntityStore<N>`.
   - **Clip crossfade**: `AnimRef::blend_to`.
   - **Opt-in smooth skinning**: `skinning = "smooth"`, TMDL `SKW2`.
+  - **Skeleton tier (PC and Web, issue #178, ADR 0055)**: up to 128 joints and four weights per
+    vertex: `skinning = "smooth4"`, TMDL `SKW4`, `Caps::max_joints` / `max_skin_weights` (32 / 2 on
+    the consoles, 128 / 4 on the PC and the Web), `TANG` v4 for masks past joint 31. A console's
+    bake of more than 32 joints is an error naming the model, the limit and the variant key.
   - **Billboards and particles**: `draw_billboard`, `ParticleSystem`.
   - **Distance LOD**: `model.lod` — a chain of lighter meshes, an **impostor** and a cull,
     each level with its own start per platform (`At(d)` / `Never`); TSCN v2.
@@ -1361,7 +1370,7 @@ since #122.
     `trino-runner-pc`, `trino-app-pc`): spans, plots, frames and a GPU context in Tracy 0.14
     (on demand); the Web prints the lines on the console and adds `performance.measure` per
     zone.
-  - **Guard:** `build n64` fails when `tessellate_joints::<false, false>` passes the 16 KB
+  - **Guard:** `build n64` fails when `tessellate_joints::<false, false, false>` passes the 16 KB
     I-cache or a build without `--trace` links the recorder (`check_hot_symbols`).
   - **Editor:** the Profiler tab (timeline per track with zoom, per-frame flame view, zone
     table, compare two traces or sessions, follows a growing file; `TRINO_EDITOR_TAB=profiler`,
@@ -1887,6 +1896,17 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A field in `MeshLayout` is heap on the base N64 (issue #178).** The layout is kept per model and per memo
+  slot, so the PC/Web-only `wide` span is `cfg`-ed out of a console build (the self-test's `palette meshes` step
+  failed `memory allocation of 16384 bytes failed` with `.text` +180 bytes but a bigger layout). Compare
+  `size_of` and the console's `TRINO_HEAP … top=` line, not just the code size; `TANG_VERSION` is 3 on a console
+  for the same reason.
+- **`JointMask.0` and the pose arrays are not the same type on every target (issue #178).**
+  `JointBits` is `u32` on a console and `u128` on the PC and the Web, and `POSE_JOINTS` is 32 or
+  128: read a mask with `word(w)` / `has(j)`, build one with `JointMask::from_words`, size a pose
+  buffer `[Mat34; POSE_JOINTS]`. A game that names `.0` or `MAX_JOINTS` compiles on the target it
+  was written on and fails on the other. `cargo check --workspace --all-targets` plus the console
+  type-checks catch it; one crate's check does not.
 - **`Solid::aabb` is the bounds, not "the box".** A turned box (`Solid::yaw`) keeps
   `Collider::world_aabb`'s bits there on purpose: the grid, `grid_cell_size`, the
   controller and `cells_under` read it. Every exact test starts with the bounds test (a
@@ -2631,7 +2651,7 @@ cargo test --workspace
   branches and zero-sized generics grew its static body past the N64's 16 KB I-cache
   (15.6 → 18.0 KB) and made unlit draws 10–35 % slower in ares (local lights, 2026-10-15).
   Lit draws take `render3d/lit.rs`. Check `mips64-elf-nm -S` of
-  `tessellate_joints::<false, false>` after any T&L change: `build n64` prints it and
+  `tessellate_joints::<false, false, false>` after any T&L change: `build n64` prints it and
   fails past 16 384 bytes (16 252 on 2026-10-26, after #68's split budget; 16 216 before).
 - **N64 timings move with the code layout inside the Rust code**, which
   `TRINO_N64_TEXT_PAD` does not sample: a 4-byte field in a hot struct moved a scene
@@ -3054,6 +3074,11 @@ cargo test --workspace
 - Rotations are **degrees** in RON files and **radians** in `trino_core`. The core's
   sin/cos/atan2 are fast approximations (deterministic across consoles); never
   round-trip authored values through them in tools (the gizmo uses std math).
+- `Camera3` grows too: build it with `Camera3 { eye, target, fov_y, ..Camera3::DEFAULT }`
+  (`..Camera3::default()` in non-const code), never a bare literal. The near plane is
+  `TnlContext::near()`, **not** the `NEAR` constant: a new clip, cull or z-buffer value reads
+  the context (and the N64's RSP overlay bakes `NEAR_PLANE * 0x7FFF` in `rsp_trino.S`, so a
+  draw under another near plane must stay on the CPU, `rsp_band_check`).
 - `ModelParams` grows: construct it with `ModelParams::tinted(c)` or
   `ModelParams { .., ..ModelParams::DEFAULT }`, never a bare struct literal. Scene
   codegen (`crates/scene/src/codegen.rs`) still writes every field, so a new field goes
@@ -3066,5 +3091,9 @@ cargo test --workspace
   (`export_glb` sets it), and always as float SCALAR, even from INT attributes.
 - TMDL is extensible by **sections** (`BNDS`, `SKEL`, `ANIM`; unknown tags are skipped):
   add data as a new section instead of changing the base layout.
-- Rigid skeletons: ≤ 32 joints (`MAX_JOINTS`, stack-allocated), parents before children,
-  one skin per file, heaviest weight wins.
+- Rigid skeletons: ≤ 32 joints on the consoles (`MAX_JOINTS`) and ≤ 128 on the PC and the Web
+  (`MAX_JOINTS_WIDE`; `POSE_JOINTS` is the size of the stack arrays of the build you are in),
+  parents before children, one skin per file, heaviest weight wins.
+- `JointMask.0` is `u32` on a console and `u128` elsewhere (`JointBits`): read it with
+  `word(w)` / `has(j)` and build it with `from_words`, or a game that names `.0` stops compiling
+  on one of the targets.

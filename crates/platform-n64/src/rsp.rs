@@ -13,8 +13,8 @@ use trino_core::mem::Blocks;
 
 use trino_core::math3d::to_i32;
 use trino_core::render3d::{
-    Mesh, NEAR_PLANE, RING_SEGMENTS, RING_VERTS, RSP_FLAT_SEG_TRIS, RSP_MAX_SEGS, Ring, RspColor,
-    RspDraw, TnlContext, WaterRsp, face_normal, flat_normal, rsp_part_split, rsp_split,
+    Mesh, RING_SEGMENTS, RING_VERTS, RSP_FLAT_SEG_TRIS, RSP_MAX_SEGS, Ring, RspColor, RspDraw,
+    TnlContext, WaterRsp, face_normal, flat_normal, rsp_part_split, rsp_split,
 };
 use trino_core::water::RIPPLE_WIDTH;
 use trino_core::{Color, Mat34, Vec3};
@@ -387,7 +387,7 @@ pub fn clip_matrix_mv(ctx: &TnlContext, mv: &Mat34) -> [[f32; 4]; 4] {
     let (cx, cy) = (screen.x * 0.5, screen.y * 0.5);
     let row = |r: [f32; 4], k: f32| [r[0] * k, r[1] * k, r[2] * k, r[3] * k];
     let mut z = mv[2];
-    z[3] -= NEAR_PLANE;
+    z[3] -= ctx.near();
     [
         row(mv[0], focal / cx),
         row(mv[1], -focal / cy),
@@ -407,7 +407,7 @@ pub fn patch_translation(ctx: &TnlContext, w: &mut [u32; DRAW_WORDS], mt: [f32; 
     let col = [
         mt[0] * (focal / cx),
         mt[1] * (-focal / cy),
-        mt[2] - NEAR_PLANE,
+        mt[2] - ctx.near(),
         mt[2] * 0.5,
     ];
     let pair = |a: i16, b: i16| ((a as u16 as u32) << 16) | b as u16 as u32;

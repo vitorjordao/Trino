@@ -354,6 +354,7 @@ fn tessellate_with_reuses_context_and_scratch_bit_identically() {
         eye: Vec3::new(2.0, 3.0, -6.0),
         target: Vec3::ZERO,
         fov_y: 1.0,
+        ..Camera3::DEFAULT
     };
     let ctx = TnlContext::new(&cam, &DEFAULT_LIGHT, SCREEN);
     assert!(ctx.matches(&cam, &DEFAULT_LIGHT, SCREEN));
@@ -675,6 +676,7 @@ fn rsp_eligibility_with_a_given_view_model_product_matches() {
             eye: Vec3::new(6.0, 7.0, 9.0),
             target: Vec3::new(0.0, 0.0, 0.0),
             fov_y: 0.8,
+            ..Camera3::DEFAULT
         },
     ];
     let mut checked = (0, 0);
@@ -732,6 +734,7 @@ fn a_panned_draw_rebuilds_exactly_from_its_pan_parts() {
         eye: Vec3::new(0.25, 0.140625, 0.25),
         target: Vec3::new(0.0, 0.0, 0.0),
         fov_y: 0.6,
+        ..Camera3::DEFAULT
     };
     let ctx0 = TnlContext::new(&base, &DEFAULT_LIGHT, SCREEN);
     let view0 = ctx0.projection().0;
@@ -797,6 +800,7 @@ fn billboards_draw_right_up_to_the_near_plane() {
         eye: Vec3::new(0.0, 0.0, 0.0),
         target: Vec3::new(0.0, 0.0, 1.0),
         fov_y: 0.8,
+        ..Camera3::DEFAULT
     };
     let p = BillboardParams {
         size: Vec2::new(0.01, 0.01),
@@ -1068,6 +1072,7 @@ fn world_handedness_is_left_handed_x_right_y_up_z_forward() {
         eye: Vec3::new(0.0, 0.0, -5.0),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let (tris_px, _) = draw_with(&bounded_cube(), &look_pos_z, Vec3::new(1.5, 0.0, 0.0));
     assert!(!tris_px.is_empty(), "+X cube must be visible");
@@ -1100,6 +1105,7 @@ fn world_handedness_is_left_handed_x_right_y_up_z_forward() {
         eye: Vec3::new(0.0, 0.0, 5.0),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let (tris_front_px, _) = draw_with(&bounded_cube(), &look_neg_z, Vec3::new(1.5, 0.0, 0.0));
     assert!(!tris_front_px.is_empty());
@@ -1150,6 +1156,7 @@ fn every_cpu_projection_puts_plus_x_on_the_right_and_plus_y_on_top() {
         eye: Vec3::new(0.0, 0.0, -5.0),
         target: Vec3::ZERO,
         fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let rimmed = Light {
         rim: Rim {

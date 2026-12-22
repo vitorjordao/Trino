@@ -935,9 +935,10 @@ pub struct Listener {
 impl Listener {
     /// The camera's eye, its right as seen on screen.
     pub fn from_camera(camera: &Camera3) -> Self {
-        let f = (camera.target - camera.eye).normalized();
-        // Same basis as Mat34::look_at: right = up x forward.
-        let right = Vec3::new(0.0, 1.0, 0.0).cross(f).normalized();
+        // The view matrix's right row: up x forward, as Mat34::look_at
+        // makes it (a rolled camera hears its right as it sees it).
+        let r = camera.view().m[0];
+        let right = Vec3::new(r[0], r[1], r[2]);
         Listener {
             pos: camera.eye,
             right,
@@ -1075,6 +1076,7 @@ mod tests {
             eye: Vec3::ZERO,
             target: Vec3::new(0.0, 0.0, 1.0),
             fov_y: 1.0,
+            ..Camera3::DEFAULT
         };
         let l = Listener::from_camera(&cam);
         assert!((l.right.x - 1.0).abs() < 1e-5, "looking +Z, right is +X");

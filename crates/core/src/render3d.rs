@@ -95,6 +95,16 @@ pub use pose_cache::{POSE_CACHE_ENTRIES, PoseCache, PoseCacheEntry};
 ///   u8 weight2` — the vertex blends from its `SKEL` joint toward `joint2`
 ///   by `weight2 / 255` (two-bone linear blend). Meshes without it stay
 ///   rigid (the N64-era look, and cheaper).
+/// - `SKW4` (issue #178, after `SKEL`, the PC and Web tier): four-weight
+///   smooth skinning, per vertex `u8 joint1, joint2, joint3, u8 weight1,
+///   weight2, weight3`. The vertex follows its `SKEL` joint with weight
+///   `(255 - w1 - w2 - w3) / 255` and joints 1..3 with `wN / 255`; a zero
+///   weight is unused, the three weights sum to at most 255 and every
+///   joint is in range. It replaces `SKW2` when both are there. The
+///   consoles refuse it ([`MeshError::TooManyWeights`]): a model that needs
+///   it ships a per-platform variant (ADR 0009, ADR 0055). `SKEL` itself
+///   holds up to [`MAX_JOINTS_WIDE`] joints on the PC and the Web
+///   ([`POSE_JOINTS`]).
 /// - `ANMC` (issue #65, after `SKEL`, instead of `ANIM`): the clips as
 ///   compressed tracks, decoded on the fly ([`crate::anim::anmc`]).
 /// - `IKCH` (issue #65, after `SKEL`): foot IK chains, `u8 legs, u8 pelvis
@@ -140,10 +150,34 @@ pub fn tmdl_section<'a>(bytes: &'a [u8], tag: &[u8; 4]) -> Option<&'a [u8]> {
 /// [`MAX_SLOT`] entries ([`crate::Palette`]).
 pub const MAX_SLOT: u8 = 4;
 
-/// Most joints a skeleton may have. Joint matrices live on the stack during
-/// [`tessellate`] (no allocator on consoles); 32 rigid joints is above what
-/// N64-era characters used.
+/// Most joints a console skeleton may have (the N64 and the 3DS,
+/// [`Caps::max_joints`](crate::Caps::max_joints)). Joint matrices live on
+/// the stack during [`tessellate`] (no allocator on consoles); 32 rigid
+/// joints is above what N64-era characters used.
 pub const MAX_JOINTS: usize = 32;
+
+/// Most joints a skeleton may have on the PC and the Web (issue #178, ADR
+/// 0055): a humanoid with fingers is 55 to 65, a quadruped with a tail and
+/// a face rig more. The bake refuses past it, and past [`MAX_JOINTS`] for
+/// the consoles.
+pub const MAX_JOINTS_WIDE: usize = 128;
+
+/// Most weights per vertex the PC and the Web skin with (`SKW4`); the
+/// consoles keep [`MAX_CONSOLE_WEIGHTS`] (`SKW2`).
+pub const MAX_SKIN_WEIGHTS: usize = 4;
+
+/// Most weights per vertex on the N64 and the 3DS (`SKW2`, opt-in).
+pub const MAX_CONSOLE_WEIGHTS: usize = 2;
+
+/// Joints the code of this build holds on the stack: [`MAX_JOINTS`] on a
+/// console, [`MAX_JOINTS_WIDE`] elsewhere. The N64 and 3DS stacks, and
+/// their ROM, are the ones of before the tier: the wide path is not built
+/// for them.
+#[cfg(any(target_os = "none", target_os = "horizon"))]
+pub const POSE_JOINTS: usize = MAX_JOINTS;
+/// See the console value.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub const POSE_JOINTS: usize = MAX_JOINTS_WIDE;
 
 const JOINT_BYTES: usize = 4 + 12 * 4 + 10 * 4;
 const SAMPLE_BYTES: usize = 10 * 4;
@@ -167,6 +201,8 @@ pub struct Mesh<'a> {
     texture: Option<SpriteId>,
     /// `SKW2`: (joint2, weight2) per vertex.
     blend: Option<&'a [u8]>,
+    /// `SKW4`: (joint1..3, weight1..3) per vertex, six bytes (PC and Web).
+    wide: Option<&'a [u8]>,
     /// `SLOT`: color slot (0..=[`MAX_SLOT`]) per vertex.
     slots: Option<&'a [u8]>,
     /// Every vertex color has alpha 255 (checked once, at parse).
@@ -224,6 +260,10 @@ pub struct MeshLayout {
     uvs: Option<Span>,
     texture: Option<SpriteId>,
     blend: Option<Span>,
+    // Not held on a console (it refuses `SKW4`): a layout is kept per model
+    // and per memo slot there, and the base N64's heap is tight.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    wide: Option<Span>,
     slots: Option<Span>,
     opaque: bool,
     unit_normals: bool,
@@ -281,8 +321,11 @@ pub enum MeshError {
     Truncated,
     /// A section is malformed (bad length, joint index out of range, ...).
     BadSection,
-    /// More than [`MAX_JOINTS`] joints.
+    /// More joints than this build holds ([`POSE_JOINTS`]).
     TooManyJoints,
+    /// A console build met `SKW4` (four weights per vertex), which only the
+    /// PC and the Web skin ([`MAX_SKIN_WEIGHTS`]).
+    TooManyWeights,
     /// A triangle names a vertex past the vertex count (issue #68: the
     /// T&L indexes vertices straight from the index buffer).
     BadIndex,
@@ -424,6 +467,7 @@ impl<'a> Mesh<'a> {
             uvs: None,
             texture: None,
             blend: None,
+            wide: None,
             slots: None,
             opaque: true,
             unit_normals: true,
@@ -564,6 +608,28 @@ impl<'a> Mesh<'a> {
                     }
                     mesh.blend = Some(&body[..v * 2]);
                 }
+                b"SKW4" => {
+                    // Four weights per vertex: the PC and the Web only. A
+                    // console build refuses it, not skips it: drawing a
+                    // wide model rigid would be a silent wrong picture.
+                    if cfg!(any(target_os = "none", target_os = "horizon")) {
+                        return Err(MeshError::TooManyWeights);
+                    }
+                    let Some(skel) = mesh.skeleton else {
+                        return Err(MeshError::BadSection);
+                    };
+                    let Some(n) = v.checked_mul(6).filter(|&n| len >= n) else {
+                        return Err(MeshError::BadSection);
+                    };
+                    let ok = body[..n].as_chunks::<6>().0.iter().all(|r| {
+                        r[..3].iter().all(|&j| (j as usize) < skel.joint_count)
+                            && r[3] as u32 + r[4] as u32 + r[5] as u32 <= 255
+                    });
+                    if !ok {
+                        return Err(MeshError::BadSection);
+                    }
+                    mesh.wide = Some(&body[..n]);
+                }
                 b"SLOT" => {
                     if len < v || body[..v].iter().any(|&s| s > MAX_SLOT) {
                         return Err(MeshError::BadSection);
@@ -573,6 +639,10 @@ impl<'a> Mesh<'a> {
                 _ => {} // unknown section: skip
             }
             at = body_at + len;
+        }
+        // Four weights replace two.
+        if mesh.wide.is_some() {
+            mesh.blend = None;
         }
         Ok(mesh)
     }
@@ -600,6 +670,8 @@ impl<'a> Mesh<'a> {
             uvs: self.uvs.map(|u| span(u.as_flattened())),
             texture: self.texture,
             blend: self.blend.map(span),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            wide: self.wide.map(span),
             slots: self.slots.map(span),
             opaque: self.opaque,
             unit_normals: self.unit_normals,
@@ -636,6 +708,13 @@ impl<'a> Mesh<'a> {
             uvs: l.uvs.map(|u| u.get(blob).as_chunks().0),
             texture: l.texture,
             blend: l.blend.map(|b| b.get(blob)),
+            wide: {
+                #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                let w = l.wide.map(|b| b.get(blob));
+                #[cfg(any(target_os = "none", target_os = "horizon"))]
+                let w = None;
+                w
+            },
             slots: l.slots.map(|s| s.get(blob)),
             opaque: l.opaque,
             unit_normals: l.unit_normals,
@@ -690,7 +769,7 @@ impl<'a> Mesh<'a> {
         if j == 0 {
             return Err(MeshError::BadSection);
         }
-        if j > MAX_JOINTS {
+        if j > POSE_JOINTS {
             return Err(MeshError::TooManyJoints);
         }
         let joints_at = 4 + v;
@@ -920,7 +999,11 @@ impl<'a> Mesh<'a> {
     /// unknown): `out[j]` maps a bind-pose model-space vertex of joint `j`
     /// to its posed model-space position. Returns the joint count (0 for a
     /// static mesh, leaving `out` untouched).
-    pub fn pose(&self, anim: Option<AnimRef>, out: &mut [Mat34; MAX_JOINTS]) -> usize {
+    ///
+    /// `out` holds at least [`joint_count`](Self::joint_count) matrices
+    /// ([`MAX_JOINTS`] on a console; [`POSE_JOINTS`] fits any mesh this
+    /// build parses); a shorter one panics.
+    pub fn pose(&self, anim: Option<AnimRef>, out: &mut [Mat34]) -> usize {
         let Some(skel) = self.skeleton else {
             return 0;
         };
@@ -943,10 +1026,16 @@ impl<'a> Mesh<'a> {
     /// foot IK applied: where the joints are, not the skinning matrices
     /// [`pose`](Self::pose) makes of them (an ankle's position is `out[foot]`'s
     /// translation). Returns the joint count.
-    pub fn pose_world(&self, anim: Option<AnimRef>, out: &mut [Mat34; MAX_JOINTS]) -> usize {
+    pub fn pose_world(&self, anim: Option<AnimRef>, out: &mut [Mat34]) -> usize {
         let Some(skel) = self.skeleton else {
             return 0;
         };
+        assert!(
+            out.len() >= skel.joint_count,
+            "pose buffer of {} matrices for a mesh of {} joints",
+            out.len(),
+            skel.joint_count
+        );
         if let Some(p) = self.layered(anim) {
             return Self::pose_world_layered(&skel, p, out);
         }
@@ -964,7 +1053,7 @@ impl<'a> Mesh<'a> {
         let over = second(anim.map(|a| a.over).filter(|o| o.weight > 0.0));
 
         // Compressed clips: each joint's track offset, once per clip.
-        let mut offs = [[0u16; MAX_JOINTS]; 3];
+        let mut offs = [[0u16; POSE_JOINTS]; 3];
         if skel.compressed {
             Self::offsets_of(&skel, main, &mut offs[0]);
             Self::offsets_of(&skel, blend.map(|b| b.0), &mut offs[1]);
@@ -1032,7 +1121,7 @@ impl<'a> Mesh<'a> {
     fn pose_world_layered(
         skel: &Skeleton,
         pose: &crate::anim::AnimPose,
-        out: &mut [Mat34; MAX_JOINTS],
+        out: &mut [Mat34],
     ) -> usize {
         use crate::anim::{LayerMode, SampleRole};
         let j_count = skel.joint_count;
@@ -1153,7 +1242,7 @@ impl<'a> Mesh<'a> {
         skel: &Skeleton,
         samples: &[crate::anim::PoseSample],
         at: &pose_cache::Samples,
-        offs: &[[u16; MAX_JOINTS]; crate::anim::MAX_POSE_SAMPLES],
+        offs: &[[u16; POSE_JOINTS]; crate::anim::MAX_POSE_SAMPLES],
         cached: Option<&[Option<&PoseCacheEntry>; crate::anim::MAX_POSE_SAMPLES]>,
         j: usize,
         l: usize,
@@ -1239,7 +1328,7 @@ impl<'a> Mesh<'a> {
     }
 
     /// Each joint's track offset in a compressed clip (once per pose).
-    fn offsets_of(skel: &Skeleton, s: Option<ClipSample>, out: &mut [u16; MAX_JOINTS]) {
+    fn offsets_of(skel: &Skeleton, s: Option<ClipSample>, out: &mut [u16; POSE_JOINTS]) {
         if let Some(s) = s
             && skel.compressed
         {
@@ -1255,7 +1344,7 @@ impl<'a> Mesh<'a> {
         skel: &Skeleton,
         s: ClipSample,
         j: usize,
-        offs: &[u16; MAX_JOINTS],
+        offs: &[u16; POSE_JOINTS],
     ) -> (Vec3, Quat, Vec3) {
         if skel.compressed {
             let (.., at, n) = crate::anim::anmc::clip_header(skel.clips, s.at);
@@ -1283,17 +1372,74 @@ impl<'a> Mesh<'a> {
         lerp_trs(a, b, s.k)
     }
 
-    /// Smooth skinning data present (`SKW2`)?
+    /// Smooth skinning data present (`SKW2`, or `SKW4`)?
     pub fn has_blend(&self) -> bool {
-        self.blend.is_some()
+        self.blend.is_some() || self.has_wide_skin()
     }
 
-    /// Second joint and its weight (0..1) for vertex `i`, if blended.
+    /// Four-weight skinning data present (`SKW4`, the PC and Web tier)?
+    /// Always `false` in a console build, which refuses the section.
+    #[inline]
+    pub fn has_wide_skin(&self) -> bool {
+        !cfg!(any(target_os = "none", target_os = "horizon")) && self.wide.is_some()
+    }
+
+    /// Second joint and its weight (0..1) for vertex `i`, if blended by
+    /// `SKW2`. A four-weight mesh answers `None` here: read it with
+    /// [`influences`](Self::influences).
     #[inline]
     pub fn blend_of(&self, i: usize) -> Option<(usize, f32)> {
         let b = self.blend?;
         let w = b[i * 2 + 1];
         (w != 0).then(|| (b[i * 2] as usize, w as f32 * (1.0 / 255.0)))
+    }
+
+    /// Vertex `i`'s `SKW2` record as baked: (second joint, weight byte).
+    /// `None` without `SKW2` (and on a four-weight mesh).
+    #[inline]
+    pub fn blend_raw(&self, i: usize) -> Option<[u8; 2]> {
+        let b = self.blend?;
+        Some([b[i * 2], b[i * 2 + 1]])
+    }
+
+    /// Vertex `i`'s `SKW4` record as baked: three joints, then their three
+    /// weight bytes. `None` without `SKW4`. What the GPU path uploads, so
+    /// its weights are the CPU path's own bytes.
+    #[inline]
+    pub fn wide_raw(&self, i: usize) -> Option<[u8; 6]> {
+        if !self.has_wide_skin() {
+            return None;
+        }
+        let w = self.wide?;
+        let r = &w[i * 6..i * 6 + 6];
+        Some([r[0], r[1], r[2], r[3], r[4], r[5]])
+    }
+
+    /// The joints that move vertex `i` and their weights, whatever the
+    /// skinning: rigid `[(joint, 1), ..]`, `SKW2` two, `SKW4` up to four.
+    /// Unused slots are `(0, 0.0)`; the weights sum to 1 (to within the
+    /// byte steps of 1/255). A static mesh answers joint 0, weight 1. The
+    /// GPU path packs the same bytes, so both read the same weights.
+    #[inline]
+    pub fn influences(&self, i: usize) -> [(usize, f32); MAX_SKIN_WEIGHTS] {
+        const K: f32 = 1.0 / 255.0;
+        let j0 = self.joint_of(i);
+        if self.has_wide_skin()
+            && let Some(w) = self.wide
+        {
+            let r = &w[i * 6..i * 6 + 6];
+            let w0 = 255 - (r[3] as u32 + r[4] as u32 + r[5] as u32);
+            return [
+                (j0, w0 as f32 * K),
+                (r[0] as usize, r[3] as f32 * K),
+                (r[1] as usize, r[4] as f32 * K),
+                (r[2] as usize, r[5] as f32 * K),
+            ];
+        }
+        match self.blend_of(i) {
+            Some((j2, w)) => [(j0, 1.0 - w), (j2, w), (0, 0.0), (0, 0.0)],
+            None => [(j0, 1.0), (0, 0.0), (0, 0.0), (0, 0.0)],
+        }
     }
 
     /// Joint driving vertex `i` (0 for static meshes).
@@ -1313,10 +1459,13 @@ impl<'a> Mesh<'a> {
     /// transforms, for tools that measure a pose (foot contact, bounds,
     /// a pose baked into a static mesh). Static meshes return the bind
     /// position.
-    pub fn posed_position(&self, i: usize, joints: &[Mat34; MAX_JOINTS], count: usize) -> Vec3 {
+    pub fn posed_position(&self, i: usize, joints: &[Mat34], count: usize) -> Vec3 {
         let p = self.position(i);
         if count == 0 || self.skeleton.is_none() {
             return p;
+        }
+        if self.has_wide_skin() {
+            return skin_wide_point(joints, count, &self.influences(i), p);
         }
         let a = joints[self.joint_of(i).min(count - 1)].transform_point(p);
         match self.blend_of(i) {
@@ -1328,10 +1477,13 @@ impl<'a> Mesh<'a> {
 
     /// Normal `i` under `joints` (rotated like the T&L does; not
     /// renormalized).
-    pub fn posed_normal(&self, i: usize, joints: &[Mat34; MAX_JOINTS], count: usize) -> Vec3 {
+    pub fn posed_normal(&self, i: usize, joints: &[Mat34], count: usize) -> Vec3 {
         let n = self.normal(i);
         if count == 0 || self.skeleton.is_none() {
             return n;
+        }
+        if self.has_wide_skin() {
+            return skin_wide_dir(joints, count, &self.influences(i), n);
         }
         let a = joints[self.joint_of(i).min(count - 1)].transform_dir(n);
         match self.blend_of(i) {
@@ -1346,31 +1498,183 @@ impl<'a> Mesh<'a> {
     }
 }
 
+/// A point under four weighted joints: the sum of each joint's matrix on
+/// the point, by weight (`SKW4`). The oracle the GPU's vertex stage matches
+/// (`shaders_tnl.wgsl`'s `skin_wide`). A weight of 0 is skipped; a joint
+/// past `count` stands in as the last one, like [`Mesh::posed_position`].
+#[inline]
+pub(crate) fn skin_wide_point(
+    mats: &[Mat34],
+    count: usize,
+    inf: &[(usize, f32); MAX_SKIN_WEIGHTS],
+    p: Vec3,
+) -> Vec3 {
+    let mut out = Vec3::ZERO;
+    for &(j, w) in inf {
+        if w != 0.0 {
+            out += mats[j.min(count - 1)].transform_point(p) * w;
+        }
+    }
+    out
+}
+
+/// [`skin_wide_point`] for a direction (a normal; not renormalized).
+#[inline]
+pub(crate) fn skin_wide_dir(
+    mats: &[Mat34],
+    count: usize,
+    inf: &[(usize, f32); MAX_SKIN_WEIGHTS],
+    d: Vec3,
+) -> Vec3 {
+    let mut out = Vec3::ZERO;
+    for &(j, w) in inf {
+        if w != 0.0 {
+            out += mats[j.min(count - 1)].transform_dir(d) * w;
+        }
+    }
+    out
+}
+
 /// Perspective camera. World space is Y-up, **left-handed** (+X right,
 /// +Y up, +Z forward — the same frame as Unity); the projection flips Y
 /// into the engine's Y-down screen space.
+///
+/// Build one with `..Camera3::DEFAULT` so a field added later keeps working:
+/// `Camera3 { eye, target, fov_y, ..Camera3::DEFAULT }`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Camera3 {
     pub eye: Vec3,
     pub target: Vec3,
     /// Vertical field of view, radians.
     pub fov_y: f32,
+    /// Which way is up on the screen (world space; need not be unit length,
+    /// but must not be parallel to the view direction). `+Y` by default; a
+    /// tilted one banks the picture (roll). [`Camera3::rolled`] makes it
+    /// from an angle. A zero vector means `+Y`.
+    pub up: Vec3,
+    /// Distance of the near plane along the view axis, world units. Nothing
+    /// nearer is drawn, and it sets the z-buffer's shape (`1 - near / z`):
+    /// a farther plane buys depth precision. It is clamped to
+    /// [`Camera3::NEAR_MIN`]`..=`[`Camera3::NEAR_MAX`] (a NaN or a
+    /// non-positive value is [`NEAR_PLANE`]); read the value in use with
+    /// [`Camera3::near_plane`]. The N64's RSP overlay bakes [`NEAR_PLANE`]:
+    /// any other value takes the CPU T&L there ([`RspReject::CustomNear`]).
+    pub near: f32,
+}
+
+impl Camera3 {
+    /// What the default camera is, as a constant (struct update syntax in
+    /// consts and statics: `..Camera3::DEFAULT`): at z = -5 looking at the
+    /// origin, +Y up, 60 degrees, the near plane at [`NEAR_PLANE`].
+    pub const DEFAULT: Camera3 = Camera3 {
+        eye: Vec3::new(0.0, 0.0, -5.0),
+        target: Vec3::ZERO,
+        fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        up: Vec3::new(0.0, 1.0, 0.0),
+        near: NEAR,
+    };
+
+    /// The nearest `near` a camera keeps. Below it the N64's 18-bit z-buffer
+    /// (`1 - near / z`, saturating where `z > near * 2^18`) can no longer
+    /// tell [`RSP_MAX_DEPTH`] apart from infinity: `6000 / 2^18 = 0.023`.
+    pub const NEAR_MIN: f32 = 0.025;
+    /// The farthest `near` a camera keeps: past a meter the near plane
+    /// slices whole characters, and the N64's RSP overlay holds
+    /// `near * 0x7FFF` in a signed 16-bit lane.
+    pub const NEAR_MAX: f32 = 1.0;
+
+    /// The view matrix: world to camera space, looking from `eye` toward
+    /// `target` with `up` on top of the picture.
+    pub fn view(&self) -> Mat34 {
+        let up = if self.up.dot(self.up) > 1e-12 {
+            self.up
+        } else {
+            Vec3::new(0.0, 1.0, 0.0)
+        };
+        Mat34::look_at(self.eye, self.target, up)
+    }
+
+    /// The near plane in use: [`near`](Self::near) clamped to
+    /// [`NEAR_MIN`](Self::NEAR_MIN)`..=`[`NEAR_MAX`](Self::NEAR_MAX), or
+    /// [`NEAR_PLANE`] when it is NaN or not positive.
+    pub fn near_plane(&self) -> f32 {
+        // A comparison with NaN is false: it takes the `else`, like <= 0.
+        if self.near > 0.0 {
+            self.near.clamp(Self::NEAR_MIN, Self::NEAR_MAX)
+        } else {
+            NEAR
+        }
+    }
+
+    /// This camera banked by `radians` about its view axis, on top of the
+    /// roll its `up` already has. Positive turns the camera clockwise as its
+    /// operator sees it (the `up` leans toward the right), so the world
+    /// turns counter-clockwise on the screen and the horizon rises toward
+    /// the right. A camera looking along its `up` is returned as it is.
+    pub fn rolled(mut self, radians: f32) -> Camera3 {
+        let f = (self.target - self.eye).normalized();
+        let right = self.view().m[0];
+        let right = Vec3::new(right[0], right[1], right[2]);
+        if f == Vec3::ZERO || right == Vec3::ZERO {
+            return self;
+        }
+        let up = f.cross(right);
+        self.up = up * crate::math3d::cos(radians) + right * crate::math3d::sin(radians);
+        self
+    }
+
+    /// Where world point `p` lands on a `screen`-pixel picture (origin
+    /// top-left, Y down): the very projection [`tessellate`] gives a vertex
+    /// there, bit for bit, on every target. `None` for a point behind the
+    /// near plane (nothing there is drawn, and its projection mirrors). A
+    /// point in front of the camera but outside the picture is `Some`, with
+    /// coordinates outside `0..screen`; [`world_to_screen_visible`]
+    /// (Self::world_to_screen_visible) answers `None` for it too. A
+    /// stereo eye or a camera that moves every frame needs
+    /// [`TnlContext::world_to_screen`], which reuses its constants.
+    pub fn world_to_screen(&self, p: Vec3, screen: Vec2) -> Option<Vec2> {
+        project_point(
+            &self.view(),
+            focal_length(self.fov_y, screen.y),
+            screen * 0.5,
+            self.near_plane(),
+            p,
+        )
+    }
+
+    /// [`world_to_screen`](Self::world_to_screen), `None` also when the
+    /// point falls outside the `screen` rectangle (`0 <= x < w`,
+    /// `0 <= y < h`): a marker to show only when it is on the picture.
+    pub fn world_to_screen_visible(&self, p: Vec3, screen: Vec2) -> Option<Vec2> {
+        self.world_to_screen(p, screen)
+            .filter(|s| s.x >= 0.0 && s.y >= 0.0 && s.x < screen.x && s.y < screen.y)
+    }
 }
 
 impl Default for Camera3 {
     fn default() -> Self {
-        Camera3 {
-            eye: Vec3::new(0.0, 0.0, -5.0),
-            target: Vec3::ZERO,
-            fov_y: 60.0 * core::f32::consts::PI / 180.0,
-        }
+        Camera3::DEFAULT
     }
 }
 
-impl Camera3 {
-    pub fn view(&self) -> Mat34 {
-        Mat34::look_at(self.eye, self.target, Vec3::new(0.0, 1.0, 0.0))
+/// Focal length in pixels for a vertical field of view on a picture
+/// `screen_h` pixels tall: the one expression [`TnlContext::new`] and
+/// [`Camera3::world_to_screen`] share.
+fn focal_length(fov_y: f32, screen_h: f32) -> f32 {
+    let half_fov = fov_y * 0.5;
+    crate::math3d::cos(half_fov) / crate::math3d::sin(half_fov) * screen_h * 0.5
+}
+
+/// A world point through `view` to the picture: `tessellate`'s projection
+/// (`center + v * (focal * (1 / z))`, Y flipped), `None` at or behind `near`.
+#[inline]
+fn project_point(view: &Mat34, focal: f32, center: Vec2, near: f32, p: Vec3) -> Option<Vec2> {
+    let v = view.transform_point(p);
+    if v.z <= near {
+        return None;
     }
+    let k = focal * (1.0 / v.z);
+    Some(Vec2::new(center.x + v.x * k, center.y - v.y * k))
 }
 
 /// Distance fog blended into vertex colors (the N64 classic: hides the far
@@ -1817,6 +2121,10 @@ pub enum RspReject {
     LightTerms,
     /// A water surface ([`crate::water`]): the CPU T&L displaces it.
     Water,
+    /// A camera whose near plane is not [`NEAR_PLANE`]: the overlay bakes
+    /// `NEAR_PLANE * 0x7FFF` into its z-buffer constant, so the CPU T&L
+    /// draws everything under such a camera.
+    CustomNear,
 }
 
 impl RspReject {
@@ -1846,6 +2154,7 @@ impl RspReject {
             RspReject::LocalLight => "local light",
             RspReject::LightTerms => "sky/ground or rim light",
             RspReject::Water => "water surface",
+            RspReject::CustomNear => "custom near plane",
         }
     }
 }
@@ -1980,6 +2289,12 @@ pub fn rsp_band(ctx: &TnlContext, c: Vec3, r2: f32) -> bool {
 
 /// [`rsp_band`] with the reason a sphere fails it.
 pub fn rsp_band_check(ctx: &TnlContext, c: Vec3, r2: f32) -> Result<(), RspReject> {
+    // The overlay's depth constant is `NEAR_PLANE`'s (`rsp_trino.S`,
+    // `VIEW_OFFSET`): under another near plane its z would not match the
+    // CPU path's, and geometry of the two kinds would depth-fight.
+    if ctx.near.to_bits() != NEAR.to_bits() {
+        return Err(RspReject::CustomNear);
+    }
     let inside = |d: f32, k: f32| d > 0.0 && d * d > r2 * k;
     let abs = |v: f32| if v < 0.0 { -v } else { v };
     // Wholly outside the guard band: the CPU path culls it for ~13 µs —
@@ -1994,7 +2309,7 @@ pub fn rsp_band_check(ctx: &TnlContext, c: Vec3, r2: f32) -> Result<(), RspRejec
     // The overlay's clip coordinates are s15.16 (|v| < 32768): x reaches
     // ~RSP_BAND × the view depth inside the band. Keep the whole sphere
     // under RSP_MAX_DEPTH.
-    if !inside(c.z - NEAR, 1.0) {
+    if !inside(c.z - ctx.near, 1.0) {
         return Err(RspReject::NearPlane);
     }
     if !(inside(lx * c.z - abs(c.x), lx * lx + 1.0) && inside(ly * c.z - abs(c.y), ly * ly + 1.0)) {
@@ -2026,7 +2341,7 @@ pub fn rsp_hull_check(ctx: &TnlContext, mesh: &Mesh, mv: &Mat34) -> Result<(), R
             if v.x < 0.0 { -v.x } else { v.x },
             if v.y < 0.0 { -v.y } else { v.y },
         );
-        if v.z <= NEAR {
+        if v.z <= ctx.near {
             return Err(RspReject::NearPlane);
         }
         if lx * v.z <= ax || ly * v.z <= ay {
@@ -2313,7 +2628,7 @@ fn rsp_water_check(
             for p in mesh.positions {
                 let v = mv.transform_point(vec3_of(p));
                 for q in [v + up, v - up] {
-                    if q.z <= NEAR {
+                    if q.z <= ctx.near {
                         return Err(RspReject::NearPlane);
                     }
                     if lx * q.z <= q.x.abs() || ly * q.z <= q.y.abs() {
@@ -2453,6 +2768,11 @@ pub fn rsp_part_split(mesh: &Mesh, joint: usize, emit: &mut RspSegmentFn) -> usi
 pub fn rsp_rigid_check(mesh: &Mesh) -> Result<(), RspReject> {
     if mesh.joint_count() == 0 || mesh.has_blend() {
         return Err(RspReject::Blended);
+    }
+    // A wide skeleton (the PC and Web tier, issue #178) has more joints
+    // than the console's parts table: it stays on the CPU T&L.
+    if mesh.joint_count() > MAX_JOINTS {
+        return Err(RspReject::Skinned);
     }
     if mesh.has_uvs() {
         return Err(RspReject::TexturedMesh);
@@ -2605,7 +2925,7 @@ fn rsp_part_check(
             let (lx, ly) = (ctx.lim_x * band, ctx.lim_y * band);
             for i in (0..mesh.vertex_count).filter(|&i| mesh.joint_of(i) == j) {
                 let v = mv.transform_point(mesh.position(i));
-                if v.z <= NEAR {
+                if v.z <= ctx.near {
                     return Err(RspReject::NearPlane);
                 }
                 if lx * v.z <= v.x.abs() || ly * v.z <= v.y.abs() {
@@ -2905,6 +3225,8 @@ pub struct TnlContext {
     view: Mat34,
     focal: f32,
     center: Vec2,
+    /// The near plane's view depth ([`Camera3::near_plane`]).
+    near: f32,
     lim_x: f32,
     lim_y: f32,
     ldir: Vec3,
@@ -2930,8 +3252,7 @@ pub struct TnlContext {
 impl TnlContext {
     pub fn new(camera: &Camera3, light: &Light, screen: Vec2) -> TnlContext {
         // fov -> focal length in pixels (vertical).
-        let half_fov = camera.fov_y * 0.5;
-        let focal = crate::math3d::cos(half_fov) / crate::math3d::sin(half_fov) * screen.y * 0.5;
+        let focal = focal_length(camera.fov_y, screen.y);
         let center = screen * 0.5;
         TnlContext {
             camera: *camera,
@@ -2940,6 +3261,7 @@ impl TnlContext {
             view: camera.view(),
             focal,
             center,
+            near: camera.near_plane(),
             // Guard-band frustum half-extents per unit of view depth.
             lim_x: center.x * GUARD / focal,
             lim_y: center.y * GUARD / focal,
@@ -3028,6 +3350,21 @@ impl TnlContext {
         self.center
     }
 
+    /// The near plane's view depth: [`Camera3::near_plane`] of the camera
+    /// this context was built from. Every clip, cull and z-buffer value
+    /// ([`ScreenTri::z`] is `1 - near / depth`) reads it from here.
+    pub fn near(&self) -> f32 {
+        self.near
+    }
+
+    /// Where world point `p` lands on this context's picture, as the T&L
+    /// projects a vertex there ([`Camera3::world_to_screen`] without
+    /// rebuilding the constants; a stereo eye's shifted center included).
+    /// `None` at or behind the near plane.
+    pub fn world_to_screen(&self, p: Vec3) -> Option<Vec2> {
+        project_point(&self.view, self.focal, self.center, self.near, p)
+    }
+
     /// The guard band's half-extents per unit of view depth (x, y): the
     /// side planes every triangle is clipped to.
     pub fn guard(&self) -> (f32, f32) {
@@ -3053,7 +3390,8 @@ impl TnlContext {
         let c = self.view.transform_point(c);
         let r2 = r * r;
         let outside = |d: f32, lim: f32| d < 0.0 && d * d > r2 * (lim * lim + 1.0);
-        let behind = c.z <= NEAR && (NEAR - c.z) * (NEAR - c.z) >= r2;
+        let near = self.near;
+        let behind = c.z <= near && (near - c.z) * (near - c.z) >= r2;
         !(behind
             || outside(self.lim_x * c.z - c.x, self.lim_x)
             || outside(self.lim_x * c.z + c.x, self.lim_x)
@@ -3150,10 +3488,11 @@ fn reaches(l: &ViewLight, c: Vec3, r2: f32) -> bool {
 fn clip_frustum(
     poly_a: &mut [ClipVert; MAX_POLY],
     poly_b: &mut [ClipVert; MAX_POLY],
+    near: f32,
     lim_x: f32,
     lim_y: f32,
 ) -> usize {
-    let mut n = clip_plane(poly_a, 3, poly_b, |v| v.z - NEAR);
+    let mut n = clip_plane(poly_a, 3, poly_b, |v| v.z - near);
     n = clip_plane(poly_b, n, poly_a, |v| lim_x * v.z - v.x);
     n = clip_plane(poly_a, n, poly_b, |v| lim_x * v.z + v.x);
     n = clip_plane(poly_b, n, poly_a, |v| lim_y * v.z - v.y);
@@ -3200,9 +3539,9 @@ pub fn tessellate(
 /// 64 KB).
 pub struct TnlScratch {
     tri: TriScratch,
-    skin: [Mat34; MAX_JOINTS],
-    world: [Mat34; MAX_JOINTS],
-    viewm: [Mat34; MAX_JOINTS],
+    skin: [Mat34; POSE_JOINTS],
+    world: [Mat34; POSE_JOINTS],
+    viewm: [Mat34; POSE_JOINTS],
 }
 
 impl TnlScratch {
@@ -3215,9 +3554,9 @@ impl TnlScratch {
                 poly_b: [NO_VERT; MAX_POLY],
                 stack: [[NO_VERT; 3]; SPLIT_STACK],
             },
-            skin: [Mat34::IDENTITY; MAX_JOINTS],
-            world: [Mat34::IDENTITY; MAX_JOINTS],
-            viewm: [Mat34::IDENTITY; MAX_JOINTS],
+            skin: [Mat34::IDENTITY; POSE_JOINTS],
+            world: [Mat34::IDENTITY; POSE_JOINTS],
+            viewm: [Mat34::IDENTITY; POSE_JOINTS],
         }
     }
 }
@@ -3278,8 +3617,9 @@ pub fn tessellate_with(
         // Plane `lim*z - v >= 0` (normal length sqrt(lim²+1)): outside when
         // the signed distance is below -r.
         let outside = |d: f32, lim: f32| d < 0.0 && d * d > r2 * (lim * lim + 1.0);
-        // Entirely behind the near plane: c.z + r <= NEAR.
-        let behind = c.z <= NEAR && (NEAR - c.z) * (NEAR - c.z) >= r2;
+        // Entirely behind the near plane: c.z + r <= near.
+        let near = ctx.near;
+        let behind = c.z <= near && (near - c.z) * (near - c.z) >= r2;
         if behind
             || outside(lim_x * c.z - c.x, lim_x)
             || outside(lim_x * c.z + c.x, lim_x)
@@ -3296,6 +3636,7 @@ pub fn tessellate_with(
     let setup = Setup {
         focal: ctx.focal,
         center: ctx.center,
+        near: ctx.near,
         lim_x,
         lim_y,
         ldir: ctx.ldir,
@@ -3328,7 +3669,14 @@ pub fn tessellate_with(
     if mesh.joint_count() == 0 {
         // Static mesh: one "joint" (the model matrix) and no joint arrays —
         // the common case stays as cheap as before skeletons existed.
-        tessellate_joints::<false, false>(mesh, &[*model], &[mv], &setup, &mut scratch.tri, emit)
+        tessellate_joints::<false, false, false>(
+            mesh,
+            &[*model],
+            &[mv],
+            &setup,
+            &mut scratch.tri,
+            emit,
+        )
     } else {
         // Only the first `joints` matrices are written (pose included) and
         // read.
@@ -3339,18 +3687,25 @@ pub fn tessellate_with(
         }
         let (world, viewm) = (&scratch.world[..joints], &scratch.viewm[..joints]);
         let tri = &mut scratch.tri;
-        if mesh.has_blend() {
-            tessellate_joints::<true, true>(mesh, world, viewm, &setup, tri, emit)
+        if mesh.has_wide_skin() {
+            tessellate_joints::<true, true, true>(mesh, world, viewm, &setup, tri, emit)
+        } else if mesh.has_blend() {
+            tessellate_joints::<true, true, false>(mesh, world, viewm, &setup, tri, emit)
         } else {
-            tessellate_joints::<true, false>(mesh, world, viewm, &setup, tri, emit)
+            tessellate_joints::<true, false, false>(mesh, world, viewm, &setup, tri, emit)
         }
     }
 }
+
+/// An unused `influences` (the paths without four weights never read it).
+const NO_INFLUENCE: [(usize, f32); MAX_SKIN_WEIGHTS] = [(0, 0.0); MAX_SKIN_WEIGHTS];
 
 /// Per-draw constants shared by the static and skinned paths.
 struct Setup<'a> {
     focal: f32,
     center: Vec2,
+    /// [`TnlContext::near`].
+    near: f32,
     lim_x: f32,
     lim_y: f32,
     ldir: Vec3,
@@ -3483,13 +3838,15 @@ impl Setup<'_> {
 /// recomputing (same inputs, same operations).
 const VCACHE: usize = 32;
 
-/// `SKINNED` / `SMOOTH` are const parameters so the static and rigid paths
-/// compile without any per-vertex joint or blend lookup. Out of line: each
+/// `SKINNED` / `SMOOTH` / `WIDE` are const parameters so the static and
+/// rigid paths compile without any per-vertex joint or blend lookup; `WIDE`
+/// (four weights, `SKW4`) is only ever true on the PC and the Web, and a
+/// console build never instantiates it. Out of line: each
 /// path is its own function, so the static one (most draws) stays compact
 /// in the N64's 16 KB instruction cache instead of being one 60 KB body
 /// with the skinned paths.
 #[inline(never)]
-fn tessellate_joints<const SKINNED: bool, const SMOOTH: bool>(
+fn tessellate_joints<const SKINNED: bool, const SMOOTH: bool, const WIDE: bool>(
     mesh: &Mesh,
     world: &[Mat34],
     viewm: &[Mat34],
@@ -3509,6 +3866,7 @@ fn tessellate_joints<const SKINNED: bool, const SMOOTH: bool>(
     let joint = |i: usize| if SKINNED { mesh.joint_of(i) } else { 0 };
     let flat = s.params.shading == Shading::Flat;
     let (lim_x, lim_y, focal, center) = (s.lim_x, s.lim_y, s.focal, s.center);
+    let near = s.near;
     // Only the tags start empty: the payload (`cache_pos` / `cache_col`,
     // in the caller's scratch) is written on every miss.
     let mut tag = [u32::MAX; VCACHE];
@@ -3522,11 +3880,27 @@ fn tessellate_joints<const SKINNED: bool, const SMOOTH: bool>(
         verts += 1;
         let j = joint(i);
         let local = mesh.position(i);
-        let mut p = viewm[j].transform_point(local);
-        let blend = if SMOOTH { mesh.blend_of(i) } else { None };
-        if let Some((j2, w)) = blend {
-            let p2 = viewm[j2].transform_point(local);
-            p = p + (p2 - p) * w;
+        // Four weights: the sum over the vertex's joints; else the rigid
+        // joint, blended toward a second one when `SKW2` says so.
+        let inf = if WIDE {
+            mesh.influences(i)
+        } else {
+            NO_INFLUENCE
+        };
+        let mut p;
+        let blend = if SMOOTH && !WIDE {
+            mesh.blend_of(i)
+        } else {
+            None
+        };
+        if WIDE {
+            p = skin_wide_point(viewm, viewm.len(), &inf, local);
+        } else {
+            p = viewm[j].transform_point(local);
+            if let Some((j2, w)) = blend {
+                let p2 = viewm[j2].transform_point(local);
+                p = p + (p2 - p) * w;
+            }
         }
         let col = match s.params.shading {
             Shading::Flat => Color::WHITE,
@@ -3540,10 +3914,15 @@ fn tessellate_joints<const SKINNED: bool, const SMOOTH: bool>(
             }
             Shading::Gouraud => {
                 let nl = mesh.normal(i);
-                let mut n = world[j].transform_dir(nl);
-                if let Some((j2, w)) = blend {
-                    n = n + (world[j2].transform_dir(nl) - n) * w;
-                }
+                let n = if WIDE {
+                    skin_wide_dir(world, world.len(), &inf, nl)
+                } else {
+                    let mut n = world[j].transform_dir(nl);
+                    if let Some((j2, w)) = blend {
+                        n = n + (world[j2].transform_dir(nl) - n) * w;
+                    }
+                    n
+                };
                 s.shade(s.base_color(mesh, i), n.normalized(), p.z)
             }
         };
@@ -3571,7 +3950,7 @@ fn tessellate_joints<const SKINNED: bool, const SMOOTH: bool>(
         let v = [vertex(idx[0]), vertex(idx[1]), vertex(idx[2])];
         let vs = [v[0].0, v[1].0, v[2].0];
         // Entirely behind the near plane: gone.
-        if vs[0].z <= NEAR && vs[1].z <= NEAR && vs[2].z <= NEAR {
+        if vs[0].z <= near && vs[1].z <= near && vs[2].z <= near {
             continue;
         }
         // Back faces go before any clipping, depth splitting or flat
@@ -3591,6 +3970,9 @@ fn tessellate_joints<const SKINNED: bool, const SMOOTH: bool>(
             let p: [Vec3; 3] = core::array::from_fn(|k| {
                 let i = idx[k];
                 let local = mesh.position(i);
+                if WIDE {
+                    return skin_wide_point(world, world.len(), &mesh.influences(i), local);
+                }
                 let a = world[joint(i)].transform_point(local);
                 match if SMOOTH { mesh.blend_of(i) } else { None } {
                     Some((j2, w)) => a + (world[j2].transform_point(local) - a) * w,
@@ -3608,7 +3990,7 @@ fn tessellate_joints<const SKINNED: bool, const SMOOTH: bool>(
         };
 
         let inside = |v: Vec3| {
-            v.z > NEAR
+            v.z > near
                 && v.x >= -lim_x * v.z
                 && v.x <= lim_x * v.z
                 && v.y >= -lim_y * v.z
@@ -3625,7 +4007,7 @@ fn tessellate_joints<const SKINNED: bool, const SMOOTH: bool>(
         let mut n_poly = 3;
         if !(inside(vs[0]) && inside(vs[1]) && inside(vs[2])) {
             stats.clipped += 1;
-            n_poly = clip_frustum(poly_a, poly_b, lim_x, lim_y);
+            n_poly = clip_frustum(poly_a, poly_b, near, lim_x, lim_y);
             if n_poly < 3 {
                 continue;
             }
@@ -3711,7 +4093,7 @@ fn tessellate_joints<const SKINNED: bool, const SMOOTH: bool>(
                     inv.swap(0, 1);
                 }
                 let depth = v0.z.max(v1.z).max(v2.z);
-                let zn = |inv: f32| 1.0 - NEAR * inv;
+                let zn = |inv: f32| 1.0 - near * inv;
                 stats.emitted += 1;
                 emit(ScreenTri {
                     pts,
@@ -3841,7 +4223,8 @@ pub fn billboard_with(
     // front of the near plane it needs no clipping. (It once required
     // twice NEAR, which in a world drawn at 1/128 scale hid every
     // billboard within 12.8 m of the camera.)
-    if c.z <= NEAR {
+    let near = ctx.near;
+    if c.z <= near {
         return None;
     }
     let (focal, center) = (ctx.focal, ctx.center);
@@ -3887,7 +4270,7 @@ pub fn billboard_with(
         color = lerp_color(tint, fog.color, f);
         color.a = tint.a;
     }
-    let z = 1.0 - NEAR / c.z;
+    let z = 1.0 - near / c.z;
     let uvs = [
         Vec2::new(uv[0], uv[1]),
         Vec2::new(uv[2], uv[1]),
@@ -4556,6 +4939,7 @@ pub(crate) mod tests {
             eye: Vec3::new(0.0, 0.0, 0.0),
             target: Vec3::new(0.0, -0.2, 1.0),
             fov_y: 1.0,
+            ..Camera3::DEFAULT
         };
         let tris = collect(&mesh, &model, &camera, Color::WHITE);
         assert!(!tris.is_empty());
@@ -5167,7 +5551,7 @@ pub(crate) mod tests {
     fn too_many_joints_is_an_error() {
         let mut blob = cube_tmdl();
         let mut skel = std::vec::Vec::new();
-        skel.extend_from_slice(&((MAX_JOINTS + 1) as u32).to_le_bytes());
+        skel.extend_from_slice(&((POSE_JOINTS + 1) as u32).to_le_bytes());
         section(&mut blob, b"SKEL", &skel);
         assert_eq!(
             Mesh::from_tmdl(&blob).unwrap_err(),

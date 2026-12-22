@@ -112,8 +112,8 @@ impl KickLayers {
             bits
         };
         Some(KickLayers {
-            strike: game_mask(g.layer(s).mask.0),
-            arms: game_mask(g.layer(a).mask.0),
+            strike: game_mask(g.layer(s).mask.word(0)),
+            arms: game_mask(g.layer(a).mask.word(0)),
             clips: clips_of(s) & clips_of(a),
         })
     }

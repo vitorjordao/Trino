@@ -63,6 +63,7 @@ exists? [FEATURES.md](FEATURES.md).
 | a ray, an overlap, a sweep | `StaticWorld` / `World` queries with a layer mask | grid queries equal to a scan, same bits everywhere |
 | "did the player enter this zone" | `TriggerTracker` | Enter / Stay / Exit in a fixed order |
 | a character's clips chosen by speed and state | an animation graph (`assets/anim/<name>.anim.ron`) and an `AnimGraphInstance` | the logic is data, checked by `anim check`, simulated headless |
+| a character with 55 to 65 joints and four weights a vertex (a humanoid with fingers) | `skinning = "smooth4"` in its `[models.*]` entry, `platforms = ["pc", "web"]`, and a reduced model of at most 32 joints as the console's per-platform variant | up to 128 joints on the PC and the Web ([ADR 0055](adr/0055-skeleton-tier.md)); a console's bake of the big one fails naming the model, the limit and the variant key |
 | 22 animated players on the N64 | `GraphTables` + `GraphInstance<L, I, E>`, or the layers read as data | an `AnimGraphInstance` update costs ~400 µs on the N64 |
 | a big level that doesn't fit at boot | asset groups (`groups = [..]`) + `Platform::load_group` | loaded in time slices against each console tier's RAM |
 
@@ -187,6 +188,28 @@ renderer.set_light(&light);
 
 `set_local_lights`, `set_ambient_occlusion`, `set_shadows`, `set_post` and `set_water`
 are cleared at `begin_frame`: declare them each frame before the draws they affect.
+
+A camera can bank (`up`, or `Camera3::rolled`) and move its near plane (`near`, 0.025 to 1.0:
+a farther plane gives a finer z-buffer, but on the N64 it keeps every draw off the RSP). To
+put a HUD marker or a speech balloon on a world point, ask the camera where the point lands:
+
+<!-- snippet: crates/core/tests/camera.rs#camera-roll-marker -->
+```rust
+// A camera banked 2 degrees along a curved track, its near plane at 0.3.
+let camera = Camera3 {
+    eye: Vec3::new(0.0, 1.5, -6.0),
+    target: Vec3::new(0.0, 1.0, 0.0),
+    near: 0.3,
+    ..Camera3::DEFAULT
+}
+.rolled(2.0 * core::f32::consts::PI / 180.0);
+// A marker over an enemy's head, on a picture `screen` pixels big: `None`
+// when the point is behind the camera or off the picture, so the marker
+// is simply not drawn there.
+let screen = Vec2::new(320.0, 240.0);
+let head = Vec3::new(1.0, 2.2, 3.0);
+let marker = camera.world_to_screen_visible(head, screen);
+```
 
 ### Play a sound and music
 

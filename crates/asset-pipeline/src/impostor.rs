@@ -325,6 +325,7 @@ pub fn render(
             eye: center + dir * dist,
             target: center,
             fov_y: fov,
+            ..Camera3::DEFAULT
         };
         color.fill([0; 4]);
         depth.fill(f32::INFINITY);
@@ -635,7 +636,7 @@ fn model_tmdl(assets_root: &Path, model: &str, platform: Platform) -> Result<Vec
         .get(name)
         .ok_or_else(|| format!("model `{model}` is not in the manifest"))?;
     let source = crate::resolve_source(assets_root, platform, &decl.file)?;
-    crate::bake_model(&source, &decl.options())
+    crate::bake_model(&source, &decl.options_for(platform, name))
 }
 
 /// Bake impostor `name` from its settings file: render both atlases, write

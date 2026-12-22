@@ -138,6 +138,11 @@ overlay:
 - **Per-vertex CPU work kills an RSP draw.** A float VR4300 step is ~25 µs per vertex:
   the water command's ripple deltas (one `ripple_sample` per vertex) cost ~2 ms of the
   river's piece. Put the per-vertex term on the overlay, or skip vertices out of reach.
+- **A custom near plane leaves the RSP.** The overlay's z constant is `NEAR_PLANE * 0x7FFF`
+  (1638, `VIEW_OFFSET` in `rsp_trino.S`): a camera whose `near` differs
+  (`Camera3::near`, ADR 0054) is `RspReject::CustomNear` and every draw runs the CPU T&L. A
+  roll costs nothing: the overlay's matrix holds the whole view. To lift the limit, send the
+  constant in the draw command and measure it in ares.
 - **Cost of the check itself.** A draw that falls back to the CPU still pays
   `rsp_eligible` (a `view·model` product and the sphere tests) outside the T&L timer,
   in `game`. `micro-culled`, 64 draws that never qualify, went 2.3 → 3.5 ms: about
@@ -640,7 +645,7 @@ it varies frame to frame. `TRINO_ARES=docker cargo xtask test n64 --trace` build
 zones in and writes one session per perf scene to `target/traces/n64-trace.json`
 (`trace report … --session n64-hub`, Perfetto). A `--trace` ROM is another binary: its
 table is printed, never gated or blessed. `build n64` also guards the I-cache:
-`tessellate_joints::<false, false>` ≤ 16 KB (0x3f58 = 16 216 B on 2026-10-24) and no
+`tessellate_joints::<false, false, false>` ≤ 16 KB (0x3f58 = 16 216 B on 2026-10-24) and no
 recorder symbol without `--trace` (`check_hot_symbols`). The `profiling` skill has the
 rest (PC/3DS/Web, Tracy, the editor's Profiler).
 

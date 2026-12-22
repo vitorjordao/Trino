@@ -1703,7 +1703,7 @@ fn layers_ui(ui: &mut egui::Ui, g: &mut GraphEdit, clips: &[String]) -> bool {
             }
             ui.horizontal_wrapped(|ui| {
                 for (j, n) in joints.iter().enumerate() {
-                    let mut on = j < 32 && bits & (1 << j) != 0;
+                    let mut on = j < sa::MAX_MASK_JOINTS && bits & (1u128 << j) != 0;
                     if ui.checkbox(&mut on, n.as_str()).changed() {
                         sa::mask_toggle(&mut g.def.layers[li].mask, &list, j, false);
                         changed = true;
@@ -1734,7 +1734,7 @@ fn mask_view(
     ui: &mut egui::Ui,
     rest: &[(trino_core::Vec3, Option<usize>)],
     joints: &[String],
-    bits: u32,
+    bits: u128,
 ) -> Option<(usize, bool)> {
     let w = (ui.available_width() - 4.0).max(80.0);
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 150.0), Sense::click());
@@ -1757,7 +1757,7 @@ fn mask_view(
     let c0 = (lo + hi) * 0.5;
     // Front view: the model faces +Z, its left (+X) on the screen's right.
     let at = |v: trino_core::Vec3| Pos2::new(mid.x + (v.x - c0.x) * kx, mid.y - (v.y - c0.y) * ky);
-    let on = |j: usize| j < 32 && bits & (1 << j) != 0;
+    let on = |j: usize| j < sa::MAX_MASK_JOINTS && bits & (1u128 << j) != 0;
     for (j, (v, parent)) in rest.iter().enumerate() {
         if let Some(pj) = parent {
             p.line_segment([at(*v), at(rest[*pj].0)], (1.5, c::BORDER));

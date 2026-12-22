@@ -1880,6 +1880,11 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A field in `MeshLayout` is heap on the base N64 (issue #178).** The layout is kept per model and per memo
+  slot, so the PC/Web-only `wide` span is `cfg`-ed out of a console build (the self-test's `palette meshes` step
+  failed `memory allocation of 16384 bytes failed` with `.text` +180 bytes but a bigger layout). Compare
+  `size_of` and the console's `TRINO_HEAP … top=` line, not just the code size; `TANG_VERSION` is 3 on a console
+  for the same reason.
 - **`JointMask.0` and the pose arrays are not the same type on every target (issue #178).**
   `JointBits` is `u32` on a console and `u128` on the PC and the Web, and `POSE_JOINTS` is 32 or
   128: read a mask with `word(w)` / `has(j)`, build one with `JointMask::from_words`, size a pose

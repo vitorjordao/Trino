@@ -260,6 +260,9 @@ pub struct MeshLayout {
     uvs: Option<Span>,
     texture: Option<SpriteId>,
     blend: Option<Span>,
+    // Not held on a console (it refuses `SKW4`): a layout is kept per model
+    // and per memo slot there, and the base N64's heap is tight.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     wide: Option<Span>,
     slots: Option<Span>,
     opaque: bool,
@@ -667,6 +670,7 @@ impl<'a> Mesh<'a> {
             uvs: self.uvs.map(|u| span(u.as_flattened())),
             texture: self.texture,
             blend: self.blend.map(span),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             wide: self.wide.map(span),
             slots: self.slots.map(span),
             opaque: self.opaque,
@@ -704,7 +708,13 @@ impl<'a> Mesh<'a> {
             uvs: l.uvs.map(|u| u.get(blob).as_chunks().0),
             texture: l.texture,
             blend: l.blend.map(|b| b.get(blob)),
-            wide: l.wide.map(|b| b.get(blob)),
+            wide: {
+                #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                let w = l.wide.map(|b| b.get(blob));
+                #[cfg(any(target_os = "none", target_os = "horizon"))]
+                let w = None;
+                w
+            },
             slots: l.slots.map(|s| s.get(blob)),
             opaque: l.opaque,
             unit_normals: l.unit_normals,

@@ -76,7 +76,14 @@ use crate::render::ClipId;
 pub use super::instance::{AnimGraphInstance, Contribution, GraphInstance};
 
 pub const TANG_MAGIC: &[u8; 4] = b"TANG";
-pub const TANG_VERSION: u32 = 4;
+/// The newest version this build reads: 4 on the PC and the Web, 3 on a
+/// console, which never holds a skeleton past 32 joints (a v4 graph is one
+/// over such a model) and keeps the wide-mask code out of its binary.
+pub const TANG_VERSION: u32 = if cfg!(any(target_os = "none", target_os = "horizon")) {
+    3
+} else {
+    4
+};
 /// Layer record flags (v3, at +9).
 pub const LAYER_SYNC: u8 = 1;
 /// Parameters one graph may declare (the instance keeps them inline).

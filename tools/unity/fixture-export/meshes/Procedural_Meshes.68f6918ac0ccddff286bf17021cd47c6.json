@@ -1,0 +1,253 @@
+{
+  "guid": "68f6918ac0ccddff286bf17021cd47c6",
+  "importer": "NativeFormatImporter",
+  "kind": "meshes",
+  "main": "4300000",
+  "materials": [
+    {
+      "custom_render_queue": -1,
+      "disabled_passes": ["MOTIONVECTORS"],
+      "double_sided_gi": false,
+      "file_id": "7915687789070870882",
+      "instancing": false,
+      "keywords": [],
+      "name": "ProcEmbeddedMat",
+      "properties": [
+        {
+          "dimension": "2d",
+          "flags": ["main_texture"],
+          "name": "_BaseMap",
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null,
+          "type": "texture"
+        },
+        {
+          "flags": ["main_color"],
+          "name": "_BaseColor",
+          "type": "color",
+          "value": [0.9, 0.85, 0.199999958, 1]
+        },
+        {
+          "flags": [],
+          "max": 1,
+          "min": 0,
+          "name": "_Cutoff",
+          "type": "range",
+          "value": 0.5
+        },
+        {
+          "flags": [],
+          "name": "_Surface",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": [],
+          "name": "_Blend",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": [],
+          "name": "_Cull",
+          "type": "float",
+          "value": 2
+        },
+        {
+          "flags": [],
+          "name": "_AlphaClip",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_BlendOp",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_SrcBlend",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_DstBlend",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_SrcBlendAlpha",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_DstBlendAlpha",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_ZWrite",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_AlphaToMask",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_AddPrecomputedVelocity",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_XRMotionVectorsPass",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "flags": [],
+          "name": "_QueueOffset",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "dimension": "2d",
+          "flags": ["hide_in_inspector"],
+          "name": "_MainTex",
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null,
+          "type": "texture"
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_Color",
+          "type": "color",
+          "value": [0.9, 0.85, 0.199999928, 1]
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_SampleGI",
+          "type": "float",
+          "value": 0
+        }
+      ],
+      "render_queue": 2000,
+      "shader": {
+        "name": "Universal Render Pipeline/Unlit",
+        "ref": {
+          "file_id": "4800000",
+          "guid": "650dd9526735d5b46b79224bc6e94025",
+          "type": "UnityEngine.Shader"
+        }
+      },
+      "state": {
+        "alpha_clip": false,
+        "cull": "back",
+        "cutoff": 0.5,
+        "dst_blend": "zero",
+        "dst_blend_alpha": "zero",
+        "src_blend": "one",
+        "src_blend_alpha": "one",
+        "z_test": null,
+        "z_write": true
+      },
+      "tags": [
+        {
+          "name": "RenderType",
+          "value": "Opaque"
+        }
+      ],
+      "urp": {
+        "base_color": [0.9, 0.85, 0.199999958, 1],
+        "base_map": {
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null
+        },
+        "blend": "alpha",
+        "bump_scale": null,
+        "double_sided": false,
+        "emission": false,
+        "emission_color": null,
+        "emission_map": null,
+        "metallic": null,
+        "metallic_gloss_map": null,
+        "normal_map": null,
+        "occlusion_map": null,
+        "occlusion_strength": null,
+        "queue_offset": 0,
+        "receive_shadows": null,
+        "smoothness": null,
+        "surface": "opaque"
+      }
+    }
+  ],
+  "meshes": [
+    {
+      "bind_pose_count": 0,
+      "bones_per_vertex": 0,
+      "bounds": {
+        "center": [0.5, 0.5, 0],
+        "extents": [0.5, 0.5, 0]
+      },
+      "data": "435be41bc069de1767debd619ca86903",
+      "file_id": "-3554874684143708479",
+      "index_count": 6,
+      "name": "ProcQuad_B",
+      "origin": "asset",
+      "readable": true,
+      "source_index_format": 16,
+      "submeshes": [
+        {
+          "bounds": {
+            "center": [0.5, 0.5, 0],
+            "extents": [0.5, 0.5, 0]
+          },
+          "index_count": 6,
+          "index_start": 0,
+          "topology": "triangles"
+        }
+      ],
+      "vertex_count": 4
+    },
+    {
+      "bind_pose_count": 0,
+      "bones_per_vertex": 0,
+      "bounds": {
+        "center": [0.5, 0.5, 0],
+        "extents": [0.5, 0.5, 0]
+      },
+      "data": "435be41bc069de1767debd619ca86903",
+      "file_id": "4300000",
+      "index_count": 6,
+      "name": "Procedural_Meshes",
+      "origin": "asset",
+      "readable": true,
+      "source_index_format": 16,
+      "submeshes": [
+        {
+          "bounds": {
+            "center": [0.5, 0.5, 0],
+            "extents": [0.5, 0.5, 0]
+          },
+          "index_count": 6,
+          "index_start": 0,
+          "topology": "triangles"
+        }
+      ],
+      "vertex_count": 4
+    }
+  ],
+  "path": "Assets/Meshes/Procedural_Meshes.asset"
+}

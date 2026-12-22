@@ -1,0 +1,62 @@
+{
+  "clips": [
+    {
+      "average_angular_speed": 0,
+      "average_speed": [0, 0, 0],
+      "curves": [],
+      "events": [],
+      "file_id": "7400000",
+      "frame_rate": 30,
+      "has_motion_curves": false,
+      "has_root_curves": false,
+      "human_motion": false,
+      "legacy": false,
+      "length": 0.4,
+      "loop": false,
+      "loop_pose": false,
+      "name": "CaseOverride",
+      "root": {
+        "height_from_feet": false,
+        "keep_original_orientation": false,
+        "keep_original_position_xz": false,
+        "keep_original_position_y": true,
+        "level": 0,
+        "loop_blend_orientation": false,
+        "loop_blend_position_xz": false,
+        "loop_blend_position_y": false,
+        "mirror": false,
+        "orientation_offset_y": 0
+      },
+      "samples": [
+        {
+          "data": "d1a92267269b17bd054bd5a2d2a9a2d5",
+          "frame_count": 13,
+          "joints": ["3827302660293224643", "3114381188209163687", "2934790411090479201"],
+          "missing_paths": [],
+          "rig": {
+            "file_id": "3827302660293224643",
+            "guid": "93275438853e33f2690463be8e4d3a17",
+            "type": "UnityEngine.GameObject"
+          }
+        },
+        {
+          "data": "6ca1d41b87e1282a58c054ab032d24a6",
+          "frame_count": 13,
+          "joints": ["189292110009849438", "5986050865129424804", "5955601218852974230", "3867567755973586332"],
+          "missing_paths": [],
+          "rig": {
+            "file_id": "189292110009849438",
+            "guid": "a1a0685d7a4ac2d7bb2f901e61811a0d",
+            "type": "UnityEngine.GameObject"
+          }
+        }
+      ],
+      "wrap_mode": "default"
+    }
+  ],
+  "guid": "49d985f9bc6fc5c28b5fcfd63f1f0206",
+  "importer": "NativeFormatImporter",
+  "kind": "clips",
+  "main": "7400000",
+  "path": "Assets/Cases/CaseOverride.anim"
+}

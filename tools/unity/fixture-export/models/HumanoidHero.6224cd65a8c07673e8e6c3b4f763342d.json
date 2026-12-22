@@ -1,0 +1,1659 @@
+{
+  "avatars": [
+    {
+      "file_id": "9000000",
+      "human": [
+        {
+          "bone": "Hips",
+          "human": "Hips"
+        },
+        {
+          "bone": "Spine",
+          "human": "Spine"
+        },
+        {
+          "bone": "Chest",
+          "human": "Chest"
+        },
+        {
+          "bone": "UpperChest",
+          "human": "UpperChest"
+        },
+        {
+          "bone": "Neck",
+          "human": "Neck"
+        },
+        {
+          "bone": "Head",
+          "human": "Head"
+        },
+        {
+          "bone": "Jaw",
+          "human": "Jaw"
+        },
+        {
+          "bone": "LeftShoulder",
+          "human": "LeftShoulder"
+        },
+        {
+          "bone": "LeftUpperArm",
+          "human": "LeftUpperArm"
+        },
+        {
+          "bone": "LeftLowerArm",
+          "human": "LeftLowerArm"
+        },
+        {
+          "bone": "LeftHand",
+          "human": "LeftHand"
+        },
+        {
+          "bone": "RightShoulder",
+          "human": "RightShoulder"
+        },
+        {
+          "bone": "RightUpperArm",
+          "human": "RightUpperArm"
+        },
+        {
+          "bone": "RightLowerArm",
+          "human": "RightLowerArm"
+        },
+        {
+          "bone": "RightHand",
+          "human": "RightHand"
+        },
+        {
+          "bone": "LeftUpperLeg",
+          "human": "LeftUpperLeg"
+        },
+        {
+          "bone": "LeftLowerLeg",
+          "human": "LeftLowerLeg"
+        },
+        {
+          "bone": "LeftFoot",
+          "human": "LeftFoot"
+        },
+        {
+          "bone": "LeftToes",
+          "human": "LeftToes"
+        },
+        {
+          "bone": "RightUpperLeg",
+          "human": "RightUpperLeg"
+        },
+        {
+          "bone": "RightLowerLeg",
+          "human": "RightLowerLeg"
+        },
+        {
+          "bone": "RightFoot",
+          "human": "RightFoot"
+        },
+        {
+          "bone": "RightToes",
+          "human": "RightToes"
+        }
+      ],
+      "is_human": true,
+      "is_valid": true,
+      "name": "HumanoidHeroAvatar",
+      "settings": {
+        "arm_stretch": 0.05,
+        "feet_spacing": 0,
+        "leg_stretch": 0.05,
+        "lower_arm_twist": 0.5,
+        "lower_leg_twist": 0.5,
+        "translation_dof": false,
+        "upper_arm_twist": 0.5,
+        "upper_leg_twist": 0.5
+      },
+      "skeleton": [
+        {
+          "name": "HumanoidHero(Clone)",
+          "r": [0, 0, 0, 1],
+          "s": [1, 1, 1],
+          "t": [0, 0, 0]
+        },
+        {
+          "name": "HeroArmature",
+          "r": [-0.7071068, 0, 0, 0.7071067],
+          "s": [1, 1, 1],
+          "t": [0, 0, 0]
+        },
+        {
+          "name": "Hips",
+          "r": [0.7071068, 0, 0, 0.7071068],
+          "s": [1, 0.9999999, 0.9999999],
+          "t": [0, 0, 0.95]
+        },
+        {
+          "name": "Spine",
+          "r": [0, 0, 0, 1],
+          "s": [1, 1, 1],
+          "t": [0, 0.0999999642, 0]
+        },
+        {
+          "name": "Chest",
+          "r": [0, 0, 0, 1],
+          "s": [1, 1, 1],
+          "t": [0, 0.170000076, 0]
+        },
+        {
+          "name": "UpperChest",
+          "r": [0, 0, 0, 1],
+          "s": [1, 1, 1],
+          "t": [0, 0.159999967, 0]
+        },
+        {
+          "name": "Neck",
+          "r": [0, 0, 0, 1],
+          "s": [1, 1, 1],
+          "t": [0, 0.120000005, 0]
+        },
+        {
+          "name": "Head",
+          "r": [0, 0, 0, 1],
+          "s": [1, 1, 1],
+          "t": [0, 0.100000024, 0]
+        },
+        {
+          "name": "Jaw",
+          "r": [0.828067064, 0, 0, 0.56062907],
+          "s": [1, 1.00000024, 1.00000024],
+          "t": [0, 0.0299999714, 0.05]
+        },
+        {
+          "name": "Hair1",
+          "r": [0.8746424, 0, 0, -0.484768867],
+          "s": [1, 1, 0.9999999],
+          "t": [0, 0.149999976, -0.08]
+        },
+        {
+          "name": "Hair2",
+          "r": [-0.233707458, 0, 0, 0.972306967],
+          "s": [1, 1.00000048, 1.0000006],
+          "t": [0, 0.09433979, 1.49011612E-08]
+        },
+        {
+          "name": "LeftShoulder",
+          "r": [0.49999997, -0.50000006, -0.50000006, -0.50000006],
+          "s": [0.9999999, 0.9999998, 0.9999999],
+          "t": [-0.05, 0.08000004, 0]
+        },
+        {
+          "name": "LeftUpperArm",
+          "r": [0, 0, 0, 1],
+          "s": [1, 1, 1],
+          "t": [0, 0.110000007, 0]
+        },
+        {
+          "name": "LeftLowerArm",
+          "r": [0, 0, 0, 1],
+          "s": [1, 1, 1],
+          "t": [0, 0.280000031, -7.450581E-09]
+        },
+        {
+          "name": "LeftHand",
+          "r": [0, 0, 0, 1],
+          "s": [1, 1, 1],
+          "t": [1.65436123E-24, 0.26000002, 7.4505806E-08]
+        },
+        {
+          "name": "LeftThumbProximal",
+          "r": [0, -2.98023188E-08, -0.229752988, -0.973249],
+          "s": [1, 1.00000012, 0.99999994],
+          "t": [-0.03, 0.03999999, -0.009999946]
+        },
+        {
+          "name": "LeftThumbDistal",
+          "r": [-3.34546151E-08, 3.87018844E-08, -0.109117024, 0.994029],
+          "s": [1.00000048, 1.0000006, 1.00000036],
+          "t": [2.98023224E-08, 0.0447213762, -4.43309531E-08]
+        },
+        {
+          "name": "LeftIndexProximal",
+          "r": [0, 0, 0, 1],
+          "s": [1, 1, 1],
+          "t": [-0.02, 0.100000054, 4.47034836E-08]
+        },
+        {
+          "name": "LeftIndexDistal",
+          "r": [0, 0, 0, 1],
+          "s": [1, 1, 1],
+          "t": [5.86336535E-16, 0.0500000119, 1.49011612E-07]
+        },
+        {
+          "name": "LeftMiddleProximal",
+          "r": [0, 0, 0, 1],
+          "s": [1, 1, 1],
+          "t": [3.47415857E-23, 0.100000054, 4.47034836E-08]
+        },
+        {
+          "name": "LeftMiddleDistal",
+          "r": [0, 0, 0, 1],
+          "s": [1, 1, 1],
+          "t": [-3.47415857E-23, 0.0599999726, 8.940697E-08]
+        },
+        {
+          "name": "RightShoulder",
+          "r": [0.49999997, 0.50000006, 0.50000006, -0.50000006],
+          "s": [0.9999999, 0.9999998, 0.9999999],
+          "t": [0.05, 0.08000004, 0]
+        },
+        {
+          "name": "RightUpperArm",
+          "r": [0, 0, 0, 1],
+          "s": [1, 1.00000012, 1],
+          "t": [0, 0.110000007, 0]
+        },
+        {
+          "name": "RightLowerArm",
+          "r": [0, 0, 0, 1],
+          "s": [1, 1, 1],
+          "t": [0, 0.280000061, 7.450581E-09]
+        },
+        {
+          "name": "RightHand",
+          "r": [0, 0, 0, 1],
+          "s": [1, 1, 1],
+          "t": [1.323489E-23, 0.26, 4.47034836E-08]
+        },
+        {
+          "name": "WeaponSocket",
+          "r": [-3.7252903E-09, -2.13183221E-17, 4.81877333E-18, 1],
+          "s": [1, 1, 1],
+          "t": [-6.98491931E-10, 0.15000011, 4.47034836E-08]
+        },
+        {
+          "name": "RightThumbProximal",
+          "r": [0, -2.98023188E-08, -0.229752988, 0.973249],
+          "s": [1, 1.00000012, 0.99999994],
+          "t": [0.03, 0.0399999321, -0.009999797]
+        },
+        {
+          "name": "RightThumbDistal",
+          "r": [-3.34546151E-08, -3.87018844E-08, 0.109117024, 0.994029],
+          "s": [1.00000048, 1.00000024, 1.00000036],
+          "t": [-5.96046448E-08, 0.0447214358, -7.48783364E-08]
+        },
+        {
+          "name": "RightIndexProximal",
+          "r": [0, 0, 0, 1],
+          "s": [1, 1, 1],
+          "t": [0.02, 0.099999994, 1.937151E-07]
+        },
+        {
+          "name": "RightIndexDistal",
+          "r": [0, 0, 0, 1],
+          "s": [1, 1, 1],
+          "t": [9.089951E-16, 0.0500000119, -2.98023224E-08]
+        },
+        {
+          "name": "RightMiddleProximal",
+          "r": [0, 0, 0, 1],
+          "s": [1, 1, 1],
+          "t": [0, 0.099999994, 1.937151E-07]
+        },
+        {
+          "name": "RightMiddleDistal",
+          "r": [0, 0, 0, 1],
+          "s": [1, 1, 1],
+          "t": [-2.646978E-23, 0.0599999726, 2.98023224E-08]
+        },
+        {
+          "name": "LeftUpperLeg",
+          "r": [1, 1.77635684E-15, 4.37113954E-08, 0],
+          "s": [1, 1.00000012, 1.00000012],
+          "t": [-0.1, -0.0299999714, 0]
+        },
+        {
+          "name": "LeftLowerLeg",
+          "r": [0, -4.37113954E-08, 1.77635684E-15, 1],
+          "s": [1, 1.00000012, 1.00000012],
+          "t": [-5.13979259E-09, 0.420000046, -8.212256E-09]
+        },
+        {
+          "name": "LeftFoot",
+          "r": [-0.4926988, 0, 2.30571262E-16, 0.8701999],
+          "s": [1, 1.00000036, 1.00000036],
+          "t": [2.39816678E-09, 0.420000017, 4.25531033E-09]
+        },
+        {
+          "name": "LeftToes",
+          "r": [1.16680408E-08, 0.963714957, -0.26693365, -4.21253148E-08],
+          "s": [1.00000024, 1.00000012, 0.99999994],
+          "t": [6.95215E-11, 0.116619043, -1.90616252E-08]
+        },
+        {
+          "name": "RightUpperLeg",
+          "r": [1, 1.77635684E-15, 4.37113954E-08, 0],
+          "s": [1, 1.00000012, 1.00000012],
+          "t": [0.1, -0.0299999714, 0]
+        },
+        {
+          "name": "RightLowerLeg",
+          "r": [0, -4.37113954E-08, 1.77635684E-15, 1],
+          "s": [1, 1.00000012, 1.00000012],
+          "t": [5.13979259E-09, 0.420000046, 8.212256E-09]
+        },
+        {
+          "name": "RightFoot",
+          "r": [-0.4926988, 0, 2.30571262E-16, 0.8701999],
+          "s": [1, 1, 1.00000012],
+          "t": [-2.39816678E-09, 0.420000017, -4.25531033E-09]
+        },
+        {
+          "name": "RightToes",
+          "r": [1.16680408E-08, 0.963714957, -0.26693365, -4.21253148E-08],
+          "s": [0.999999762, 0.9999999, 0.9999999],
+          "t": [-1.12956311E-09, 0.116619013, 1.20579555E-08]
+        },
+        {
+          "name": "HeroBody",
+          "r": [-0.7071068, 0, 0, 0.7071067],
+          "s": [1, 1, 1],
+          "t": [0, 0, 0]
+        }
+      ]
+    }
+  ],
+  "clips": [
+    {
+      "average_angular_speed": 4.09781942E-09,
+      "average_speed": [0.08297296, 2.38418579E-07, 1.74170423],
+      "curves": [],
+      "events": [],
+      "file_id": "-655698327265868414",
+      "frame_rate": 30,
+      "has_motion_curves": false,
+      "has_root_curves": true,
+      "human_motion": true,
+      "legacy": false,
+      "length": 0.5,
+      "loop": false,
+      "loop_pose": false,
+      "name": "HeroArmature|HeroWalkClip",
+      "root": {
+        "height_from_feet": false,
+        "keep_original_orientation": false,
+        "keep_original_position_xz": false,
+        "keep_original_position_y": true,
+        "level": 0,
+        "loop_blend_orientation": false,
+        "loop_blend_position_xz": false,
+        "loop_blend_position_y": false,
+        "mirror": false,
+        "orientation_offset_y": 0
+      },
+      "samples": [],
+      "skipped_curves": 130,
+      "wrap_mode": "default"
+    }
+  ],
+  "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+  "importer": "ModelImporter",
+  "kind": "models",
+  "main": "919132149155446097",
+  "materials": [
+    {
+      "custom_render_queue": -1,
+      "disabled_passes": ["MOTIONVECTORS"],
+      "double_sided_gi": false,
+      "file_id": "1940200369817127602",
+      "instancing": false,
+      "keywords": [],
+      "name": "HeroMat",
+      "properties": [
+        {
+          "flags": [],
+          "name": "_WorkflowMode",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "dimension": "2d",
+          "flags": ["main_texture"],
+          "name": "_BaseMap",
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null,
+          "type": "texture"
+        },
+        {
+          "flags": ["main_color"],
+          "name": "_BaseColor",
+          "type": "color",
+          "value": [0.9063317, 0.9063317, 0.9063317, 1]
+        },
+        {
+          "flags": [],
+          "max": 1,
+          "min": 0,
+          "name": "_Cutoff",
+          "type": "range",
+          "value": 0.5
+        },
+        {
+          "flags": [],
+          "max": 1,
+          "min": 0,
+          "name": "_Smoothness",
+          "type": "range",
+          "value": 0.5
+        },
+        {
+          "flags": [],
+          "name": "_SmoothnessTextureChannel",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": [],
+          "max": 1,
+          "min": 0,
+          "name": "_Metallic",
+          "type": "range",
+          "value": 0
+        },
+        {
+          "dimension": "2d",
+          "flags": [],
+          "name": "_MetallicGlossMap",
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null,
+          "type": "texture"
+        },
+        {
+          "flags": [],
+          "name": "_SpecColor",
+          "type": "color",
+          "value": [0.199999928, 0.199999928, 0.199999928, 1]
+        },
+        {
+          "dimension": "2d",
+          "flags": [],
+          "name": "_SpecGlossMap",
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null,
+          "type": "texture"
+        },
+        {
+          "flags": [],
+          "name": "_SpecularHighlights",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "flags": [],
+          "name": "_EnvironmentReflections",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "flags": [],
+          "name": "_BumpScale",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "dimension": "2d",
+          "flags": [],
+          "name": "_BumpMap",
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null,
+          "type": "texture"
+        },
+        {
+          "flags": [],
+          "max": 0.08,
+          "min": 0.005,
+          "name": "_Parallax",
+          "type": "range",
+          "value": 0.02
+        },
+        {
+          "dimension": "2d",
+          "flags": [],
+          "name": "_ParallaxMap",
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null,
+          "type": "texture"
+        },
+        {
+          "flags": [],
+          "max": 1,
+          "min": 0,
+          "name": "_OcclusionStrength",
+          "type": "range",
+          "value": 1
+        },
+        {
+          "dimension": "2d",
+          "flags": [],
+          "name": "_OcclusionMap",
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null,
+          "type": "texture"
+        },
+        {
+          "flags": ["hdr"],
+          "name": "_EmissionColor",
+          "type": "color",
+          "value": [0, 0, 0, 0]
+        },
+        {
+          "dimension": "2d",
+          "flags": [],
+          "name": "_EmissionMap",
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null,
+          "type": "texture"
+        },
+        {
+          "dimension": "2d",
+          "flags": [],
+          "name": "_DetailMask",
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null,
+          "type": "texture"
+        },
+        {
+          "flags": [],
+          "max": 2,
+          "min": 0,
+          "name": "_DetailAlbedoMapScale",
+          "type": "range",
+          "value": 1
+        },
+        {
+          "dimension": "2d",
+          "flags": [],
+          "name": "_DetailAlbedoMap",
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null,
+          "type": "texture"
+        },
+        {
+          "flags": [],
+          "max": 2,
+          "min": 0,
+          "name": "_DetailNormalMapScale",
+          "type": "range",
+          "value": 1
+        },
+        {
+          "dimension": "2d",
+          "flags": ["normal"],
+          "name": "_DetailNormalMap",
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null,
+          "type": "texture"
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_ClearCoatMask",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_ClearCoatSmoothness",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": [],
+          "name": "_Surface",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": [],
+          "name": "_Blend",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": [],
+          "name": "_Cull",
+          "type": "float",
+          "value": 2
+        },
+        {
+          "flags": [],
+          "name": "_AlphaClip",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_SrcBlend",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_DstBlend",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_SrcBlendAlpha",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_DstBlendAlpha",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_ZWrite",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_BlendModePreserveSpecular",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_AlphaToMask",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_AddPrecomputedVelocity",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_XRMotionVectorsPass",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "flags": [],
+          "name": "_ReceiveShadows",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "flags": [],
+          "name": "_QueueOffset",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "dimension": "2d",
+          "flags": ["hide_in_inspector"],
+          "name": "_MainTex",
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null,
+          "type": "texture"
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_Color",
+          "type": "color",
+          "value": [0.9063317, 0.9063317, 0.9063317, 1]
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_GlossMapScale",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_Glossiness",
+          "type": "float",
+          "value": 0.5
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_GlossyReflections",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "dimension": "2d_array",
+          "flags": ["hide_in_inspector", "no_scale_offset"],
+          "name": "unity_Lightmaps",
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null,
+          "type": "texture"
+        },
+        {
+          "dimension": "2d_array",
+          "flags": ["hide_in_inspector", "no_scale_offset"],
+          "name": "unity_LightmapsInd",
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null,
+          "type": "texture"
+        },
+        {
+          "dimension": "2d_array",
+          "flags": ["hide_in_inspector", "no_scale_offset"],
+          "name": "unity_ShadowMasks",
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null,
+          "type": "texture"
+        }
+      ],
+      "render_queue": 2000,
+      "shader": {
+        "name": "Universal Render Pipeline/Lit",
+        "ref": {
+          "file_id": "4800000",
+          "guid": "933532a4fcc9baf4fa0491de14d08ed7",
+          "type": "UnityEngine.Shader"
+        }
+      },
+      "state": {
+        "alpha_clip": false,
+        "cull": "back",
+        "cutoff": 0.5,
+        "dst_blend": "zero",
+        "dst_blend_alpha": "zero",
+        "src_blend": "one",
+        "src_blend_alpha": "one",
+        "z_test": null,
+        "z_write": true
+      },
+      "tags": [],
+      "urp": {
+        "base_color": [0.9063317, 0.9063317, 0.9063317, 1],
+        "base_map": {
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null
+        },
+        "blend": "alpha",
+        "bump_scale": 1,
+        "double_sided": false,
+        "emission": false,
+        "emission_color": [0, 0, 0, 0],
+        "emission_map": null,
+        "metallic": 0,
+        "metallic_gloss_map": null,
+        "normal_map": null,
+        "occlusion_map": null,
+        "occlusion_strength": 1,
+        "queue_offset": 0,
+        "receive_shadows": true,
+        "smoothness": 0.5,
+        "surface": "opaque"
+      }
+    }
+  ],
+  "meshes": [
+    {
+      "bind_pose_count": 37,
+      "bones_per_vertex": 4,
+      "bounds": {
+        "center": [0, 0, 0.875],
+        "extents": [0.225, 0.125, 0.875]
+      },
+      "data": "3012bbdc2c5c3225f83fb6aafbe4a335",
+      "file_id": "-1757863170570834096",
+      "index_count": 576,
+      "name": "HeroBody",
+      "origin": "model",
+      "readable": true,
+      "source_index_format": 16,
+      "submeshes": [
+        {
+          "bounds": {
+            "center": [0, 0, 0.875],
+            "extents": [0.225, 0.125, 0.875]
+          },
+          "index_count": 576,
+          "index_start": 0,
+          "topology": "triangles"
+        }
+      ],
+      "vertex_count": 150
+    }
+  ],
+  "model_import": {
+    "animation_type": "human",
+    "bake_axis_conversion": false,
+    "external_objects": [],
+    "file_scale": 1,
+    "global_scale": 1,
+    "import_animation": true,
+    "import_blend_shapes": true,
+    "index_format": "auto",
+    "material_import_mode": "import_via_material_description",
+    "max_bones_per_vertex": 4,
+    "mesh_compression": "off",
+    "normals": "import",
+    "optimize_bones": true,
+    "source_avatar": null,
+    "tangents": "calculate_mikk",
+    "use_file_scale": true,
+    "use_file_units": true,
+    "weld_vertices": true
+  },
+  "objects": [
+    {
+      "components": [
+        {
+          "fields": [
+            {
+              "kind": "ref",
+              "name": "m_Avatar",
+              "type": "PPtr<Avatar>",
+              "value": {
+                "file_id": "9000000",
+                "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+                "type": "UnityEngine.Avatar"
+              }
+            },
+            {
+              "kind": "ref",
+              "name": "m_Controller",
+              "type": "PPtr<RuntimeAnimatorController>",
+              "value": null
+            },
+            {
+              "kind": "enum",
+              "name": "m_CullingMode",
+              "type": "Enum",
+              "value": {
+                "name": "Cull Update Transforms",
+                "value": 1
+              }
+            },
+            {
+              "kind": "enum",
+              "name": "m_UpdateMode",
+              "type": "Enum",
+              "value": {
+                "name": "Normal",
+                "value": 0
+              }
+            },
+            {
+              "kind": "bool",
+              "name": "m_ApplyRootMotion",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "bool",
+              "name": "m_LinearVelocityBlending",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_StabilizeFeet",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_AnimatePhysics",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "string",
+              "name": "m_WarningMessage",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "kind": "bool",
+              "name": "m_HasTransformHierarchy",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "bool",
+              "name": "m_AllowConstantClipSamplingOptimization",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "bool",
+              "name": "m_KeepAnimatorStateOnDisable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_WriteDefaultValuesOnDisable",
+              "type": "bool",
+              "value": false
+            }
+          ],
+          "id": "5866666021909216657",
+          "kind": "animator",
+          "props": {
+            "apply_root_motion": true,
+            "avatar": {
+              "file_id": "9000000",
+              "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+              "type": "UnityEngine.Avatar"
+            },
+            "controller": null,
+            "culling_mode": "cull_update_transforms",
+            "update_mode": "normal"
+          },
+          "type": "UnityEngine.Animator"
+        }
+      ],
+      "id": "919132149155446097",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "HumanoidHero",
+      "parent": null,
+      "path": "HumanoidHero",
+      "world": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "id": "-7503230038738272311",
+      "local": {
+        "r": [-0.7071068, 0, 0, 0.7071067],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "HeroArmature",
+      "parent": "919132149155446097",
+      "path": "HumanoidHero/HeroArmature",
+      "world": [1, 0, 0, 0, 0, -1.1920929E-07, 0.99999994, 0, 0, -0.99999994, -1.1920929E-07, 0]
+    },
+    {
+      "id": "8457538191165566372",
+      "local": {
+        "r": [0.7071068, 0, 0, 0.7071067],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0.95]
+      },
+      "name": "Hips",
+      "parent": "-7503230038738272311",
+      "path": "HumanoidHero/HeroArmature/Hips",
+      "world": [1, 0, 0, 0, 0, 0.9999999, 0, 0.9499999, 0, 0, 0.9999999, -1.13248824E-07]
+    },
+    {
+      "id": "-5613527774546395061",
+      "local": {
+        "r": [0.984726548, 7.61051E-09, 4.30437623E-08, -0.174108177],
+        "s": [1, 1, 1],
+        "t": [-0.1, -0.0299999714, 0]
+      },
+      "name": "LeftUpperLeg",
+      "parent": "8457538191165566372",
+      "path": "HumanoidHero/HeroArmature/Hips/LeftUpperLeg",
+      "world": [1, 2.99770875E-08, 8.212257E-08, -0.1, 1.77635684E-15, -0.939372659, 0.342897832, 0.919999957, 8.742276E-08, -0.342897832, -0.939372659, -1.13248824E-07]
+    },
+    {
+      "id": "-6388410015591531971",
+      "local": {
+        "r": [6.52256027E-16, -4.371139E-08, -4.44089263E-16, 1],
+        "s": [1, 1, 1],
+        "t": [-5.13979259E-09, 0.420000046, -8.212256E-09]
+      },
+      "name": "LeftLowerLeg",
+      "parent": "-5613527774546395061",
+      "path": "HumanoidHero/HeroArmature/Hips/LeftUpperLeg/LeftLowerLeg",
+      "world": [1, 2.99770875E-08, -5.30020827E-09, -0.099999994, 2.997708E-08, -0.939372659, 0.342897832, 0.5254634, 5.30020028E-09, -0.342897832, -0.939372659, -0.14401719]
+    },
+    {
+      "id": "-7545451118671082859",
+      "local": {
+        "r": [-0.492698848, -6.379127E-16, 7.01703958E-16, 0.8701999],
+        "s": [1, 1, 1],
+        "t": [2.39816678E-09, 0.420000017, 4.25531033E-09]
+      },
+      "name": "LeftFoot",
+      "parent": "-6388410015591531971",
+      "path": "HumanoidHero/HeroArmature/Hips/LeftUpperLeg/LeftLowerLeg/LeftFoot",
+      "world": [1, 1.99679775E-08, 2.2978206E-08, -0.09999998, 2.997708E-08, -0.7773357, -0.629085958, 0.130926922, 5.30020028E-09, 0.629085958, -0.7773357, -0.2880343]
+    },
+    {
+      "id": "-322931438109186259",
+      "local": {
+        "r": [-1.38710581E-08, 0.963714957, -0.266933531, -1.34329554E-07],
+        "s": [1, 0.9999999, 1],
+        "t": [6.95215E-11, 0.116619043, -1.90616252E-08]
+      },
+      "name": "LeftToes",
+      "parent": "-7545451118671082859",
+      "path": "HumanoidHero/HeroArmature/Hips/LeftUpperLeg/LeftLowerLeg/LeftFoot/LeftToes",
+      "world": [-1, -9.31493958E-08, -2.81482585E-07, -0.09999998, -2.3247631E-07, -0.342897832, 0.9393727, 0.04027471, -1.84021786E-07, 0.93937254, 0.342897952, -0.2146709]
+    },
+    {
+      "id": "-930402457041534197",
+      "local": {
+        "r": [0.984726548, -7.61051E-09, 4.30437623E-08, 0.174108177],
+        "s": [1, 1, 1],
+        "t": [0.1, -0.0299999714, 0]
+      },
+      "name": "RightUpperLeg",
+      "parent": "8457538191165566372",
+      "path": "HumanoidHero/HeroArmature/Hips/RightUpperLeg",
+      "world": [1, -2.99770875E-08, 8.212257E-08, 0.1, -1.77635684E-15, -0.939372659, -0.342897832, 0.919999957, 8.742276E-08, 0.342897832, -0.939372659, -1.13248824E-07]
+    },
+    {
+      "id": "-4103148813494540978",
+      "local": {
+        "r": [-6.52256027E-16, -4.371139E-08, 4.44089263E-16, 1],
+        "s": [1, 1, 1],
+        "t": [5.13979259E-09, 0.420000046, 8.212256E-09]
+      },
+      "name": "RightLowerLeg",
+      "parent": "-930402457041534197",
+      "path": "HumanoidHero/HeroArmature/Hips/RightUpperLeg/RightLowerLeg",
+      "world": [1, -2.99770875E-08, -5.30020827E-09, 0.099999994, -2.997708E-08, -0.939372659, -0.342897832, 0.525463343, 5.30020028E-09, 0.342897832, -0.939372659, 0.144016981]
+    },
+    {
+      "id": "-7002071288860004557",
+      "local": {
+        "r": [-0.4926988, 7.335995E-16, -6.37912742E-16, 0.8701999],
+        "s": [1, 0.99999994, 1],
+        "t": [-2.39816678E-09, 0.420000017, -4.25531033E-09]
+      },
+      "name": "RightFoot",
+      "parent": "-4103148813494540978",
+      "path": "HumanoidHero/HeroArmature/Hips/RightUpperLeg/RightLowerLeg/RightFoot",
+      "world": [1, -1.0878189E-08, -2.84320709E-08, 0.09999998, -2.997708E-08, -0.189270824, -0.9819249, 0.130926862, 5.30020028E-09, 0.9819248, -0.189270884, 0.288034052]
+    },
+    {
+      "id": "-3404150813653493223",
+      "local": {
+        "r": [-1.38710581E-08, 0.963714957, -0.266933531, -1.34329554E-07],
+        "s": [1, 0.9999999, 0.99999994],
+        "t": [-1.12956311E-09, 0.116619013, 1.20579555E-08]
+      },
+      "name": "RightToes",
+      "parent": "-7002071288860004557",
+      "path": "HumanoidHero/HeroArmature/Hips/RightUpperLeg/RightLowerLeg/RightFoot/RightToes",
+      "world": [-1, -9.31494E-08, -2.21528381E-07, 0.09999998, -2.40038446E-07, 0.342897654, 0.9393727, 0.108854212, -1.15404486E-08, 0.9393726, -0.342897534, 0.402545244]
+    },
+    {
+      "id": "-1397403000601116420",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0.0999999642, 0]
+      },
+      "name": "Spine",
+      "parent": "8457538191165566372",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine",
+      "world": [1, 0, 0, 0, 0, 0.9999999, 0, 1.04999983, 0, 0, 0.9999999, -1.13248824E-07]
+    },
+    {
+      "id": "7490881306816076643",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0.170000076, 0]
+      },
+      "name": "Chest",
+      "parent": "-1397403000601116420",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest",
+      "world": [1, 0, 0, 0, 0, 0.9999999, 0, 1.21999991, 0, 0, 0.9999999, -1.13248831E-07]
+    },
+    {
+      "id": "4993588696163750262",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0.159999967, 0]
+      },
+      "name": "UpperChest",
+      "parent": "7490881306816076643",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest",
+      "world": [1, 0, 0, 0, 0, 0.9999999, 0, 1.37999988, 0, 0, 0.9999999, -1.13248831E-07]
+    },
+    {
+      "id": "-388998377375922614",
+      "local": {
+        "r": [-0.5, 0.5, 0.5, 0.5],
+        "s": [1, 0.99999994, 1],
+        "t": [-0.05, 0.08000004, 0]
+      },
+      "name": "LeftShoulder",
+      "parent": "4993588696163750262",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/LeftShoulder",
+      "world": [0, -0.99999994, 0, -0.05, 0, 0, 0.9999999, 1.45999992, -0.9999999, 0, 0, -1.13248831E-07]
+    },
+    {
+      "id": "-7138724588829433543",
+      "local": {
+        "r": [-0.124674782, -2.16851745E-08, -2.72485412E-09, 0.9921977],
+        "s": [1, 1, 1],
+        "t": [0, 0.110000007, 0]
+      },
+      "name": "LeftUpperArm",
+      "parent": "-388998377375922614",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm",
+      "world": [-8.88178367E-16, -0.968912363, -0.247404054, -0.16, 4.371139E-08, -0.247404039, 0.9689123, 1.45999992, -0.9999999, -1.08143734E-08, 4.235251E-08, -1.13248831E-07]
+    },
+    {
+      "id": "6205543073290232838",
+      "local": {
+        "r": [0, -1.77635684E-15, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0.280000031, -7.450581E-09]
+      },
+      "name": "LeftLowerArm",
+      "parent": "-7138724588829433543",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm",
+      "world": [-1.76713413E-15, -0.968912363, -0.247404054, -0.4312955, 4.371139E-08, -0.247404039, 0.9689123, 1.39072669, -0.9999999, -1.08143734E-08, 4.235251E-08, -1.16276837E-07]
+    },
+    {
+      "id": "371951982256697110",
+      "local": {
+        "r": [0, 0, -8.271806E-25, 1],
+        "s": [1, 1, 1],
+        "t": [1.65436123E-24, 0.26000002, 7.4505806E-08]
+      },
+      "name": "LeftHand",
+      "parent": "6205543073290232838",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand",
+      "world": [-1.76713413E-15, -0.968912363, -0.247404054, -0.683212757, 4.371139E-08, -0.247404039, 0.9689123, 1.32640171, -0.9999999, -1.08143734E-08, 4.235251E-08, -1.19088583E-07]
+    },
+    {
+      "id": "-2242731802859224432",
+      "local": {
+        "r": [0, 0, -8.271806E-25, 1],
+        "s": [1, 1, 1],
+        "t": [-0.02, 0.100000054, 4.47034836E-08]
+      },
+      "name": "LeftIndexProximal",
+      "parent": "371951982256697110",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftIndexProximal",
+      "world": [-1.76713413E-15, -0.968912363, -0.247404054, -0.780104041, 4.371139E-08, -0.247404039, 0.9689123, 1.30166137, -0.9999999, -1.08143734E-08, 4.235251E-08, 0.0199998766]
+    },
+    {
+      "id": "7369815600767449915",
+      "local": {
+        "r": [0, 0, -8.271806E-25, 1],
+        "s": [1, 1, 1],
+        "t": [5.86336535E-16, 0.0500000119, 1.49011612E-07]
+      },
+      "name": "LeftIndexDistal",
+      "parent": "-2242731802859224432",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftIndexProximal/LeftIndexDistal",
+      "world": [-1.76713413E-15, -0.968912363, -0.247404054, -0.8285497, 4.371139E-08, -0.247404039, 0.9689123, 1.28929126, -0.9999999, -1.08143734E-08, 4.235251E-08, 0.0199998748]
+    },
+    {
+      "id": "-6961849091475571112",
+      "local": {
+        "r": [0, 0, -8.271806E-25, 1],
+        "s": [1, 1, 1],
+        "t": [3.47415857E-23, 0.100000054, 4.47034836E-08]
+      },
+      "name": "LeftMiddleProximal",
+      "parent": "371951982256697110",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftMiddleProximal",
+      "world": [-1.76713413E-15, -0.968912363, -0.247404054, -0.780104041, 4.371139E-08, -0.247404039, 0.9689123, 1.30166137, -0.9999999, -1.08143734E-08, 4.235251E-08, -1.20170029E-07]
+    },
+    {
+      "id": "2823101284479849132",
+      "local": {
+        "r": [0, 0, -8.271806E-25, 1],
+        "s": [1, 1, 1],
+        "t": [-3.47415857E-23, 0.0599999726, 8.940697E-08]
+      },
+      "name": "LeftMiddleDistal",
+      "parent": "-6961849091475571112",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftMiddleProximal/LeftMiddleDistal",
+      "world": [-1.76713413E-15, -0.968912363, -0.247404054, -0.8382388, 4.371139E-08, -0.247404039, 0.9689123, 1.28681719, -0.9999999, -1.08143734E-08, 4.235251E-08, -1.20818868E-07]
+    },
+    {
+      "id": "8195749267114876629",
+      "local": {
+        "r": [1.42592372E-17, 2.49536651E-17, 0.229753077, 0.973248959],
+        "s": [1, 1, 1],
+        "t": [-0.03, 0.03999999, -0.009999946]
+      },
+      "name": "LeftThumbProximal",
+      "parent": "371951982256697110",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftThumbProximal",
+      "world": [-0.433311075, -0.866621435, -0.247404054, -0.7194952, -0.110642485, -0.221284881, 0.9689123, 1.30681646, -0.894426942, 0.447213829, 4.235251E-08, 0.0299998745]
+    },
+    {
+      "id": "-4981099098036312086",
+      "local": {
+        "r": [4.544711E-10, -5.594773E-11, -0.109117053, 0.9940289],
+        "s": [0.99999994, 1, 1],
+        "t": [2.98023224E-08, 0.0447213762, -4.43309531E-08]
+      },
+      "name": "LeftThumbDistal",
+      "parent": "8195749267114876629",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftThumbProximal/LeftThumbDistal",
+      "world": [-0.234995514, -0.9399831, -0.247404054, -0.7582517, -0.06000419, -0.240017191, 0.9689123, 1.2969203, -0.970142365, 0.242535338, 4.21421049E-08, 0.0499998629]
+    },
+    {
+      "id": "1733734251343083929",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0.120000005, 0]
+      },
+      "name": "Neck",
+      "parent": "4993588696163750262",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/Neck",
+      "world": [1, 0, 0, 0, 0, 0.9999999, 0, 1.49999988, 0, 0, 0.9999999, -1.13248831E-07]
+    },
+    {
+      "id": "-4218816509240089036",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0.100000024, 0]
+      },
+      "name": "Head",
+      "parent": "1733734251343083929",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/Neck/Head",
+      "world": [1, 0, 0, 0, 0, 0.9999999, 0, 1.59999979, 0, 0, 0.9999999, -1.13248817E-07]
+    },
+    {
+      "id": "4829421675912989883",
+      "local": {
+        "r": [0.8746424, 0, 0, -0.484768838],
+        "s": [1, 0.99999994, 0.9999998],
+        "t": [0, 0.149999976, -0.08]
+      },
+      "name": "Hair1",
+      "parent": "-4218816509240089036",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/Neck/Head/Hair1",
+      "world": [1, 0, 0, 0, 0, -0.529998362, 0.84799844, 1.74999988, 0, -0.847998559, -0.5299983, -0.0800000951]
+    },
+    {
+      "id": "-6232019816502237803",
+      "local": {
+        "r": [-0.233707473, 0, 0, 0.972306967],
+        "s": [1, 1, 0.99999994],
+        "t": [0, 0.09433979, 1.49011612E-08]
+      },
+      "name": "Hair2",
+      "parent": "4829421675912989883",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/Neck/Head/Hair1/Hair2",
+      "world": [1, 0, 0, 0, 0, -0.8574928, 0.5144956, 1.69999993, 0, -0.51449573, -0.8574927, -0.160000116]
+    },
+    {
+      "id": "-4123751829566210288",
+      "local": {
+        "r": [0.8280671, 0, 0, 0.560629],
+        "s": [1, 1, 1],
+        "t": [0, 0.0299999714, 0.05]
+      },
+      "name": "Jaw",
+      "parent": "-4218816509240089036",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/Neck/Head/Jaw",
+      "world": [1, 0, 0, 0, 0, -0.371390283, -0.9284768, 1.62999976, 0, 0.9284768, -0.371390283, 0.04999988]
+    },
+    {
+      "id": "7876828315138356253",
+      "local": {
+        "r": [-0.5, -0.5, -0.5, 0.5],
+        "s": [1, 0.99999994, 1],
+        "t": [0.05, 0.08000004, 0]
+      },
+      "name": "RightShoulder",
+      "parent": "4993588696163750262",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/RightShoulder",
+      "world": [0, 0.99999994, 0, 0.05, 0, 0, 0.9999999, 1.45999992, 0.9999999, 0, 0, -1.13248831E-07]
+    },
+    {
+      "id": "7839332724354108903",
+      "local": {
+        "r": [0.124674782, 2.16851745E-08, -2.72485412E-09, 0.9921977],
+        "s": [1, 1, 1],
+        "t": [0, 0.110000007, 0]
+      },
+      "name": "RightUpperArm",
+      "parent": "7876828315138356253",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm",
+      "world": [8.88178367E-16, 0.968912363, -0.247404054, 0.16, -4.371139E-08, 0.247404039, 0.9689123, 1.45999992, 0.9999999, 1.08143734E-08, 4.235251E-08, -1.13248831E-07]
+    },
+    {
+      "id": "-4104263654118987965",
+      "local": {
+        "r": [0, 1.77635684E-15, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0.280000061, 7.450581E-09]
+      },
+      "name": "RightLowerArm",
+      "parent": "7839332724354108903",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm",
+      "world": [1.76713413E-15, 0.968912363, -0.247404054, 0.431295544, -4.371139E-08, 0.247404039, 0.9689123, 1.529273, 0.9999999, 1.08143734E-08, 4.235251E-08, -1.10220796E-07]
+    },
+    {
+      "id": "1422485615514664252",
+      "local": {
+        "r": [0, 0, -8.271806E-25, 1],
+        "s": [1, 1, 1],
+        "t": [1.323489E-23, 0.26, 4.47034836E-08]
+      },
+      "name": "RightHand",
+      "parent": "-4104263654118987965",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand",
+      "world": [1.76713413E-15, 0.968912363, -0.247404054, 0.683212757, -4.371139E-08, 0.247404039, 0.9689123, 1.59359813, 0.9999999, 1.08143734E-08, 4.235251E-08, -1.07409058E-07]
+    },
+    {
+      "id": "8674629370293396738",
+      "local": {
+        "r": [0, 0, -8.271806E-25, 1],
+        "s": [1, 1, 1],
+        "t": [0.02, 0.099999994, 1.937151E-07]
+      },
+      "name": "RightIndexProximal",
+      "parent": "1422485615514664252",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightIndexProximal",
+      "world": [1.76713413E-15, 0.968912363, -0.247404054, 0.7801039, -4.371139E-08, 0.247404039, 0.9689123, 1.6183387, 0.9999999, 1.08143734E-08, 4.235251E-08, 0.01999989]
+    },
+    {
+      "id": "-4900186826084767585",
+      "local": {
+        "r": [0, 0, -8.271806E-25, 1],
+        "s": [1, 1, 1],
+        "t": [9.089951E-16, 0.0500000119, -2.98023224E-08]
+      },
+      "name": "RightIndexDistal",
+      "parent": "8674629370293396738",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightIndexProximal/RightIndexDistal",
+      "world": [1.76713413E-15, 0.968912363, -0.247404054, 0.828549564, -4.371139E-08, 0.247404039, 0.9689123, 1.63070881, 0.9999999, 1.08143734E-08, 4.235251E-08, 0.0199998915]
+    },
+    {
+      "id": "-3414905864548485706",
+      "local": {
+        "r": [0, 0, -8.271806E-25, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0.099999994, 1.937151E-07]
+      },
+      "name": "RightMiddleProximal",
+      "parent": "1422485615514664252",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightMiddleProximal",
+      "world": [1.76713413E-15, 0.968912363, -0.247404054, 0.7801039, -4.371139E-08, 0.247404039, 0.9689123, 1.6183387, 0.9999999, 1.08143734E-08, 4.235251E-08, -1.06327612E-07]
+    },
+    {
+      "id": "6156132522007398581",
+      "local": {
+        "r": [0, 0, -8.271806E-25, 1],
+        "s": [1, 1, 1],
+        "t": [-2.646978E-23, 0.0599999726, 2.98023224E-08]
+      },
+      "name": "RightMiddleDistal",
+      "parent": "-3414905864548485706",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightMiddleProximal/RightMiddleDistal",
+      "world": [1.76713413E-15, 0.968912363, -0.247404054, 0.838238657, -4.371139E-08, 0.247404039, 0.9689123, 1.633183, 0.9999999, 1.08143734E-08, 4.235251E-08, -1.05678751E-07]
+    },
+    {
+      "id": "6207629670054125519",
+      "local": {
+        "r": [1.42592372E-17, -2.49536651E-17, -0.229753077, 0.973248959],
+        "s": [1, 1, 1],
+        "t": [0.03, 0.0399999321, -0.009999797]
+      },
+      "name": "RightThumbProximal",
+      "parent": "1422485615514664252",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightThumbProximal",
+      "world": [-0.433311075, 0.866621435, -0.247404054, 0.7244431, -0.11064256, 0.221284851, 0.9689123, 1.59380543, 0.894426942, 0.447213829, 4.235251E-08, 0.0299998876]
+    },
+    {
+      "id": "-9083565714617941431",
+      "local": {
+        "r": [-4.54471155E-10, -5.5947684E-11, 0.109117053, 0.9940289],
+        "s": [0.99999994, 1, 1],
+        "t": [-5.96046448E-08, 0.0447214358, -7.48783364E-08]
+      },
+      "name": "RightThumbDistal",
+      "parent": "6207629670054125519",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightThumbProximal/RightThumbDistal",
+      "world": [-0.234995514, 0.9399831, -0.247404054, 0.763199747, -0.06000427, 0.240017161, 0.9689123, 1.60370147, 0.970142365, 0.242535368, 4.25629167E-08, 0.04999988]
+    },
+    {
+      "id": "-1107778185899307225",
+      "local": {
+        "r": [-3.7252903E-09, -2.13183221E-17, 4.81877333E-18, 1],
+        "s": [1, 1, 1],
+        "t": [9.313226E-10, 0.15000011, 0]
+      },
+      "name": "WeaponSocket",
+      "parent": "1422485615514664252",
+      "path": "HumanoidHero/HeroArmature/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/WeaponSocket",
+      "world": [1.76592362E-15, 0.968912363, -0.247404054, 0.8285497, -4.371139E-08, 0.247404039, 0.9689123, 1.63070881, 0.9999999, 1.08143734E-08, 4.235251E-08, -1.04855587E-07]
+    },
+    {
+      "components": [
+        {
+          "id": "6935644587488400958",
+          "kind": "skinned_mesh_renderer",
+          "props": {
+            "blend_shape_weights": [],
+            "bones": [
+              {
+                "object": "8457538191165566372",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "-1397403000601116420",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "7490881306816076643",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "4993588696163750262",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "1733734251343083929",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "-4218816509240089036",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "-4123751829566210288",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "4829421675912989883",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "-6232019816502237803",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "-388998377375922614",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "-7138724588829433543",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "6205543073290232838",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "371951982256697110",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "8195749267114876629",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "-4981099098036312086",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "-2242731802859224432",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "7369815600767449915",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "-6961849091475571112",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "2823101284479849132",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "7876828315138356253",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "7839332724354108903",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "-4104263654118987965",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "1422485615514664252",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "6207629670054125519",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "-9083565714617941431",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "8674629370293396738",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "-4900186826084767585",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "-3414905864548485706",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "6156132522007398581",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "-5613527774546395061",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "-6388410015591531971",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "-7545451118671082859",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "-322931438109186259",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "-930402457041534197",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "-4103148813494540978",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "-7002071288860004557",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "-3404150813653493223",
+                "type": "UnityEngine.Transform"
+              }
+            ],
+            "bounds_local": {
+              "center": [-0.0176275373, -0.0528206527, -0.0184408724],
+              "extents": [0.277098954, 0.9651798, 0.522334]
+            },
+            "bounds_world": {
+              "center": [-0.0176275373, 0.897179246, -0.0184409916],
+              "extents": [0.277098954, 0.9651798, 0.522334]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "1940200369817127602",
+                "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "mesh": {
+              "file_id": "-1757863170570834096",
+              "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+              "type": "UnityEngine.Mesh"
+            },
+            "quality": 0,
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "root_bone": {
+              "object": "8457538191165566372",
+              "type": "UnityEngine.Transform"
+            },
+            "sorting_layer_id": 0,
+            "sorting_order": 0,
+            "update_when_offscreen": false
+          },
+          "type": "UnityEngine.SkinnedMeshRenderer"
+        }
+      ],
+      "id": "1814795632167556176",
+      "local": {
+        "r": [-0.7071068, 0, 0, 0.7071067],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "HeroBody",
+      "parent": "919132149155446097",
+      "path": "HumanoidHero/HeroBody",
+      "world": [1, 0, 0, 0, 0, -1.1920929E-07, 0.99999994, 0, 0, -0.99999994, -1.1920929E-07, 0]
+    }
+  ],
+  "path": "Assets/Models/HumanoidHero.fbx"
+}

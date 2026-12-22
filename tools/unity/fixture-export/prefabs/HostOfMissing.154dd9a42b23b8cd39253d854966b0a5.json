@@ -1,0 +1,127 @@
+{
+  "guid": "154dd9a42b23b8cd39253d854966b0a5",
+  "importer": "PrefabImporter",
+  "kind": "prefabs",
+  "main": "6316180258189942867",
+  "objects": [
+    {
+      "components": [
+        {
+          "fields": [
+            {
+              "kind": "string",
+              "name": "note",
+              "type": "string",
+              "value": "host"
+            }
+          ],
+          "id": "5794313607896340064",
+          "kind": "script",
+          "script": {
+            "assembly": "Assembly-CSharp",
+            "class": "Trino.Fixture.FixtureMarker",
+            "file_id": "11500000",
+            "guid": "e9618fb9809bf3480b0098c610204793",
+            "path": "Assets/Scripts/FixtureMarker.cs"
+          },
+          "type": "Trino.Fixture.FixtureMarker"
+        }
+      ],
+      "id": "6316180258189942867",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "HostOfMissing",
+      "parent": null,
+      "path": "HostOfMissing",
+      "world": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "id": "-532684689538320762",
+      "instance": {
+        "added_components": [],
+        "added_objects": [],
+        "asset": {
+          "missing": true
+        },
+        "asset_kind": "missing",
+        "modifications": [],
+        "orphan_modifications": [
+          {
+            "object": null,
+            "property": "m_LocalPosition.x",
+            "value": "1"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.y",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.z",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.w",
+            "value": "1"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.x",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.y",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.z",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.x",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.y",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.z",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_Name",
+            "value": "DoomedNested"
+          }
+        ],
+        "removed_components": [],
+        "removed_objects": []
+      },
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [1, 0, 0]
+      },
+      "name": "DoomedNested (Missing Prefab with guid: 20c4fda7027368187a3976fa18a16f91)",
+      "parent": "6316180258189942867",
+      "path": "HostOfMissing/DoomedNested (Missing Prefab with guid: 20c4fda7027368187a3976fa18a16f91)",
+      "prefab": {
+        "root": "-532684689538320762",
+        "source": "4596925932307956301"
+      },
+      "world": [1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0]
+    }
+  ],
+  "path": "Assets/Cases/HostOfMissing.prefab"
+}

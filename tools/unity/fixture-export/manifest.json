@@ -1,0 +1,1874 @@
+{
+  "assets": [
+    {
+      "file": "controllers/GenericFController.49a834a77fa6e1c8b95aa11f4266c630.json",
+      "guid": "49a834a77fa6e1c8b95aa11f4266c630",
+      "kind": "controllers",
+      "main": "9100000",
+      "main_type": "UnityEditor.Animations.AnimatorController",
+      "path": "Assets/Animations/GenericFController.controller"
+    },
+    {
+      "file": "controllers/HeroController.9c503446111d2fbf6a992cfe24546e4c.json",
+      "guid": "9c503446111d2fbf6a992cfe24546e4c",
+      "kind": "controllers",
+      "main": "9100000",
+      "main_type": "UnityEditor.Animations.AnimatorController",
+      "path": "Assets/Animations/HeroController.controller"
+    },
+    {
+      "file": "clips/HeroWalk.d3b30245516145a1f91bbe2ee69672b6.json",
+      "guid": "d3b30245516145a1f91bbe2ee69672b6",
+      "kind": "clips",
+      "main": "7400000",
+      "main_type": "UnityEngine.AnimationClip",
+      "path": "Assets/Animations/HeroWalk.anim"
+    },
+    {
+      "file": "clips/MatPulse.a7d9ee0d3a1220e34a78afd27a671a69.json",
+      "guid": "a7d9ee0d3a1220e34a78afd27a671a69",
+      "kind": "clips",
+      "main": "7400000",
+      "main_type": "UnityEngine.AnimationClip",
+      "path": "Assets/Animations/MatPulse.anim"
+    },
+    {
+      "file": "audio/Beep.6be9d91f9970100f1b4208f3ad0875c2.json",
+      "guid": "6be9d91f9970100f1b4208f3ad0875c2",
+      "kind": "audio",
+      "main": "8300000",
+      "main_type": "UnityEngine.AudioClip",
+      "path": "Assets/Audio/Beep.ogg"
+    },
+    {
+      "file": "clips/CaseBob.5aefe1028bdbfa6df8e9a9d6b2becd40.json",
+      "guid": "5aefe1028bdbfa6df8e9a9d6b2becd40",
+      "kind": "clips",
+      "main": "7400000",
+      "main_type": "UnityEngine.AnimationClip",
+      "path": "Assets/Cases/CaseBob.anim"
+    },
+    {
+      "file": "controllers/CaseController.10531e5fd1b051ce9bc6062360d07d6c.json",
+      "guid": "10531e5fd1b051ce9bc6062360d07d6c",
+      "kind": "controllers",
+      "main": "9100000",
+      "main_type": "UnityEditor.Animations.AnimatorController",
+      "path": "Assets/Cases/CaseController.controller"
+    },
+    {
+      "file": "controllers/CaseHeroController.56d9f9caff0c41d3685a61b79627f302.json",
+      "guid": "56d9f9caff0c41d3685a61b79627f302",
+      "kind": "controllers",
+      "main": "9100000",
+      "main_type": "UnityEditor.Animations.AnimatorController",
+      "path": "Assets/Cases/CaseHeroController.controller"
+    },
+    {
+      "file": "clips/CaseLegacy.c5d96a7b08b5161c1896eac297d6170f.json",
+      "guid": "c5d96a7b08b5161c1896eac297d6170f",
+      "kind": "clips",
+      "main": "7400000",
+      "main_type": "UnityEngine.AnimationClip",
+      "path": "Assets/Cases/CaseLegacy.anim"
+    },
+    {
+      "file": "clips/CaseOverride.49d985f9bc6fc5c28b5fcfd63f1f0206.json",
+      "guid": "49d985f9bc6fc5c28b5fcfd63f1f0206",
+      "kind": "clips",
+      "main": "7400000",
+      "main_type": "UnityEngine.AnimationClip",
+      "path": "Assets/Cases/CaseOverride.anim"
+    },
+    {
+      "file": "materials/CasePackage.869b983bd08225f17972f9781122ed82.json",
+      "guid": "869b983bd08225f17972f9781122ed82",
+      "kind": "materials",
+      "main": "2100000",
+      "main_type": "UnityEngine.Material",
+      "path": "Assets/Cases/CasePackage.mat"
+    },
+    {
+      "file": "prefabs/CaseRig.93275438853e33f2690463be8e4d3a17.json",
+      "guid": "93275438853e33f2690463be8e4d3a17",
+      "kind": "prefabs",
+      "main": "3827302660293224643",
+      "main_type": "UnityEngine.GameObject",
+      "path": "Assets/Cases/CaseRig.prefab"
+    },
+    {
+      "file": "clips/CaseSpin.814fe0ad33f506493b0533e9b002d60d.json",
+      "guid": "814fe0ad33f506493b0533e9b002d60d",
+      "kind": "clips",
+      "main": "7400000",
+      "main_type": "UnityEngine.AnimationClip",
+      "path": "Assets/Cases/CaseSpin.anim"
+    },
+    {
+      "file": "materials/CaseTextured.d451ad532c6f96e6886542331d6ff432.json",
+      "guid": "d451ad532c6f96e6886542331d6ff432",
+      "kind": "materials",
+      "main": "2100000",
+      "main_type": "UnityEngine.Material",
+      "path": "Assets/Cases/CaseTextured.mat"
+    },
+    {
+      "file": "prefabs/ClusterRemoved.f755ab98a44ed9b26a41af77251b4f8c.json",
+      "guid": "f755ab98a44ed9b26a41af77251b4f8c",
+      "kind": "prefabs",
+      "main": "4171515451223403468",
+      "main_type": "UnityEngine.GameObject",
+      "path": "Assets/Cases/ClusterRemoved.prefab"
+    },
+    {
+      "file": "clips/HeroWalkParam.7d0ce7ff0a61b6a7e91c6b8dc53bf774.json",
+      "guid": "7d0ce7ff0a61b6a7e91c6b8dc53bf774",
+      "kind": "clips",
+      "main": "7400000",
+      "main_type": "UnityEngine.AnimationClip",
+      "path": "Assets/Cases/HeroWalkParam.anim"
+    },
+    {
+      "file": "prefabs/HostOfMissing.154dd9a42b23b8cd39253d854966b0a5.json",
+      "guid": "154dd9a42b23b8cd39253d854966b0a5",
+      "kind": "prefabs",
+      "main": "6316180258189942867",
+      "main_type": "UnityEngine.GameObject",
+      "path": "Assets/Cases/HostOfMissing.prefab"
+    },
+    {
+      "file": "prefabs/MutatingRig.a1a0685d7a4ac2d7bb2f901e61811a0d.json",
+      "guid": "a1a0685d7a4ac2d7bb2f901e61811a0d",
+      "kind": "prefabs",
+      "main": "189292110009849438",
+      "main_type": "UnityEngine.GameObject",
+      "path": "Assets/Cases/MutatingRig.prefab"
+    },
+    {
+      "file": "prefabs/OrphanSource.0db523b4b5bd46c0c8e900d488e9d461.json",
+      "guid": "0db523b4b5bd46c0c8e900d488e9d461",
+      "kind": "prefabs",
+      "main": "379036945697555783",
+      "main_type": "UnityEngine.GameObject",
+      "path": "Assets/Cases/OrphanSource.prefab"
+    },
+    {
+      "file": "prefabs/SkinCases.807944a41c5bf8a4fb4e3d21756cd479.json",
+      "guid": "807944a41c5bf8a4fb4e3d21756cd479",
+      "kind": "prefabs",
+      "main": "5363172586114409648",
+      "main_type": "UnityEngine.GameObject",
+      "path": "Assets/Cases/SkinCases.prefab"
+    },
+    {
+      "file": "meshes/SkinMany.e4aca784352a16d5393acc5423b90481.json",
+      "guid": "e4aca784352a16d5393acc5423b90481",
+      "kind": "meshes",
+      "main": "4300000",
+      "main_type": "UnityEngine.Mesh",
+      "path": "Assets/Cases/SkinMany.asset"
+    },
+    {
+      "file": "data/Bouncy.6d498af182a80a2338c80e114b5dc461.json",
+      "guid": "6d498af182a80a2338c80e114b5dc461",
+      "kind": "data",
+      "main": "13400000",
+      "main_type": "UnityEngine.PhysicsMaterial",
+      "path": "Assets/Data/Bouncy.physicMaterial"
+    },
+    {
+      "file": "data/ConfigA.746cbb1c27e27eee3a6779655c32e1c3.json",
+      "guid": "746cbb1c27e27eee3a6779655c32e1c3",
+      "kind": "data",
+      "main": "11400000",
+      "main_type": "Trino.Fixture.FixtureConfig",
+      "path": "Assets/Data/ConfigA.asset"
+    },
+    {
+      "file": "data/ConfigB.03d06f0eaeb5820089d7e6c000231328.json",
+      "guid": "03d06f0eaeb5820089d7e6c000231328",
+      "kind": "data",
+      "main": "11400000",
+      "main_type": "Trino.Fixture.FixtureConfig",
+      "path": "Assets/Data/ConfigB.asset"
+    },
+    {
+      "file": "data/GlobalVolumeProfile.c99ca30fd8789e938a4ec1bc24d9a200.json",
+      "guid": "c99ca30fd8789e938a4ec1bc24d9a200",
+      "kind": "data",
+      "main": "11400000",
+      "main_type": "UnityEngine.Rendering.VolumeProfile",
+      "path": "Assets/Data/GlobalVolumeProfile.asset"
+    },
+    {
+      "file": "data/DefaultVolumeProfile.c20918d8d7cd58bada151fc0ce4d2df6.json",
+      "guid": "c20918d8d7cd58bada151fc0ce4d2df6",
+      "kind": "data",
+      "main": "11400000",
+      "main_type": "UnityEngine.Rendering.VolumeProfile",
+      "path": "Assets/DefaultVolumeProfile.asset"
+    },
+    {
+      "file": "materials/CustomMat.30ce79df5d5c5cc16bc481d3f44aa43a.json",
+      "guid": "30ce79df5d5c5cc16bc481d3f44aa43a",
+      "kind": "materials",
+      "main": "2100000",
+      "main_type": "UnityEngine.Material",
+      "path": "Assets/Materials/CustomMat.mat"
+    },
+    {
+      "file": "materials/UrpLitGlass.276ae734428a44c2387a1dc680edc989.json",
+      "guid": "276ae734428a44c2387a1dc680edc989",
+      "kind": "materials",
+      "main": "2100000",
+      "main_type": "UnityEngine.Material",
+      "path": "Assets/Materials/UrpLitGlass.mat"
+    },
+    {
+      "file": "materials/UrpUnlitFlat.0df0967e6fece7fc7b2fa5ff9bd12e1a.json",
+      "guid": "0df0967e6fece7fc7b2fa5ff9bd12e1a",
+      "kind": "materials",
+      "main": "2100000",
+      "main_type": "UnityEngine.Material",
+      "path": "Assets/Materials/UrpUnlitFlat.mat"
+    },
+    {
+      "file": "meshes/Procedural_Meshes.68f6918ac0ccddff286bf17021cd47c6.json",
+      "guid": "68f6918ac0ccddff286bf17021cd47c6",
+      "kind": "meshes",
+      "main": "4300000",
+      "main_type": "UnityEngine.Mesh",
+      "path": "Assets/Meshes/Procedural_Meshes.asset"
+    },
+    {
+      "file": "models/AsymmetricF.f766538e93338fb199409fb2c8115aeb.json",
+      "guid": "f766538e93338fb199409fb2c8115aeb",
+      "kind": "models",
+      "main": "919132149155446097",
+      "main_type": "UnityEngine.GameObject",
+      "path": "Assets/Models/AsymmetricF.fbx"
+    },
+    {
+      "file": "models/ClusterModel.ca2bea71f3a49b4acb6b1eb138d22816.json",
+      "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+      "kind": "models",
+      "main": "919132149155446097",
+      "main_type": "UnityEngine.GameObject",
+      "path": "Assets/Models/ClusterModel.fbx"
+    },
+    {
+      "file": "models/HumanoidHero.6224cd65a8c07673e8e6c3b4f763342d.json",
+      "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+      "kind": "models",
+      "main": "919132149155446097",
+      "main_type": "UnityEngine.GameObject",
+      "path": "Assets/Models/HumanoidHero.fbx"
+    },
+    {
+      "file": "prefabs/ModelWrapper.638df9fb8b3fc3bf68284ca466c73319.json",
+      "guid": "638df9fb8b3fc3bf68284ca466c73319",
+      "kind": "prefabs",
+      "main": "8447645981800848095",
+      "main_type": "UnityEngine.GameObject",
+      "path": "Assets/Prefabs/ModelWrapper.prefab"
+    },
+    {
+      "file": "prefabs/PrefabA.e83404f3382f054da9bd9b5db8a6336e.json",
+      "guid": "e83404f3382f054da9bd9b5db8a6336e",
+      "kind": "prefabs",
+      "main": "8603596301564049613",
+      "main_type": "UnityEngine.GameObject",
+      "path": "Assets/Prefabs/PrefabA.prefab"
+    },
+    {
+      "file": "prefabs/PrefabAVariant.57558cc429b379c339d72a46d48074f5.json",
+      "guid": "57558cc429b379c339d72a46d48074f5",
+      "kind": "prefabs",
+      "main": "2593035008201675932",
+      "main_type": "UnityEngine.GameObject",
+      "path": "Assets/Prefabs/PrefabAVariant.prefab"
+    },
+    {
+      "file": "prefabs/PrefabB.9d943e0678871dd76af18fa54e141652.json",
+      "guid": "9d943e0678871dd76af18fa54e141652",
+      "kind": "prefabs",
+      "main": "5152201662901869929",
+      "main_type": "UnityEngine.GameObject",
+      "path": "Assets/Prefabs/PrefabB.prefab"
+    },
+    {
+      "file": "data/FixtureRenderer.63c0c7da1ca6b63c19ab7bf0db7c7017.json",
+      "guid": "63c0c7da1ca6b63c19ab7bf0db7c7017",
+      "kind": "data",
+      "main": "11400000",
+      "main_type": "UnityEngine.Rendering.Universal.UniversalRendererData",
+      "path": "Assets/Settings/FixtureRenderer.asset"
+    },
+    {
+      "file": "data/FixtureURP.f9b941bc2a63aa6da8897de7b9440774.json",
+      "guid": "f9b941bc2a63aa6da8897de7b9440774",
+      "kind": "data",
+      "main": "11400000",
+      "main_type": "UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset",
+      "path": "Assets/Settings/FixtureURP.asset"
+    },
+    {
+      "file": "textures/Brick.0c9d54ea071845291ace9f05f6eb7cd1.json",
+      "guid": "0c9d54ea071845291ace9f05f6eb7cd1",
+      "kind": "textures",
+      "main": "2800000",
+      "main_type": "UnityEngine.Texture2D",
+      "path": "Assets/Textures/Brick.jpg"
+    },
+    {
+      "file": "textures/Gradient.2f773c6db5bee875f9a4df0cc1db031d.json",
+      "guid": "2f773c6db5bee875f9a4df0cc1db031d",
+      "kind": "textures",
+      "main": "2800000",
+      "main_type": "UnityEngine.Texture2D",
+      "path": "Assets/Textures/Gradient.tga"
+    },
+    {
+      "file": "textures/SheetBig.f2c318c17d8d57c34b6c4f61ba148724.json",
+      "guid": "f2c318c17d8d57c34b6c4f61ba148724",
+      "kind": "textures",
+      "main": "2800000",
+      "main_type": "UnityEngine.Texture2D",
+      "path": "Assets/Textures/SheetBig.png"
+    },
+    {
+      "file": "textures/Sky.f8d6d0759d4bc25ceaf0955773d6ca5f.json",
+      "guid": "f8d6d0759d4bc25ceaf0955773d6ca5f",
+      "kind": "textures",
+      "main": "2800000",
+      "main_type": "UnityEngine.Texture2D",
+      "path": "Assets/Textures/Sky.exr"
+    },
+    {
+      "file": "textures/SpriteSheet.ecfeccd9602a5aba7bbc2a43a8f36b41.json",
+      "guid": "ecfeccd9602a5aba7bbc2a43a8f36b41",
+      "kind": "textures",
+      "main": "2800000",
+      "main_type": "UnityEngine.Texture2D",
+      "path": "Assets/Textures/SpriteSheet.png"
+    },
+    {
+      "file": "data/UniversalRenderPipelineGlobalSettings.ad344972694a2359f8cfce9a4849e248.json",
+      "guid": "ad344972694a2359f8cfce9a4849e248",
+      "kind": "data",
+      "main": "11400000",
+      "main_type": "UnityEngine.Rendering.Universal.UniversalRenderPipelineGlobalSettings",
+      "path": "Assets/UniversalRenderPipelineGlobalSettings.asset"
+    },
+    {
+      "file": "meshes/unity_default_resources.0000000000000000e000000000000000.json",
+      "guid": "0000000000000000e000000000000000",
+      "kind": "meshes",
+      "main": "0",
+      "main_type": "UnityEngine.Object",
+      "path": "Library/unity default resources"
+    },
+    {
+      "file": "textures/PackagePixel.f23e97557bcb61642b126c7359afbe85.json",
+      "guid": "f23e97557bcb61642b126c7359afbe85",
+      "kind": "textures",
+      "main": "2800000",
+      "main_type": "UnityEngine.Texture2D",
+      "path": "Packages/com.trino.fixture-art/Textures/PackagePixel.png"
+    },
+    {
+      "file": "materials/Lit.31321ba15b8f8eb4c954353edc038b1d.json",
+      "guid": "31321ba15b8f8eb4c954353edc038b1d",
+      "kind": "materials",
+      "main": "2100000",
+      "main_type": "UnityEngine.Material",
+      "path": "Packages/com.unity.render-pipelines.universal/Runtime/Materials/Lit.mat"
+    },
+    {
+      "file": "materials/Sprite-Unlit-Default.9dfc825aed78fcd4ba02077103263b40.json",
+      "guid": "9dfc825aed78fcd4ba02077103263b40",
+      "kind": "materials",
+      "main": "2100000",
+      "main_type": "UnityEngine.Material",
+      "path": "Packages/com.unity.render-pipelines.universal/Runtime/Materials/Sprite-Unlit-Default.mat"
+    },
+    {
+      "file": "materials/unity_builtin_extra.0000000000000000f000000000000000.json",
+      "guid": "0000000000000000f000000000000000",
+      "kind": "materials",
+      "main": "0",
+      "main_type": "UnityEngine.Object",
+      "path": "Resources/unity_builtin_extra"
+    }
+  ],
+  "bins": [
+    {
+      "bytes": 408,
+      "hash": "06eef5ba7c804fb40f58797cdcbe0d1a",
+      "kind": "mesh"
+    },
+    {
+      "bytes": 13936,
+      "hash": "3012bbdc2c5c3225f83fb6aafbe4a335",
+      "kind": "mesh"
+    },
+    {
+      "bytes": 1984,
+      "hash": "3dee2b78b025b48f136c29f70d988604",
+      "kind": "clip"
+    },
+    {
+      "bytes": 1264,
+      "hash": "3e6e1277427c0315733ae70e831837e8",
+      "kind": "mesh"
+    },
+    {
+      "bytes": 248,
+      "hash": "3fd128b70f9c15863d961425ed57d31f",
+      "kind": "mesh"
+    },
+    {
+      "bytes": 424,
+      "hash": "435be41bc069de1767debd619ca86903",
+      "kind": "mesh"
+    },
+    {
+      "bytes": 26304,
+      "hash": "4e3cb5fefa3333ba6b04a6a848bd9b9b",
+      "kind": "clip"
+    },
+    {
+      "bytes": 840,
+      "hash": "69761c245b0655b2b552049f4f5b9a44",
+      "kind": "mesh"
+    },
+    {
+      "bytes": 2144,
+      "hash": "6ca1d41b87e1282a58c054ab032d24a6",
+      "kind": "clip"
+    },
+    {
+      "bytes": 312,
+      "hash": "6e941fb04c003c4f90e5caa7dccce9b0",
+      "kind": "mesh"
+    },
+    {
+      "bytes": 1264,
+      "hash": "83efd454992832352b4cb5fa3bba570a",
+      "kind": "mesh"
+    },
+    {
+      "bytes": 1712,
+      "hash": "8c532a4b4997f3204369bc1370da4d4c",
+      "kind": "mesh"
+    },
+    {
+      "bytes": 2624,
+      "hash": "99a1d3e5e3bf499f92f70783e7ea9c3f",
+      "kind": "clip"
+    },
+    {
+      "bytes": 672,
+      "hash": "9f32586bed17d9a3db759d96316f5825",
+      "kind": "mesh"
+    },
+    {
+      "bytes": 26304,
+      "hash": "a4aa5bd7d7eec53f439391aa8de7b29c",
+      "kind": "clip"
+    },
+    {
+      "bytes": 1984,
+      "hash": "a8d3ea3add313c87f41f3e47ec80f9d7",
+      "kind": "clip"
+    },
+    {
+      "bytes": 800,
+      "hash": "cc31ac9040a99a4c8a92ca1bde9e66a8",
+      "kind": "mesh"
+    },
+    {
+      "bytes": 1624,
+      "hash": "d1a92267269b17bd054bd5a2d2a9a2d5",
+      "kind": "clip"
+    },
+    {
+      "bytes": 704,
+      "hash": "d3b51ea92c986f039d734334dbdcc584",
+      "kind": "clip"
+    },
+    {
+      "bytes": 800,
+      "hash": "d91663c7078525def7cae5008be97219",
+      "kind": "mesh"
+    },
+    {
+      "bytes": 2624,
+      "hash": "f320a06da74ea8602200be24df744e3d",
+      "kind": "clip"
+    },
+    {
+      "bytes": 1264,
+      "hash": "ff618ba82ba7f0d14860fb7466ddead6",
+      "kind": "mesh"
+    }
+  ],
+  "build_target": "StandaloneLinux64",
+  "commit": null,
+  "diagnostics": [
+    {
+      "code": "rig_instance_differs",
+      "message": "1 joint(s) of rig Assets/Cases/MutatingRig.prefab#189292110009849438 have no counterpart in its copy (a script changed the hierarchy while the copy woke up): they keep their rest pose",
+      "severity": "warning",
+      "where": "Assets/Cases/CaseBob.anim#7400000"
+    },
+    {
+      "code": "rig_instance_differs",
+      "message": "1 joint(s) of rig Assets/Cases/MutatingRig.prefab#189292110009849438 have no counterpart in its copy (a script changed the hierarchy while the copy woke up): they keep their rest pose",
+      "severity": "warning",
+      "where": "Assets/Cases/CaseOverride.anim#7400000"
+    },
+    {
+      "code": "rig_instance_differs",
+      "message": "1 joint(s) of rig Assets/Cases/MutatingRig.prefab#189292110009849438 have no counterpart in its copy (a script changed the hierarchy while the copy woke up): they keep their rest pose",
+      "severity": "warning",
+      "where": "Assets/Cases/CaseSpin.anim#7400000"
+    },
+    {
+      "code": "missing_reference",
+      "message": "The prefab asset of instance 'DoomedNested (Missing Prefab with guid: 20c4fda7027368187a3976fa18a16f91)' is missing (GUID 20c4fda7027368187a3976fa18a16f91, file id 4596925932307956301): its overrides are in orphan_modifications.",
+      "severity": "warning",
+      "where": "Assets/Cases/HostOfMissing.prefab#-532684689538320762"
+    },
+    {
+      "code": "orphan_override",
+      "message": "11 override(s) of instance 'DoomedNested (Missing Prefab with guid: 20c4fda7027368187a3976fa18a16f91)' name an object or component that is not in its prefab asset any more (m_LocalPosition.x, m_LocalPosition.y, m_LocalPosition.z, ...): kept in orphan_modifications, with no target.",
+      "severity": "warning",
+      "where": "Assets/Cases/HostOfMissing.prefab#-532684689538320762"
+    },
+    {
+      "code": "unweighted_vertex",
+      "message": "1 vertex(es) of mesh 'SkinUnweighted' have no bone influence: their weights are all 0 and they follow no bone",
+      "severity": "warning",
+      "where": "Assets/Cases/SkinMany.asset#6674703427932019443"
+    },
+    {
+      "code": "orphan_override",
+      "message": "5 override(s) of instance 'OrphanInstance' name an object or component that is not in its prefab asset any more (m_Height, m_LocalPosition.y, m_Size.x, ...): kept in orphan_modifications, with no target.",
+      "severity": "warning",
+      "where": "Assets/Scenes/CasesScene.unity#379036945697555783-271396208"
+    },
+    {
+      "code": "missing_reference",
+      "message": "The prefab asset of instance 'DoomedInstanceToo (Missing Prefab with guid: 629a6ae59e6870651b4625284d61de21)' is missing (GUID 629a6ae59e6870651b4625284d61de21, file id 7464024051123647107): its overrides are in orphan_modifications.",
+      "severity": "warning",
+      "where": "Assets/Scenes/CasesScene.unity#761176220-0"
+    },
+    {
+      "code": "orphan_override",
+      "message": "11 override(s) of instance 'DoomedInstanceToo (Missing Prefab with guid: 629a6ae59e6870651b4625284d61de21)' name an object or component that is not in its prefab asset any more (m_LocalPosition.x, m_LocalPosition.y, m_LocalPosition.z, ...): kept in orphan_modifications, with no target.",
+      "severity": "warning",
+      "where": "Assets/Scenes/CasesScene.unity#761176220-0"
+    },
+    {
+      "code": "missing_reference",
+      "message": "The prefab asset of instance 'DoomedInstance (Missing Prefab with guid: 629a6ae59e6870651b4625284d61de21)' is missing (GUID 629a6ae59e6870651b4625284d61de21, file id 7464024051123647107): its overrides are in orphan_modifications.",
+      "severity": "warning",
+      "where": "Assets/Scenes/CasesScene.unity#968287194-0"
+    },
+    {
+      "code": "orphan_override",
+      "message": "11 override(s) of instance 'DoomedInstance (Missing Prefab with guid: 629a6ae59e6870651b4625284d61de21)' name an object or component that is not in its prefab asset any more (m_LocalPosition.x, m_LocalPosition.y, m_LocalPosition.z, ...): kept in orphan_modifications, with no target.",
+      "severity": "warning",
+      "where": "Assets/Scenes/CasesScene.unity#968287194-0"
+    },
+    {
+      "code": "missing_script",
+      "message": "Missing script component on GameObject",
+      "severity": "warning",
+      "where": "Assets/Scenes/FixtureScene.unity#2140106598-0"
+    },
+    {
+      "code": "missing_reference",
+      "message": "Unresolved object reference",
+      "severity": "warning",
+      "where": "Assets/Scenes/FixtureScene.unity#349090068-0"
+    },
+    {
+      "code": "missing_scene",
+      "message": "The Build Settings list this scene as enabled, but its file is not in the project: it is not exported.",
+      "severity": "warning",
+      "where": "Assets/Scenes/RemovedScene.unity"
+    },
+    {
+      "code": "platform_override",
+      "message": "Texture 'Brick' has import settings of its own for the Linux64 platform (max size 64, format Automatic): width, height, format and mip_count are as imported for it.",
+      "severity": "info",
+      "where": "Assets/Textures/Brick.jpg#2800000"
+    }
+  ],
+  "exporter_version": "1.0.0",
+  "external": [
+    {
+      "file_id": "10102",
+      "guid": "0000000000000000e000000000000000",
+      "name": "LegacyRuntime",
+      "path": "Library/unity default resources",
+      "type": "UnityEngine.Font"
+    },
+    {
+      "file_id": "106",
+      "guid": "0000000000000000f000000000000000",
+      "name": "Skybox/Procedural",
+      "path": "Resources/unity_builtin_extra",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "04c410c9937594faa893a11dceb85f7e",
+      "name": "Hidden/Universal Render Pipeline/Sampling",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/Utils/Sampling.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "071e954febf155243a6c81e48f452644",
+      "name": "LDR_LLL1_9",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_9.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "0849e84e3d62649e8882e9d6f056a017",
+      "name": "Hidden/Universal Render Pipeline/ScreenSpaceAmbientOcclusion",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/Utils/ScreenSpaceAmbientOcclusion.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "08b2b5fb307b0d249860612774a987da",
+      "name": "OccluderDepthPyramidKernels",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/RenderPipelineResources/GPUDriven/OccluderDepthPyramidKernels.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "0951de5992461754fa73650732c4954c",
+      "name": "ProbeVolumeUploadData",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/Lighting/ProbeVolume/ProbeVolumeUploadData.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "11500000",
+      "guid": "0b2db86121404754db890f4c8dfe81b2",
+      "name": "Bloom",
+      "path": "Packages/com.unity.render-pipelines.universal/Runtime/Overrides/Bloom.cs",
+      "type": "UnityEditor.MonoScript"
+    },
+    {
+      "file_id": "11500000",
+      "guid": "0cd44c1031e13a943bb63640046fad76",
+      "name": "CanvasScaler",
+      "path": "Packages/com.unity.ugui/Runtime/UGUI/UI/Core/Layout/CanvasScaler.cs",
+      "type": "UnityEditor.MonoScript"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "0e9d5a909a1f7e84882a534d0d11e49f",
+      "name": "Universal Render Pipeline/Autodesk Interactive/AutodeskInteractive",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/AutodeskInteractive/AutodeskInteractive.shadergraph",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "0f4122b9a743b744abe2fb6a0a88868b",
+      "name": "Universal Render Pipeline/Nature/SpeedTree7",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/Nature/SpeedTree7.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "1097e90e1306e26439701489f391a6c0",
+      "name": "Medium01",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/FilmGrain/Medium01.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "10b6c6d22e73dea46a8ab36b6eebd629",
+      "name": "LDR_LLL1_23",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_23.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "1121bb4e615ca3c48b214e79e841e823",
+      "name": "Hidden/Universal Render Pipeline/Stop NaN",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/PostProcessing/StopNaN.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "1134690bf9216164dbc75050e35b7900",
+      "name": "LDR_LLL1_2",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_2.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "12dc59547ea167a4ab435097dd0f9add",
+      "name": "Hidden/CoreSRP/CoreCopy",
+      "path": "Packages/com.unity.render-pipelines.core/Shaders/CoreCopy.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "13c02b14c4d048fa9653293d54f6e0e1",
+      "name": "Universal Render Pipeline/2D/Sprite-Unlit-Default",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/2D/Sprite-Unlit-Default.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "14381521ff11cb74abe3fe65401c23be",
+      "name": "LDR_LLL1_17",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_17.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "2100000",
+      "guid": "15d0c3709176029428a0da2f8cecf0b5",
+      "name": "SpriteMask-Default",
+      "path": "Packages/com.unity.render-pipelines.universal/Runtime/Materials/SpriteMask-Default.mat",
+      "type": "UnityEngine.Material"
+    },
+    {
+      "file_id": "11500000",
+      "guid": "172515602e62fb746b5d573b38a5fe58",
+      "name": "Volume",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/Volume/Volume.cs",
+      "type": "UnityEditor.MonoScript"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "179f794063d2a66478e6e726f84a65bc",
+      "name": "LDR_LLL1_31",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_31.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "19349a0f9a7ed4c48a27445bcf92e5e1",
+      "name": "Hidden/Shadow2DShadowGeometry",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/2D/Shadow2D-Shadow-Geometry.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "1ad53a96b58d3c3488dde4f14db1aaeb",
+      "name": "CopyPositions",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/UnifiedRayTracing/Compute/RadeonRays/kernels/CopyPositions.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "1b95b5dcf48d1914c9e1e7405c7660e3",
+      "name": "CopyBuffer",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/UnifiedRayTracing/Common/Utilities/CopyBuffer.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "1c3c6d69a645b804fa232004b96b7ad3",
+      "name": "LDR_LLL1_25",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_25.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "1edcd131364091c46a17cbff0b1de97a",
+      "name": "Hidden/Universal Render Pipeline/CameraMotionBlur",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/PostProcessing/CameraMotionBlur.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "-3555484719484374845",
+      "guid": "20be25aac4e22ee49a7db76fb3df6de2",
+      "name": "ProbeSamplingDebugMesh",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/Debug/ProbeSamplingDebugMesh.fbx",
+      "type": "UnityEngine.Mesh"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "222cce62363a44a380c36bf03b392608",
+      "name": "Hidden/Universal Render Pipeline/ClusterDeferred",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/Utils/ClusterDeferred.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "26a413214480ef144b2915d6ff4d0beb",
+      "name": "DebugFont",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/DebugFont.tga",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "11500000",
+      "guid": "2888e092af17cf9f694d591aa8669688",
+      "name": "FixtureConfig",
+      "path": "Assets/Scripts/FixtureConfig.cs",
+      "type": "UnityEditor.MonoScript"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "29868e73b638e48ca99a19ea58c48d90",
+      "name": "Hidden/TerrainEngine/Details/UniversalPipeline/BillboardWavingDoublePass",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/Terrain/WavingGrassBillboard.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "2a567b9b2733f8d47a700c3c85bed75b",
+      "name": "InstanceTransformUpdateKernels",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/RenderPipelineResources/GPUDriven/InstanceTransformUpdateKernels.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "2aed67ad60045d54ba3a00c91e2d2631",
+      "name": "Hidden/Universal Render Pipeline/BokehDepthOfField",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/PostProcessing/BokehDepthOfField.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "2ca97df9d1801e84a8a8f2c53cb744f0",
+      "name": "LDR_LLL1_4",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_4.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "2d70cd6be91bd7843a39a54b51c15b13",
+      "name": "build_hlbvh",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/UnifiedRayTracing/Compute/RadeonRays/kernels/build_hlbvh.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "11500000",
+      "guid": "2ec995e51a6e251468d2a3fd8a686257",
+      "name": "UniversalRenderPipelineGlobalSettings",
+      "path": "Packages/com.unity.render-pipelines.universal/Runtime/UniversalRenderPipelineGlobalSettings.cs",
+      "type": "UnityEditor.MonoScript"
+    },
+    {
+      "file_id": "2100000",
+      "guid": "31321ba15b8f8eb4c954353edc038b1d",
+      "name": "Lit",
+      "path": "Packages/com.unity.render-pipelines.universal/Runtime/Materials/Lit.mat",
+      "type": "UnityEngine.Material"
+    },
+    {
+      "file_id": "2100000",
+      "guid": "31d0dcc6f2dd4e4408d18036a2c93862",
+      "name": "Decal",
+      "path": "Packages/com.unity.render-pipelines.universal/Runtime/Materials/Decal.mat",
+      "type": "UnityEngine.Material"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "3302065f671a8450b82c9ddf07426f3a",
+      "name": "LDR_LLL1_5",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise256/LDR_LLL1_5.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "33be2e9a5506b2843bdb2bdff9cad5e1",
+      "name": "StpSetup",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/STP/StpSetup.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "36f118343fc974119bee3d09e2111500",
+      "name": "LDR_LLL1_0",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise256/LDR_LLL1_0.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "3923900e2b41b5e47bc25bfdcbcdc9e6",
+      "name": "StpTaa",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/STP/StpTaa.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "39451254daebd6d40b52899c1f1c0c1b",
+      "name": "LDR_LLL1_6",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_6.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "3a80877c579b9144ebdcc6d923bca303",
+      "name": "Hidden/Core/ProbeVolumeFragmentationDebug",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/Debug/ProbeVolumeFragmentationDebug.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "3b21275fd12d65f49babb5286f040f2d",
+      "name": "Hidden/Core/ProbeVolumeDebug",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/Debug/ProbeVolumeDebug.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "3f6c848ca3d7bca4bbe846546ac701a1",
+      "name": "Hidden/Light2D",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/2D/Light2D.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "4431b1f1f743fbf4eb310a967890cbea",
+      "name": "Hidden/Universal Render Pipeline/XR/XROcclusionMesh",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/XR/XROcclusionMesh.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "44fc62292b65ab04eabcf310e799ccf6",
+      "name": "Hidden/Shadow2DShadowSprite",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/2D/Shadow2D-Shadow-Sprite.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "47a45908f6db0cb44a0d5e961143afec",
+      "name": "LDR_LLL1_14",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_14.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "4b7b083e6b6734e8bb2838b0b50a0bc8",
+      "name": "LDR_LLL1_1",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise256/LDR_LLL1_1.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "4d6d5de35fa45ef4a92119397a045cc9",
+      "name": "block_scan",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/UnifiedRayTracing/Compute/RadeonRays/kernels/block_scan.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "4dcc0502f8586f941b5c4a66717205e8",
+      "name": "LDR_LLL1_15",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_15.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "4e034cc8ea2635c4e9f063e5ddc7ea7a",
+      "name": "block_reduce_part",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/UnifiedRayTracing/Compute/RadeonRays/kernels/block_reduce_part.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "510a2f57334933e4a8dbabe4c30204e4",
+      "name": "Medium05",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/FilmGrain/Medium05.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "51eee22c2a633ef4aada830eed57c3fd",
+      "name": "SearchTex",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/SMAA/SearchTex.tga",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "53626a513ea68ce47b59dc1299fe3959",
+      "name": "ProbeVolumeSamplingDebugPositionNormal",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/Debug/ProbeVolumeSamplingDebugPositionNormal.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "53864816eb00f2343b60e1a2c5a262ef",
+      "name": "InstanceDataBufferUploadKernels",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/RenderPipelineResources/GPUDriven/InstanceDataBufferUploadKernels.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "562b7ae4f629f144aa97780546fce7c6",
+      "name": "Hidden/Universal Render Pipeline/Edge Adaptive Spatial Upsampling",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/PostProcessing/EdgeAdaptiveSpatialUpsampling.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "56641cb88dcb31a4398a4997ef7a7a8c",
+      "name": "restructure_bvh",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/UnifiedRayTracing/Compute/RadeonRays/kernels/restructure_bvh.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "56a77a3e8d64f47b6afe9e3c95cb57d5",
+      "name": "LDR_LLL1_6",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise256/LDR_LLL1_6.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "573620ae32aec764abd4d728906d2587",
+      "name": "Hidden/Universal/HDRDebugView",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/Debug/HDRDebugView.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2100000",
+      "guid": "594ea882c5a793440b60ff72d896021e",
+      "name": "TerrainLit",
+      "path": "Packages/com.unity.render-pipelines.universal/Runtime/Materials/TerrainLit.mat",
+      "type": "UnityEngine.Material"
+    },
+    {
+      "file_id": "-5126288278712620388",
+      "guid": "5a2a534753fbdb44e96c3c78b5a6999d",
+      "name": "DynamicGISkyOcclusion",
+      "path": "Packages/com.unity.render-pipelines.core/Editor/Lighting/ProbeVolume/DynamicGI/DynamicGISkyOcclusion.urtshader",
+      "type": "UnityEngine.Rendering.RayTracingShader"
+    },
+    {
+      "file_id": "-6772857160820960102",
+      "guid": "5a2a534753fbdb44e96c3c78b5a6999d",
+      "name": "DynamicGISkyOcclusion",
+      "path": "Packages/com.unity.render-pipelines.core/Editor/Lighting/ProbeVolume/DynamicGI/DynamicGISkyOcclusion.urtshader",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "5c81372d981403744adbdda4433c9c11",
+      "name": "Universal Render Pipeline/Autodesk Interactive/AutodeskInteractiveTransparent",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/AutodeskInteractive/AutodeskInteractiveTransparent.shadergraph",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "5cdee82a77d13994f83b8fdabed7c301",
+      "name": "Large02",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/FilmGrain/Large02.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "5e7134d6e63e0bc47a1dd2669cedb379",
+      "name": "Hidden/Universal Render Pipeline/GaussianDepthOfField",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/PostProcessing/GaussianDepthOfField.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "5f1864addb451f54bae8c86d230f736e",
+      "name": "Hidden/Universal Render Pipeline/Bloom",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/PostProcessing/Bloom.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "11500000",
+      "guid": "5f7201a12d95ffc409449d95f23cf332",
+      "name": "Text",
+      "path": "Packages/com.unity.ugui/Runtime/UGUI/UI/Core/Text.cs",
+      "type": "UnityEditor.MonoScript"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "6196f34ed825db14b81fb3eb0ea8d931",
+      "name": "ProbeVolumeUploadDataL2",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/Lighting/ProbeVolume/ProbeVolumeUploadDataL2.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "620b55b8040a88d468e94abe55bed5ba",
+      "name": "Hidden/Core/VrsVisualization",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/Vrs/Shaders/VrsVisualization.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "63eaba0ebfb82cc43bde059b4a8c65f6",
+      "name": "Hidden/Universal Render Pipeline/SubpixelMorphologicalAntialiasing",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/PostProcessing/SubpixelMorphologicalAntialiasing.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "11500000",
+      "guid": "6500a831b9d965211b1fc18173b9686f",
+      "name": "FixtureBehaviour",
+      "path": "Assets/Scripts/FixtureBehaviour.cs",
+      "type": "UnityEditor.MonoScript"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "650dd9526735d5b46b79224bc6e94025",
+      "name": "Universal Render Pipeline/Unlit",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/Unlit.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "654c582f7f8a5a14dbd7d119cbde215d",
+      "name": "Thin01",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/FilmGrain/Thin01.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "65df88701913c224d95fc554db28381a",
+      "name": "Hidden/Universal Render Pipeline/LutBuilderLdr",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/PostProcessing/LutBuilderLdr.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "6bb382f7de370af41b775f54182e491d",
+      "name": "ProbeVolumeCellDilation",
+      "path": "Packages/com.unity.render-pipelines.core/Editor/Lighting/ProbeVolume/ProbeVolumeCellDilation.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "6cda457ac28612740adb23da5d39ea92",
+      "name": "Hidden/Universal Render Pipeline/LensFlareDataDriven",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/PostProcessing/LensFlareDataDriven.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "701880fecb344ea4c9cd0db3407ab287",
+      "name": "Hidden/Universal Render Pipeline/LensFlareScreenSpace",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/PostProcessing/LensFlareScreenSpace.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "73fe53b428c5b3440b7e87ee830b608a",
+      "name": "ProbeVolumeNumbersDisplayTex",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/Debug/ProbeVolumeNumbersDisplayTex.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "77774d9009bb81447b048c907d4c6273",
+      "name": "Hidden/Shadow2DUnshadowGeometry",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/2D/Shadow2D-Unshadow-Geometry.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "7ce2118f74614a94aa8a0cdf2e6062c3",
+      "name": "LDR_LLL1_3",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_3.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "80aa867ac363ac043847b06ad71604cd",
+      "name": "Universal Render Pipeline/Autodesk Interactive/AutodeskInteractiveMasked",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/AutodeskInteractive/AutodeskInteractiveMasked.shadergraph",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "81200413a40918d4d8702e94db29911c",
+      "name": "LDR_LLL1_0",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_0.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "8670f7ce4b60cef43bed36148aa1b0a2",
+      "name": "bit_histogram",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/UnifiedRayTracing/Compute/RadeonRays/kernels/bit_histogram.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "896d9004736809c4fb5973b7c12eb8b9",
+      "name": "LDR_LLL1_30",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_30.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "8c3ee818f2efa514c889881ccb2e95a2",
+      "name": "Hidden/Universal Render Pipeline/StencilDitherMaskSeed",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/Utils/StencilDitherMaskSeed.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "92ec88e5662c6e7828674d997587aaaa",
+      "name": "TrinoFixture/SimpleCustom",
+      "path": "Assets/Shaders/SimpleCustom.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "933532a4fcc9baf4fa0491de14d08ed7",
+      "name": "Universal Render Pipeline/Lit",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/Lit.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "93446b5c5339d4f00b85c159e1159b7c",
+      "name": "Hidden/Universal/CoreBlit",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/Utils/CoreBlit.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2100000",
+      "guid": "9452ae1262a74094f8a68013fbcd1834",
+      "name": "Mesh2D-Lit-Default",
+      "path": "Packages/com.unity.render-pipelines.universal/Runtime/Materials/Mesh2D-Lit-Default.mat",
+      "type": "UnityEngine.Material"
+    },
+    {
+      "file_id": "-5126288278712620388",
+      "guid": "94a070d33e408384bafc1dea4a565df9",
+      "name": "TraceRenderingLayerMask",
+      "path": "Packages/com.unity.render-pipelines.core/Editor/Lighting/ProbeVolume/RenderingLayerMask/TraceRenderingLayerMask.urtshader",
+      "type": "UnityEngine.Rendering.RayTracingShader"
+    },
+    {
+      "file_id": "-6772857160820960102",
+      "guid": "94a070d33e408384bafc1dea4a565df9",
+      "name": "TraceRenderingLayerMask",
+      "path": "Packages/com.unity.render-pipelines.core/Editor/Lighting/ProbeVolume/RenderingLayerMask/TraceRenderingLayerMask.urtshader",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "96aaab9cc247d0b4c98132159688c1af",
+      "name": "LDR_LLL1_10",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_10.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "98e3d58cae7210c4786f67f504c9e899",
+      "name": "GeometryPoolKernels",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/UnifiedRayTracing/Common/GeometryPool/GeometryPoolKernels.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "-6465566751694194690",
+      "guid": "9920c1f1781549a46ba081a2a15a16ec",
+      "name": "Universal Render Pipeline/Nature/SpeedTree8_PBRLit",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/Nature/SpeedTree8_PBRLit.shadergraph",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "9930fb4528622b34687b00bbe6883de7",
+      "name": "Medium03",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/FilmGrain/Medium03.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "9c70c1a35ff15f340b38ea84842358bf",
+      "name": "Hidden/Universal Render Pipeline/TemporalAA",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/PostProcessing/TemporalAA.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "9d92991794bb5864c8085468b97aa067",
+      "name": "LDR_LLL1_16",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_16.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "2100000",
+      "guid": "9dfc825aed78fcd4ba02077103263b40",
+      "name": "Sprite-Unlit-Default",
+      "path": "Packages/com.unity.render-pipelines.universal/Runtime/Materials/Sprite-Unlit-Default.mat",
+      "type": "UnityEngine.Material"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "a15b78cf8ca26ca4fb2090293153c62c",
+      "name": "Hidden/Universal Render Pipeline/PaniniProjection",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/PostProcessing/PaniniProjection.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "a2eaeefdac4637a44b734e85b7be9186",
+      "name": "scatter",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/UnifiedRayTracing/Compute/RadeonRays/kernels/scatter.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "a2ec5cbf5a9b64345ad3fab0912ddf7b",
+      "name": "LDR_LLL1_24",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_24.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "a3f7b8c99de28a94684cb1daebeccf5d",
+      "name": "ProbeVolumeBlendStates",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/Lighting/ProbeVolume/ProbeVolumeBlendStates.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "a679dba8ec4d9ce45884a270b0e22dda",
+      "name": "StpPreTaa",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/STP/StpPreTaa.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "a89bee29cffa951418fc1e2da94d1959",
+      "name": "Hidden/Universal/BlitHDROverlay",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/Utils/BlitHDROverlay.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2100000",
+      "guid": "a97c105638bdf8b4a8650670310a4cd3",
+      "name": "Sprite-Lit-Default",
+      "path": "Packages/com.unity.render-pipelines.universal/Runtime/Materials/Sprite-Lit-Default.mat",
+      "type": "UnityEngine.Material"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "b23e766bcf50ca4438ef186b174557df",
+      "name": "OcclusionCullingDebug",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/RenderPipelineResources/GPUDriven/OcclusionCullingDebug.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "b3c92426a88625841ab15ca6a7917248",
+      "name": "Hidden/Core/DebugOccluder",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/RenderPipelineResources/GPUDriven/DebugOccluder.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "b4db8180660810945bf8d55ab44352ad",
+      "name": "Medium06",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/FilmGrain/Medium06.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "bb86f1f0af829fd45b2ebddda1245c22",
+      "name": "ProbeVolumeSubdivide",
+      "path": "Packages/com.unity.render-pipelines.core/Editor/Lighting/ProbeVolume/ProbeVolumeSubdivide.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "bd9e8c758250ef449a4b4bfaad7a2133",
+      "name": "Medium04",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/FilmGrain/Medium04.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "11500000",
+      "guid": "bf2edee5c58d82540a51f03df9d42094",
+      "name": "UniversalRenderPipelineAsset",
+      "path": "Packages/com.unity.render-pipelines.universal/Runtime/Data/UniversalRenderPipelineAsset.cs",
+      "type": "UnityEditor.MonoScript"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "bf54e6528c79a224e96346799064c393",
+      "name": "Hidden/Core/ProbeVolumeSamplingDebug",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/Debug/ProbeVolumeSamplingDebug.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "bfed3e498947fcb4890b7f40f54d85b9",
+      "name": "LDR_LLL1_12",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_12.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "c06cc21c692f94f5fb5206247191eeee",
+      "name": "LDR_LLL1_2",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise256/LDR_LLL1_2.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "c49e63ed1bbcb334780a3bd19dfed403",
+      "name": "Hidden/Universal Render Pipeline/FinalPost",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/PostProcessing/FinalPost.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "c56b7e0d4c7cb484e959caeeedae9bbf",
+      "name": "Hidden/Universal Render Pipeline/CameraMotionVectors",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/CameraMotionVectors.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "c8b6a681c7b4e2e4785ffab093907f9e",
+      "name": "Hidden/ProbeVolume/VoxelizeScene",
+      "path": "Packages/com.unity.render-pipelines.core/Editor/Lighting/ProbeVolume/VoxelizeScene.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "c94ad916058dff743b0f1c969ddbe660",
+      "name": "LDR_LLL1_7",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_7.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "c989e1ed85cf7154caa922fec53e6af6",
+      "name": "LDR_LLL1_27",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_27.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "c9bd74624d8070f429e3f46d161f9204",
+      "name": "LDR_LLL1_20",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_20.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "cacb30de6c40c7444bbc78cb0a81fd2a",
+      "name": "VrsTexture",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/Vrs/Shaders/VrsTexture.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "cb76dd40fa7654f9587f6a344f125c9a",
+      "name": "LDR_LLL1_3",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise256/LDR_LLL1_3.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "-6465566751694194690",
+      "guid": "cbd3e1cc4ae141c42a30e33b4d666a61",
+      "name": "Universal Render Pipeline/Nature/SpeedTree9_URP",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/Nature/SpeedTree9_URP.shadergraph",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "ce09d4a80b88c5a4eb9768fab4f1ee00",
+      "name": "Hidden/ShadowProjected2D",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/2D/Shadow2D-Projected.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "cf852408f2e174538bcd9b7fda1c5ae7",
+      "name": "Hidden/Universal Render Pipeline/Debug/DebugReplacement",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/Debug/DebugReplacement.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "11500000",
+      "guid": "d0353a89b1f911e48b9e16bdc9f2e058",
+      "name": "AssetVersion",
+      "path": "Packages/com.unity.render-pipelines.universal/Editor/AssetVersion.cs",
+      "type": "UnityEditor.MonoScript"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "d104b2fc1ca6445babb8e90b0758136b",
+      "name": "Hidden/Universal/CoreBlitColorAndDepth",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/Utils/CoreBlitColorAndDepth.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "d18a24d7b4ed50f4387993566d9d3ae2",
+      "name": "LDR_LLL1_26",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_26.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "d1f1048909d55cd4fa1126ab998f617e",
+      "name": "AreaTex",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/SMAA/AreaTex.tga",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "d36f0fe53425e08499a2333cf423634c",
+      "name": "LDR_LLL1_18",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_18.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "d3f0849180c2d0944bc71060693df100",
+      "name": "Hidden/Core/DebugOcclusionTest",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/RenderPipelineResources/GPUDriven/DebugOcclusionTest.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "d4044ea2490d63b43aa1765f8efbf8a9",
+      "name": "LDR_LLL1_19",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_19.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "d50c5e07c9911a74982bddf7f3075e7b",
+      "name": "LDR_LLL1_1",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_1.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "d512512f4af60a442ab3458489412954",
+      "name": "LDR_LLL1_13",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_13.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "d5a307c014552314b9f560906d708772",
+      "name": "Hidden/Universal Render Pipeline/XR/XRMirrorView",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/XR/XRMirrorView.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "d5c9b274310e5524ebe32a4e4da3df1f",
+      "name": "LDR_LLL1_21",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_21.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "d6dae50ee9e1bfa4db75f19f99355220",
+      "name": "Hidden/Universal Render Pipeline/CopyDepth",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/Utils/CopyDepth.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "11500000",
+      "guid": "d7fd9488000d3734a9e00ee676215985",
+      "name": "VolumeProfile",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/Volume/VolumeProfile.cs",
+      "type": "UnityEditor.MonoScript"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "db8bd7436dc2c5f4c92655307d198381",
+      "name": "Hidden/Core/ProbeVolumeOffsetDebug",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/Debug/ProbeVolumeOffsetDebug.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "11500000",
+      "guid": "dc42784cf147c0c48a680349fa168899",
+      "name": "GraphicRaycaster",
+      "path": "Packages/com.unity.ugui/Runtime/UGUI/UI/Core/GraphicRaycaster.cs",
+      "type": "UnityEditor.MonoScript"
+    },
+    {
+      "file_id": "11500000",
+      "guid": "dc8cbd30b329d5d6abf9d1b7feb438b0",
+      "name": "FixtureStateBehaviour",
+      "path": "Assets/Scripts/FixtureStateBehaviour.cs",
+      "type": "UnityEditor.MonoScript"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "dd77ffd079630404e879388999033049",
+      "name": "Thin02",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/FilmGrain/Thin02.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "de02b375720b5c445afe83cd483bedf3",
+      "name": "Hidden/Shadow2DUnshadowSprite",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/2D/Shadow2D-Unshadow-Sprite.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "11500000",
+      "guid": "de640fe3d0db1804a85f9fc8f5cadab6",
+      "name": "UniversalRendererData",
+      "path": "Packages/com.unity.render-pipelines.universal/Runtime/UniversalRendererData.cs",
+      "type": "UnityEditor.MonoScript"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "e32226222ff144b24bf3a5a451de54bc",
+      "name": "LDR_LLL1_4",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise256/LDR_LLL1_4.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "e3d24661c1e055f45a7560c033dbb837",
+      "name": "LDR_LLL1_0",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise64/L/LDR_LLL1_0.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "e507fdfead5ca47e8b9a768b51c291a1",
+      "name": "Hidden/TerrainEngine/Details/UniversalPipeline/WavingDoublePass",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/Terrain/WavingGrass.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "e63eef8f54aa9dc4da9a5ac094b503b5",
+      "name": "LDR_LLL1_5",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_5.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "e6e9a19c3678ded42a3bc431ebef7dbd",
+      "name": "Hidden/Universal Render Pipeline/FallbackError",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/Utils/FallbackError.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "e7857e9d0c934dc4f83f270f8447b006",
+      "name": "Hidden/Universal Render Pipeline/UberPost",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/PostProcessing/UberPost.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2100000",
+      "guid": "e823cd5b5d27c0f4b8256e7c12ee3e6d",
+      "name": "ParticlesUnlit",
+      "path": "Packages/com.unity.render-pipelines.universal/Runtime/Materials/ParticlesUnlit.mat",
+      "type": "UnityEngine.Material"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "e8ee25143a34b8c4388709ea947055d1",
+      "name": "Hidden/Universal Render Pipeline/Scaling Setup",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/PostProcessing/ScalingSetup.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "e9155b26e1bc55942a41e518703fe304",
+      "name": "Hidden/Universal Render Pipeline/StencilDeferred",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/Utils/StencilDeferred.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "11500000",
+      "guid": "e938a3d75a0bd088b9f81c878fa3a8d6",
+      "name": "FixtureRigMutator",
+      "path": "Assets/Scripts/FixtureRigMutator.cs",
+      "type": "UnityEditor.MonoScript"
+    },
+    {
+      "file_id": "11500000",
+      "guid": "e9618fb9809bf3480b0098c610204793",
+      "name": "FixtureMarker",
+      "path": "Assets/Scripts/FixtureMarker.cs",
+      "type": "UnityEditor.MonoScript"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "ec9fec698a3456d4fb18cf8bacb7a2bc",
+      "name": "Hidden/Universal Render Pipeline/LutBuilderHdr",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/PostProcessing/LutBuilderHdr.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "ed5ea7ce59ca8ec4f9f14bf470a30f35",
+      "name": "LDR_LLL1_8",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_8.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "11400000",
+      "guid": "eda47df5b85f4f249abf7abd73db2cb2",
+      "name": "DefaultVolumeProfile",
+      "path": "Packages/com.unity.render-pipelines.universal/Editor/Volume/DefaultVolumeProfile.asset",
+      "type": "UnityEngine.Rendering.VolumeProfile"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "f056d8bd2a1c7e44e9729144b4c70395",
+      "name": "Hidden/Universal Render Pipeline/DBufferClear",
+      "path": "Packages/com.unity.render-pipelines.universal/Runtime/Decal/DBuffer/DBufferClear.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "f0b67500f7fad3b4c9f2b13e8f41ba6e",
+      "name": "Medium02",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/FilmGrain/Medium02.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "f6783ab646d374f94b199774402a5144",
+      "name": "Hidden/TerrainEngine/Details/UniversalPipeline/Vertexlit",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/Terrain/TerrainDetailLit.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "f69770e54f2823f43badf77916acad83",
+      "name": "LDR_LLL1_22",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_22.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "f6d223acabc2f974795a5a7864b50e6c",
+      "name": "InstanceOcclusionCullingKernels",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/RenderPipelineResources/GPUDriven/InstanceOcclusionCullingKernels.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "f89aac1e4f84468418fe30e611dff395",
+      "name": "Hidden/Universal Render Pipeline/XR/XRMotionVector",
+      "path": "Packages/com.unity.render-pipelines.universal/Shaders/XR/XRMotionVector.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "f984aeb540ded8b4fbb8a2047ab5b2e2",
+      "name": "InstanceDataBufferCopyKernels",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/RenderPipelineResources/GPUDriven/InstanceDataBufferCopyKernels.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "f9ee4ed84c1d10c49aabb9b210b0fc44",
+      "name": "BayerMatrix",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BayerMatrix.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "fa042edbfc40fbd4bad0ab9d505b1223",
+      "name": "LDR_LLL1_29",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_29.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "fc3fa8f108657e14486697c9a84ccfc5",
+      "name": "LDR_LLL1_11",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_11.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "fd2fd78b392986e42a12df2177d3b89c",
+      "name": "Large01",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/FilmGrain/Large01.png",
+      "type": "UnityEngine.Texture2D"
+    },
+    {
+      "file_id": "7200000",
+      "guid": "fde76746e4fd0ed418c224f6b4084114",
+      "name": "InstanceWindDataUpdateKernels",
+      "path": "Packages/com.unity.render-pipelines.core/Runtime/RenderPipelineResources/GPUDriven/InstanceWindDataUpdateKernels.compute",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "4800000",
+      "guid": "fe4f13c1004a07d4ea1e30bfd0326d9e",
+      "name": "OnTileUberPost",
+      "path": "Packages/com.unity.render-pipelines.universal/Runtime/RendererFeatures/OnTileUberPost.shader",
+      "type": "UnityEngine.Shader"
+    },
+    {
+      "file_id": "11500000",
+      "guid": "fe87c0e1cc204ed48ad3b37840f39efc",
+      "name": "Image",
+      "path": "Packages/com.unity.ugui/Runtime/UGUI/UI/Core/Image.cs",
+      "type": "UnityEditor.MonoScript"
+    },
+    {
+      "file_id": "-5126288278712620388",
+      "guid": "ff2cbab5da58bf04d82c5f34037ed123",
+      "name": "TraceVirtualOffset",
+      "path": "Packages/com.unity.render-pipelines.core/Editor/Lighting/ProbeVolume/VirtualOffset/TraceVirtualOffset.urtshader",
+      "type": "UnityEngine.Rendering.RayTracingShader"
+    },
+    {
+      "file_id": "-6772857160820960102",
+      "guid": "ff2cbab5da58bf04d82c5f34037ed123",
+      "name": "TraceVirtualOffset",
+      "path": "Packages/com.unity.render-pipelines.core/Editor/Lighting/ProbeVolume/VirtualOffset/TraceVirtualOffset.urtshader",
+      "type": "UnityEngine.ComputeShader"
+    },
+    {
+      "file_id": "2800000",
+      "guid": "ff47e5a0f105eb34883b973e51f4db62",
+      "name": "LDR_LLL1_28",
+      "path": "Packages/com.unity.render-pipelines.universal/Textures/BlueNoise16/L/LDR_LLL1_28.png",
+      "type": "UnityEngine.Texture2D"
+    }
+  ],
+  "format": "trino-unity-export",
+  "format_revision": 0,
+  "format_version": 2,
+  "product_name": "TrinoUnityFixture",
+  "roots": ["Assets"],
+  "scenes": [
+    {
+      "build_index": 0,
+      "file": "scenes/FixtureScene.380854f79493cbf658e7b539377dad42.json",
+      "guid": "380854f79493cbf658e7b539377dad42",
+      "name": "FixtureScene",
+      "path": "Assets/Scenes/FixtureScene.unity"
+    },
+    {
+      "build_index": 1,
+      "file": "scenes/CasesScene.bd38884f442255f5bbe70859f207a0c0.json",
+      "guid": "bd38884f442255f5bbe70859f207a0c0",
+      "name": "CasesScene",
+      "path": "Assets/Scenes/CasesScene.unity"
+    }
+  ],
+  "unity_version": "6000.3.24f1"
+}

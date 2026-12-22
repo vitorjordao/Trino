@@ -1,0 +1,4428 @@
+{
+  "guid": "bd38884f442255f5bbe70859f207a0c0",
+  "importer": "DefaultImporter",
+  "kind": "scenes",
+  "lighting": null,
+  "objects": [
+    {
+      "components": [
+        {
+          "fields": [
+            {
+              "kind": "string",
+              "name": "note",
+              "type": "string",
+              "value": "override"
+            }
+          ],
+          "id": "5134267627316197597-271396208",
+          "kind": "script",
+          "script": {
+            "assembly": "Assembly-CSharp",
+            "class": "Trino.Fixture.FixtureMarker",
+            "file_id": "11500000",
+            "guid": "e9618fb9809bf3480b0098c610204793",
+            "path": "Assets/Scripts/FixtureMarker.cs"
+          },
+          "source": "5134267627316197597",
+          "type": "Trino.Fixture.FixtureMarker"
+        }
+      ],
+      "id": "379036945697555783-271396208",
+      "instance": {
+        "added_components": [],
+        "added_objects": [],
+        "asset": {
+          "file_id": "379036945697555783",
+          "guid": "0db523b4b5bd46c0c8e900d488e9d461",
+          "type": "UnityEngine.GameObject"
+        },
+        "asset_kind": "prefab",
+        "modifications": [
+          {
+            "object": null,
+            "property": "m_Name",
+            "target": {
+              "file_id": "379036945697555783",
+              "guid": "0db523b4b5bd46c0c8e900d488e9d461",
+              "type": "UnityEngine.GameObject"
+            },
+            "target_path": "",
+            "value": "OrphanInstance"
+          },
+          {
+            "object": null,
+            "property": "m_Radius",
+            "target": {
+              "file_id": "1188675539695972499",
+              "guid": "0db523b4b5bd46c0c8e900d488e9d461",
+              "type": "UnityEngine.SphereCollider"
+            },
+            "target_path": "Part",
+            "value": "0.9"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.x",
+            "target": {
+              "file_id": "379036945697555783",
+              "guid": "0db523b4b5bd46c0c8e900d488e9d461",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.y",
+            "target": {
+              "file_id": "379036945697555783",
+              "guid": "0db523b4b5bd46c0c8e900d488e9d461",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.z",
+            "target": {
+              "file_id": "379036945697555783",
+              "guid": "0db523b4b5bd46c0c8e900d488e9d461",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.w",
+            "target": {
+              "file_id": "379036945697555783",
+              "guid": "0db523b4b5bd46c0c8e900d488e9d461",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "1"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.x",
+            "target": {
+              "file_id": "379036945697555783",
+              "guid": "0db523b4b5bd46c0c8e900d488e9d461",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.y",
+            "target": {
+              "file_id": "379036945697555783",
+              "guid": "0db523b4b5bd46c0c8e900d488e9d461",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.z",
+            "target": {
+              "file_id": "379036945697555783",
+              "guid": "0db523b4b5bd46c0c8e900d488e9d461",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.x",
+            "target": {
+              "file_id": "379036945697555783",
+              "guid": "0db523b4b5bd46c0c8e900d488e9d461",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.y",
+            "target": {
+              "file_id": "379036945697555783",
+              "guid": "0db523b4b5bd46c0c8e900d488e9d461",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.z",
+            "target": {
+              "file_id": "379036945697555783",
+              "guid": "0db523b4b5bd46c0c8e900d488e9d461",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "note",
+            "target": {
+              "file_id": "5134267627316197597",
+              "guid": "0db523b4b5bd46c0c8e900d488e9d461",
+              "type": "Trino.Fixture.FixtureMarker"
+            },
+            "target_path": "",
+            "value": "override"
+          }
+        ],
+        "orphan_modifications": [
+          {
+            "object": null,
+            "property": "m_Height",
+            "value": "3"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.y",
+            "value": "5"
+          },
+          {
+            "object": null,
+            "property": "m_Size.x",
+            "value": "2"
+          },
+          {
+            "object": null,
+            "property": "m_Size.y",
+            "value": "3"
+          },
+          {
+            "object": null,
+            "property": "m_Size.z",
+            "value": "4"
+          }
+        ],
+        "removed_components": [],
+        "removed_objects": []
+      },
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "OrphanInstance",
+      "parent": null,
+      "path": "OrphanInstance",
+      "prefab": {
+        "root": "379036945697555783-271396208",
+        "source": "379036945697555783"
+      },
+      "world": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "1188675539695972499-271396208",
+          "kind": "sphere_collider",
+          "props": {
+            "center": [0, 0, 0],
+            "exclude_layers": 0,
+            "include_layers": 0,
+            "is_trigger": false,
+            "layer_override_priority": 0,
+            "material": null,
+            "radius": 0.9
+          },
+          "source": "1188675539695972499",
+          "type": "UnityEngine.SphereCollider"
+        }
+      ],
+      "id": "5328692991756422426-271396208",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "Part",
+      "parent": "379036945697555783-271396208",
+      "path": "OrphanInstance/Part",
+      "prefab": {
+        "root": "379036945697555783-271396208",
+        "source": "5328692991756422426"
+      },
+      "world": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "id": "8603596301564049613-1219444409",
+      "instance": {
+        "added_components": [],
+        "added_objects": ["5152201662901869929-1904955444"],
+        "asset": {
+          "file_id": "8603596301564049613",
+          "guid": "e83404f3382f054da9bd9b5db8a6336e",
+          "type": "UnityEngine.GameObject"
+        },
+        "asset_kind": "prefab",
+        "modifications": [
+          {
+            "object": null,
+            "property": "m_LocalPosition.x",
+            "target": {
+              "file_id": "8603596301564049613",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "4"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.y",
+            "target": {
+              "file_id": "8603596301564049613",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.z",
+            "target": {
+              "file_id": "8603596301564049613",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.w",
+            "target": {
+              "file_id": "8603596301564049613",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "1"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.x",
+            "target": {
+              "file_id": "8603596301564049613",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.y",
+            "target": {
+              "file_id": "8603596301564049613",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.z",
+            "target": {
+              "file_id": "8603596301564049613",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.x",
+            "target": {
+              "file_id": "8603596301564049613",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.y",
+            "target": {
+              "file_id": "8603596301564049613",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.z",
+            "target": {
+              "file_id": "8603596301564049613",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_Name",
+            "target": {
+              "file_id": "8603596301564049613",
+              "guid": "e83404f3382f054da9bd9b5db8a6336e",
+              "type": "UnityEngine.GameObject"
+            },
+            "target_path": "",
+            "value": "AddedNestedHost"
+          }
+        ],
+        "orphan_modifications": [],
+        "removed_components": [],
+        "removed_objects": []
+      },
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [4, 0, 0]
+      },
+      "name": "AddedNestedHost",
+      "parent": null,
+      "path": "AddedNestedHost",
+      "prefab": {
+        "root": "8603596301564049613-1219444409",
+        "source": "8603596301564049613"
+      },
+      "world": [1, 0, 0, 4, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "id": "744000077568067505-1219444409",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [1, 0, 0]
+      },
+      "name": "PrefabB",
+      "parent": "8603596301564049613-1219444409",
+      "path": "AddedNestedHost/PrefabB",
+      "prefab": {
+        "root": "8603596301564049613-1219444409",
+        "source": "744000077568067505"
+      },
+      "world": [1, 0, 0, 5, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "5161136928577222162-1219444409",
+          "kind": "mesh_filter",
+          "props": {
+            "mesh": {
+              "file_id": "10202",
+              "guid": "0000000000000000e000000000000000",
+              "type": "UnityEngine.Mesh"
+            }
+          },
+          "source": "5161136928577222162",
+          "type": "UnityEngine.MeshFilter"
+        },
+        {
+          "id": "3879198289910835172-1219444409",
+          "kind": "mesh_renderer",
+          "props": {
+            "bounds_local": {
+              "center": [0, 0, 0],
+              "extents": [0.5, 0.5, 0.5]
+            },
+            "bounds_world": {
+              "center": [5, 1, 0],
+              "extents": [0.5, 0.5, 0.5]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "2100000",
+                "guid": "0df0967e6fece7fc7b2fa5ff9bd12e1a",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "sorting_layer_id": 0,
+            "sorting_order": 0
+          },
+          "source": "3879198289910835172",
+          "type": "UnityEngine.MeshRenderer"
+        },
+        {
+          "id": "8613791772235151266-1219444409",
+          "kind": "box_collider",
+          "props": {
+            "center": [0, 0, 0],
+            "exclude_layers": 0,
+            "include_layers": 0,
+            "is_trigger": false,
+            "layer_override_priority": 0,
+            "material": null,
+            "size": [1, 1, 1]
+          },
+          "source": "8613791772235151266",
+          "type": "UnityEngine.BoxCollider"
+        }
+      ],
+      "id": "7368598279830299123-1219444409",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 1, 0]
+      },
+      "name": "Leaf",
+      "parent": "744000077568067505-1219444409",
+      "path": "AddedNestedHost/PrefabB/Leaf",
+      "prefab": {
+        "root": "8603596301564049613-1219444409",
+        "source": "7368598279830299123"
+      },
+      "world": [1, 0, 0, 5, 0, 1, 0, 1, 0, 0, 1, 0]
+    },
+    {
+      "id": "4701317376246666881-1219444409",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [-1, 0, 0]
+      },
+      "name": "Extra",
+      "parent": "8603596301564049613-1219444409",
+      "path": "AddedNestedHost/Extra",
+      "prefab": {
+        "root": "8603596301564049613-1219444409",
+        "source": "4701317376246666881"
+      },
+      "world": [1, 0, 0, 3, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "id": "5152201662901869929-1904955444",
+      "instance": {
+        "added_components": [],
+        "added_objects": [],
+        "asset": {
+          "file_id": "5152201662901869929",
+          "guid": "9d943e0678871dd76af18fa54e141652",
+          "type": "UnityEngine.GameObject"
+        },
+        "asset_kind": "prefab",
+        "modifications": [
+          {
+            "object": null,
+            "property": "m_Name",
+            "target": {
+              "file_id": "5152201662901869929",
+              "guid": "9d943e0678871dd76af18fa54e141652",
+              "type": "UnityEngine.GameObject"
+            },
+            "target_path": "",
+            "value": "InnerB"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.x",
+            "target": {
+              "file_id": "5152201662901869929",
+              "guid": "9d943e0678871dd76af18fa54e141652",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.y",
+            "target": {
+              "file_id": "5152201662901869929",
+              "guid": "9d943e0678871dd76af18fa54e141652",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0.5"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.z",
+            "target": {
+              "file_id": "5152201662901869929",
+              "guid": "9d943e0678871dd76af18fa54e141652",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.w",
+            "target": {
+              "file_id": "5152201662901869929",
+              "guid": "9d943e0678871dd76af18fa54e141652",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "1"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.x",
+            "target": {
+              "file_id": "5152201662901869929",
+              "guid": "9d943e0678871dd76af18fa54e141652",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.y",
+            "target": {
+              "file_id": "5152201662901869929",
+              "guid": "9d943e0678871dd76af18fa54e141652",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.z",
+            "target": {
+              "file_id": "5152201662901869929",
+              "guid": "9d943e0678871dd76af18fa54e141652",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.x",
+            "target": {
+              "file_id": "5152201662901869929",
+              "guid": "9d943e0678871dd76af18fa54e141652",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.y",
+            "target": {
+              "file_id": "5152201662901869929",
+              "guid": "9d943e0678871dd76af18fa54e141652",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.z",
+            "target": {
+              "file_id": "5152201662901869929",
+              "guid": "9d943e0678871dd76af18fa54e141652",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          }
+        ],
+        "orphan_modifications": [],
+        "removed_components": [],
+        "removed_objects": []
+      },
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0.5, 0]
+      },
+      "name": "InnerB",
+      "parent": "4701317376246666881-1219444409",
+      "path": "AddedNestedHost/Extra/InnerB",
+      "prefab": {
+        "root": "5152201662901869929-1904955444",
+        "source": "5152201662901869929"
+      },
+      "world": [1, 0, 0, 3, 0, 1, 0, 0.5, 0, 0, 1, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "753084704755903690-1904955444",
+          "kind": "mesh_filter",
+          "props": {
+            "mesh": {
+              "file_id": "10202",
+              "guid": "0000000000000000e000000000000000",
+              "type": "UnityEngine.Mesh"
+            }
+          },
+          "source": "753084704755903690",
+          "type": "UnityEngine.MeshFilter"
+        },
+        {
+          "id": "8648840339774225724-1904955444",
+          "kind": "mesh_renderer",
+          "props": {
+            "bounds_local": {
+              "center": [0, 0, 0],
+              "extents": [0.5, 0.5, 0.5]
+            },
+            "bounds_world": {
+              "center": [3, 1.5, 0],
+              "extents": [0.5, 0.5, 0.5]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "2100000",
+                "guid": "0df0967e6fece7fc7b2fa5ff9bd12e1a",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "sorting_layer_id": 0,
+            "sorting_order": 0
+          },
+          "source": "8648840339774225724",
+          "type": "UnityEngine.MeshRenderer"
+        },
+        {
+          "id": "4204428866673814906-1904955444",
+          "kind": "box_collider",
+          "props": {
+            "center": [0, 0, 0],
+            "exclude_layers": 0,
+            "include_layers": 0,
+            "is_trigger": false,
+            "layer_override_priority": 0,
+            "material": null,
+            "size": [1, 1, 1]
+          },
+          "source": "4204428866673814906",
+          "type": "UnityEngine.BoxCollider"
+        }
+      ],
+      "id": "3139555559857552171-1904955444",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 1, 0]
+      },
+      "name": "Leaf",
+      "parent": "5152201662901869929-1904955444",
+      "path": "AddedNestedHost/Extra/InnerB/Leaf",
+      "prefab": {
+        "root": "5152201662901869929-1904955444",
+        "source": "3139555559857552171"
+      },
+      "world": [1, 0, 0, 3, 0, 1, 0, 1.5, 0, 0, 1, 0]
+    },
+    {
+      "id": "968287194-0",
+      "instance": {
+        "added_components": [],
+        "added_objects": [],
+        "asset": {
+          "missing": true
+        },
+        "asset_kind": "missing",
+        "modifications": [],
+        "orphan_modifications": [
+          {
+            "object": null,
+            "property": "m_LocalPosition.x",
+            "value": "8"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.y",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.z",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.w",
+            "value": "1"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.x",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.y",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.z",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.x",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.y",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.z",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_Name",
+            "value": "DoomedInstance"
+          }
+        ],
+        "removed_components": [],
+        "removed_objects": []
+      },
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [8, 0, 0]
+      },
+      "name": "DoomedInstance (Missing Prefab with guid: 629a6ae59e6870651b4625284d61de21)",
+      "parent": null,
+      "path": "DoomedInstance (Missing Prefab with guid: 629a6ae59e6870651b4625284d61de21)",
+      "prefab": {
+        "root": "968287194-0",
+        "source": "7464024051123647107"
+      },
+      "world": [1, 0, 0, 8, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "id": "761176220-0",
+      "instance": {
+        "added_components": [],
+        "added_objects": [],
+        "asset": {
+          "missing": true
+        },
+        "asset_kind": "missing",
+        "modifications": [],
+        "orphan_modifications": [
+          {
+            "object": null,
+            "property": "m_LocalPosition.x",
+            "value": "9"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.y",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.z",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.w",
+            "value": "1"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.x",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.y",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.z",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.x",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.y",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.z",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_Name",
+            "value": "DoomedInstanceToo"
+          }
+        ],
+        "removed_components": [],
+        "removed_objects": []
+      },
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [9, 0, 0]
+      },
+      "name": "DoomedInstanceToo (Missing Prefab with guid: 629a6ae59e6870651b4625284d61de21)",
+      "parent": null,
+      "path": "DoomedInstanceToo (Missing Prefab with guid: 629a6ae59e6870651b4625284d61de21)",
+      "prefab": {
+        "root": "761176220-0",
+        "source": "7464024051123647107"
+      },
+      "world": [1, 0, 0, 9, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "id": "5363172586114409648-582186433",
+      "instance": {
+        "added_components": [],
+        "added_objects": [],
+        "asset": {
+          "file_id": "5363172586114409648",
+          "guid": "807944a41c5bf8a4fb4e3d21756cd479",
+          "type": "UnityEngine.GameObject"
+        },
+        "asset_kind": "prefab",
+        "modifications": [
+          {
+            "object": null,
+            "property": "m_Name",
+            "target": {
+              "file_id": "5363172586114409648",
+              "guid": "807944a41c5bf8a4fb4e3d21756cd479",
+              "type": "UnityEngine.GameObject"
+            },
+            "target_path": "",
+            "value": "SkinCases"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.x",
+            "target": {
+              "file_id": "5363172586114409648",
+              "guid": "807944a41c5bf8a4fb4e3d21756cd479",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "12"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.y",
+            "target": {
+              "file_id": "5363172586114409648",
+              "guid": "807944a41c5bf8a4fb4e3d21756cd479",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.z",
+            "target": {
+              "file_id": "5363172586114409648",
+              "guid": "807944a41c5bf8a4fb4e3d21756cd479",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.w",
+            "target": {
+              "file_id": "5363172586114409648",
+              "guid": "807944a41c5bf8a4fb4e3d21756cd479",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "1"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.x",
+            "target": {
+              "file_id": "5363172586114409648",
+              "guid": "807944a41c5bf8a4fb4e3d21756cd479",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.y",
+            "target": {
+              "file_id": "5363172586114409648",
+              "guid": "807944a41c5bf8a4fb4e3d21756cd479",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.z",
+            "target": {
+              "file_id": "5363172586114409648",
+              "guid": "807944a41c5bf8a4fb4e3d21756cd479",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.x",
+            "target": {
+              "file_id": "5363172586114409648",
+              "guid": "807944a41c5bf8a4fb4e3d21756cd479",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.y",
+            "target": {
+              "file_id": "5363172586114409648",
+              "guid": "807944a41c5bf8a4fb4e3d21756cd479",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.z",
+            "target": {
+              "file_id": "5363172586114409648",
+              "guid": "807944a41c5bf8a4fb4e3d21756cd479",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          }
+        ],
+        "orphan_modifications": [],
+        "removed_components": [],
+        "removed_objects": []
+      },
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [12, 0, 0]
+      },
+      "name": "SkinCases",
+      "parent": null,
+      "path": "SkinCases",
+      "prefab": {
+        "root": "5363172586114409648-582186433",
+        "source": "5363172586114409648"
+      },
+      "world": [1, 0, 0, 12, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "id": "2481362391792558827-582186433",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "Skeleton",
+      "parent": "5363172586114409648-582186433",
+      "path": "SkinCases/Skeleton",
+      "prefab": {
+        "root": "5363172586114409648-582186433",
+        "source": "2481362391792558827"
+      },
+      "world": [1, 0, 0, 12, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "id": "4018175421164276008-582186433",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "Bone0",
+      "parent": "2481362391792558827-582186433",
+      "path": "SkinCases/Skeleton/Bone0",
+      "prefab": {
+        "root": "5363172586114409648-582186433",
+        "source": "4018175421164276008"
+      },
+      "world": [1, 0, 0, 12, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "id": "6325164764506621582-582186433",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0.2, 0.1, 0]
+      },
+      "name": "Bone1",
+      "parent": "2481362391792558827-582186433",
+      "path": "SkinCases/Skeleton/Bone1",
+      "prefab": {
+        "root": "5363172586114409648-582186433",
+        "source": "6325164764506621582"
+      },
+      "world": [1, 0, 0, 12.2, 0, 1, 0, 0.1, 0, 0, 1, 0]
+    },
+    {
+      "id": "2270137149330249917-582186433",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0.4, 0.2, 0]
+      },
+      "name": "Bone2",
+      "parent": "2481362391792558827-582186433",
+      "path": "SkinCases/Skeleton/Bone2",
+      "prefab": {
+        "root": "5363172586114409648-582186433",
+        "source": "2270137149330249917"
+      },
+      "world": [1, 0, 0, 12.4, 0, 1, 0, 0.2, 0, 0, 1, 0]
+    },
+    {
+      "id": "1688732671087660426-582186433",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0.6, 0.3, 0]
+      },
+      "name": "Bone3",
+      "parent": "2481362391792558827-582186433",
+      "path": "SkinCases/Skeleton/Bone3",
+      "prefab": {
+        "root": "5363172586114409648-582186433",
+        "source": "1688732671087660426"
+      },
+      "world": [1, 0, 0, 12.6, 0, 1, 0, 0.3, 0, 0, 1, 0]
+    },
+    {
+      "id": "599158446229497-582186433",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0.8, 0.4, 0]
+      },
+      "name": "Bone4",
+      "parent": "2481362391792558827-582186433",
+      "path": "SkinCases/Skeleton/Bone4",
+      "prefab": {
+        "root": "5363172586114409648-582186433",
+        "source": "599158446229497"
+      },
+      "world": [1, 0, 0, 12.8, 0, 1, 0, 0.4, 0, 0, 1, 0]
+    },
+    {
+      "id": "2250638444830946924-582186433",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [1, 0.5, 0]
+      },
+      "name": "Bone5",
+      "parent": "2481362391792558827-582186433",
+      "path": "SkinCases/Skeleton/Bone5",
+      "prefab": {
+        "root": "5363172586114409648-582186433",
+        "source": "2250638444830946924"
+      },
+      "world": [1, 0, 0, 13, 0, 1, 0, 0.5, 0, 0, 1, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "8302835572223305266-582186433",
+          "kind": "skinned_mesh_renderer",
+          "props": {
+            "blend_shape_weights": [],
+            "bones": [
+              {
+                "object": "4018175421164276008-582186433",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "6325164764506621582-582186433",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "2270137149330249917-582186433",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "1688732671087660426-582186433",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "599158446229497-582186433",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "2250638444830946924-582186433",
+                "type": "UnityEngine.Transform"
+              }
+            ],
+            "bounds_local": {
+              "center": [0.5, 0.5, 0],
+              "extents": [0.5, 0.5, 0]
+            },
+            "bounds_world": {
+              "center": [12.5, 0.5, 0],
+              "extents": [0.5, 0.5, 0]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "2100000",
+                "guid": "0df0967e6fece7fc7b2fa5ff9bd12e1a",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "mesh": {
+              "file_id": "4300000",
+              "guid": "e4aca784352a16d5393acc5423b90481",
+              "type": "UnityEngine.Mesh"
+            },
+            "quality": 0,
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "root_bone": {
+              "object": "4018175421164276008-582186433",
+              "type": "UnityEngine.Transform"
+            },
+            "sorting_layer_id": 0,
+            "sorting_order": 0,
+            "update_when_offscreen": false
+          },
+          "source": "8302835572223305266",
+          "type": "UnityEngine.SkinnedMeshRenderer"
+        }
+      ],
+      "id": "885164362763461823-582186433",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "SkinMany",
+      "parent": "5363172586114409648-582186433",
+      "path": "SkinCases/SkinMany",
+      "prefab": {
+        "root": "5363172586114409648-582186433",
+        "source": "885164362763461823"
+      },
+      "world": [1, 0, 0, 12, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "2623790629376508251-582186433",
+          "kind": "skinned_mesh_renderer",
+          "props": {
+            "blend_shape_weights": [],
+            "bones": [
+              {
+                "object": "4018175421164276008-582186433",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "6325164764506621582-582186433",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "2270137149330249917-582186433",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "1688732671087660426-582186433",
+                "type": "UnityEngine.Transform"
+              }
+            ],
+            "bounds_local": {
+              "center": [0.5, 0.5, 0],
+              "extents": [0.5, 0.5, 0]
+            },
+            "bounds_world": {
+              "center": [12.5, 0.5, 0],
+              "extents": [0.5, 0.5, 0]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "2100000",
+                "guid": "0df0967e6fece7fc7b2fa5ff9bd12e1a",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "mesh": {
+              "file_id": "6674703427932019443",
+              "guid": "e4aca784352a16d5393acc5423b90481",
+              "type": "UnityEngine.Mesh"
+            },
+            "quality": 0,
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "root_bone": {
+              "object": "4018175421164276008-582186433",
+              "type": "UnityEngine.Transform"
+            },
+            "sorting_layer_id": 0,
+            "sorting_order": 0,
+            "update_when_offscreen": false
+          },
+          "source": "2623790629376508251",
+          "type": "UnityEngine.SkinnedMeshRenderer"
+        }
+      ],
+      "id": "7681984754935524112-582186433",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [1, 0, 0]
+      },
+      "name": "SkinUnweighted",
+      "parent": "5363172586114409648-582186433",
+      "path": "SkinCases/SkinUnweighted",
+      "prefab": {
+        "root": "5363172586114409648-582186433",
+        "source": "7681984754935524112"
+      },
+      "world": [1, 0, 0, 13, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "8298413889855712059-582186433",
+          "kind": "skinned_mesh_renderer",
+          "props": {
+            "blend_shape_weights": [40, 0],
+            "bones": [
+              {
+                "object": "4018175421164276008-582186433",
+                "type": "UnityEngine.Transform"
+              }
+            ],
+            "bounds_local": {
+              "center": [0.5, 0.6, 0],
+              "extents": [0.5, 0.6, 0]
+            },
+            "bounds_world": {
+              "center": [12.5, 0.6, 0],
+              "extents": [0.5, 0.6, 0]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "2100000",
+                "guid": "0df0967e6fece7fc7b2fa5ff9bd12e1a",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "mesh": {
+              "file_id": "-2532217045181462984",
+              "guid": "e4aca784352a16d5393acc5423b90481",
+              "type": "UnityEngine.Mesh"
+            },
+            "quality": 0,
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "root_bone": {
+              "object": "4018175421164276008-582186433",
+              "type": "UnityEngine.Transform"
+            },
+            "sorting_layer_id": 0,
+            "sorting_order": 0,
+            "update_when_offscreen": false
+          },
+          "source": "8298413889855712059",
+          "type": "UnityEngine.SkinnedMeshRenderer"
+        }
+      ],
+      "id": "1524504051794008249-582186433",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [2, 0, 0]
+      },
+      "name": "SkinBlend",
+      "parent": "5363172586114409648-582186433",
+      "path": "SkinCases/SkinBlend",
+      "prefab": {
+        "root": "5363172586114409648-582186433",
+        "source": "1524504051794008249"
+      },
+      "world": [1, 0, 0, 14, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "9175428956221160833-582186433",
+          "kind": "mesh_filter",
+          "props": {
+            "mesh": {
+              "file_id": "3411079266381695385",
+              "guid": "e4aca784352a16d5393acc5423b90481",
+              "type": "UnityEngine.Mesh"
+            }
+          },
+          "source": "9175428956221160833",
+          "type": "UnityEngine.MeshFilter"
+        },
+        {
+          "id": "3474528600481466558-582186433",
+          "kind": "mesh_renderer",
+          "props": {
+            "bounds_local": {
+              "center": [0.5, 0.5, 0],
+              "extents": [0.5, 0.5, 0]
+            },
+            "bounds_world": {
+              "center": [16.5, 0.5, 0],
+              "extents": [0.5, 0.5, 0]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "2100000",
+                "guid": "0df0967e6fece7fc7b2fa5ff9bd12e1a",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "sorting_layer_id": 0,
+            "sorting_order": 0
+          },
+          "source": "3474528600481466558",
+          "type": "UnityEngine.MeshRenderer"
+        }
+      ],
+      "id": "8928060828998368386-582186433",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [4, 0, 0]
+      },
+      "name": "Index32",
+      "parent": "5363172586114409648-582186433",
+      "path": "SkinCases/Index32",
+      "prefab": {
+        "root": "5363172586114409648-582186433",
+        "source": "8928060828998368386"
+      },
+      "world": [1, 0, 0, 16, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "id": "4171515451223403468-540870937",
+      "instance": {
+        "added_components": [],
+        "added_objects": [],
+        "asset": {
+          "file_id": "4171515451223403468",
+          "guid": "f755ab98a44ed9b26a41af77251b4f8c",
+          "type": "UnityEngine.GameObject"
+        },
+        "asset_kind": "variant",
+        "modifications": [
+          {
+            "object": null,
+            "property": "m_LocalPosition.x",
+            "target": {
+              "file_id": "4171515451223403468",
+              "guid": "f755ab98a44ed9b26a41af77251b4f8c",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "16"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.y",
+            "target": {
+              "file_id": "4171515451223403468",
+              "guid": "f755ab98a44ed9b26a41af77251b4f8c",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.z",
+            "target": {
+              "file_id": "4171515451223403468",
+              "guid": "f755ab98a44ed9b26a41af77251b4f8c",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.w",
+            "target": {
+              "file_id": "4171515451223403468",
+              "guid": "f755ab98a44ed9b26a41af77251b4f8c",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0.7071067"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.x",
+            "target": {
+              "file_id": "4171515451223403468",
+              "guid": "f755ab98a44ed9b26a41af77251b4f8c",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "-0.7071068"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.y",
+            "target": {
+              "file_id": "4171515451223403468",
+              "guid": "f755ab98a44ed9b26a41af77251b4f8c",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.z",
+            "target": {
+              "file_id": "4171515451223403468",
+              "guid": "f755ab98a44ed9b26a41af77251b4f8c",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "-0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.x",
+            "target": {
+              "file_id": "4171515451223403468",
+              "guid": "f755ab98a44ed9b26a41af77251b4f8c",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.y",
+            "target": {
+              "file_id": "4171515451223403468",
+              "guid": "f755ab98a44ed9b26a41af77251b4f8c",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.z",
+            "target": {
+              "file_id": "4171515451223403468",
+              "guid": "f755ab98a44ed9b26a41af77251b4f8c",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_Name",
+            "target": {
+              "file_id": "4171515451223403468",
+              "guid": "f755ab98a44ed9b26a41af77251b4f8c",
+              "type": "UnityEngine.GameObject"
+            },
+            "target_path": "",
+            "value": "ClusterRemoved"
+          }
+        ],
+        "orphan_modifications": [],
+        "removed_components": [],
+        "removed_objects": []
+      },
+      "local": {
+        "r": [-0.7071068, 0, 0, 0.7071067],
+        "s": [1, 1, 1],
+        "t": [16, 0, 0]
+      },
+      "name": "ClusterRemoved",
+      "parent": null,
+      "path": "ClusterRemoved",
+      "prefab": {
+        "root": "4171515451223403468-540870937",
+        "source": "4171515451223403468"
+      },
+      "world": [1, 0, 0, 16, 0, -1.1920929E-07, 0.99999994, 0, 0, -0.99999994, -1.1920929E-07, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "7626941825657248959-540870937",
+          "kind": "mesh_filter",
+          "props": {
+            "mesh": {
+              "file_id": "921696488686464882",
+              "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+              "type": "UnityEngine.Mesh"
+            }
+          },
+          "source": "7626941825657248959",
+          "type": "UnityEngine.MeshFilter"
+        },
+        {
+          "id": "4523233357096686731-540870937",
+          "kind": "mesh_renderer",
+          "props": {
+            "bounds_local": {
+              "center": [0, 0, 0],
+              "extents": [0.25, 0.25, 0.25]
+            },
+            "bounds_world": {
+              "center": [16, 0, 0],
+              "extents": [0.25, 0.25, 0.25]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "2100000",
+                "guid": "31321ba15b8f8eb4c954353edc038b1d",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "sorting_layer_id": 0,
+            "sorting_order": 0
+          },
+          "source": "4523233357096686731",
+          "type": "UnityEngine.MeshRenderer"
+        }
+      ],
+      "id": "1728282800144565022-540870937",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "PartA",
+      "parent": "4171515451223403468-540870937",
+      "path": "ClusterRemoved/PartA",
+      "prefab": {
+        "root": "4171515451223403468-540870937",
+        "source": "1728282800144565022"
+      },
+      "world": [1, 0, 0, 16, 0, -1.1920929E-07, 0.99999994, 0, 0, -0.99999994, -1.1920929E-07, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "114432154742453306-540870937",
+          "kind": "mesh_filter",
+          "props": {
+            "mesh": {
+              "file_id": "-6253280771811800630",
+              "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+              "type": "UnityEngine.Mesh"
+            }
+          },
+          "source": "114432154742453306",
+          "type": "UnityEngine.MeshFilter"
+        },
+        {
+          "id": "5051723902697948202-540870937",
+          "kind": "mesh_renderer",
+          "props": {
+            "bounds_local": {
+              "center": [0, 0, 0],
+              "extents": [0.15, 0.15, 0.15]
+            },
+            "bounds_world": {
+              "center": [17, 0, 0],
+              "extents": [0.15, 0.15, 0.15]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "2100000",
+                "guid": "31321ba15b8f8eb4c954353edc038b1d",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "sorting_layer_id": 0,
+            "sorting_order": 0
+          },
+          "source": "5051723902697948202",
+          "type": "UnityEngine.MeshRenderer"
+        }
+      ],
+      "id": "7759953082331369827-540870937",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [1, 0, 0]
+      },
+      "name": "PartC",
+      "parent": "4171515451223403468-540870937",
+      "path": "ClusterRemoved/PartC",
+      "prefab": {
+        "root": "4171515451223403468-540870937",
+        "source": "7759953082331369827"
+      },
+      "world": [1, 0, 0, 17, 0, -1.1920929E-07, 0.99999994, 0, 0, -0.99999994, -1.1920929E-07, 0]
+    },
+    {
+      "id": "919132149155446097-1693319767",
+      "instance": {
+        "added_components": [],
+        "added_objects": [],
+        "asset": {
+          "file_id": "919132149155446097",
+          "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+          "type": "UnityEngine.GameObject"
+        },
+        "asset_kind": "model",
+        "modifications": [
+          {
+            "object": null,
+            "property": "m_LocalPosition.x",
+            "target": {
+              "file_id": "919132149155446097",
+              "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "18"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.y",
+            "target": {
+              "file_id": "919132149155446097",
+              "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.z",
+            "target": {
+              "file_id": "919132149155446097",
+              "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.w",
+            "target": {
+              "file_id": "919132149155446097",
+              "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0.7071067"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.x",
+            "target": {
+              "file_id": "919132149155446097",
+              "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "-0.7071068"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.y",
+            "target": {
+              "file_id": "919132149155446097",
+              "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.z",
+            "target": {
+              "file_id": "919132149155446097",
+              "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "-0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.x",
+            "target": {
+              "file_id": "919132149155446097",
+              "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.y",
+            "target": {
+              "file_id": "919132149155446097",
+              "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.z",
+            "target": {
+              "file_id": "919132149155446097",
+              "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_Name",
+            "target": {
+              "file_id": "919132149155446097",
+              "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+              "type": "UnityEngine.GameObject"
+            },
+            "target_path": "",
+            "value": "ClusterModelRemovedHere"
+          }
+        ],
+        "orphan_modifications": [],
+        "removed_components": [],
+        "removed_objects": [
+          {
+            "target": {
+              "file_id": "-2407808605815617538",
+              "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+              "type": "UnityEngine.GameObject"
+            },
+            "target_path": "PartC"
+          }
+        ]
+      },
+      "local": {
+        "r": [-0.7071068, 0, 0, 0.7071067],
+        "s": [1, 1, 1],
+        "t": [18, 0, 0]
+      },
+      "name": "ClusterModelRemovedHere",
+      "parent": null,
+      "path": "ClusterModelRemovedHere",
+      "prefab": {
+        "root": "919132149155446097-1693319767",
+        "source": "919132149155446097"
+      },
+      "world": [1, 0, 0, 18, 0, -1.1920929E-07, 0.99999994, 0, 0, -0.99999994, -1.1920929E-07, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "6700526990453819938-1693319767",
+          "kind": "mesh_filter",
+          "props": {
+            "mesh": {
+              "file_id": "921696488686464882",
+              "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+              "type": "UnityEngine.Mesh"
+            }
+          },
+          "source": "6700526990453819938",
+          "type": "UnityEngine.MeshFilter"
+        },
+        {
+          "id": "855853423856599574-1693319767",
+          "kind": "mesh_renderer",
+          "props": {
+            "bounds_local": {
+              "center": [0, 0, 0],
+              "extents": [0.25, 0.25, 0.25]
+            },
+            "bounds_world": {
+              "center": [18, 0, 0],
+              "extents": [0.25, 0.25, 0.25]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "2100000",
+                "guid": "31321ba15b8f8eb4c954353edc038b1d",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "sorting_layer_id": 0,
+            "sorting_order": 0
+          },
+          "source": "855853423856599574",
+          "type": "UnityEngine.MeshRenderer"
+        }
+      ],
+      "id": "11734483896865953155-1693319767",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "PartA",
+      "parent": "919132149155446097-1693319767",
+      "path": "ClusterModelRemovedHere/PartA",
+      "prefab": {
+        "root": "919132149155446097-1693319767",
+        "source": "-6712260176843598461"
+      },
+      "world": [1, 0, 0, 18, 0, -1.1920929E-07, 0.99999994, 0, 0, -0.99999994, -1.1920929E-07, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "12233174293005033609-1693319767",
+          "kind": "mesh_filter",
+          "props": {
+            "mesh": {
+              "file_id": "8773109358262647383",
+              "guid": "ca2bea71f3a49b4acb6b1eb138d22816",
+              "type": "UnityEngine.Mesh"
+            }
+          },
+          "source": "-6213569780704518007",
+          "type": "UnityEngine.MeshFilter"
+        },
+        {
+          "id": "1871323606673530849-1693319767",
+          "kind": "mesh_renderer",
+          "props": {
+            "bounds_local": {
+              "center": [0, 0, 0],
+              "extents": [0.2, 0.2, 0.2]
+            },
+            "bounds_world": {
+              "center": [17, 0, 0],
+              "extents": [0.2, 0.200000018, 0.200000018]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "2100000",
+                "guid": "31321ba15b8f8eb4c954353edc038b1d",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "sorting_layer_id": 0,
+            "sorting_order": 0
+          },
+          "source": "1871323606673530849",
+          "type": "UnityEngine.MeshRenderer"
+        }
+      ],
+      "id": "15979020374242093628-1693319767",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [-1, 0, 0]
+      },
+      "name": "PartB",
+      "parent": "919132149155446097-1693319767",
+      "path": "ClusterModelRemovedHere/PartB",
+      "prefab": {
+        "root": "919132149155446097-1693319767",
+        "source": "-2467723699467457988"
+      },
+      "world": [1, 0, 0, 17, 0, -1.1920929E-07, 0.99999994, 0, 0, -0.99999994, -1.1920929E-07, 0]
+    },
+    {
+      "components": [
+        {
+          "fields": [
+            {
+              "kind": "ref",
+              "name": "m_Avatar",
+              "type": "PPtr<Avatar>",
+              "value": null
+            },
+            {
+              "kind": "ref",
+              "name": "m_Controller",
+              "type": "PPtr<RuntimeAnimatorController>",
+              "value": {
+                "file_id": "9100000",
+                "guid": "10531e5fd1b051ce9bc6062360d07d6c",
+                "type": "UnityEditor.Animations.AnimatorController"
+              }
+            },
+            {
+              "kind": "enum",
+              "name": "m_CullingMode",
+              "type": "Enum",
+              "value": {
+                "name": "Always Animate",
+                "value": 0
+              }
+            },
+            {
+              "kind": "enum",
+              "name": "m_UpdateMode",
+              "type": "Enum",
+              "value": {
+                "name": "Normal",
+                "value": 0
+              }
+            },
+            {
+              "kind": "bool",
+              "name": "m_ApplyRootMotion",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_LinearVelocityBlending",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_StabilizeFeet",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_AnimatePhysics",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "string",
+              "name": "m_WarningMessage",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "kind": "bool",
+              "name": "m_HasTransformHierarchy",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "bool",
+              "name": "m_AllowConstantClipSamplingOptimization",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "bool",
+              "name": "m_KeepAnimatorStateOnDisable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_WriteDefaultValuesOnDisable",
+              "type": "bool",
+              "value": false
+            }
+          ],
+          "id": "6464966397250285099-1887429544",
+          "kind": "animator",
+          "props": {
+            "apply_root_motion": false,
+            "avatar": null,
+            "controller": {
+              "file_id": "9100000",
+              "guid": "10531e5fd1b051ce9bc6062360d07d6c",
+              "type": "UnityEditor.Animations.AnimatorController"
+            },
+            "culling_mode": "always_animate",
+            "update_mode": "normal"
+          },
+          "source": "6464966397250285099",
+          "type": "UnityEngine.Animator"
+        }
+      ],
+      "id": "3827302660293224643-1887429544",
+      "instance": {
+        "added_components": [],
+        "added_objects": [],
+        "asset": {
+          "file_id": "3827302660293224643",
+          "guid": "93275438853e33f2690463be8e4d3a17",
+          "type": "UnityEngine.GameObject"
+        },
+        "asset_kind": "prefab",
+        "modifications": [
+          {
+            "object": null,
+            "property": "m_Name",
+            "target": {
+              "file_id": "3827302660293224643",
+              "guid": "93275438853e33f2690463be8e4d3a17",
+              "type": "UnityEngine.GameObject"
+            },
+            "target_path": "",
+            "value": "CaseRig"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.x",
+            "target": {
+              "file_id": "3827302660293224643",
+              "guid": "93275438853e33f2690463be8e4d3a17",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "20"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.y",
+            "target": {
+              "file_id": "3827302660293224643",
+              "guid": "93275438853e33f2690463be8e4d3a17",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.z",
+            "target": {
+              "file_id": "3827302660293224643",
+              "guid": "93275438853e33f2690463be8e4d3a17",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.w",
+            "target": {
+              "file_id": "3827302660293224643",
+              "guid": "93275438853e33f2690463be8e4d3a17",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "1"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.x",
+            "target": {
+              "file_id": "3827302660293224643",
+              "guid": "93275438853e33f2690463be8e4d3a17",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.y",
+            "target": {
+              "file_id": "3827302660293224643",
+              "guid": "93275438853e33f2690463be8e4d3a17",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.z",
+            "target": {
+              "file_id": "3827302660293224643",
+              "guid": "93275438853e33f2690463be8e4d3a17",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.x",
+            "target": {
+              "file_id": "3827302660293224643",
+              "guid": "93275438853e33f2690463be8e4d3a17",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.y",
+            "target": {
+              "file_id": "3827302660293224643",
+              "guid": "93275438853e33f2690463be8e4d3a17",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.z",
+            "target": {
+              "file_id": "3827302660293224643",
+              "guid": "93275438853e33f2690463be8e4d3a17",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          }
+        ],
+        "orphan_modifications": [],
+        "removed_components": [],
+        "removed_objects": []
+      },
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [20, 0, 0]
+      },
+      "name": "CaseRig",
+      "parent": null,
+      "path": "CaseRig",
+      "prefab": {
+        "root": "3827302660293224643-1887429544",
+        "source": "3827302660293224643"
+      },
+      "world": [1, 0, 0, 20, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "id": "3114381188209163687-1887429544",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 1, 0]
+      },
+      "name": "Arm",
+      "parent": "3827302660293224643-1887429544",
+      "path": "CaseRig/Arm",
+      "prefab": {
+        "root": "3827302660293224643-1887429544",
+        "source": "3114381188209163687"
+      },
+      "world": [1, 0, 0, 20, 0, 1, 0, 1, 0, 0, 1, 0]
+    },
+    {
+      "id": "2934790411090479201-1887429544",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0.5, 0, 0]
+      },
+      "name": "Hand",
+      "parent": "3114381188209163687-1887429544",
+      "path": "CaseRig/Arm/Hand",
+      "prefab": {
+        "root": "3827302660293224643-1887429544",
+        "source": "2934790411090479201"
+      },
+      "world": [1, 0, 0, 20.5, 0, 1, 0, 1, 0, 0, 1, 0]
+    },
+    {
+      "components": [
+        {
+          "fields": [
+            {
+              "kind": "ref",
+              "name": "m_Avatar",
+              "type": "PPtr<Avatar>",
+              "value": {
+                "file_id": "9000000",
+                "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+                "type": "UnityEngine.Avatar"
+              }
+            },
+            {
+              "kind": "ref",
+              "name": "m_Controller",
+              "type": "PPtr<RuntimeAnimatorController>",
+              "value": {
+                "file_id": "9100000",
+                "guid": "56d9f9caff0c41d3685a61b79627f302",
+                "type": "UnityEditor.Animations.AnimatorController"
+              }
+            },
+            {
+              "kind": "enum",
+              "name": "m_CullingMode",
+              "type": "Enum",
+              "value": {
+                "name": "Cull Update Transforms",
+                "value": 1
+              }
+            },
+            {
+              "kind": "enum",
+              "name": "m_UpdateMode",
+              "type": "Enum",
+              "value": {
+                "name": "Normal",
+                "value": 0
+              }
+            },
+            {
+              "kind": "bool",
+              "name": "m_ApplyRootMotion",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "bool",
+              "name": "m_LinearVelocityBlending",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_StabilizeFeet",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_AnimatePhysics",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "string",
+              "name": "m_WarningMessage",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "kind": "bool",
+              "name": "m_HasTransformHierarchy",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "bool",
+              "name": "m_AllowConstantClipSamplingOptimization",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "bool",
+              "name": "m_KeepAnimatorStateOnDisable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_WriteDefaultValuesOnDisable",
+              "type": "bool",
+              "value": false
+            }
+          ],
+          "id": "5866666021909216657-1802320955",
+          "kind": "animator",
+          "props": {
+            "apply_root_motion": true,
+            "avatar": {
+              "file_id": "9000000",
+              "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+              "type": "UnityEngine.Avatar"
+            },
+            "controller": {
+              "file_id": "9100000",
+              "guid": "56d9f9caff0c41d3685a61b79627f302",
+              "type": "UnityEditor.Animations.AnimatorController"
+            },
+            "culling_mode": "cull_update_transforms",
+            "update_mode": "normal"
+          },
+          "source": "5866666021909216657",
+          "type": "UnityEngine.Animator"
+        }
+      ],
+      "id": "919132149155446097-1802320955",
+      "instance": {
+        "added_components": [],
+        "added_objects": [],
+        "asset": {
+          "file_id": "919132149155446097",
+          "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+          "type": "UnityEngine.GameObject"
+        },
+        "asset_kind": "model",
+        "modifications": [
+          {
+            "object": null,
+            "property": "m_LocalPosition.x",
+            "target": {
+              "file_id": "919132149155446097",
+              "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "24"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.y",
+            "target": {
+              "file_id": "919132149155446097",
+              "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalPosition.z",
+            "target": {
+              "file_id": "919132149155446097",
+              "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.w",
+            "target": {
+              "file_id": "919132149155446097",
+              "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "1"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.x",
+            "target": {
+              "file_id": "919132149155446097",
+              "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.y",
+            "target": {
+              "file_id": "919132149155446097",
+              "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalRotation.z",
+            "target": {
+              "file_id": "919132149155446097",
+              "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.x",
+            "target": {
+              "file_id": "919132149155446097",
+              "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.y",
+            "target": {
+              "file_id": "919132149155446097",
+              "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_LocalEulerAnglesHint.z",
+            "target": {
+              "file_id": "919132149155446097",
+              "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+              "type": "UnityEngine.Transform"
+            },
+            "target_path": "",
+            "value": "0"
+          },
+          {
+            "object": null,
+            "property": "m_Name",
+            "target": {
+              "file_id": "919132149155446097",
+              "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+              "type": "UnityEngine.GameObject"
+            },
+            "target_path": "",
+            "value": "HeroParamInstance"
+          },
+          {
+            "object": {
+              "file_id": "9100000",
+              "guid": "56d9f9caff0c41d3685a61b79627f302",
+              "type": "UnityEditor.Animations.AnimatorController"
+            },
+            "property": "m_Controller",
+            "target": {
+              "file_id": "5866666021909216657",
+              "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+              "type": "UnityEngine.Animator"
+            },
+            "target_path": "",
+            "value": ""
+          }
+        ],
+        "orphan_modifications": [],
+        "removed_components": [],
+        "removed_objects": []
+      },
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [24, 0, 0]
+      },
+      "name": "HeroParamInstance",
+      "parent": null,
+      "path": "HeroParamInstance",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "919132149155446097"
+      },
+      "world": [1, 0, 0, 24, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "id": "10943514034971279305-1802320955",
+      "local": {
+        "r": [-0.7071068, 0, 0, 0.7071067],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "HeroArmature",
+      "parent": "919132149155446097-1802320955",
+      "path": "HeroParamInstance/HeroArmature",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-7503230038738272311"
+      },
+      "world": [1, 0, 0, 24, 0, -1.1920929E-07, 0.99999994, 0, 0, -0.99999994, -1.1920929E-07, 0]
+    },
+    {
+      "id": "8457538191165566372-1802320955",
+      "local": {
+        "r": [0.7071068, 0, 0, 0.7071067],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0.95]
+      },
+      "name": "Hips",
+      "parent": "10943514034971279305-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "8457538191165566372"
+      },
+      "world": [1, 0, 0, 24, 0, 0.9999999, 0, 0.9499999, 0, 0, 0.9999999, -1.13248824E-07]
+    },
+    {
+      "id": "12833216299163156555-1802320955",
+      "local": {
+        "r": [0.984726548, 7.61051E-09, 4.30437623E-08, -0.174108177],
+        "s": [1, 1, 1],
+        "t": [-0.1, -0.0299999714, 0]
+      },
+      "name": "LeftUpperLeg",
+      "parent": "8457538191165566372-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/LeftUpperLeg",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-5613527774546395061"
+      },
+      "world": [1, 2.99770875E-08, 8.212257E-08, 23.9, 1.77635684E-15, -0.939372659, 0.342897832, 0.919999957, 8.742276E-08, -0.342897832, -0.939372659, -1.13248824E-07]
+    },
+    {
+      "id": "12058334058118019645-1802320955",
+      "local": {
+        "r": [6.52256027E-16, -4.371139E-08, -4.44089263E-16, 1],
+        "s": [1, 1, 1],
+        "t": [-5.13979259E-09, 0.420000046, -8.212256E-09]
+      },
+      "name": "LeftLowerLeg",
+      "parent": "12833216299163156555-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/LeftUpperLeg/LeftLowerLeg",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-6388410015591531971"
+      },
+      "world": [1, 2.99770875E-08, -5.30020827E-09, 23.9, 2.997708E-08, -0.939372659, 0.342897832, 0.5254634, 5.30020028E-09, -0.342897832, -0.939372659, -0.14401719]
+    },
+    {
+      "id": "10901292955038468757-1802320955",
+      "local": {
+        "r": [-0.492698848, -6.379127E-16, 7.01703958E-16, 0.8701999],
+        "s": [1, 1, 1],
+        "t": [2.39816678E-09, 0.420000017, 4.25531033E-09]
+      },
+      "name": "LeftFoot",
+      "parent": "12058334058118019645-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/LeftUpperLeg/LeftLowerLeg/LeftFoot",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-7545451118671082859"
+      },
+      "world": [1, 1.99679775E-08, 2.2978206E-08, 23.9, 2.997708E-08, -0.7773357, -0.629085958, 0.130926922, 5.30020028E-09, 0.629085958, -0.7773357, -0.2880343]
+    },
+    {
+      "id": "18123812635600365357-1802320955",
+      "local": {
+        "r": [-1.38710581E-08, 0.963714957, -0.266933531, -1.34329554E-07],
+        "s": [1, 0.9999999, 1],
+        "t": [6.95215E-11, 0.116619043, -1.90616252E-08]
+      },
+      "name": "LeftToes",
+      "parent": "10901292955038468757-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/LeftUpperLeg/LeftLowerLeg/LeftFoot/LeftToes",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-322931438109186259"
+      },
+      "world": [-1, -9.31493958E-08, -2.81482585E-07, 23.9, -2.3247631E-07, -0.342897832, 0.9393727, 0.04027471, -1.84021786E-07, 0.93937254, 0.342897952, -0.2146709]
+    },
+    {
+      "id": "17516341616668017419-1802320955",
+      "local": {
+        "r": [0.984726548, -7.61051E-09, 4.30437623E-08, 0.174108177],
+        "s": [1, 1, 1],
+        "t": [0.1, -0.0299999714, 0]
+      },
+      "name": "RightUpperLeg",
+      "parent": "8457538191165566372-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/RightUpperLeg",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-930402457041534197"
+      },
+      "world": [1, -2.99770875E-08, 8.212257E-08, 24.1, -1.77635684E-15, -0.939372659, -0.342897832, 0.919999957, 8.742276E-08, 0.342897832, -0.939372659, -1.13248824E-07]
+    },
+    {
+      "id": "14343595260215010638-1802320955",
+      "local": {
+        "r": [-6.52256027E-16, -4.371139E-08, 4.44089263E-16, 1],
+        "s": [1, 1, 1],
+        "t": [5.13979259E-09, 0.420000046, 8.212256E-09]
+      },
+      "name": "RightLowerLeg",
+      "parent": "17516341616668017419-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/RightUpperLeg/RightLowerLeg",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-4103148813494540978"
+      },
+      "world": [1, -2.99770875E-08, -5.30020827E-09, 24.1, -2.997708E-08, -0.939372659, -0.342897832, 0.525463343, 5.30020028E-09, 0.342897832, -0.939372659, 0.144016981]
+    },
+    {
+      "id": "11444672784849547059-1802320955",
+      "local": {
+        "r": [-0.4926988, 7.335995E-16, -6.37912742E-16, 0.8701999],
+        "s": [1, 0.99999994, 1],
+        "t": [-2.39816678E-09, 0.420000017, -4.25531033E-09]
+      },
+      "name": "RightFoot",
+      "parent": "14343595260215010638-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/RightUpperLeg/RightLowerLeg/RightFoot",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-7002071288860004557"
+      },
+      "world": [1, -1.0878189E-08, -2.84320709E-08, 24.1, -2.997708E-08, -0.189270824, -0.9819249, 0.130926862, 5.30020028E-09, 0.9819248, -0.189270884, 0.288034052]
+    },
+    {
+      "id": "15042593260056058393-1802320955",
+      "local": {
+        "r": [-1.38710581E-08, 0.963714957, -0.266933531, -1.34329554E-07],
+        "s": [1, 0.9999999, 0.99999994],
+        "t": [-1.12956311E-09, 0.116619013, 1.20579555E-08]
+      },
+      "name": "RightToes",
+      "parent": "11444672784849547059-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/RightUpperLeg/RightLowerLeg/RightFoot/RightToes",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-3404150813653493223"
+      },
+      "world": [-1, -9.31494E-08, -2.21528381E-07, 24.1, -2.40038446E-07, 0.342897654, 0.9393727, 0.108854212, -1.15404486E-08, 0.9393726, -0.342897534, 0.402545244]
+    },
+    {
+      "id": "17049341073108435196-1802320955",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0.0999999642, 0]
+      },
+      "name": "Spine",
+      "parent": "8457538191165566372-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-1397403000601116420"
+      },
+      "world": [1, 0, 0, 24, 0, 0.9999999, 0, 1.04999983, 0, 0, 0.9999999, -1.13248824E-07]
+    },
+    {
+      "id": "7490881306816076643-1802320955",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0.170000076, 0]
+      },
+      "name": "Chest",
+      "parent": "17049341073108435196-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "7490881306816076643"
+      },
+      "world": [1, 0, 0, 24, 0, 0.9999999, 0, 1.21999991, 0, 0, 0.9999999, -1.13248831E-07]
+    },
+    {
+      "id": "4993588696163750262-1802320955",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0.159999967, 0]
+      },
+      "name": "UpperChest",
+      "parent": "7490881306816076643-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "4993588696163750262"
+      },
+      "world": [1, 0, 0, 24, 0, 0.9999999, 0, 1.37999988, 0, 0, 0.9999999, -1.13248831E-07]
+    },
+    {
+      "id": "18057745696333629002-1802320955",
+      "local": {
+        "r": [-0.5, 0.5, 0.5, 0.5],
+        "s": [1, 0.99999994, 1],
+        "t": [-0.05, 0.08000004, 0]
+      },
+      "name": "LeftShoulder",
+      "parent": "4993588696163750262-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/LeftShoulder",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-388998377375922614"
+      },
+      "world": [0, -0.99999994, 0, 23.95, 0, 0, 0.9999999, 1.45999992, -0.9999999, 0, 0, -1.13248831E-07]
+    },
+    {
+      "id": "11308019484880118073-1802320955",
+      "local": {
+        "r": [-0.124674782, -2.16851745E-08, -2.72485412E-09, 0.9921977],
+        "s": [1, 1, 1],
+        "t": [0, 0.110000007, 0]
+      },
+      "name": "LeftUpperArm",
+      "parent": "18057745696333629002-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-7138724588829433543"
+      },
+      "world": [-8.88178367E-16, -0.968912363, -0.247404054, 23.84, 4.371139E-08, -0.247404039, 0.9689123, 1.45999992, -0.9999999, -1.08143734E-08, 4.235251E-08, -1.13248831E-07]
+    },
+    {
+      "id": "6205543073290232838-1802320955",
+      "local": {
+        "r": [0, -1.77635684E-15, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0.280000031, -7.450581E-09]
+      },
+      "name": "LeftLowerArm",
+      "parent": "11308019484880118073-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "6205543073290232838"
+      },
+      "world": [-1.76713413E-15, -0.968912363, -0.247404054, 23.5687046, 4.371139E-08, -0.247404039, 0.9689123, 1.39072669, -0.9999999, -1.08143734E-08, 4.235251E-08, -1.16276837E-07]
+    },
+    {
+      "id": "371951982256697110-1802320955",
+      "local": {
+        "r": [0, 0, -8.271806E-25, 1],
+        "s": [1, 1, 1],
+        "t": [1.65436123E-24, 0.26000002, 7.4505806E-08]
+      },
+      "name": "LeftHand",
+      "parent": "6205543073290232838-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "371951982256697110"
+      },
+      "world": [-1.76713413E-15, -0.968912363, -0.247404054, 23.3167877, 4.371139E-08, -0.247404039, 0.9689123, 1.32640171, -0.9999999, -1.08143734E-08, 4.235251E-08, -1.19088583E-07]
+    },
+    {
+      "id": "16204012270850327184-1802320955",
+      "local": {
+        "r": [0, 0, -8.271806E-25, 1],
+        "s": [1, 1, 1],
+        "t": [-0.02, 0.100000054, 4.47034836E-08]
+      },
+      "name": "LeftIndexProximal",
+      "parent": "371951982256697110-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftIndexProximal",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-2242731802859224432"
+      },
+      "world": [-1.76713413E-15, -0.968912363, -0.247404054, 23.2198963, 4.371139E-08, -0.247404039, 0.9689123, 1.30166137, -0.9999999, -1.08143734E-08, 4.235251E-08, 0.0199998766]
+    },
+    {
+      "id": "7369815600767449915-1802320955",
+      "local": {
+        "r": [0, 0, -8.271806E-25, 1],
+        "s": [1, 1, 1],
+        "t": [5.86336535E-16, 0.0500000119, 1.49011612E-07]
+      },
+      "name": "LeftIndexDistal",
+      "parent": "16204012270850327184-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftIndexProximal/LeftIndexDistal",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "7369815600767449915"
+      },
+      "world": [-1.76713413E-15, -0.968912363, -0.247404054, 23.17145, 4.371139E-08, -0.247404039, 0.9689123, 1.28929126, -0.9999999, -1.08143734E-08, 4.235251E-08, 0.0199998748]
+    },
+    {
+      "id": "11484894982233980504-1802320955",
+      "local": {
+        "r": [0, 0, -8.271806E-25, 1],
+        "s": [1, 1, 1],
+        "t": [3.47415857E-23, 0.100000054, 4.47034836E-08]
+      },
+      "name": "LeftMiddleProximal",
+      "parent": "371951982256697110-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftMiddleProximal",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-6961849091475571112"
+      },
+      "world": [-1.76713413E-15, -0.968912363, -0.247404054, 23.2198963, 4.371139E-08, -0.247404039, 0.9689123, 1.30166137, -0.9999999, -1.08143734E-08, 4.235251E-08, -1.20170029E-07]
+    },
+    {
+      "id": "2823101284479849132-1802320955",
+      "local": {
+        "r": [0, 0, -8.271806E-25, 1],
+        "s": [1, 1, 1],
+        "t": [-3.47415857E-23, 0.0599999726, 8.940697E-08]
+      },
+      "name": "LeftMiddleDistal",
+      "parent": "11484894982233980504-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftMiddleProximal/LeftMiddleDistal",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "2823101284479849132"
+      },
+      "world": [-1.76713413E-15, -0.968912363, -0.247404054, 23.16176, 4.371139E-08, -0.247404039, 0.9689123, 1.28681719, -0.9999999, -1.08143734E-08, 4.235251E-08, -1.20818868E-07]
+    },
+    {
+      "id": "8195749267114876629-1802320955",
+      "local": {
+        "r": [1.42592372E-17, 2.49536651E-17, 0.229753077, 0.973248959],
+        "s": [1, 1, 1],
+        "t": [-0.03, 0.03999999, -0.009999946]
+      },
+      "name": "LeftThumbProximal",
+      "parent": "371951982256697110-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftThumbProximal",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "8195749267114876629"
+      },
+      "world": [-0.433311075, -0.866621435, -0.247404054, 23.2805042, -0.110642485, -0.221284881, 0.9689123, 1.30681646, -0.894426942, 0.447213829, 4.235251E-08, 0.0299998745]
+    },
+    {
+      "id": "13465644975673239530-1802320955",
+      "local": {
+        "r": [4.544711E-10, -5.594773E-11, -0.109117053, 0.9940289],
+        "s": [0.99999994, 1, 1],
+        "t": [2.98023224E-08, 0.0447213762, -4.43309531E-08]
+      },
+      "name": "LeftThumbDistal",
+      "parent": "8195749267114876629-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/LeftShoulder/LeftUpperArm/LeftLowerArm/LeftHand/LeftThumbProximal/LeftThumbDistal",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-4981099098036312086"
+      },
+      "world": [-0.234995514, -0.9399831, -0.247404054, 23.2417488, -0.06000419, -0.240017191, 0.9689123, 1.2969203, -0.970142365, 0.242535338, 4.21421049E-08, 0.0499998629]
+    },
+    {
+      "id": "1733734251343083929-1802320955",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0.120000005, 0]
+      },
+      "name": "Neck",
+      "parent": "4993588696163750262-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/Neck",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "1733734251343083929"
+      },
+      "world": [1, 0, 0, 24, 0, 0.9999999, 0, 1.49999988, 0, 0, 0.9999999, -1.13248831E-07]
+    },
+    {
+      "id": "14227927564469462580-1802320955",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0.100000024, 0]
+      },
+      "name": "Head",
+      "parent": "1733734251343083929-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/Neck/Head",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-4218816509240089036"
+      },
+      "world": [1, 0, 0, 24, 0, 0.9999999, 0, 1.59999979, 0, 0, 0.9999999, -1.13248817E-07]
+    },
+    {
+      "id": "4829421675912989883-1802320955",
+      "local": {
+        "r": [0.8746424, 0, 0, -0.484768838],
+        "s": [1, 0.99999994, 0.9999998],
+        "t": [0, 0.149999976, -0.08]
+      },
+      "name": "Hair1",
+      "parent": "14227927564469462580-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/Neck/Head/Hair1",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "4829421675912989883"
+      },
+      "world": [1, 0, 0, 24, 0, -0.529998362, 0.84799844, 1.74999988, 0, -0.847998559, -0.5299983, -0.0800000951]
+    },
+    {
+      "id": "12214724257207313813-1802320955",
+      "local": {
+        "r": [-0.233707473, 0, 0, 0.972306967],
+        "s": [1, 1, 0.99999994],
+        "t": [0, 0.09433979, 1.49011612E-08]
+      },
+      "name": "Hair2",
+      "parent": "4829421675912989883-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/Neck/Head/Hair1/Hair2",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-6232019816502237803"
+      },
+      "world": [1, 0, 0, 24, 0, -0.8574928, 0.5144956, 1.69999993, 0, -0.51449573, -0.8574927, -0.160000116]
+    },
+    {
+      "id": "14322992244143341328-1802320955",
+      "local": {
+        "r": [0.8280671, 0, 0, 0.560629],
+        "s": [1, 1, 1],
+        "t": [0, 0.0299999714, 0.05]
+      },
+      "name": "Jaw",
+      "parent": "14227927564469462580-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/Neck/Head/Jaw",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-4123751829566210288"
+      },
+      "world": [1, 0, 0, 24, 0, -0.371390283, -0.9284768, 1.62999976, 0, 0.9284768, -0.371390283, 0.04999988]
+    },
+    {
+      "id": "7876828315138356253-1802320955",
+      "local": {
+        "r": [-0.5, -0.5, -0.5, 0.5],
+        "s": [1, 0.99999994, 1],
+        "t": [0.05, 0.08000004, 0]
+      },
+      "name": "RightShoulder",
+      "parent": "4993588696163750262-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/RightShoulder",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "7876828315138356253"
+      },
+      "world": [0, 0.99999994, 0, 24.05, 0, 0, 0.9999999, 1.45999992, 0.9999999, 0, 0, -1.13248831E-07]
+    },
+    {
+      "id": "7839332724354108903-1802320955",
+      "local": {
+        "r": [0.124674782, 2.16851745E-08, -2.72485412E-09, 0.9921977],
+        "s": [1, 1, 1],
+        "t": [0, 0.110000007, 0]
+      },
+      "name": "RightUpperArm",
+      "parent": "7876828315138356253-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "7839332724354108903"
+      },
+      "world": [8.88178367E-16, 0.968912363, -0.247404054, 24.16, -4.371139E-08, 0.247404039, 0.9689123, 1.45999992, 0.9999999, 1.08143734E-08, 4.235251E-08, -1.13248831E-07]
+    },
+    {
+      "id": "14342480419590563651-1802320955",
+      "local": {
+        "r": [0, 1.77635684E-15, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0.280000061, 7.450581E-09]
+      },
+      "name": "RightLowerArm",
+      "parent": "7839332724354108903-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-4104263654118987965"
+      },
+      "world": [1.76713413E-15, 0.968912363, -0.247404054, 24.4312954, -4.371139E-08, 0.247404039, 0.9689123, 1.529273, 0.9999999, 1.08143734E-08, 4.235251E-08, -1.10220796E-07]
+    },
+    {
+      "id": "1422485615514664252-1802320955",
+      "local": {
+        "r": [0, 0, -8.271806E-25, 1],
+        "s": [1, 1, 1],
+        "t": [1.323489E-23, 0.26, 4.47034836E-08]
+      },
+      "name": "RightHand",
+      "parent": "14342480419590563651-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "1422485615514664252"
+      },
+      "world": [1.76713413E-15, 0.968912363, -0.247404054, 24.6832123, -4.371139E-08, 0.247404039, 0.9689123, 1.59359813, 0.9999999, 1.08143734E-08, 4.235251E-08, -1.07409058E-07]
+    },
+    {
+      "id": "8674629370293396738-1802320955",
+      "local": {
+        "r": [0, 0, -8.271806E-25, 1],
+        "s": [1, 1, 1],
+        "t": [0.02, 0.099999994, 1.937151E-07]
+      },
+      "name": "RightIndexProximal",
+      "parent": "1422485615514664252-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightIndexProximal",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "8674629370293396738"
+      },
+      "world": [1.76713413E-15, 0.968912363, -0.247404054, 24.7801037, -4.371139E-08, 0.247404039, 0.9689123, 1.6183387, 0.9999999, 1.08143734E-08, 4.235251E-08, 0.01999989]
+    },
+    {
+      "id": "13546557247624784031-1802320955",
+      "local": {
+        "r": [0, 0, -8.271806E-25, 1],
+        "s": [1, 1, 1],
+        "t": [9.089951E-16, 0.0500000119, -2.98023224E-08]
+      },
+      "name": "RightIndexDistal",
+      "parent": "8674629370293396738-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightIndexProximal/RightIndexDistal",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-4900186826084767585"
+      },
+      "world": [1.76713413E-15, 0.968912363, -0.247404054, 24.82855, -4.371139E-08, 0.247404039, 0.9689123, 1.63070881, 0.9999999, 1.08143734E-08, 4.235251E-08, 0.0199998915]
+    },
+    {
+      "id": "15031838209161065910-1802320955",
+      "local": {
+        "r": [0, 0, -8.271806E-25, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0.099999994, 1.937151E-07]
+      },
+      "name": "RightMiddleProximal",
+      "parent": "1422485615514664252-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightMiddleProximal",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-3414905864548485706"
+      },
+      "world": [1.76713413E-15, 0.968912363, -0.247404054, 24.7801037, -4.371139E-08, 0.247404039, 0.9689123, 1.6183387, 0.9999999, 1.08143734E-08, 4.235251E-08, -1.06327612E-07]
+    },
+    {
+      "id": "6156132522007398581-1802320955",
+      "local": {
+        "r": [0, 0, -8.271806E-25, 1],
+        "s": [1, 1, 1],
+        "t": [-2.646978E-23, 0.0599999726, 2.98023224E-08]
+      },
+      "name": "RightMiddleDistal",
+      "parent": "15031838209161065910-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightMiddleProximal/RightMiddleDistal",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "6156132522007398581"
+      },
+      "world": [1.76713413E-15, 0.968912363, -0.247404054, 24.8382378, -4.371139E-08, 0.247404039, 0.9689123, 1.633183, 0.9999999, 1.08143734E-08, 4.235251E-08, -1.05678751E-07]
+    },
+    {
+      "id": "6207629670054125519-1802320955",
+      "local": {
+        "r": [1.42592372E-17, -2.49536651E-17, -0.229753077, 0.973248959],
+        "s": [1, 1, 1],
+        "t": [0.03, 0.0399999321, -0.009999797]
+      },
+      "name": "RightThumbProximal",
+      "parent": "1422485615514664252-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightThumbProximal",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "6207629670054125519"
+      },
+      "world": [-0.433311075, 0.866621435, -0.247404054, 24.7244434, -0.11064256, 0.221284851, 0.9689123, 1.59380543, 0.894426942, 0.447213829, 4.235251E-08, 0.0299998876]
+    },
+    {
+      "id": "9363178359091610185-1802320955",
+      "local": {
+        "r": [-4.54471155E-10, -5.5947684E-11, 0.109117053, 0.9940289],
+        "s": [0.99999994, 1, 1],
+        "t": [-5.96046448E-08, 0.0447214358, -7.48783364E-08]
+      },
+      "name": "RightThumbDistal",
+      "parent": "6207629670054125519-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/RightThumbProximal/RightThumbDistal",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-9083565714617941431"
+      },
+      "world": [-0.234995514, 0.9399831, -0.247404054, 24.7631989, -0.06000427, 0.240017161, 0.9689123, 1.60370147, 0.970142365, 0.242535368, 4.25629167E-08, 0.04999988]
+    },
+    {
+      "id": "17338965887810244391-1802320955",
+      "local": {
+        "r": [-3.7252903E-09, -2.13183221E-17, 4.81877333E-18, 1],
+        "s": [1, 1, 1],
+        "t": [9.313226E-10, 0.15000011, 0]
+      },
+      "name": "WeaponSocket",
+      "parent": "1422485615514664252-1802320955",
+      "path": "HeroParamInstance/HeroArmature/Hips/Spine/Chest/UpperChest/RightShoulder/RightUpperArm/RightLowerArm/RightHand/WeaponSocket",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "-1107778185899307225"
+      },
+      "world": [1.76592362E-15, 0.968912363, -0.247404054, 24.82855, -4.371139E-08, 0.247404039, 0.9689123, 1.63070881, 0.9999999, 1.08143734E-08, 4.235251E-08, -1.04855587E-07]
+    },
+    {
+      "components": [
+        {
+          "id": "6935644587488400958-1802320955",
+          "kind": "skinned_mesh_renderer",
+          "props": {
+            "blend_shape_weights": [],
+            "bones": [
+              {
+                "object": "8457538191165566372-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "17049341073108435196-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "7490881306816076643-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "4993588696163750262-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "1733734251343083929-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "14227927564469462580-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "14322992244143341328-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "4829421675912989883-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "12214724257207313813-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "18057745696333629002-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "11308019484880118073-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "6205543073290232838-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "371951982256697110-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "8195749267114876629-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "13465644975673239530-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "16204012270850327184-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "7369815600767449915-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "11484894982233980504-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "2823101284479849132-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "7876828315138356253-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "7839332724354108903-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "14342480419590563651-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "1422485615514664252-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "6207629670054125519-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "9363178359091610185-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "8674629370293396738-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "13546557247624784031-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "15031838209161065910-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "6156132522007398581-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "12833216299163156555-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "12058334058118019645-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "10901292955038468757-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "18123812635600365357-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "17516341616668017419-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "14343595260215010638-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "11444672784849547059-1802320955",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "15042593260056058393-1802320955",
+                "type": "UnityEngine.Transform"
+              }
+            ],
+            "bounds_local": {
+              "center": [-0.0176275373, -0.0528206527, -0.0184408724],
+              "extents": [0.277098954, 0.9651798, 0.522334]
+            },
+            "bounds_world": {
+              "center": [23.9823723, 0.8971793, -0.0184409842],
+              "extents": [0.277098954, 0.9651797, 0.5223339]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "1940200369817127602",
+                "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "mesh": {
+              "file_id": "-1757863170570834096",
+              "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+              "type": "UnityEngine.Mesh"
+            },
+            "quality": 0,
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "root_bone": {
+              "object": "8457538191165566372-1802320955",
+              "type": "UnityEngine.Transform"
+            },
+            "sorting_layer_id": 0,
+            "sorting_order": 0,
+            "update_when_offscreen": false
+          },
+          "source": "6935644587488400958",
+          "type": "UnityEngine.SkinnedMeshRenderer"
+        }
+      ],
+      "id": "1814795632167556176-1802320955",
+      "local": {
+        "r": [-0.7071068, 0, 0, 0.7071067],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "HeroBody",
+      "parent": "919132149155446097-1802320955",
+      "path": "HeroParamInstance/HeroBody",
+      "prefab": {
+        "root": "919132149155446097-1802320955",
+        "source": "1814795632167556176"
+      },
+      "world": [1, 0, 0, 24, 0, -1.1920929E-07, 0.99999994, 0, 0, -0.99999994, -1.1920929E-07, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "1049782339-0",
+          "kind": "mesh_filter",
+          "props": {
+            "mesh": {
+              "file_id": "10210",
+              "guid": "0000000000000000e000000000000000",
+              "type": "UnityEngine.Mesh"
+            }
+          },
+          "type": "UnityEngine.MeshFilter"
+        },
+        {
+          "id": "1049782338-0",
+          "kind": "mesh_renderer",
+          "props": {
+            "bounds_local": {
+              "center": [0, 0, 0],
+              "extents": [0.5, 0.5, 3.0616168E-17]
+            },
+            "bounds_world": {
+              "center": [28, 0, 0],
+              "extents": [0.5, 0.5, 3.0616168E-17]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "2100000",
+                "guid": "d451ad532c6f96e6886542331d6ff432",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "sorting_layer_id": 0,
+            "sorting_order": 0
+          },
+          "type": "UnityEngine.MeshRenderer"
+        }
+      ],
+      "id": "1049782337-0",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [28, 0, 0]
+      },
+      "name": "TexturedQuad",
+      "parent": null,
+      "path": "TexturedQuad",
+      "world": [1, 0, 0, 28, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "2113805352-0",
+          "kind": "mesh_filter",
+          "props": {
+            "mesh": {
+              "file_id": "10210",
+              "guid": "0000000000000000e000000000000000",
+              "type": "UnityEngine.Mesh"
+            }
+          },
+          "type": "UnityEngine.MeshFilter"
+        },
+        {
+          "id": "2113805351-0",
+          "kind": "mesh_renderer",
+          "props": {
+            "bounds_local": {
+              "center": [0, 0, 0],
+              "extents": [0.5, 0.5, 3.0616168E-17]
+            },
+            "bounds_world": {
+              "center": [30, 0, 0],
+              "extents": [0.5, 0.5, 3.0616168E-17]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "2100000",
+                "guid": "869b983bd08225f17972f9781122ed82",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "sorting_layer_id": 0,
+            "sorting_order": 0
+          },
+          "type": "UnityEngine.MeshRenderer"
+        }
+      ],
+      "id": "2113805350-0",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [30, 0, 0]
+      },
+      "name": "PackageQuad",
+      "parent": null,
+      "path": "PackageQuad",
+      "world": [1, 0, 0, 30, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "components": [
+        {
+          "fields": [
+            {
+              "kind": "enum",
+              "name": "m_CastShadows",
+              "type": "Enum",
+              "value": {
+                "name": "Off",
+                "value": 0
+              }
+            },
+            {
+              "kind": "bool",
+              "name": "m_ReceiveShadows",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_DynamicOccludee",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "bool",
+              "name": "m_StaticShadowCaster",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "enum",
+              "name": "m_MotionVectors",
+              "type": "Enum",
+              "value": {
+                "name": "Per Object Motion",
+                "value": 1
+              }
+            },
+            {
+              "kind": "int",
+              "name": "m_LightProbeUsage",
+              "type": "byte",
+              "value": 1
+            },
+            {
+              "kind": "int",
+              "name": "m_ReflectionProbeUsage",
+              "type": "byte",
+              "value": 1
+            },
+            {
+              "kind": "int",
+              "name": "m_RayTracingMode",
+              "type": "byte",
+              "value": 0
+            },
+            {
+              "kind": "bool",
+              "name": "m_RayTraceProcedural",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_RayTracingAccelStructBuildFlagsOverride",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "int",
+              "name": "m_RayTracingAccelStructBuildFlags",
+              "type": "byte",
+              "value": 1
+            },
+            {
+              "kind": "bool",
+              "name": "m_SmallMeshCulling",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "int",
+              "name": "m_ForceMeshLod",
+              "type": "short",
+              "value": -1
+            },
+            {
+              "kind": "float",
+              "name": "m_MeshLodSelectionBias",
+              "type": "float",
+              "value": 0
+            },
+            {
+              "kind": "int",
+              "name": "m_RenderingLayerMask",
+              "type": "uint",
+              "value": 1
+            },
+            {
+              "kind": "int",
+              "name": "m_RendererPriority",
+              "type": "int",
+              "value": 0
+            },
+            {
+              "kind": "int",
+              "name": "m_LightmapIndex",
+              "type": "ushort",
+              "value": 65535
+            },
+            {
+              "kind": "int",
+              "name": "m_LightmapIndexDynamic",
+              "type": "ushort",
+              "value": 65535
+            },
+            {
+              "kind": "vec4",
+              "name": "m_LightmapTilingOffset",
+              "type": "Vector4",
+              "value": [1, 1, 0, 0]
+            },
+            {
+              "kind": "vec4",
+              "name": "m_LightmapTilingOffsetDynamic",
+              "type": "Vector4",
+              "value": [1, 1, 0, 0]
+            },
+            {
+              "element_kind": "ref",
+              "element_type": "PPtr<Material>",
+              "kind": "array",
+              "name": "m_Materials",
+              "type": "vector",
+              "value": [
+                {
+                  "file_id": "2100000",
+                  "guid": "9dfc825aed78fcd4ba02077103263b40",
+                  "type": "UnityEngine.Material"
+                }
+              ]
+            },
+            {
+              "kind": "struct",
+              "name": "m_StaticBatchInfo",
+              "type": "StaticBatchInfo",
+              "value": [
+                {
+                  "kind": "int",
+                  "name": "firstSubMesh",
+                  "type": "ushort",
+                  "value": 0
+                },
+                {
+                  "kind": "int",
+                  "name": "subMeshCount",
+                  "type": "ushort",
+                  "value": 0
+                }
+              ]
+            },
+            {
+              "kind": "ref",
+              "name": "m_StaticBatchRoot",
+              "type": "PPtr<Transform>",
+              "value": null
+            },
+            {
+              "kind": "ref",
+              "name": "m_ProbeAnchor",
+              "type": "PPtr<Transform>",
+              "value": null
+            },
+            {
+              "kind": "ref",
+              "name": "m_LightProbeVolumeOverride",
+              "type": "PPtr<GameObject>",
+              "value": null
+            },
+            {
+              "kind": "float",
+              "name": "m_ScaleInLightmap",
+              "type": "float",
+              "value": 1
+            },
+            {
+              "kind": "int",
+              "name": "m_ReceiveGI",
+              "type": "int",
+              "value": 1
+            },
+            {
+              "kind": "bool",
+              "name": "m_PreserveUVs",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_IgnoreNormalsForChartDetection",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_ImportantGI",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_StitchLightmapSeams",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "int",
+              "name": "m_SelectedEditorRenderState",
+              "type": "int",
+              "value": 0
+            },
+            {
+              "kind": "int",
+              "name": "m_MinimumChartSize",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "kind": "float",
+              "name": "m_AutoUVMaxDistance",
+              "type": "float",
+              "value": 0.5
+            },
+            {
+              "kind": "float",
+              "name": "m_AutoUVMaxAngle",
+              "type": "float",
+              "value": 89
+            },
+            {
+              "kind": "ref",
+              "name": "m_LightmapParameters",
+              "type": "PPtr<LightmapParameters>",
+              "value": null
+            },
+            {
+              "kind": "int",
+              "name": "m_GlobalIlluminationMeshLod",
+              "type": "ushort",
+              "value": 0
+            },
+            {
+              "kind": "int",
+              "name": "m_SortingLayerID",
+              "type": "int",
+              "value": 0
+            },
+            {
+              "kind": "int",
+              "name": "m_SortingLayer",
+              "type": "short",
+              "value": 0
+            },
+            {
+              "kind": "int",
+              "name": "m_SortingOrder",
+              "type": "short",
+              "value": 0
+            },
+            {
+              "kind": "enum",
+              "name": "m_MaskInteraction",
+              "type": "Enum",
+              "value": {
+                "name": "None",
+                "value": 0
+              }
+            },
+            {
+              "kind": "ref",
+              "name": "m_Sprite",
+              "type": "PPtr<Sprite>",
+              "value": {
+                "file_id": "-7105759972954933885",
+                "guid": "f2c318c17d8d57c34b6c4f61ba148724",
+                "type": "UnityEngine.Sprite"
+              }
+            },
+            {
+              "kind": "color",
+              "name": "m_Color",
+              "type": "Color",
+              "value": [1, 1, 1, 1]
+            },
+            {
+              "kind": "bool",
+              "name": "m_FlipX",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_FlipY",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "enum",
+              "name": "m_DrawMode",
+              "type": "Enum",
+              "value": {
+                "name": "Simple",
+                "value": 0
+              }
+            },
+            {
+              "kind": "vec2",
+              "name": "m_Size",
+              "type": "Vector2",
+              "value": [1, 1]
+            },
+            {
+              "kind": "float",
+              "name": "m_AdaptiveModeThreshold",
+              "type": "float",
+              "value": 0.5
+            },
+            {
+              "kind": "enum",
+              "name": "m_SpriteTileMode",
+              "type": "Enum",
+              "value": {
+                "name": "Continuous",
+                "value": 0
+              }
+            },
+            {
+              "kind": "bool",
+              "name": "m_WasSpriteAssigned",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "enum",
+              "name": "m_SpriteSortPoint",
+              "type": "Enum",
+              "value": {
+                "name": "Center",
+                "value": 0
+              }
+            }
+          ],
+          "id": "71432052-0",
+          "kind": "other",
+          "type": "UnityEngine.SpriteRenderer"
+        }
+      ],
+      "id": "71432051-0",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [32, 0, 0]
+      },
+      "name": "Sprite_BigLeft",
+      "parent": null,
+      "path": "Sprite_BigLeft",
+      "world": [1, 0, 0, 32, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "components": [
+        {
+          "fields": [
+            {
+              "kind": "enum",
+              "name": "m_CastShadows",
+              "type": "Enum",
+              "value": {
+                "name": "Off",
+                "value": 0
+              }
+            },
+            {
+              "kind": "bool",
+              "name": "m_ReceiveShadows",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_DynamicOccludee",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "bool",
+              "name": "m_StaticShadowCaster",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "enum",
+              "name": "m_MotionVectors",
+              "type": "Enum",
+              "value": {
+                "name": "Per Object Motion",
+                "value": 1
+              }
+            },
+            {
+              "kind": "int",
+              "name": "m_LightProbeUsage",
+              "type": "byte",
+              "value": 1
+            },
+            {
+              "kind": "int",
+              "name": "m_ReflectionProbeUsage",
+              "type": "byte",
+              "value": 1
+            },
+            {
+              "kind": "int",
+              "name": "m_RayTracingMode",
+              "type": "byte",
+              "value": 0
+            },
+            {
+              "kind": "bool",
+              "name": "m_RayTraceProcedural",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_RayTracingAccelStructBuildFlagsOverride",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "int",
+              "name": "m_RayTracingAccelStructBuildFlags",
+              "type": "byte",
+              "value": 1
+            },
+            {
+              "kind": "bool",
+              "name": "m_SmallMeshCulling",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "int",
+              "name": "m_ForceMeshLod",
+              "type": "short",
+              "value": -1
+            },
+            {
+              "kind": "float",
+              "name": "m_MeshLodSelectionBias",
+              "type": "float",
+              "value": 0
+            },
+            {
+              "kind": "int",
+              "name": "m_RenderingLayerMask",
+              "type": "uint",
+              "value": 1
+            },
+            {
+              "kind": "int",
+              "name": "m_RendererPriority",
+              "type": "int",
+              "value": 0
+            },
+            {
+              "kind": "int",
+              "name": "m_LightmapIndex",
+              "type": "ushort",
+              "value": 65535
+            },
+            {
+              "kind": "int",
+              "name": "m_LightmapIndexDynamic",
+              "type": "ushort",
+              "value": 65535
+            },
+            {
+              "kind": "vec4",
+              "name": "m_LightmapTilingOffset",
+              "type": "Vector4",
+              "value": [1, 1, 0, 0]
+            },
+            {
+              "kind": "vec4",
+              "name": "m_LightmapTilingOffsetDynamic",
+              "type": "Vector4",
+              "value": [1, 1, 0, 0]
+            },
+            {
+              "element_kind": "ref",
+              "element_type": "PPtr<Material>",
+              "kind": "array",
+              "name": "m_Materials",
+              "type": "vector",
+              "value": [
+                {
+                  "file_id": "2100000",
+                  "guid": "9dfc825aed78fcd4ba02077103263b40",
+                  "type": "UnityEngine.Material"
+                }
+              ]
+            },
+            {
+              "kind": "struct",
+              "name": "m_StaticBatchInfo",
+              "type": "StaticBatchInfo",
+              "value": [
+                {
+                  "kind": "int",
+                  "name": "firstSubMesh",
+                  "type": "ushort",
+                  "value": 0
+                },
+                {
+                  "kind": "int",
+                  "name": "subMeshCount",
+                  "type": "ushort",
+                  "value": 0
+                }
+              ]
+            },
+            {
+              "kind": "ref",
+              "name": "m_StaticBatchRoot",
+              "type": "PPtr<Transform>",
+              "value": null
+            },
+            {
+              "kind": "ref",
+              "name": "m_ProbeAnchor",
+              "type": "PPtr<Transform>",
+              "value": null
+            },
+            {
+              "kind": "ref",
+              "name": "m_LightProbeVolumeOverride",
+              "type": "PPtr<GameObject>",
+              "value": null
+            },
+            {
+              "kind": "float",
+              "name": "m_ScaleInLightmap",
+              "type": "float",
+              "value": 1
+            },
+            {
+              "kind": "int",
+              "name": "m_ReceiveGI",
+              "type": "int",
+              "value": 1
+            },
+            {
+              "kind": "bool",
+              "name": "m_PreserveUVs",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_IgnoreNormalsForChartDetection",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_ImportantGI",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_StitchLightmapSeams",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "int",
+              "name": "m_SelectedEditorRenderState",
+              "type": "int",
+              "value": 0
+            },
+            {
+              "kind": "int",
+              "name": "m_MinimumChartSize",
+              "type": "int",
+              "value": 4
+            },
+            {
+              "kind": "float",
+              "name": "m_AutoUVMaxDistance",
+              "type": "float",
+              "value": 0.5
+            },
+            {
+              "kind": "float",
+              "name": "m_AutoUVMaxAngle",
+              "type": "float",
+              "value": 89
+            },
+            {
+              "kind": "ref",
+              "name": "m_LightmapParameters",
+              "type": "PPtr<LightmapParameters>",
+              "value": null
+            },
+            {
+              "kind": "int",
+              "name": "m_GlobalIlluminationMeshLod",
+              "type": "ushort",
+              "value": 0
+            },
+            {
+              "kind": "int",
+              "name": "m_SortingLayerID",
+              "type": "int",
+              "value": 0
+            },
+            {
+              "kind": "int",
+              "name": "m_SortingLayer",
+              "type": "short",
+              "value": 0
+            },
+            {
+              "kind": "int",
+              "name": "m_SortingOrder",
+              "type": "short",
+              "value": 0
+            },
+            {
+              "kind": "enum",
+              "name": "m_MaskInteraction",
+              "type": "Enum",
+              "value": {
+                "name": "None",
+                "value": 0
+              }
+            },
+            {
+              "kind": "ref",
+              "name": "m_Sprite",
+              "type": "PPtr<Sprite>",
+              "value": {
+                "file_id": "6908153468007650051",
+                "guid": "f2c318c17d8d57c34b6c4f61ba148724",
+                "type": "UnityEngine.Sprite"
+              }
+            },
+            {
+              "kind": "color",
+              "name": "m_Color",
+              "type": "Color",
+              "value": [1, 1, 1, 1]
+            },
+            {
+              "kind": "bool",
+              "name": "m_FlipX",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_FlipY",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "enum",
+              "name": "m_DrawMode",
+              "type": "Enum",
+              "value": {
+                "name": "Simple",
+                "value": 0
+              }
+            },
+            {
+              "kind": "vec2",
+              "name": "m_Size",
+              "type": "Vector2",
+              "value": [1, 1]
+            },
+            {
+              "kind": "float",
+              "name": "m_AdaptiveModeThreshold",
+              "type": "float",
+              "value": 0.5
+            },
+            {
+              "kind": "enum",
+              "name": "m_SpriteTileMode",
+              "type": "Enum",
+              "value": {
+                "name": "Continuous",
+                "value": 0
+              }
+            },
+            {
+              "kind": "bool",
+              "name": "m_WasSpriteAssigned",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "enum",
+              "name": "m_SpriteSortPoint",
+              "type": "Enum",
+              "value": {
+                "name": "Center",
+                "value": 0
+              }
+            }
+          ],
+          "id": "891968922-0",
+          "kind": "other",
+          "type": "UnityEngine.SpriteRenderer"
+        }
+      ],
+      "id": "891968921-0",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [34, 0, 0]
+      },
+      "name": "Sprite_BigRight",
+      "parent": null,
+      "path": "Sprite_BigRight",
+      "world": [1, 0, 0, 34, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "components": [
+        {
+          "fields": [
+            {
+              "kind": "ref",
+              "name": "m_Animation",
+              "type": "PPtr<AnimationClip>",
+              "value": {
+                "file_id": "7400000",
+                "guid": "c5d96a7b08b5161c1896eac297d6170f",
+                "type": "UnityEngine.AnimationClip"
+              }
+            },
+            {
+              "element_kind": "ref",
+              "element_type": "PPtr<AnimationClip>",
+              "kind": "array",
+              "name": "m_Animations",
+              "type": "vector",
+              "value": [
+                {
+                  "file_id": "7400000",
+                  "guid": "c5d96a7b08b5161c1896eac297d6170f",
+                  "type": "UnityEngine.AnimationClip"
+                }
+              ]
+            },
+            {
+              "kind": "enum",
+              "name": "m_WrapMode",
+              "type": "Enum",
+              "value": {
+                "name": "Default",
+                "value": 0
+              }
+            },
+            {
+              "kind": "bool",
+              "name": "m_PlayAutomatically",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "bool",
+              "name": "m_AnimatePhysics",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "enum",
+              "name": "m_UpdateMode",
+              "type": "Enum",
+              "value": {
+                "name": "Normal",
+                "value": 0
+              }
+            },
+            {
+              "kind": "enum",
+              "name": "m_CullingType",
+              "type": "Enum",
+              "value": {
+                "name": "Always Animate",
+                "value": 0
+              }
+            }
+          ],
+          "id": "504079517-0",
+          "kind": "other",
+          "type": "UnityEngine.Animation"
+        }
+      ],
+      "id": "504079516-0",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [36, 0, 0]
+      },
+      "name": "LegacyHolder",
+      "parent": null,
+      "path": "LegacyHolder",
+      "world": [1, 0, 0, 36, 0, 1, 0, 0, 0, 0, 1, 0]
+    }
+  ],
+  "path": "Assets/Scenes/CasesScene.unity",
+  "render_settings": {
+    "ambient_equator": [0.114, 0.125, 0.133, 1],
+    "ambient_ground": [0.047, 0.043, 0.035, 1],
+    "ambient_intensity": 1,
+    "ambient_mode": "skybox",
+    "ambient_sky": [0.212, 0.227, 0.259, 1],
+    "custom_reflection": null,
+    "fog": false,
+    "fog_color": [0.5, 0.5, 0.5, 1],
+    "fog_density": 0.01,
+    "fog_end": 300,
+    "fog_mode": "exponential_squared",
+    "fog_start": 0,
+    "reflection_bounces": 1,
+    "reflection_intensity": 1,
+    "reflection_mode": "skybox",
+    "skybox": {
+      "file_id": "10304",
+      "guid": "0000000000000000f000000000000000",
+      "type": "UnityEngine.Material"
+    },
+    "subtractive_shadow_color": [0.42, 0.478, 0.627, 1],
+    "sun": null
+  }
+}

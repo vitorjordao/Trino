@@ -10,7 +10,11 @@ the editor: **Help › Coming from Unity**.
 
 Bringing over a game that already exists in Unity (its scenes, models, shaders, code and
 tests) is a project of its own: [MIGRATING.md](MIGRATING.md) is the step by step, and
-says which steps the engine cannot do yet.
+says which steps the engine cannot do yet. Its first tool exists: a Unity package
+([tools/unity](../../tools/unity/README.md)) writes the whole project (scenes, prefabs
+with their overrides, meshes, sampled clips, every Inspector field) as text and binaries
+that repeat byte for byte ([EXPORT_FORMAT.md](EXPORT_FORMAT.md)), and
+`cargo xtask unity check-export` validates it.
 
 ![The Trino editor: Hierarchy on the left, Scene view in the middle, Inspector on the right, Assets and Console below](media/editor-overview.png)
 

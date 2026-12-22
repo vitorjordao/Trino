@@ -1,0 +1,396 @@
+{
+  "controllers": [
+    {
+      "file_id": "9100000",
+      "layers": [
+        {
+          "avatar_mask": null,
+          "blending": "override",
+          "default_weight": 0,
+          "ik_pass": false,
+          "machine": {
+            "any_state_transitions": [
+              {
+                "can_transition_to_self": true,
+                "conditions": [
+                  {
+                    "mode": "if",
+                    "parameter": "Go",
+                    "threshold": 0
+                  }
+                ],
+                "duration": 0.25,
+                "exit_time": 0.75,
+                "fixed_duration": true,
+                "has_exit_time": false,
+                "interruption": "none",
+                "mute": false,
+                "offset": 0,
+                "ordered_interruption": true,
+                "solo": false,
+                "to_exit": false,
+                "to_machine": null,
+                "to_state": "Run\\/Fast"
+              }
+            ],
+            "behaviours": [],
+            "default_state": "Idle",
+            "entry_transitions": [],
+            "exit_transitions": [],
+            "machines": [
+              {
+                "any_state_transitions": [],
+                "behaviours": [
+                  {
+                    "fields": [
+                      {
+                        "kind": "string",
+                        "name": "label",
+                        "type": "string",
+                        "value": "sub"
+                      },
+                      {
+                        "kind": "float",
+                        "name": "amount",
+                        "type": "float",
+                        "value": 1
+                      },
+                      {
+                        "kind": "int",
+                        "name": "times",
+                        "type": "int",
+                        "value": 1
+                      }
+                    ],
+                    "file_id": "6402316537202469242",
+                    "name": "",
+                    "script": {
+                      "assembly": "Assembly-CSharp",
+                      "class": "Trino.Fixture.FixtureStateBehaviour",
+                      "file_id": "11500000",
+                      "guid": "dc8cbd30b329d5d6abf9d1b7feb438b0",
+                      "path": "Assets/Scripts/FixtureStateBehaviour.cs"
+                    }
+                  }
+                ],
+                "default_state": "Inner",
+                "entry_transitions": [
+                  {
+                    "conditions": [],
+                    "mute": false,
+                    "solo": false,
+                    "to_exit": false,
+                    "to_machine": null,
+                    "to_state": "Sub/Inner"
+                  }
+                ],
+                "exit_transitions": [
+                  {
+                    "conditions": [
+                      {
+                        "mode": "if_not",
+                        "parameter": "Flag",
+                        "threshold": 0
+                      }
+                    ],
+                    "mute": false,
+                    "solo": false,
+                    "to_exit": false,
+                    "to_machine": null,
+                    "to_state": "Idle"
+                  }
+                ],
+                "machines": [],
+                "name": "Sub",
+                "states": [
+                  {
+                    "behaviours": [],
+                    "cycle_offset": 0,
+                    "cycle_offset_parameter": "",
+                    "foot_ik": false,
+                    "mirror": false,
+                    "mirror_parameter": "",
+                    "motion": {
+                      "clip": {
+                        "file_id": "7400000",
+                        "guid": "5aefe1028bdbfa6df8e9a9d6b2becd40",
+                        "type": "UnityEngine.AnimationClip"
+                      }
+                    },
+                    "name": "Inner",
+                    "position": [240, 60],
+                    "speed": 1,
+                    "speed_parameter": "",
+                    "tag": "",
+                    "time_parameter": "",
+                    "transitions": [
+                      {
+                        "can_transition_to_self": true,
+                        "conditions": [],
+                        "duration": 0.1,
+                        "exit_time": 1,
+                        "fixed_duration": true,
+                        "has_exit_time": true,
+                        "interruption": "none",
+                        "mute": false,
+                        "offset": 0,
+                        "ordered_interruption": true,
+                        "solo": false,
+                        "to_exit": true,
+                        "to_machine": null,
+                        "to_state": null
+                      }
+                    ],
+                    "write_defaults": true
+                  }
+                ]
+              }
+            ],
+            "name": "Base Layer",
+            "states": [
+              {
+                "behaviours": [
+                  {
+                    "fields": [
+                      {
+                        "kind": "string",
+                        "name": "label",
+                        "type": "string",
+                        "value": "idle"
+                      },
+                      {
+                        "kind": "float",
+                        "name": "amount",
+                        "type": "float",
+                        "value": 2.5
+                      },
+                      {
+                        "kind": "int",
+                        "name": "times",
+                        "type": "int",
+                        "value": 3
+                      }
+                    ],
+                    "file_id": "-5075015126506392741",
+                    "name": "",
+                    "script": {
+                      "assembly": "Assembly-CSharp",
+                      "class": "Trino.Fixture.FixtureStateBehaviour",
+                      "file_id": "11500000",
+                      "guid": "dc8cbd30b329d5d6abf9d1b7feb438b0",
+                      "path": "Assets/Scripts/FixtureStateBehaviour.cs"
+                    }
+                  }
+                ],
+                "cycle_offset": 0,
+                "cycle_offset_parameter": "",
+                "foot_ik": false,
+                "mirror": false,
+                "mirror_parameter": "",
+                "motion": {
+                  "clip": {
+                    "file_id": "7400000",
+                    "guid": "814fe0ad33f506493b0533e9b002d60d",
+                    "type": "UnityEngine.AnimationClip"
+                  }
+                },
+                "name": "Idle",
+                "position": [200, 60],
+                "speed": 1,
+                "speed_parameter": "",
+                "tag": "",
+                "time_parameter": "",
+                "transitions": [
+                  {
+                    "can_transition_to_self": true,
+                    "conditions": [
+                      {
+                        "mode": "greater",
+                        "parameter": "Speed",
+                        "threshold": 0.1
+                      }
+                    ],
+                    "duration": 0.1,
+                    "exit_time": 0.9,
+                    "fixed_duration": true,
+                    "has_exit_time": true,
+                    "interruption": "none",
+                    "mute": false,
+                    "offset": 0,
+                    "ordered_interruption": true,
+                    "solo": false,
+                    "to_exit": false,
+                    "to_machine": null,
+                    "to_state": "Run\\/Fast"
+                  },
+                  {
+                    "can_transition_to_self": true,
+                    "conditions": [
+                      {
+                        "mode": "if",
+                        "parameter": "Flag",
+                        "threshold": 0
+                      }
+                    ],
+                    "duration": 0.1,
+                    "exit_time": 0.9,
+                    "fixed_duration": true,
+                    "has_exit_time": false,
+                    "interruption": "none",
+                    "mute": false,
+                    "offset": 0,
+                    "ordered_interruption": true,
+                    "solo": false,
+                    "to_exit": false,
+                    "to_machine": null,
+                    "to_state": "Sub/Inner"
+                  }
+                ],
+                "write_defaults": true
+              },
+              {
+                "behaviours": [],
+                "cycle_offset": 0,
+                "cycle_offset_parameter": "",
+                "foot_ik": false,
+                "mirror": false,
+                "mirror_parameter": "",
+                "motion": {
+                  "clip": {
+                    "file_id": "7400000",
+                    "guid": "5aefe1028bdbfa6df8e9a9d6b2becd40",
+                    "type": "UnityEngine.AnimationClip"
+                  }
+                },
+                "name": "Run/Fast",
+                "position": [200, 160],
+                "speed": 1,
+                "speed_parameter": "",
+                "tag": "",
+                "time_parameter": "",
+                "transitions": [
+                  {
+                    "can_transition_to_self": true,
+                    "conditions": [
+                      {
+                        "mode": "equals",
+                        "parameter": "Mode",
+                        "threshold": 2
+                      }
+                    ],
+                    "duration": 0.1,
+                    "exit_time": 0.9,
+                    "fixed_duration": true,
+                    "has_exit_time": false,
+                    "interruption": "none",
+                    "mute": false,
+                    "offset": 0,
+                    "ordered_interruption": true,
+                    "solo": false,
+                    "to_exit": false,
+                    "to_machine": "Sub",
+                    "to_state": null
+                  }
+                ],
+                "write_defaults": true
+              }
+            ]
+          },
+          "name": "Base Layer",
+          "state_overrides": [],
+          "synced_layer": -1
+        },
+        {
+          "avatar_mask": null,
+          "blending": "override",
+          "default_weight": 0.75,
+          "ik_pass": false,
+          "machine": null,
+          "name": "Synced",
+          "state_overrides": [
+            {
+              "behaviours": [
+                {
+                  "fields": [
+                    {
+                      "kind": "string",
+                      "name": "label",
+                      "type": "string",
+                      "value": "synced"
+                    },
+                    {
+                      "kind": "float",
+                      "name": "amount",
+                      "type": "float",
+                      "value": 1
+                    },
+                    {
+                      "kind": "int",
+                      "name": "times",
+                      "type": "int",
+                      "value": 1
+                    }
+                  ],
+                  "file_id": "7356074241970441401",
+                  "name": "FixtureStateBehaviour",
+                  "script": {
+                    "assembly": "Assembly-CSharp",
+                    "class": "Trino.Fixture.FixtureStateBehaviour",
+                    "file_id": "11500000",
+                    "guid": "dc8cbd30b329d5d6abf9d1b7feb438b0",
+                    "path": "Assets/Scripts/FixtureStateBehaviour.cs"
+                  }
+                }
+              ],
+              "motion": {
+                "clip": {
+                  "file_id": "7400000",
+                  "guid": "49d985f9bc6fc5c28b5fcfd63f1f0206",
+                  "type": "UnityEngine.AnimationClip"
+                }
+              },
+              "state": "Idle"
+            }
+          ],
+          "synced_layer": 0
+        }
+      ],
+      "name": "CaseController",
+      "parameters": [
+        {
+          "default_bool": false,
+          "default_float": 0,
+          "default_int": 0,
+          "name": "Speed",
+          "type": "float"
+        },
+        {
+          "default_bool": false,
+          "default_float": 0,
+          "default_int": 0,
+          "name": "Go",
+          "type": "trigger"
+        },
+        {
+          "default_bool": false,
+          "default_float": 0,
+          "default_int": 0,
+          "name": "Mode",
+          "type": "int"
+        },
+        {
+          "default_bool": false,
+          "default_float": 0,
+          "default_int": 0,
+          "name": "Flag",
+          "type": "bool"
+        }
+      ]
+    }
+  ],
+  "guid": "10531e5fd1b051ce9bc6062360d07d6c",
+  "importer": "NativeFormatImporter",
+  "kind": "controllers",
+  "main": "9100000",
+  "path": "Assets/Cases/CaseController.controller"
+}

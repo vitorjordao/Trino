@@ -1,4 +1,4 @@
-# ADR 0055: Ribbons: lines, trails and ropes over dynamic meshes
+# ADR 0057: Ribbons: lines, trails and ropes over dynamic meshes
 
 Status: accepted (December 2026). Implemented in `trino-core` (`ribbon`: `RibbonWriter`,
 `RibbonStyle`, `Alignment`, `UvMode`, `RibbonError`, the `Strand` trait, `Trail`/`TrailConfig`/

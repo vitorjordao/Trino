@@ -17,7 +17,7 @@
 
 use crate::math::Vec3;
 use crate::math3d::{Mat34, Quat, sqrt};
-use crate::render3d::MAX_JOINTS;
+use crate::render3d::POSE_JOINTS;
 
 /// How far the ground under each foot is from the clip's floor, in the
 /// model's units / 1000 (millimetres for a model in metres): positive
@@ -85,7 +85,7 @@ impl Chains {
         }
         let descends = |child: usize, anc: usize| {
             let mut j = child;
-            for _ in 0..MAX_JOINTS {
+            for _ in 0..POSE_JOINTS {
                 match parent(j) {
                     Some(p) if p == anc => return true,
                     Some(p) => j = p,
@@ -160,14 +160,14 @@ fn transpose(r: &Mat34) -> Mat34 {
 /// Rotate joint `root`'s subtree by `r` about `pivot` (world space).
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 fn turn_subtree(
-    world: &mut [Mat34; MAX_JOINTS],
+    world: &mut [Mat34],
     count: usize,
     parent: &dyn Fn(usize) -> Option<usize>,
     root: usize,
     pivot: Vec3,
     r: &Mat34,
 ) {
-    let mut inside = [false; MAX_JOINTS];
+    let mut inside = [false; POSE_JOINTS];
     for j in root..count {
         inside[j] = j == root || parent(j).is_some_and(|p| p >= root && inside[p]);
         if inside[j] {
@@ -184,13 +184,13 @@ fn turn_subtree(
 
 /// Move joint `root`'s subtree by `d`.
 fn shift_subtree(
-    world: &mut [Mat34; MAX_JOINTS],
+    world: &mut [Mat34],
     count: usize,
     parent: &dyn Fn(usize) -> Option<usize>,
     root: usize,
     d: Vec3,
 ) {
-    let mut inside = [false; MAX_JOINTS];
+    let mut inside = [false; POSE_JOINTS];
     for j in root..count {
         inside[j] = j == root || parent(j).is_some_and(|p| p >= root && inside[p]);
         if inside[j] {
@@ -206,7 +206,7 @@ fn shift_subtree(
 #[inline(never)]
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub(crate) fn solve(
-    world: &mut [Mat34; MAX_JOINTS],
+    world: &mut [Mat34],
     count: usize,
     parent: &dyn Fn(usize) -> Option<usize>,
     chains: &Chains,
@@ -284,7 +284,7 @@ pub const MAX_FOOT_TILT: f32 = 0.5;
 #[inline(never)]
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub(crate) fn align_feet(
-    world: &mut [Mat34; MAX_JOINTS],
+    world: &mut [Mat34],
     count: usize,
     parent: &dyn Fn(usize) -> Option<usize>,
     chains: &Chains,
@@ -407,8 +407,8 @@ mod tests {
     use super::*;
 
     /// hip (root) at y 1, knee at 0.5, foot at 0: a straight leg.
-    fn leg() -> ([Mat34; MAX_JOINTS], impl Fn(usize) -> Option<usize>) {
-        let mut w = [Mat34::IDENTITY; MAX_JOINTS];
+    fn leg() -> ([Mat34; POSE_JOINTS], impl Fn(usize) -> Option<usize>) {
+        let mut w = [Mat34::IDENTITY; POSE_JOINTS];
         let at = |y: f32, z: f32| {
             let mut m = Mat34::IDENTITY;
             m.m[1][3] = y;
@@ -458,7 +458,7 @@ mod tests {
             pelvis: NO_JOINT,
             chain: [[0, 1, 2], [0, 0, 0]],
         };
-        let up = |w: &[Mat34; MAX_JOINTS]| rot(&w[2], Vec3::new(0.0, 1.0, 0.0));
+        let up = |w: &[Mat34; POSE_JOINTS]| rot(&w[2], Vec3::new(0.0, 1.0, 0.0));
         // Flat: the clip's foot.
         let (mut w, parent) = leg();
         let before = w;

@@ -377,8 +377,8 @@ pub fn plan(assets_root: &Path, platform: Platform, tier: HwTier) -> Result<Memo
             Some(_) => {}
         }
         let source = crate::resolve_source(assets_root, platform, &decl.file)?;
-        let blob =
-            crate::bake_model(&source, &decl.options()).map_err(|e| format!("`{logical}`: {e}"))?;
+        let blob = crate::bake_model(&source, &decl.options_for(platform, name))
+            .map_err(|e| format!("`{logical}`: {e}"))?;
         if let Some(b) = crate::model::tmdl_bounds(&blob) {
             bounds.insert(logical.clone(), b);
         }

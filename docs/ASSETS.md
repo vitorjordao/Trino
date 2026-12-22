@@ -349,7 +349,7 @@ cell's groups in the inspector.
 
 TMDL is the engine's portable mesh format: positions, normals, vertex colors, and
 optional sections for UVs and a texture (`TXUV`, `TXID`), bounds (`BNDS`), a skeleton
-(`SKEL`), clips (`ANIM`, or compressed `ANMC`), smooth-skin weights (`SKW2`), color slots
+(`SKEL`), clips (`ANIM`, or compressed `ANMC`), smooth-skin weights (`SKW2`, or `SKW4` on the PC and the Web), color slots
 (`SLOT`), foot IK chains (`IKCH`), root motion (`ROOT`) and timeline events (`AEVT`). New
 data goes into new sections; unknown tags are skipped.
 
@@ -379,8 +379,16 @@ data goes into new sections; unknown tags are skipped.
 - A model can keep one small power-of-two texture instead (`texture = "sprites/x"`),
   which must fit TMEM on the N64.
 - Animation is a rigid skeleton (at most 32 joints, each vertex follows one), with
-  opt-in smooth skinning (`skinning = "smooth"`) for meshes that must bend. Clips are
-  sampled at `anim_fps`.
+  opt-in smooth skinning (`skinning = "smooth"`, two weights) for meshes that must bend.
+  Clips are sampled at `anim_fps`.
+- The PC and the Web take a bigger skeleton ([ADR 0055](adr/0055-skeleton-tier.md), issue
+  #178): up to 128 joints, and with `skinning = "smooth4"` four weights per vertex (TMDL
+  `SKW4`). The same manifest entry bakes everywhere that fits: a console bakes the two
+  strongest weights of a `smooth4` model of at most 32 joints, and **refuses** a bigger
+  one, naming the model, the limit and the variant key. Bake the big model for the PC and
+  the Web only (`platforms = ["pc", "web"]`) and give each console a reduced model as a
+  per-platform variant (`platforms: { n64: (model: "models/x_low") }` on the scene entity,
+  ADR 0009). Layer masks of an animation graph name joints up to 127 (`TANG` v4).
 - Color slots (`_SLOT` in glTF) let one model be recolored per draw with
   `ModelParams::palette`.
 - Clip data (issue #65, [ADR 0034](adr/0034-animation-graphs-and-clip-data.md), the

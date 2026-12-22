@@ -338,7 +338,7 @@ shipping a 3D game first**, then by cost:
 
 ---
 
-## Done — ribbons: lines, trails and ropes over dynamic meshes (2026-12-21, branch `feat/ribbon`, GitHub #192, ADR 0055)
+## Done — ribbons: lines, trails and ropes over dynamic meshes (2026-12-21, branch `feat/ribbon`, GitHub #192, ADR 0057)
 
 | Item | Evidence |
 |---|---|
@@ -349,12 +349,24 @@ shipping a 3D game first**, then by cost:
 | The `ribbon` self-test step: `RIBBON_HASH` recorded on the PC, the writer's cap per target | `castle64::selftest::ribbon`, `engine_checks` on the native, N64 and 3DS profiles; Azahar (the old and the New 3DS) and the browsers reproduced the hash in CI (`cargo xtask test 3ds\|web`); ares runs the N64 ROM with the step left out |
 | Cookbook recipe (look, trail, rope) copied from the step's own code by `doc_snippets`; `MIGRATING.md` row for `LineRenderer` and `TrailRenderer` | `doc_snippets`, `feature_matrix` |
 
-Not done (ADR 0055 › Out of scope): a closed loop, Unity's per-segment UV modes, bevel joins past
+Not done (ADR 0057 › Out of scope): a closed loop, Unity's per-segment UV modes, bevel joins past
 the miter limit, shadows. A trail does not break by itself when `emitting` comes back on or the
 object teleports (call `clear`). The consoles draw no dynamic meshes, so ribbons draw there when
 the console path of ADR 0042 §4 does; the `ribbon` step is left out of the N64 ROM (heap).
 
 ---
+## Done — the skeleton tier: 128 joints and four weights per vertex on the PC and the Web (2026-12-21, branch `feat/skeleton-tier`, GitHub #178, ADR 0055)
+
+| Item | Evidence |
+|---|---|
+| `Caps::max_joints` (32 consoles, 128 PC/Web) and `max_skin_weights` (2 / 4), `POSE_JOINTS` and `JointBits` sizing every pose array by the build, TMDL `SKW4`, `Mesh::influences`, CPU T&L over four weights | `core/tests/wide_skeleton.rs` (10 tests: 65 joints pose, `SKW4` read and validated, four weights against the old paths, wide masks, the `Caps` tiers) |
+| `skinning = "smooth4"`, `SkinBudget` from the platform's `Caps`: PC and Web bake it, a console bakes the two strongest of a model of at most 32 joints and **refuses** a bigger one naming the model, the limit and the variant key | `asset-pipeline/tests/wide_skeleton_bake.rs` (10 tests: glTF of 65 joints and four weights bakes and plays, the four platforms, the console message, `platforms` as the way out, an unknown value) |
+| GPU: four-weight vertex stage, 128-joint uniform window packed per draw | `platform-pc/tests/gpu_tnl.rs::a_wide_skeleton_with_four_weights_draws_the_same_on_the_gpu_and_the_cpu` (mean 0.000/255, max 1, five GPU draws); every golden unchanged |
+| Animation graphs: 128-bit layer masks, `TANG` v4 wide table (only for graphs over a model of more than 32 joints), binds, tables, editor picker, `anim check` | `scene/tests/anim_wide.rs` (5 tests) |
+| Cost | ADR 0055 §7: pose x2 for 65 joints against 32, draw +19% for four weights against two (`asset-pipeline/tests/skeleton_tier_bench.rs`) |
+
+Not done: more than 32 joints or more than two weights on a console; more than 128 joints; glTF's
+second weight set (`JOINTS_1`).
 
 ## Done — scene props: typed game data on entities, with references (2026-12-21, branch `feat/scene-props`, GitHub #174, ADR 0053)
 

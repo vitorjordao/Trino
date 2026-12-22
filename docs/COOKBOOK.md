@@ -65,6 +65,7 @@ exists? [FEATURES.md](FEATURES.md).
 | a ray, an overlap, a sweep | `StaticWorld` / `World` queries with a layer mask | grid queries equal to a scan, same bits everywhere |
 | "did the player enter this zone" | `TriggerTracker` | Enter / Stay / Exit in a fixed order |
 | a character's clips chosen by speed and state | an animation graph (`assets/anim/<name>.anim.ron`) and an `AnimGraphInstance` | the logic is data, checked by `anim check`, simulated headless |
+| a character with 55 to 65 joints and four weights a vertex (a humanoid with fingers) | `skinning = "smooth4"` in its `[models.*]` entry, `platforms = ["pc", "web"]`, and a reduced model of at most 32 joints as the console's per-platform variant | up to 128 joints on the PC and the Web ([ADR 0055](adr/0055-skeleton-tier.md)); a console's bake of the big one fails naming the model, the limit and the variant key |
 | 22 animated players on the N64 | `GraphTables` + `GraphInstance<L, I, E>`, or the layers read as data | an `AnimGraphInstance` update costs ~400 µs on the N64 |
 | a big level that doesn't fit at boot | asset groups (`groups = [..]`) + `Platform::load_group` | loaded in time slices against each console tier's RAM |
 
@@ -1061,4 +1062,4 @@ on the consoles, where a game draws billboards along the trail's points instead.
 and the eye too; a translucent gradient wants `Shading::Unlit`, and `double_sided: true` if
 the ribbon can be seen from behind (a `Local` one can). Step a rope from the
 [fixed step](#run-a-simulation-at-a-fixed-step) for the same bits at any frame rate. See
-[ADR 0055](adr/0055-ribbons.md).
+[ADR 0057](adr/0057-ribbons.md).

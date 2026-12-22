@@ -75,7 +75,7 @@ Read more: [ARCHITECTURE.md](ARCHITECTURE.md#rendering), ADRs
 [0016](adr/0016-pc-hardware-tnl.md) (PC GPU path and instancing),
 [0017](adr/0017-texture-formats.md) (texture formats),
 [0042](adr/0042-dynamic-meshes.md) (dynamic meshes, PC and Web),
-[0055](adr/0055-ribbons.md) (lines, trails and ropes over them),
+[0057](adr/0057-ribbons.md) (lines, trails and ropes over them),
 [0046](adr/0046-render-targets.md) (render targets, PC and Web);
 skills [`add-asset`](../.agents/skills/add-asset/SKILL.md),
 [`n64-performance`](../.agents/skills/n64-performance/SKILL.md).
@@ -111,7 +111,8 @@ are `examples/platformer` and `examples/hello-sprite` (a redesigned 2D system is
 
 glTF masters (or placeholder "fake objects") bake to TMDL, the engine's mesh format: a
 rigid skeleton of up to 32 joints (each vertex follows one, the N64-era limb model) or
-opt-in smooth skinning, clips sampled at `anim_fps`, color slots a palette recolors per
+opt-in smooth skinning (two weights; the PC and the Web take up to 128 joints and four weights
+with `skinning = "smooth4"`, [ADR 0055](adr/0055-skeleton-tier.md)), clips sampled at `anim_fps`, color slots a palette recolors per
 draw, LOD chains and impostors. Character logic is data: an animation graph
 (`assets/anim/<name>.anim.ron`) has states, 1D and 2D blend spaces, transitions, layers
 with joint masks, clip events and root motion, and returns an `AnimRef` every backend

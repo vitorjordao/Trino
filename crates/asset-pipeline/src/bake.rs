@@ -475,8 +475,10 @@ pub fn bake_all_with(
         let mut bounds = None;
         let result = (|| -> Result<BakedEntry, String> {
             let source = resolve_source(assets_root, platform, &decl.file)?;
-            // A console's bake here (tools) grades like the console's own.
-            let mut opts = decl.options();
+            // A console's bake here (tools) grades like the console's own,
+            // and holds the console's skeleton budget (issue #178).
+            let short = logical.strip_prefix("models/").unwrap_or(&logical);
+            let mut opts = decl.options_for(platform, short);
             opts.grading =
                 manifest.console_grading(assets_root, platform, decl.grading.as_deref())?;
             let blob = crate::model::bake_model(&source, &opts)?;
@@ -487,7 +489,7 @@ pub fn bake_all_with(
             // (issue #64); the PC itself grades the frame.
             let graded = match (&decl.grading, platform) {
                 (Some(g), Platform::Pc) => {
-                    let mut opts = decl.options();
+                    let mut opts = decl.options_for(platform, short);
                     opts.grading = Some(manifest.lut_blob(assets_root, Platform::N64, g)?);
                     let twin = crate::model::bake_model(&source, &opts)?;
                     let file = format!("{id:08x}.graded.model");

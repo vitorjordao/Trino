@@ -448,9 +448,13 @@ fn broken_blobs_are_refused_never_played() {
         AnimGraph::parse(&tang[..20]).unwrap_err(),
         GraphError::Truncated
     );
+    // v4 is the wide-mask version (issue #178); the next one is not known yet.
+    let mut v5 = tang.clone();
+    v5[4] = 5;
+    assert_eq!(AnimGraph::parse(&v5).unwrap_err(), GraphError::Version(5));
     let mut v4 = tang.clone();
     v4[4] = 4;
-    assert_eq!(AnimGraph::parse(&v4).unwrap_err(), GraphError::Version(4));
+    assert_eq!(AnimGraph::parse(&v4).unwrap_err(), GraphError::Truncated);
     // Every truncation and every single-byte change either parses (and then
     // plays without a panic) or is refused.
     for cut in 0..tang.len() {

@@ -258,7 +258,7 @@ const MEMO_SLOTS: usize = 1024;
 /// top block 46.7 → 66 KB before the palette meshes); 576 → 568 for the
 /// surface layers' code (ADR 0047: the top block 54 888 → 54 568 bytes
 /// failed a 10 KB allocation of the palette meshes; two sets, ~2.5 KB);
-/// 568 → 536 for the ribbons' module (ADR 0055): adding code to `trino-core`
+/// 568 → 536 for the ribbons' module (ADR 0057): adding code to `trino-core`
 /// re-cut Thin-LTO and the image grew 176 bytes with no ribbon code in it
 /// (`math3d::sqrt` and `anim::ik::solve` inlined differently), which put the
 /// top block at 51 208 bytes and failed the same 10 KB allocation; eight sets,
@@ -1987,12 +1987,7 @@ impl Renderer for N64Renderer {
     }
 
     #[cfg_attr(target_os = "none", optimize(size))]
-    fn pose_joints(
-        &self,
-        model: ModelId,
-        anim: &trino_core::AnimRef,
-        out: &mut [Mat34; MAX_JOINTS],
-    ) -> usize {
+    fn pose_joints(&self, model: ModelId, anim: &trino_core::AnimRef, out: &mut [Mat34]) -> usize {
         let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
             return 0;
         };

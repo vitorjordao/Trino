@@ -218,8 +218,11 @@ pub struct ModelDecl {
     #[serde(default)]
     pub texture: Option<String>,
     /// `"rigid"` (default: each vertex follows its heaviest joint — the
-    /// N64-era look, cheapest) or `"smooth"` (two-joint blend per vertex;
-    /// costs a second transform per skinned vertex).
+    /// N64-era look, cheapest), `"smooth"` (two-joint blend per vertex;
+    /// costs a second transform per skinned vertex) or `"smooth4"` (up to
+    /// four weights per vertex, TMDL `SKW4`, issue #178: the PC and the Web
+    /// bake all four, the N64 and the 3DS bake the two strongest, their
+    /// `"smooth"`).
     #[serde(default)]
     pub skinning: Option<String>,
     /// Bake only for these platforms (`["pc"]`: a model too big for a
@@ -304,6 +307,16 @@ impl ModelDecl {
         })
     }
 
+    /// [`options`](Self::options) for a bake on `platform`: its skeleton
+    /// budget (joints and weights per vertex, [`trino_core::Caps`]) and the
+    /// model's logical name `models/<name>` for the messages. A console's
+    /// bake of a skeleton past 32 joints fails here.
+    pub fn options_for(&self, platform: Platform, name: &str) -> crate::model::ModelOptions {
+        let mut opts = self.options();
+        opts.budget = crate::model::SkinBudget::of(platform).for_model(&format!("models/{name}"));
+        opts
+    }
+
     pub fn options(&self) -> crate::model::ModelOptions {
         let mut opts = crate::model::ModelOptions::default();
         if let Some(fps) = self.anim_fps {
@@ -311,7 +324,12 @@ impl ModelDecl {
         }
         opts.once = self.once.clone();
         opts.texture = self.texture.clone();
-        opts.smooth = self.skinning.as_deref() == Some("smooth");
+        opts.smooth = matches!(self.skinning.as_deref(), Some("smooth" | "smooth4"));
+        opts.weights = if self.skinning.as_deref() == Some("smooth4") {
+            4
+        } else {
+            2
+        };
         opts.ao = self.ao.as_ref().and_then(|a| a.bake());
         opts.root_motion = self.root_motion.clone();
         opts.anim_compression = self.anim_compression.and_then(|c| c.bounds());
@@ -577,6 +595,14 @@ impl Manifest {
             .and_then(|_| manifest.check_memory())
             .map_err(|e| format!("{}: {e}", path.display()))?;
         for (name, m) in &manifest.models {
+            if let Some(k) = m.skinning.as_deref()
+                && !matches!(k, "rigid" | "smooth" | "smooth4")
+            {
+                return Err(format!(
+                    "{}: model `{name}`: unknown skinning `{k}` (rigid, smooth, smooth4)",
+                    path.display()
+                ));
+            }
             for p in m.platforms.iter().flatten() {
                 if trino_scene::Target::parse(p).is_none() {
                     return Err(format!(

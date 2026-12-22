@@ -639,6 +639,14 @@ family for button glyphs in text. Vibration patterns are a small sequencer over 
 platform's rumble. More than one finger on a touch screen is
 [#199](https://github.com/vitorjordao/Trino/issues/199).
 
+The other `Application` calls a shipped game makes are one line each:
+
+| Unity | Trino |
+|---|---|
+| `Application.OpenURL(url)` | `platform.open_url(url)`, an `http` or `https` address, called in the update that sees the press (a browser opens a tab only for a click, key or tap: `Err(NeedsGesture)` otherwise). `platform.can_open_url()` says whether to show the link; the consoles answer `Unsupported`. |
+| `Application.Quit()` | `platform.request_quit()`: the PC ends after the frame, everywhere else it does nothing. Show a Quit entry only when `platform.can_quit()`. |
+| `Screen.dpi`, the touch target's size | `platform.display_density()` (physical pixels per logical pixel, 1 on the consoles) and `trino_core::density::picture_px(logical, density, pixel_scale)`; `density::dpi(density)` if the code thinks in dots per inch. |
+
 ## 5. Port the tests
 
 | Unity | Trino |
@@ -694,8 +702,8 @@ numbers, is the proof.
   fallback. A page of your own, a zip for itch.io and a demo that packs only some levels
   are [#201](https://github.com/vitorjordao/Trino/issues/201).
 - **Phones in the browser** need multi-touch
-  ([#199](https://github.com/vitorjordao/Trino/issues/199)) and the display density
-  ([#200](https://github.com/vitorjordao/Trino/issues/200)).
+  ([#199](https://github.com/vitorjordao/Trino/issues/199)); the display density is
+  `Platform::display_density` (step 4.8).
 - Measure against the baseline of step 1 before you announce anything.
 
 ## What belongs to the engine and what stays in your game

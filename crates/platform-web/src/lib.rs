@@ -37,12 +37,18 @@
 //!   (issue #56) are bundles beside the pack, downloaded when the game
 //!   loads them and decoded a slice per frame ([`WebHost::pump_groups`]).
 //!
+//! - **Host services (#200):** `Platform::display_density` is
+//!   `devicePixelRatio` and `open_url` is `window.open`, only while the
+//!   player's last click, key or tap is fresh ([`gesture`]); `request_quit` is
+//!   a no-op, a page can't close its tab.
+//!
 //! Off wasm32 only the browser-free parts build ([`keys`], [`pack`],
-//! [`b64`], [`sound`], [`device`]): the host tests run them, and `cargo xtask build
-//! web` writes packs with [`pack::write`].
+//! [`b64`], [`sound`], [`device`], [`gesture`]): the host tests run them, and
+//! `cargo xtask build web` writes packs with [`pack::write`].
 
 pub mod b64;
 pub mod device;
+pub mod gesture;
 pub mod keys;
 pub mod language;
 pub mod pack;

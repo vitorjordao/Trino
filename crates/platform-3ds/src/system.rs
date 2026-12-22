@@ -170,6 +170,11 @@ impl Platform for N3dsPlatform {
         Some((320, 240))
     }
 
+    // Host services (issue #200, ADR 0057) keep the trait's documented
+    // defaults on the 3DS: `display_density` is 1 (one fixed screen),
+    // `can_quit` and `can_open_url` are false, `request_quit` does nothing
+    // (the engine's loop has no exit path yet) and `open_url` answers `Unsupported`.
+
     fn save_capacity(&self) -> usize {
         Caps::N3DS.save_bytes as usize - save::SLOT_HEADER
     }

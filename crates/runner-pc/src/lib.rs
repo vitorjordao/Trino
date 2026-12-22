@@ -1289,6 +1289,10 @@ fn publish(ctx: &mut Ctx, profile: SimProfile) {
         screen: (clamp(w), clamp(h)),
         pixel_scale: k,
     }));
+    // The window's scale factor (125 % on Windows, 2 on a Retina display):
+    // what a touch target's size is measured against (issue #200).
+    ctx.platform
+        .set_display_density(ctx.window.scale_factor() as f32);
 }
 
 /// Re-fit the picture to the window; tell the game when its size changed.
@@ -1393,6 +1397,8 @@ impl ApplicationHandler for Host {
                 ctx.renderer.resize(size.width, size.height);
                 refit(ctx, self.profile);
             }
+            // Dragged to another monitor, or the system's scale changed.
+            WindowEvent::ScaleFactorChanged { .. } => publish(ctx, self.profile),
             ref e if ctx.input.handle_window_event(e, &ctx.renderer) => {}
             WindowEvent::RedrawRequested => {
                 #[cfg(feature = "watch")]
@@ -1512,6 +1518,16 @@ impl ApplicationHandler for Host {
                     &self.config.services_file(),
                     ctx.services_persist,
                 );
+                // `Platform::request_quit` (issue #200): the frame is over and
+                // what the host persists is written; end as the close button
+                // does.
+                if ctx.platform.take_quit_request() {
+                    if self.frame_log.is_some() || self.draw_report.is_some() {
+                        self.print_frame_report();
+                    }
+                    event_loop.exit();
+                    return;
+                }
                 if let Some(q) = &mut ctx.quality {
                     q.end_frame(&mut ctx.renderer, &mut ctx.platform);
                     self.meter.set_quality(q.note(&ctx.renderer));

@@ -327,6 +327,7 @@ impl App {
             self.smoke_frames.is_some(),
         );
 
+        platform.set_display_density(window.scale_factor() as f32);
         window.request_redraw();
         Ctx {
             window,
@@ -385,7 +386,12 @@ impl ApplicationHandler for App {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
                 ctx.renderer.resize(size.width, size.height);
+                ctx.platform
+                    .set_display_density(ctx.window.scale_factor() as f32);
             }
+            WindowEvent::ScaleFactorChanged { .. } => ctx
+                .platform
+                .set_display_density(ctx.window.scale_factor() as f32),
             ref e if ctx.input.handle_window_event(e, &ctx.renderer) => {}
             WindowEvent::RedrawRequested => {
                 // Live asset reload: swap content under stable handles.
@@ -503,6 +509,12 @@ impl ApplicationHandler for App {
                 if let Some(q) = &mut ctx.quality {
                     q.end_frame(&mut ctx.renderer, &mut ctx.platform);
                     self.meter.set_quality(q.note(&ctx.renderer));
+                }
+                // `Platform::request_quit` (issue #200): end as the close
+                // button does (`exiting` writes a recording).
+                if ctx.platform.take_quit_request() {
+                    event_loop.exit();
+                    return;
                 }
                 self.frames += 1;
                 trino_runner_pc::frame::record_frame(&mut self.meter, &ctx.renderer, &ctx.platform);

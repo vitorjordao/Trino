@@ -4,7 +4,8 @@
 // serves, runs the self-test page (`?selftest`) and waits for its verdict
 // in `globalThis.__trino` (written by trino-platform-web's glue.js), then
 // checks what only a browser can show: a save in localStorage survives a
-// reload, a click unlocks audio, keys and the mouse reach the game. The
+// reload, a click unlocks audio, keys and the mouse reach the game, and
+// `open_url` (issue #200) opens exactly one tab, on a click and not before. The
 // self-test's `audio codecs` step needs the audio context running: the
 // harness clicks the page once it is up, as a player's first click would
 // (Chromium still runs with a gesture required).
@@ -106,6 +107,13 @@ for (const run of plan) {
     const page = await context.newPage();
     page.on("console", (m) => log.push(`[${m.type()}] ${m.text()}`));
     page.on("pageerror", (e) => log.push(`[pageerror] ${e.message}`));
+    // The tabs the page opens (`Platform::open_url`, issue #200). The address
+    // answers from here: the harness's server has no such file.
+    const tabs = [];
+    context.on("page", (tab) => tabs.push(tab));
+    await context.route("**/trino-open-url-test", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<title>trino open_url</title>" }),
+    );
 
     if (page_query) {
       await page.goto(`${base}${page_query}&backend=${run.backend}&size=640x480`);
@@ -141,6 +149,24 @@ for (const run of plan) {
         .then(() => page.mouse.click(4, 4))
         .catch(() => {});
     }
+    if (!smoke) {
+      // `open url` (#200): the self-test has already refused a good address
+      // with no gesture (it fails otherwise). Now it waits for a new click:
+      // no tab may exist yet, a click opens one, and one only.
+      await page.waitForFunction(
+        () => globalThis.__trino && (globalThis.__trino.done || (globalThis.__trino.info || {}).open_url === "waiting"),
+        null,
+        { timeout: timeoutMs, polling: 100 },
+      );
+      if (await page.evaluate(() => (globalThis.__trino.info || {}).open_url === "waiting")) {
+        r.tabs_before_click = tabs.length;
+        const opened = context.waitForEvent("page", { timeout: 15000 }).catch(() => null);
+        await page.mouse.click(4, 4);
+        const tab = await opened;
+        if (tab) await tab.waitForLoadState("commit").catch(() => {});
+        r.open_url_tab = tab ? tab.url() : null;
+      }
+    }
     await page.waitForFunction(() => globalThis.__trino && globalThis.__trino.done, null, {
       timeout: timeoutMs,
       polling: 500,
@@ -165,6 +191,21 @@ for (const run of plan) {
       // A browser without a WebGPU adapter here (no GPU and no software
       // Vulkan): reported, not failed. The WebGL2 run covers the browser.
       r.skipped = `no WebGPU adapter: ${state.error}`;
+    }
+
+    if (r.pass && !smoke) {
+      // `open_url`: one tab, at the page's own address, opened by the click.
+      const want = `${new URL(base).origin}/trino-open-url-test`;
+      const opens = state.info && state.info.open_url;
+      const bad = [];
+      if (r.tabs_before_click !== 0) bad.push(`${r.tabs_before_click} tab(s) opened before any click`);
+      if (opens !== want) bad.push(`the page reported open_url=${opens}, not ${want}`);
+      if (tabs.length !== 1) bad.push(`${tabs.length} tabs opened, not 1`);
+      else if (!(r.open_url_tab || "").startsWith(want)) bad.push(`the tab is at ${r.open_url_tab}`);
+      if (bad.length) {
+        r.pass = false;
+        r.error = `open_url: ${bad.join("; ")}`;
+      }
     }
 
     if (r.pass) {

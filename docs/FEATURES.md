@@ -438,13 +438,32 @@ xtask package pc` builds what players get per OS (AppImage, zip with the `.exe`'
 `.app`/`.dmg`, SteamPipe and butler layouts, signing); crash reports upload only with
 consent; `package 3ds --cia` builds the installable 3DS title.
 
+**Host services** (issue #200) are three small questions a shipped PC or Web game asks the
+machine. `Platform::display_density()` is the physical pixels under one logical (CSS) pixel,
+and `density::picture_px(logical, density, pixel_scale)` sizes a touch target so a finger is
+the same size on every screen. `can_quit()`/`request_quit()` back a "Quit" entry.
+`can_open_url()`/`open_url(address)` open a feedback form or a store page. Ask `can_*` to
+decide whether to show the entry; the calls themselves are safe everywhere.
+
+| | PC | Web | N64 | 3DS |
+|---|---|---|---|---|
+| `display_density` | the window's scale factor | `devicePixelRatio`, read every frame | 1 | 1 |
+| `request_quit` | ends the run after the frame | no-op (`can_quit` is false: a page can't close its tab) | no-op | no-op |
+| `open_url` | the default browser, through the OS launcher with no shell | a new tab, only on a click, key or tap (`NeedsGesture` otherwise) | `Unsupported` | `Unsupported` |
+
+Only `http` and `https` addresses with a host, plain ASCII and no credentials pass
+(`trino_core::url::check`); anything else is `Invalid`, on every platform that can open one.
+Call `open_url` in the update that sees the press: a browser spends one tab per gesture.
+[ADR 0057](adr/0057-host-services.md).
+
 <img src="../tests/golden/pc/services_toast_pc.png" width="400" alt="The engine's achievement popup: 'Achievement unlocked — First coin' at the top of the screen." />
 
 *The engine's unlock popup, golden of `xtask/tests/services_goldens.rs` (the N64 and 3DS
 versions sit beside it in `tests/golden/pc`).*
 
 Read more: [SHIPPING.md](SHIPPING.md), [ADR 0029](adr/0029-shipping-services-packaging.md),
-[ADR 0045](adr/0045-bongo-kart-platform-study.md) (wall clock, rumble, `ActionMap`); skill
+[ADR 0045](adr/0045-bongo-kart-platform-study.md) (wall clock, rumble, `ActionMap`),
+[ADR 0057](adr/0057-host-services.md) (density, quit, open a link); skill
 [`shipping`](../.agents/skills/shipping/SKILL.md).
 
 ## The Web target

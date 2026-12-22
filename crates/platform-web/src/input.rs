@@ -34,10 +34,28 @@ pub(crate) struct Shared {
     wheel: f32,
     /// A gesture happened (the runtime resumes audio on it).
     pub(crate) gesture: bool,
+    /// The page clock (µs) at the last gesture: what `open_url`'s freshness
+    /// rule reads ([`crate::gesture`]).
+    pub(crate) gesture_at_us: Option<u64>,
     /// The canvas's device-pixel size (Pointer Lock's virtual cursor stays
     /// inside it) and its device-pixel ratio.
     pub(crate) canvas_px: (f64, f64),
     pub(crate) dpr: f64,
+}
+
+impl Shared {
+    /// A click, key or tap just happened.
+    fn mark_gesture(&mut self) {
+        self.gesture = true;
+        self.gesture_at_us = page_micros();
+    }
+}
+
+/// The page clock in microseconds (`performance.now()`), the one
+/// `Platform::now_micros` reads.
+fn page_micros() -> Option<u64> {
+    let ms = web_sys::window()?.performance()?.now();
+    Some((ms * 1000.0) as u64)
 }
 
 pub struct WebInput {
@@ -110,7 +128,7 @@ impl WebInput {
                     e.prevent_default();
                 }
                 let mut s = s.borrow_mut();
-                s.gesture = true;
+                s.mark_gesture();
                 if !e.repeat() {
                     s.keyboard.key(&code, true);
                 }
@@ -131,7 +149,7 @@ impl WebInput {
             "pointerdown",
             true,
             move |_: web_sys::PointerEvent| {
-                s.borrow_mut().gesture = true;
+                s.borrow_mut().mark_gesture();
             },
         ));
         let s = shared.clone();
@@ -187,7 +205,7 @@ impl WebInput {
                     let _ = c.focus();
                 }
                 let mut s = s.borrow_mut();
-                s.gesture = true;
+                s.mark_gesture();
                 if let Some(slot) = match e.button() {
                     0 => Some(0),
                     2 => Some(1),
@@ -228,7 +246,7 @@ impl WebInput {
             listeners.push(listen(canvas_t, event, false, move |e: TouchEvent| {
                 e.prevent_default();
                 let mut s = s.borrow_mut();
-                s.gesture = true;
+                s.mark_gesture();
                 let rect = c.get_bounding_client_rect();
                 if let Some(t) = e.touches().get(0) {
                     s.pointer_px = Some((

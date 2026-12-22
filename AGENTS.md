@@ -1366,7 +1366,7 @@ since #122.
     `trino-runner-pc`, `trino-app-pc`): spans, plots, frames and a GPU context in Tracy 0.14
     (on demand); the Web prints the lines on the console and adds `performance.measure` per
     zone.
-  - **Guard:** `build n64` fails when `tessellate_joints::<false, false>` passes the 16 KB
+  - **Guard:** `build n64` fails when `tessellate_joints::<false, false, false>` passes the 16 KB
     I-cache or a build without `--trace` links the recorder (`check_hot_symbols`).
   - **Editor:** the Profiler tab (timeline per track with zoom, per-frame flame view, zone
     table, compare two traces or sessions, follows a growing file; `TRINO_EDITOR_TAB=profiler`,
@@ -2626,7 +2626,7 @@ cargo test --workspace
   branches and zero-sized generics grew its static body past the N64's 16 KB I-cache
   (15.6 → 18.0 KB) and made unlit draws 10–35 % slower in ares (local lights, 2026-10-15).
   Lit draws take `render3d/lit.rs`. Check `mips64-elf-nm -S` of
-  `tessellate_joints::<false, false>` after any T&L change: `build n64` prints it and
+  `tessellate_joints::<false, false, false>` after any T&L change: `build n64` prints it and
   fails past 16 384 bytes (16 252 on 2026-10-26, after #68's split budget; 16 216 before).
 - **N64 timings move with the code layout inside the Rust code**, which
   `TRINO_N64_TEXT_PAD` does not sample: a 4-byte field in a hot struct moved a scene

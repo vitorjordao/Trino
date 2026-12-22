@@ -774,7 +774,7 @@ fn pack_rom(p: &Project, test_mode: bool) -> Result<(), String> {
 }
 
 /// The N64's direct-mapped I-cache is 16 KB: the unlit, unskinned T&L body
-/// (`tessellate_joints::<false, false>`, the one most CPU draws run) must
+/// (`tessellate_joints::<false, false, false>`, the one most CPU draws run) must
 /// fit in it (AGENTS.md pitfall: 15.6 → 18.0 KB made every unlit draw
 /// 10–35 % slower).
 pub const TNL_ICACHE_BYTES: u64 = 16 * 1024;
@@ -791,7 +791,7 @@ pub fn check_hot_symbols(syms: &str, trace: bool) -> Result<String, String> {
             (sym == name).then(|| u64::from_str_radix(size, 16).ok())?
         })
     };
-    let tnl = "trino_core::render3d::tessellate_joints::<false, false>";
+    let tnl = "trino_core::render3d::tessellate_joints::<false, false, false>";
     let size = size_of(tnl).ok_or(format!("{tnl}: not in the ROM's symbols"))?;
     if size > TNL_ICACHE_BYTES {
         return Err(format!(
@@ -1580,8 +1580,8 @@ mod tests {
 
     #[test]
     fn hot_symbols_fit_the_icache_and_zones_compile_out() {
-        let tnl = "800fda88 00003f58 t trino_core::render3d::tessellate_joints::<false, false>\n\
-                   80105d20 00004098 t trino_core::render3d::tessellate_joints::<true, false>\n";
+        let tnl = "800fda88 00003f58 t trino_core::render3d::tessellate_joints::<false, false, false>\n\
+                   80105d20 00004098 t trino_core::render3d::tessellate_joints::<true, false, false>\n";
         let ring = "801ad608 0000c41c D trino_platform_n64::runtime::trace_start::RING\n";
         let global = "80050000 00000040 t trino_core::trace::global::begin\n";
         let ok = check_hot_symbols(tnl, false).unwrap();

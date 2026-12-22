@@ -640,7 +640,7 @@ it varies frame to frame. `TRINO_ARES=docker cargo xtask test n64 --trace` build
 zones in and writes one session per perf scene to `target/traces/n64-trace.json`
 (`trace report … --session n64-hub`, Perfetto). A `--trace` ROM is another binary: its
 table is printed, never gated or blessed. `build n64` also guards the I-cache:
-`tessellate_joints::<false, false>` ≤ 16 KB (0x3f58 = 16 216 B on 2026-10-24) and no
+`tessellate_joints::<false, false, false>` ≤ 16 KB (0x3f58 = 16 216 B on 2026-10-24) and no
 recorder symbol without `--trace` (`check_hot_symbols`). The `profiling` skill has the
 rest (PC/3DS/Web, Tracy, the editor's Profiler).
 

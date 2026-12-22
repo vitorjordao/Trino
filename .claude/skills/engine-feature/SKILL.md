@@ -55,7 +55,7 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   branches: the static body grew 15.6 → 18.0 KB, past the I-cache, and every unlit draw
   got 10–35 % slower in ares. `tessellate_with` dispatches a draw to the lit copy only
   when the feature applies. After a T&L change, compare `mips64-elf-nm -S` of
-  `tessellate_joints::<false, false>` (16 252 bytes on 2026-10-26; `build n64` fails it
+  `tessellate_joints::<false, false, false>` (16 252 bytes on 2026-10-26; `build n64` fails it
   past 16 384) and the `micro-*` scenes with the
   main branch's ROM.
 - **A new surface or light feature must reach the N64's RSP path too.** Most N64 draws

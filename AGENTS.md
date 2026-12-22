@@ -2382,7 +2382,7 @@ cargo test --workspace
   no hole for their 79 KB triangle batch (`memory allocation of 90112 bytes failed`,
   then `display_init` asserts and the run stalls) although 250 KB were free. Read
   `TRINO_HEAP … top=`, not the free bytes; the draw memo is the biggest boot allocation
-  (568 slots on the base tier since ADR 0047), and big batches are sized once with
+  (552 slots on the base tier since ADR 0056), and big batches are sized once with
   `N64Renderer::reserve_batch` (build-n64 skill › assets).
 - **The PC `gamepad` feature is on in workspace builds, off in `-p` builds.** `apps/pc`
   enables it by default, so `cargo test --workspace` unifies it into

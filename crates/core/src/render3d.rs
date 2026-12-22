@@ -296,6 +296,7 @@ pub struct Markers<'a> {
 impl<'a> Iterator for Markers<'a> {
     type Item = Marker<'a>;
 
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn next(&mut self) -> Option<Marker<'a>> {
         if self.left == 0 {
             return None;
@@ -1249,6 +1250,8 @@ impl<'a> Mesh<'a> {
     /// joints: every record in bounds, UTF-8 names within
     /// [`MAX_MARKER_NAME`], a joint that exists (or [`MARKER_NO_JOINT`]),
     /// finite matrices, and nothing after the last record.
+    #[inline(never)]
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn check_markers(body: &[u8], joints: usize) -> bool {
         if body.len() < 4 {
             return false;
@@ -1279,6 +1282,8 @@ impl<'a> Mesh<'a> {
 
     /// Is `body` a well-formed `JBND` section: `count` entries of an
     /// existing joint and a finite box with `min <= max`, nothing after.
+    #[inline(never)]
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn check_joint_bounds(body: &[u8], joints: usize) -> bool {
         if body.len() < 4 {
             return false;
@@ -1320,6 +1325,7 @@ impl<'a> Mesh<'a> {
     /// The marker called `name` (`None`: the model has none by that name).
     /// A linear walk over at most [`MAX_MARKERS`] records: look it up once
     /// and keep the result, not every frame, on the consoles.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn marker(&self, name: &str) -> Option<Marker<'a>> {
         self.markers().find(|m| m.name == name)
     }
@@ -1331,6 +1337,7 @@ impl<'a> Mesh<'a> {
     /// for `j`; a smooth-skinned vertex counts for its heaviest joint.
     ///
     /// [`pose_world`]: Self::pose_world
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn joint_bounds(&self, j: usize) -> Option<(Vec3, Vec3)> {
         let body = self.joint_bounds;
         let count = if body.is_empty() {
@@ -1349,6 +1356,7 @@ impl<'a> Mesh<'a> {
     /// for `anim` (the rest pose when `None`). `None` when the model has no
     /// joint `j`. This mesh must carry the pose table the `anim` names, if
     /// any ([`with_poses`](Self::with_poses)); a plain clip needs none.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn joint_world(&self, j: usize, anim: Option<AnimRef>, model: &Mat34) -> Option<Mat34> {
         let mut w = [Mat34::IDENTITY; MAX_JOINTS];
         let n = self.pose_world(anim, &mut w);
@@ -1359,6 +1367,7 @@ impl<'a> Mesh<'a> {
     /// joint's posed matrix for `anim` times the marker's local matrix (a
     /// marker under no joint is just `model` times its own). `None` when
     /// the model has no such marker.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn marker_world(&self, name: &str, anim: Option<AnimRef>, model: &Mat34) -> Option<Mat34> {
         let m = self.marker(name)?;
         match m.joint {

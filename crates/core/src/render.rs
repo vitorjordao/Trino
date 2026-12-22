@@ -695,6 +695,7 @@ pub trait Renderer {
     /// no joint `joint`, is not loaded, or the backend can't say. Usable
     /// between frames and from a headless run: it reads no frame state but
     /// the pose table of the frame being built.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn joint_world(
         &self,
         model: ModelId,
@@ -713,6 +714,7 @@ pub trait Renderer {
     /// [`joint_world`](Self::joint_world) takes them. A marker under no
     /// joint is `matrix` times its own. `None`: no such marker, the model
     /// is not loaded, or the backend can't say.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn marker_world(
         &self,
         model: ModelId,
@@ -725,12 +727,12 @@ pub trait Renderer {
             found = m.marker(name).map(|k| (k.joint, k.local));
         });
         let (joint, local) = found?;
-        let Some(joint) = joint else {
-            return Some(matrix.mul(&local));
-        };
-        let mut w = [crate::math3d::Mat34::IDENTITY; crate::render3d::MAX_JOINTS];
-        let n = posed_joints(self, model, anim, &mut w);
-        (joint < n).then(|| matrix.mul(&w[joint]).mul(&local))
+        match joint {
+            None => Some(matrix.mul(&local)),
+            Some(j) => self
+                .joint_world(model, j, anim, matrix)
+                .map(|w| w.mul(&local)),
+        }
     }
 
     /// The box of the vertices joint `joint` owns, `(min, max)` in the
@@ -738,6 +740,7 @@ pub trait Renderer {
     /// for a hit test against a part, or "is the head inside the frame".
     /// Baked with the manifest's `joint_bounds = true`; `None`: not baked,
     /// the joint owns no vertex, or the model is not loaded.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn joint_bounds(
         &self,
         model: ModelId,
@@ -1154,6 +1157,7 @@ pub trait Renderer {
 /// ([`Renderer::pose_joints`], or the rest pose from the mesh when `anim` is
 /// `None`): what [`Renderer::joint_world`] and [`Renderer::marker_world`]
 /// pose from.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 fn posed_joints<R: Renderer + ?Sized>(
     r: &R,
     model: ModelId,

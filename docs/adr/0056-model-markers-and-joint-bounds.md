@@ -103,3 +103,12 @@ run (`TRINO_HEADLESS`) and a test through `PcRenderer::new_headless` get it too.
 - `docs/TESTING.md` gains rows for `MRKR`, `JBND` and the four `Renderer` methods.
 - A feature that needs the posed matrix of a bone for something else (an attach point that
   follows a hand) has it: `Renderer::marker_world` is the attach point of a prop.
+- The base N64 pays for the code, not for the data. Linked with `--gc-sections`, the parser, the
+  marker walk and the three provided `Renderer` queries came to +14.4 KB of text on the first
+  cut (`marker_world` re-deriving the pose a second time, every helper optimized for speed). The
+  queries are now `optimize(size)` on the consoles and `marker_world` goes through
+  `joint_world`: +7.0 KB of text and +0.4 KB of read-only data against `main`. The self-test's
+  top free block before the palette meshes was 50 168 bytes on `main` and 40 744 with the first
+  cut, and the 10 KB allocation of the palette meshes failed. The base memo went 568 → 552
+  slots (`MEMO_SLOTS_BASE`, the same lever as the audio and the surface layers: four sets,
+  ~5 KB), which pays the remaining code with margin. The Expansion Pak tier is not touched.

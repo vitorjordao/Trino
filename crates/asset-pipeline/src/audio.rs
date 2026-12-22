@@ -178,9 +178,34 @@ impl AudioSettings {
 pub struct Master {
     pub rate: u32,
     pub samples: Vec<f32>,
+    /// The Ogg Vorbis file `samples` were decoded from, byte for byte (`None`
+    /// for a WAV master). A project whose sources are already lossy has the
+    /// PC and the Web ship it as it is, not encoded a second time (#198):
+    /// see [`encode`].
+    pub ogg: Option<std::sync::Arc<Vec<u8>>>,
 }
 
 impl Master {
+    /// A master of `samples` at `rate` (a decoded WAV, a generated tone).
+    pub fn new(rate: u32, samples: Vec<f32>) -> Master {
+        Master {
+            rate,
+            samples,
+            ogg: None,
+        }
+    }
+
+    /// An Ogg Vorbis file as a master: its samples decoded (stereo
+    /// averaged), its bytes kept.
+    pub fn from_ogg(bytes: Vec<u8>) -> Result<Master, String> {
+        let (rate, samples) = vorbis::decode(&bytes)?;
+        Ok(Master {
+            rate,
+            samples,
+            ogg: Some(std::sync::Arc::new(bytes)),
+        })
+    }
+
     pub fn seconds(&self) -> f64 {
         self.samples.len() as f64 / self.rate.max(1) as f64
     }
@@ -188,10 +213,7 @@ impl Master {
     /// The master as `settings` resamples it.
     pub fn for_settings(&self, settings: &AudioSettings) -> Master {
         match settings.sample_rate {
-            Some(r) if r != self.rate => Master {
-                rate: r,
-                samples: resample(&self.samples, self.rate, r),
-            },
+            Some(r) if r != self.rate => Master::new(r, resample(&self.samples, self.rate, r)),
             _ => self.clone(),
         }
     }
@@ -214,6 +236,9 @@ pub struct Encoded {
     pub blob: Option<Vec<u8>>,
     /// What the platform plays, decoded on the host (`None`: N64 Opus).
     pub decoded: Option<Vec<f32>>,
+    /// The blob's payload is the master's own Ogg file, not re-encoded
+    /// (PC and Web, an Ogg master, `auto`).
+    pub source_ogg: bool,
 }
 
 impl Encoded {
@@ -245,10 +270,7 @@ pub fn encode(
         (Platform::N64, None) => master.rate.min(N64_MAX_RATE),
         (_, None) => master.rate,
     };
-    let m = Master {
-        rate,
-        samples: resample(&master.samples, master.rate, rate),
-    };
+    let m = Master::new(rate, resample(&master.samples, master.rate, rate));
     let mut pcm = to_pcm16(&m.samples);
     if platform == Platform::N64 {
         pcm = n64_pcm(pcm, settings.looped)?;
@@ -263,10 +285,29 @@ pub fn encode(
         exact: true,
         blob: None,
         decoded: None,
+        source_ogg: false,
+    };
+    // An Ogg master on the PC and the Web ships as it is (#198): encoding
+    // lossy audio again loses what the first pass kept and gains nothing.
+    // Only for `auto`, only at the master's own rate: a resample, an explicit
+    // `vorbis` (the author asks for a quality) or `pcm` bake as before.
+    let source_ogg = match &master.ogg {
+        Some(ogg)
+            if matches!(platform, Platform::Pc | Platform::Web)
+                && settings.codec == Codec::Vorbis
+                && settings.auto
+                && rate == master.rate =>
+        {
+            Some(ogg)
+        }
+        _ => None,
     };
     match (platform, settings.codec) {
         (Platform::Pc | Platform::Web, Codec::Pcm | Codec::Vorbis) => {
-            let (codec, payload, decoded) = if settings.codec == Codec::Vorbis {
+            let (codec, payload, decoded) = if let Some(ogg) = source_ogg {
+                out.source_ogg = true;
+                (SoundCodec::Vorbis, ogg.to_vec(), master.samples.clone())
+            } else if settings.codec == Codec::Vorbis {
                 let ogg = vorbis::encode(&m.samples, m.rate, settings.quality, serial as i32)?;
                 let (_, decoded) = vorbis::decode(&ogg)?;
                 (SoundCodec::Vorbis, ogg, decoded)
@@ -754,7 +795,9 @@ fn report_for(
     id: u32,
 ) -> Result<AudioReport, String> {
     let enc = encode(platform, settings, master, id)?;
-    let why = if settings.auto {
+    let why = if enc.source_ogg {
+        "auto: the master is an Ogg Vorbis file, shipped as it is".to_string()
+    } else if settings.auto {
         format!("auto: {}'s default", platform.key())
     } else {
         format!("the manifest asks for {}", settings.codec.label())

@@ -24,10 +24,15 @@
 //!   sounds in the world with a voice budget, priorities and doppler (#179).
 //! - **Music control** (Bongo-Kart #177): pause and resume, the position,
 //!   a crossfade to another track, layered tracks (stems) mixed live, and a
-//!   low-pass filter on a bus (underwater, a muffled pause menu).
+//!   filter on a bus (underwater, a muffled pause menu).
 //!   [`Audio::audio_features`] says what a backend does: the PC and the Web
 //!   do all of it; the consoles pitch, pause and report the position, and
 //!   fall back to a cut for a crossfade and to the first layer.
+//! - **Follow-ups** (#198): high-pass and band-pass bus filters, holding a
+//!   bus with [`Audio::pause_bus`] (a pause menu freezes the gameplay's
+//!   sounds while the UI and the music play on), the music's pan
+//!   ([`Audio::set_music_pan`]) and a wider pitch range where the backend
+//!   allows it ([`AudioFeatures::pitch_min`]).
 //!
 //! Every method beyond the original four has a default, so backends and
 //! test doubles that only implement the basics keep working (silently).
@@ -69,9 +74,12 @@ pub struct SoundParams {
     pub bus: Option<Bus>,
     /// Playback rate (Bongo-Kart #175): 1 = as baked, 2 = an octave up in
     /// half the time, 0.5 = an octave down in twice the time; kept within
-    /// [`PITCH_MIN`]..=[`PITCH_MAX`] ([`SoundParams::rate`]). Per playback:
-    /// it never changes another's. `set_voice` applies it too. Sounds
-    /// streamed from storage (`stream = true`) and music ignore it.
+    /// [`PITCH_MIN`]..=[`PITCH_MAX`] on every backend ([`SoundParams::rate`]),
+    /// and within [`PITCH_WIDE_MIN`]..=[`PITCH_WIDE_MAX`] where
+    /// [`AudioFeatures::pitch_min`] and [`AudioFeatures::pitch_max`] say so
+    /// ([`SoundParams::rate_in`]: the PC and the Web). Per playback: it never
+    /// changes another's. `set_voice` applies it too. Sounds streamed from
+    /// storage (`stream = true`) and music ignore it.
     pub pitch: f32,
 }
 
@@ -79,12 +87,24 @@ pub struct SoundParams {
 pub const PITCH_MIN: f32 = 0.5;
 pub const PITCH_MAX: f32 = 2.0;
 
+/// The wider range the PC and the Web play ([`AudioFeatures::pitch_min`] and
+/// [`AudioFeatures::pitch_max`]): two octaves each way. The consoles keep
+/// [`PITCH_MIN`]..=[`PITCH_MAX`].
+pub const PITCH_WIDE_MIN: f32 = 0.25;
+pub const PITCH_WIDE_MAX: f32 = 4.0;
+
 /// A pitch within [`PITCH_MIN`]..=[`PITCH_MAX`] (NaN plays at 1).
 pub fn clamp_pitch(pitch: f32) -> f32 {
+    clamp_pitch_within(pitch, PITCH_MIN, PITCH_MAX)
+}
+
+/// A pitch within `min..=max` (NaN plays at 1): a backend's own range
+/// ([`AudioFeatures::clamp_pitch`]).
+pub fn clamp_pitch_within(pitch: f32, min: f32, max: f32) -> f32 {
     if pitch.is_nan() {
         1.0
     } else {
-        pitch.clamp(PITCH_MIN, PITCH_MAX)
+        pitch.clamp(min, max)
     }
 }
 
@@ -96,9 +116,15 @@ impl SoundParams {
         pitch: 1.0,
     };
 
-    /// The pitch a backend plays ([`clamp_pitch`]).
+    /// The pitch every backend plays ([`clamp_pitch`]).
     pub fn rate(&self) -> f32 {
         clamp_pitch(self.pitch)
+    }
+
+    /// The pitch a backend with `features` plays: within its own range
+    /// ([`AudioFeatures::pitch_min`], [`AudioFeatures::pitch_max`]).
+    pub fn rate_in(&self, features: &AudioFeatures) -> f32 {
+        features.clamp_pitch(self.pitch)
     }
 
     /// These params on `bus`.
@@ -257,6 +283,9 @@ pub const MAX_DUCK_RULES: usize = 8;
 pub struct BusMixer {
     volumes: [f32; Bus::COUNT],
     muted: BusSet,
+    /// Buses held by [`Audio::pause_bus`] (not part of [`BusSettings`]: a
+    /// pause is a moment of the game, never a player's setting).
+    paused: BusSet,
     rules: [Option<DuckRule>; MAX_DUCK_RULES],
     /// Current gain of each rule's ramp (1 = not ducking).
     ramps: [f32; MAX_DUCK_RULES],
@@ -273,6 +302,7 @@ impl BusMixer {
         BusMixer {
             volumes: [1.0; Bus::COUNT],
             muted: BusSet::EMPTY,
+            paused: BusSet::EMPTY,
             rules: [None; MAX_DUCK_RULES],
             ramps: [1.0; MAX_DUCK_RULES],
         }
@@ -292,6 +322,22 @@ impl BusMixer {
 
     pub fn muted(&self, bus: Bus) -> bool {
         self.muted.contains(bus)
+    }
+
+    /// Hold (or release) `bus` ([`Audio::pause_bus`]).
+    pub fn set_paused(&mut self, bus: Bus, paused: bool) {
+        self.paused.set(bus, paused);
+    }
+
+    /// `bus` was paused itself (the master's pause isn't counted: see
+    /// [`BusMixer::held`]).
+    pub fn paused(&self, bus: Bus) -> bool {
+        self.paused.contains(bus)
+    }
+
+    /// What plays on `bus` stands still now: `bus` is paused, or the master is.
+    pub fn held(&self, bus: Bus) -> bool {
+        self.paused.contains(bus) || self.paused.contains(Bus::Master)
     }
 
     /// Add or replace the rule for `rule.trigger` → `rule.target`; a level
@@ -687,22 +733,68 @@ pub struct AudioStats {
     pub streamed_frames: u32,
 }
 
-/// A filter on a bus ([`Audio::set_bus_filter`], Bongo-Kart #177).
+/// A filter on a bus ([`Audio::set_bus_filter`]): the low-pass came with
+/// #177, the high-pass and the band-pass with #198.
+///
+/// Every edge is a 12 dB/octave Butterworth biquad. A band-pass is a
+/// high-pass at its lower edge followed by a low-pass at its upper one: both
+/// ends cut, 12 dB/octave each (a small radio, a telephone), the same on the
+/// PC's mixer and the Web's `BiquadFilterNode`s.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum BusFilter {
-    /// A 12 dB/octave low-pass (a Butterworth biquad): what is under water,
-    /// behind a wall or under a pause menu. `cutoff_hz` is kept within
-    /// 20..=20 000 Hz.
+    /// Cuts above `cutoff_hz`: what is under water, behind a wall or under a
+    /// pause menu. Kept within 20..=20 000 Hz.
     LowPass { cutoff_hz: f32 },
+    /// Cuts below `cutoff_hz`: thin, tinny, far away. Kept within
+    /// 20..=20 000 Hz.
+    HighPass { cutoff_hz: f32 },
+    /// Keeps `low_hz..high_hz` and cuts both sides. The edges may come in
+    /// either order; each is kept within 20..=20 000 Hz.
+    BandPass { low_hz: f32, high_hz: f32 },
 }
 
 impl BusFilter {
-    /// The cutoff a backend uses (NaN reads 20 kHz: the filter does nothing
-    /// you'd hear).
+    /// The corner of a single-edge filter, kept within 20..=20 000 Hz (a
+    /// band-pass reads its lower edge; NaN reads the end where the filter
+    /// does nothing you'd hear: 20 kHz for a low-pass, 20 Hz otherwise).
     pub fn cutoff(&self) -> f32 {
         match *self {
-            BusFilter::LowPass { cutoff_hz } if cutoff_hz.is_nan() => 20_000.0,
-            BusFilter::LowPass { cutoff_hz } => cutoff_hz.clamp(20.0, 20_000.0),
+            BusFilter::LowPass { cutoff_hz } => Self::edge(cutoff_hz, 20_000.0),
+            BusFilter::HighPass { cutoff_hz } => Self::edge(cutoff_hz, 20.0),
+            BusFilter::BandPass { low_hz, high_hz } => {
+                let (low, high) = (Self::edge(low_hz, 20.0), Self::edge(high_hz, 20_000.0));
+                low.min(high)
+            }
+        }
+    }
+
+    /// Where the high-pass stage cuts (below it), `None` without one.
+    pub fn high_pass_hz(&self) -> Option<f32> {
+        match *self {
+            BusFilter::LowPass { .. } => None,
+            BusFilter::HighPass { .. } => Some(self.cutoff()),
+            BusFilter::BandPass { .. } => Some(self.cutoff()),
+        }
+    }
+
+    /// Where the low-pass stage cuts (above it), `None` without one.
+    pub fn low_pass_hz(&self) -> Option<f32> {
+        match *self {
+            BusFilter::LowPass { .. } => Some(self.cutoff()),
+            BusFilter::HighPass { .. } => None,
+            BusFilter::BandPass { low_hz, high_hz } => {
+                let (low, high) = (Self::edge(low_hz, 20.0), Self::edge(high_hz, 20_000.0));
+                Some(low.max(high))
+            }
+        }
+    }
+
+    /// `hz` within the audible range; NaN reads `open`.
+    fn edge(hz: f32, open: f32) -> f32 {
+        if hz.is_nan() {
+            open
+        } else {
+            hz.clamp(20.0, 20_000.0)
         }
     }
 }
@@ -712,10 +804,15 @@ pub const MAX_MUSIC_LAYERS: usize = 4;
 
 /// What a backend's audio does beyond the basics ([`Audio::audio_features`]):
 /// a game asks before it leans on one, and a test knows what to expect.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct AudioFeatures {
     /// [`SoundParams::pitch`] and [`Audio::set_voice_pitch`] change the rate.
     pub pitch: bool,
+    /// The pitch range the backend plays ([`AudioFeatures::clamp_pitch`]):
+    /// [`PITCH_MIN`]..=[`PITCH_MAX`] on every target, wider on the PC and the
+    /// Web ([`PITCH_WIDE_MIN`]..=[`PITCH_WIDE_MAX`]).
+    pub pitch_min: f32,
+    pub pitch_max: f32,
     /// [`Audio::pause_music`] / [`Audio::resume_music`] hold the track where
     /// it is.
     pub music_pause: bool,
@@ -726,28 +823,58 @@ pub struct AudioFeatures {
     /// Tracks [`Audio::play_music_layers`] plays together (1: the first
     /// only).
     pub music_layers: u8,
-    /// [`Audio::set_bus_filter`] filters.
+    /// [`Audio::set_music_pan`] places the music in the stereo field.
+    pub music_pan: bool,
+    /// [`Audio::set_bus_filter`] runs [`BusFilter::LowPass`].
     pub bus_filter: bool,
+    /// [`Audio::set_bus_filter`] also runs [`BusFilter::HighPass`] and
+    /// [`BusFilter::BandPass`] (needs `bus_filter`).
+    pub bus_filter_high_pass: bool,
+    /// [`Audio::pause_bus`] holds what plays on a bus where it is.
+    pub bus_pause: bool,
 }
 
 impl AudioFeatures {
     pub const NONE: AudioFeatures = AudioFeatures {
         pitch: false,
+        pitch_min: PITCH_MIN,
+        pitch_max: PITCH_MAX,
         music_pause: false,
         music_position: false,
         crossfade: false,
         music_layers: 1,
+        music_pan: false,
         bus_filter: false,
+        bus_filter_high_pass: false,
+        bus_pause: false,
     };
     /// The PC's and the Web's.
     pub const ALL: AudioFeatures = AudioFeatures {
         pitch: true,
+        pitch_min: PITCH_WIDE_MIN,
+        pitch_max: PITCH_WIDE_MAX,
         music_pause: true,
         music_position: true,
         crossfade: true,
         music_layers: MAX_MUSIC_LAYERS as u8,
+        music_pan: true,
         bus_filter: true,
+        bus_filter_high_pass: true,
+        bus_pause: true,
     };
+
+    /// `pitch` within what this backend plays (NaN plays at 1).
+    pub fn clamp_pitch(&self, pitch: f32) -> f32 {
+        clamp_pitch_within(pitch, self.pitch_min, self.pitch_max)
+    }
+
+    /// The backend runs `filter`.
+    pub fn filters(&self, filter: &BusFilter) -> bool {
+        match filter {
+            BusFilter::LowPass { .. } => self.bus_filter,
+            _ => self.bus_filter && self.bus_filter_high_pass,
+        }
+    }
 }
 
 pub trait Audio {
@@ -912,8 +1039,49 @@ pub trait Audio {
         None
     }
 
+    /// Place the music in the stereo field (-1 left, 0 center, 1 right; kept
+    /// within that): a track that comes from an object in the scene. Every
+    /// layer and a crossfade's tracks follow it, and a track started later
+    /// starts there. A stinger stays centered. Where
+    /// [`AudioFeatures::music_pan`] is false it does nothing.
+    fn set_music_pan(&mut self, pan: f32) {
+        let _ = pan;
+    }
+
+    /// The pan [`Audio::set_music_pan`] set (0 where the backend has none).
+    fn music_pan(&self) -> f32 {
+        0.0
+    }
+
+    /// Hold everything on `bus` where it is: one-shots, voices and loops stop
+    /// advancing (a stream's decoder waits too), and
+    /// [`Audio::resume_bus`] goes on from the same sample. `Bus::Master`
+    /// holds every bus. A pause menu: gameplay sounds freeze while the UI's
+    /// bus and the music keep playing. A sound started on a held bus starts
+    /// held. [`Audio::voice_playing`] stays true for a held voice. Separate
+    /// from [`Audio::pause_music`], and a bus that is paused sounds nothing,
+    /// so it doesn't duck the others. Where [`AudioFeatures::bus_pause`] is
+    /// false it does nothing.
+    fn pause_bus(&mut self, bus: Bus) {
+        let _ = bus;
+    }
+
+    fn resume_bus(&mut self, bus: Bus) {
+        let _ = bus;
+    }
+
+    /// `bus` itself was paused ([`Audio::pause_bus`]; not counting the
+    /// master's pause).
+    fn bus_paused(&self, bus: Bus) -> bool {
+        let _ = bus;
+        false
+    }
+
     /// Filter everything on `bus` (`None` takes the filter off: the bus
-    /// sounds as before, sample for sample).
+    /// sounds as before, sample for sample). One filter per bus; setting
+    /// another retunes or replaces it without a click. A backend that can't
+    /// run the kind ([`AudioFeatures::filters`]) ignores the call and reads
+    /// back `None`.
     fn set_bus_filter(&mut self, bus: Bus, filter: Option<BusFilter>) {
         let _ = (bus, filter);
     }

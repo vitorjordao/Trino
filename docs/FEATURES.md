@@ -213,10 +213,18 @@ backend mixes alike. `Audio::play_sound`, `play_sound_with` (positional voices),
 |---|---|---|---|---|
 | Codec | Ogg Vorbis (lewton) | Ogg Vorbis | VADPCM (Trino's encoder; Opus opt-in) | DSP-ADPCM |
 | Streaming | worker thread + lock-free ring | 8192-sample chunks ≤ 1 s ahead | wav64 from the cartridge | RomFS chunks, an audio thread on the worker core |
+| Bus filters | low-pass, high-pass, band-pass | the same, as `BiquadFilterNode`s | none | none |
+| `pause_bus` | yes | yes | no | yes |
+| Music pan | yes | yes | yes | yes |
+| Pitch range | 0.25..=4 | 0.25..=4 | 0.5..=2 (at most 44.1 kHz) | 0.5..=2 |
+
+`Audio::audio_features()` says which of these a backend does. A `.ogg` master ships as it is on the
+PC and the Web.
 
 Read more: [ARCHITECTURE.md](ARCHITECTURE.md#audio-issue-53),
 [ADR 0021](adr/0021-audio-pipeline.md), [ADR 0044](adr/0044-bongo-kart-audio-study.md)
-(pitch, voice pools, music layers, filters); skill
+(pitch, voice pools, music layers, filters), [ADR 0057](adr/0057-audio-bus-followups.md)
+(high-pass and band-pass filters, `pause_bus`, the music's pan, a wider pitch range, Ogg masters); skill
 [`add-asset`](../.agents/skills/add-asset/SKILL.md); `cargo xtask audio
 inspect|report|preview|mix`.
 

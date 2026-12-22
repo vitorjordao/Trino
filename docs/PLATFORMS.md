@@ -246,7 +246,10 @@ Things to know:
   22.05 kHz), ~4.6 ms more for an Opus track (`N64_COST.audio_us`, measured in ares over
   eight code layouts). The self-test prints them as `TRINO_AUDIO_COST:` lines, and
   `TRINO_AUDIO:` with resident and streaming bytes and underruns (a poll that finds all
-  four 40 ms output buffers empty: the game went ~160 ms without polling).
+  four 40 ms output buffers empty: the game went ~160 ms without polling). A bus filter
+  would run on the CPU after the RSP's mix, on the whole output: its measured cost is in
+  [ADR 0057](adr/0057-audio-bus-followups.md) §4, and the N64 reports `bus_filter` and `bus_pause`
+  as false (libdragon can't hold a channel).
 - **Asset groups and RAM** ([ADR 0022](adr/0022-asset-groups-and-memory.md)): boot assets
   load at boot, a group's from its `groups/<name>.tbnd` file list for 4 ms a frame
   (`N64Assets::pump`). DFS files are compressed with libdragon's `mkasset` at each group's

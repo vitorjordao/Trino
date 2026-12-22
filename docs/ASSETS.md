@@ -240,6 +240,12 @@ sample_rate = { n64 = 22050 }  # resample per platform (default: the master's; N
 bus = "music"                  # music (default for [music.*]), sfx (sounds), voice, ambience, ui
 ```
 
+A master can be a `.ogg` (Ogg Vorbis) as well as a WAV, for a project whose sources are already
+lossy. With `codec = "auto"` the PC and the Web ship the file's bytes unchanged (the baked `TSN2` holds
+the source file: nothing is encoded a second time), at the master's own sample rate; `codec =
+"vorbis"` (a quality to hit), `"pcm"` or a different `sample_rate` bake from the decoded samples as for
+a WAV, and so do the consoles. `audio inspect` says "shipped as it is" and reports an infinite SNR.
+
 A codec a platform can't play is a bake error that lists the ones it can; the Web takes the
 PC's value when it has none. **Sizes:** VADPCM and DSP-ADPCM are about 28% of PCM16 at any
 quality; Vorbis q6 is 18–30% on music. **Fidelity** (SNR of what plays against the master,
@@ -282,6 +288,14 @@ level = 0.4
 attack_ms = 150
 release_ms = 300
 ```
+
+A bus can be **filtered** (`Audio::set_bus_filter(bus, Some(BusFilter::LowPass { cutoff_hz }))`,
+`HighPass`, or `BandPass { low_hz, high_hz }` for a small radio: both ends cut) and **held**
+(`Audio::pause_bus(Bus::Sfx)` freezes the gameplay's sounds, loops included, while the UI bus and the
+music play on; `resume_bus` goes on from the same sample). Both are the PC's and the Web's; the 3DS
+holds a bus too, the N64 does neither, and `audio_features()` says which: a game checks
+`filters(&kind)` and `bus_pause` and does without (ADR 0057). `set_music_pan` places the music in the
+stereo field on every target.
 
 The player's own volumes come from the game (`Audio::set_bus_volume`/`set_bus_muted`, e.g.
 an options menu): the PC keeps them per game in `target/save/<save_name>.audio`; console games

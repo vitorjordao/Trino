@@ -707,6 +707,90 @@ mod n64 {
         audio.play_music(AUDIO_OPUS, false);
         measure("opus-1", audio, 30);
         audio.stop_music();
+        filter_cost();
+    }
+
+    /// What a bus filter would cost the N64's CPU (#198, ADR 0057 §4): the
+    /// output buffer of one 60 Hz frame (735 stereo samples at 44.1 kHz) run
+    /// through one and two second-order sections, in `f32` and in 32-bit
+    /// fixed point, on the console's clock. libdragon's mixer mixes every
+    /// channel on the RSP in one pass, so the only place a filter can run is
+    /// this one, after the mix, on the whole output: it would be the
+    /// master's. Reported as `TRINO_AUDIO_COST:filter-…`, never gated.
+    #[inline(never)]
+    fn filter_cost() {
+        const FRAME: usize = 735 * 2;
+        const RUNS: u32 = 64;
+        let mut buf = alloc::vec![0i16; FRAME];
+        for (i, s) in buf.iter_mut().enumerate() {
+            *s = ((i as u32).wrapping_mul(2_654_435_761) >> 17) as i16;
+        }
+        // A low-pass at 1 kHz, as f32 and as Q12 (the values don't matter to
+        // the timing, only that every term is live).
+        let (bf, af) = ([0.0046f32, 0.0092, 0.0046], [-1.7991f32, 0.8175]);
+        let (bq, aq) = ([19i32, 38, 19], [-7369i32, 3348]);
+        let mut time = |name: &str, run: &mut dyn FnMut(&mut [i16])| {
+            run(&mut buf);
+            let t0 = runtime::now_us();
+            for _ in 0..RUNS {
+                run(&mut buf);
+            }
+            let us = runtime::now_us().wrapping_sub(t0);
+            runtime::log(&format!(
+                "TRINO_AUDIO_COST:{name} us_per_frame={} samples={}\n",
+                us / RUNS,
+                FRAME / 2
+            ));
+        };
+        let mut st = [[0.0f32; 4]; 4];
+        time("filter-f32-1", &mut |b| {
+            biquad_f32(b, &bf, &af, &mut st[..2]);
+        });
+        time("filter-f32-2", &mut |b| {
+            biquad_f32(b, &bf, &af, &mut st[..2]);
+            biquad_f32(b, &bf, &af, &mut st[2..]);
+        });
+        let mut st = [[0i32; 4]; 4];
+        time("filter-q12-1", &mut |b| {
+            biquad_q12(b, &bq, &aq, &mut st[..2]);
+        });
+        time("filter-q12-2", &mut |b| {
+            biquad_q12(b, &bq, &aq, &mut st[..2]);
+            biquad_q12(b, &bq, &aq, &mut st[2..]);
+        });
+    }
+
+    /// One direct-form I section over interleaved stereo (`st`: per channel
+    /// `[x1, x2, y1, y2]`).
+    #[inline(never)]
+    fn biquad_f32(buf: &mut [i16], b: &[f32; 3], a: &[f32; 2], st: &mut [[f32; 4]]) {
+        for frame in buf.chunks_exact_mut(2) {
+            for (s, st) in frame.iter_mut().zip(st.iter_mut()) {
+                let x = *s as f32;
+                let y = b[0] * x + b[1] * st[0] + b[2] * st[1] - a[0] * st[2] - a[1] * st[3];
+                *st = [x, st[0], y, st[2]];
+                *s = y.clamp(-32768.0, 32767.0) as i16;
+            }
+        }
+    }
+
+    /// The same in 32-bit fixed point (Q12 coefficients).
+    #[inline(never)]
+    fn biquad_q12(buf: &mut [i16], b: &[i32; 3], a: &[i32; 2], st: &mut [[i32; 4]]) {
+        for frame in buf.chunks_exact_mut(2) {
+            for (s, st) in frame.iter_mut().zip(st.iter_mut()) {
+                let x = *s as i32;
+                let acc = b[0]
+                    .wrapping_mul(x)
+                    .wrapping_add(b[1].wrapping_mul(st[0]))
+                    .wrapping_add(b[2].wrapping_mul(st[1]))
+                    .wrapping_sub(a[0].wrapping_mul(st[2]))
+                    .wrapping_sub(a[1].wrapping_mul(st[3]));
+                let y = (acc >> 12).clamp(-32768, 32767);
+                *st = [x, st[0], y, st[2]];
+                *s = y as i16;
+            }
+        }
     }
 
     /// Libdragon's main stack is 64 KB and nothing stops an overflow: it

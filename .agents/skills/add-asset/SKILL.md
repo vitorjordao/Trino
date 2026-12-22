@@ -55,6 +55,13 @@ repeat until they fit). Masters above 44.1 kHz bake at 44.1 kHz. A sound plays o
 channel at a time: re-triggering restarts it. `codec = { n64 = "opus" }` links libopus
 (+99 KB of ROM) and costs ~4.6 ms of a 60 Hz frame while it plays; keep it for long music.
 
+**Ogg masters** (ADR 0057): `file = "sounds/x.ogg"` works like a WAV, and with `codec = "auto"` the PC
+and the Web ship the file's bytes unchanged (no second lossy pass); `codec = "vorbis"`, `"pcm"` or a
+`sample_rate` other than the master's bake from the decoded samples, and so do the consoles.
+`audio inspect` says "shipped as it is". **Filters and holds** are runtime calls, not assets:
+`set_bus_filter(bus, LowPass | HighPass | BandPass)` and `pause_bus` are the PC's and the Web's (the 3DS
+holds a bus; the N64 neither), `set_music_pan` is everywhere; ask `audio_features()` first.
+
 **Pitched sounds** (`SoundParams::pitch`, ADR 0044): an engine loop, skids or coins that
 vary by pitch. The N64 plays a channel at most at the output's 44.1 kHz, so bake them
 with `sample_rate = { n64 = 22050 }` to keep the full 2× there (a 44.1 kHz sound can only

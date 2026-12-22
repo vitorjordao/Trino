@@ -1012,12 +1012,20 @@ pub fn decode_png(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
     Ok((info.width, info.height, rgba))
 }
 
-/// Decode a PCM WAV to mono f32 (stereo is averaged).
-/// A sound master (WAV, mono or stereo — stereo is averaged) as the audio
-/// bake takes it.
+/// A sound master as the audio bake takes it: a WAV (mono or stereo —
+/// stereo is averaged) or an Ogg Vorbis file (`.ogg`, whose bytes the PC and
+/// the Web ship as they are: [`crate::audio::encode`]).
 pub fn decode_master(path: &Path) -> Result<crate::audio::Master, String> {
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("ogg"))
+    {
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        return crate::audio::Master::from_ogg(bytes)
+            .map_err(|e| format!("{}: {e}", path.display()));
+    }
     let (rate, samples) = decode_wav(path)?;
-    Ok(crate::audio::Master { rate, samples })
+    Ok(crate::audio::Master::new(rate, samples))
 }
 
 fn decode_wav(path: &Path) -> Result<(u32, Vec<f32>), String> {

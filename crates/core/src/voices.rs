@@ -14,14 +14,16 @@
 //!   range stops for good.
 //! - **Doppler:** each frame's pitch is the emitter's own times
 //!   [`Doppler::pitch`] of the listener's and the emitter's velocities,
-//!   within [`PITCH_MIN`]..=[`PITCH_MAX`] (the backends' range).
+//!   within the backend's range ([`crate::AudioFeatures::pitch_min`] and
+//!   `pitch_max`: [`PITCH_MIN`]..=[`PITCH_MAX`] on the consoles, wider on the
+//!   PC and the Web).
 //!
 //! No allocation and no backend code: it drives any [`Audio`] through
 //! `play_voice` / `set_voice` / `stop_voice`, so every target has it.
 
 use crate::audio::{
-    Audio, Bus, Listener, PITCH_MAX, PITCH_MIN, SoundId, SoundParams, VoiceId, clamp_pitch,
-    spatialize,
+    Audio, Bus, Listener, PITCH_MAX, PITCH_MIN, PITCH_WIDE_MAX, PITCH_WIDE_MIN, SoundId,
+    SoundParams, VoiceId, clamp_pitch_within, spatialize,
 };
 use crate::math::Vec3;
 
@@ -102,7 +104,8 @@ impl Doppler {
         // listener for the source.
         let toward = speed(listener_vel.dot(n));
         let away = speed(vel.dot(n));
-        clamp_pitch((c + toward) / (c + away))
+        // The widest any backend plays: the pool narrows it to its own.
+        clamp_pitch_within((c + toward) / (c + away), PITCH_WIDE_MIN, PITCH_WIDE_MAX)
     }
 }
 
@@ -170,6 +173,10 @@ pub struct VoicePool<const N: usize> {
     listener: Listener,
     listener_vel: Vec3,
     has_listener: bool,
+    /// The backend's pitch range (read from [`Audio::audio_features`] at
+    /// every call that has the backend).
+    pitch_min: f32,
+    pitch_max: f32,
     stats: PoolStats,
 }
 
@@ -191,6 +198,8 @@ impl<const N: usize> VoicePool<N> {
             },
             listener_vel: Vec3::ZERO,
             has_listener: false,
+            pitch_min: PITCH_MIN,
+            pitch_max: PITCH_MAX,
             stats: PoolStats {
                 audible: 0,
                 virtual_voices: 0,
@@ -219,6 +228,12 @@ impl<const N: usize> VoicePool<N> {
         self.has_listener = true;
     }
 
+    fn read_pitch_range(&mut self, audio: &dyn Audio) {
+        let f = audio.audio_features();
+        self.pitch_min = f.pitch_min;
+        self.pitch_max = f.pitch_max;
+    }
+
     /// The volume and pitch `e` is heard at now.
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn params(&self, e: &SoundEmitter) -> SoundParams {
@@ -231,7 +246,11 @@ impl<const N: usize> VoicePool<N> {
         let l = &self.listener;
         let mut p = spatialize(l, e.pos, e.radius, e.volume);
         p.bus = e.bus;
-        p.pitch = clamp_pitch(e.pitch * self.doppler.pitch(l, self.listener_vel, e.pos, e.vel));
+        p.pitch = clamp_pitch_within(
+            e.pitch * self.doppler.pitch(l, self.listener_vel, e.pos, e.vel),
+            self.pitch_min,
+            self.pitch_max,
+        );
         p
     }
 
@@ -241,6 +260,7 @@ impl<const N: usize> VoicePool<N> {
     /// heard.
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn play_voice_at(&mut self, audio: &mut dyn Audio, e: &SoundEmitter) -> Option<PoolVoice> {
+        self.read_pitch_range(audio);
         let params = self.params(e);
         if params.volume <= 0.0 && !e.looped {
             self.stats.inaudible += 1;
@@ -391,6 +411,7 @@ impl<const N: usize> VoicePool<N> {
     /// and wake the ones heard again.
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn update(&mut self, audio: &mut dyn Audio) {
+        self.read_pitch_range(audio);
         for i in 0..N {
             if !self.slots[i].live {
                 continue;

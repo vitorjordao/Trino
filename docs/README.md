@@ -119,6 +119,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0055](adr/0055-skeleton-tier.md) | The skeleton tier: up to 128 joints and four weights per vertex on the PC and the Web; the consoles keep 32 and two and refuse a bigger model at bake time |
 | [0056](adr/0056-unity-import.md) | Unity import: an audited (1 mm), deterministic, incremental conversion of the neutral export; engine-coordinate models, prefab instances kept only when their overrides fit, a rules file for the project's classes |
 | [0058](adr/0058-ribbons.md) | Ribbons: lines, trails and ropes written into the game's buffers as dynamic meshes (`RibbonWriter`, `Trail`, `Rope`): width and color along the length, camera-facing or flat, round corners and ends; the PC and the Web draw them |
+| [0060](adr/0060-host-services.md) | Host services: the display density in logical pixels (`display_density`, `density::picture_px`), `can_quit`/`request_quit` and `can_open_url`/`open_url` (an address check shared by both hosts, the PC's launcher without a shell, the Web's user-gesture rule); documented no-ops on the consoles |
 | [0061](adr/0061-audio-bus-followups.md) | Audio follow-ups: high-pass and band-pass bus filters (PC, Web; refused on the consoles, with the measured cost), `pause_bus`, the music's pan, a 0.25 to 4 pitch range where the backend has it, and `.ogg` masters shipped as they are |
 
 ## Plans and history

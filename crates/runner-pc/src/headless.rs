@@ -365,6 +365,8 @@ pub struct Headless<G: Game> {
     /// requests land here, and player 1's input comes from a keyboard on
     /// seat 0, as in a windowed smoke run.
     seats: Seats,
+    /// The game asked to quit ([`quit_requested`](Self::quit_requested)).
+    quit: bool,
 }
 
 impl<G: Game> Headless<G> {
@@ -391,6 +393,9 @@ impl<G: Game> Headless<G> {
         }
         platform.set_manual_clock(0);
         platform.pin_clock(cfg.unix_time);
+        // Nobody's browser opens from a test run: addresses are accepted
+        // and logged (`PcPlatform::opened_urls`), nothing more.
+        platform.set_url_opener(Some(Box::new(trino_platform_pc::url::NullOpener)));
         platform.set_system_language(cfg.language.as_deref().and_then(trino_core::LangTag::parse));
         platform.set_second_screen(
             trino_core::Renderer::second_screen(&renderer).map(|s| (s.x as u16, s.y as u16)),
@@ -469,6 +474,7 @@ impl<G: Game> Headless<G> {
             mixed: 0,
             recorder: None,
             seats,
+            quit: false,
         })
     }
 
@@ -479,6 +485,19 @@ impl<G: Game> Headless<G> {
     /// Steps taken so far.
     pub fn steps(&self) -> u64 {
         self.steps
+    }
+
+    /// The game called `Platform::request_quit` (issue #200): a window
+    /// would close here. The run keeps stepping if the caller does; the
+    /// env-driven run ([`run_from_env`]) stops at once.
+    pub fn quit_requested(&self) -> bool {
+        self.quit
+    }
+
+    /// The addresses the game opened through `Platform::open_url`, oldest
+    /// first. Nothing was opened: a headless run only records them.
+    pub fn opened_urls(&self) -> &[String] {
+        self.platform.opened_urls()
     }
 
     /// One frame: `players`' input, `dt = 1 / fps`.
@@ -536,6 +555,7 @@ impl<G: Game> Headless<G> {
         while self.platform.take_input_request().is_some() {}
         while self.platform.take_rumble().is_some() {}
         let _ = self.platform.take_display_request();
+        self.quit |= self.platform.take_quit_request();
         let _ = self.platform.take_access_change();
         let _ = self.platform.take_services_change();
         let _ = self.platform.take_crash_consent();
@@ -1257,7 +1277,7 @@ pub fn run_from_env<G: Game>(env: EnvRun, make: impl FnOnce(Vec2) -> G) -> Resul
     // What a window's smoke run gives player 1: the keyboard, untouched.
     let live = PlayersInput::single(trino_core::InputState::IDLE);
     let mut rms_acc = (0f64, 0u64);
-    while max.is_none_or(|m| h.steps() < m) {
+    while max.is_none_or(|m| h.steps() < m) && !h.quit_requested() {
         let Some((players, dt)) = session.input(&live, dt) else {
             break;
         };

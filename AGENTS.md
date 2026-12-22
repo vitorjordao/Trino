@@ -698,6 +698,16 @@ since #122.
     download on the Web, `Unsupported` on the consoles.
   - Tests: `crates/core/tests/actions.rs`, `crates/platform-pc/tests/clock_rumble_keys.rs`,
     the Web's `keys.rs` tests, the `clock rumble input` step.
+- **Host services (2026-12-22, ADR 0060, issue #200):** three questions a shipped game asks the machine.
+  `Platform::display_density()` is physical pixels per logical (CSS) pixel: the window's scale factor on the
+  PC, `devicePixelRatio` on the Web (read every frame), 1 on the consoles; `density::picture_px(logical,
+  density, pixel_scale)` sizes a touch target. `can_quit()`/`request_quit()`: the PC ends after the frame
+  (`PcPlatform::take_quit_request`), a no-op everywhere else. `can_open_url()`/`open_url(address)`: one
+  address check for both hosts (`trino_core::url::check`: `http`/`https`, ASCII, no credentials), the PC's
+  launcher as an argv with no shell (`platform-pc/src/url.rs`, `NullOpener` for headless), the Web's
+  `window.open` only inside a one-second user gesture (`platform-web/src/gesture.rs`); the consoles answer
+  `Unsupported`. Tests: `crates/platform-pc/tests/host_services.rs`, `crates/platform-web/src/gesture.rs`, the
+  `host services` step, and the Web harness's one-tab-on-a-click check (`tools/web-test/run.mjs`).
 - **Atmosphere (2026-12-05, ADR 0048, Bongo-Kart #84, #91):** exponential height fog lit
   by the sun over the finished 3D (aerial perspective, valley mist, the sky's halo), and
   sun shafts.
@@ -1934,6 +1944,11 @@ cargo test --workspace
   over (a one-sided draw loses part of it): round such corners with `corner_vertices`, or
   draw double sided. A `Trail` draws a line across a teleport or a gap in `emitting`: call
   `clear()` (ADR 0058 §7).
+- **`window.open` with `noopener` returns `null` even when it worked (issue #200).** The Web's `open_url` calls
+  `window.open(url, "_blank")` and sets `opener = null` on the tab it gets back, so a popup blocker's refusal
+  (`null`) can be told from success. A browser opens a tab only inside a fresh click, key or tap and spends it on
+  the first tab: the Web self-test proves "no gesture, no tab" and "one click, one tab" with Playwright's `page`
+  events, never by trusting `open_url`'s own answer.
 - **A field in `MeshLayout` is heap on the base N64 (issue #178).** The layout is kept per model and per memo
   slot, so the PC/Web-only `wide` span is `cfg`-ed out of a console build (the self-test's `palette meshes` step
   failed `memory allocation of 16384 bytes failed` with `.text` +180 bytes but a bigger layout). Compare

@@ -202,6 +202,9 @@ pub fn engine_checks(
     platform.log("TRINO_STEP:clock rumble input\n");
     let cri = clock_rumble_input(platform)?;
     log_clock_rumble_input(platform, &cri);
+    platform.log("TRINO_STEP:host services\n");
+    let hs = host_services(platform)?;
+    log_host_services(platform, &hs);
     platform.log("TRINO_STEP:hw tier\n");
     let tier = hw_tier(renderer, platform)?;
     log_tier(platform, &tier);
@@ -6086,6 +6089,119 @@ pub fn log_clock_rumble_input(platform: &mut dyn Platform, r: &ClockRumbleInput)
         rumble,
         if r.rebind { " rebind=1" } else { " rebind=0" },
         if r.image { " image=1\n" } else { " image=0\n" },
+    ] {
+        let _ = core::fmt::Write::write_str(&mut line, part);
+    }
+    platform.log(line.as_str());
+}
+
+// ---------------------------------------------------------------------------
+// Host services (issue #200): display density, quitting, opening an address.
+
+/// What [`host_services`] found.
+#[derive(Clone, Copy, Debug)]
+pub struct HostServices {
+    /// `Platform::display_density` is exactly 1 (every console, a PC window
+    /// at 100 %).
+    pub density_is_one: bool,
+    pub can_quit: bool,
+    pub can_open_url: bool,
+}
+
+/// Step `host services` (issue #200):
+///
+/// - **Density:** a finite number in `density::MIN..=MAX`, and exactly 1 on a
+///   console. The size helper does its arithmetic the same on this CPU.
+/// - **Addresses:** the pure check refuses what a launcher could misread and
+///   takes a plain `https` address on this CPU; `open_url` answers a bad
+///   address `Invalid` where it can open one and `Unsupported` where it
+///   can't, and **a console never opens a good one**. A good address is not
+///   tried elsewhere: the PC and the browsers would open a real tab (the
+///   Web's gesture rule has its own browser step, `apps/web`).
+/// - **Quitting:** `request_quit` is called only where `can_quit` is false,
+///   where it must do nothing (the next line runs).
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn host_services(platform: &mut dyn Platform) -> Result<HostServices, &'static str> {
+    use trino_core::OpenUrlError as E;
+    use trino_core::density::{MAX, MIN, picture_px};
+    use trino_core::trace::TracePlatform;
+    use trino_core::url::check;
+
+    let console = matches!(
+        platform.trace_platform(),
+        TracePlatform::N64 | TracePlatform::N3ds
+    );
+    let density = platform.display_density();
+    // Written so a NaN fails it, with no `is_nan` call to pull in.
+    if density.partial_cmp(&MIN).is_none_or(|o| o.is_lt()) || density > MAX {
+        return Err("density: display_density is not a number in range");
+    }
+    if console && density != 1.0 {
+        return Err("density: a console's display_density isn't 1");
+    }
+    if picture_px(44.0, 2.0, 2) != 44.0 || picture_px(44.0, 1.5, 1) != 66.0 {
+        return Err("density: picture_px is wrong on this target");
+    }
+
+    if check("https://example.com/form?a=1&b=2#x").is_err() || check("HTTP://example.com").is_err()
+    {
+        return Err("url: a plain address was refused on this target");
+    }
+    for bad in [
+        "",
+        "ftp://example.com/",
+        "javascript:alert(1)",
+        "https://example.com/a b",
+        "https://user@example.com/",
+        "https://",
+    ] {
+        if check(bad) != Err(E::Invalid) {
+            return Err("url: a bad address passed the check on this target");
+        }
+    }
+    let can_open_url = platform.can_open_url();
+    let want = if can_open_url {
+        E::Invalid
+    } else {
+        E::Unsupported
+    };
+    if platform.open_url("javascript:alert(1)") != Err(want) {
+        return Err("url: open_url answered a bad address wrongly");
+    }
+    if console && (can_open_url || platform.open_url("https://example.com/") != Err(E::Unsupported))
+    {
+        return Err("url: a console claims it can open an address");
+    }
+
+    let can_quit = platform.can_quit();
+    if console && can_quit {
+        return Err("quit: a console claims it can quit");
+    }
+    if !can_quit {
+        platform.request_quit();
+    }
+    Ok(HostServices {
+        density_is_one: density == 1.0,
+        can_quit,
+        can_open_url,
+    })
+}
+
+/// `TRINO_STEP:host services ok density=<1|other> quit=<0|1> url=<0|1>`.
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn log_host_services(platform: &mut dyn Platform, r: &HostServices) {
+    let mut line: TextBuf<96> = TextBuf::new();
+    for part in [
+        "TRINO_STEP:host services ok density=",
+        if r.density_is_one { "1" } else { "other" },
+        if r.can_quit { " quit=1" } else { " quit=0" },
+        if r.can_open_url {
+            " url=1\n"
+        } else {
+            " url=0\n"
+        },
     ] {
         let _ = core::fmt::Write::write_str(&mut line, part);
     }

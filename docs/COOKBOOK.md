@@ -80,6 +80,8 @@ exists? [FEATURES.md](FEATURES.md).
 | achievements | `assets/achievements.ron` + `Platform::unlock` / `set_stat` | Steam on the PC, the game's save on the consoles |
 | two or more local players | `Platform::players()` | four seats; player 0 is the `input` every update gets |
 | replays and online play | `Game::state_hash`, `save_state`, `load_state` | `TREC` replays and ggrs rollback use them |
+| a touch target the same physical size on every screen | `density::picture_px(44.0, platform.display_density(), pixel_scale)` | density is 1 on the consoles, the window's scale or `devicePixelRatio` elsewhere |
+| a Quit entry or a link to a form | show it only if `platform.can_quit()` / `can_open_url()`; `request_quit()`, `open_url("https://…")` in the update that sees the press | a browser opens a tab only for a click, key or tap; the consoles do nothing |
 | timings | `zone!("name")` and `cargo xtask trace` | compiled out unless `trino-core/trace` is on |
 
 ---

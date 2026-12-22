@@ -15,6 +15,7 @@ explain the engine by topic and link the detailed material instead of repeating 
 | [unity/README.md](unity/README.md) | you come from Unity: what is the same in the editor (navigation, tools, menus), what each Unity concept is called here, with pictures and short clips |
 | [unity/MIGRATING.md](unity/MIGRATING.md) | you have a game in Unity and want it here as it is: the steps (record references, bring the content, port the code and the tests, prove parity), what works today and what is an open issue |
 | [unity/EXPORT_FORMAT.md](unity/EXPORT_FORMAT.md) | you read or write a Unity export: the neutral format (`trino-unity-export` v1) the Unity exporter writes and `cargo xtask unity check-export` validates. Installing and running the exporter: [tools/unity/README.md](../tools/unity/README.md) |
+| [unity/IMPORT.md](unity/IMPORT.md) | you turn a Unity export into Trino's files: `cargo xtask unity import`, the rules file for your classes, the 1 mm audit, the report |
 | [ENTITIES.md](ENTITIES.md) | you are deciding where gameplay state lives: fixed game structs, `EntityStore`, scenes as nodes, rollback and hot reload, why there is no dynamic ECS |
 
 ## Guides
@@ -114,6 +115,9 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0051](adr/0051-fixed-step-and-seeded-rng.md) | A fixed-step accumulator (`FixedStep`, integer microseconds, capped catch-up, an `alpha` for drawing) and a seeded SplitMix64 `Rng` for ported simulations |
 | [0052](adr/0052-core-math-curves-gradients.md) | Core math for ports: quaternions and Euler orders, scalar helpers, keyframe `Curve`s and color `Gradient`s; f32-exact trig beside the coarse one |
 | [0053](adr/0053-scene-props.md) | Scene props: typed game data on entities (a kind and fields, with references to other entities), a separate TSCN section (v10, only for scenes that have props) and the same bytes as a Rust table |
+| [0054](adr/0054-camera-roll-near-plane-world-to-screen.md) | `Camera3` roll (an `up` vector), a configurable near plane with a floor for depth precision, and `world_to_screen` with the T&L's own projection |
+| [0055](adr/0055-skeleton-tier.md) | The skeleton tier: up to 128 joints and four weights per vertex on the PC and the Web; the consoles keep 32 and two and refuse a bigger model at bake time |
+| [0056](adr/0056-unity-import.md) | Unity import: an audited (1 mm), deterministic, incremental conversion of the neutral export; engine-coordinate models, prefab instances kept only when their overrides fit, a rules file for the project's classes |
 
 ## Plans and history
 

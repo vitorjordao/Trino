@@ -668,7 +668,7 @@ pub trait Renderer {
         &self,
         _model: ModelId,
         _anim: &AnimRef,
-        _out: &mut [crate::math3d::Mat34; crate::render3d::MAX_JOINTS],
+        _out: &mut [crate::math3d::Mat34],
     ) -> usize {
         0
     }
@@ -703,7 +703,7 @@ pub trait Renderer {
         anim: Option<AnimRef>,
         matrix: &crate::math3d::Mat34,
     ) -> Option<crate::math3d::Mat34> {
-        let mut w = [crate::math3d::Mat34::IDENTITY; crate::render3d::MAX_JOINTS];
+        let mut w = [crate::math3d::Mat34::IDENTITY; crate::render3d::POSE_JOINTS];
         let n = posed_joints(self, model, anim, &mut w);
         (joint < n).then(|| matrix.mul(&w[joint]))
     }
@@ -1162,7 +1162,7 @@ fn posed_joints<R: Renderer + ?Sized>(
     r: &R,
     model: ModelId,
     anim: Option<AnimRef>,
-    out: &mut [crate::math3d::Mat34; crate::render3d::MAX_JOINTS],
+    out: &mut [crate::math3d::Mat34],
 ) -> usize {
     match anim {
         Some(a) => r.pose_joints(model, &a, out),

@@ -110,7 +110,8 @@ are `examples/platformer` and `examples/hello-sprite` (a redesigned 2D system is
 
 glTF masters (or placeholder "fake objects") bake to TMDL, the engine's mesh format: a
 rigid skeleton of up to 32 joints (each vertex follows one, the N64-era limb model) or
-opt-in smooth skinning, clips sampled at `anim_fps`, color slots a palette recolors per
+opt-in smooth skinning (two weights; the PC and the Web take up to 128 joints and four weights
+with `skinning = "smooth4"`, [ADR 0055](adr/0055-skeleton-tier.md)), clips sampled at `anim_fps`, color slots a palette recolors per
 draw, LOD chains and impostors. Character logic is data: an animation graph
 (`assets/anim/<name>.anim.ron`) has states, 1D and 2D blend spaces, transitions, layers
 with joint masks, clip events and root motion, and returns an `AnimRef` every backend
@@ -127,7 +128,7 @@ marker on the joint it follows, so a thrown object starts at the hand:
 the draw's `AnimRef` and model matrix, from the pose the renderer draws with (layered poses and
 foot IK included), and it works in a headless run. `joint_bounds = true` adds an AABB per joint
 (`renderer.joint_bounds(model, joint)`) for hit tests against a part. A model without empties
-bakes byte for byte as before. [ADR 0056](adr/0056-model-markers-and-joint-bounds.md).
+bakes byte for byte as before. [ADR 0057](adr/0057-model-markers-and-joint-bounds.md).
 
 | `Caps::anim_layers` (layers / clip samples per pose) | PC | Web | N64 | +Pak | 3DS | New |
 |---|---|---|---|---|---|---|
@@ -143,7 +144,7 @@ Read more: [ADR 0004](adr/0004-authored-content.md) (rigid animation),
 [0034](adr/0034-animation-graphs-and-clip-data.md),
 [0039](adr/0039-animation-layers-2d-blend-inertialization.md),
 [0040](adr/0040-graph-tables-and-crowd-instances.md),
-[0056](adr/0056-model-markers-and-joint-bounds.md) (markers); skills
+[0057](adr/0057-model-markers-and-joint-bounds.md) (markers); skills
 [`animation`](../.agents/skills/animation/SKILL.md),
 [`blender-asset`](../.agents/skills/blender-asset/SKILL.md).
 

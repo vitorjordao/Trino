@@ -15,8 +15,10 @@
 //!   factor, like glTF specifies;
 //! - accepts non-indexed primitives (indices synthesized);
 //! - when the file has **animations or a skin**, keeps the node hierarchy as
-//!   a rigid skeleton (each vertex follows exactly one joint: the skin's
-//!   heaviest influence, or the node that owns the mesh) and samples every
+//!   a skeleton (each vertex follows one joint, the skin's heaviest
+//!   influence or the node that owns the mesh; opt-in smooth skinning keeps
+//!   two weights, or four on the PC and the Web: a [`SkinBudget`], issue
+//!   #178) and samples every
 //!   animation into a clip at a fixed rate (`anim_fps`, default 15) —
 //!   `trino_core::render3d::Mesh::pose` plays them back on every target;
 //! - always appends a bounding sphere covering every animation frame, used
@@ -29,7 +31,8 @@
 use std::path::Path;
 
 use trino_core::render3d::{
-    MARKER_NO_JOINT, MAX_JOINTS, MAX_MARKER_NAME, MAX_MARKERS, MAX_SLOT, TMDL_MAGIC,
+    MARKER_NO_JOINT, MAX_JOINTS_WIDE, MAX_MARKER_NAME, MAX_MARKERS, MAX_SKIN_WEIGHTS, MAX_SLOT,
+    POSE_JOINTS, TMDL_MAGIC,
 };
 use trino_core::{AnimRef, ClipId, Mat34, Mesh, Vec3};
 
@@ -372,6 +375,15 @@ pub struct MeshData {
     /// Smooth skinning: (second joint, weight 0..255) per vertex -> `SKW2`
     /// (written only when some vertex actually blends).
     pub blend: Vec<[u8; 2]>,
+    /// Four-weight smooth skinning (issue #178): per vertex the three extra
+    /// joints and their weight bytes `[j1, j2, j3, w1, w2, w3]` -> `SKW4`
+    /// (written only when some vertex has a weight; replaces `blend`). The
+    /// first joint is the skeleton's `joint_of_vertex`, with the weight
+    /// the other three leave of 255.
+    pub wide: Vec<[u8; 6]>,
+    /// What the skeleton may hold (`None`: the engine's own ceiling,
+    /// [`MAX_JOINTS_WIDE`]).
+    pub budget: Option<SkinBudget>,
     /// Color slot per vertex (0..=4, glTF `_SLOT`) -> `SLOT` (written only
     /// when some vertex has a non-zero slot). Empty = no slots.
     pub slots: Vec<u8>,
@@ -491,6 +503,7 @@ impl MeshData {
         permute(&mut self.colors, &order);
         permute(&mut self.uvs, &order);
         permute(&mut self.blend, &order);
+        permute(&mut self.wide, &order);
         permute(&mut self.slots, &order);
         if let Some(skel) = &mut self.skeleton {
             permute(&mut skel.joint_of_vertex, &order);
@@ -605,12 +618,9 @@ impl MeshData {
         }
 
         if let Some(skel) = &self.skeleton {
-            if skel.joints.len() > MAX_JOINTS {
-                return Err(format!(
-                    "{} joints exceed the engine limit of {MAX_JOINTS} — merge static parts \
-                     into one object or drop helper bones",
-                    skel.joints.len()
-                ));
+            let budget = self.budget.as_ref().unwrap_or(&SkinBudget::WIDE);
+            if let Some(why) = budget.check_joints(skel.joints.len()) {
+                return Err(why);
             }
             let mut body = Vec::new();
             body.extend_from_slice(&(skel.joints.len() as u32).to_le_bytes());
@@ -630,7 +640,20 @@ impl MeshData {
                 }
                 section(&mut blob, b"IKCH", &body);
             }
-            if self.blend.iter().any(|b| b[1] != 0) {
+            if self.wide.iter().any(|r| r[3..].iter().any(|&w| w != 0)) {
+                if self.wide.len() != self.positions.len() {
+                    return Err("smooth skin: one four-weight record per vertex expected".into());
+                }
+                if self
+                    .budget
+                    .as_ref()
+                    .is_some_and(|b| b.max_weights < MAX_SKIN_WEIGHTS)
+                {
+                    return Err("four-weight skinning is for the PC and the Web".into());
+                }
+                let body: Vec<u8> = self.wide.iter().flatten().copied().collect();
+                section(&mut blob, b"SKW4", &body);
+            } else if self.blend.iter().any(|b| b[1] != 0) {
                 if self.blend.len() != self.positions.len() {
                     return Err("smooth skin: one blend pair per vertex expected".into());
                 }
@@ -754,21 +777,29 @@ impl MeshData {
             let mut lo = [f32::MAX; 3];
             let mut hi = [f32::MIN; 3];
             let mut posed: Vec<Vec3> = Vec::new();
-            let mut skin = [Mat34::IDENTITY; MAX_JOINTS];
+            let mut skin = [Mat34::IDENTITY; POSE_JOINTS];
             for pose in &poses {
                 let joints = mesh.pose(*pose, &mut skin);
                 for (i, p) in self.positions.iter().enumerate() {
                     let v = Vec3::new(p[0], p[1], p[2]);
-                    let mut candidates = [v; 2];
+                    let mut candidates = [v; MAX_SKIN_WEIGHTS];
                     if joints > 0 {
                         let j = self.skeleton.as_ref().unwrap().joint_of_vertex[i] as usize;
-                        candidates = [skin[j].transform_point(v); 2];
-                        // A blended vertex lies between its two joints'
-                        // positions: covering both covers it.
+                        candidates = [skin[j].transform_point(v); MAX_SKIN_WEIGHTS];
+                        // A blended vertex lies between its joints'
+                        // positions (a convex combination): covering each
+                        // covers it.
                         if let Some(&[j2, w]) = self.blend.get(i)
                             && w != 0
                         {
                             candidates[1] = skin[j2 as usize].transform_point(v);
+                        }
+                        if let Some(r) = self.wide.get(i) {
+                            for k in 0..3 {
+                                if r[3 + k] != 0 {
+                                    candidates[1 + k] = skin[r[k] as usize].transform_point(v);
+                                }
+                            }
                         }
                     }
                     for v in candidates {
@@ -801,9 +832,106 @@ impl MeshData {
     }
 }
 
+/// What the platform being baked for lets a skeleton hold (issue #178,
+/// ADR 0055): [`trino_core::Caps::max_joints`] and
+/// [`max_skin_weights`](trino_core::Caps::max_skin_weights) of its table.
+/// A model past the joint limit fails the bake with a message naming the
+/// model, the limit and the per-platform variant key; a model asking for
+/// four weights where the platform takes two bakes its two strongest (the
+/// console tier of the same skin).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SkinBudget {
+    pub max_joints: usize,
+    pub max_weights: usize,
+    /// The variant key of the platform (`pc`, `n64`, `3ds`, `web`): what
+    /// the message points the author at.
+    pub platform: &'static str,
+    /// The model's logical path (`models/hero`), for messages.
+    pub model: Option<String>,
+}
+
+impl SkinBudget {
+    /// The PC and the Web: 128 joints, four weights.
+    pub const WIDE: SkinBudget = SkinBudget {
+        max_joints: MAX_JOINTS_WIDE,
+        max_weights: MAX_SKIN_WEIGHTS,
+        platform: "pc",
+        model: None,
+    };
+
+    /// The budget of `platform`, from its [`trino_core::Caps`] table.
+    pub fn of(platform: crate::Platform) -> SkinBudget {
+        let caps = match platform {
+            crate::Platform::Pc => trino_core::Caps::PC,
+            crate::Platform::N64 => trino_core::Caps::N64,
+            crate::Platform::N3ds => trino_core::Caps::N3DS,
+            crate::Platform::Web => trino_core::Caps::WEB,
+        };
+        SkinBudget {
+            max_joints: caps.max_joints as usize,
+            max_weights: caps.max_skin_weights as usize,
+            platform: match platform {
+                crate::Platform::Pc => "pc",
+                crate::Platform::N64 => "n64",
+                crate::Platform::N3ds => "n3ds",
+                crate::Platform::Web => "web",
+            },
+            model: None,
+        }
+    }
+
+    /// The same budget for the model `logical` (`models/hero`).
+    pub fn for_model(mut self, logical: &str) -> SkinBudget {
+        self.model = Some(logical.to_string());
+        self
+    }
+
+    /// The failure of a skeleton of `joints` joints, or `None` when it
+    /// fits. A console's names the model, the limit and the variant key.
+    pub fn check_joints(&self, joints: usize) -> Option<String> {
+        if joints <= self.max_joints {
+            return None;
+        }
+        let model = self.model.as_deref().unwrap_or("this model");
+        Some(if self.max_joints < MAX_JOINTS_WIDE {
+            let key = self.platform;
+            let own = self
+                .model
+                .as_deref()
+                .and_then(|m| m.strip_prefix("models/"));
+            format!(
+                "{model} has {joints} joints, over the {key} limit of {} (the PC and the Web \
+                 take {MAX_JOINTS_WIDE}). Bake it for the PC and the Web only (`platforms = \
+                 [\"pc\"]` in its `[models.{}]` entry) and give the {key} a model with at most \
+                 {} joints as a per-platform variant: `platforms: {{ {key}: (model: \
+                 \"models/{}_{key}\") }}` on the scene entity, variant key `{key}` (ADR 0009, \
+                 ADR 0055)",
+                self.max_joints,
+                own.unwrap_or("<name>"),
+                self.max_joints,
+                own.unwrap_or("<name>"),
+            )
+        } else {
+            format!(
+                "{joints} joints exceed the engine limit of {} ({model}) — merge static parts \
+                 into one object or drop helper bones",
+                self.max_joints
+            )
+        })
+    }
+}
+
 /// Bake options from the manifest's `[models.*]` entry.
 #[derive(Clone, Debug)]
 pub struct ModelOptions {
+    /// What the platform being baked for lets a skeleton hold. Default
+    /// [`SkinBudget::WIDE`] (the PC): the bake of a console passes its own
+    /// ([`ModelDecl::options_for`](crate::manifest::ModelDecl::options_for)).
+    pub budget: SkinBudget,
+    /// Weights per vertex smooth skinning keeps: 2 (`skinning = "smooth"`,
+    /// `SKW2`, the default) or 4 (`"smooth4"`, `SKW4`; a platform whose
+    /// budget takes two bakes the two strongest). Only read with `smooth`.
+    pub weights: usize,
     /// Clip sampling rate (frames per second).
     pub anim_fps: f32,
     /// Clip names that play once (clamp) instead of looping.
@@ -843,6 +971,8 @@ pub struct ModelOptions {
 impl Default for ModelOptions {
     fn default() -> Self {
         ModelOptions {
+            budget: SkinBudget::WIDE,
+            weights: 2,
             anim_fps: 15.0,
             once: Vec::new(),
             texture: None,
@@ -1289,12 +1419,8 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
         joint_nodes = preorder.clone();
     }
     let rigged = !joint_nodes.is_empty();
-    if joint_nodes.len() > MAX_JOINTS {
-        return Err(err(&format!(
-            "{} joints exceed the engine limit of {MAX_JOINTS} — merge static parts into one \
-             object or drop helper bones",
-            joint_nodes.len()
-        )));
+    if let Some(why) = opts.budget.check_joints(joint_nodes.len()) {
+        return Err(err(&why));
     }
     let joint_of_node: std::collections::HashMap<usize, usize> = joint_nodes
         .iter()
@@ -1332,6 +1458,10 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
     let mut joint_of_vertex: Vec<u8> = Vec::new();
     // (second joint, weight) per vertex — only kept with `opts.smooth`.
     let mut blend_of_vertex: Vec<[u8; 2]> = Vec::new();
+    // Four weights (`skinning = "smooth4"` on a platform that takes them):
+    // the three extra joints and their weight bytes per vertex.
+    let mut wide_of_vertex: Vec<[u8; 6]> = Vec::new();
+    let four = opts.weights >= MAX_SKIN_WEIGHTS && opts.budget.max_weights >= MAX_SKIN_WEIGHTS;
     // A static joint for unskinned meshes outside the rig (skinned files).
     let mut needs_static_joint = false;
     let static_joint = joint_nodes.len();
@@ -1454,9 +1584,28 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
                         joint_of_vertex.push(joint_of_node[node] as u8);
                         // Smooth skinning (opt-in): keep the runner-up too,
                         // renormalized over the two.
+                        if opts.smooth && four {
+                            // The three runners-up, renormalized over the
+                            // influences kept (a zero weight is unused).
+                            let total: f32 = w4.iter().sum();
+                            let mut rec = [0u8; 6];
+                            if total > 0.0 {
+                                for (slot, &o) in order[1..].iter().enumerate() {
+                                    if w4[o] <= 0.0 {
+                                        continue;
+                                    }
+                                    let node2 = skin_nodes
+                                        .get(j4[o] as usize)
+                                        .ok_or_else(|| err(&"JOINTS_0 index out of range"))?;
+                                    rec[slot] = joint_of_node[node2] as u8;
+                                    rec[3 + slot] = (w4[o] / total * 255.0).round() as u8;
+                                }
+                            }
+                            wide_of_vertex.push(rec);
+                        }
                         let k2 = order[1];
                         let (w1, w2) = (w4[k], w4[k2]);
-                        let blend = if opts.smooth && w2 > 0.0 && w1 + w2 > 0.0 {
+                        let blend = if opts.smooth && !four && w2 > 0.0 && w1 + w2 > 0.0 {
                             let node2 = skin_nodes
                                 .get(j4[k2] as usize)
                                 .ok_or_else(|| err(&"JOINTS_0 index out of range"))?;
@@ -1477,6 +1626,9 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
                     };
                     joint_of_vertex.extend(std::iter::repeat_n(j as u8, prim_pos.len()));
                     blend_of_vertex.extend(std::iter::repeat_n([0u8, 0], prim_pos.len()));
+                    if opts.smooth && four {
+                        wide_of_vertex.extend(std::iter::repeat_n([0u8; 6], prim_pos.len()));
+                    }
                 }
             }
 
@@ -1596,11 +1748,8 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
             rest: Trs::IDENTITY,
         });
     }
-    if joints.len() > MAX_JOINTS {
-        return Err(err(&format!(
-            "{} joints exceed the engine limit of {MAX_JOINTS}",
-            joints.len()
-        )));
+    if let Some(why) = opts.budget.check_joints(joints.len()) {
+        return Err(err(&why));
     }
 
     // Clips: sample every channel at the fixed rate.
@@ -1690,13 +1839,19 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
         });
     }
 
-    if opts.smooth {
+    if opts.smooth && four {
+        if needs_static_joint {
+            wide_of_vertex.resize(joint_of_vertex.len(), [0; 6]);
+        }
+        data.wide = wide_of_vertex;
+    } else if opts.smooth {
         if needs_static_joint {
             // Unskinned meshes in a skinned file: no blend for those.
             blend_of_vertex.resize(joint_of_vertex.len(), [0, 0]);
         }
         data.blend = blend_of_vertex;
     }
+    data.budget = Some(opts.budget.clone());
     data.joint_names = joint_nodes
         .iter()
         .map(|&n| {

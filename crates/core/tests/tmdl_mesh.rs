@@ -155,7 +155,7 @@ fn every_mesh_error() {
         bad(&|b| section(b, b"SKEL", &[1, 0])),
         MeshError::BadSection
     );
-    let many: Vec<_> = (0..=MAX_JOINTS as i32)
+    let many: Vec<_> = (0..=trino_core::POSE_JOINTS as i32)
         .map(|j| (j - 1, IDENT34, REST))
         .collect();
     assert_eq!(
@@ -510,9 +510,14 @@ fn mrkr_markers_follow_their_joint_and_survive_the_layout_round_trip() {
     assert!(near(translation(&j), Vec3::new(0.0, 1.0, 0.0)));
     assert!(m.joint_world(2, lift, &model).is_none());
 
-    // The renderer keeps the layout, not the parse: the same markers.
+    // The renderer keeps the layout, not the parse. The layout holds no
+    // span for the markers (it is kept per model and per memo slot on the
+    // consoles), so a rebuilt mesh has none until `with_markers` reads
+    // them back from the blob.
     let l = m.layout(&blob);
     let again = Mesh::from_layout(&blob, &l);
+    assert_eq!(again.marker_count(), 0);
+    let again = again.with_markers(&blob);
     assert_eq!(
         again.markers().collect::<Vec<_>>(),
         m.markers().collect::<Vec<_>>()
@@ -544,6 +549,8 @@ fn jbnd_boxes_are_per_joint_and_optional() {
     assert!(m.joint_bounds(0).is_some());
     assert_eq!(m.joint_bounds(2), None);
     let again = Mesh::from_layout(&blob, &m.layout(&blob));
+    assert_eq!(again.joint_bounds(1), None, "the layout holds no boxes");
+    let again = again.with_markers(&blob);
     assert_eq!(again.joint_bounds(1), m.joint_bounds(1));
     // A joint that owns no vertices has no entry.
     let mut one = rigged_cube();

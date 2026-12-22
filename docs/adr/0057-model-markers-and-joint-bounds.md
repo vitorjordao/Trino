@@ -1,11 +1,11 @@
-# ADR 0056: Model markers, per-joint bounds and a posed joint's world matrix
+# ADR 0057: Model markers, per-joint bounds and a posed joint's world matrix
 
 Status: accepted (December 2026). Issue #180. TMDL gains two optional sections, `MRKR` and
 `JBND`; no section changes and TMDL has no version number to bump, so an old reader skips
 them and an old blob stays valid. The number of this ADR may change if another PR takes it
-first. Two other open PRs add TMDL sections at the same time (`SUBM`, `SKW4`): the sections
-are independent, and what the three share is the parser's match in `Mesh::from_tmdl` and the
-`Mesh` and `MeshLayout` field lists, where a merge conflict is mechanical.
+first. `SKW4` (ADR 0055) landed in between: the sections are independent, they share only the
+parser's match in `Mesh::from_tmdl`, and a console build refuses `SKW4` but reads `MRKR` and
+`JBND`.
 
 ## Context
 
@@ -77,8 +77,12 @@ conservative bound.
 A game holds a `ModelId`, so `Renderer` gets what the game can call:
 
 - `inspect_model(model, &mut |mesh| ..) -> bool`: the one method a backend implements
-  (three lines: the backend's own `Mesh::from_layout`). `false` is the default: a stub
-  backend, or a model that is not loaded.
+  (three lines: the backend's own `Mesh::from_layout(..).with_markers(blob)`). `false` is the
+  default: a stub backend, or a model that is not loaded. `MeshLayout` holds no span for the
+  two sections: a layout is kept per model and per memo slot on a console, where #216 took a
+  field out to save heap, so `with_markers` walks the section chain after the vertex and index
+  arrays when a query asks (a few 8-byte headers) and `from_layout` leaves them empty. The
+  layout costs the console nothing for this feature.
 - `joint_world(model, joint, anim, &matrix)`, `marker_world(model, name, anim, &matrix)` and
   `joint_bounds(model, joint)`, provided on top of `inspect_model` and `pose_joints`.
 

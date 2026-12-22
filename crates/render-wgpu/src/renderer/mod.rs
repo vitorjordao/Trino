@@ -2853,7 +2853,31 @@ impl PcRenderer {
     /// same id replaces the content (live reload).
     pub fn upload_mesh(&mut self, id: ModelId, tmdl: Vec<u8>) {
         let layout = match Mesh::from_tmdl(&tmdl) {
-            Ok(m) => m.layout(&tmdl),
+            Ok(m) => {
+                // A model past the profile's skeleton budget (the PC's N64
+                // and 3DS profiles keep the consoles' 32 joints and two
+                // weights, issue #178): strict mode says so, like it does
+                // for textures.
+                if self.strict {
+                    let (joints, wide) = (m.joint_count(), m.has_wide_skin());
+                    if joints > self.caps.max_joints as usize {
+                        panic!(
+                            "strict mode: model {id:?} has {joints} joints, over the {:?} \
+                             profile's {} (the console's rigid limb model): ship a per-platform \
+                             variant with a reduced skeleton (ADR 0009, ADR 0055)",
+                            self.caps.family, self.caps.max_joints
+                        );
+                    }
+                    if wide && self.caps.max_skin_weights < 4 {
+                        panic!(
+                            "strict mode: model {id:?} skins four weights per vertex, over the \
+                             {:?} profile's {}: ship a per-platform variant (ADR 0009, ADR 0055)",
+                            self.caps.family, self.caps.max_skin_weights
+                        );
+                    }
+                }
+                m.layout(&tmdl)
+            }
             Err(e) => panic!("mesh {id:?}: invalid TMDL blob: {e:?}"),
         };
         // Resident on the GPU at register when the GPU T&L path is on;
@@ -5446,7 +5470,7 @@ impl PcRenderer {
         )?;
         let mut verts = std::mem::take(&mut self.map_verts);
         verts.clear();
-        let mut joints = [Mat34::IDENTITY; trino_core::MAX_JOINTS];
+        let mut joints = [Mat34::IDENTITY; trino_core::POSE_JOINTS];
         for c in &self.map_casters {
             // Its shadow lands where it is across the box: none outside.
             let p = fit.matrix.transform_point(c.sphere.0);
@@ -7250,12 +7274,7 @@ impl Renderer for PcRenderer {
         a
     }
 
-    fn pose_joints(
-        &self,
-        model: ModelId,
-        anim: &trino_core::AnimRef,
-        out: &mut [Mat34; trino_core::MAX_JOINTS],
-    ) -> usize {
+    fn pose_joints(&self, model: ModelId, anim: &trino_core::AnimRef, out: &mut [Mat34]) -> usize {
         let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
             return 0;
         };
@@ -7269,7 +7288,7 @@ impl Renderer for PcRenderer {
         let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
             return false;
         };
-        f(&Mesh::from_layout(tmdl, layout));
+        f(&Mesh::from_layout(tmdl, layout).with_markers(tmdl));
         true
     }
 

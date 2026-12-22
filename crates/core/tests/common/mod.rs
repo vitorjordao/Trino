@@ -8,7 +8,7 @@ pub mod meshes;
 
 use std::collections::HashMap;
 
-use trino_core::render3d::{self, Camera3, DEFAULT_LIGHT, Light, MAX_JOINTS, Mesh, ScreenTri};
+use trino_core::render3d::{self, Camera3, DEFAULT_LIGHT, Light, Mesh, ScreenTri};
 use trino_core::save::{self, HEADER};
 use trino_core::text::{self, BitmapFont, Glyph};
 use trino_core::{
@@ -161,7 +161,7 @@ impl Renderer for Recorder {
         true
     }
 
-    fn pose_joints(&self, model: ModelId, anim: &AnimRef, out: &mut [Mat34; MAX_JOINTS]) -> usize {
+    fn pose_joints(&self, model: ModelId, anim: &AnimRef, out: &mut [Mat34]) -> usize {
         let Some(tmdl) = self.meshes.get(&model.0) else {
             return 0;
         };

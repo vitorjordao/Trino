@@ -37,7 +37,7 @@ pub fn model_tmdl(
         return Ok(None);
     }
     let source = crate::resolve_source(&root.join("assets"), platform, &decl.file)?;
-    crate::bake_model(&source, &decl.options()).map(Some)
+    crate::bake_model(&source, &decl.options_for(platform, short)).map(Some)
 }
 
 /// The model's joints on `platform` (TMDL order, with their parents;

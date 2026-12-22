@@ -258,7 +258,7 @@ const MEMO_SLOTS: usize = 1024;
 /// top block 46.7 → 66 KB before the palette meshes); 576 → 568 for the
 /// surface layers' code (ADR 0047: the top block 54 888 → 54 568 bytes
 /// failed a 10 KB allocation of the palette meshes; two sets, ~2.5 KB);
-/// 568 → 536 for the model markers' queries (ADR 0056: +7.4 KB of code in
+/// 568 → 536 for the model markers' queries (ADR 0057: +7.4 KB of code in
 /// the linked image after size-optimizing them; the top block 50 168 →
 /// 46 216 bytes at 552 slots, and a 45 968-byte allocation of the micro
 /// scenes failed; eight sets, ~10 KB).
@@ -1986,12 +1986,7 @@ impl Renderer for N64Renderer {
     }
 
     #[cfg_attr(target_os = "none", optimize(size))]
-    fn pose_joints(
-        &self,
-        model: ModelId,
-        anim: &trino_core::AnimRef,
-        out: &mut [Mat34; MAX_JOINTS],
-    ) -> usize {
+    fn pose_joints(&self, model: ModelId, anim: &trino_core::AnimRef, out: &mut [Mat34]) -> usize {
         let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
             return 0;
         };
@@ -2006,7 +2001,7 @@ impl Renderer for N64Renderer {
         let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
             return false;
         };
-        f(&Mesh::from_layout(tmdl, layout));
+        f(&Mesh::from_layout(tmdl, layout).with_markers(tmdl));
         true
     }
 

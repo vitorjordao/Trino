@@ -102,7 +102,7 @@ collision = "visual"        # optional: its triangles as a mesh collider (or "au
   variant needs the key too. A `.prim.ron` ignores it (it is built in the engine's
   frame), and a `model pose` export is written already mirrored (declared without it).
   Proof: `cargo test -p trino-asset-pipeline --test mirror_x`.
-- **Markers (#180, ADR 0056)**: a named glTF empty (Blender: Add > Empty) with no mesh,
+- **Markers (#180, ADR 0057)**: a named glTF empty (Blender: Add > Empty) with no mesh,
   camera or mesh below it, and not a bone, bakes as a marker (TMDL `MRKR`): its joint
   and its matrix in that joint's space at the rest pose. Names are unique (≤ 63 bytes), at
   most 64 a model; a model without empties bakes byte for byte as before. In code:
@@ -121,6 +121,12 @@ collision = "visual"        # optional: its triangles as a mesh collider (or "au
 - **Skeletons**: animated files bake a rigid skeleton (≤ 32 joints, heaviest weight
   wins). `skinning = "smooth"` keeps a second joint per vertex (TMDL `SKW2`) for meshes
   that crack. That costs ~3% CPU per draw; check with `model inspect --smooth`.
+  **Past 32 joints or two weights (PC and Web only, issue #178, ADR 0055):** up to 128
+  joints bake as they are, and `skinning = "smooth4"` keeps four weights per vertex (TMDL
+  `SKW4`). A console's bake of a model over 32 joints fails naming the model, the limit and
+  the variant key: put `platforms = ["pc", "web"]` on the big model and give the console a
+  reduced one as a per-platform variant (ADR 0009). `smooth4` on a model of at most 32
+  joints bakes the console's two strongest weights, so one entry serves every target.
 - **Color slots:** a glTF custom attribute `_SLOT` (one scalar per vertex, 0..4, float
   or integer) bakes to TMDL `SLOT`. Draw with
   `ModelParams { palette: Some([c1, c2, c3, c4]), .. }` and each slotted vertex's color

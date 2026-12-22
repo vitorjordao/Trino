@@ -869,7 +869,7 @@ pub fn clip_facts(tmdl: &[u8]) -> Result<Vec<ClipFacts>, String> {
         let ch = chains?;
         let mut b = c.fps.to_le_bytes().to_vec();
         b.extend_from_slice(&(c.frame_count as u32).to_le_bytes());
-        let mut world = [trino_core::Mat34::IDENTITY; trino_core::MAX_JOINTS];
+        let mut world = [trino_core::Mat34::IDENTITY; trino_core::POSE_JOINTS];
         for f in 0..c.frame_count {
             let t = if c.fps > 0.0 { f as f32 / c.fps } else { 0.0 };
             mesh.pose_world(Some(trino_core::AnimRef::new(c.id, t)), &mut world);
@@ -1016,7 +1016,7 @@ pub fn check_with(
             None => err(at.into(), format!("{what} `{p}` is not a parameter")),
         };
     // Layers: names, masks, weights.
-    let mut masks: Vec<(String, u32)> = Vec::new();
+    let mut masks: Vec<(String, u128)> = Vec::new();
     for (i, l) in def.layers.iter().enumerate() {
         let at = format!("layer \"{}\"", l.name);
         if def.layers[..i].iter().any(|o| o.name == l.name) || l.name.is_empty() {
@@ -1073,13 +1073,20 @@ pub fn check_with(
     out
 }
 
+/// Joints a layer mask names at most: the PC and Web tier's skeleton
+/// ([`trino_core::MAX_JOINTS_WIDE`]). Past 31 the `TANG` blob is v4.
+pub const MAX_MASK_JOINTS: usize = trino_core::MAX_JOINTS_WIDE;
+
 /// A layer mask's bits from joint names (empty: every joint); `"x/*"` is
 /// joint `x` and everything under it.
-pub fn mask_bits(names: &[String], joints: &[Joint]) -> Result<u32, String> {
+///
+/// 128 bits: a skeleton of the PC and Web tier ([`MAX_MASK_JOINTS`]) fills
+/// them; a console's 32 joints are the low word.
+pub fn mask_bits(names: &[String], joints: &[Joint]) -> Result<u128, String> {
     if names.is_empty() {
-        return Ok(u32::MAX);
+        return Ok(u128::MAX);
     }
-    let mut bits = 0u32;
+    let mut bits = 0u128;
     for n in names {
         bits |= entry_bits(n, joints)?;
     }
@@ -1087,7 +1094,7 @@ pub fn mask_bits(names: &[String], joints: &[Joint]) -> Result<u32, String> {
 }
 
 /// One mask entry's bits: a joint, or (`"x/*"`) a joint and its subtree.
-fn entry_bits(entry: &str, joints: &[Joint]) -> Result<u32, String> {
+fn entry_bits(entry: &str, joints: &[Joint]) -> Result<u128, String> {
     let (name, subtree) = match entry.strip_suffix("/*") {
         Some(root) => (root, true),
         None => (entry, false),
@@ -1117,11 +1124,11 @@ fn entry_bits(entry: &str, joints: &[Joint]) -> Result<u32, String> {
             }
         }
     }
-    let mut bits = 0u32;
+    let mut bits = 0u128;
     for (j, _) in set.iter().enumerate().filter(|(_, on)| **on) {
-        if j >= 32 {
+        if j >= MAX_MASK_JOINTS {
             return Err(format!(
-                "mask: joint `{}` (in `{entry}`) is past the 32 a mask holds",
+                "mask: joint `{}` (in `{entry}`) is past the {MAX_MASK_JOINTS} a mask holds",
                 joints[j].name
             ));
         }
@@ -1140,16 +1147,24 @@ pub fn mask_toggle(mask: &mut Vec<String>, joints: &[Joint], j: usize, subtree: 
     let Some(name) = joints.get(j).map(|x| x.name.clone()) else {
         return;
     };
-    let n = joints.len().min(32);
-    let full = if n == 32 { u32::MAX } else { (1u32 << n) - 1 };
+    let n = joints.len().min(MAX_MASK_JOINTS);
+    let full = if n == MAX_MASK_JOINTS {
+        u128::MAX
+    } else {
+        (1u128 << n) - 1
+    };
     let bits = |m: &[String]| mask_bits(m, joints).unwrap_or(0) & full;
     if mask.is_empty() {
-        *mask = joints.iter().take(32).map(|x| x.name.clone()).collect();
+        *mask = joints
+            .iter()
+            .take(MAX_MASK_JOINTS)
+            .map(|x| x.name.clone())
+            .collect();
     }
     let target = if subtree {
         entry_bits(&format!("{name}/*"), joints).unwrap_or(0)
     } else {
-        1 << j.min(31)
+        1u128 << j.min(MAX_MASK_JOINTS - 1)
     };
     let on = bits(mask) & target == target;
     if on {
@@ -1164,7 +1179,7 @@ pub fn mask_toggle(mask: &mut Vec<String>, joints: &[Joint], j: usize, subtree: 
                 out.push(e.clone());
                 continue;
             }
-            for (k, x) in joints.iter().enumerate().take(32) {
+            for (k, x) in joints.iter().enumerate().take(MAX_MASK_JOINTS) {
                 if eb & !target & (1 << k) != 0 {
                     out.push(x.name.clone());
                 }
@@ -1624,7 +1639,13 @@ pub fn to_tang_bound(
         return Err(errors.join("\n"));
     }
     let v2 = def.uses_v2();
-    let v3 = def.uses_v3();
+    // A model past 32 joints (the PC and Web tier, issue #178) needs the
+    // wide masks of v4, even for a mask that names no joint past 31 (an
+    // empty one is every joint).
+    let wide = !def.layers.is_empty()
+        && (joints.is_some_and(|j| j.len() > 32)
+            || binds.iter().any(|b| b.joints.is_some_and(|j| j.len() > 32)));
+    let v3 = def.uses_v3() || wide;
     let machines = def.machines();
     // Each machine's first state and transition in the shared tables.
     let mut s0 = Vec::new();
@@ -1671,7 +1692,9 @@ pub fn to_tang_bound(
     let u32le = |v: u32| v.to_le_bytes();
     let mut table = Vec::with_capacity(head);
     table.extend_from_slice(g::TANG_MAGIC);
-    table.extend_from_slice(&u32le(if v3 {
+    table.extend_from_slice(&u32le(if wide {
+        4
+    } else if v3 {
         3
     } else if v2 {
         2
@@ -1901,7 +1924,7 @@ pub fn to_tang_bound(
                 WeightDef::Param(p) => (param_index(p), 1.0),
             };
             rec.extend_from_slice(&u32le(trino_core::asset_id(&l.name)));
-            rec.extend_from_slice(&u32le(mask));
+            rec.extend_from_slice(&u32le(mask as u32));
             let flags = if l.sync { g::LAYER_SYNC } else { 0 };
             rec.extend_from_slice(&[(l.mode == LayerModeDef::Additive) as u8, flags]);
             rec.extend_from_slice(&wp.to_le_bytes());
@@ -1924,7 +1947,25 @@ pub fn to_tang_bound(
             for b in binds {
                 rec.extend_from_slice(&u32le(trino_core::asset_id(&b.path)));
                 for l in &def.layers {
-                    rec.extend_from_slice(&u32le(mask_bits(&l.mask, b.joints.unwrap_or(&[]))?));
+                    let m = mask_bits(&l.mask, b.joints.unwrap_or(&[]))?;
+                    rec.extend_from_slice(&u32le(m as u32));
+                }
+            }
+        }
+        if wide {
+            // v4: joints 32..128 of each mask, three words: the layers' own
+            // masks first, then each bind's, bind by bind.
+            let mut word3 = |m: u128| {
+                for w in 1..4 {
+                    rec.extend_from_slice(&u32le((m >> (32 * w)) as u32));
+                }
+            };
+            for l in &def.layers {
+                word3(mask_bits(&l.mask, joints.unwrap_or(&[]))?);
+            }
+            for b in binds {
+                for l in &def.layers {
+                    word3(mask_bits(&l.mask, b.joints.unwrap_or(&[]))?);
                 }
             }
         }

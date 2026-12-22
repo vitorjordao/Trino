@@ -15,8 +15,8 @@ use trino_asset_pipeline::{
 };
 use trino_core::render3d::tessellate;
 use trino_core::{
-    AnimRef, Camera3, ClipId, DEFAULT_LIGHT, MAX_JOINTS, Mat34, Mesh, ModelParams, ScreenTri,
-    SpriteId, TnlStats, Vec2, Vec3,
+    AnimRef, Camera3, ClipId, DEFAULT_LIGHT, MAX_JOINTS, MAX_JOINTS_WIDE, Mat34, Mesh, ModelParams,
+    ScreenTri, SpriteId, TnlStats, Vec2, Vec3,
 };
 
 const SCREEN: Vec2 = Vec2::new(320.0, 240.0);
@@ -266,14 +266,15 @@ fn line_primitives_are_skipped_and_bad_files_fail_with_a_reason() {
         3
     );
 
-    // More animated nodes than MAX_JOINTS.
+    // More animated nodes than the engine's ceiling (the PC and Web tier's 128;
+    // a console's 32 is its own budget, `wide_skeleton_bake.rs`).
     let many = dir.path().join("many.gltf");
     let times = g.f32s("SCALAR", &[0.0, 1.0]);
     let moves = g.f32s("VEC3", &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
-    let nodes: Vec<String> = (0..=MAX_JOINTS)
+    let nodes: Vec<String> = (0..=MAX_JOINTS_WIDE)
         .map(|i| format!("{{\"mesh\": 0, \"translation\": [{i}, 0, 0]}}"))
         .collect();
-    let roots: Vec<String> = (0..=MAX_JOINTS).map(|i| i.to_string()).collect();
+    let roots: Vec<String> = (0..=MAX_JOINTS_WIDE).map(|i| i.to_string()).collect();
     g.write(
         &many,
         &format!(
@@ -286,7 +287,7 @@ fn line_primitives_are_skipped_and_bad_files_fail_with_a_reason() {
         ),
     );
     let err = bake_model(&many, &ModelOptions::default()).unwrap_err();
-    assert!(err.contains("exceed the engine limit of 32"), "{err}");
+    assert!(err.contains("exceed the engine limit of 128"), "{err}");
 
     // Not a glTF at all, and a missing file.
     let junk = dir.path().join("junk.gltf");
@@ -809,7 +810,7 @@ fn mesh_data_encodes_every_tmdl_section_and_rejects_bad_layouts() {
     fails(huge, "exceed the engine's u16 index space");
     let mut joints = rigged_triangle();
     let skel = joints.skeleton.as_mut().unwrap();
-    skel.joints = (0..=MAX_JOINTS as i32)
+    skel.joints = (0..=MAX_JOINTS_WIDE as i32)
         .map(|i| JointData {
             parent: i - 1,
             ..skel.joints[0].clone()

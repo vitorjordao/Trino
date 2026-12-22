@@ -1104,15 +1104,15 @@ impl N64Renderer {
             return false;
         };
         let mesh = Mesh::from_layout(&tmdl, &layout);
-        self.rsp_flat.retain(|k, _| k.0 != id);
-        self.rsp_rigid.remove(&id);
-        self.rsp_water.remove(&id);
+        // Allocation order matters on the base N64 (GitHub #110: the heap's
+        // free block is whole or split by it): the copies are built first,
+        // the stale ones dropped after, as they always were.
         if mesh.submesh_count() > 0 {
-            self.bury_rsp_copies(id);
             // A model with submeshes: an RSP copy of each (its own opacity,
             // texture and vertices), none of the whole, and no rigid or
             // water copy (those draw the whole mesh).
             self.ranged = true;
+            self.bury_rsp_copies(id);
             for slot in 1..=mesh.submesh_count() as u8 {
                 let part = mesh.with_submesh(slot);
                 if rsp_mesh_supported(&part)
@@ -1121,12 +1121,21 @@ impl N64Renderer {
                     self.rsp_parts.push((id, slot, rm));
                 }
             }
+            self.rsp_flat.retain(|k, _| k.0 != id);
+            self.rsp_rigid.remove(&id);
+            self.rsp_water.remove(&id);
         } else {
+            if !self.rsp_parts.is_empty() {
+                self.bury_rsp_copies(id); // the id held a model with submeshes
+            }
             if rsp_mesh_supported(&mesh)
                 && let Some(rm) = rsp::build(&mesh)
             {
                 self.rsp_meshes.insert(id, rm);
             }
+            self.rsp_flat.retain(|k, _| k.0 != id);
+            self.rsp_rigid.remove(&id);
+            self.rsp_water.remove(&id);
             // A translucent textured mesh is likely a water surface: its water copy
             // now, not on the first frame that draws it.
             if !mesh.opaque_colors() && rsp_water_mesh_check(&mesh).is_ok() {

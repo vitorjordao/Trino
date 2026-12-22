@@ -2864,14 +2864,14 @@ impl PcRenderer {
                         panic!(
                             "strict mode: model {id:?} has {joints} joints, over the {:?} \
                              profile's {} (the console's rigid limb model): ship a per-platform \
-                             variant with a reduced skeleton (ADR 0009, ADR 0054)",
+                             variant with a reduced skeleton (ADR 0009, ADR 0055)",
                             self.caps.family, self.caps.max_joints
                         );
                     }
                     if wide && self.caps.max_skin_weights < 4 {
                         panic!(
                             "strict mode: model {id:?} skins four weights per vertex, over the \
-                             {:?} profile's {}: ship a per-platform variant (ADR 0009, ADR 0054)",
+                             {:?} profile's {}: ship a per-platform variant (ADR 0009, ADR 0055)",
                             self.caps.family, self.caps.max_skin_weights
                         );
                     }

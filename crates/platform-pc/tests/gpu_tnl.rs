@@ -315,7 +315,7 @@ fn animated_and_smooth_skinned_meshes_draw_on_the_gpu() {
 }
 
 /// A skeleton past 32 joints with four weights per vertex (issue #178, ADR
-/// 0054): a 65-joint column (`SKW4`), the same column on 32 joints with two
+/// 0055): a 65-joint column (`SKW4`), the same column on 32 joints with two
 /// weights (`SKW2`) and a rigid robot in one frame, so the joint blocks of
 /// three sizes share the uniform buffer. The vertex stage sums four joints
 /// and matches the CPU path under the oracle; the draws stay on the GPU.

@@ -247,7 +247,7 @@ pub struct Caps {
     /// the finished 3D. `false` on the consoles and the PC's console
     /// profiles, whose air is the per-vertex [`crate::render3d::Fog`].
     pub atmosphere: bool,
-    /// Most joints one model's skeleton may have (issue #178, ADR 0054):
+    /// Most joints one model's skeleton may have (issue #178, ADR 0055):
     /// 32 on the N64 and the 3DS ([`crate::MAX_JOINTS`], the rigid limb
     /// model), 128 on the PC and the Web ([`crate::MAX_JOINTS_WIDE`]: a
     /// humanoid with fingers is 55 to 65). The bake fails a console's

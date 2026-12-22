@@ -1,4 +1,4 @@
-//! What the PC and Web skeleton tier costs (issue #178, ADR 0054): the same
+//! What the PC and Web skeleton tier costs (issue #178, ADR 0055): the same
 //! column of geometry on a chain of 32 joints (the console's limit) and on
 //! 65, with the weights the tier adds. Pose time (one `Mesh::pose`) and CPU
 //! T&L draw time (`tessellate`, which poses and skins every vertex); the GPU

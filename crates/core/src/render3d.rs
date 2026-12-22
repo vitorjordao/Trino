@@ -102,7 +102,7 @@ pub use pose_cache::{POSE_CACHE_ENTRIES, PoseCache, PoseCacheEntry};
 ///   weight is unused, the three weights sum to at most 255 and every
 ///   joint is in range. It replaces `SKW2` when both are there. The
 ///   consoles refuse it ([`MeshError::TooManyWeights`]): a model that needs
-///   it ships a per-platform variant (ADR 0009, ADR 0054). `SKEL` itself
+///   it ships a per-platform variant (ADR 0009, ADR 0055). `SKEL` itself
 ///   holds up to [`MAX_JOINTS_WIDE`] joints on the PC and the Web
 ///   ([`POSE_JOINTS`]).
 /// - `ANMC` (issue #65, after `SKEL`, instead of `ANIM`): the clips as
@@ -157,7 +157,7 @@ pub const MAX_SLOT: u8 = 4;
 pub const MAX_JOINTS: usize = 32;
 
 /// Most joints a skeleton may have on the PC and the Web (issue #178, ADR
-/// 0054): a humanoid with fingers is 55 to 65, a quadruped with a tail and
+/// 0055): a humanoid with fingers is 55 to 65, a quadruped with a tail and
 /// a face rig more. The bake refuses past it, and past [`MAX_JOINTS`] for
 /// the consoles.
 pub const MAX_JOINTS_WIDE: usize = 128;

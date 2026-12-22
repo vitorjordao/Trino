@@ -1,8 +1,8 @@
-# ADR 0054: The skeleton tier — up to 128 joints and four weights per vertex on the PC and the Web
+# ADR 0055: The skeleton tier — up to 128 joints and four weights per vertex on the PC and the Web
 
 Status: accepted (December 2026). Issue #178. Format changes: TMDL section `SKW4` (new, read
 only off the consoles), `TANG` v4 (written only for a graph with layers over a model of more
-than 32 joints). **The number 0054 and the `TANG` version are the next free ones on
+than 32 joints). **The number 0055 and the `TANG` version are the next free ones on
 `origin/main` when this was written; both may need to change on merge** (another change in
 flight edits TMDL for submeshes, #177: the sections are independent, the numbers are not).
 Documentation in `docs/ASSETS.md`, `docs/unity/MIGRATING.md`, `docs/TESTING.md`, the
@@ -73,7 +73,7 @@ the budget from the platform it bakes for (`SkinBudget::of(platform)`, from `Cap
   models/hero has 65 joints, over the n64 limit of 32 (the PC and the Web take 128). Bake it
   for the PC and the Web only (`platforms = ["pc"]` in its `[models.hero]` entry) and give the
   n64 a model with at most 32 joints as a per-platform variant: `platforms: { n64: (model:
-  "models/hero_n64") }` on the scene entity, variant key `n64` (ADR 0009, ADR 0054)
+  "models/hero_n64") }` on the scene entity, variant key `n64` (ADR 0009, ADR 0055)
   ```
 
 A model past 128 joints fails everywhere. The scene bake, the memory report, the impostor

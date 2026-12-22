@@ -714,7 +714,7 @@ impl MeshData {
 }
 
 /// What the platform being baked for lets a skeleton hold (issue #178,
-/// ADR 0054): [`trino_core::Caps::max_joints`] and
+/// ADR 0055): [`trino_core::Caps::max_joints`] and
 /// [`max_skin_weights`](trino_core::Caps::max_skin_weights) of its table.
 /// A model past the joint limit fails the bake with a message naming the
 /// model, the limit and the per-platform variant key; a model asking for
@@ -786,7 +786,7 @@ impl SkinBudget {
                  [\"pc\"]` in its `[models.{}]` entry) and give the {key} a model with at most \
                  {} joints as a per-platform variant: `platforms: {{ {key}: (model: \
                  \"models/{}_{key}\") }}` on the scene entity, variant key `{key}` (ADR 0009, \
-                 ADR 0054)",
+                 ADR 0055)",
                 self.max_joints,
                 own.unwrap_or("<name>"),
                 self.max_joints,

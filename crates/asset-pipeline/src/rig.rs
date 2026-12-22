@@ -1,5 +1,5 @@
 //! Synthetic skinned rigs: a column on a chain of joints, for tests, the
-//! cost benchmark and demos of the skeleton tier (issue #178, ADR 0054).
+//! cost benchmark and demos of the skeleton tier (issue #178, ADR 0055).
 //!
 //! The column is the same geometry whatever the joint count, so a rig of 65
 //! joints and the same column reduced to 32 differ only in what skinning

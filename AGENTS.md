@@ -103,7 +103,7 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   the real `.glb` later and every reference stays (same handle). Editor: Create › Fake
   object (Shift+A, live preview), live parameter editing in the Inspector.
 - **Rigid animation**: glTF node animations / skins bake into a TMDL skeleton (≤ 32
-  joints on the N64 and the 3DS, ≤ 128 on the PC and the Web — the skeleton tier, ADR 0054; each
+  joints on the N64 and the 3DS, ≤ 128 on the PC and the Web — the skeleton tier, ADR 0055; each
   vertex follows one joint — the N64-era limb model) + clips sampled at
   `anim_fps`; `ModelParams::anim` poses a draw; evaluated in `trino_core` on the stack,
   so all three targets animate with no backend code. `cargo xtask model inspect` is the
@@ -248,7 +248,7 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   - **Runtime entities**: `EntityStore<N>`.
   - **Clip crossfade**: `AnimRef::blend_to`.
   - **Opt-in smooth skinning**: `skinning = "smooth"`, TMDL `SKW2`.
-  - **Skeleton tier (PC and Web, issue #178, ADR 0054)**: up to 128 joints and four weights per
+  - **Skeleton tier (PC and Web, issue #178, ADR 0055)**: up to 128 joints and four weights per
     vertex: `skinning = "smooth4"`, TMDL `SKW4`, `Caps::max_joints` / `max_skin_weights` (32 / 2 on
     the consoles, 128 / 4 on the PC and the Web), `TANG` v4 for masks past joint 31. A console's
     bake of more than 32 joints is an error naming the model, the limit and the variant key.

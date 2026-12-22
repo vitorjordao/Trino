@@ -1,4 +1,4 @@
-//! The PC and Web skeleton tier at bake time (issue #178, ADR 0054): a model
+//! The PC and Web skeleton tier at bake time (issue #178, ADR 0055): a model
 //! of 65 joints and four weights per vertex bakes for the PC and the Web
 //! (`skinning = "smooth4"`), and the N64 and the 3DS refuse it with a message
 //! that names the model, the limit and the variant key.

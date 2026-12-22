@@ -111,7 +111,7 @@ collision = "visual"        # optional: its triangles as a mesh collider (or "au
 - **Skeletons**: animated files bake a rigid skeleton (≤ 32 joints, heaviest weight
   wins). `skinning = "smooth"` keeps a second joint per vertex (TMDL `SKW2`) for meshes
   that crack. That costs ~3% CPU per draw; check with `model inspect --smooth`.
-  **Past 32 joints or two weights (PC and Web only, issue #178, ADR 0054):** up to 128
+  **Past 32 joints or two weights (PC and Web only, issue #178, ADR 0055):** up to 128
   joints bake as they are, and `skinning = "smooth4"` keeps four weights per vertex (TMDL
   `SKW4`). A console's bake of a model over 32 joints fails naming the model, the limit and
   the variant key: put `platforms = ["pc", "web"]` on the big model and give the console a

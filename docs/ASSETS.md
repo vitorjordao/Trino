@@ -381,7 +381,7 @@ data goes into new sections; unknown tags are skipped.
 - Animation is a rigid skeleton (at most 32 joints, each vertex follows one), with
   opt-in smooth skinning (`skinning = "smooth"`, two weights) for meshes that must bend.
   Clips are sampled at `anim_fps`.
-- The PC and the Web take a bigger skeleton ([ADR 0054](adr/0054-skeleton-tier.md), issue
+- The PC and the Web take a bigger skeleton ([ADR 0055](adr/0055-skeleton-tier.md), issue
   #178): up to 128 joints, and with `skinning = "smooth4"` four weights per vertex (TMDL
   `SKW4`). The same manifest entry bakes everywhere that fits: a console bakes the two
   strongest weights of a `smooth4` model of at most 32 joints, and **refuses** a bigger

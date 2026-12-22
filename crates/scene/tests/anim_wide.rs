@@ -1,4 +1,4 @@
-//! Animation graphs over a skeleton past 32 joints (issue #178, ADR 0054):
+//! Animation graphs over a skeleton past 32 joints (issue #178, ADR 0055):
 //! a layer mask names joints up to 127, bakes to `TANG` v4 (the wide words
 //! after the binds) and plays on its joints, `check` accepts it, and a
 //! graph over a console-sized skeleton still bakes the version it did.

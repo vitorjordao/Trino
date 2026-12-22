@@ -1,4 +1,4 @@
-//! The PC and Web skeleton tier (issue #178, ADR 0054): a skeleton of up to
+//! The PC and Web skeleton tier (issue #178, ADR 0055): a skeleton of up to
 //! 128 joints and four weights per vertex (`SKW4`) through `Mesh`, the CPU
 //! T&L (the oracle the GPU path matches), wide layer masks and the `Caps`
 //! that tell the tiers apart.

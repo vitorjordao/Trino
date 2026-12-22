@@ -3,13 +3,14 @@ name: unity-import
 description: Bring a Unity project's content to Trino — the Unity exporter package (`tools/unity/exporter`, batch mode `-executeMethod Trino.UnityExport.Exporter.Run`, Tools › Trino › Export Project), the neutral format it writes (`trino-unity-export` version 2, `docs/unity/EXPORT_FORMAT.md`: canonical JSON + `.tuxb` binaries), validating an export with `cargo xtask unity check-export`, reading one from Rust with the `trino-unity` crate, re-exporting or rebuilding the fixture project, and the Unity traps met on the way. Use for "export from Unity", "port a Unity game/scene/prefab", "Unity exporter", "check-export", "the export changed between runs", ".tuxb", or when changing `tools/unity/`, `crates/unity/` or the export format.
 ---
 
-# unity-import (GitHub #172; the importer is #173)
+# unity-import (GitHub #172 the export, #173 the importer)
 
-Porting a Unity game's content is two tools. The first exists: a Unity Editor package
-writes everything only the Editor can resolve into a neutral folder, and a validator
-holds that folder to the format. The second (`cargo xtask unity import`, #173) will turn
-an export into scenes, prefabs, models, materials and clips; until it lands, an export
-is the data a project's own converter reads.
+Porting a Unity game's content is two tools. The first: a Unity Editor package writes
+everything only the Editor can resolve into a neutral folder, and a validator holds that
+folder to the format. The second, `cargo xtask unity import` (#173, `docs/unity/IMPORT.md`),
+turns an export into scenes, prefabs, models, materials and textures, audits every
+entity's world position against the export (1 mm) and writes a report. Skinned meshes,
+clips, controllers and audio are its second part.
 
 | Path | What |
 |---|---|
@@ -19,8 +20,30 @@ is the data a project's own converter reads.
 | `tools/unity/README.md` | Install, command line, options, troubleshooting, the fixture's commands |
 | `docs/unity/EXPORT_FORMAT.md` | The format: the contract between the exporter and the importer |
 | `crates/unity/` | `trino-unity`: the reader and the checks (host only, no dependencies) |
-| `xtask/src/unity.rs` | `cargo xtask unity check-export` |
+| `xtask/src/unity.rs` | `cargo xtask unity check-export`, and the dispatch of `import` |
+| `xtask/src/unity_import/` | The importer: `convert.rs` (objects, prefab instances, colliders, props), `assets.rs` + `mesh.rs` (models, materials, textures), `audit.rs` (the 1 mm check), `rules.rs`, `names.rs`, `math.rs`, `report.rs`, `mod.rs` (the plan, the manifest block, the incremental write) |
 | `xtask/tests/unity_export.rs`, `crates/unity/tests/check.rs` | The fixture's facts, damaged copies, an export written by hand from the spec |
+| `xtask/tests/unity_import.rs` | The importer over the fixture: scene and physics checks, the audit and a planted error, identical reruns, the rules file, colliders, submesh split, prefab fit and unpack |
+
+## Import an export
+
+```
+cargo xtask unity import <export> --project <dir> [--rules rules.ron] [--strict] [--json]
+cargo xtask unity import <export> --project <dir> --plant Parent/Child=5   # the audit must fail; nothing is written
+```
+
+Read `docs/unity/IMPORT.md` for what each part becomes. Rules to keep when changing it:
+
+- **Never a glTF round trip that mirrors:** the `.glb` holds Unity's data as it is; only the
+  texture `v` is flipped.
+- **The engine's `sin`/`cos` are a polynomial** (1e-3): a far child of a turned parent is off
+  by centimetres, so a plain entity's local position is solved against the engine's own
+  parent matrix, and a prefab instance that still fails the audit is unpacked.
+- **Everything is deterministic:** no dates, no machine paths, sorted maps; names that collide
+  take a hash of their identity, never a counter in visit order. The tests compare two runs.
+- **Only the generated block of `assets/manifest.toml` is rewritten**; a name the project
+  declares itself is an error. `assets/unity-import/index.txt` lists what to remove on a re-run.
+- A new kind of conversion is a report line first: nothing is dropped without one.
 
 ## Export a project
 

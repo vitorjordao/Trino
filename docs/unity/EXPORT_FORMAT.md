@@ -1045,9 +1045,11 @@ shortened here; a real one has every field of §6.4.
 
 ## 11. What the importer writes
 
-What `cargo xtask unity import` (#173) makes of each part. **today** means the engine
-has the destination now; **needs #N** means the data waits in the side file named until
-that issue lands. Side files sit next to what they describe, under the project's
+What `cargo xtask unity import` (#173, [IMPORT.md](IMPORT.md)) makes of each part.
+**today** means the engine has the destination now; **needs #N** means the data waits in
+the side file named until that issue lands. The first part of the importer writes the
+rows for transforms, prefabs, meshes, colliders, materials, textures, the environment and
+props; the skinned-mesh, clip, controller and audio rows are its second part. Side files sit next to what they describe, under the project's
 generated folders, and are RON.
 
 | Export | Trino | State |
@@ -1060,13 +1062,13 @@ generated folders, and are RON.
 | Object: `local` | `transform: (pos, rot, scale)`: `t` and `s` copied, `r` converted to Euler degrees with `R = Rz·Ry·Rx` ([MIGRATING.md §3.1](MIGRATING.md#31-coordinates)) | today |
 | Object: `world` | Nothing written: the audit compares it with the resolved scene, 1 mm | today |
 | Object: `active` | `visible: false`, and the entity's collider dropped | today |
-| Object: `tag`, `layer`, script classes | `tags` (`ground`, `unity:<Class>`), by the project's rules file | today |
+| Object: `tag`, `layer`, script classes | `tags` (the Unity tag in lower case, or the rules file's), the collider's layer, and by the rules file a tag, a collider, nothing or `props` | today |
 | Object: `static_flags` | The report's merge proposal (static meshes by material and cell) | today |
 | `instance` whose modifications are the defaults, the name, materials or visibility | `prefab: Some((path: "prefabs/<name>", overrides: [(target, material, tint, visible)]))`, the target being `target_path` | today |
 | `instance` that changes child transforms, colliders, shadows or script fields, or adds and removes parts | Unpacked into plain entities, with the reason in the report | needs [#175](https://github.com/vitorjordao/Trino/issues/175) |
 | Prefab and model documents | `prefabs/<name>.prefab.ron` | today |
 | `mesh_filter` + `mesh_renderer`, one material | `model: Some((path: "models/<name>", material: Some("materials/<name>")))` | today |
-| The same with several materials | One child entity and one model per submesh | needs [#177](https://github.com/vitorjordao/Trino/issues/177) |
+| The same with several materials | One child entity and one model per submesh | today, as child entities (the importer splits the mesh itself; [#177](https://github.com/vitorjordao/Trino/issues/177) would split it in the bake) |
 | `cast_shadows`, `receive_shadows` | `shadow: Some((cast, receive))` | today |
 | Mesh binary: `POS `, `NRM `, `COL `, `UV0 `, `IDX ` | A `.glb` master under `assets/shared/models/` and a `[models.*]` entry (`texture`, `groups`). At most 65,535 vertices per model; `v` flipped to glTF's top-left origin; quads split | today |
 | Mesh binary: handedness and winding | Copied as they are: no mirror, no index flip. The `[models.*]` entry says so once the bake has the option | needs [#171](https://github.com/vitorjordao/Trino/issues/171) |
@@ -1079,7 +1081,7 @@ generated folders, and are RON.
 | Clip `curves` | `<model>.curves.ron` | needs [#186](https://github.com/vitorjordao/Trino/issues/186) for scrolling UVs; the rest is game code |
 | Controller | `assets/anim/<name>.anim.ron`: states, parameters, transitions, 1D and 2D blends, layers. Sub-state machines are flattened, `int` parameters become floats, both reported | today |
 | `box_collider`, `sphere_collider`, `capsule_collider` (direction Y) | `collider: Some((shape: Box(size) / Sphere / Capsule, offset: center, trigger))` | today |
-| A box collider under a rotation that is not a multiple of 90° | `Ramp` when it is one, else a 12-triangle mesh collider | needs [#181](https://github.com/vitorjordao/Trino/issues/181) |
+| A box collider under a rotation that is not a multiple of 90° | A turn about Y only stays a `Box` (an exact Yaw box, [#181](https://github.com/vitorjordao/Trino/issues/181)); a tilted one is a 12-triangle mesh collider | today |
 | `mesh_collider` | `Mesh("models/<name>")` with `collision = "visual"`, or `"auto-hull"` when `convex` | today |
 | `capsule_collider` on X or Z, physics materials, `rigidbody` | `<scene>.physics-extra.ron` and the report | game code |
 | `character_controller` | `character: Some((height, radius, max_slope_deg, step_height))` | today |
@@ -1092,7 +1094,7 @@ generated folders, and are RON.
 | `lod_group` | `model.lod` | today |
 | `audio_source` | `sound: Some((path, radius, volume))` | today |
 | `other` components (particles, trails, lines, probes, uGUI) | `<scene>.components.ron`, the dump as it is | by hand; trails and lines need [#192](https://github.com/vitorjordao/Trino/issues/192) |
-| `script` components | By the rules file: a tag, a collider, nothing, or an entry of `<scene>.props.ron` (`kind`, typed fields, references as entity names) | needs [#174](https://github.com/vitorjordao/Trino/issues/174) |
+| `script` components | By the rules file: a tag, a collider, nothing, or the entity's `props` (`kind`, typed fields, references as entity names; [#174](https://github.com/vitorjordao/Trino/issues/174)) | today |
 | ScriptableObjects | `assets/shared/data/<name>.ron` and a `[blobs.*]` entry | today as a blob; typed tables need [#184](https://github.com/vitorjordao/Trino/issues/184) |
 | Material with `urp` | `assets/materials/<name>.material.ron`: `tint` (base color), `texture`, `shading` (`Unlit` for Unlit), `emissive`, `double_sided`, `gloss` (smoothness), `blend`, `filter`. Tiling and offset are baked into the model's UVs | today; HDR emission and metallic need #186 |
 | Material with another shader | A placeholder `material.ron`, and the properties in the report | by hand ([MIGRATING.md §3.5](MIGRATING.md#35-materials-and-shaders)) |

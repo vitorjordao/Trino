@@ -11,12 +11,16 @@ use std::process::ExitCode;
 use trino_unity::{Options, check};
 
 const USAGE: &str = "\
-usage: cargo xtask unity check-export <dir> [--against <other-dir>] [--json]
+usage: cargo xtask unity import <export-dir> [--project <dir>] [--rules <f.ron>] [--strict]
+       cargo xtask unity check-export <dir> [--against <other-dir>] [--json]
   validates a Unity export (docs/unity/EXPORT_FORMAT.md): manifest, canonical
   JSON, ids, transforms, references, prefab instances, binaries, meshes,
   animation, images; --against compares two exports byte for byte";
 
 pub fn run(rest: &[&str]) -> ExitCode {
+    if rest.first() == Some(&"import") {
+        return crate::unity_import::run(rest);
+    }
     let json = rest.contains(&"--json");
     let mut against = None;
     let mut positional = Vec::new();

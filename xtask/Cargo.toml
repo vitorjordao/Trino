@@ -46,6 +46,10 @@ pollster = { workspace = true }
 trino-trace = { workspace = true }
 # `unity check-export`: the Unity export's reader and validator (issue #172).
 trino-unity = { workspace = true }
+# `unity import`: the importer's rules file (RON) and the scene files it writes.
+ron = { workspace = true }
+# `unity import` turns JPEG and TGA textures into the PNGs the pipeline reads.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tga"] }
 
 [dev-dependencies]
 libloading = { workspace = true }

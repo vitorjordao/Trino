@@ -7431,7 +7431,7 @@ impl Renderer for PcRenderer {
         }
         self.prepare_pose(model, params);
         // A model with submeshes drawn whole is one batch per submesh, each
-        // with its own baked texture (ADR 0054); its shadow is the whole
+        // with its own baked texture (ADR 0055); its shadow is the whole
         // model's, cast once.
         if params.submesh == 0
             && let Some(n) = self

@@ -14,7 +14,7 @@
 //! `tscn_ladder.rs`.)
 //!
 //! The exported code is main's text plus the empty `PROPS` every module now
-//! ends with, plus what submeshes added to every node (issue #177, ADR 0054:
+//! ends with, plus what submeshes added to every node (issue #177, ADR 0055:
 //! `submesh: 0` in the params, `surfaces: None` on the node, and the import
 //! of `node_surfaces`). The golden file stays main's: the test appends the
 //! first and strips the others.

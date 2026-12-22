@@ -21,7 +21,7 @@
 //!   `trino_core::render3d::Mesh::pose` plays them back on every target;
 //! - always appends a bounding sphere covering every animation frame, used
 //!   for whole-mesh frustum culling;
-//! - with `submeshes = true` (issue #177, ADR 0054) keeps the primitives of
+//! - with `submeshes = true` (issue #177, ADR 0055) keeps the primitives of
 //!   each **material** as an index range instead of merging them: the
 //!   `SUBM` section, one range per material, each with its own baked
 //!   texture (`textures`), bounds and opacity.
@@ -837,7 +837,7 @@ pub struct ModelOptions {
     /// built in the engine's own frame and ignores it.
     pub mirror_x: bool,
     /// Keep the primitives of each glTF **material** as an index range of
-    /// their own (TMDL `SUBM`, issue #177, ADR 0054) instead of merging
+    /// their own (TMDL `SUBM`, issue #177, ADR 0055) instead of merging
     /// them. Default `false`: a model bakes as it always did. With one
     /// material used (or none), no section is written.
     pub submeshes: bool,

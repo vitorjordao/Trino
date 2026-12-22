@@ -1,4 +1,4 @@
-//! `submeshes = true` on `[models.*]` (issue #177, ADR 0054): a glTF with
+//! `submeshes = true` on `[models.*]` (issue #177, ADR 0055): a glTF with
 //! several materials bakes to one TMDL with a `SUBM` range per material.
 
 mod common;

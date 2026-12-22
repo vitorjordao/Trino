@@ -1,4 +1,4 @@
-# ADR 0054: Submeshes — several materials per model, TMDL `SUBM`
+# ADR 0055: Submeshes — several materials per model, TMDL `SUBM`
 
 Status: accepted (December 2026). Issue #177. Format changes: TMDL gains the optional `SUBM`
 section (no version field: unknown tags are skipped, ADR 0005), scene RON and prefab RON gain

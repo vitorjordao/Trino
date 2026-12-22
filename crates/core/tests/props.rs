@@ -524,7 +524,7 @@ fn scene_node_and_entity_have_the_sizes_the_adrs_list() {
     {
         // Measured on `main` before the props and again on the physics 2.2
         // base (where `Solid` grew from 28 to 44 bytes, which neither holds):
-        // the ADR 0049 table has Entity's 344. Issue #177 (ADR 0054) added
+        // the ADR 0049 table has Entity's 344. Issue #177 (ADR 0055) added
         // `ModelParams::submesh` (136 to 140 bytes: one byte, three of padding)
         // and `SceneNode::surfaces` (a thin pointer), so a node is 400 and an
         // entity, which holds one `ModelParams`, 352.

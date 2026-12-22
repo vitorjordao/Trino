@@ -1,4 +1,4 @@
-//! Models with submeshes (issue #177, ADR 0054) on the PC renderer: a model
+//! Models with submeshes (issue #177, ADR 0055) on the PC renderer: a model
 //! baked with two materials draws one batch per submesh, each with its own
 //! texture, on the GPU T&L path and on the CPU one, within the oracle's
 //! tolerance; per-submesh surfaces over the call's params; one instanced
@@ -128,6 +128,7 @@ fn camera() -> Camera3 {
         eye: Vec3::new(0.0, 0.8, -4.5),
         target: Vec3::new(0.0, 0.7, 0.0),
         fov_y: 60f32.to_radians(),
+        ..Camera3::DEFAULT
     }
 }
 

@@ -380,7 +380,7 @@ pub struct ModelParams {
     /// texture as always. An id from [`Renderer::surface_layers`] (two bytes
     /// in the padding: every draw carries `ModelParams`, the set is 44).
     pub layers: crate::layers::LayersId,
-    /// Which submesh of the model this draw is (issue #177, ADR 0054): `0`
+    /// Which submesh of the model this draw is (issue #177, ADR 0055): `0`
     /// draws **every** submesh, each with its own baked texture and this
     /// draw's other fields (a backend loops over
     /// [`Mesh::submesh_draws`](crate::Mesh::submesh_draws)); `n` >= 1 draws
@@ -391,7 +391,7 @@ pub struct ModelParams {
     pub submesh: u8,
 }
 
-/// The surface of one submesh (issue #177, ADR 0054): the fields of a
+/// The surface of one submesh (issue #177, ADR 0055): the fields of a
 /// [`ModelParams`] a *material* sets, which differ from one submesh of a
 /// model to the next. [`Renderer::draw_model_submeshes`] draws submesh `i`
 /// with `surfaces[i]` over the call's params; everything a material does
@@ -919,7 +919,7 @@ pub trait Renderer {
     }
 
     /// Draw a model one submesh at a time, each with its own surface
-    /// (issue #177, ADR 0054): submesh `i` is drawn with `surfaces[i]` over
+    /// (issue #177, ADR 0055): submesh `i` is drawn with `surfaces[i]` over
     /// `params`. One [`draw_model_matrix`](Self::draw_model_matrix) per
     /// entry, so a backend with ranges draws one batch per submesh and a
     /// backend without them (a model with no `SUBM` section) draws entry 0

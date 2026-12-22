@@ -586,7 +586,7 @@ since #122.
   `trino_core::props` (`PropsSection`, `Props`, never panics, no allocation),
   `BakedScene::props(node)`. The showcase's `warp-pad` reads three fields.
   Inspector (#175) and Unity importer (#173) are not done.
-- **Submeshes (2026-12-21, ADR 0054, issue #177):** several materials per model. Manifest
+- **Submeshes (2026-12-21, ADR 0055, issue #177):** several materials per model. Manifest
   `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
   bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;
   one material used: no section). `ModelParams::submesh` (0 = all, `n` = range `n - 1`,

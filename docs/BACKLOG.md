@@ -338,7 +338,7 @@ shipping a 3D game first**, then by cost:
 
 ---
 
-## Done — submeshes: several materials per model (2026-12-21, branch `feat/tmdl-submeshes`, GitHub #177, ADR 0054)
+## Done — submeshes: several materials per model (2026-12-21, branch `feat/tmdl-submeshes`, GitHub #177, ADR 0055)
 
 - **Format:** TMDL `SUBM` (up to 8 index ranges of one mesh: texture, glTF material, opacity,
   bounding sphere), written only for a model with two or more materials and only when the

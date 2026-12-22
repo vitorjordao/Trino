@@ -1,4 +1,4 @@
-//! TMDL `SUBM` (issue #177, ADR 0054): several materials per model. The
+//! TMDL `SUBM` (issue #177, ADR 0055): several materials per model. The
 //! section's validation, `Mesh::with_submesh`, the layout round trip,
 //! `ModelParams::only_submesh`, and `Renderer::draw_model_submeshes`.
 
@@ -206,6 +206,7 @@ fn the_ranges_tessellate_to_the_whole_models_triangles() {
         eye: Vec3::new(1.5, 2.0, -4.0),
         target: Vec3::ZERO,
         fov_y: 60f32.to_radians(),
+        ..Camera3::DEFAULT
     };
     let emitted = |mesh: &Mesh, params: &ModelParams| {
         let mut tris = 0;

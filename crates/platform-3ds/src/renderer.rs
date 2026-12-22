@@ -70,7 +70,7 @@ pub struct N3dsRenderer {
     meshes: BTreeMap<u32, (Vec<u8>, MeshLayout)>,
     /// The GPU T&L copies of the meshes that can take that path
     /// ([`gpu_mesh_check`]): shim handle and triangle count, by `(model,
-    /// slot)`: slot 0 is a whole mesh, a model with submeshes (ADR 0054) has
+    /// slot)`: slot 0 is a whole mesh, a model with submeshes (ADR 0055) has
     /// one copy per submesh under slots 1.. (each with only its own
     /// vertices).
     gpu_meshes: BTreeMap<(u32, u8), (*mut c_void, u32)>,
@@ -1418,7 +1418,7 @@ impl Renderer for N3dsRenderer {
             self.prepare_pose(model, params);
         }
         // A model with submeshes drawn whole is one batch per submesh, each
-        // with its own baked texture (ADR 0054); its shadow is the whole
+        // with its own baked texture (ADR 0055); its shadow is the whole
         // model's, cast once.
         if params.submesh == 0
             && let Some(n) = self

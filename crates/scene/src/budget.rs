@@ -649,7 +649,7 @@ pub fn estimate<'m>(
             continue;
         };
         // The draws it makes: one, or one per submesh for a model that has
-        // ranges (issue #177, ADR 0054), each under its own entry of the
+        // ranges (issue #177, ADR 0055), each under its own entry of the
         // entity's surfaces when it draws its own model under them (a range
         // with no entry is not drawn; no entries draw every range as is).
         let own = item.model.as_ref().map(|m| m.0) == Some(id);

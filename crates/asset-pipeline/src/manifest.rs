@@ -279,7 +279,7 @@ pub struct ModelDecl {
     #[serde(default)]
     pub mirror_x: bool,
     /// Keep a glTF's primitives as one index range per **material** (TMDL
-    /// `SUBM`, issue #177, ADR 0054) instead of merging them: a draw then
+    /// `SUBM`, issue #177, ADR 0055) instead of merging them: a draw then
     /// makes one batch per range, each with its own texture, material and
     /// bounds. Default `false`: a model with several materials still bakes
     /// as one mesh, byte for byte as before. At most 8 materials; a model

@@ -84,11 +84,11 @@ pub struct N64Renderer {
     /// Stage/model timing on the console clock while profiling is on.
     profile: Option<RenderProfile>,
     /// RSP copies of the meshes the overlay can draw (`rsp.rs`), by `(model,
-    /// slot)`: slot 0 is a whole mesh; a model with submeshes (ADR 0054) has
+    /// slot)`: slot 0 is a whole mesh; a model with submeshes (ADR 0055) has
     /// one copy per submesh under slots 1.. and none whole.
     rsp_meshes: BTreeMap<u32, RspMesh>,
     /// The RSP copies of a model with submeshes, one per submesh `(model,
-    /// slot, copy)` with slot 1 and up (ADR 0054). A short list, not a second
+    /// slot, copy)` with slot 1 and up (ADR 0055). A short list, not a second
     /// map: its few entries are scanned, and the map's code is not built twice.
     rsp_parts: Vec<(u32, u8, RspMesh)>,
     /// A mesh with submeshes was registered: a draw looks its model up
@@ -1653,7 +1653,7 @@ impl N64Renderer {
         }
     }
 
-    /// A model with submeshes drawn whole (ADR 0054): one batch per submesh,
+    /// A model with submeshes drawn whole (ADR 0055): one batch per submesh,
     /// each with its own baked texture, RSP copy and bounds; its shadow is
     /// the whole model's, cast once. `false`: the model has none, so the
     /// draw is the common one. Out of line: only such models pay for it.
@@ -1989,7 +1989,7 @@ fn pack_color(c: Color) -> u32 {
 }
 
 impl Renderer for N64Renderer {
-    /// One shared copy of the provided loop (ADR 0054): the default method
+    /// One shared copy of the provided loop (ADR 0055): the default method
     /// would be built again in every codegen unit that draws a scene.
     #[inline(never)]
     fn draw_model_submeshes(

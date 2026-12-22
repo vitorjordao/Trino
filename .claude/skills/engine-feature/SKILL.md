@@ -121,7 +121,7 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   stream at submit), rewrite the GPU copy with the blob or drop it, and prove the call
   byte for byte against a baked model with the same vertices on both PC paths
   (`crates/platform-pc/tests/dynamic_mesh.rs`), with a mutation that skips the GPU rewrite.
-- **A utility that builds a dynamic mesh from game data is core-only** (ribbons, ADR 0057):
+- **A utility that builds a dynamic mesh from game data is core-only** (ribbons, ADR 0058):
   a writer over the game's slices, one `&dyn Strand` entry so the geometry code exists once,
   the worst case checked against the slices and `Caps::max_dynamic_vertices` before writing
   (a refusal leaves the writer unchanged; the consoles' cap of 0 refuses everything). Prove

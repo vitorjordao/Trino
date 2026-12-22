@@ -75,7 +75,7 @@ Read more: [ARCHITECTURE.md](ARCHITECTURE.md#rendering), ADRs
 [0016](adr/0016-pc-hardware-tnl.md) (PC GPU path and instancing),
 [0017](adr/0017-texture-formats.md) (texture formats),
 [0042](adr/0042-dynamic-meshes.md) (dynamic meshes, PC and Web),
-[0057](adr/0057-ribbons.md) (lines, trails and ropes over them),
+[0058](adr/0058-ribbons.md) (lines, trails and ropes over them),
 [0046](adr/0046-render-targets.md) (render targets, PC and Web);
 skills [`add-asset`](../.agents/skills/add-asset/SKILL.md),
 [`n64-performance`](../.agents/skills/n64-performance/SKILL.md).

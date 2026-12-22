@@ -1062,4 +1062,4 @@ on the consoles, where a game draws billboards along the trail's points instead.
 and the eye too; a translucent gradient wants `Shading::Unlit`, and `double_sided: true` if
 the ribbon can be seen from behind (a `Local` one can). Step a rope from the
 [fixed step](#run-a-simulation-at-a-fixed-step) for the same bits at any frame rate. See
-[ADR 0057](adr/0057-ribbons.md).
+[ADR 0058](adr/0058-ribbons.md).

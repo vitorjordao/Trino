@@ -338,7 +338,7 @@ shipping a 3D game first**, then by cost:
 
 ---
 
-## Done — ribbons: lines, trails and ropes over dynamic meshes (2026-12-21, branch `feat/ribbon`, GitHub #192, ADR 0057)
+## Done — ribbons: lines, trails and ropes over dynamic meshes (2026-12-21, branch `feat/ribbon`, GitHub #192, ADR 0058)
 
 | Item | Evidence |
 |---|---|
@@ -349,7 +349,7 @@ shipping a 3D game first**, then by cost:
 | The `ribbon` self-test step: `RIBBON_HASH` recorded on the PC, the writer's cap per target | `castle64::selftest::ribbon`, `engine_checks` on the native, N64 and 3DS profiles; Azahar (the old and the New 3DS) and the browsers reproduced the hash in CI (`cargo xtask test 3ds\|web`); ares runs the N64 ROM with the step left out |
 | Cookbook recipe (look, trail, rope) copied from the step's own code by `doc_snippets`; `MIGRATING.md` row for `LineRenderer` and `TrailRenderer` | `doc_snippets`, `feature_matrix` |
 
-Not done (ADR 0057 › Out of scope): a closed loop, Unity's per-segment UV modes, bevel joins past
+Not done (ADR 0058 › Out of scope): a closed loop, Unity's per-segment UV modes, bevel joins past
 the miter limit, shadows. A trail does not break by itself when `emitting` comes back on or the
 object teleports (call `clear`). The consoles draw no dynamic meshes, so ribbons draw there when
 the console path of ADR 0042 §4 does; the `ribbon` step is left out of the N64 ROM (heap).

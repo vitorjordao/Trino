@@ -119,6 +119,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0055](adr/0055-skeleton-tier.md) | The skeleton tier: up to 128 joints and four weights per vertex on the PC and the Web; the consoles keep 32 and two and refuse a bigger model at bake time |
 | [0056](adr/0056-unity-import.md) | Unity import: an audited (1 mm), deterministic, incremental conversion of the neutral export; engine-coordinate models, prefab instances kept only when their overrides fit, a rules file for the project's classes |
 | [0057](adr/0057-model-markers-and-joint-bounds.md) | Model markers and per-joint bounds: glTF empties baked as named markers on a joint (`MRKR`), an opt-in box per joint (`JBND`), and a posed joint's or marker's world matrix from the renderer (`joint_world`, `marker_world`, `joint_bounds`) |
+| [0058](adr/0058-ribbons.md) | Ribbons: lines, trails and ropes written into the game's buffers as dynamic meshes (`RibbonWriter`, `Trail`, `Rope`): width and color along the length, camera-facing or flat, round corners and ends; the PC and the Web draw them |
 
 ## Plans and history
 

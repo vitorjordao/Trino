@@ -479,7 +479,7 @@ pub fn eye_camera(camera: &Camera3, shift: f32) -> Camera3 {
     Camera3 {
         eye: camera.eye + right * shift,
         target: camera.target + right * shift,
-        fov_y: camera.fov_y,
+        ..*camera
     }
 }
 
@@ -493,6 +493,7 @@ mod tests {
             eye: Vec3::new(1.0, 2.0, -6.0),
             target: Vec3::new(0.5, 0.5, 0.0),
             fov_y: 1.0,
+            ..Camera3::DEFAULT
         };
         TnlContext::new(&cam, &DEFAULT_LIGHT, Vec2::new(400.0, 240.0))
     }
@@ -589,6 +590,7 @@ mod tests {
             eye: Vec3::new(0.0, 0.0, -5.0),
             target: Vec3::ZERO,
             fov_y: 1.0,
+            ..Camera3::DEFAULT
         };
         let r = eye_camera(&cam, 0.5);
         assert!((r.eye.x.abs() - 0.5).abs() < 1e-5 && r.eye.y == 0.0);

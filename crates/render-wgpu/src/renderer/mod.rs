@@ -4273,7 +4273,7 @@ impl PcRenderer {
         atmosphere::AtmosUniform {
             size: (w, h),
             focal,
-            near: trino_core::render3d::NEAR_PLANE,
+            near: self.camera.near_plane(),
             air,
             eye_height: air.height_of(self.camera.eye),
             up_view: [up.x, up.y, up.z],
@@ -5501,7 +5501,7 @@ impl PcRenderer {
         Some(shadow_map::MapUniform {
             size,
             focal: 0.0,
-            near: trino_core::render3d::NEAR_PLANE,
+            near: self.camera.near_plane(),
             fog: if fog.enabled() {
                 (fog.near, fog.far)
             } else {
@@ -6189,7 +6189,7 @@ impl PcRenderer {
             let params = ao::AoUniform {
                 size: (w, h),
                 focal,
-                near: trino_core::render3d::NEAR_PLANE,
+                near: self.camera.near_plane(),
                 ao: settings,
                 fog: if fog.enabled() {
                     (fog.near, fog.far)

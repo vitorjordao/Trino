@@ -124,6 +124,7 @@ fn camera() -> Camera3 {
         eye: Vec3::new(0.0, 3.0, -7.0),
         target: Vec3::new(0.0, 0.6, 0.0),
         fov_y: 60f32.to_radians(),
+        ..Camera3::DEFAULT
     }
 }
 

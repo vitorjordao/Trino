@@ -95,6 +95,7 @@ fn draw_emits_one_billboard_per_particle_with_fading_and_flipbook() {
         eye: Vec3::new(0.0, 0.0, -6.0),
         target: Vec3::ZERO,
         fov_y: 1.0,
+        ..Camera3::DEFAULT
     });
     r.begin_frame(Color::BLACK);
     p.draw(&mut r);

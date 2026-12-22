@@ -189,6 +189,28 @@ renderer.set_light(&light);
 `set_local_lights`, `set_ambient_occlusion`, `set_shadows`, `set_post` and `set_water`
 are cleared at `begin_frame`: declare them each frame before the draws they affect.
 
+A camera can bank (`up`, or `Camera3::rolled`) and move its near plane (`near`, 0.025 to 1.0:
+a farther plane gives a finer z-buffer, but on the N64 it keeps every draw off the RSP). To
+put a HUD marker or a speech balloon on a world point, ask the camera where the point lands:
+
+<!-- snippet: crates/core/tests/camera.rs#camera-roll-marker -->
+```rust
+// A camera banked 2 degrees along a curved track, its near plane at 0.3.
+let camera = Camera3 {
+    eye: Vec3::new(0.0, 1.5, -6.0),
+    target: Vec3::new(0.0, 1.0, 0.0),
+    near: 0.3,
+    ..Camera3::DEFAULT
+}
+.rolled(2.0 * core::f32::consts::PI / 180.0);
+// A marker over an enemy's head, on a picture `screen` pixels big: `None`
+// when the point is behind the camera or off the picture, so the marker
+// is simply not drawn there.
+let screen = Vec2::new(320.0, 240.0);
+let head = Vec3::new(1.0, 2.2, 3.0);
+let marker = camera.world_to_screen_visible(head, screen);
+```
+
 ### Play a sound and music
 
 Sounds and music are `SoundId` / `MusicId` constants from logical paths

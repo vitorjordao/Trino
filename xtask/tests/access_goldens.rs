@@ -80,6 +80,7 @@ fn palettes_frame(
         eye: Vec3::new(0.0, 0.0, -7.0),
         target: Vec3::ZERO,
         fov_y: 50.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
     };
     let mut captions = Captions::new();
     captions.configure(

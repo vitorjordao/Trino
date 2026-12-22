@@ -23,7 +23,7 @@
 //!
 //! [`TnlStats::pc_gpu_draws`]: super::TnlStats::pc_gpu_draws
 
-use super::{Mesh, NEAR, TnlContext};
+use super::{Mesh, TnlContext};
 use crate::math3d::Mat34;
 use crate::render::ModelParams;
 
@@ -159,13 +159,13 @@ pub fn pc_translucent(mesh: &Mesh, params: &ModelParams) -> bool {
 
 /// The view depth a translucent copy sorts by on the GPU path: its bounding
 /// sphere's center (the mesh origin without bounds), never nearer than the
-/// near plane. The CPU path sorts each triangle by its farthest corner;
-/// a copy is one item, so convex shapes and copies apart from each other
-/// come out the same.
-pub fn pc_sort_depth(mesh: &Mesh, model_view: &Mat34) -> f32 {
+/// near plane (`near`, [`TnlContext::near`]). The CPU path sorts each
+/// triangle by its farthest corner; a copy is one item, so convex shapes
+/// and copies apart from each other come out the same.
+pub fn pc_sort_depth(mesh: &Mesh, model_view: &Mat34, near: f32) -> f32 {
     let c = mesh.bounds().map_or(crate::math::Vec3::ZERO, |(c, _)| c);
     let z = model_view.transform_point(c).z;
-    if z > NEAR { z } else { NEAR }
+    if z > near { z } else { near }
 }
 
 /// Whether the draw is wholly outside the view: its bounding sphere past
@@ -181,7 +181,8 @@ pub fn pc_offscreen(ctx: &TnlContext, mesh: &Mesh, model: &Mat34) -> bool {
     let s = model.axis_scales_sq();
     let r2 = r * r * s.x.max(s.y).max(s.z);
     let outside = |d: f32, lim: f32| d < 0.0 && d * d > r2 * (lim * lim + 1.0);
-    let behind = c.z <= NEAR && (NEAR - c.z) * (NEAR - c.z) >= r2;
+    let near = ctx.near;
+    let behind = c.z <= near && (near - c.z) * (near - c.z) >= r2;
     let (lim_x, lim_y) = (ctx.lim_x, ctx.lim_y);
     behind
         || outside(lim_x * c.z - c.x, lim_x)

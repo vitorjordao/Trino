@@ -521,6 +521,7 @@ impl CamState {
             eye: target + offset,
             target,
             fov_y: self.fov,
+            ..Camera3::DEFAULT
         }
     }
 

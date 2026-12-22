@@ -1528,28 +1528,143 @@ pub(crate) fn skin_wide_dir(
 /// Perspective camera. World space is Y-up, **left-handed** (+X right,
 /// +Y up, +Z forward — the same frame as Unity); the projection flips Y
 /// into the engine's Y-down screen space.
+///
+/// Build one with `..Camera3::DEFAULT` so a field added later keeps working:
+/// `Camera3 { eye, target, fov_y, ..Camera3::DEFAULT }`.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Camera3 {
     pub eye: Vec3,
     pub target: Vec3,
     /// Vertical field of view, radians.
     pub fov_y: f32,
+    /// Which way is up on the screen (world space; need not be unit length,
+    /// but must not be parallel to the view direction). `+Y` by default; a
+    /// tilted one banks the picture (roll). [`Camera3::rolled`] makes it
+    /// from an angle. A zero vector means `+Y`.
+    pub up: Vec3,
+    /// Distance of the near plane along the view axis, world units. Nothing
+    /// nearer is drawn, and it sets the z-buffer's shape (`1 - near / z`):
+    /// a farther plane buys depth precision. It is clamped to
+    /// [`Camera3::NEAR_MIN`]`..=`[`Camera3::NEAR_MAX`] (a NaN or a
+    /// non-positive value is [`NEAR_PLANE`]); read the value in use with
+    /// [`Camera3::near_plane`]. The N64's RSP overlay bakes [`NEAR_PLANE`]:
+    /// any other value takes the CPU T&L there ([`RspReject::CustomNear`]).
+    pub near: f32,
+}
+
+impl Camera3 {
+    /// What the default camera is, as a constant (struct update syntax in
+    /// consts and statics: `..Camera3::DEFAULT`): at z = -5 looking at the
+    /// origin, +Y up, 60 degrees, the near plane at [`NEAR_PLANE`].
+    pub const DEFAULT: Camera3 = Camera3 {
+        eye: Vec3::new(0.0, 0.0, -5.0),
+        target: Vec3::ZERO,
+        fov_y: 60.0 * core::f32::consts::PI / 180.0,
+        up: Vec3::new(0.0, 1.0, 0.0),
+        near: NEAR,
+    };
+
+    /// The nearest `near` a camera keeps. Below it the N64's 18-bit z-buffer
+    /// (`1 - near / z`, saturating where `z > near * 2^18`) can no longer
+    /// tell [`RSP_MAX_DEPTH`] apart from infinity: `6000 / 2^18 = 0.023`.
+    pub const NEAR_MIN: f32 = 0.025;
+    /// The farthest `near` a camera keeps: past a meter the near plane
+    /// slices whole characters, and the N64's RSP overlay holds
+    /// `near * 0x7FFF` in a signed 16-bit lane.
+    pub const NEAR_MAX: f32 = 1.0;
+
+    /// The view matrix: world to camera space, looking from `eye` toward
+    /// `target` with `up` on top of the picture.
+    pub fn view(&self) -> Mat34 {
+        let up = if self.up.dot(self.up) > 1e-12 {
+            self.up
+        } else {
+            Vec3::new(0.0, 1.0, 0.0)
+        };
+        Mat34::look_at(self.eye, self.target, up)
+    }
+
+    /// The near plane in use: [`near`](Self::near) clamped to
+    /// [`NEAR_MIN`](Self::NEAR_MIN)`..=`[`NEAR_MAX`](Self::NEAR_MAX), or
+    /// [`NEAR_PLANE`] when it is NaN or not positive.
+    pub fn near_plane(&self) -> f32 {
+        // A comparison with NaN is false: it takes the `else`, like <= 0.
+        if self.near > 0.0 {
+            self.near.clamp(Self::NEAR_MIN, Self::NEAR_MAX)
+        } else {
+            NEAR
+        }
+    }
+
+    /// This camera banked by `radians` about its view axis, on top of the
+    /// roll its `up` already has. Positive turns the camera clockwise as its
+    /// operator sees it (the `up` leans toward the right), so the world
+    /// turns counter-clockwise on the screen and the horizon rises toward
+    /// the right. A camera looking along its `up` is returned as it is.
+    pub fn rolled(mut self, radians: f32) -> Camera3 {
+        let f = (self.target - self.eye).normalized();
+        let right = self.view().m[0];
+        let right = Vec3::new(right[0], right[1], right[2]);
+        if f == Vec3::ZERO || right == Vec3::ZERO {
+            return self;
+        }
+        let up = f.cross(right);
+        self.up = up * crate::math3d::cos(radians) + right * crate::math3d::sin(radians);
+        self
+    }
+
+    /// Where world point `p` lands on a `screen`-pixel picture (origin
+    /// top-left, Y down): the very projection [`tessellate`] gives a vertex
+    /// there, bit for bit, on every target. `None` for a point behind the
+    /// near plane (nothing there is drawn, and its projection mirrors). A
+    /// point in front of the camera but outside the picture is `Some`, with
+    /// coordinates outside `0..screen`; [`world_to_screen_visible`]
+    /// (Self::world_to_screen_visible) answers `None` for it too. A
+    /// stereo eye or a camera that moves every frame needs
+    /// [`TnlContext::world_to_screen`], which reuses its constants.
+    pub fn world_to_screen(&self, p: Vec3, screen: Vec2) -> Option<Vec2> {
+        project_point(
+            &self.view(),
+            focal_length(self.fov_y, screen.y),
+            screen * 0.5,
+            self.near_plane(),
+            p,
+        )
+    }
+
+    /// [`world_to_screen`](Self::world_to_screen), `None` also when the
+    /// point falls outside the `screen` rectangle (`0 <= x < w`,
+    /// `0 <= y < h`): a marker to show only when it is on the picture.
+    pub fn world_to_screen_visible(&self, p: Vec3, screen: Vec2) -> Option<Vec2> {
+        self.world_to_screen(p, screen)
+            .filter(|s| s.x >= 0.0 && s.y >= 0.0 && s.x < screen.x && s.y < screen.y)
+    }
 }
 
 impl Default for Camera3 {
     fn default() -> Self {
-        Camera3 {
-            eye: Vec3::new(0.0, 0.0, -5.0),
-            target: Vec3::ZERO,
-            fov_y: 60.0 * core::f32::consts::PI / 180.0,
-        }
+        Camera3::DEFAULT
     }
 }
 
-impl Camera3 {
-    pub fn view(&self) -> Mat34 {
-        Mat34::look_at(self.eye, self.target, Vec3::new(0.0, 1.0, 0.0))
+/// Focal length in pixels for a vertical field of view on a picture
+/// `screen_h` pixels tall: the one expression [`TnlContext::new`] and
+/// [`Camera3::world_to_screen`] share.
+fn focal_length(fov_y: f32, screen_h: f32) -> f32 {
+    let half_fov = fov_y * 0.5;
+    crate::math3d::cos(half_fov) / crate::math3d::sin(half_fov) * screen_h * 0.5
+}
+
+/// A world point through `view` to the picture: `tessellate`'s projection
+/// (`center + v * (focal * (1 / z))`, Y flipped), `None` at or behind `near`.
+#[inline]
+fn project_point(view: &Mat34, focal: f32, center: Vec2, near: f32, p: Vec3) -> Option<Vec2> {
+    let v = view.transform_point(p);
+    if v.z <= near {
+        return None;
     }
+    let k = focal * (1.0 / v.z);
+    Some(Vec2::new(center.x + v.x * k, center.y - v.y * k))
 }
 
 /// Distance fog blended into vertex colors (the N64 classic: hides the far
@@ -1996,6 +2111,10 @@ pub enum RspReject {
     LightTerms,
     /// A water surface ([`crate::water`]): the CPU T&L displaces it.
     Water,
+    /// A camera whose near plane is not [`NEAR_PLANE`]: the overlay bakes
+    /// `NEAR_PLANE * 0x7FFF` into its z-buffer constant, so the CPU T&L
+    /// draws everything under such a camera.
+    CustomNear,
 }
 
 impl RspReject {
@@ -2025,6 +2144,7 @@ impl RspReject {
             RspReject::LocalLight => "local light",
             RspReject::LightTerms => "sky/ground or rim light",
             RspReject::Water => "water surface",
+            RspReject::CustomNear => "custom near plane",
         }
     }
 }
@@ -2159,6 +2279,12 @@ pub fn rsp_band(ctx: &TnlContext, c: Vec3, r2: f32) -> bool {
 
 /// [`rsp_band`] with the reason a sphere fails it.
 pub fn rsp_band_check(ctx: &TnlContext, c: Vec3, r2: f32) -> Result<(), RspReject> {
+    // The overlay's depth constant is `NEAR_PLANE`'s (`rsp_trino.S`,
+    // `VIEW_OFFSET`): under another near plane its z would not match the
+    // CPU path's, and geometry of the two kinds would depth-fight.
+    if ctx.near.to_bits() != NEAR.to_bits() {
+        return Err(RspReject::CustomNear);
+    }
     let inside = |d: f32, k: f32| d > 0.0 && d * d > r2 * k;
     let abs = |v: f32| if v < 0.0 { -v } else { v };
     // Wholly outside the guard band: the CPU path culls it for ~13 µs —
@@ -2173,7 +2299,7 @@ pub fn rsp_band_check(ctx: &TnlContext, c: Vec3, r2: f32) -> Result<(), RspRejec
     // The overlay's clip coordinates are s15.16 (|v| < 32768): x reaches
     // ~RSP_BAND × the view depth inside the band. Keep the whole sphere
     // under RSP_MAX_DEPTH.
-    if !inside(c.z - NEAR, 1.0) {
+    if !inside(c.z - ctx.near, 1.0) {
         return Err(RspReject::NearPlane);
     }
     if !(inside(lx * c.z - abs(c.x), lx * lx + 1.0) && inside(ly * c.z - abs(c.y), ly * ly + 1.0)) {
@@ -2205,7 +2331,7 @@ pub fn rsp_hull_check(ctx: &TnlContext, mesh: &Mesh, mv: &Mat34) -> Result<(), R
             if v.x < 0.0 { -v.x } else { v.x },
             if v.y < 0.0 { -v.y } else { v.y },
         );
-        if v.z <= NEAR {
+        if v.z <= ctx.near {
             return Err(RspReject::NearPlane);
         }
         if lx * v.z <= ax || ly * v.z <= ay {
@@ -2492,7 +2618,7 @@ fn rsp_water_check(
             for p in mesh.positions {
                 let v = mv.transform_point(vec3_of(p));
                 for q in [v + up, v - up] {
-                    if q.z <= NEAR {
+                    if q.z <= ctx.near {
                         return Err(RspReject::NearPlane);
                     }
                     if lx * q.z <= q.x.abs() || ly * q.z <= q.y.abs() {
@@ -2789,7 +2915,7 @@ fn rsp_part_check(
             let (lx, ly) = (ctx.lim_x * band, ctx.lim_y * band);
             for i in (0..mesh.vertex_count).filter(|&i| mesh.joint_of(i) == j) {
                 let v = mv.transform_point(mesh.position(i));
-                if v.z <= NEAR {
+                if v.z <= ctx.near {
                     return Err(RspReject::NearPlane);
                 }
                 if lx * v.z <= v.x.abs() || ly * v.z <= v.y.abs() {
@@ -3089,6 +3215,8 @@ pub struct TnlContext {
     view: Mat34,
     focal: f32,
     center: Vec2,
+    /// The near plane's view depth ([`Camera3::near_plane`]).
+    near: f32,
     lim_x: f32,
     lim_y: f32,
     ldir: Vec3,
@@ -3114,8 +3242,7 @@ pub struct TnlContext {
 impl TnlContext {
     pub fn new(camera: &Camera3, light: &Light, screen: Vec2) -> TnlContext {
         // fov -> focal length in pixels (vertical).
-        let half_fov = camera.fov_y * 0.5;
-        let focal = crate::math3d::cos(half_fov) / crate::math3d::sin(half_fov) * screen.y * 0.5;
+        let focal = focal_length(camera.fov_y, screen.y);
         let center = screen * 0.5;
         TnlContext {
             camera: *camera,
@@ -3124,6 +3251,7 @@ impl TnlContext {
             view: camera.view(),
             focal,
             center,
+            near: camera.near_plane(),
             // Guard-band frustum half-extents per unit of view depth.
             lim_x: center.x * GUARD / focal,
             lim_y: center.y * GUARD / focal,
@@ -3212,6 +3340,21 @@ impl TnlContext {
         self.center
     }
 
+    /// The near plane's view depth: [`Camera3::near_plane`] of the camera
+    /// this context was built from. Every clip, cull and z-buffer value
+    /// ([`ScreenTri::z`] is `1 - near / depth`) reads it from here.
+    pub fn near(&self) -> f32 {
+        self.near
+    }
+
+    /// Where world point `p` lands on this context's picture, as the T&L
+    /// projects a vertex there ([`Camera3::world_to_screen`] without
+    /// rebuilding the constants; a stereo eye's shifted center included).
+    /// `None` at or behind the near plane.
+    pub fn world_to_screen(&self, p: Vec3) -> Option<Vec2> {
+        project_point(&self.view, self.focal, self.center, self.near, p)
+    }
+
     /// The guard band's half-extents per unit of view depth (x, y): the
     /// side planes every triangle is clipped to.
     pub fn guard(&self) -> (f32, f32) {
@@ -3237,7 +3380,8 @@ impl TnlContext {
         let c = self.view.transform_point(c);
         let r2 = r * r;
         let outside = |d: f32, lim: f32| d < 0.0 && d * d > r2 * (lim * lim + 1.0);
-        let behind = c.z <= NEAR && (NEAR - c.z) * (NEAR - c.z) >= r2;
+        let near = self.near;
+        let behind = c.z <= near && (near - c.z) * (near - c.z) >= r2;
         !(behind
             || outside(self.lim_x * c.z - c.x, self.lim_x)
             || outside(self.lim_x * c.z + c.x, self.lim_x)
@@ -3334,10 +3478,11 @@ fn reaches(l: &ViewLight, c: Vec3, r2: f32) -> bool {
 fn clip_frustum(
     poly_a: &mut [ClipVert; MAX_POLY],
     poly_b: &mut [ClipVert; MAX_POLY],
+    near: f32,
     lim_x: f32,
     lim_y: f32,
 ) -> usize {
-    let mut n = clip_plane(poly_a, 3, poly_b, |v| v.z - NEAR);
+    let mut n = clip_plane(poly_a, 3, poly_b, |v| v.z - near);
     n = clip_plane(poly_b, n, poly_a, |v| lim_x * v.z - v.x);
     n = clip_plane(poly_a, n, poly_b, |v| lim_x * v.z + v.x);
     n = clip_plane(poly_b, n, poly_a, |v| lim_y * v.z - v.y);
@@ -3462,8 +3607,9 @@ pub fn tessellate_with(
         // Plane `lim*z - v >= 0` (normal length sqrt(lim²+1)): outside when
         // the signed distance is below -r.
         let outside = |d: f32, lim: f32| d < 0.0 && d * d > r2 * (lim * lim + 1.0);
-        // Entirely behind the near plane: c.z + r <= NEAR.
-        let behind = c.z <= NEAR && (NEAR - c.z) * (NEAR - c.z) >= r2;
+        // Entirely behind the near plane: c.z + r <= near.
+        let near = ctx.near;
+        let behind = c.z <= near && (near - c.z) * (near - c.z) >= r2;
         if behind
             || outside(lim_x * c.z - c.x, lim_x)
             || outside(lim_x * c.z + c.x, lim_x)
@@ -3480,6 +3626,7 @@ pub fn tessellate_with(
     let setup = Setup {
         focal: ctx.focal,
         center: ctx.center,
+        near: ctx.near,
         lim_x,
         lim_y,
         ldir: ctx.ldir,
@@ -3547,6 +3694,8 @@ const NO_INFLUENCE: [(usize, f32); MAX_SKIN_WEIGHTS] = [(0, 0.0); MAX_SKIN_WEIGH
 struct Setup<'a> {
     focal: f32,
     center: Vec2,
+    /// [`TnlContext::near`].
+    near: f32,
     lim_x: f32,
     lim_y: f32,
     ldir: Vec3,
@@ -3707,6 +3856,7 @@ fn tessellate_joints<const SKINNED: bool, const SMOOTH: bool, const WIDE: bool>(
     let joint = |i: usize| if SKINNED { mesh.joint_of(i) } else { 0 };
     let flat = s.params.shading == Shading::Flat;
     let (lim_x, lim_y, focal, center) = (s.lim_x, s.lim_y, s.focal, s.center);
+    let near = s.near;
     // Only the tags start empty: the payload (`cache_pos` / `cache_col`,
     // in the caller's scratch) is written on every miss.
     let mut tag = [u32::MAX; VCACHE];
@@ -3790,7 +3940,7 @@ fn tessellate_joints<const SKINNED: bool, const SMOOTH: bool, const WIDE: bool>(
         let v = [vertex(idx[0]), vertex(idx[1]), vertex(idx[2])];
         let vs = [v[0].0, v[1].0, v[2].0];
         // Entirely behind the near plane: gone.
-        if vs[0].z <= NEAR && vs[1].z <= NEAR && vs[2].z <= NEAR {
+        if vs[0].z <= near && vs[1].z <= near && vs[2].z <= near {
             continue;
         }
         // Back faces go before any clipping, depth splitting or flat
@@ -3830,7 +3980,7 @@ fn tessellate_joints<const SKINNED: bool, const SMOOTH: bool, const WIDE: bool>(
         };
 
         let inside = |v: Vec3| {
-            v.z > NEAR
+            v.z > near
                 && v.x >= -lim_x * v.z
                 && v.x <= lim_x * v.z
                 && v.y >= -lim_y * v.z
@@ -3847,7 +3997,7 @@ fn tessellate_joints<const SKINNED: bool, const SMOOTH: bool, const WIDE: bool>(
         let mut n_poly = 3;
         if !(inside(vs[0]) && inside(vs[1]) && inside(vs[2])) {
             stats.clipped += 1;
-            n_poly = clip_frustum(poly_a, poly_b, lim_x, lim_y);
+            n_poly = clip_frustum(poly_a, poly_b, near, lim_x, lim_y);
             if n_poly < 3 {
                 continue;
             }
@@ -3933,7 +4083,7 @@ fn tessellate_joints<const SKINNED: bool, const SMOOTH: bool, const WIDE: bool>(
                     inv.swap(0, 1);
                 }
                 let depth = v0.z.max(v1.z).max(v2.z);
-                let zn = |inv: f32| 1.0 - NEAR * inv;
+                let zn = |inv: f32| 1.0 - near * inv;
                 stats.emitted += 1;
                 emit(ScreenTri {
                     pts,
@@ -4063,7 +4213,8 @@ pub fn billboard_with(
     // front of the near plane it needs no clipping. (It once required
     // twice NEAR, which in a world drawn at 1/128 scale hid every
     // billboard within 12.8 m of the camera.)
-    if c.z <= NEAR {
+    let near = ctx.near;
+    if c.z <= near {
         return None;
     }
     let (focal, center) = (ctx.focal, ctx.center);
@@ -4109,7 +4260,7 @@ pub fn billboard_with(
         color = lerp_color(tint, fog.color, f);
         color.a = tint.a;
     }
-    let z = 1.0 - NEAR / c.z;
+    let z = 1.0 - near / c.z;
     let uvs = [
         Vec2::new(uv[0], uv[1]),
         Vec2::new(uv[2], uv[1]),
@@ -4778,6 +4929,7 @@ pub(crate) mod tests {
             eye: Vec3::new(0.0, 0.0, 0.0),
             target: Vec3::new(0.0, -0.2, 1.0),
             fov_y: 1.0,
+            ..Camera3::DEFAULT
         };
         let tris = collect(&mesh, &model, &camera, Color::WHITE);
         assert!(!tris.is_empty());

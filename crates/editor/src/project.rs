@@ -703,6 +703,7 @@ impl Thumbnailer {
             eye: center + dir * dist,
             target: center,
             fov_y: fov,
+            ..Camera3::DEFAULT
         });
         r.set_light(&DEFAULT_LIGHT);
         r.draw_model_matrix(model, &Mat34::IDENTITY, Material::VertexLit, params);
@@ -786,6 +787,7 @@ impl Thumbnailer {
             eye: center + dir * dist,
             target: center,
             fov_y: fov,
+            ..Camera3::DEFAULT
         });
         r.set_light(&DEFAULT_LIGHT);
         for item in items {

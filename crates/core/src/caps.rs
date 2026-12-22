@@ -625,6 +625,18 @@ impl Caps {
         fixed.max(mantissa)
     }
 
+    /// The smallest difference in view depth this target's depth buffer
+    /// still tells apart at view depth `w`, under a camera whose near plane
+    /// is `near` (the engine's z is `1 - near / w`, so one step of
+    /// [`depth_step`](Self::depth_step) in z is `step * w² / near` in
+    /// depth). A farther near plane resolves finer: on the N64 beyond a few
+    /// meters (the 18-bit z's fixed steps) 0.3 resolves six times finer
+    /// than 0.05; close up the compressed format's step is a fixed fraction
+    /// of the depth and the near plane does not matter.
+    pub fn depth_resolution(&self, near: f32, w: f32) -> f32 {
+        self.depth_step(1.0 - near / w) * w * w / near
+    }
+
     /// The base tier's table of the same console ([`with_tier`](Self::with_tier)).
     pub const fn base(self) -> Caps {
         self.with_tier(HwTier::Base)

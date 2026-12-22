@@ -31,7 +31,10 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
     does not: the host and the dylib share `trino-core`, and a core change
     already needs a restart (rule written in `crates/game-api/src/lib.rs`;
     `second_screen` and the typed screen API followed it).
-- `ModelParams` and similar structs grow. Use `..ModelParams::DEFAULT` everywhere.
+- `ModelParams`, `Camera3` and similar structs grow. Use `..ModelParams::DEFAULT` /
+  `..Camera3::DEFAULT` everywhere (`Camera3` had 180 literals when it got `up` and `near`:
+  the rewrite was a script that matched braces, then `cargo fmt`; check its output, it also
+  "fixed" a `fn f() -> &Camera3 {` and a format string).
   A new `ModelParams` field also needs three more things:
   - **Scene codegen:** `crates/scene/src/codegen.rs` writes every field, so add it to
     the template, then regenerate `examples/showcase/src/showcase_gen.rs` with

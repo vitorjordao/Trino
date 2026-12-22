@@ -200,6 +200,7 @@ impl<const P: usize> Cells<P> {
             return u64::MAX;
         };
         let view = camera.view();
+        let near = camera.near_plane();
         let half_fov = camera.fov_y * 0.5;
         let focal = crate::math3d::cos(half_fov) / crate::math3d::sin(half_fov) * screen.y * 0.5;
         let full = ScreenRect {
@@ -238,7 +239,7 @@ impl<const P: usize> Cells<P> {
                 if next as usize >= self.cell_count {
                     continue;
                 }
-                let Some(rect) = project(&view, focal, screen, &p.bounds) else {
+                let Some(rect) = project(&view, focal, near, screen, &p.bounds) else {
                     continue; // behind the camera
                 };
                 let Some(narrow) = rect.intersect(&clip) else {
@@ -419,8 +420,13 @@ impl<const G: usize> CellGroups<G> {
 
 /// Screen rectangle of a world box, `None` if entirely behind the camera.
 /// A box crossing the near plane covers the whole screen (conservative).
-fn project(view: &crate::math3d::Mat34, focal: f32, screen: Vec2, b: &Aabb) -> Option<ScreenRect> {
-    const NEAR: f32 = 0.05;
+fn project(
+    view: &crate::math3d::Mat34,
+    focal: f32,
+    near: f32,
+    screen: Vec2,
+    b: &Aabb,
+) -> Option<ScreenRect> {
     let center = screen * 0.5;
     let mut min = Vec2::new(f32::MAX, f32::MAX);
     let mut max = Vec2::new(f32::MIN, f32::MIN);
@@ -432,7 +438,7 @@ fn project(view: &crate::math3d::Mat34, focal: f32, screen: Vec2, b: &Aabb) -> O
             if i & 4 == 0 { b.min.z } else { b.max.z },
         );
         let v = view.transform_point(p);
-        if v.z <= NEAR {
+        if v.z <= near {
             behind += 1;
             continue;
         }
@@ -480,6 +486,7 @@ mod tests {
             eye,
             target,
             fov_y: 1.0,
+            ..Camera3::DEFAULT
         }
     }
 

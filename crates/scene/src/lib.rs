@@ -800,6 +800,7 @@ impl Environment {
             eye: v3(c.eye),
             target: v3(c.target),
             fov_y: c.fov.to_radians(),
+            ..trino_core::Camera3::DEFAULT
         }
     }
 

@@ -186,6 +186,7 @@ fn water_evidence() {
         eye: Vec3::new(c.x + 3.5, 3.2, c.z - 4.0),
         target: Vec3::new(c.x, -0.2, c.z),
         fov_y: 55f32.to_radians(),
+        ..Camera3::DEFAULT
     };
     for (name, frames) in [("ripples_enter", 46), ("ripples_ring", 75)] {
         let p = panels_from(&assets, close, wade(frames));
@@ -209,6 +210,7 @@ fn water_evidence() {
             eye,
             target,
             fov_y: 55f32.to_radians(),
+            ..Camera3::DEFAULT
         };
         let p = panels_from(&assets, camera, || {
             let mut g = ShowcaseGame::with_screen(screen);
@@ -259,6 +261,7 @@ fn water_gif() {
         eye: Vec3::new(c.x + 3.5, 3.2, c.z - 4.0),
         target: Vec3::new(c.x, -0.2, c.z),
         fov_y: 55f32.to_radians(),
+        ..Camera3::DEFAULT
     };
     let (w, h) = (400u32, 300u32);
     for (name, profile) in [

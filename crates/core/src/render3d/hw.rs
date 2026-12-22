@@ -15,7 +15,7 @@
 //! (flat shading, translucency, textured meshes, skeletons, palettes, local
 //! lights and anything crossing the near plane).
 
-use super::{Mesh, NEAR, TnlContext, model_space_light};
+use super::{Mesh, TnlContext, model_space_light};
 use crate::math::Vec3;
 use crate::math3d::Mat34;
 use crate::render::{ModelParams, Shading};
@@ -214,8 +214,9 @@ pub fn gpu_check_mv(
     if outside(gx * c.z - abs(c.x), gx * gx + 1.0) || outside(gy * c.z - abs(c.y), gy * gy + 1.0) {
         return Err(GpuReject::Offscreen);
     }
-    // Wholly past NEAR: no triangle the CPU path would have clipped there.
-    let past = c.z - NEAR;
+    // Wholly past the near plane: no triangle the CPU path would have
+    // clipped there.
+    let past = c.z - ctx.near;
     if !(past > 0.0 && past * past > r2) {
         return Err(GpuReject::NearPlane);
     }
@@ -351,11 +352,12 @@ pub fn gpu_water(
     // by the most the surface can move: a long river's sphere reaches the
     // camera while all of it lies ahead): no triangle the CPU path would
     // have clipped there.
-    let past = c.z - NEAR;
+    let near = ctx.near;
+    let past = c.z - near;
     if !(past > 0.0 && past * past > r2) {
         let ahead = (0..mesh.vertex_count).all(|i| {
             let p = mv.transform_point(mesh.position(i));
-            p.z - lift > NEAR
+            p.z - lift > near
         });
         if !ahead {
             return Err(GpuReject::NearPlane);
@@ -458,7 +460,7 @@ pub fn gpu_water(
 
 /// Rows of the matrix that takes a model-space position to `(sx·z, sy·z,
 /// depth·z, z)`: the screen pixel (`sx`, `sy`), the z-buffer depth
-/// `1 - NEAR / z` the CPU path writes, and the view depth `z`, all
+/// `1 - near / z` the CPU path writes, and the view depth `z`, all
 /// multiplied by `z` so a GPU's perspective divide gives the CPU path's
 /// projection back and interpolates perspective-correctly. `mv` is the
 /// draw's `view · model`.
@@ -471,7 +473,7 @@ pub fn gpu_screen_matrix(ctx: &TnlContext, mv: &Mat34) -> [[f32; 4]; 4] {
     };
     let (rx, ry, rz) = (row(0), row(1), row(2));
     let mut depth = rz;
-    depth[3] -= NEAR;
+    depth[3] -= ctx.near;
     [comb(f, rx, c.x, rz), comb(-f, ry, c.y, rz), depth, rz]
 }
 

@@ -346,7 +346,7 @@ shipping a 3D game first**, then by cost:
 | `Trail<N>` (lifetime, minimum vertex distance, `emitting`, `clear`, `Along::{Length, Age}`) and `Rope<N>` (Verlet, pinned ends, a free end) | `core/tests/ribbon.rs` (expiry, ring overflow, wild `dt`, sag and segment length, taut line, a hanging end, bit-equal reruns) |
 | A golden of each, drawn with back faces culled, and the CPU/GPU oracle | `platform-pc/tests/ribbon.rs`: `tests/golden/pc/ribbon_{trail,rope,line}.png`, pixel probes derived from the geometry, no new GPU buffer once a trail is full; flipping the index order fails four of the six tests |
 | Vertex count inside `Caps::max_dynamic_vertices` on every target | `the_vertex_count_stays_inside_what_each_target_takes`: the consoles' 0 refuses every strand, the PC and the Web take exactly what the worst case allows |
-| The `ribbon` self-test step: `RIBBON_HASH` recorded on the PC, the writer's cap per target | `castle64::selftest::ribbon`, `engine_checks` on the native, N64 and 3DS profiles; Azahar and the browsers by `cargo xtask test 3ds\|web` |
+| The `ribbon` self-test step: `RIBBON_HASH` recorded on the PC, the writer's cap per target | `castle64::selftest::ribbon`, `engine_checks` on the native, N64 and 3DS profiles; Azahar (the old and the New 3DS) and the browsers reproduced the hash in CI (`cargo xtask test 3ds\|web`); ares runs the N64 ROM with the step left out |
 | Cookbook recipe (look, trail, rope) copied from the step's own code by `doc_snippets`; `MIGRATING.md` row for `LineRenderer` and `TrailRenderer` | `doc_snippets`, `feature_matrix` |
 
 Not done (ADR 0054 › Out of scope): a closed loop, Unity's per-segment UV modes, bevel joins past

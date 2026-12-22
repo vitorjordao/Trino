@@ -123,8 +123,9 @@ The `ribbon` self-test step (castle64) hashes the vertices and indices of a line
 rope (`RIBBON_HASH`, **recorded on the PC**, 148 vertices) and has the writer meet the target's
 caps; it runs on the PC, the Web and the 3DS and is **left out of the N64 ROM**: the writer is
 code the base console's heap has no room for (ADR 0052 › Consequences), and the N64 draws no
-dynamic meshes. There is **no N64 or 3DS result for the hash yet** (`cargo xtask test 3ds`
-runs it in Azahar).
+dynamic meshes. The browsers (`cargo xtask test web`) and Azahar (`cargo xtask test 3ds`, the
+CI run of this change: 148 vertices, `hash=0x2c3340accc68da73`, `drawable=false`, on the old and
+the New 3DS) reproduce the PC's hash; the N64 has no result because it does not run the step.
 
 ## Out of scope
 

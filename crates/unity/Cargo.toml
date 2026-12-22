@@ -1,0 +1,9 @@
+[package]
+name = "trino-unity"
+description = "Host-side reader and validator of a Unity export (`trino-unity-export` v1, docs/unity/EXPORT_FORMAT.md): canonical JSON, `.tuxb` binaries, SHA-256 names, references. Shared by `cargo xtask unity check-export` and the importer (#173). No dependencies."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]

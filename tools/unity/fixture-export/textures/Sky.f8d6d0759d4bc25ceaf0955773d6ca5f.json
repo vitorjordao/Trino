@@ -1,0 +1,70 @@
+{
+  "guid": "f8d6d0759d4bc25ceaf0955773d6ca5f",
+  "importer": "TextureImporter",
+  "kind": "textures",
+  "main": "2800000",
+  "path": "Assets/Textures/Sky.exr",
+  "texture_import": {
+    "alpha_is_transparency": false,
+    "alpha_source": "from_input",
+    "aniso": 1,
+    "compression": "compressed",
+    "filter": "point",
+    "max_size": 2048,
+    "mipmaps": false,
+    "npot_scale": "to_nearest",
+    "pixels_per_unit": 100,
+    "platforms": [
+      {
+        "compression": "compressed",
+        "format": "Automatic",
+        "max_size": 2048,
+        "overridden": false,
+        "target": "Android"
+      },
+      {
+        "compression": "compressed",
+        "format": "Automatic",
+        "max_size": 2048,
+        "overridden": false,
+        "target": "Standalone"
+      },
+      {
+        "compression": "compressed",
+        "format": "Automatic",
+        "max_size": 2048,
+        "overridden": false,
+        "target": "WebGL"
+      },
+      {
+        "compression": "compressed",
+        "format": "Automatic",
+        "max_size": 2048,
+        "overridden": false,
+        "target": "iOS"
+      }
+    ],
+    "readable": false,
+    "shape": "2d",
+    "sprite_mode": "none",
+    "srgb": false,
+    "type": "default",
+    "wrap_u": "repeat",
+    "wrap_v": "repeat",
+    "wrap_w": "repeat"
+  },
+  "textures": [
+    {
+      "file_id": "2800000",
+      "format": "BC6H",
+      "height": 8,
+      "image": "textures/Sky.f8d6d0759d4bc25ceaf0955773d6ca5f.exr",
+      "image_origin": "source",
+      "mip_count": 1,
+      "name": "Sky",
+      "source_height": 8,
+      "source_width": 16,
+      "width": 16
+    }
+  ]
+}

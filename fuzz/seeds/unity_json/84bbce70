@@ -1,0 +1,17 @@
+{
+  "guid": "00000000000000000000000000000001",
+  "kind": "meshes",
+  "meshes": [
+    {
+      "bounds": {
+        "center": [0, -0.4, 1E-05],
+        "extents": [0.3, 1.5E+20, "Infinity"]
+      },
+      "data": null,
+      "file_id": "-4300000",
+      "name": "A/B \"\u0001\n café",
+      "readable": true
+    }
+  ],
+  "path": "Assets/M.asset"
+}

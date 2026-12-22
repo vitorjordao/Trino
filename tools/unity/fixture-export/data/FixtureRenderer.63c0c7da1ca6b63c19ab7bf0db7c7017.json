@@ -1,0 +1,289 @@
+{
+  "guid": "63c0c7da1ca6b63c19ab7bf0db7c7017",
+  "importer": "NativeFormatImporter",
+  "kind": "data",
+  "main": "11400000",
+  "path": "Assets/Settings/FixtureRenderer.asset",
+  "scriptable_objects": [
+    {
+      "fields": [
+        {
+          "kind": "struct",
+          "name": "debugShaders",
+          "type": "DebugShaderResources",
+          "value": [
+            {
+              "kind": "ref",
+              "name": "debugReplacementPS",
+              "type": "PPtr<$Shader>",
+              "value": {
+                "file_id": "4800000",
+                "guid": "cf852408f2e174538bcd9b7fda1c5ae7",
+                "type": "UnityEngine.Shader"
+              }
+            },
+            {
+              "kind": "ref",
+              "name": "hdrDebugViewPS",
+              "type": "PPtr<$Shader>",
+              "value": {
+                "file_id": "4800000",
+                "guid": "573620ae32aec764abd4d728906d2587",
+                "type": "UnityEngine.Shader"
+              }
+            },
+            {
+              "kind": "ref",
+              "name": "probeVolumeSamplingDebugComputeShader",
+              "type": "PPtr<$ComputeShader>",
+              "value": {
+                "file_id": "7200000",
+                "guid": "53626a513ea68ce47b59dc1299fe3959",
+                "type": "UnityEngine.ComputeShader"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "probeVolumeResources",
+          "type": "ProbeVolumeResources",
+          "value": [
+            {
+              "kind": "ref",
+              "name": "probeVolumeDebugShader",
+              "type": "PPtr<$Shader>",
+              "value": null
+            },
+            {
+              "kind": "ref",
+              "name": "probeVolumeFragmentationDebugShader",
+              "type": "PPtr<$Shader>",
+              "value": null
+            },
+            {
+              "kind": "ref",
+              "name": "probeVolumeOffsetDebugShader",
+              "type": "PPtr<$Shader>",
+              "value": null
+            },
+            {
+              "kind": "ref",
+              "name": "probeVolumeSamplingDebugShader",
+              "type": "PPtr<$Shader>",
+              "value": null
+            },
+            {
+              "kind": "ref",
+              "name": "probeSamplingDebugMesh",
+              "type": "PPtr<$Mesh>",
+              "value": null
+            },
+            {
+              "kind": "ref",
+              "name": "probeSamplingDebugTexture",
+              "type": "PPtr<$Texture2D>",
+              "value": null
+            },
+            {
+              "kind": "ref",
+              "name": "probeVolumeBlendStatesCS",
+              "type": "PPtr<$ComputeShader>",
+              "value": null
+            }
+          ]
+        },
+        {
+          "element_type": "PPtr<$ScriptableRendererFeature>",
+          "kind": "array",
+          "name": "m_RendererFeatures",
+          "type": "vector",
+          "value": []
+        },
+        {
+          "element_type": "long",
+          "kind": "array",
+          "name": "m_RendererFeatureMap",
+          "type": "vector",
+          "value": []
+        },
+        {
+          "kind": "bool",
+          "name": "m_UseNativeRenderPass",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "kind": "ref",
+          "name": "postProcessData",
+          "type": "PPtr<$PostProcessData>",
+          "value": null
+        },
+        {
+          "kind": "int",
+          "name": "m_AssetVersion",
+          "type": "int",
+          "value": 3
+        },
+        {
+          "kind": "layer_mask",
+          "name": "m_PrepassLayerMask",
+          "type": "LayerMask",
+          "value": 4294967295
+        },
+        {
+          "kind": "layer_mask",
+          "name": "m_OpaqueLayerMask",
+          "type": "LayerMask",
+          "value": 4294967295
+        },
+        {
+          "kind": "layer_mask",
+          "name": "m_TransparentLayerMask",
+          "type": "LayerMask",
+          "value": 4294967295
+        },
+        {
+          "kind": "struct",
+          "name": "m_DefaultStencilState",
+          "type": "StencilStateData",
+          "value": [
+            {
+              "kind": "bool",
+              "name": "overrideStencilState",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "int",
+              "name": "stencilReference",
+              "type": "int",
+              "value": 0
+            },
+            {
+              "enum_type": "UnityEngine.Rendering.CompareFunction",
+              "kind": "enum",
+              "name": "stencilCompareFunction",
+              "type": "Enum",
+              "value": {
+                "name": "Always",
+                "value": 8
+              }
+            },
+            {
+              "enum_type": "UnityEngine.Rendering.StencilOp",
+              "kind": "enum",
+              "name": "passOperation",
+              "type": "Enum",
+              "value": {
+                "name": "Replace",
+                "value": 2
+              }
+            },
+            {
+              "enum_type": "UnityEngine.Rendering.StencilOp",
+              "kind": "enum",
+              "name": "failOperation",
+              "type": "Enum",
+              "value": {
+                "name": "Keep",
+                "value": 0
+              }
+            },
+            {
+              "enum_type": "UnityEngine.Rendering.StencilOp",
+              "kind": "enum",
+              "name": "zFailOperation",
+              "type": "Enum",
+              "value": {
+                "name": "Keep",
+                "value": 0
+              }
+            }
+          ]
+        },
+        {
+          "kind": "bool",
+          "name": "m_ShadowTransparentReceive",
+          "type": "bool",
+          "value": true
+        },
+        {
+          "enum_type": "UnityEngine.Rendering.Universal.RenderingMode",
+          "kind": "enum",
+          "name": "m_RenderingMode",
+          "type": "Enum",
+          "value": {
+            "name": "Forward",
+            "value": 0
+          }
+        },
+        {
+          "enum_type": "UnityEngine.Rendering.Universal.DepthPrimingMode",
+          "kind": "enum",
+          "name": "m_DepthPrimingMode",
+          "type": "Enum",
+          "value": {
+            "name": "Disabled",
+            "value": 0
+          }
+        },
+        {
+          "enum_type": "UnityEngine.Rendering.Universal.CopyDepthMode",
+          "kind": "enum",
+          "name": "m_CopyDepthMode",
+          "type": "Enum",
+          "value": {
+            "name": "AfterTransparents",
+            "value": 1
+          }
+        },
+        {
+          "enum_type": "UnityEngine.Rendering.Universal.DepthFormat",
+          "kind": "enum",
+          "name": "m_DepthAttachmentFormat",
+          "type": "Enum",
+          "value": {
+            "name": "Default",
+            "value": 0
+          }
+        },
+        {
+          "enum_type": "UnityEngine.Rendering.Universal.DepthFormat",
+          "kind": "enum",
+          "name": "m_DepthTextureFormat",
+          "type": "Enum",
+          "value": {
+            "name": "Default",
+            "value": 0
+          }
+        },
+        {
+          "kind": "bool",
+          "name": "m_AccurateGbufferNormals",
+          "type": "bool",
+          "value": false
+        },
+        {
+          "enum_type": "UnityEngine.Rendering.Universal.IntermediateTextureMode",
+          "kind": "enum",
+          "name": "m_IntermediateTextureMode",
+          "type": "Enum",
+          "value": {
+            "name": "Always",
+            "value": 1
+          }
+        }
+      ],
+      "file_id": "11400000",
+      "name": "FixtureRenderer",
+      "script": {
+        "assembly": "Unity.RenderPipelines.Universal.Runtime",
+        "class": "UnityEngine.Rendering.Universal.UniversalRendererData",
+        "file_id": "11500000",
+        "guid": "de640fe3d0db1804a85f9fc8f5cadab6",
+        "path": "Packages/com.unity.render-pipelines.universal/Runtime/UniversalRendererData.cs"
+      }
+    }
+  ]
+}

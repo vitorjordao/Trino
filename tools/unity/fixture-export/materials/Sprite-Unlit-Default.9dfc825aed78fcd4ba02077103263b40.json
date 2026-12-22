@@ -1,0 +1,89 @@
+{
+  "guid": "9dfc825aed78fcd4ba02077103263b40",
+  "importer": "NativeFormatImporter",
+  "kind": "materials",
+  "main": "2100000",
+  "materials": [
+    {
+      "custom_render_queue": -1,
+      "disabled_passes": [],
+      "double_sided_gi": false,
+      "file_id": "2100000",
+      "instancing": false,
+      "keywords": ["ETC1_EXTERNAL_ALPHA"],
+      "name": "Sprite-Unlit-Default",
+      "properties": [
+        {
+          "dimension": "2d",
+          "flags": [],
+          "name": "_MainTex",
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null,
+          "type": "texture"
+        },
+        {
+          "flags": [],
+          "name": "_ZWrite",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_Color",
+          "type": "color",
+          "value": [1, 1, 1, 1]
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "PixelSnap",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_RendererColor",
+          "type": "color",
+          "value": [1, 1, 1, 1]
+        },
+        {
+          "dimension": "2d",
+          "flags": ["hide_in_inspector"],
+          "name": "_AlphaTex",
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null,
+          "type": "texture"
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_EnableExternalAlpha",
+          "type": "float",
+          "value": 0
+        }
+      ],
+      "render_queue": 3000,
+      "shader": {
+        "name": "Universal Render Pipeline/2D/Sprite-Unlit-Default",
+        "ref": {
+          "file_id": "4800000",
+          "guid": "13c02b14c4d048fa9653293d54f6e0e1",
+          "type": "UnityEngine.Shader"
+        }
+      },
+      "state": {
+        "alpha_clip": null,
+        "cull": null,
+        "cutoff": null,
+        "dst_blend": null,
+        "dst_blend_alpha": null,
+        "src_blend": null,
+        "src_blend_alpha": null,
+        "z_test": null,
+        "z_write": false
+      },
+      "tags": []
+    }
+  ],
+  "path": "Packages/com.unity.render-pipelines.universal/Runtime/Materials/Sprite-Unlit-Default.mat"
+}

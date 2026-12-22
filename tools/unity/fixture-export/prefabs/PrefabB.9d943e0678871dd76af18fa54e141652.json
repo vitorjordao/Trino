@@ -1,0 +1,92 @@
+{
+  "guid": "9d943e0678871dd76af18fa54e141652",
+  "importer": "PrefabImporter",
+  "kind": "prefabs",
+  "main": "5152201662901869929",
+  "objects": [
+    {
+      "id": "5152201662901869929",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "PrefabB",
+      "parent": null,
+      "path": "PrefabB",
+      "world": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "753084704755903690",
+          "kind": "mesh_filter",
+          "props": {
+            "mesh": {
+              "file_id": "10202",
+              "guid": "0000000000000000e000000000000000",
+              "type": "UnityEngine.Mesh"
+            }
+          },
+          "type": "UnityEngine.MeshFilter"
+        },
+        {
+          "id": "8648840339774225724",
+          "kind": "mesh_renderer",
+          "props": {
+            "bounds_local": {
+              "center": [0, 0, 0],
+              "extents": [0.5, 0.5, 0.5]
+            },
+            "bounds_world": {
+              "center": [0, 1, 0],
+              "extents": [0.5, 0.5, 0.5]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "2100000",
+                "guid": "0df0967e6fece7fc7b2fa5ff9bd12e1a",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "sorting_layer_id": 0,
+            "sorting_order": 0
+          },
+          "type": "UnityEngine.MeshRenderer"
+        },
+        {
+          "id": "4204428866673814906",
+          "kind": "box_collider",
+          "props": {
+            "center": [0, 0, 0],
+            "exclude_layers": 0,
+            "include_layers": 0,
+            "is_trigger": false,
+            "layer_override_priority": 0,
+            "material": null,
+            "size": [1, 1, 1]
+          },
+          "type": "UnityEngine.BoxCollider"
+        }
+      ],
+      "id": "3139555559857552171",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 1, 0]
+      },
+      "name": "Leaf",
+      "parent": "5152201662901869929",
+      "path": "PrefabB/Leaf",
+      "world": [1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0]
+    }
+  ],
+  "path": "Assets/Prefabs/PrefabB.prefab"
+}

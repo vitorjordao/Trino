@@ -1,0 +1,222 @@
+{
+  "controllers": [
+    {
+      "file_id": "9100000",
+      "layers": [
+        {
+          "avatar_mask": null,
+          "blending": "override",
+          "default_weight": 0,
+          "ik_pass": false,
+          "machine": {
+            "any_state_transitions": [
+              {
+                "can_transition_to_self": true,
+                "conditions": [
+                  {
+                    "mode": "if",
+                    "parameter": "Jump",
+                    "threshold": 0
+                  }
+                ],
+                "duration": 0.1,
+                "exit_time": 0.75,
+                "fixed_duration": true,
+                "has_exit_time": false,
+                "interruption": "none",
+                "mute": false,
+                "offset": 0,
+                "ordered_interruption": true,
+                "solo": false,
+                "to_exit": false,
+                "to_machine": null,
+                "to_state": "Action"
+              }
+            ],
+            "behaviours": [],
+            "default_state": "Locomotion",
+            "entry_transitions": [],
+            "exit_transitions": [],
+            "machines": [],
+            "name": "Base Layer",
+            "states": [
+              {
+                "behaviours": [],
+                "cycle_offset": 0,
+                "cycle_offset_parameter": "",
+                "foot_ik": false,
+                "mirror": false,
+                "mirror_parameter": "",
+                "motion": {
+                  "blend_tree": {
+                    "automatic_thresholds": false,
+                    "children": [
+                      {
+                        "cycle_offset": 0,
+                        "direct_parameter": "Blend",
+                        "mirror": false,
+                        "motion": {
+                          "clip": {
+                            "file_id": "7400000",
+                            "guid": "d3b30245516145a1f91bbe2ee69672b6",
+                            "type": "UnityEngine.AnimationClip"
+                          }
+                        },
+                        "position": [0, 0],
+                        "threshold": 0,
+                        "time_scale": 1
+                      },
+                      {
+                        "cycle_offset": 0,
+                        "direct_parameter": "Blend",
+                        "mirror": false,
+                        "motion": {
+                          "clip": {
+                            "file_id": "7400000",
+                            "guid": "d3b30245516145a1f91bbe2ee69672b6",
+                            "type": "UnityEngine.AnimationClip"
+                          }
+                        },
+                        "position": [0, 0],
+                        "threshold": 1,
+                        "time_scale": 1
+                      }
+                    ],
+                    "max_threshold": 1,
+                    "min_threshold": 0,
+                    "name": "LocomotionBlend",
+                    "parameter": "Speed",
+                    "parameter_y": "Blend",
+                    "type": "simple_1d"
+                  }
+                },
+                "name": "Locomotion",
+                "position": [240, 60],
+                "speed": 1,
+                "speed_parameter": "",
+                "tag": "",
+                "time_parameter": "",
+                "transitions": [
+                  {
+                    "can_transition_to_self": true,
+                    "conditions": [
+                      {
+                        "mode": "greater",
+                        "parameter": "Speed",
+                        "threshold": 0.5
+                      }
+                    ],
+                    "duration": 0.15,
+                    "exit_time": 0.8,
+                    "fixed_duration": true,
+                    "has_exit_time": true,
+                    "interruption": "none",
+                    "mute": false,
+                    "offset": 0,
+                    "ordered_interruption": true,
+                    "solo": false,
+                    "to_exit": false,
+                    "to_machine": null,
+                    "to_state": "Action"
+                  }
+                ],
+                "write_defaults": true
+              },
+              {
+                "behaviours": [],
+                "cycle_offset": 0,
+                "cycle_offset_parameter": "",
+                "foot_ik": false,
+                "mirror": false,
+                "mirror_parameter": "",
+                "motion": {
+                  "clip": {
+                    "file_id": "7400000",
+                    "guid": "a7d9ee0d3a1220e34a78afd27a671a69",
+                    "type": "UnityEngine.AnimationClip"
+                  }
+                },
+                "name": "Action",
+                "position": [480, 60],
+                "speed": 1,
+                "speed_parameter": "",
+                "tag": "",
+                "time_parameter": "",
+                "transitions": [],
+                "write_defaults": true
+              }
+            ]
+          },
+          "name": "Base Layer",
+          "state_overrides": [],
+          "synced_layer": -1
+        },
+        {
+          "avatar_mask": null,
+          "blending": "additive",
+          "default_weight": 0.5,
+          "ik_pass": false,
+          "machine": {
+            "any_state_transitions": [],
+            "behaviours": [],
+            "default_state": "UpperIdle",
+            "entry_transitions": [],
+            "exit_transitions": [],
+            "machines": [],
+            "name": "UpperBody",
+            "states": [
+              {
+                "behaviours": [],
+                "cycle_offset": 0,
+                "cycle_offset_parameter": "",
+                "foot_ik": false,
+                "mirror": false,
+                "mirror_parameter": "",
+                "motion": {
+                  "clip": {
+                    "file_id": "7400000",
+                    "guid": "a7d9ee0d3a1220e34a78afd27a671a69",
+                    "type": "UnityEngine.AnimationClip"
+                  }
+                },
+                "name": "UpperIdle",
+                "position": [200, 50],
+                "speed": 1,
+                "speed_parameter": "",
+                "tag": "",
+                "time_parameter": "",
+                "transitions": [],
+                "write_defaults": true
+              }
+            ]
+          },
+          "name": "UpperBody",
+          "state_overrides": [],
+          "synced_layer": -1
+        }
+      ],
+      "name": "HeroController",
+      "parameters": [
+        {
+          "default_bool": false,
+          "default_float": 0,
+          "default_int": 0,
+          "name": "Speed",
+          "type": "float"
+        },
+        {
+          "default_bool": false,
+          "default_float": 0,
+          "default_int": 0,
+          "name": "Jump",
+          "type": "trigger"
+        }
+      ]
+    }
+  ],
+  "guid": "9c503446111d2fbf6a992cfe24546e4c",
+  "importer": "NativeFormatImporter",
+  "kind": "controllers",
+  "main": "9100000",
+  "path": "Assets/Animations/HeroController.controller"
+}

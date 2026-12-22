@@ -1,0 +1,52 @@
+{
+  "guid": "6d498af182a80a2338c80e114b5dc461",
+  "importer": "NativeFormatImporter",
+  "kind": "data",
+  "main": "13400000",
+  "native": [
+    {
+      "fields": [
+        {
+          "kind": "float",
+          "name": "m_DynamicFriction",
+          "type": "float",
+          "value": 0.2
+        },
+        {
+          "kind": "float",
+          "name": "m_StaticFriction",
+          "type": "float",
+          "value": 0.3
+        },
+        {
+          "kind": "float",
+          "name": "m_Bounciness",
+          "type": "float",
+          "value": 0.8
+        },
+        {
+          "kind": "enum",
+          "name": "m_FrictionCombine",
+          "type": "Enum",
+          "value": {
+            "name": "Average",
+            "value": 0
+          }
+        },
+        {
+          "kind": "enum",
+          "name": "m_BounceCombine",
+          "type": "Enum",
+          "value": {
+            "name": "Maximum",
+            "value": 3
+          }
+        }
+      ],
+      "file_id": "13400000",
+      "name": "Bouncy",
+      "type": "UnityEngine.PhysicsMaterial"
+    }
+  ],
+  "path": "Assets/Data/Bouncy.physicMaterial"
+}

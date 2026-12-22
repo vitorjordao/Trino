@@ -1,0 +1,59 @@
+{
+  "controllers": [
+    {
+      "file_id": "9100000",
+      "layers": [
+        {
+          "avatar_mask": null,
+          "blending": "override",
+          "default_weight": 0,
+          "ik_pass": false,
+          "machine": {
+            "any_state_transitions": [],
+            "behaviours": [],
+            "default_state": "Spin",
+            "entry_transitions": [],
+            "exit_transitions": [],
+            "machines": [],
+            "name": "Base Layer",
+            "states": [
+              {
+                "behaviours": [],
+                "cycle_offset": 0,
+                "cycle_offset_parameter": "",
+                "foot_ik": false,
+                "mirror": false,
+                "mirror_parameter": "",
+                "motion": {
+                  "clip": {
+                    "file_id": "908922249157427192",
+                    "guid": "f766538e93338fb199409fb2c8115aeb",
+                    "type": "UnityEngine.AnimationClip"
+                  }
+                },
+                "name": "Spin",
+                "position": [200, 50],
+                "speed": 1,
+                "speed_parameter": "",
+                "tag": "",
+                "time_parameter": "",
+                "transitions": [],
+                "write_defaults": true
+              }
+            ]
+          },
+          "name": "Base Layer",
+          "state_overrides": [],
+          "synced_layer": -1
+        }
+      ],
+      "name": "GenericFController",
+      "parameters": []
+    }
+  ],
+  "guid": "49a834a77fa6e1c8b95aa11f4266c630",
+  "importer": "NativeFormatImporter",
+  "kind": "controllers",
+  "main": "9100000",
+  "path": "Assets/Animations/GenericFController.controller"
+}

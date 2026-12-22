@@ -49,6 +49,7 @@ platforms, hardware): `docs/README.md`. Historical plans the engine was first bu
 | `robustness` | fuzz targets for every parser (`cargo xtask fuzz`), adding one per new format, triaging a crash or hang, A/B save slots and `save_status`, versioned saves, `save inspect/corrupt`, Miri and ASan |
 | `shipping` | achievements/stats/presence/cloud (`assets/achievements.ron`, `services check\|export steam`), `package pc` per OS, Steam, crash reports, `deck check`, the 3DS `.cia` |
 | `netplay` | local players (`Platform::players`, `local_seats`, seats, `Join`), input recordings and replays (`TREC` v1/v2 snapshots, `TRINO_RECORD/REPLAY/RECORD_FROM`, `cargo xtask replay`, `replay run --device`, the `replay` self-test gate, replayable crash tails), rollback netplay (`trino-net`, spectators, NAT punching + relay, `TRINO_NET`, `cargo xtask net`), console lockstep over the 3DS's local wireless (`uds`, two Azahar instances), determinism traps |
+| `unity-import` | bringing a Unity project over: the Unity exporter package (`tools/unity/exporter`, batch mode), the neutral format (`docs/unity/EXPORT_FORMAT.md`), `cargo xtask unity check-export`, the `trino-unity` reader, re-exporting the fixture, Unity traps |
 
 **Knowledge loop:** before reporting a task done, write what it taught you into the
 skill that owns that kind of work. A trap also gets a line under Pitfalls below. Create a
@@ -1547,6 +1548,32 @@ since #122.
   `MATH_HASH` (recorded on the PC), `CURVE_HASH` and `GRADIENT_HASH`; on the N64 (heap) it
   checks only the trig primitives (`TRIG_HASH`, recorded on the PC), ADR 0052. The engine does not
   promise Unity's bits: `docs/unity/MIGRATING.md` step 4.2 lists the differences.
+- **Unity export (2026-12-21, GitHub #172, `docs/unity/EXPORT_FORMAT.md`, skill
+  `unity-import`):** the first half of porting a Unity game; the importer is #173.
+  - **The exporter** (`tools/unity/exporter`, the Unity package `com.trino.unity-export`,
+    Editor-only C# over public Editor APIs): `Unity -batchmode -projectPath <p>
+    -executeMethod Trino.UnityExport.Exporter.Run -trinoExportOut <abs dir> -quit`, or
+    Tools › Trino › Export Project. Options `-trinoExportRoots`, `-trinoExportScenes
+    build|all|<list>`, `-trinoExportOnly`, `-trinoExportClipPairs` (`tools/unity/README.md`).
+  - **The format** (`trino-unity-export` v1): canonical JSON (sorted keys, floats as C#
+    `"R"` text) plus content-addressed `.tuxb` binaries (meshes, sampled clips), the same
+    bytes on every run. Scenes and prefabs with instances expanded and their overrides
+    annotated, typed `props` plus a dump of every serialized field, Humanoid clips
+    sampled per bone on their rig, controllers, materials, textures, audio,
+    ScriptableObjects, the project settings. Unity's frame and units, unconverted.
+  - **The reader and validator:** the `trino-unity` crate (`crates/unity`, host only, no
+    dependencies: its own JSON, SHA-256 and `.tuxb` reader) and `cargo xtask unity
+    check-export <dir> [--against <dir>] [--json]`: eleven groups (manifest, text, ids,
+    transforms, references, prefabs, binaries, meshes, animation, media, determinism),
+    each failure named with its file and id.
+  - **The fixture:** `tools/unity/fixture` (Unity 6000.3 URP, built from text) and its
+    checked-in export `tools/unity/fixture-export` (83 files, 1.2 MB; version 2 cases from `authoring/FixtureCases.cs`), which the tests
+    read without Unity (`xtask/tests/unity_export.rs`, `crates/unity/tests/check.rs`).
+  - **Measured** (Unity 6000.3.24f1): a scene of 10,177 objects and 3,174 procedural
+    meshes (2.38 M vertices) exports in 8.8 s (41.5 s with Unity's start), 196 MB, and
+    validates in 1.9 s.
+  - **Not done:** the importer (#173), incremental export, a run on a Unity version other
+    than 6000.3.24f1.
 
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,
 Select = Right Shift, D-pad = arrows, stick = WASD; L2/R2/L3/R3 have no default key
@@ -1591,9 +1618,11 @@ rebinding still works.
 | `crates/scene` | Scenes, prefabs, materials (RON), resolve → draw list, codegen |
 | `crates/runner-pc` | Ready-made PC host (window, renderer, audio, asset bake) for standalone projects |
 | `crates/trace` | Host-side trace tools (`trino-trace`): `TRINO_TRACE` logs → Perfetto/Chrome JSON, per-zone statistics and diffs (xtask and the editor) |
+| `crates/unity` | `trino-unity`: reads and validates a Unity export (`trino-unity-export` v1: canonical JSON, `.tuxb`, SHA-256 names, references, the check groups); xtask uses it and the importer (#173) will. Host only, no dependencies |
 | `crates/asset-pipeline` | Asset baking (sprites, audio, glTF → TMDL + skeleton, fake objects) + watching |
 | `apps/{pc,n64,3ds,web}` | Thin glue binaries; `apps/pc` also plays editor scenes (`TRINO_SCENE`); `apps/web` is the wasm module, its page (`index.html`) and the browser self-test, plus the vendored KTX2 transcoder |
 | `tools/web-test` | The Playwright harness `cargo xtask test web` drives (Chromium, Firefox, WebKit) |
+| `tools/unity` | The Unity side of a port: `exporter/` (the Unity package that writes an export), `fixture/` (a minimal Unity 6000.3 URP project) and `fixture-export/` (its checked-in export, what the tests read). No `Cargo.toml` there; Unity's `Library/` is ignored |
 | `examples/` | Games: `castle64` (3D, default), `showcase` (editor scene via codegen), `solid-eleven` (football demo + `football` template, own `assets/`); legacy 2D-only: `platformer`, `hello-sprite` |
 | `assets/` | Masters (`shared/`), per-platform overrides, `manifest.toml`, `materials/` |
 | `scenes/`, `prefabs/` | Authored content (text, hot-reloaded) |
@@ -1603,7 +1632,7 @@ rebinding still works.
 | `templates/new-game/`, `templates/standalone/`, `templates/football/` | Scaffolds for `cargo xtask new` (in-repo crate / standalone project / the football template's overlay: console hosts with a scripted-match self-test, `trino.toml` gates, goldens, AGENTS.md) |
 | `docker/` | Toolchain/emulator images: `n64/` (libdragon), `ares/` (headless ares for tests) |
 | `tests/golden/` | Golden images: `pc/` (renderer), `n64/` (ares framebuffer) |
-| `docs/` | `README.md` (index), guides `ARCHITECTURE.md`, `ASSETS.md`, `PLATFORMS.md`, `HARDWARE.md`; `TESTING.md` (feature → test matrix); `unity/` (the migration guide for Unity users, its pictures and clips; `MIGRATING.md`, the step by step for porting an existing Unity game, whose "not yet" steps name their issues) |
+| `docs/` | `README.md` (index), guides `ARCHITECTURE.md`, `ASSETS.md`, `PLATFORMS.md`, `HARDWARE.md`; `TESTING.md` (feature → test matrix); `unity/` (the migration guide for Unity users, its pictures and clips; `MIGRATING.md`, the step by step for porting an existing Unity game, whose "not yet" steps name their issues; `EXPORT_FORMAT.md`, the Unity export's format) |
 | `docs/adr/`, `docs/plans/` | Architecture decisions (0007: RSP T&L; 0009: platform-aware authoring; 0015: water tiers); execution plans for big items; `docs/BACKLOG.md` ranked next steps |
 | `.github/workflows/` | `ci.yml`, `release.yml` |
 
@@ -1759,6 +1788,8 @@ cargo xtask fuzz list|smoke [<t>..] [--iters N]|corpus [--commit-seeds]|repro <f
 cargo xtask fuzz run <target>|all [--time 60]   # libFuzzer + ASan + overflow checks (nightly, cargo install cargo-fuzz)
 cargo xtask save inspect <save> [--medium] [--json]   # slots, sequence numbers, checks, recovery status (PC pair, slot file, EEPROM image)
 cargo xtask save corrupt <save> --mode flip|truncate [--slot newest|a|b|all] [--at N]   # damage a save on purpose
+cargo xtask unity check-export <dir> [--against <other-dir>] [--json]   # validate a Unity export (docs/unity/EXPORT_FORMAT.md §12.2); --against: two exports are the same bytes
+Unity -batchmode -projectPath <project> -executeMethod Trino.UnityExport.Exporter.Run -trinoExportOut <abs dir> -quit -logFile <log>   # write one (tools/unity/README.md)
 cargo test -p xtask --test water_shots -- --ignored   # water evidence: tiers, ripples, crate, bridge (target/evidence/water)
 cargo xtask new <name> --standalone <dir> [--git <url> --rev <r>]   # project outside this repo
 cargo xtask new <name> --standalone <dir> --template football       # ... started from Solid Eleven (blank|castle64|showcase|football)
@@ -1880,6 +1911,24 @@ cargo test --workspace
   Each `[models.*]` entry bakes alone, so a LOD chain needs the key on every level; a
   `.prim.ron` ignores it. The core projects in five places (base T&L, `render3d/lit.rs`,
   water, ripple rings, billboards): a new copy joins the pinning test.
+- **URP changes a material the first time an Editor session loads it, and Unity saves it
+  at quit** (keywords, render queue, disabled passes): the first export of a project
+  differs from the second, and the project's files change under a tool that "never
+  saves". The exporter says so (`Unity changed N material asset(s)`); a fixture or a
+  test asset is written already validated (`FixtureBuilder` calls
+  `BaseShaderGUI.SetMaterialKeywords`). Prove determinism with two runs after a first.
+- **Unity runs with the project as its working directory:** a relative path handed to
+  an `-executeMethod` lands inside the project. The exporter refuses one. One Unity per
+  project at a time, and a batch run of a tiny project still takes ~50 s to start.
+- **Unity's scene file ids are unsigned in the API and signed in the YAML**
+  (`GlobalObjectId.targetObjectId` is a `ulong`; a prefab asset's are signed). Never
+  compare an id of a scene with one of an asset; `prefab.source` is the link
+  (`docs/unity/EXPORT_FORMAT.md` §5.1). Meshes and materials stored in a scene have no
+  public id at all: the export numbers them in first-reference order.
+- **A Unity package's `package.json` `unity` field is a promise:** the exporter uses
+  Unity 6 API (`Rigidbody.linearDamping`), and the first draft said `2022.3`. A package
+  added by path also writes its `dependencies` into the project's `packages-lock.json`:
+  run Unity once after changing them and commit the fixture's lock.
 - **`cargo run -p <crate>` fails on a crate with several binaries** and no `default-run`
   ("could not determine which binary to run"): a game's desktop crate often holds its
   tools too. Whatever runs a project's game names the binary (`ship::pc_bin`,

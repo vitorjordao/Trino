@@ -27,6 +27,7 @@ trino-runner-pc = { path = "crates/runner-pc" }
 trino-scaffold = { path = "crates/scaffold" }
 trino-install = { path = "crates/install" }
 trino-trace = { path = "crates/trace" }
+trino-unity = { path = "crates/unity" }
 trino-net = { path = "crates/net" }
 hello-sprite = { path = "examples/hello-sprite" }
 platformer = { path = "examples/platformer" }

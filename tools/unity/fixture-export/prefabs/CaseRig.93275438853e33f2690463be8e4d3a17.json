@@ -1,0 +1,153 @@
+{
+  "guid": "93275438853e33f2690463be8e4d3a17",
+  "importer": "PrefabImporter",
+  "kind": "prefabs",
+  "main": "3827302660293224643",
+  "objects": [
+    {
+      "components": [
+        {
+          "fields": [
+            {
+              "kind": "ref",
+              "name": "m_Avatar",
+              "type": "PPtr<Avatar>",
+              "value": null
+            },
+            {
+              "kind": "ref",
+              "name": "m_Controller",
+              "type": "PPtr<RuntimeAnimatorController>",
+              "value": {
+                "file_id": "9100000",
+                "guid": "10531e5fd1b051ce9bc6062360d07d6c",
+                "type": "UnityEditor.Animations.AnimatorController"
+              }
+            },
+            {
+              "kind": "enum",
+              "name": "m_CullingMode",
+              "type": "Enum",
+              "value": {
+                "name": "Always Animate",
+                "value": 0
+              }
+            },
+            {
+              "kind": "enum",
+              "name": "m_UpdateMode",
+              "type": "Enum",
+              "value": {
+                "name": "Normal",
+                "value": 0
+              }
+            },
+            {
+              "kind": "bool",
+              "name": "m_ApplyRootMotion",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_LinearVelocityBlending",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_StabilizeFeet",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_AnimatePhysics",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "string",
+              "name": "m_WarningMessage",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "kind": "bool",
+              "name": "m_HasTransformHierarchy",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "bool",
+              "name": "m_AllowConstantClipSamplingOptimization",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "bool",
+              "name": "m_KeepAnimatorStateOnDisable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_WriteDefaultValuesOnDisable",
+              "type": "bool",
+              "value": false
+            }
+          ],
+          "id": "6464966397250285099",
+          "kind": "animator",
+          "props": {
+            "apply_root_motion": false,
+            "avatar": null,
+            "controller": {
+              "file_id": "9100000",
+              "guid": "10531e5fd1b051ce9bc6062360d07d6c",
+              "type": "UnityEditor.Animations.AnimatorController"
+            },
+            "culling_mode": "always_animate",
+            "update_mode": "normal"
+          },
+          "type": "UnityEngine.Animator"
+        }
+      ],
+      "id": "3827302660293224643",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "CaseRig",
+      "parent": null,
+      "path": "CaseRig",
+      "world": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "id": "3114381188209163687",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 1, 0]
+      },
+      "name": "Arm",
+      "parent": "3827302660293224643",
+      "path": "CaseRig/Arm",
+      "world": [1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0]
+    },
+    {
+      "id": "2934790411090479201",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0.5, 0, 0]
+      },
+      "name": "Hand",
+      "parent": "3114381188209163687",
+      "path": "CaseRig/Arm/Hand",
+      "world": [1, 0, 0, 0.5, 0, 1, 0, 1, 0, 0, 1, 0]
+    }
+  ],
+  "path": "Assets/Cases/CaseRig.prefab"
+}

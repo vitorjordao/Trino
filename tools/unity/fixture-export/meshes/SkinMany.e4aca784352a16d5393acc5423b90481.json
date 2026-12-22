@@ -1,0 +1,141 @@
+{
+  "guid": "e4aca784352a16d5393acc5423b90481",
+  "importer": "NativeFormatImporter",
+  "kind": "meshes",
+  "main": "4300000",
+  "meshes": [
+    {
+      "bind_pose_count": 1,
+      "blend_shapes": [
+        {
+          "frames": [
+            {
+              "index": 0,
+              "weight": 100
+            }
+          ],
+          "name": "Smile"
+        },
+        {
+          "frames": [
+            {
+              "index": 1,
+              "weight": 50
+            },
+            {
+              "index": 2,
+              "weight": 100
+            }
+          ],
+          "name": "Wide"
+        }
+      ],
+      "bones_per_vertex": 1,
+      "bounds": {
+        "center": [0.5, 0.5, 0],
+        "extents": [0.5, 0.5, 0]
+      },
+      "data": "d91663c7078525def7cae5008be97219",
+      "file_id": "-2532217045181462984",
+      "index_count": 6,
+      "name": "SkinBlend",
+      "origin": "asset",
+      "readable": true,
+      "source_index_format": 16,
+      "submeshes": [
+        {
+          "bounds": {
+            "center": [0.5, 0.5, 0],
+            "extents": [0.5, 0.5, 0]
+          },
+          "index_count": 6,
+          "index_start": 0,
+          "topology": "triangles"
+        }
+      ],
+      "vertex_count": 4
+    },
+    {
+      "bind_pose_count": 6,
+      "bones_per_vertex": 6,
+      "bounds": {
+        "center": [0.5, 0.5, 0],
+        "extents": [0.5, 0.5, 0]
+      },
+      "data": "69761c245b0655b2b552049f4f5b9a44",
+      "file_id": "4300000",
+      "index_count": 6,
+      "name": "SkinMany",
+      "origin": "asset",
+      "readable": true,
+      "source_index_format": 16,
+      "submeshes": [
+        {
+          "bounds": {
+            "center": [0.5, 0.5, 0],
+            "extents": [0.5, 0.5, 0]
+          },
+          "index_count": 6,
+          "index_start": 0,
+          "topology": "triangles"
+        }
+      ],
+      "vertex_count": 4
+    },
+    {
+      "bind_pose_count": 0,
+      "bones_per_vertex": 0,
+      "bounds": {
+        "center": [0.5, 0.5, 0],
+        "extents": [0.5, 0.5, 0]
+      },
+      "data": "3fd128b70f9c15863d961425ed57d31f",
+      "file_id": "3411079266381695385",
+      "index_count": 6,
+      "name": "Index32Quad",
+      "origin": "asset",
+      "readable": true,
+      "source_index_format": 32,
+      "submeshes": [
+        {
+          "bounds": {
+            "center": [0.5, 0.5, 0],
+            "extents": [0.5, 0.5, 0]
+          },
+          "index_count": 6,
+          "index_start": 0,
+          "topology": "triangles"
+        }
+      ],
+      "vertex_count": 4
+    },
+    {
+      "bind_pose_count": 4,
+      "bones_per_vertex": 3,
+      "bounds": {
+        "center": [0.5, 0.5, 0],
+        "extents": [0.5, 0.5, 0]
+      },
+      "data": "9f32586bed17d9a3db759d96316f5825",
+      "file_id": "6674703427932019443",
+      "index_count": 6,
+      "name": "SkinUnweighted",
+      "origin": "asset",
+      "readable": true,
+      "source_index_format": 16,
+      "submeshes": [
+        {
+          "bounds": {
+            "center": [0.5, 0.5, 0],
+            "extents": [0.5, 0.5, 0]
+          },
+          "index_count": 6,
+          "index_start": 0,
+          "topology": "triangles"
+        }
+      ],
+      "vertex_count": 4
+    }
+  ],
+  "path": "Assets/Cases/SkinMany.asset"
+}

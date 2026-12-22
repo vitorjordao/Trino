@@ -152,3 +152,35 @@ fn cargo_fuzz_has_a_binary_per_target() {
         );
     }
 }
+
+/// The seeds of the `unity_check` target are exports the validator accepts
+/// (so the fuzzer starts from a valid one), and the same export with a clip
+/// of an absurd length is refused by name: it once overflowed the validator's
+/// frame count (a panic in the dev profile).
+#[test]
+fn the_unity_check_seeds_are_valid_and_a_huge_clip_is_a_named_failure() {
+    use trino_fuzz::host_targets::unity_files;
+    use trino_fuzz::seedgen::unity_export_seed;
+    use trino_unity::{Options, check};
+
+    let out = trino_fuzz::repo_root().join("target/test-projects");
+    for (huge, name) in [(false, "seed"), (true, "huge")] {
+        let dir = out.join(format!("fuzz-unity-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (file, bytes) in unity_files(&unity_export_seed(huge)) {
+            let path = dir.join(&file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+        let report = check(&dir, &Options::default());
+        let _ = std::fs::remove_dir_all(&dir);
+        if huge {
+            assert!(report.has("bad_clip_time"), "{}", report.text());
+            assert_eq!(report.failed, Some("animation"), "{}", report.text());
+        } else {
+            assert!(report.ok(), "{}", report.text());
+        }
+    }
+    // The committed seeds are those two.
+    assert_eq!(trino_fuzz::seeds("unity_check").len(), 2);
+}

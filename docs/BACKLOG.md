@@ -355,6 +355,25 @@ object teleports (call `clear`). The consoles draw no dynamic meshes, so ribbons
 the console path of ADR 0042 §4 does; the `ribbon` step is left out of the N64 ROM (heap).
 
 ---
+## Done — `cargo xtask unity import`: a Unity export into Trino's files (2026-12-21, branch `feat/unity-import`, GitHub #173, ADR 0056)
+
+- **Writes:** scenes, prefabs (an instance stays one when its overrides fit `Override`, else it is
+  unpacked with the reason), `.glb` model masters in engine coordinates split per submesh, materials
+  (URP Lit, Simple Lit and Unlit; a placeholder for another shader), textures (JPEG and TGA to PNG),
+  colliders (a Yaw box stays a box, a tilted one is a 12-triangle mesh, convex is `auto-hull`), the
+  environment, `props` by a rules file, a marked block of `[models.*]`/`[sprites.*]`/`[scenes.*]` in the
+  manifest, and a deterministic report with the budget per scene and a merge proposal. Re-runs write
+  only what changed and remove what is stale.
+- **Audit:** every scene is resolved by the engine's own code and each entity compared with Unity's
+  world position, 1 mm; `--plant` proves it catches an error. The engine's polynomial `sin`/`cos`
+  is why plain entities get a compensated local position and failing prefab instances are unpacked.
+- **Follow-up candidates (second part of #173):** skinned meshes, skeletons, clips and controllers
+  (`assets/anim/*.anim.ron`), audio sources and files, sprite sheets, volume profiles to
+  `environment.post`, EXR textures, nested prefab instances inside a prefab (flattened today),
+  ScriptableObjects; point and spot lights (#176) and the equator ambient color (#187) wait in side files.
+
+---
+
 ## Done — the skeleton tier: 128 joints and four weights per vertex on the PC and the Web (2026-12-21, branch `feat/skeleton-tier`, GitHub #178, ADR 0055)
 
 | Item | Evidence |
@@ -382,7 +401,7 @@ second weight set (`JOINTS_1`).
 - **Showcase:** an invisible warp pad reads `to` (a reference), `lift` and `keep_speed`.
 - **Follow-up candidates:**
   - the Inspector and gizmos for props, and the project-level schema they need (#175);
-  - the Unity importer writing them from a scene (#173);
+  - ~~the Unity importer writing them from a scene (#173)~~ (done, below);
   - the N64 and 3DS builds were type-checked, not run in ares or Azahar.
 
 ---

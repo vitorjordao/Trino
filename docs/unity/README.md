@@ -13,8 +13,10 @@ tests) is a project of its own: [MIGRATING.md](MIGRATING.md) is the step by step
 says which steps the engine cannot do yet. Its first tool exists: a Unity package
 ([tools/unity](../../tools/unity/README.md)) writes the whole project (scenes, prefabs
 with their overrides, meshes, sampled clips, every Inspector field) as text and binaries
-that repeat byte for byte ([EXPORT_FORMAT.md](EXPORT_FORMAT.md)), and
-`cargo xtask unity check-export` validates it.
+that repeat byte for byte ([EXPORT_FORMAT.md](EXPORT_FORMAT.md)), `cargo xtask unity
+check-export` validates it, and `cargo xtask unity import` writes Trino's scenes,
+prefabs, models and materials from it, auditing every position to 1 mm
+([IMPORT.md](IMPORT.md)).
 
 ![The Trino editor: Hierarchy on the left, Scene view in the middle, Inspector on the right, Assets and Console below](media/editor-overview.png)
 

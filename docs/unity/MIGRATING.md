@@ -41,12 +41,12 @@ code translates, and how far the result is from the original.
 | In your Unity project | In Trino | State |
 |---|---|---|
 | Pure C# rules (no `Transform`, no `Time`) and their EditMode tests | Rust modules and `#[test]` | **Today** |
-| Scenes and prefabs | `scenes/*.scene.ron`, `prefabs/*.prefab.ron` | **Today** out of Unity, as a neutral export (step 3.2); into Trino's files is **not yet** as a tool ([#173](https://github.com/vitorjordao/Trino/issues/173)); **by hand** for small scenes |
+| Scenes and prefabs | `scenes/*.scene.ron`, `prefabs/*.prefab.ron` | **Today** out of Unity, as a neutral export (step 3.2); into Trino's files with `cargo xtask unity import` ([IMPORT.md](IMPORT.md)) |
 | Inspector fields on scene objects | `props` on the entity: a kind and typed fields, references to other entities | **Today**, by hand in the RON ([#174](https://github.com/vitorjordao/Trino/issues/174)); the Inspector is **not yet** ([#175](https://github.com/vitorjordao/Trino/issues/175)) |
 | FBX models | glTF baked to TMDL | **Today**, one material per model ([#177](https://github.com/vitorjordao/Trino/issues/177)); set `mirror_x = true` in the manifest so glTF matches the left-handed world |
 | Skinned characters | Rigid skeleton, or smooth skinning with 2 weights | Up to 32 joints on every target; **up to 128 joints and 4 weights on the PC and the Web** (`skinning = "smooth4"`, [ADR 0055](../adr/0055-skeleton-tier.md)) |
 | Animator Controllers | `assets/anim/*.anim.ron` graphs | **By hand** |
-| Humanoid clips | Clips of the model's own skeleton | The Unity export samples every bone (step 3.2); into the model's clips is **not yet** as a tool ([#173](https://github.com/vitorjordao/Trino/issues/173)) |
+| Humanoid clips | Clips of the model's own skeleton | The Unity export samples every bone (step 3.2); into the model's clips is **not yet** in `unity import` (clips and skinned meshes come in a second part of [#173](https://github.com/vitorjordao/Trino/issues/173)) |
 | Bones moved from code, arm IK | Foot IK only | **Not yet** ([#179](https://github.com/vitorjordao/Trino/issues/179)) |
 | URP Lit / Unlit materials | `*.material.ron` | **Today**, lit per vertex; per-pixel linear light is **not yet** ([#185](https://github.com/vitorjordao/Trino/issues/185)) |
 | Custom shaders, Shader Graph | Material fields, or baked textures | **By hand**, case by case (step 3.5) |
@@ -206,11 +206,13 @@ reference resolves, every world matrix is its parent's times its local one, ever
 and clip has the counts its document says. Install, options and troubleshooting are in
 [tools/unity/README.md](../../tools/unity/README.md).
 
-**Not yet:** `cargo xtask unity import` turns that export into scenes, prefabs, models,
-materials and clips, and audits the result
-([#173](https://github.com/vitorjordao/Trino/issues/173)). Until then the export is the
-data your own converter reads: it is plain JSON, and the `trino-unity` crate
-(`crates/unity`) reads it for you.
+`cargo xtask unity import <export> --project <dir> [--rules rules.ron]` then turns that
+export into Trino's files: scenes, prefabs (kept as instances when their overrides fit),
+models split per submesh, materials, textures, colliders, the environment, and a report
+with a 1 mm audit of every entity's position, a per-scene budget and the classes that have
+no rule yet ([IMPORT.md](IMPORT.md)). **Not yet** in that command: skinned meshes, clips and
+controllers, audio. Those parts of the export are plain JSON, and the `trino-unity` crate
+(`crates/unity`) reads them for your own converter.
 
 Why not read the `.unity` YAML directly: it works for a flat scene of imported models. It
 does not for prefab overrides (a list of property paths against another file), for
@@ -247,7 +249,7 @@ Limits to plan for:
 |---|---|---|
 | Several materials on one mesh | One texture and one material per model | Split the mesh per material ([#177](https://github.com/vitorjordao/Trino/issues/177)) |
 | 4 bone weights, any bone count | 32 joints; each vertex follows one, or 2 with `skinning = "smooth"`. On the PC and the Web: 128 joints and 4 weights (`skinning = "smooth4"`) | For the N64 and the 3DS reduce the rig (a `platforms` variant, ADR 0009); the console bake of a bigger one refuses with the model, the limit and the variant key |
-| Meshes built from code in the Editor | Nothing reads them | The Unity export holds them as geometry (step 3.2); into a model is **not yet** ([#173](https://github.com/vitorjordao/Trino/issues/173)) |
+| Meshes built from code in the Editor | Nothing reads them | The Unity export holds them as geometry (step 3.2); into a model: `cargo xtask unity import` ([IMPORT.md](IMPORT.md)) |
 | Empties used as sockets | Lost at the bake | Keep their offsets in a table ([#180](https://github.com/vitorjordao/Trino/issues/180)) |
 | Blend shapes | None | Bake to clips, or drop |
 
@@ -257,7 +259,8 @@ Limits to plan for:
   curves that only Unity evaluates: every bone's local transform has to be sampled per
   frame in the Editor. The Unity export (step 3.2) does that for each clip an Animator
   plays on a rig (`samples` in its clip documents, [EXPORT_FORMAT.md](EXPORT_FORMAT.md)
-  §8.2); into a `.glb` is **not yet** ([#173](https://github.com/vitorjordao/Trino/issues/173)).
+  §8.2); writing them into the model's `.glb` is **not yet** in `cargo xtask unity import`
+  (skinned meshes and clips are the second part of #173).
   The skeleton is the same, so there is no retargeting.
 - **Animator Controllers** become animation graphs (`assets/anim/<name>.anim.ron`):
   states, parameters, transitions, 1D and 2D blends, layers with masks, clip events.
@@ -456,9 +459,10 @@ props: Some((
   `get_ref("end")`, `get_list("waypoints")`), with no allocation. A missing or
   differently typed key is `None`: choose the default in the game. Read the fields once,
   when the level loads, into your own fixed arrays (ENTITIES.md, Authored data).
+- **Importing:** `cargo xtask unity import` writes them from a Unity scene: a rules file
+  maps each of your classes to a `props` kind ([IMPORT.md](IMPORT.md#the-rules-file)).
 - **Not yet:** the Inspector that shows and edits them
-  ([#175](https://github.com/vitorjordao/Trino/issues/175)) and the importer that writes
-  them from a Unity scene ([#173](https://github.com/vitorjordao/Trino/issues/173)).
+  ([#175](https://github.com/vitorjordao/Trino/issues/175)).
   There is no project-wide schema either: until #175, the first entity of a kind defines
   each key's type, and `scene check` reads every scene of the project to refuse a kind
   whose key has another type in another scene.
@@ -466,7 +470,8 @@ props: Some((
   an int for an enum, and a game-side table for events.
 - **From a Unity project:** the Unity export (step 3.2) already holds every serialized
   field of every component, with its references resolved. Read the values from there
-  instead of writing an Editor script per game.
+  instead of writing an Editor script per game; `cargo xtask unity import` does it by a
+  rules file ([IMPORT.md](IMPORT.md#the-rules-file)).
 
 ## 4. Port the code
 

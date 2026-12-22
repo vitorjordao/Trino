@@ -49,7 +49,7 @@ platforms, hardware): `docs/README.md`. Historical plans the engine was first bu
 | `robustness` | fuzz targets for every parser (`cargo xtask fuzz`), adding one per new format, triaging a crash or hang, A/B save slots and `save_status`, versioned saves, `save inspect/corrupt`, Miri and ASan |
 | `shipping` | achievements/stats/presence/cloud (`assets/achievements.ron`, `services check\|export steam`), `package pc` per OS, Steam, crash reports, `deck check`, the 3DS `.cia` |
 | `netplay` | local players (`Platform::players`, `local_seats`, seats, `Join`), input recordings and replays (`TREC` v1/v2 snapshots, `TRINO_RECORD/REPLAY/RECORD_FROM`, `cargo xtask replay`, `replay run --device`, the `replay` self-test gate, replayable crash tails), rollback netplay (`trino-net`, spectators, NAT punching + relay, `TRINO_NET`, `cargo xtask net`), console lockstep over the 3DS's local wireless (`uds`, two Azahar instances), determinism traps |
-| `unity-import` | bringing a Unity project over: the Unity exporter package (`tools/unity/exporter`, batch mode), the neutral format (`docs/unity/EXPORT_FORMAT.md`), `cargo xtask unity check-export`, the `trino-unity` reader, re-exporting the fixture, Unity traps |
+| `unity-import` | bringing a Unity project over: the Unity exporter package (`tools/unity/exporter`, batch mode), the neutral format (`docs/unity/EXPORT_FORMAT.md`), `cargo xtask unity check-export` and `unity import`, the `trino-unity` reader, re-exporting the fixture, Unity traps |
 
 **Knowledge loop:** before reporting a task done, write what it taught you into the
 skill that owns that kind of work. A trap also gets a line under Pitfalls below. Create a
@@ -1558,7 +1558,7 @@ since #122.
   checks only the trig primitives (`TRIG_HASH`, recorded on the PC), ADR 0052. The engine does not
   promise Unity's bits: `docs/unity/MIGRATING.md` step 4.2 lists the differences.
 - **Unity export (2026-12-21, GitHub #172, `docs/unity/EXPORT_FORMAT.md`, skill
-  `unity-import`):** the first half of porting a Unity game; the importer is #173.
+  `unity-import`):** the first half of porting a Unity game; the importer (#173) is below.
   - **The exporter** (`tools/unity/exporter`, the Unity package `com.trino.unity-export`,
     Editor-only C# over public Editor APIs): `Unity -batchmode -projectPath <p>
     -executeMethod Trino.UnityExport.Exporter.Run -trinoExportOut <abs dir> -quit`, or
@@ -1578,6 +1578,21 @@ since #122.
   - **The fixture:** `tools/unity/fixture` (Unity 6000.3 URP, built from text) and its
     checked-in export `tools/unity/fixture-export` (83 files, 1.2 MB; version 2 cases from `authoring/FixtureCases.cs`), which the tests
     read without Unity (`xtask/tests/unity_export.rs`, `crates/unity/tests/check.rs`).
+  - **The importer** (`cargo xtask unity import <export> [--project <dir>] [--rules <f.ron>]
+    [--strict] [--json] [--plant <entity>=<mm>]`, `xtask/src/unity_import/`, GitHub #173,
+    `docs/unity/IMPORT.md`): scenes, prefabs, `.glb` model masters (engine coordinates, split
+    per submesh), materials, textures, colliders (a Yaw box stays a box, a tilted one is a
+    12-triangle mesh, convex meshes are `auto-hull`), environment, props by a rules file
+    (`ScriptRule`: `Props`, `Tag`, `Collider`, `Ignore`; `--strict` fails on a class with no
+    rule), and a report (budget, merge proposal). Every scene is resolved by the engine's
+    own `resolve` and each entity's world position compared with the export: 1 mm, or the
+    import fails naming the entity (the engine's polynomial `sin`/`cos` is why plain entities
+    get a compensated local position and a failing prefab instance is unpacked). A prefab
+    instance stays an instance when its overrides fit `Override` (material, visibility,
+    simple props); otherwise it is unpacked with the reason. Output is deterministic and
+    incremental (`assets/unity-import/index.txt`); the manifest entries live in a marked
+    block. Second part: skinned meshes, clips, controllers, audio. Tests:
+    `xtask/tests/unity_import.rs`.
   - **Measured** (Unity 6000.3.24f1): a scene of 10,177 objects and 3,174 procedural
     meshes (2.38 M vertices) exports in 8.8 s (41.5 s with Unity's start), 196 MB, and
     validates in 1.9 s.
@@ -1627,7 +1642,7 @@ rebinding still works.
 | `crates/scene` | Scenes, prefabs, materials (RON), resolve → draw list, codegen |
 | `crates/runner-pc` | Ready-made PC host (window, renderer, audio, asset bake) for standalone projects |
 | `crates/trace` | Host-side trace tools (`trino-trace`): `TRINO_TRACE` logs → Perfetto/Chrome JSON, per-zone statistics and diffs (xtask and the editor) |
-| `crates/unity` | `trino-unity`: reads and validates a Unity export (`trino-unity-export` v1: canonical JSON, `.tuxb`, SHA-256 names, references, the check groups); xtask uses it and the importer (#173) will. Host only, no dependencies |
+| `crates/unity` | `trino-unity`: reads and validates a Unity export (`trino-unity-export` v1: canonical JSON, `.tuxb`, SHA-256 names, references, the check groups); xtask uses it for `unity check-export` and `unity import` (#173). Host only, no dependencies |
 | `crates/asset-pipeline` | Asset baking (sprites, audio, glTF → TMDL + skeleton, fake objects) + watching |
 | `apps/{pc,n64,3ds,web}` | Thin glue binaries; `apps/pc` also plays editor scenes (`TRINO_SCENE`); `apps/web` is the wasm module, its page (`index.html`) and the browser self-test, plus the vendored KTX2 transcoder |
 | `tools/web-test` | The Playwright harness `cargo xtask test web` drives (Chromium, Firefox, WebKit) |
@@ -1641,7 +1656,7 @@ rebinding still works.
 | `templates/new-game/`, `templates/standalone/`, `templates/football/` | Scaffolds for `cargo xtask new` (in-repo crate / standalone project / the football template's overlay: console hosts with a scripted-match self-test, `trino.toml` gates, goldens, AGENTS.md) |
 | `docker/` | Toolchain/emulator images: `n64/` (libdragon), `ares/` (headless ares for tests) |
 | `tests/golden/` | Golden images: `pc/` (renderer), `n64/` (ares framebuffer) |
-| `docs/` | `README.md` (index), guides `ARCHITECTURE.md`, `ASSETS.md`, `PLATFORMS.md`, `HARDWARE.md`; `TESTING.md` (feature → test matrix); `unity/` (the migration guide for Unity users, its pictures and clips; `MIGRATING.md`, the step by step for porting an existing Unity game, whose "not yet" steps name their issues; `EXPORT_FORMAT.md`, the Unity export's format) |
+| `docs/` | `README.md` (index), guides `ARCHITECTURE.md`, `ASSETS.md`, `PLATFORMS.md`, `HARDWARE.md`; `TESTING.md` (feature → test matrix); `unity/` (the migration guide for Unity users, its pictures and clips; `MIGRATING.md`, the step by step for porting an existing Unity game, whose "not yet" steps name their issues; `EXPORT_FORMAT.md`, the Unity export's format; `IMPORT.md`, `cargo xtask unity import`) |
 | `docs/adr/`, `docs/plans/` | Architecture decisions (0007: RSP T&L; 0009: platform-aware authoring; 0015: water tiers); execution plans for big items; `docs/BACKLOG.md` ranked next steps |
 | `.github/workflows/` | `ci.yml`, `release.yml` |
 
@@ -1798,6 +1813,7 @@ cargo xtask fuzz run <target>|all [--time 60]   # libFuzzer + ASan + overflow ch
 cargo xtask save inspect <save> [--medium] [--json]   # slots, sequence numbers, checks, recovery status (PC pair, slot file, EEPROM image)
 cargo xtask save corrupt <save> --mode flip|truncate [--slot newest|a|b|all] [--at N]   # damage a save on purpose
 cargo xtask unity check-export <dir> [--against <other-dir>] [--json]   # validate a Unity export (docs/unity/EXPORT_FORMAT.md §12.2); --against: two exports are the same bytes
+cargo xtask unity import <export> [--project <dir>] [--rules <f.ron>] [--strict] [--json] [--plant <entity>=<mm>]   # Unity export -> scenes, prefabs, models, materials, manifest entries + a report; 1 mm audit (docs/unity/IMPORT.md)
 Unity -batchmode -projectPath <project> -executeMethod Trino.UnityExport.Exporter.Run -trinoExportOut <abs dir> -quit -logFile <log>   # write one (tools/unity/README.md)
 cargo test -p xtask --test water_shots -- --ignored   # water evidence: tiers, ripples, crate, bridge (target/evidence/water)
 cargo xtask new <name> --standalone <dir> [--git <url> --rev <r>]   # project outside this repo

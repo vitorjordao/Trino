@@ -54,6 +54,7 @@ mod trace;
 mod ui;
 mod ui_render;
 mod unity;
+mod unity_import;
 mod web;
 
 use std::path::{Path, PathBuf};
@@ -137,6 +138,12 @@ commands:
                        JSON, ids, transforms, references, prefab instances,
                        binaries, meshes, animation, images; --against holds
                        two exports to the same bytes
+  unity import <export-dir> [--project <dir>] [--rules <file.ron>] [--strict]
+                       [--json] [--plant <entity>=<mm>]
+                       write Trino's own files from a Unity export (issue
+                       #173): scenes, prefabs, models, materials, textures,
+                       manifest entries and a report; every entity is
+                       audited against Unity's world position (1 mm)
   net lobby [--udp 7400] [--ws 7401]
                        the lobby online players meet at by room code (PC:
                        TRINO_NET=lobby:<code>@<ip>:7400; Web: ?net=<code>
@@ -406,7 +413,13 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let mut project = match project::Project::select(&mut args) {
+    // `unity import` reads `--project` itself: its folder need not be a
+    // finished project yet.
+    let mut project = match if args.first().map(String::as_str) == Some("unity") {
+        Ok(project::Project::engine())
+    } else {
+        project::Project::select(&mut args)
+    } {
         Ok(p) => p,
         Err(e) => {
             eprintln!("{e}");

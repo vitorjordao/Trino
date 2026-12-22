@@ -112,6 +112,7 @@ pub fn tsn2_decode(data: &[u8]) {
     // A prefix of the audio (issue #121): the setup header and the first
     // packets are where a bad file goes wrong; minutes of valid audio
     // only cost the fuzzer time.
+    let _quiet = LewtonPanics::new();
     keep(
         trino_platform_pc::audio::decode_blob_limit(
             blob.codec,
@@ -121,6 +122,42 @@ pub fn tsn2_decode(data: &[u8]) {
         )
         .map(|(r, s)| (r, s.len())),
     );
+}
+
+thread_local! {
+    static IN_DECODE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While alive, a panic raised inside lewton does not stop the fuzzer.
+/// `decode_blob_limit` turns lewton's panics on damaged files (a `u32` that
+/// overflows in its floor, an index out of range) into an `Err`; libFuzzer's
+/// own panic hook aborts before that unwinding gets a say, so the hook is
+/// wrapped once to let those through. A panic anywhere else still aborts.
+struct LewtonPanics;
+
+impl LewtonPanics {
+    fn new() -> Self {
+        static HOOK: std::sync::Once = std::sync::Once::new();
+        HOOK.call_once(|| {
+            let previous = std::panic::take_hook();
+            std::panic::set_hook(Box::new(move |info| {
+                let in_lewton = info
+                    .location()
+                    .is_some_and(|l| l.file().replace('\\', "/").contains("/lewton-"));
+                if !(IN_DECODE.with(|d| d.get()) && in_lewton) {
+                    previous(info);
+                }
+            }));
+        });
+        IN_DECODE.with(|d| d.set(true));
+        Self
+    }
+}
+
+impl Drop for LewtonPanics {
+    fn drop(&mut self) {
+        IN_DECODE.with(|d| d.set(false));
+    }
 }
 
 /// The samples `tsn2_decode` decodes of a payload at most.
@@ -371,4 +408,176 @@ pub fn t3au_shim(data: &[u8]) {
     if r.samples <= crate::core_targets::MAX_DECODE {
         keep(r.decode().len());
     }
+}
+
+/// A Unity export's `.tuxb` container (issue #172): parse, read every
+/// element of every stream, and write the streams back to the same bytes
+/// (the reader accepts exactly one layout).
+pub fn tuxb(data: &[u8]) {
+    use trino_unity::tuxb::{self, Elem};
+    let Ok(file) = tuxb::parse(data) else { return };
+    let mut sum = 0u64;
+    for s in &file.streams {
+        assert_eq!(s.data.len(), s.len() * s.elem.size());
+        assert_eq!(s.len(), s.count * s.components);
+        keep((s.tag_str().len(), s.is_empty(), s.elem.name()));
+        let last = s.len() - 1;
+        sum = match s.elem {
+            Elem::F32 => {
+                keep(s.f32(last).to_bits());
+                s.f32s().fold(sum, |a, v| a ^ u64::from(v.to_bits()))
+            }
+            Elem::U32 => {
+                keep(s.u32(last));
+                s.u32s().fold(sum, |a, v| a ^ u64::from(v))
+            }
+            Elem::U16 => {
+                keep(s.u16(last));
+                s.u16s().fold(sum, |a, v| a ^ u64::from(v))
+            }
+            // No typed accessor: the format's streams never use `i32`, and
+            // bytes are read as they are.
+            Elem::I32 | Elem::U8 => s.data.iter().fold(sum, |a, v| a ^ u64::from(*v)),
+        };
+        assert!(file.stream_at(&s.tag, s.index).is_some());
+        keep(file.stream(&s.tag).map(|first| first.index));
+    }
+    keep(sum);
+    let sources: Vec<tuxb::StreamSource> = file
+        .streams
+        .iter()
+        .map(|s| (&s.tag, s.elem, s.components, s.index, s.data))
+        .collect();
+    assert_eq!(tuxb::encode(file.kind, &sources), data);
+}
+
+/// A Unity export's JSON (issue #172): parse, read every value through the
+/// accessors, and write the canonical form, which must read back to the
+/// same canonical form (numbers keep their own text).
+pub fn unity_json(data: &[u8]) {
+    use trino_unity::json::{self, Value};
+    fn walk(v: &Value, depth: usize) -> usize {
+        keep((
+            v.type_name(),
+            v.is_null(),
+            v.as_bool(),
+            v.as_str().map(str::len),
+        ));
+        keep((v.as_f64().map(f64::to_bits), v.as_f32().map(f32::to_bits)));
+        keep((v.as_i64(), v.as_u64(), v.floats().map(|f| f.len())));
+        let mut n = 1;
+        if let Some(items) = v.as_arr() {
+            n += items.iter().map(|i| walk(i, depth + 1)).sum::<usize>();
+        }
+        if let Some(members) = v.as_obj() {
+            for (key, value) in members {
+                // The first member of a key, the one a reader gets.
+                keep(v.get(key).is_some_and(|first| std::ptr::eq(first, value)));
+                keep((
+                    v.str(key).map(str::len),
+                    v.arr(key).len(),
+                    v.at(key).is_null(),
+                ));
+                if let Value::Num(token) = value {
+                    keep(json::canonical_number(token));
+                }
+                n += walk(value, depth + 1);
+            }
+        }
+        assert!(depth <= json::MAX_DEPTH);
+        n
+    }
+    let Some(t) = text(data) else { return };
+    let Ok(value) = json::parse(t) else { return };
+    keep(walk(&value, 0));
+    let canonical = json::to_canonical(&value);
+    let back = json::parse(&canonical).expect("the canonical form parses");
+    assert_eq!(json::to_canonical(&back), canonical);
+}
+
+/// A Unity export as one input (issue #172): the files of a folder, each as
+/// `name NUL`, a `u32` length (little endian) and its bytes.
+pub fn unity_archive(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (name, bytes) in files {
+        out.extend(name.as_bytes());
+        out.push(0);
+        out.extend((bytes.len() as u32).to_le_bytes());
+        out.extend(*bytes);
+    }
+    out
+}
+
+/// The files of [`unity_archive`]: a name that is not a plain relative path
+/// of `[a-z0-9_./-]` ends the reading, as does anything cut short.
+pub fn unity_files(data: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let mut files = Vec::new();
+    let mut at = 0;
+    while files.len() < 24 {
+        let Some(end) = data[at..].iter().position(|b| *b == 0) else {
+            break;
+        };
+        let name = &data[at..at + end];
+        let Some(len) = data.get(at + end + 1..at + end + 5) else {
+            break;
+        };
+        let len = u32::from_le_bytes([len[0], len[1], len[2], len[3]]) as usize;
+        let start = at + end + 5;
+        let Some(body) = data.get(start..start.saturating_add(len)) else {
+            break;
+        };
+        let Ok(name) = std::str::from_utf8(name) else {
+            break;
+        };
+        let plain = !name.is_empty()
+            && !name.starts_with('/')
+            && name
+                .split('/')
+                .all(|part| !part.is_empty() && part != "." && part != "..")
+            && name
+                .bytes()
+                .all(|b| matches!(b, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'.' | b'/' | b'-'));
+        if !plain {
+            break;
+        }
+        files.push((name.to_string(), body.to_vec()));
+        at = start + len;
+    }
+    files
+}
+
+/// A Unity export's whole validator (issue #172): the input is a folder of
+/// files; the eleven groups of checks run over it, and its report must
+/// read back as JSON. Nothing in a damaged export may panic, overflow or
+/// loop (a clip of an absurd length, a table of a billion entries).
+pub fn unity_check(data: &[u8]) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use trino_unity::json;
+    use trino_unity::{Options, check};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    let files = unity_files(data);
+    if files.is_empty() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!(
+        "trino-fuzz-unity-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let written = files.iter().all(|(name, body)| {
+        let path = dir.join(name);
+        path.parent()
+            .is_none_or(|p| std::fs::create_dir_all(p).is_ok())
+            && std::fs::write(&path, body).is_ok()
+    });
+    if written {
+        let report = check(&dir, &Options::default());
+        assert_eq!(report.ok(), report.errors.is_empty());
+        keep(report.text().len());
+        let value = json::parse(&report.json()).expect("the report's JSON parses");
+        assert_eq!(json::to_canonical(&value), report.json());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

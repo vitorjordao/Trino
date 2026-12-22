@@ -38,6 +38,9 @@ pub enum VorbisError {
     BadCodebook,
     /// A codebook asks for more than the bounds above.
     TooLarge,
+    /// A second logical stream begins in the file: lewton reads its headers
+    /// when it gets there, and nothing here has bounded them.
+    Chained,
 }
 
 /// A packet of the stream as byte spans of `ogg`, one per page it crosses.
@@ -227,10 +230,36 @@ fn lookup1_values(entries: u32, dims: u32) -> u64 {
     }
 }
 
+/// Refuses a file in which another logical stream begins (a page with the
+/// "beginning of stream" flag and a serial of its own): a chained file's
+/// second set of headers is read by lewton in the middle of the audio, with
+/// the same trust as the first, and [`check`] looks at the first only. A
+/// sound baked by Trino is one stream. The Ogg reader skips damaged bytes
+/// to the next `OggS` it finds, so every `OggS` of the file counts, not
+/// only the pages the lacing leads to.
+fn single_stream(ogg: &[u8]) -> Result<(), VorbisError> {
+    let mut first = None;
+    let mut at = 0usize;
+    while at + 27 <= ogg.len() {
+        if &ogg[at..at + 4] != b"OggS" {
+            at += 1;
+            continue;
+        }
+        let begins = ogg[at + 5] & 0x02 != 0;
+        let serial = u32::from_le_bytes([ogg[at + 14], ogg[at + 15], ogg[at + 16], ogg[at + 17]]);
+        if *first.get_or_insert(serial) != serial && begins {
+            return Err(VorbisError::Chained);
+        }
+        at += 4;
+    }
+    Ok(())
+}
+
 /// Check the Vorbis comment and setup headers of an Ogg file against the
 /// bounds above (see the module docs). `Ok` says nothing about the rest of
 /// the stream: the decoder still validates it.
 pub fn check(ogg: &[u8]) -> Result<(), VorbisError> {
+    single_stream(ogg)?;
     check_comments(ogg)?;
     let spans = packet(ogg, 2)?;
     if spans.n == 0 {
@@ -281,6 +310,12 @@ pub fn check(ogg: &[u8]) -> Result<(), VorbisError> {
             1 | 2 => {
                 if entries as u64 * dims as u64 > MAX_VALUES {
                     return Err(VorbisError::TooLarge);
+                }
+                // A table of type 1 over 0 dimensions has every base for a
+                // root: lewton counts `u32::MAX` values where the exact
+                // count above is 0.
+                if lookup == 1 && dims == 0 {
+                    return Err(VorbisError::BadCodebook);
                 }
                 b.read(32)?;
                 b.read(32)?;
@@ -425,6 +460,12 @@ mod tests {
         w.put(0, 64);
         w.put(0, 5);
         assert_eq!(check(&file(&w.out)), Err(VorbisError::TooLarge));
+        // A lookup table of type 1 over no dimensions: lewton would count
+        // 2^32 - 1 values.
+        assert_eq!(
+            check(&file(&setup(0, 16, 1, 0))),
+            Err(VorbisError::BadCodebook)
+        );
         // More values than bits left in the packet.
         let mut short = setup(4, 64, 2, 256);
         short.truncate(short.len() - 8);
@@ -438,6 +479,32 @@ mod tests {
         assert_eq!(check(b""), Err(VorbisError::Truncated));
         assert_eq!(check(b"RIFF....WAVE"), Err(VorbisError::Truncated));
         assert_eq!(check(&file(b"\x04vorbis")), Err(VorbisError::NotSetup));
+    }
+
+    /// The fuzzer's fourth OOM: a second stream begins mid-file, and lewton
+    /// reads its setup header (a codebook of 2^32 - 1 values) with no bound.
+    #[test]
+    fn a_chained_stream_is_refused() {
+        let mut f = file(&setup(2, 16, 2, 32));
+        assert_eq!(check(&f), Ok(()));
+        // A page of another stream that is not the beginning of one is the
+        // reader's to skip (see below), a beginning is refused.
+        let mut second = page(9, &[b"\x01vorbis ident"]);
+        second[5] |= 0x02;
+        f.extend(second);
+        assert_eq!(check(&f), Err(VorbisError::Chained));
+        // The reader resyncs past damaged bytes: a beginning after garbage
+        // is as good.
+        let mut resync = file(&setup(2, 16, 2, 32));
+        resync.extend_from_slice(b"\xa4\x18garbage");
+        let mut third = page(11, &[b"\x01vorbis ident"]);
+        third[5] |= 0x02;
+        resync.extend(third);
+        assert_eq!(check(&resync), Err(VorbisError::Chained));
+        // The same stream's own beginning (the first page) is no chain.
+        let mut one = file(&setup(2, 16, 2, 32));
+        one[5] |= 0x02;
+        assert_eq!(check(&one), Ok(()));
     }
 
     #[test]

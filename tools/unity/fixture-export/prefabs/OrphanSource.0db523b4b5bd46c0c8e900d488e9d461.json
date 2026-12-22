@@ -1,0 +1,71 @@
+{
+  "guid": "0db523b4b5bd46c0c8e900d488e9d461",
+  "importer": "PrefabImporter",
+  "kind": "prefabs",
+  "main": "379036945697555783",
+  "objects": [
+    {
+      "components": [
+        {
+          "fields": [
+            {
+              "kind": "string",
+              "name": "note",
+              "type": "string",
+              "value": "source"
+            }
+          ],
+          "id": "5134267627316197597",
+          "kind": "script",
+          "script": {
+            "assembly": "Assembly-CSharp",
+            "class": "Trino.Fixture.FixtureMarker",
+            "file_id": "11500000",
+            "guid": "e9618fb9809bf3480b0098c610204793",
+            "path": "Assets/Scripts/FixtureMarker.cs"
+          },
+          "type": "Trino.Fixture.FixtureMarker"
+        }
+      ],
+      "id": "379036945697555783",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "OrphanSource",
+      "parent": null,
+      "path": "OrphanSource",
+      "world": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "1188675539695972499",
+          "kind": "sphere_collider",
+          "props": {
+            "center": [0, 0, 0],
+            "exclude_layers": 0,
+            "include_layers": 0,
+            "is_trigger": false,
+            "layer_override_priority": 0,
+            "material": null,
+            "radius": 0.5
+          },
+          "type": "UnityEngine.SphereCollider"
+        }
+      ],
+      "id": "5328692991756422426",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "Part",
+      "parent": "379036945697555783",
+      "path": "OrphanSource/Part",
+      "world": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+    }
+  ],
+  "path": "Assets/Cases/OrphanSource.prefab"
+}

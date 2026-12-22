@@ -53,6 +53,7 @@ mod threads;
 mod trace;
 mod ui;
 mod ui_render;
+mod unity;
 mod web;
 
 use std::path::{Path, PathBuf};
@@ -130,6 +131,12 @@ commands:
                        an N64 EEPROM image)
   save corrupt <save> --mode flip|truncate [--slot newest|a|b|all] [--at N]
                        damage a save on purpose to try a game's recovery
+  unity check-export <dir> [--against <other-dir>] [--json]
+                       validate a Unity export (issue #172, the package in
+                       tools/unity/exporter writes it): manifest, canonical
+                       JSON, ids, transforms, references, prefab instances,
+                       binaries, meshes, animation, images; --against holds
+                       two exports to the same bytes
   net lobby [--udp 7400] [--ws 7401]
                        the lobby online players meet at by room code (PC:
                        TRINO_NET=lobby:<code>@<ip>:7400; Web: ?net=<code>
@@ -769,6 +776,10 @@ fn main() -> ExitCode {
             }
             let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
             fuzz::run(&repo_root(), &rest)
+        }
+        (Some("unity"), _) => {
+            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+            unity::run(&rest)
         }
         (Some("save"), Some("soak")) => {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();

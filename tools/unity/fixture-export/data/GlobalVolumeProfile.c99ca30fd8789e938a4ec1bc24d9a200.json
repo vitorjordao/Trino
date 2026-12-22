@@ -1,0 +1,301 @@
+{
+  "guid": "c99ca30fd8789e938a4ec1bc24d9a200",
+  "importer": "NativeFormatImporter",
+  "kind": "data",
+  "main": "11400000",
+  "path": "Assets/Data/GlobalVolumeProfile.asset",
+  "scriptable_objects": [
+    {
+      "fields": [
+        {
+          "kind": "bool",
+          "name": "active",
+          "type": "bool",
+          "value": true
+        },
+        {
+          "kind": "struct",
+          "name": "skipIterations",
+          "type": "ClampedIntParameter",
+          "value": [
+            {
+              "kind": "bool",
+              "name": "m_OverrideState",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "int",
+              "name": "m_Value",
+              "type": "int",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "threshold",
+          "type": "MinFloatParameter",
+          "value": [
+            {
+              "kind": "bool",
+              "name": "m_OverrideState",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "float",
+              "name": "m_Value",
+              "type": "float",
+              "value": 0.9
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "intensity",
+          "type": "MinFloatParameter",
+          "value": [
+            {
+              "kind": "bool",
+              "name": "m_OverrideState",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "float",
+              "name": "m_Value",
+              "type": "float",
+              "value": 0.45
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "scatter",
+          "type": "ClampedFloatParameter",
+          "value": [
+            {
+              "kind": "bool",
+              "name": "m_OverrideState",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "float",
+              "name": "m_Value",
+              "type": "float",
+              "value": 0.7
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "clamp",
+          "type": "MinFloatParameter",
+          "value": [
+            {
+              "kind": "bool",
+              "name": "m_OverrideState",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "float",
+              "name": "m_Value",
+              "type": "float",
+              "value": 65472
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "tint",
+          "type": "ColorParameter",
+          "value": [
+            {
+              "kind": "bool",
+              "name": "m_OverrideState",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "color",
+              "name": "m_Value",
+              "type": "Color",
+              "value": [1, 1, 1, 1]
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "highQualityFiltering",
+          "type": "BoolParameter",
+          "value": [
+            {
+              "kind": "bool",
+              "name": "m_OverrideState",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "bool",
+              "name": "m_Value",
+              "type": "bool",
+              "value": false
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "filter",
+          "type": "BloomFilterModeParameter",
+          "value": [
+            {
+              "kind": "bool",
+              "name": "m_OverrideState",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "enum_type": "UnityEngine.Rendering.Universal.BloomFilterMode",
+              "kind": "enum",
+              "name": "m_Value",
+              "type": "Enum",
+              "value": {
+                "name": "Gaussian",
+                "value": 0
+              }
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "downscale",
+          "type": "DownscaleParameter",
+          "value": [
+            {
+              "kind": "bool",
+              "name": "m_OverrideState",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "enum_type": "UnityEngine.Rendering.Universal.BloomDownscaleMode",
+              "kind": "enum",
+              "name": "m_Value",
+              "type": "Enum",
+              "value": {
+                "name": "Half",
+                "value": 0
+              }
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "maxIterations",
+          "type": "ClampedIntParameter",
+          "value": [
+            {
+              "kind": "bool",
+              "name": "m_OverrideState",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "int",
+              "name": "m_Value",
+              "type": "int",
+              "value": 6
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "dirtTexture",
+          "type": "TextureParameter",
+          "value": [
+            {
+              "kind": "bool",
+              "name": "m_OverrideState",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "ref",
+              "name": "m_Value",
+              "type": "PPtr<$Texture>",
+              "value": null
+            },
+            {
+              "enum_type": "UnityEngine.Rendering.TextureDimension",
+              "kind": "enum",
+              "name": "dimension",
+              "type": "Enum",
+              "value": {
+                "name": "Any",
+                "value": 1
+              }
+            }
+          ]
+        },
+        {
+          "kind": "struct",
+          "name": "dirtIntensity",
+          "type": "MinFloatParameter",
+          "value": [
+            {
+              "kind": "bool",
+              "name": "m_OverrideState",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "float",
+              "name": "m_Value",
+              "type": "float",
+              "value": 0
+            }
+          ]
+        }
+      ],
+      "file_id": "-518358047838898081",
+      "name": "Bloom",
+      "script": {
+        "assembly": "Unity.RenderPipelines.Universal.Runtime",
+        "class": "UnityEngine.Rendering.Universal.Bloom",
+        "file_id": "11500000",
+        "guid": "0b2db86121404754db890f4c8dfe81b2",
+        "path": "Packages/com.unity.render-pipelines.universal/Runtime/Overrides/Bloom.cs"
+      }
+    },
+    {
+      "fields": [
+        {
+          "element_kind": "ref",
+          "element_type": "PPtr<$VolumeComponent>",
+          "kind": "array",
+          "name": "components",
+          "type": "vector",
+          "value": [
+            {
+              "file_id": "-518358047838898081",
+              "guid": "c99ca30fd8789e938a4ec1bc24d9a200",
+              "type": "UnityEngine.Rendering.Universal.Bloom"
+            }
+          ]
+        }
+      ],
+      "file_id": "11400000",
+      "name": "GlobalVolumeProfile",
+      "script": {
+        "assembly": "Unity.RenderPipelines.Core.Runtime",
+        "class": "UnityEngine.Rendering.VolumeProfile",
+        "file_id": "11500000",
+        "guid": "d7fd9488000d3734a9e00ee676215985",
+        "path": "Packages/com.unity.render-pipelines.core/Runtime/Volume/VolumeProfile.cs"
+      }
+    }
+  ]
+}

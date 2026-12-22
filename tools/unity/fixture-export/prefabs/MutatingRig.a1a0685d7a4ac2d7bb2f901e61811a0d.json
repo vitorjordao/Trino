@@ -1,0 +1,178 @@
+{
+  "guid": "a1a0685d7a4ac2d7bb2f901e61811a0d",
+  "importer": "PrefabImporter",
+  "kind": "prefabs",
+  "main": "189292110009849438",
+  "objects": [
+    {
+      "components": [
+        {
+          "fields": [],
+          "id": "530053190814752514",
+          "kind": "script",
+          "script": {
+            "assembly": "Assembly-CSharp",
+            "class": "Trino.Fixture.FixtureRigMutator",
+            "file_id": "11500000",
+            "guid": "e938a3d75a0bd088b9f81c878fa3a8d6",
+            "path": "Assets/Scripts/FixtureRigMutator.cs"
+          },
+          "type": "Trino.Fixture.FixtureRigMutator"
+        },
+        {
+          "fields": [
+            {
+              "kind": "ref",
+              "name": "m_Avatar",
+              "type": "PPtr<Avatar>",
+              "value": null
+            },
+            {
+              "kind": "ref",
+              "name": "m_Controller",
+              "type": "PPtr<RuntimeAnimatorController>",
+              "value": {
+                "file_id": "9100000",
+                "guid": "10531e5fd1b051ce9bc6062360d07d6c",
+                "type": "UnityEditor.Animations.AnimatorController"
+              }
+            },
+            {
+              "kind": "enum",
+              "name": "m_CullingMode",
+              "type": "Enum",
+              "value": {
+                "name": "Always Animate",
+                "value": 0
+              }
+            },
+            {
+              "kind": "enum",
+              "name": "m_UpdateMode",
+              "type": "Enum",
+              "value": {
+                "name": "Normal",
+                "value": 0
+              }
+            },
+            {
+              "kind": "bool",
+              "name": "m_ApplyRootMotion",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_LinearVelocityBlending",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_StabilizeFeet",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_AnimatePhysics",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "string",
+              "name": "m_WarningMessage",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "kind": "bool",
+              "name": "m_HasTransformHierarchy",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "bool",
+              "name": "m_AllowConstantClipSamplingOptimization",
+              "type": "bool",
+              "value": true
+            },
+            {
+              "kind": "bool",
+              "name": "m_KeepAnimatorStateOnDisable",
+              "type": "bool",
+              "value": false
+            },
+            {
+              "kind": "bool",
+              "name": "m_WriteDefaultValuesOnDisable",
+              "type": "bool",
+              "value": false
+            }
+          ],
+          "id": "7982161621371014912",
+          "kind": "animator",
+          "props": {
+            "apply_root_motion": false,
+            "avatar": null,
+            "controller": {
+              "file_id": "9100000",
+              "guid": "10531e5fd1b051ce9bc6062360d07d6c",
+              "type": "UnityEditor.Animations.AnimatorController"
+            },
+            "culling_mode": "always_animate",
+            "update_mode": "normal"
+          },
+          "type": "UnityEngine.Animator"
+        }
+      ],
+      "id": "189292110009849438",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "MutatingRig",
+      "parent": null,
+      "path": "MutatingRig",
+      "world": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "id": "5986050865129424804",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 1, 0]
+      },
+      "name": "Arm",
+      "parent": "189292110009849438",
+      "path": "MutatingRig/Arm",
+      "world": [1, 0, 0, 0, 0, 1, 0, 1, 0, 0, 1, 0]
+    },
+    {
+      "id": "5955601218852974230",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0.5, 0, 0]
+      },
+      "name": "Hand",
+      "parent": "5986050865129424804",
+      "path": "MutatingRig/Arm/Hand",
+      "world": [1, 0, 0, 0.5, 0, 1, 0, 1, 0, 0, 1, 0]
+    },
+    {
+      "id": "3867567755973586332",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0, 1]
+      },
+      "name": "Twin",
+      "parent": "189292110009849438",
+      "path": "MutatingRig/Twin",
+      "world": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1]
+    }
+  ],
+  "path": "Assets/Cases/MutatingRig.prefab"
+}

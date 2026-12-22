@@ -19,6 +19,7 @@ host = [
     "dep:trino-scene",
     "dep:trino-asset-pipeline",
     "dep:trino-net",
+    "dep:trino-unity",
     "dep:pollster",
 ]
 
@@ -30,6 +31,8 @@ trino-runner-pc = { workspace = true, optional = true }
 trino-scene = { workspace = true, optional = true }
 trino-asset-pipeline = { workspace = true, optional = true }
 trino-net = { workspace = true, optional = true }
+# The Unity export's readers (issue #172): `.tuxb` and its canonical JSON.
+trino-unity = { workspace = true, optional = true }
 # The `pc_renderer` target's headless device (issue #121).
 pollster = { workspace = true, optional = true }
 

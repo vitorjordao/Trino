@@ -1,0 +1,218 @@
+{
+  "guid": "0df0967e6fece7fc7b2fa5ff9bd12e1a",
+  "importer": "NativeFormatImporter",
+  "kind": "materials",
+  "main": "2100000",
+  "materials": [
+    {
+      "custom_render_queue": -1,
+      "disabled_passes": ["MOTIONVECTORS"],
+      "double_sided_gi": false,
+      "file_id": "2100000",
+      "instancing": false,
+      "keywords": [],
+      "name": "UrpUnlitFlat",
+      "properties": [
+        {
+          "dimension": "2d",
+          "flags": ["main_texture"],
+          "name": "_BaseMap",
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null,
+          "type": "texture"
+        },
+        {
+          "flags": ["main_color"],
+          "name": "_BaseColor",
+          "type": "color",
+          "value": [0.199999958, 0.8, 0.399999976, 1]
+        },
+        {
+          "flags": [],
+          "max": 1,
+          "min": 0,
+          "name": "_Cutoff",
+          "type": "range",
+          "value": 0.5
+        },
+        {
+          "flags": [],
+          "name": "_Surface",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": [],
+          "name": "_Blend",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": [],
+          "name": "_Cull",
+          "type": "float",
+          "value": 2
+        },
+        {
+          "flags": [],
+          "name": "_AlphaClip",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_BlendOp",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_SrcBlend",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_DstBlend",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_SrcBlendAlpha",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_DstBlendAlpha",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_ZWrite",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_AlphaToMask",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_AddPrecomputedVelocity",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_XRMotionVectorsPass",
+          "type": "float",
+          "value": 1
+        },
+        {
+          "flags": [],
+          "name": "_QueueOffset",
+          "type": "float",
+          "value": 0
+        },
+        {
+          "dimension": "2d",
+          "flags": ["hide_in_inspector"],
+          "name": "_MainTex",
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null,
+          "type": "texture"
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_Color",
+          "type": "color",
+          "value": [0.199999928, 0.8, 0.399999946, 1]
+        },
+        {
+          "flags": ["hide_in_inspector"],
+          "name": "_SampleGI",
+          "type": "float",
+          "value": 0
+        }
+      ],
+      "render_queue": 2000,
+      "shader": {
+        "name": "Universal Render Pipeline/Unlit",
+        "ref": {
+          "file_id": "4800000",
+          "guid": "650dd9526735d5b46b79224bc6e94025",
+          "type": "UnityEngine.Shader"
+        }
+      },
+      "state": {
+        "alpha_clip": false,
+        "cull": "back",
+        "cutoff": 0.5,
+        "dst_blend": "zero",
+        "dst_blend_alpha": "zero",
+        "src_blend": "one",
+        "src_blend_alpha": "one",
+        "z_test": null,
+        "z_write": true
+      },
+      "tags": [
+        {
+          "name": "RenderType",
+          "value": "Opaque"
+        }
+      ],
+      "urp": {
+        "base_color": [0.199999958, 0.8, 0.399999976, 1],
+        "base_map": {
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": null
+        },
+        "blend": "alpha",
+        "bump_scale": null,
+        "double_sided": false,
+        "emission": false,
+        "emission_color": null,
+        "emission_map": null,
+        "metallic": null,
+        "metallic_gloss_map": null,
+        "normal_map": null,
+        "occlusion_map": null,
+        "occlusion_strength": null,
+        "queue_offset": 0,
+        "receive_shadows": null,
+        "smoothness": null,
+        "surface": "opaque"
+      }
+    }
+  ],
+  "path": "Assets/Materials/UrpUnlitFlat.mat",
+  "scriptable_objects": [
+    {
+      "fields": [
+        {
+          "kind": "int",
+          "name": "version",
+          "type": "int",
+          "value": 10
+        }
+      ],
+      "file_id": "8409188464370705566",
+      "name": "",
+      "script": {
+        "assembly": "Unity.RenderPipelines.Universal.Editor",
+        "class": "UnityEditor.Rendering.Universal.AssetVersion",
+        "file_id": "11500000",
+        "guid": "d0353a89b1f911e48b9e16bdc9f2e058",
+        "path": "Packages/com.unity.render-pipelines.universal/Editor/AssetVersion.cs"
+      }
+    }
+  ]
+}

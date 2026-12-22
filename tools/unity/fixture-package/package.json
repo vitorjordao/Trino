@@ -1,0 +1,7 @@
+{
+  "name": "com.trino.fixture-art",
+  "version": "1.0.0",
+  "displayName": "Trino Fixture Art",
+  "description": "One texture that lives outside the fixture project, so its asset path (Packages/...) is not where its file is, like a texture of a registry package. Used by tools/unity/fixture only.",
+  "unity": "6000.0"
+}

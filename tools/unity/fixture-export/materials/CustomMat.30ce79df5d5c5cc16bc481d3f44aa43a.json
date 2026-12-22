@@ -1,0 +1,98 @@
+{
+  "guid": "30ce79df5d5c5cc16bc481d3f44aa43a",
+  "importer": "NativeFormatImporter",
+  "kind": "materials",
+  "main": "2100000",
+  "materials": [
+    {
+      "custom_render_queue": -1,
+      "disabled_passes": [],
+      "double_sided_gi": false,
+      "file_id": "2100000",
+      "instancing": false,
+      "keywords": [],
+      "name": "CustomMat",
+      "properties": [
+        {
+          "flags": ["main_color"],
+          "name": "_Tint",
+          "type": "color",
+          "value": [0.8, 0.299999982, 0.6, 1]
+        },
+        {
+          "dimension": "2d",
+          "flags": ["main_texture"],
+          "name": "_Albedo",
+          "offset": [0, 0],
+          "scale": [1, 1],
+          "texture": {
+            "file_id": "2800000",
+            "guid": "0c9d54ea071845291ace9f05f6eb7cd1",
+            "type": "UnityEngine.Texture2D"
+          },
+          "type": "texture"
+        },
+        {
+          "flags": [],
+          "max": 1,
+          "min": 0,
+          "name": "_Gloss",
+          "type": "range",
+          "value": 0.65
+        },
+        {
+          "flags": [],
+          "name": "_Scale",
+          "type": "float",
+          "value": 3
+        },
+        {
+          "flags": [],
+          "name": "_OffsetVec",
+          "type": "vector",
+          "value": [1, 2, 3, 4]
+        },
+        {
+          "flags": [],
+          "name": "_ModeInt",
+          "type": "int",
+          "value": 5
+        },
+        {
+          "flags": [],
+          "name": "_Cull",
+          "type": "float",
+          "value": 2
+        },
+        {
+          "flags": [],
+          "name": "_ZWrite",
+          "type": "float",
+          "value": 1
+        }
+      ],
+      "render_queue": 2000,
+      "shader": {
+        "name": "TrinoFixture/SimpleCustom",
+        "ref": {
+          "file_id": "4800000",
+          "guid": "92ec88e5662c6e7828674d997587aaaa",
+          "type": "UnityEngine.Shader"
+        }
+      },
+      "state": {
+        "alpha_clip": null,
+        "cull": "back",
+        "cutoff": null,
+        "dst_blend": null,
+        "dst_blend_alpha": null,
+        "src_blend": null,
+        "src_blend_alpha": null,
+        "z_test": null,
+        "z_write": true
+      },
+      "tags": []
+    }
+  ],
+  "path": "Assets/Materials/CustomMat.mat"
+}

@@ -41,12 +41,12 @@ code translates, and how far the result is from the original.
 | In your Unity project | In Trino | State |
 |---|---|---|
 | Pure C# rules (no `Transform`, no `Time`) and their EditMode tests | Rust modules and `#[test]` | **Today** |
-| Scenes and prefabs | `scenes/*.scene.ron`, `prefabs/*.prefab.ron` | **Not yet** as a tool ([#172](https://github.com/vitorjordao/Trino/issues/172), [#173](https://github.com/vitorjordao/Trino/issues/173)); **by hand** for small scenes |
+| Scenes and prefabs | `scenes/*.scene.ron`, `prefabs/*.prefab.ron` | **Today** out of Unity, as a neutral export (step 3.2); into Trino's files is **not yet** as a tool ([#173](https://github.com/vitorjordao/Trino/issues/173)); **by hand** for small scenes |
 | Inspector fields on scene objects | `props` on the entity: a kind and typed fields, references to other entities | **Today**, by hand in the RON ([#174](https://github.com/vitorjordao/Trino/issues/174)); the Inspector is **not yet** ([#175](https://github.com/vitorjordao/Trino/issues/175)) |
 | FBX models | glTF baked to TMDL | **Today**, one material per model ([#177](https://github.com/vitorjordao/Trino/issues/177)); set `mirror_x = true` in the manifest so glTF matches the left-handed world |
 | Skinned characters | Rigid skeleton, or smooth skinning with 2 weights | **Today** up to 32 joints; more is **not yet** ([#178](https://github.com/vitorjordao/Trino/issues/178)) |
 | Animator Controllers | `assets/anim/*.anim.ron` graphs | **By hand** |
-| Humanoid clips | Clips of the model's own skeleton | **By hand**: sample the bones in Unity (step 3.4) |
+| Humanoid clips | Clips of the model's own skeleton | The Unity export samples every bone (step 3.2); into the model's clips is **not yet** as a tool ([#173](https://github.com/vitorjordao/Trino/issues/173)) |
 | Bones moved from code, arm IK | Foot IK only | **Not yet** ([#179](https://github.com/vitorjordao/Trino/issues/179)) |
 | URP Lit / Unlit materials | `*.material.ron` | **Today**, lit per vertex; per-pixel linear light is **not yet** ([#185](https://github.com/vitorjordao/Trino/issues/185)) |
 | Custom shaders, Shader Graph | Material fields, or baked textures | **By hand**, case by case (step 3.5) |
@@ -184,12 +184,32 @@ rot = degrees(a, b, c)
 The saved scene is the reference, not the editor script that generated it: a generated
 scene has usually been fixed by hand since.
 
-**Not yet:** the path is a pair of tools. A Unity Editor script exports, in batch mode,
-what only the Editor can resolve (prefab instances with their overrides, meshes built
-from code, clips, every serialized field) into a neutral format
-([#172](https://github.com/vitorjordao/Trino/issues/172)). `cargo xtask unity import`
-turns that into scenes, prefabs, models, materials and clips, and audits the result
-([#173](https://github.com/vitorjordao/Trino/issues/173)).
+The path is a pair of tools, and the first one exists.
+
+**Today:** the Unity exporter (`tools/unity/exporter/`, a package you add to the Unity
+project by path) writes, in batch mode, what only the Editor can resolve: prefab
+instances expanded with their overrides, meshes built from code, Humanoid clips sampled
+per bone, every serialized field, materials, textures, audio and the project settings.
+The result is a neutral folder of canonical JSON and binaries that repeats byte for
+byte ([EXPORT_FORMAT.md](EXPORT_FORMAT.md)):
+
+```
+Unity -batchmode -projectPath /abs/path/to/UnityProject \
+      -executeMethod Trino.UnityExport.Exporter.Run \
+      -trinoExportOut /abs/path/to/export -quit -logFile /abs/path/to/export.log
+cargo xtask unity check-export /abs/path/to/export
+```
+
+`check-export` reads the export without Unity and holds it to the format: every
+reference resolves, every world matrix is its parent's times its local one, every mesh
+and clip has the counts its document says. Install, options and troubleshooting are in
+[tools/unity/README.md](../../tools/unity/README.md).
+
+**Not yet:** `cargo xtask unity import` turns that export into scenes, prefabs, models,
+materials and clips, and audits the result
+([#173](https://github.com/vitorjordao/Trino/issues/173)). Until then the export is the
+data your own converter reads: it is plain JSON, and the `trino-unity` crate
+(`crates/unity`) reads it for you.
 
 Why not read the `.unity` YAML directly: it works for a flat scene of imported models. It
 does not for prefab overrides (a list of property paths against another file), for
@@ -226,16 +246,18 @@ Limits to plan for:
 |---|---|---|
 | Several materials on one mesh | One texture and one material per model | Split the mesh per material ([#177](https://github.com/vitorjordao/Trino/issues/177)) |
 | 4 bone weights, any bone count | 32 joints; each vertex follows one, or 2 with `skinning = "smooth"` | Reduce the rig, or wait for the PC/Web tier ([#178](https://github.com/vitorjordao/Trino/issues/178)) |
-| Meshes built from code in the Editor | Nothing reads them | Export them from Unity as geometry ([#172](https://github.com/vitorjordao/Trino/issues/172)) |
+| Meshes built from code in the Editor | Nothing reads them | The Unity export holds them as geometry (step 3.2); into a model is **not yet** ([#173](https://github.com/vitorjordao/Trino/issues/173)) |
 | Empties used as sockets | Lost at the bake | Keep their offsets in a table ([#180](https://github.com/vitorjordao/Trino/issues/180)) |
 | Blend shapes | None | Bake to clips, or drop |
 
 ### 3.4 Animation
 
 - **Clips** travel in the model's `.glb`. A Unity **Humanoid** clip is stored as muscle
-  curves that only Unity evaluates: sample every bone's local transform per frame in the
-  Editor (`AnimationMode.SampleAnimationClip`) and export that. The skeleton is the same,
-  so there is no retargeting.
+  curves that only Unity evaluates: every bone's local transform has to be sampled per
+  frame in the Editor. The Unity export (step 3.2) does that for each clip an Animator
+  plays on a rig (`samples` in its clip documents, [EXPORT_FORMAT.md](EXPORT_FORMAT.md)
+  §8.2); into a `.glb` is **not yet** ([#173](https://github.com/vitorjordao/Trino/issues/173)).
+  The skeleton is the same, so there is no retargeting.
 - **Animator Controllers** become animation graphs (`assets/anim/<name>.anim.ron`):
   states, parameters, transitions, 1D and 2D blends, layers with masks, clip events.
   Rewrite them by hand and run `cargo trino anim check`. A controller that is only a
@@ -441,6 +463,9 @@ props: Some((
   whose key has another type in another scene.
 - Nested structs, enums and `UnityEvent`s are not a field type: use one field per member,
   an int for an enum, and a game-side table for events.
+- **From a Unity project:** the Unity export (step 3.2) already holds every serialized
+  field of every component, with its references resolved. Read the values from there
+  instead of writing an Editor script per game.
 
 ## 4. Port the code
 

@@ -1,0 +1,383 @@
+{
+  "guid": "807944a41c5bf8a4fb4e3d21756cd479",
+  "importer": "PrefabImporter",
+  "kind": "prefabs",
+  "main": "5363172586114409648",
+  "objects": [
+    {
+      "id": "5363172586114409648",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "SkinCases",
+      "parent": null,
+      "path": "SkinCases",
+      "world": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "id": "2481362391792558827",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "Skeleton",
+      "parent": "5363172586114409648",
+      "path": "SkinCases/Skeleton",
+      "world": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "id": "4018175421164276008",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "Bone0",
+      "parent": "2481362391792558827",
+      "path": "SkinCases/Skeleton/Bone0",
+      "world": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "id": "6325164764506621582",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0.2, 0.1, 0]
+      },
+      "name": "Bone1",
+      "parent": "2481362391792558827",
+      "path": "SkinCases/Skeleton/Bone1",
+      "world": [1, 0, 0, 0.2, 0, 1, 0, 0.1, 0, 0, 1, 0]
+    },
+    {
+      "id": "2270137149330249917",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0.4, 0.2, 0]
+      },
+      "name": "Bone2",
+      "parent": "2481362391792558827",
+      "path": "SkinCases/Skeleton/Bone2",
+      "world": [1, 0, 0, 0.4, 0, 1, 0, 0.2, 0, 0, 1, 0]
+    },
+    {
+      "id": "1688732671087660426",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0.6, 0.3, 0]
+      },
+      "name": "Bone3",
+      "parent": "2481362391792558827",
+      "path": "SkinCases/Skeleton/Bone3",
+      "world": [1, 0, 0, 0.6, 0, 1, 0, 0.3, 0, 0, 1, 0]
+    },
+    {
+      "id": "599158446229497",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0.8, 0.4, 0]
+      },
+      "name": "Bone4",
+      "parent": "2481362391792558827",
+      "path": "SkinCases/Skeleton/Bone4",
+      "world": [1, 0, 0, 0.8, 0, 1, 0, 0.4, 0, 0, 1, 0]
+    },
+    {
+      "id": "2250638444830946924",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [1, 0.5, 0]
+      },
+      "name": "Bone5",
+      "parent": "2481362391792558827",
+      "path": "SkinCases/Skeleton/Bone5",
+      "world": [1, 0, 0, 1, 0, 1, 0, 0.5, 0, 0, 1, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "8302835572223305266",
+          "kind": "skinned_mesh_renderer",
+          "props": {
+            "blend_shape_weights": [],
+            "bones": [
+              {
+                "object": "4018175421164276008",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "6325164764506621582",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "2270137149330249917",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "1688732671087660426",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "599158446229497",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "2250638444830946924",
+                "type": "UnityEngine.Transform"
+              }
+            ],
+            "bounds_local": {
+              "center": [0.5, 0.5, 0],
+              "extents": [0.5, 0.5, 0]
+            },
+            "bounds_world": {
+              "center": [0.5, 0.5, 0],
+              "extents": [0.5, 0.5, 0]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "2100000",
+                "guid": "0df0967e6fece7fc7b2fa5ff9bd12e1a",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "mesh": {
+              "file_id": "4300000",
+              "guid": "e4aca784352a16d5393acc5423b90481",
+              "type": "UnityEngine.Mesh"
+            },
+            "quality": 0,
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "root_bone": {
+              "object": "4018175421164276008",
+              "type": "UnityEngine.Transform"
+            },
+            "sorting_layer_id": 0,
+            "sorting_order": 0,
+            "update_when_offscreen": false
+          },
+          "type": "UnityEngine.SkinnedMeshRenderer"
+        }
+      ],
+      "id": "885164362763461823",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [0, 0, 0]
+      },
+      "name": "SkinMany",
+      "parent": "5363172586114409648",
+      "path": "SkinCases/SkinMany",
+      "world": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "2623790629376508251",
+          "kind": "skinned_mesh_renderer",
+          "props": {
+            "blend_shape_weights": [],
+            "bones": [
+              {
+                "object": "4018175421164276008",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "6325164764506621582",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "2270137149330249917",
+                "type": "UnityEngine.Transform"
+              },
+              {
+                "object": "1688732671087660426",
+                "type": "UnityEngine.Transform"
+              }
+            ],
+            "bounds_local": {
+              "center": [0.5, 0.5, 0],
+              "extents": [0.5, 0.5, 0]
+            },
+            "bounds_world": {
+              "center": [0.5, 0.5, 0],
+              "extents": [0.5, 0.5, 0]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "2100000",
+                "guid": "0df0967e6fece7fc7b2fa5ff9bd12e1a",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "mesh": {
+              "file_id": "6674703427932019443",
+              "guid": "e4aca784352a16d5393acc5423b90481",
+              "type": "UnityEngine.Mesh"
+            },
+            "quality": 0,
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "root_bone": {
+              "object": "4018175421164276008",
+              "type": "UnityEngine.Transform"
+            },
+            "sorting_layer_id": 0,
+            "sorting_order": 0,
+            "update_when_offscreen": false
+          },
+          "type": "UnityEngine.SkinnedMeshRenderer"
+        }
+      ],
+      "id": "7681984754935524112",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [1, 0, 0]
+      },
+      "name": "SkinUnweighted",
+      "parent": "5363172586114409648",
+      "path": "SkinCases/SkinUnweighted",
+      "world": [1, 0, 0, 1, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "8298413889855712059",
+          "kind": "skinned_mesh_renderer",
+          "props": {
+            "blend_shape_weights": [40, 0],
+            "bones": [
+              {
+                "object": "4018175421164276008",
+                "type": "UnityEngine.Transform"
+              }
+            ],
+            "bounds_local": {
+              "center": [0.5, 0.6, 0],
+              "extents": [0.5, 0.6, 0]
+            },
+            "bounds_world": {
+              "center": [0.5, 0.6, 0],
+              "extents": [0.5, 0.6, 0]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "2100000",
+                "guid": "0df0967e6fece7fc7b2fa5ff9bd12e1a",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "mesh": {
+              "file_id": "-2532217045181462984",
+              "guid": "e4aca784352a16d5393acc5423b90481",
+              "type": "UnityEngine.Mesh"
+            },
+            "quality": 0,
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "root_bone": {
+              "object": "4018175421164276008",
+              "type": "UnityEngine.Transform"
+            },
+            "sorting_layer_id": 0,
+            "sorting_order": 0,
+            "update_when_offscreen": false
+          },
+          "type": "UnityEngine.SkinnedMeshRenderer"
+        }
+      ],
+      "id": "1524504051794008249",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [2, 0, 0]
+      },
+      "name": "SkinBlend",
+      "parent": "5363172586114409648",
+      "path": "SkinCases/SkinBlend",
+      "world": [1, 0, 0, 2, 0, 1, 0, 0, 0, 0, 1, 0]
+    },
+    {
+      "components": [
+        {
+          "id": "9175428956221160833",
+          "kind": "mesh_filter",
+          "props": {
+            "mesh": {
+              "file_id": "3411079266381695385",
+              "guid": "e4aca784352a16d5393acc5423b90481",
+              "type": "UnityEngine.Mesh"
+            }
+          },
+          "type": "UnityEngine.MeshFilter"
+        },
+        {
+          "id": "3474528600481466558",
+          "kind": "mesh_renderer",
+          "props": {
+            "bounds_local": {
+              "center": [0.5, 0.5, 0],
+              "extents": [0.5, 0.5, 0]
+            },
+            "bounds_world": {
+              "center": [4.5, 0.5, 0],
+              "extents": [0.5, 0.5, 0]
+            },
+            "cast_shadows": "on",
+            "light_probes": "blend_probes",
+            "lightmap_index": -1,
+            "lightmap_scale_offset": [1, 1, 0, 0],
+            "materials": [
+              {
+                "file_id": "2100000",
+                "guid": "0df0967e6fece7fc7b2fa5ff9bd12e1a",
+                "type": "UnityEngine.Material"
+              }
+            ],
+            "receive_shadows": true,
+            "reflection_probes": "blend_probes",
+            "rendering_layer_mask": 1,
+            "sorting_layer_id": 0,
+            "sorting_order": 0
+          },
+          "type": "UnityEngine.MeshRenderer"
+        }
+      ],
+      "id": "8928060828998368386",
+      "local": {
+        "r": [0, 0, 0, 1],
+        "s": [1, 1, 1],
+        "t": [4, 0, 0]
+      },
+      "name": "Index32",
+      "parent": "5363172586114409648",
+      "path": "SkinCases/Index32",
+      "world": [1, 0, 0, 4, 0, 1, 0, 0, 0, 0, 1, 0]
+    }
+  ],
+  "path": "Assets/Cases/SkinCases.prefab"
+}

@@ -315,3 +315,24 @@ path = "fuzz_targets/ron_scene.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "tuxb"
+path = "fuzz_targets/tuxb.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "unity_json"
+path = "fuzz_targets/unity_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "unity_check"
+path = "fuzz_targets/unity_check.rs"
+test = false
+doc = false
+bench = false

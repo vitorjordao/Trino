@@ -1,0 +1,67 @@
+{
+  "controllers": [
+    {
+      "file_id": "9100000",
+      "layers": [
+        {
+          "avatar_mask": null,
+          "blending": "override",
+          "default_weight": 0,
+          "ik_pass": false,
+          "machine": {
+            "any_state_transitions": [],
+            "behaviours": [],
+            "default_state": "Walk",
+            "entry_transitions": [],
+            "exit_transitions": [],
+            "machines": [],
+            "name": "Base Layer",
+            "states": [
+              {
+                "behaviours": [],
+                "cycle_offset": 0,
+                "cycle_offset_parameter": "",
+                "foot_ik": false,
+                "mirror": false,
+                "mirror_parameter": "",
+                "motion": {
+                  "clip": {
+                    "file_id": "7400000",
+                    "guid": "7d0ce7ff0a61b6a7e91c6b8dc53bf774",
+                    "type": "UnityEngine.AnimationClip"
+                  }
+                },
+                "name": "Walk",
+                "position": [200, 60],
+                "speed": 1,
+                "speed_parameter": "",
+                "tag": "",
+                "time_parameter": "",
+                "transitions": [],
+                "write_defaults": true
+              }
+            ]
+          },
+          "name": "Base Layer",
+          "state_overrides": [],
+          "synced_layer": -1
+        }
+      ],
+      "name": "CaseHeroController",
+      "parameters": [
+        {
+          "default_bool": false,
+          "default_float": 0,
+          "default_int": 0,
+          "name": "SpeedParam",
+          "type": "float"
+        }
+      ]
+    }
+  ],
+  "guid": "56d9f9caff0c41d3685a61b79627f302",
+  "importer": "NativeFormatImporter",
+  "kind": "controllers",
+  "main": "9100000",
+  "path": "Assets/Cases/CaseHeroController.controller"
+}

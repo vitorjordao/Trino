@@ -1,0 +1,50 @@
+{
+  "guid": "746cbb1c27e27eee3a6779655c32e1c3",
+  "importer": "NativeFormatImporter",
+  "kind": "data",
+  "main": "11400000",
+  "path": "Assets/Data/ConfigA.asset",
+  "scriptable_objects": [
+    {
+      "fields": [
+        {
+          "kind": "string",
+          "name": "label",
+          "type": "string",
+          "value": "config_a"
+        },
+        {
+          "kind": "float",
+          "name": "speed",
+          "type": "float",
+          "value": 4.25
+        },
+        {
+          "kind": "int",
+          "name": "maxCount",
+          "type": "int",
+          "value": 8
+        },
+        {
+          "kind": "ref",
+          "name": "nextConfig",
+          "type": "PPtr<$FixtureConfig>",
+          "value": {
+            "file_id": "11400000",
+            "guid": "03d06f0eaeb5820089d7e6c000231328",
+            "type": "Trino.Fixture.FixtureConfig"
+          }
+        }
+      ],
+      "file_id": "11400000",
+      "name": "ConfigA",
+      "script": {
+        "assembly": "Assembly-CSharp",
+        "class": "Trino.Fixture.FixtureConfig",
+        "file_id": "11500000",
+        "guid": "2888e092af17cf9f694d591aa8669688",
+        "path": "Assets/Scripts/FixtureConfig.cs"
+      }
+    }
+  ]
+}

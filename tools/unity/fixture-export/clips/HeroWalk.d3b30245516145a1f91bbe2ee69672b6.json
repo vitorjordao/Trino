@@ -1,0 +1,61 @@
+{
+  "clips": [
+    {
+      "average_angular_speed": 4.09781942E-09,
+      "average_speed": [0.08297296, 2.38418579E-07, 1.74170423],
+      "curves": [],
+      "events": [
+        {
+          "float": 1,
+          "function": "OnFootstep",
+          "int": 2,
+          "object": null,
+          "string": "left_foot",
+          "time": 0.25
+        }
+      ],
+      "file_id": "7400000",
+      "frame_rate": 30,
+      "has_motion_curves": false,
+      "has_root_curves": true,
+      "human_motion": true,
+      "legacy": false,
+      "length": 0.5,
+      "loop": true,
+      "loop_pose": false,
+      "name": "HeroWalk",
+      "root": {
+        "height_from_feet": false,
+        "keep_original_orientation": false,
+        "keep_original_position_xz": false,
+        "keep_original_position_y": true,
+        "level": 0,
+        "loop_blend_orientation": false,
+        "loop_blend_position_xz": false,
+        "loop_blend_position_y": false,
+        "mirror": false,
+        "orientation_offset_y": 0
+      },
+      "samples": [
+        {
+          "data": "a4aa5bd7d7eec53f439391aa8de7b29c",
+          "frame_count": 16,
+          "joints": ["919132149155446097", "-7503230038738272311", "8457538191165566372", "-5613527774546395061", "-6388410015591531971", "-7545451118671082859", "-322931438109186259", "-930402457041534197", "-4103148813494540978", "-7002071288860004557", "-3404150813653493223", "-1397403000601116420", "7490881306816076643", "4993588696163750262", "-388998377375922614", "-7138724588829433543", "6205543073290232838", "371951982256697110", "-2242731802859224432", "7369815600767449915", "-6961849091475571112", "2823101284479849132", "8195749267114876629", "-4981099098036312086", "1733734251343083929", "-4218816509240089036", "4829421675912989883", "-6232019816502237803", "-4123751829566210288", "7876828315138356253", "7839332724354108903", "-4104263654118987965", "1422485615514664252", "8674629370293396738", "-4900186826084767585", "-3414905864548485706", "6156132522007398581", "6207629670054125519", "-9083565714617941431", "-1107778185899307225", "1814795632167556176"],
+          "missing_paths": [],
+          "rig": {
+            "file_id": "919132149155446097",
+            "guid": "6224cd65a8c07673e8e6c3b4f763342d",
+            "type": "UnityEngine.GameObject"
+          }
+        }
+      ],
+      "skipped_curves": 130,
+      "wrap_mode": "default"
+    }
+  ],
+  "guid": "d3b30245516145a1f91bbe2ee69672b6",
+  "importer": "NativeFormatImporter",
+  "kind": "clips",
+  "main": "7400000",
+  "path": "Assets/Animations/HeroWalk.anim"
+}

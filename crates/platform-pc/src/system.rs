@@ -335,10 +335,8 @@ impl PcPlatform {
         self.hw_tier = tier;
     }
 
-    /// The host publishes the input backend's state: support, a pending
-    /// rebind, the pad's name and every binding's label.
     /// The window's focus, for [`Platform::focused`]: a host says it each
-    /// frame ([`PcInput::focused`]).
+    /// frame ([`PcInput::take_focused`]).
     pub fn set_focused(&mut self, focused: bool) {
         self.unfocused = !focused;
     }
@@ -349,6 +347,8 @@ impl PcPlatform {
         self.touch_screen = present;
     }
 
+    /// The host publishes the input backend's state: support, a pending
+    /// rebind, the pad's name and every binding's label.
     pub fn publish_input(&mut self, input: &PcInput) {
         self.input = Some(input.info());
         self.pad_name = input.gamepad_name();

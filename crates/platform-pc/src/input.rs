@@ -630,6 +630,8 @@ pub struct PcInput {
     window_size: Option<(u32, u32)>,
     /// The window said it lost the keyboard.
     unfocused: bool,
+    /// The focus was lost and the game hasn't been told yet.
+    focus_lost: bool,
     #[cfg(feature = "gamepad")]
     gilrs: Option<gilrs::Gilrs>,
 }
@@ -1095,6 +1097,7 @@ impl PcInput {
             WindowEvent::Focused(focused) => {
                 self.unfocused = !focused;
                 if !focused {
+                    self.focus_lost = true;
                     self.release_all();
                 }
                 return false;
@@ -1149,9 +1152,11 @@ impl PcInput {
         }
     }
 
-    /// Does the window have the keyboard? `true` until it says otherwise.
-    pub fn focused(&self) -> bool {
-        !self.unfocused
+    /// Once a frame, for the game (`Platform::focused`): does the window
+    /// have the keyboard? `true` until it says otherwise. A loss since the
+    /// last call reads `false` once, even if the focus is already back.
+    pub fn take_focused(&mut self) -> bool {
+        !std::mem::take(&mut self.focus_lost) && !self.unfocused
     }
 
     /// Let go of every key and mouse button and cancel every finger, as a
@@ -1162,7 +1167,11 @@ impl PcInput {
         self.wasd = [false; 4];
         self.state.keys = Default::default();
         self.state.stick = Vec2::ZERO;
-        self.state.set_pointer_bits(0);
+        // A held button is cancelled, not released: no click.
+        if self.state.pointer_bits() != 0 {
+            self.state.set_pointer_bits(0);
+            self.state.set_pointer_cancelled(true);
+        }
         self.cancel_touches();
     }
 
@@ -1417,6 +1426,9 @@ impl Input for PcInput {
         let finger = self.touches.frame_into(&mut kb, |at, _| at);
         if self.from_touch {
             kb.set_pointer_from_touch(finger);
+            if self.touches.primary_cancelled() {
+                kb.set_pointer_cancelled(true);
+            }
         }
         self.seats.report(DeviceKind::Keyboard, 0, None, kb);
         let pads = core::mem::take(&mut self.pads_now);
@@ -1431,8 +1443,10 @@ impl Input for PcInput {
                 .report(DeviceKind::Gamepad, p.key, p.family, state);
         }
         self.pads_now = pads;
-        // The wheel is a per-frame delta; everything else is held state.
+        // The wheel is a per-frame delta and a cancelled press is told once;
+        // everything else is held state.
         self.state.wheel = 0.0;
+        self.state.set_pointer_cancelled(false);
         self.tapped.clear();
         *self.seats.finish()
     }
@@ -1748,7 +1762,7 @@ mod tests {
         let send = |input: &mut PcInput, event: WindowEvent| {
             input.handle_window_event_in(&event, |_, _| None, |_, _, _| None);
         };
-        assert!(input.focused());
+        assert!(input.take_focused());
         input.handle_key(KeyCode::KeyZ, true);
         input.handle_key(KeyCode::KeyD, true);
         input.handle_mouse_button(MouseButton::Right, true);
@@ -1756,15 +1770,41 @@ mod tests {
         let held = input.poll();
         assert!(held.is_down(Button::A) && held.stick.x == 1.0);
         send(&mut input, WindowEvent::Focused(false));
-        assert!(!input.focused());
+        assert!(!input.take_focused());
+        assert!(!input.take_focused(), "false until the focus is back");
         let s = input.poll();
         assert_eq!(s.button_bits(), 0);
         assert_eq!(s.stick, Vec2::ZERO);
         assert_eq!(s.keys, trino_core::KeySet::default());
-        assert_eq!(s.pointer_bits(), 0);
+        assert!(!s.pointer_down(PointerButton::Secondary));
+        assert!(s.pointer_cancelled(), "the held button did not click");
         assert_eq!(fingers(&s), [(1, Phase::Cancelled)]);
         send(&mut input, WindowEvent::Focused(true));
-        assert!(input.focused());
-        assert_eq!(input.poll().button_bits(), 0, "nothing comes back");
+        assert!(input.take_focused());
+        let s = input.poll();
+        assert_eq!(s.button_bits(), 0, "nothing comes back");
+        assert_eq!(s.pointer_bits(), 0, "told once");
+    }
+
+    /// Issue #199: a focus that leaves and returns between two frames (or
+    /// before the first) still reaches the game.
+    #[test]
+    fn a_focus_lost_between_two_frames_is_told_once() {
+        let mut input = PcInput::new();
+        let send = |input: &mut PcInput, focused: bool| {
+            let event = WindowEvent::Focused(focused);
+            input.handle_window_event_in(&event, |_, _| None, |_, _, _| None);
+        };
+        // Before the first frame.
+        send(&mut input, false);
+        send(&mut input, true);
+        assert!(!input.take_focused());
+        assert!(input.take_focused(), "once");
+        // Between two frames, with nothing held: no click to cancel.
+        send(&mut input, false);
+        send(&mut input, true);
+        assert!(!input.poll().pointer_cancelled());
+        assert!(!input.take_focused());
+        assert!(input.take_focused());
     }
 }

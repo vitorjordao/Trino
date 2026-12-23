@@ -588,7 +588,7 @@ impl WebHost {
         self.platform.density = trino_core::density::sanitize(ratio as f32);
         let at = self.input.shared.borrow().gesture_at_us;
         self.platform.gesture.note(at);
-        self.platform.focused = self.input.focused();
+        self.platform.focused = self.input.take_focused();
         self.platform.touch_screen |= self.input.has_touch();
     }
 
@@ -636,13 +636,18 @@ impl WebHost {
             .filter(|b| state.is_down(**b))
             .map(|b| format!("{b:?}"))
             .collect();
+        let cancelled = if state.pointer_cancelled() {
+            " cancelled"
+        } else {
+            ""
+        };
         let lost = if self.platform.focused {
             ""
         } else {
             " unfocused"
         };
         let summary = format!(
-            "{} stick={},{} pointer={}{lost}",
+            "{} stick={},{} pointer={}{cancelled}{lost}",
             held.join("+"),
             state.stick.x,
             state.stick.y,

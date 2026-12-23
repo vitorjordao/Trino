@@ -166,6 +166,10 @@ pub struct TouchTracker<P> {
     slots: [Option<Slot<P>>; TRACKED],
     len: usize,
     last_id: u32,
+    /// The id of the last frame's pointer finger (0: none; ids start at 1),
+    /// and whether this frame cancelled it.
+    primary: u32,
+    primary_cancelled: bool,
 }
 
 impl<P: Copy + PartialEq> Default for TouchTracker<P> {
@@ -180,6 +184,8 @@ impl<P: Copy + PartialEq> TouchTracker<P> {
             slots: [const { None }; TRACKED],
             len: 0,
             last_id: 0,
+            primary: 0,
+            primary_cancelled: false,
         }
     }
 
@@ -282,6 +288,14 @@ impl<P: Copy + PartialEq> TouchTracker<P> {
         }
     }
 
+    /// Did the last [`frame_into`](Self::frame_into) cancel the finger that
+    /// was the pointer? The backend then marks the input
+    /// ([`InputState::set_pointer_cancelled`]), even if another finger takes
+    /// the pointer over.
+    pub fn primary_cancelled(&self) -> bool {
+        self.primary_cancelled
+    }
+
     /// [`frame`](Self::frame) into a game's input: the fingers added to
     /// `state` (none where [`TOUCH_CAPACITY`] is 0), `map` giving each
     /// sample's place on the pictures. Returns the pointer's finger: the
@@ -292,10 +306,14 @@ impl<P: Copy + PartialEq> TouchTracker<P> {
         mut map: impl FnMut(P, &mut Option<u8>) -> TouchPoint,
     ) -> Option<TouchPoint> {
         let mut primary = None;
+        let was = self.primary;
+        let (mut now, mut cancelled) = (0, false);
         self.frame(|id, phase, sample, screen| {
             let at = map(sample, screen);
+            cancelled |= id == was && phase == TouchPhase::Cancelled;
             if primary.is_none() && phase.is_down() {
                 primary = Some(at);
+                now = id;
             }
             state.push_touch(Touch {
                 id,
@@ -304,6 +322,8 @@ impl<P: Copy + PartialEq> TouchTracker<P> {
                 screen: at.screen,
             });
         });
+        self.primary = now;
+        self.primary_cancelled = cancelled;
         primary
     }
 
@@ -376,6 +396,30 @@ mod tests {
         t.moved(1, 40);
         assert_eq!(frame(&mut t), [(1, Began, 10)]);
         assert_eq!(frame(&mut t), [(1, Moved, 40)]);
+    }
+
+    #[test]
+    fn only_a_cancelled_pointer_finger_is_reported() {
+        let mut t = TouchTracker::<i32>::new();
+        let poll = |t: &mut TouchTracker<i32>| {
+            let mut s = InputState::IDLE;
+            t.frame_into(&mut s, |_, _| TouchPoint::default());
+            t.primary_cancelled()
+        };
+        t.down(0, 1);
+        t.down(1, 2);
+        assert!(!poll(&mut t));
+        // The second finger is not the pointer.
+        t.cancel(1);
+        assert!(!poll(&mut t));
+        t.cancel(0);
+        assert!(poll(&mut t));
+        assert!(!poll(&mut t), "for one frame");
+        // A lifted pointer finger isn't cancelled.
+        t.down(0, 1);
+        assert!(!poll(&mut t));
+        t.up(0, 1);
+        assert!(!poll(&mut t));
     }
 
     #[test]

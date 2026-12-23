@@ -4,7 +4,8 @@
 // serves, runs the self-test page (`?selftest`) and waits for its verdict
 // in `globalThis.__trino` (written by trino-platform-web's glue.js), then
 // checks what only a browser can show: a save in localStorage survives a
-// reload, a click unlocks audio, keys and the mouse reach the game, several
+// reload, a click unlocks audio, keys and the mouse reach the game, a lost
+// focus is told and a game in a frame gets it back, several
 // fingers do at once (issue #199, Chromium and WebKit), and `open_url`
 // (issue #200) opens exactly one tab, on a click and not before. The
 // self-test's `audio codecs` step needs the audio context running: the
@@ -20,6 +21,7 @@
 
 import { chromium, firefox, webkit } from "playwright";
 import fs from "node:fs";
+import http from "node:http";
 import path from "node:path";
 
 const args = process.argv.slice(2);
@@ -41,6 +43,106 @@ const smoke = args.includes("--smoke");
 const page_query = opt("--page", null);
 const shot = opt("--shot", null);
 const timeoutMs = Number(process.env.TRINO_WEB_TIMEOUT || 900) * 1000;
+
+// Keep the value `__trino.info[key]` has and every one it takes from now on
+// (the page writes it only when it changes). Calling again starts over.
+const watch = (page, key) =>
+  page.evaluate((key) => {
+    const info = globalThis.__trino.info;
+    globalThis.__history ||= {};
+    if (globalThis.__history[key]) {
+      globalThis.__history[key].splice(0, Infinity, info[key]);
+      return;
+    }
+    const log = (globalThis.__history[key] = [info[key]]);
+    let value = info[key];
+    Object.defineProperty(info, key, {
+      configurable: true,
+      enumerable: true,
+      get: () => value,
+      set: (v) => {
+        value = v;
+        log.push(v);
+      },
+    });
+  }, key);
+const history = (page, key) => page.evaluate((key) => globalThis.__history[key], key);
+// The first value since `watch` that matches, "" after 15 s without one.
+const until = async (page, key, pattern) => {
+  try {
+    const found = await page.waitForFunction(
+      ([key, pattern]) => globalThis.__history[key].find((l) => new RegExp(pattern).test(l)) || null,
+      [key, pattern.source],
+      { timeout: 15000, polling: 50 },
+    );
+    return await found.jsonValue();
+  } catch {
+    return "";
+  }
+};
+
+// Events in one task, so no frame runs between them.
+const blurAndFocus = () => {
+  window.dispatchEvent(new Event("blur"));
+  window.dispatchEvent(new Event("focus"));
+};
+const hideAndShow = () => {
+  for (const state of ["hidden", "visible"]) {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }
+  delete document.visibilityState;
+};
+
+// A game embedded in another site's page, touched with a finger (issue
+// #199): the frame starts without the keyboard, and the game must read it
+// back, or a game that pauses on a lost focus never resumes. The mouse too:
+// Firefox gives a frame the focus back on the document alone. Returns what
+// went wrong.
+async function frameCheck(browser, url) {
+  const bad = [];
+  const context = await browser.newContext({ viewport: { width: 800, height: 600 }, hasTouch: true });
+  // A real server for the outer page, under the other loopback name: another
+  // site, and Chromium's local network checks block a frame of this machine
+  // inside a page that `context.route` made up.
+  const site = http.createServer((_, response) => {
+    response.writeHead(200, { "content-type": "text/html" });
+    response.end(
+      `<!doctype html><body style="margin:0"><input id="out" style="display:block;height:30px">` +
+        `<iframe src="${url}" style="width:640px;height:480px;border:0"></iframe>`,
+    );
+  });
+  await new Promise((listening) => site.listen(0, "127.0.0.1", listening));
+  const name = new URL(url).hostname === "localhost" ? "127.0.0.1" : "localhost";
+  const page = await context.newPage();
+  await page.goto(`http://${name}:${site.address().port}/`);
+  await page.locator("iframe").waitFor();
+  const frame = await (await page.locator("iframe").elementHandle()).contentFrame();
+  await frame.waitForFunction(() => globalThis.__trino && globalThis.__trino.info.frames > 5, null, {
+    timeout: 120000,
+  });
+  await watch(frame, "input");
+  const reads = async (pattern, what) => {
+    if (!(await until(frame, "input", pattern))) bad.push(what);
+  };
+  const box = await page.locator("iframe").boundingBox();
+  for (const [how, press] of [
+    ["a finger", () => page.touchscreen.tap(box.x + 200, box.y + 150)],
+    ["the mouse", () => page.mouse.click(box.x + 200, box.y + 150)],
+  ]) {
+    await watch(frame, "input");
+    await page.click("#out");
+    await reads(/ unfocused$/, `the frame kept the focus before ${how}`);
+    // Let the loss be told before looking for the focus again.
+    await page.waitForTimeout(200);
+    await watch(frame, "input");
+    await press();
+    await reads(/pointer=[0-9,a-z]+( cancelled)?$/, `${how} did not give the game in a frame the focus`);
+  }
+  await context.close();
+  site.close();
+  return bad;
+}
 
 // Several fingers (issue #199), on a touch screen of two physical pixels per
 // CSS pixel. Chromium takes real touches through the DevTools protocol.
@@ -69,6 +171,12 @@ async function touchCheck(browser, run, url) {
   // Every finger held, by the harness's own name for it.
   const held = new Map();
   const send = async (type, changed) => {
+    if (cdp && type === "touchcancel") {
+      // CDP cancels every finger at once.
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
+      held.clear();
+      return;
+    }
     if (cdp) {
       // A release names the fingers that lift; a move, every finger held.
       for (const f of changed) {
@@ -88,7 +196,7 @@ async function touchCheck(browser, run, url) {
       return;
     }
     for (const f of changed) {
-      if (type === "touchend") held.delete(f.id);
+      if (type === "touchend" || type === "touchcancel") held.delete(f.id);
       else held.set(f.id, f);
     }
     await dispatch(type, changed, [...held.values()]);
@@ -203,6 +311,13 @@ async function touchCheck(browser, run, url) {
   }, a);
   await seen(/4:Began@/, "a tap's beginning");
   await seen(/4:Ended@/, "a tap's end");
+  // The system takes the finger (`touchcancel`): no release to click with.
+  await send("touchstart", [a]);
+  await seen(/5:Began@/, "a finger to cancel");
+  await watch(page, "input");
+  await send("touchcancel", [a]);
+  await seen(/5:Cancelled@/, "touchcancel cancels the finger");
+  if (!(await until(page, "input", / cancelled/))) bad.push("touchcancel let go as a click");
   // The mouse takes the pointer back.
   await pointerAt(b.x, b.y);
   await seen(/^Mouse$/, "the mouse is the pointer's source again");
@@ -459,10 +574,31 @@ for (const run of plan) {
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await focusState("^ stick=0,0 pointer=[0-9,a-z]+$");
       await page.keyboard.up("KeyZ");
+      // A loss that is over before the next frame still reaches the game: no
+      // frame runs while a page is hidden.
+      await watch(page, "input");
+      for (const [what, lose] of [
+        ["a blur", blurAndFocus],
+        ["a hidden page", hideAndShow],
+      ]) {
+        await watch(page, "input");
+        await page.evaluate(lose);
+        if (!(await until(page, "input", / unfocused$/))) extra.push(`focus: ${what} between two frames never read`);
+        await focusState("^ stick=0,0 pointer=[0-9,a-z]+$");
+      }
+      // A held mouse button is cancelled, not released.
+      await page.mouse.down();
+      await page.waitForTimeout(200);
+      await watch(page, "input");
+      await page.evaluate(blurAndFocus);
+      if (!(await until(page, "input", / cancelled/))) extra.push("focus: a held button let go as a click");
+      await page.mouse.up();
 
-      // 6) Several fingers at once.
+      // 6) The focus of a game in another page's frame.
+      extra.push(...(await frameCheck(browser, `${base}?${game}backend=${run.backend}`)));
+
+      // 7) Several fingers at once.
       if (run.browser !== "firefox") {
-        const game = smoke ? "" : "game=castle64&";
         const touch = await touchCheck(browser, run, `${base}?${game}backend=${run.backend}`);
         r.touches = touch.log;
         if (touch.bad.length) extra.push(`touch: ${touch.bad.join(", ")} (${touch.log.join(" | ")})`);

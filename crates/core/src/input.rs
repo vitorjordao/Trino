@@ -40,6 +40,10 @@ use crate::touch::{PointerSource, TOUCH_CAPACITY, Touch, TouchPoint};
 /// nothing.
 const TOUCH_LEN: u8 = 0x07;
 const TOUCH_POINTER: u8 = 0x80;
+/// In `pointer_buttons`, above the [`PointerButton`] bits, so it travels
+/// with them: into a recording, across the net and through
+/// [`InputState::merge`].
+const POINTER_CANCELLED: u8 = 0x80;
 
 /// A digital button. Discriminants are bit positions in [`InputState`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -679,6 +683,25 @@ impl InputState {
         self.pointer_down(button) && !prev.pointer_down(button)
     }
 
+    /// The pointer's press was taken away, not let go: its finger was
+    /// cancelled, or the focus was lost with a button held. True for that one
+    /// frame. A release in it is not a click: the engine's UI drops what was
+    /// pressed, and a game that clicks on release asks here first.
+    #[inline]
+    pub fn pointer_cancelled(&self) -> bool {
+        self.pointer_buttons & POINTER_CANCELLED != 0
+    }
+
+    /// Backends call this, for the one frame.
+    #[inline]
+    pub fn set_pointer_cancelled(&mut self, cancelled: bool) {
+        if cancelled {
+            self.pointer_buttons |= POINTER_CANCELLED;
+        } else {
+            self.pointer_buttons &= !POINTER_CANCELLED;
+        }
+    }
+
     /// Pointer button released this frame (up now, down in `prev`).
     #[inline]
     pub fn pointer_released(&self, prev: &InputState, button: PointerButton) -> bool {
@@ -819,7 +842,8 @@ impl InputState {
         self.buttons = bits;
     }
 
-    /// The held pointer buttons as a bit mask (bit `b as u8`).
+    /// The held pointer buttons as a bit mask (bit `b as u8`; bit 7 is
+    /// [`pointer_cancelled`](Self::pointer_cancelled)).
     #[inline]
     pub const fn pointer_bits(&self) -> u8 {
         self.pointer_buttons
@@ -906,6 +930,36 @@ mod tests {
         assert!(!s.is_down(Button::B));
         s.set(Button::A, false);
         assert!(!s.is_down(Button::A));
+    }
+
+    #[test]
+    fn a_cancelled_press_is_a_flag_beside_the_buttons() {
+        let mut held = InputState::IDLE;
+        held.set_pointer_button(PointerButton::Primary, true);
+        let mut lost = InputState::IDLE;
+        lost.set_pointer_cancelled(true);
+        assert!(lost.pointer_cancelled() && !held.pointer_cancelled());
+        assert!(lost.pointer_released(&held, PointerButton::Primary));
+        for b in [
+            PointerButton::Primary,
+            PointerButton::Secondary,
+            PointerButton::Middle,
+        ] {
+            assert!(!lost.pointer_down(b), "{b:?}");
+        }
+        // It crosses a merge and the net with the buttons.
+        let mut merged = InputState::IDLE;
+        merged.merge(&lost);
+        assert!(merged.pointer_cancelled());
+        let extras = crate::netpad::NetExtras {
+            keys: false,
+            pointer: true,
+        };
+        let sent = crate::netpad::NetInput::from_input(&lost, extras, (320, 240));
+        let got = crate::netpad::NetInput::from_bytes(sent.to_bytes()).to_input((320, 240));
+        assert!(got.pointer_cancelled());
+        lost.set_pointer_cancelled(false);
+        assert_eq!(lost, InputState::IDLE);
     }
 
     #[test]

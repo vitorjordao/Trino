@@ -4,8 +4,12 @@
 //! a texture past the N64's TMEM.
 
 use trino_core::ui::{Anchor, NONE, NodeKind, Nodes, Scaling, Size, Theme, UiNode, UiScreen};
-use trino_core::{Caps, Color, Insets, Renderer, Screen, Ui, UiEnv};
-use trino_platform_pc::{PcRenderer, SimProfile};
+use trino_core::{
+    Caps, Color, Input, InputState, Insets, Renderer, Screen, TouchPoint, Ui, UiEnv, Vec2,
+};
+use trino_platform_pc::{PcInput, PcRenderer, SimProfile};
+use winit::dpi::PhysicalPosition;
+use winit::event::{DeviceId, MouseButton, Touch, TouchPhase, WindowEvent};
 
 fn headless(profile: SimProfile) -> Option<PcRenderer> {
     match pollster::block_on(PcRenderer::new_headless(profile)) {
@@ -150,4 +154,100 @@ fn safe_areas_follow_the_profile_and_an_override() {
         };
         assert_eq!(r.safe_area(Screen::Top), Insets::ZERO, "{profile:?}");
     }
+}
+
+fn finger(input: &mut PcInput, phase: TouchPhase, at: Vec2) {
+    let event = Touch {
+        device_id: DeviceId::dummy(),
+        phase,
+        location: PhysicalPosition::new(f64::from(at.x), f64::from(at.y)),
+        force: None,
+        id: 0,
+    };
+    input.handle_touch(&event, |x, y, _| {
+        Some(TouchPoint {
+            position: Vec2::new(x as f32, y as f32),
+            screen: 0,
+            inside: true,
+        })
+    });
+}
+
+fn window(input: &mut PcInput, event: WindowEvent) {
+    input.handle_window_event_in(&event, |_, _| None, |_, _, _| None);
+}
+
+/// Issue #199: the PC's input and the engine's UI together. What takes a
+/// press away never clicks; letting go does.
+#[test]
+fn a_press_the_window_takes_away_clicks_no_button() {
+    let nodes = [
+        UiNode {
+            end: 2,
+            size: (Size::Fill, Size::Fill),
+            ..UiNode::DEFAULT
+        },
+        UiNode {
+            kind: NodeKind::Button,
+            parent: 0,
+            end: 2,
+            id: "quit",
+            action: "quit",
+            anchor: Anchor::TopLeft,
+            size: (Size::Px(80), Size::Px(16)),
+            ..UiNode::DEFAULT
+        },
+    ];
+    let s = screen(&nodes);
+    let mut ui: Box<Ui<8>> = Box::new(Ui::new());
+    let mut prev = InputState::IDLE;
+    let mut poll = |input: &mut PcInput| {
+        let now = input.poll();
+        let clicked = ui.update(&s, &now, &prev, 1.0 / 60.0).clicked().is_some();
+        prev = now;
+        clicked
+    };
+    let at = Vec2::new(10.0, 8.0);
+    let mut input = PcInput::new();
+    input.window_resized(320, 240);
+
+    // The mouse.
+    input.handle_pointer(Some(at));
+    assert!(!poll(&mut input));
+    input.handle_mouse_button(MouseButton::Left, true);
+    assert!(!poll(&mut input));
+    input.handle_mouse_button(MouseButton::Left, false);
+    assert!(poll(&mut input), "letting go clicks");
+    input.handle_mouse_button(MouseButton::Left, true);
+    assert!(!poll(&mut input));
+    window(&mut input, WindowEvent::Focused(false));
+    assert!(!poll(&mut input), "Alt+Tab with the button held");
+    window(&mut input, WindowEvent::Focused(true));
+    assert!(!poll(&mut input));
+
+    // A finger.
+    type TakeAway = fn(&mut PcInput, Vec2);
+    let taken: [(&str, TakeAway); 4] = [
+        ("a cancel", |i, at| finger(i, TouchPhase::Cancelled, at)),
+        ("a turned screen", |i, _| i.window_resized(240, 320)),
+        ("a lost focus", |i, _| {
+            window(i, WindowEvent::Focused(false))
+        }),
+        ("a hidden window", |i, _| {
+            window(i, WindowEvent::Occluded(true))
+        }),
+    ];
+    for (what, take) in taken {
+        finger(&mut input, TouchPhase::Started, at);
+        assert!(!poll(&mut input), "{what}");
+        take(&mut input, at);
+        assert!(!poll(&mut input), "{what} clicked");
+        finger(&mut input, TouchPhase::Ended, at);
+        assert!(!poll(&mut input), "{what}: a late release clicked");
+        window(&mut input, WindowEvent::Focused(true));
+    }
+    finger(&mut input, TouchPhase::Started, at);
+    assert!(!poll(&mut input));
+    finger(&mut input, TouchPhase::Ended, at);
+    assert!(poll(&mut input), "lifting clicks");
 }

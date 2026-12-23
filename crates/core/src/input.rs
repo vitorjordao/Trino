@@ -852,16 +852,24 @@ impl InputState {
             self.triggers.x.max(other.triggers.x),
             self.triggers.y.max(other.triggers.y),
         );
-        if self.pointer.is_none() {
-            self.touch_meta |= other.touch_meta & TOUCH_POINTER;
-            if other.pointer.is_some() {
-                self.pointer = other.pointer;
-                self.pointer_screen = other.pointer_screen;
-                self.set_pointer_source(other.pointer_source());
-            }
+        let had_pointer = self.pointer.is_some();
+        if !had_pointer && other.pointer.is_some() {
+            self.pointer = other.pointer;
+            self.pointer_screen = other.pointer_screen;
         }
-        for t in other.touches() {
-            self.push_touch(*t);
+        // Nothing to carry where no finger is stored: the N64's merge is
+        // the code it was.
+        if TOUCH_CAPACITY > 0 {
+            if !had_pointer {
+                if other.pointer.is_some() {
+                    self.set_pointer_source(other.pointer_source());
+                } else {
+                    self.touch_meta |= other.touch_meta & TOUCH_POINTER;
+                }
+            }
+            for t in other.touches() {
+                self.push_touch(*t);
+            }
         }
         self.wheel += other.wheel;
         self.keys |= other.keys;

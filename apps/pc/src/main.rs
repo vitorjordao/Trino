@@ -388,6 +388,7 @@ impl ApplicationHandler for App {
                 ctx.renderer.resize(size.width, size.height);
                 ctx.platform
                     .set_display_density(ctx.window.scale_factor() as f32);
+                ctx.input.window_resized(size.width, size.height);
             }
             WindowEvent::ScaleFactorChanged { .. } => ctx
                 .platform

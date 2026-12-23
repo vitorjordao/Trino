@@ -1396,6 +1396,7 @@ impl ApplicationHandler for Host {
             WindowEvent::Resized(size) => {
                 ctx.renderer.resize(size.width, size.height);
                 refit(ctx, self.profile);
+                ctx.input.window_resized(size.width, size.height);
             }
             // Dragged to another monitor, or the system's scale changed.
             WindowEvent::ScaleFactorChanged { .. } => publish(ctx, self.profile),

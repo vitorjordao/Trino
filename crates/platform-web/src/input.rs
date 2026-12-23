@@ -8,13 +8,19 @@
 //! (`PcRenderer::window_to_pointer`, the same letterboxed integer upscale
 //! the PC window uses). Under Pointer Lock the cursor is hidden and the
 //! mouse moves a virtual pointer by its deltas, clamped to the canvas.
+//!
+//! **Fingers** (`TouchEvent`, issue #199) are [`InputState::touches`]; the
+//! oldest one down is also the pointer and holds `Primary`, with
+//! [`InputState::pointer_source`] saying so, until the mouse moves or
+//! clicks again. `blur`, a hidden page, a rotated screen and a canvas that
+//! changes size cancel them.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use trino_core::{
     Button, DeviceKind, GamepadStatus, Input, InputState, PadFamily, PlayersInput, PointerButton,
-    Rumble, RumbleSupport, Seats, Vec2,
+    Rumble, RumbleSupport, Seats, TouchPoint, TouchTracker, Vec2,
 };
 
 use crate::platform::KeyRequest;
@@ -32,6 +38,10 @@ pub(crate) struct Shared {
     pub(crate) pointer_px: Option<(f64, f64)>,
     buttons: [bool; 3],
     wheel: f32,
+    /// The fingers, in the canvas's device pixels.
+    touches: TouchTracker<Vec2>,
+    /// The pointer and its button were last moved by a finger.
+    from_touch: bool,
     /// A gesture happened (the runtime resumes audio on it).
     pub(crate) gesture: bool,
     /// The page clock (µs) at the last gesture: what `open_url`'s freshness
@@ -63,6 +73,10 @@ pub struct WebInput {
     /// The game's picture: the runtime maps `pointer_px` through the
     /// renderer before each poll.
     pub(crate) pointer: Option<(Vec2, u8)>,
+    /// This frame's fingers in game pixels, and the one that is the pointer
+    /// ([`WebInput::frame_touches`]).
+    fingers: InputState,
+    finger: Option<TouchPoint>,
     pad_status: GamepadStatus,
     pad_name: Option<String>,
     pad_family: Option<PadFamily>,
@@ -161,7 +175,31 @@ impl WebInput {
                 let mut s = s.borrow_mut();
                 s.keyboard.release_all();
                 s.buttons = [false; 3];
+                s.touches.cancel_all();
             },
+        ));
+        // A hidden page gets no releases, and a turned screen moves the
+        // picture under the fingers.
+        if let Some(document) = web_sys::window().and_then(|w| w.document()) {
+            let s = shared.clone();
+            let d = document.clone();
+            listeners.push(listen(
+                &document.into(),
+                "visibilitychange",
+                true,
+                move |_: web_sys::Event| {
+                    if d.visibility_state() == web_sys::VisibilityState::Hidden {
+                        s.borrow_mut().touches.cancel_all();
+                    }
+                },
+            ));
+        }
+        let s = shared.clone();
+        listeners.push(listen(
+            &window,
+            "orientationchange",
+            true,
+            move |_: web_sys::Event| s.borrow_mut().touches.cancel_all(),
         ));
 
         let s = shared.clone();
@@ -182,6 +220,7 @@ impl WebInput {
             } else {
                 s.pointer_px = Some((e.offset_x() as f64 * s.dpr, e.offset_y() as f64 * s.dpr));
             }
+            s.from_touch = false;
         }));
         let s = shared.clone();
         let c = canvas.clone();
@@ -213,6 +252,7 @@ impl WebInput {
                     _ => None,
                 } {
                     s.buttons[slot] = down;
+                    s.from_touch = false;
                 }
             }));
         }
@@ -232,48 +272,81 @@ impl WebInput {
             s.borrow_mut().wheel += notches as f32;
         }));
 
-        // Touch: the first finger is the pointer and the primary button.
-        // Not passive: preventDefault stops the page from scrolling or
-        // zooming under the game.
-        for (event, down) in [
-            ("touchstart", Some(true)),
-            ("touchmove", None),
-            ("touchend", Some(false)),
-            ("touchcancel", Some(false)),
-        ] {
+        // Touch (every finger, issue #199). Not passive: preventDefault
+        // stops the page from scrolling or zooming under the game, and the
+        // browser from sending mouse events for the same finger.
+        for event in ["touchstart", "touchmove", "touchend", "touchcancel"] {
             let s = shared.clone();
             let c = canvas.clone();
             listeners.push(listen(canvas_t, event, false, move |e: TouchEvent| {
                 e.prevent_default();
                 let mut s = s.borrow_mut();
                 s.mark_gesture();
+                s.from_touch = true;
                 let rect = c.get_bounding_client_rect();
-                if let Some(t) = e.touches().get(0) {
-                    s.pointer_px = Some((
-                        (t.client_x() as f64 - rect.left()) * s.dpr,
-                        (t.client_y() as f64 - rect.top()) * s.dpr,
-                    ));
-                }
-                match down {
-                    Some(true) => s.buttons[0] = true,
-                    Some(false) if e.touches().length() == 0 => {
-                        s.buttons[0] = false;
-                        s.pointer_px = None;
+                let changed = e.changed_touches();
+                for i in 0..changed.length() {
+                    let Some(t) = changed.get(i) else {
+                        continue;
+                    };
+                    let key = t.identifier() as u64;
+                    let at = Vec2::new(
+                        ((t.client_x() as f64 - rect.left()) * s.dpr) as f32,
+                        ((t.client_y() as f64 - rect.top()) * s.dpr) as f32,
+                    );
+                    match event {
+                        "touchstart" => s.touches.down(key, at),
+                        "touchmove" => s.touches.moved(key, at),
+                        "touchend" => s.touches.up(key, at),
+                        _ => s.touches.cancel(key),
                     }
-                    _ => {}
                 }
+                // A finger the browser no longer lists is gone, whether or
+                // not its release reached us.
+                let all = e.touches();
+                s.touches.retain(|key| {
+                    (0..all.length())
+                        .filter_map(|i| all.get(i))
+                        .any(|t| t.identifier() as u64 == key)
+                });
             }));
         }
 
         WebInput {
             shared,
             pointer: None,
+            fingers: InputState::IDLE,
+            finger: None,
             pad_status: GamepadStatus::Disconnected,
             pad_name: None,
             pad_family: None,
             seats: Seats::new(),
             _listeners: listeners,
         }
+    }
+
+    /// Take this frame's fingers, `map` turning the canvas's device pixels
+    /// into the game's (`(x, y, screen)`, the screen being the one the
+    /// finger landed on). Once a frame, before [`Input::poll_players`].
+    pub(crate) fn frame_touches(
+        &mut self,
+        mut map: impl FnMut(Vec2, Option<u8>) -> Option<TouchPoint>,
+    ) {
+        self.fingers = InputState::IDLE;
+        self.finger =
+            self.shared
+                .borrow_mut()
+                .touches
+                .frame_into(&mut self.fingers, |at, screen| {
+                    let p = map(at, *screen).unwrap_or_default();
+                    *screen = Some(p.screen);
+                    p
+                });
+    }
+
+    /// Every finger down ends as cancelled.
+    pub(crate) fn cancel_touches(&mut self) {
+        self.shared.borrow_mut().touches.cancel_all();
     }
 
     /// Did a click, key or touch happen since the last call?
@@ -517,6 +590,12 @@ impl WebInput {
         if let Some((p, screen)) = self.pointer {
             state.pointer = Some(p);
             state.pointer_screen = screen;
+        }
+        for t in self.fingers.touches() {
+            state.push_touch(*t);
+        }
+        if s.from_touch {
+            state.set_pointer_from_touch(self.finger);
         }
         // Keys bound to L2/R2 are fully pulled triggers (none by default).
         state.triggers = Vec2::new(

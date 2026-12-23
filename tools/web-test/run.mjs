@@ -4,8 +4,9 @@
 // serves, runs the self-test page (`?selftest`) and waits for its verdict
 // in `globalThis.__trino` (written by trino-platform-web's glue.js), then
 // checks what only a browser can show: a save in localStorage survives a
-// reload, a click unlocks audio, keys and the mouse reach the game, and
-// `open_url` (issue #200) opens exactly one tab, on a click and not before. The
+// reload, a click unlocks audio, keys and the mouse reach the game, several
+// fingers do at once (issue #199, Chromium and WebKit), and `open_url`
+// (issue #200) opens exactly one tab, on a click and not before. The
 // self-test's `audio codecs` step needs the audio context running: the
 // harness clicks the page once it is up, as a player's first click would
 // (Chromium still runs with a gesture required).
@@ -40,6 +41,175 @@ const smoke = args.includes("--smoke");
 const page_query = opt("--page", null);
 const shot = opt("--shot", null);
 const timeoutMs = Number(process.env.TRINO_WEB_TIMEOUT || 900) * 1000;
+
+// Several fingers (issue #199), on a touch screen of two physical pixels per
+// CSS pixel. Chromium takes real touches through the DevTools protocol.
+// Desktop WebKit has no such channel and can't construct a `Touch`
+// ("Illegal constructor"), so there the page dispatches touch events that
+// carry their lists as plain objects: the page's handlers run in WebKit, the
+// system's touch input does not. Returns what went wrong, and every value `info.touches` took.
+async function touchCheck(browser, run, url) {
+  const bad = [];
+  const context = await browser.newContext({
+    viewport: { width: 800, height: 600 },
+    deviceScaleFactor: 2,
+    hasTouch: true,
+  });
+  const page = await context.newPage();
+  const cdp = run.browser === "chromium" ? await context.newCDPSession(page) : null;
+  // Every finger held, by the harness's own name for it.
+  const held = new Map();
+  const send = async (type, changed) => {
+    if (cdp) {
+      // A release names the fingers that lift; a move, every finger held.
+      for (const f of changed) {
+        if (type === "touchend") {
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [f] });
+          held.delete(f.id);
+          continue;
+        }
+        held.set(f.id, f);
+        if (type === "touchstart") {
+          await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [...held.values()] });
+        }
+      }
+      if (type === "touchmove") {
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [...held.values()] });
+      }
+      return;
+    }
+    for (const f of changed) {
+      if (type === "touchend") held.delete(f.id);
+      else held.set(f.id, f);
+    }
+    await dispatch(type, changed, [...held.values()]);
+  };
+  const dispatch = (type, changed, all) =>
+    page.evaluate(
+      ({ type, changed, all }) => {
+        const canvas = document.querySelector("canvas");
+        const touch = (f) => ({ identifier: f.id, target: canvas, clientX: f.x, clientY: f.y });
+        const event = new Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperties(event, {
+          touches: { value: all.map(touch) },
+          targetTouches: { value: all.map(touch) },
+          changedTouches: { value: changed.map(touch) },
+        });
+        canvas.dispatchEvent(event);
+      },
+      { type, changed, all },
+    );
+  const open = async (query) => {
+    held.clear();
+    await page.goto(`${url}${query}`);
+    await page.waitForFunction(() => globalThis.__trino && globalThis.__trino.info.frames > 5, null, {
+      timeout: 120000,
+    });
+    await page.evaluate(() => {
+      const info = globalThis.__trino.info;
+      let value = info.touches;
+      globalThis.__touchLog = [];
+      Object.defineProperty(info, "touches", {
+        configurable: true,
+        enumerable: true,
+        get: () => value,
+        set: (v) => {
+          value = v;
+          globalThis.__touchLog.push(v);
+        },
+      });
+    });
+  };
+  const log = () => page.evaluate(() => globalThis.__touchLog);
+  // Wait until a published value matches, and return it (else note `what`).
+  const seen = async (pattern, what) => {
+    try {
+      const found = await page.waitForFunction(
+        (p) => globalThis.__touchLog.find((l) => new RegExp(p).test(l)) || null,
+        pattern.source,
+        { timeout: 15000, polling: 50 },
+      );
+      return await found.jsonValue();
+    } catch {
+      bad.push(what);
+      return "";
+    }
+  };
+  // Where the mouse's pointer lands for a CSS point: fingers map the same.
+  const pointerAt = async (x, y) => {
+    await page.mouse.move(x + 7, y + 7);
+    await page.mouse.move(x, y);
+    await page.waitForTimeout(150);
+    const input = await page.evaluate(() => globalThis.__trino.info.input);
+    return (/pointer=(\d+,\d+)/.exec(input) || [])[1];
+  };
+
+  await open("&size=640x480");
+  const box = await page.locator("canvas").boundingBox();
+  const a = { id: 0, x: Math.round(box.x) + 120, y: Math.round(box.y) + 300 };
+  const b = { id: 1, x: Math.round(box.x) + 500, y: Math.round(box.y) + 340 };
+  const atA = await pointerAt(a.x, a.y);
+  const atB = await pointerAt(b.x, b.y);
+  if (!atA || !atB) bad.push("no mouse pointer to compare with");
+
+  // Two fingers at once, both read in one frame.
+  await send("touchstart", [a, b]);
+  if (cdp) {
+    // One CDP message per landing: the two may fall in two frames.
+    await seen(/^Touch 1:\w+@\d+,\d+ 2:\w+@\d+,\d+$/, "two fingers in one frame");
+  } else {
+    await seen(/^Touch 1:Began@\d+,\d+ 2:Began@\d+,\d+$/, "two fingers landing in one frame");
+  }
+  await seen(new RegExp(`1:\\w+@${atA}`), `finger 1 is not where the pointer was (${atA})`);
+  await seen(new RegExp(`2:\\w+@${atB}`), `finger 2 is not where the pointer was (${atB})`);
+  const input = await page.evaluate(() => globalThis.__trino.info.input);
+  if (!input.includes(`pointer=${atA}`)) bad.push(`the oldest finger is not the pointer (${input})`);
+  await send("touchmove", [{ ...a, x: a.x + 40 }]);
+  await seen(/1:Moved@/, "a moved finger");
+  await send("touchend", [b]);
+  await seen(/2:Ended@/, "a lifted finger");
+  // A lost focus cancels what is down.
+  await page.evaluate(() => {
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
+  });
+  await seen(/1:Cancelled@/, "blur cancels the finger");
+  await send("touchend", [{ ...a, x: a.x + 40 }]);
+  // The system's name (0) again is a new finger; a turned screen cancels it.
+  await send("touchstart", [a]);
+  await seen(/3:Began@/, "a new id for a reused name");
+  await page.evaluate(() => window.dispatchEvent(new Event("orientationchange")));
+  await seen(/3:Cancelled@/, "a rotation cancels the finger");
+  await send("touchend", [a]);
+  // A tap shorter than a frame still begins and ends: both events in one
+  // task, so no frame runs between them.
+  await page.evaluate((f) => {
+    const canvas = document.querySelector("canvas");
+    const t = { identifier: 9, target: canvas, clientX: f.x, clientY: f.y };
+    for (const [type, touches] of [["touchstart", [t]], ["touchend", []]]) {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperties(event, { touches: { value: touches }, changedTouches: { value: [t] } });
+      canvas.dispatchEvent(event);
+    }
+  }, a);
+  await seen(/4:Began@/, "a tap's beginning");
+  await seen(/4:Ended@/, "a tap's end");
+  // The mouse takes the pointer back.
+  await pointerAt(b.x, b.y);
+  await seen(/^Mouse$/, "the mouse is the pointer's source again");
+  const first = await log();
+
+  // A canvas that changes size cancels the fingers.
+  await open("");
+  const full = await page.locator("canvas").boundingBox();
+  await send("touchstart", [{ id: 0, x: Math.round(full.x) + 60, y: Math.round(full.y) + 60 }]);
+  await seen(/1:Began@/, "a finger on the filled canvas");
+  await page.setViewportSize({ width: 600, height: 800 });
+  await seen(/1:Cancelled@/, "a resize cancels the finger");
+  const second = await log();
+  await context.close();
+  return { bad, log: [...first, ...second] };
+}
 
 // Chromium runs twice: WebGPU (its primary API; SwiftShader's Vulkan on a
 // GPU-less runner) and WebGL2. Firefox and WebKit run WebGL2, the API
@@ -254,6 +424,13 @@ for (const run of plan) {
         extra.push(`audio did not unlock on a click (${r.audio_before} -> ${r.audio_after})`);
       }
       if (!r.input_ok) extra.push(`keys/pointer did not reach the game (${r.input_keys})`);
+      // 5) Several fingers at once.
+      if (run.browser !== "firefox") {
+        const game = smoke ? "" : "game=castle64&";
+        const touch = await touchCheck(browser, run, `${base}?${game}backend=${run.backend}`);
+        r.touches = touch.log;
+        if (touch.bad.length) extra.push(`touch: ${touch.bad.join(", ")} (${touch.log.join(" | ")})`);
+      }
       if (extra.length) {
         r.pass = false;
         r.error = extra.join("; ");

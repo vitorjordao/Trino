@@ -34,16 +34,27 @@
 //! keeps `<save_name>.input`). The stick's WASD and the shortcut keys stay
 //! fixed (see [`key_label`]).
 //!
+//! **Fingers** (`WindowEvent::Touch`, issue #199) are
+//! [`InputState::touches`]; the oldest one down is also the pointer and
+//! holds `Primary`, with [`InputState::pointer_source`] saying so, until the
+//! mouse moves or clicks again. The window's size changing or the window
+//! being hidden cancels them.
+//!
 //! Every key also sets its [`Key`] bit in [`InputState::keys`]
 //! ([`keys_for`]: letters, digits, F1–F12, arrows, navigation, modifiers,
 //! punctuation), so a game can offer PC shortcuts on top of the console
 //! mapping. Bound keys set theirs too (Z sets `Key::Z` and presses A).
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+
 use trino_core::{
     BindDevice, Button, DeviceKind, GamepadStatus, Input, InputInfo, InputState, Key, MAX_PLAYERS,
-    PadFamily, PlayersInput, PointerButton, Rumble, RumbleSupport, Seats, Vec2,
+    PadFamily, PlayersInput, PointerButton, Rumble, RumbleSupport, Seats, TouchPoint, TouchTracker,
+    Vec2,
 };
-use winit::event::{ElementState, KeyEvent, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{
+    ElementState, KeyEvent, MouseButton, MouseScrollDelta, Touch, TouchPhase, WindowEvent,
+};
 use winit::keyboard::{KeyCode, PhysicalKey};
 
 /// The console buttons that can be rebound, in [`Bindings`] order (and the
@@ -607,6 +618,12 @@ pub struct PcInput {
     pads_now: Vec<FedPad>,
     /// The keyboard and the pads as devices with seats (issue #67).
     seats: Seats,
+    /// The fingers on a touch screen, already in game pixels.
+    touches: TouchTracker<TouchPoint>,
+    /// The pointer and its button were last moved by a finger.
+    from_touch: bool,
+    /// The window's size as last told ([`PcInput::window_resized`]).
+    window_size: Option<(u32, u32)>,
     #[cfg(feature = "gamepad")]
     gilrs: Option<gilrs::Gilrs>,
 }
@@ -1020,12 +1037,29 @@ impl PcInput {
 
 impl PcInput {
     /// Feed any winit window event: keyboard (no repeats), cursor motion
-    /// (mapped to game pixels through `renderer`), mouse buttons and wheel.
-    /// Returns true when the event was input.
+    /// (mapped to game pixels through `renderer`), mouse buttons, wheel and
+    /// touches. Returns true when the event was input.
     pub fn handle_window_event(
         &mut self,
         event: &WindowEvent,
         renderer: &crate::PcRenderer,
+    ) -> bool {
+        self.handle_window_event_in(
+            event,
+            |x, y| renderer.window_to_pointer(x, y),
+            |x, y, screen| renderer.window_to_touch(x, y, screen),
+        )
+    }
+
+    /// [`handle_window_event`](Self::handle_window_event) for a host that
+    /// places the picture itself (and for tests, which have no window):
+    /// `pointer` maps a window pixel to `(game pixel, screen)`, `finger` a
+    /// finger's ([`PcRenderer::window_to_touch`](crate::PcRenderer::window_to_touch)).
+    pub fn handle_window_event_in(
+        &mut self,
+        event: &WindowEvent,
+        pointer: impl FnOnce(f64, f64) -> Option<(Vec2, u8)>,
+        finger: impl FnOnce(f64, f64, Option<u8>) -> Option<TouchPoint>,
     ) -> bool {
         match event {
             WindowEvent::KeyboardInput {
@@ -1038,12 +1072,10 @@ impl PcInput {
                     },
                 ..
             } => self.handle_key(*code, *state == ElementState::Pressed),
-            WindowEvent::CursorMoved { position, .. } => {
-                match renderer.window_to_pointer(position.x, position.y) {
-                    Some((p, screen)) => self.handle_pointer_on(Some(p), screen),
-                    None => self.handle_pointer(None),
-                }
-            }
+            WindowEvent::CursorMoved { position, .. } => match pointer(position.x, position.y) {
+                Some((p, screen)) => self.handle_pointer_on(Some(p), screen),
+                None => self.handle_pointer(None),
+            },
             WindowEvent::CursorLeft { .. } => self.handle_pointer(None),
             WindowEvent::MouseInput { state, button, .. } => {
                 self.handle_mouse_button(*button, *state == ElementState::Pressed);
@@ -1053,9 +1085,73 @@ impl PcInput {
                 // Touchpads report pixels; ~40 px per notch.
                 MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
             }),
+            WindowEvent::Touch(t) => self.handle_touch(t, finger),
+            // A hidden window gets no releases.
+            WindowEvent::Occluded(true) => {
+                self.cancel_touches();
+                return false;
+            }
+            WindowEvent::Resized(size) => {
+                self.window_resized(size.width, size.height);
+                return false;
+            }
             _ => return false,
         }
         true
+    }
+
+    /// Feed a winit touch event. `map` turns window pixels into the game's
+    /// ([`crate::PcRenderer::window_to_touch`]): `(x, y, screen)`, the
+    /// screen being the one the finger landed on (`None` for a landing).
+    pub fn handle_touch(
+        &mut self,
+        touch: &Touch,
+        map: impl FnOnce(f64, f64, Option<u8>) -> Option<TouchPoint>,
+    ) {
+        // Fingers of two touch screens may share an id.
+        let mut h = DefaultHasher::new();
+        touch.device_id.hash(&mut h);
+        touch.id.hash(&mut h);
+        let key = h.finish();
+        let (x, y) = (touch.location.x, touch.location.y);
+        self.from_touch = true;
+        match touch.phase {
+            TouchPhase::Started => {
+                if let Some(at) = map(x, y, None) {
+                    self.touches.down(key, at);
+                }
+            }
+            TouchPhase::Moved | TouchPhase::Ended => {
+                let Some(last) = self.touches.sample(key) else {
+                    return;
+                };
+                let at = map(x, y, Some(last.screen)).unwrap_or(last);
+                if touch.phase == TouchPhase::Ended {
+                    self.touches.up(key, at);
+                } else {
+                    self.touches.moved(key, at);
+                }
+            }
+            TouchPhase::Cancelled => self.touches.cancel(key),
+        }
+    }
+
+    /// Every finger down ends as cancelled.
+    pub fn cancel_touches(&mut self) {
+        self.touches.cancel_all();
+    }
+
+    /// The window has this size now: a new one moves the picture under the
+    /// fingers, so they are cancelled. Hosts call it on
+    /// `WindowEvent::Resized`, which also comes without a change.
+    pub fn window_resized(&mut self, width: u32, height: u32) {
+        if self
+            .window_size
+            .replace((width, height))
+            .is_some_and(|s| s != (width, height))
+        {
+            self.cancel_touches();
+        }
     }
 
     /// Mouse moved: `pos` in game pixels, `None` outside the picture.
@@ -1066,6 +1162,10 @@ impl PcInput {
     /// Mouse moved onto screen `screen` (1 = the simulated 3DS touch
     /// screen), `pos` in that screen's pixels.
     pub fn handle_pointer_on(&mut self, pos: Option<Vec2>, screen: u8) {
+        // Leaving the picture is not the mouse taking the pointer back.
+        if pos.is_some() {
+            self.from_touch = false;
+        }
         self.state.pointer = pos;
         self.state.pointer_screen = screen;
     }
@@ -1078,6 +1178,7 @@ impl PcInput {
             MouseButton::Middle => PointerButton::Middle,
             _ => return,
         };
+        self.from_touch = false;
         self.state.set_pointer_button(b, down);
     }
 
@@ -1275,7 +1376,12 @@ impl Input for PcInput {
             .seats
             .report(DeviceKind::Keyboard, 0, None, InputState::IDLE)
             .and_then(|id| self.seats.seat_of(id));
-        let kb = self.keyboard_state(self.seat_bindings(kb_seat.or(Some(0))));
+        let mut kb = self.keyboard_state(self.seat_bindings(kb_seat.or(Some(0))));
+        // The screen's fingers are the keyboard-and-mouse device's.
+        let finger = self.touches.frame_into(&mut kb, |at, _| at);
+        if self.from_touch {
+            kb.set_pointer_from_touch(finger);
+        }
         self.seats.report(DeviceKind::Keyboard, 0, None, kb);
         let pads = core::mem::take(&mut self.pads_now);
         for p in &pads {
@@ -1481,5 +1587,119 @@ mod tests {
         input.handle_key(KeyCode::KeyA, true);
         input.handle_key(KeyCode::KeyD, true);
         assert_eq!(input.poll().stick.x, 0.0);
+    }
+
+    fn touch(input: &mut PcInput, phase: TouchPhase, id: u64, x: f64, y: f64) {
+        let event = WindowEvent::Touch(Touch {
+            device_id: winit::event::DeviceId::dummy(),
+            phase,
+            location: winit::dpi::PhysicalPosition::new(x, y),
+            force: None,
+            id,
+        });
+        // A 320x240 picture at the window's origin.
+        assert!(input.handle_window_event_in(
+            &event,
+            |_, _| None,
+            |x, y, _| {
+                let position = Vec2::new(x as f32, y as f32);
+                Some(TouchPoint {
+                    position,
+                    screen: 0,
+                    inside: (0.0..320.0).contains(&position.x)
+                        && (0.0..240.0).contains(&position.y),
+                })
+            }
+        ));
+    }
+
+    fn fingers(s: &InputState) -> Vec<(u32, trino_core::TouchPhase)> {
+        s.touches().iter().map(|t| (t.id, t.phase)).collect()
+    }
+
+    use trino_core::{PointerSource, TouchPhase as Phase};
+
+    #[test]
+    fn a_tap_between_two_polls_begins_then_ends() {
+        let mut input = PcInput::new();
+        touch(&mut input, TouchPhase::Started, 0, 5.0, 6.0);
+        touch(&mut input, TouchPhase::Ended, 0, 5.0, 6.0);
+        let s = input.poll();
+        assert_eq!(fingers(&s), [(1, Phase::Began)]);
+        assert!(s.pointer_down(PointerButton::Primary));
+        assert_eq!(s.pointer, Some(Vec2::new(5.0, 6.0)));
+        let next = input.poll();
+        assert_eq!(fingers(&next), [(1, Phase::Ended)]);
+        assert!(next.pointer_released(&s, PointerButton::Primary));
+        assert_eq!(next.pointer_source(), PointerSource::Touch);
+        assert!(fingers(&input.poll()).is_empty());
+        // The system reuses its name; the engine doesn't.
+        touch(&mut input, TouchPhase::Started, 0, 5.0, 6.0);
+        assert_eq!(fingers(&input.poll()), [(2, Phase::Began)]);
+    }
+
+    #[test]
+    fn a_sixth_finger_takes_nobodys_place() {
+        let mut input = PcInput::new();
+        for id in 0..6 {
+            touch(&mut input, TouchPhase::Started, id, id as f64, 0.0);
+        }
+        let s = input.poll();
+        assert_eq!(s.touches().len(), 5);
+        assert_eq!(s.touches()[4].position.x, 4.0);
+        touch(&mut input, TouchPhase::Ended, 0, 0.0, 0.0);
+        touch(&mut input, TouchPhase::Moved, 5, 50.0, 0.0);
+        input.poll();
+        let ids: Vec<u32> = input.poll().touches().iter().map(|t| t.id).collect();
+        assert_eq!(ids, [2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn a_cancel_a_hidden_window_and_a_new_size_end_the_fingers() {
+        let mut input = PcInput::new();
+        input.window_resized(320, 240);
+        touch(&mut input, TouchPhase::Started, 0, 5.0, 5.0);
+        input.poll();
+        touch(&mut input, TouchPhase::Cancelled, 0, 5.0, 5.0);
+        let s = input.poll();
+        assert_eq!(fingers(&s), [(1, Phase::Cancelled)]);
+        assert!(!s.pointer_down(PointerButton::Primary));
+
+        touch(&mut input, TouchPhase::Started, 0, 5.0, 5.0);
+        input.poll();
+        // The same size again is not a change (Wayland sends those).
+        input.window_resized(320, 240);
+        assert_eq!(fingers(&input.poll()), [(2, Phase::Stationary)]);
+        input.window_resized(240, 320);
+        assert_eq!(fingers(&input.poll()), [(2, Phase::Cancelled)]);
+
+        touch(&mut input, TouchPhase::Started, 0, 5.0, 5.0);
+        input.poll();
+        let hidden = WindowEvent::Occluded(true);
+        input.handle_window_event_in(&hidden, |_, _| None, |_, _, _| None);
+        assert_eq!(fingers(&input.poll()), [(3, Phase::Cancelled)]);
+        // Its late release changes nothing.
+        touch(&mut input, TouchPhase::Ended, 0, 5.0, 5.0);
+        assert!(fingers(&input.poll()).is_empty());
+    }
+
+    #[test]
+    fn the_mouse_takes_the_pointer_back() {
+        let mut input = PcInput::new();
+        touch(&mut input, TouchPhase::Started, 0, 500.0, 5.0);
+        let s = input.poll();
+        // In the bars: a finger with a position outside, no pointer.
+        assert_eq!(s.pointer, None);
+        assert_eq!(s.touches()[0].position, Vec2::new(500.0, 5.0));
+        touch(&mut input, TouchPhase::Ended, 0, 500.0, 5.0);
+        input.poll();
+        // The mouse leaving the window is not using it.
+        input.handle_pointer(None);
+        assert_eq!(input.poll().pointer_source(), PointerSource::Touch);
+        input.handle_pointer(Some(Vec2::new(1.0, 2.0)));
+        let s = input.poll();
+        assert_eq!(s.pointer_source(), PointerSource::Mouse);
+        assert_eq!(s.pointer, Some(Vec2::new(1.0, 2.0)));
+        assert!(!s.pointer_down(PointerButton::Primary));
     }
 }

@@ -185,6 +185,9 @@ pub struct WebHost {
     frames: u64,
     last_audio: Option<bool>,
     last_input: String,
+    /// The fingers as last published (`__trino.info.touches`).
+    last_touches: String,
+    last_fingers: (trino_core::PointerSource, usize),
     /// The player's bus volumes as last stored (`trino-audio:<save_name>`
     /// in `localStorage`, the PC's `<save_name>.audio`).
     audio_key: String,
@@ -371,6 +374,8 @@ impl WebHost {
             frames: 0,
             last_audio: None,
             last_input: String::new(),
+            last_touches: String::new(),
+            last_fingers: Default::default(),
             audio_key,
             audio_saved: trino_core::BusSettings::default(),
             access_key,
@@ -490,6 +495,10 @@ impl WebHost {
         if size == self.applied {
             return None;
         }
+        // The picture moves under the fingers: they are cancelled.
+        if self.applied != (0, 0) {
+            self.input.cancel_touches();
+        }
         self.applied = size;
         self.canvas.set_width(size.0.max(1));
         self.canvas.set_height(size.1.max(1));
@@ -596,6 +605,10 @@ impl WebHost {
         self.publish_host_services();
         let px = self.input.shared.borrow().pointer_px;
         self.input.pointer = px.and_then(|(x, y)| self.renderer.window_to_pointer(x, y));
+        self.input.frame_touches(|at, screen| {
+            self.renderer
+                .window_to_touch(at.x as f64, at.y as f64, screen)
+        });
         while let Some(r) = self.platform.players.take_request() {
             self.input.seats.apply(r);
         }
@@ -631,6 +644,23 @@ impl WebHost {
         if summary != self.last_input {
             crate::js::trino_info("input", &summary);
             self.last_input = summary;
+        }
+        // The fingers, written only when they change: nothing to format
+        // for a game nobody touches.
+        let fingers = (state.pointer_source(), state.touches().len());
+        if fingers.1 > 0 || fingers != self.last_fingers {
+            let mut text = format!("{:?}", fingers.0);
+            for t in state.touches() {
+                text += &format!(
+                    " {}:{:?}@{:.0},{:.0}",
+                    t.id, t.phase, t.position.x, t.position.y
+                );
+            }
+            if text != self.last_touches {
+                crate::js::trino_info("touches", &text);
+                self.last_touches = text;
+            }
+            self.last_fingers = fingers;
         }
         players
     }

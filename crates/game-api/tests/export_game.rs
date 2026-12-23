@@ -2,7 +2,7 @@
 //! statically here (the dylib swap itself is `xtask/tests/hot_reload.rs`):
 //! the version handshake, and `update`/`render` forwarding to the game
 //! with the host's platform, input, audio and renderer, and the state
-//! hooks replays and netplay call (`GAME_API_VERSION` 5).
+//! hooks replays and netplay call (`GAME_API_VERSION` 6).
 
 use trino_core::{
     Audio, Button, Caps, Color, Game, InputState, MusicId, Platform, Renderer, SoundId, SpriteId,
@@ -127,7 +127,7 @@ impl Renderer for Host {
 #[test]
 fn exports_handshake_and_forward_to_the_game() {
     assert_eq!(trino_game_api_version(), GAME_API_VERSION);
-    assert_eq!(GAME_API_VERSION, 5, "bump on purpose, with the host");
+    assert_eq!(GAME_API_VERSION, 6, "bump on purpose, with the host");
 
     let mut game = Probe::default();
     let mut host = Host {

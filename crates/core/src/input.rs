@@ -21,12 +21,25 @@
 //! sets its bit, on top of the button mapping above. Consoles never set it.
 //!
 //! The **pointer** is optional: a mouse on PC, the touch screen on 3DS
-//! (on the second screen, [`InputState::pointer_on`]), absent on the N64
-//! (no mouse support yet). A game that wants pointer control must also work
-//! with the stick and D-pad — a virtual cursor is the portable pattern.
+//! (on the second screen, [`InputState::pointer_on`]), a finger on a PC or
+//! Web touch screen, absent on the N64 (no mouse support yet). A game that
+//! wants pointer control must also work with the stick and D-pad — a virtual
+//! cursor is the portable pattern.
+//!
+//! **Fingers** ([`InputState::touches`], [`crate::touch`]) are up to five at
+//! once on the PC and the Web, one on the 3DS, none on the N64. The oldest
+//! one down is also the pointer and holds `Primary`, and
+//! [`InputState::pointer_source`] says so.
 
 use crate::math::Vec2;
 use crate::render::Screen;
+use crate::touch::{PointerSource, TOUCH_CAPACITY, Touch, TouchPoint};
+
+/// Bits of `InputState::touch_meta`: how many touches, and whether a finger
+/// moves the pointer. One byte, so the N64 (which stores no touches) pays
+/// nothing.
+const TOUCH_LEN: u8 = 0x07;
+const TOUCH_POINTER: u8 = 0x80;
 
 /// A digital button. Discriminants are bit positions in [`InputState`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -592,6 +605,10 @@ pub struct InputState {
     /// A gamepad button or stick was active this frame (PC): games can show
     /// pad button names instead of keyboard keys.
     pub pad: bool,
+    /// The fingers, oldest first; unused places stay [`Touch::EMPTY`].
+    touches: [Touch; TOUCH_CAPACITY],
+    /// [`TOUCH_LEN`] and [`TOUCH_POINTER`].
+    touch_meta: u8,
 }
 
 impl InputState {
@@ -607,6 +624,8 @@ impl InputState {
         keys: KeySet::EMPTY,
         pointer_screen: 0,
         pad: false,
+        touches: [Touch::EMPTY; TOUCH_CAPACITY],
+        touch_meta: 0,
     };
 
     #[inline]
@@ -707,6 +726,86 @@ impl InputState {
         }
     }
 
+    /// The fingers on the touch screen this frame, oldest landing first
+    /// ([`crate::touch`]): a finger that lifted or was cancelled is here for
+    /// that one frame. Always empty on the N64.
+    ///
+    /// ```
+    /// # use trino_core::{InputState, TouchPhase};
+    /// # let input = InputState::IDLE;
+    /// for t in input.touches() {
+    ///     if t.phase == TouchPhase::Began {
+    ///         // t.id, t.position: a new finger
+    ///     }
+    /// }
+    /// ```
+    #[inline]
+    pub fn touches(&self) -> &[Touch] {
+        let n = (self.touch_meta & TOUCH_LEN) as usize;
+        &self.touches[..n.min(TOUCH_CAPACITY)]
+    }
+
+    /// The finger with this id, while it is in [`touches`](Self::touches).
+    pub fn touch(&self, id: u32) -> Option<&Touch> {
+        self.touches().iter().find(|t| t.id == id)
+    }
+
+    /// Backends and tests add a finger; `false` when there is no place for
+    /// it (five, or none on the N64).
+    pub fn push_touch(&mut self, touch: Touch) -> bool {
+        let n = self.touches().len();
+        let Some(slot) = self.touches.get_mut(n) else {
+            return false;
+        };
+        *slot = touch;
+        self.touch_meta = (self.touch_meta & !TOUCH_LEN) | (n as u8 + 1);
+        true
+    }
+
+    /// Remove every finger (the pointer's source stays).
+    pub fn clear_touches(&mut self) {
+        self.touches = [Touch::EMPTY; TOUCH_CAPACITY];
+        self.touch_meta &= !TOUCH_LEN;
+    }
+
+    /// What moved the pointer last: a mouse, or a finger. A game that reads
+    /// [`touches`](Self::touches) ignores the pointer while this is
+    /// [`PointerSource::Touch`], so a tap doesn't count twice. It stays
+    /// `Touch` through the frame the finger lifts, and after, until the
+    /// mouse is used.
+    #[inline]
+    pub fn pointer_source(&self) -> PointerSource {
+        if self.touch_meta & TOUCH_POINTER != 0 {
+            PointerSource::Touch
+        } else {
+            PointerSource::Mouse
+        }
+    }
+
+    /// Backends call this.
+    pub fn set_pointer_source(&mut self, source: PointerSource) {
+        match source {
+            PointerSource::Touch => self.touch_meta |= TOUCH_POINTER,
+            PointerSource::Mouse => self.touch_meta &= !TOUCH_POINTER,
+        }
+    }
+
+    /// The pointer from a finger (`primary`: the oldest one down, `None`
+    /// when none is): its position when it is on the picture, `Primary` held,
+    /// the source [`PointerSource::Touch`]. Backends call this.
+    pub fn set_pointer_from_touch(&mut self, primary: Option<TouchPoint>) {
+        let on_picture = primary.filter(|p| p.inside);
+        self.pointer = on_picture.map(|p| p.position);
+        self.pointer_screen = on_picture.map_or(0, |p| p.screen);
+        self.set_pointer_button(PointerButton::Primary, primary.is_some());
+        self.set_pointer_source(PointerSource::Touch);
+    }
+
+    /// The raw byte a recording stores with the fingers.
+    pub(crate) fn touch_meta(&self) -> u8 {
+        self.touch_meta
+    }
+
     /// Every held button as its bit mask (bit `b as u32` for each
     /// [`Button`]): what an input recording stores ([`crate::replay`]).
     #[inline]
@@ -736,8 +835,9 @@ impl InputState {
     /// both (a keyboard and a pad on the same seat, [`crate::players`]):
     /// buttons, keys and pointer buttons are OR'ed, the stronger of each
     /// stick wins (a tie keeps this one's), the triggers take the larger
-    /// value, the wheel adds up, the pointer is this one's unless it has
-    /// none, and `pad` is set when either used a pad.
+    /// value, the wheel adds up, the pointer (and its source) is this one's
+    /// unless it has none, the fingers are both's while there is room, and
+    /// `pad` is set when either used a pad.
     pub fn merge(&mut self, other: &InputState) {
         let len2 = |v: Vec2| v.x * v.x + v.y * v.y;
         self.buttons |= other.buttons;
@@ -752,9 +852,16 @@ impl InputState {
             self.triggers.x.max(other.triggers.x),
             self.triggers.y.max(other.triggers.y),
         );
-        if self.pointer.is_none() && other.pointer.is_some() {
-            self.pointer = other.pointer;
-            self.pointer_screen = other.pointer_screen;
+        if self.pointer.is_none() {
+            self.touch_meta |= other.touch_meta & TOUCH_POINTER;
+            if other.pointer.is_some() {
+                self.pointer = other.pointer;
+                self.pointer_screen = other.pointer_screen;
+                self.set_pointer_source(other.pointer_source());
+            }
+        }
+        for t in other.touches() {
+            self.push_touch(*t);
         }
         self.wheel += other.wheel;
         self.keys |= other.keys;
@@ -983,5 +1090,88 @@ mod tests {
 
         now.set(Button::Start, false);
         assert!(now.just_released(&prev, Button::Start));
+    }
+
+    fn finger(id: u32, x: f32) -> Touch {
+        Touch {
+            id,
+            position: Vec2::new(x, 1.0),
+            phase: crate::TouchPhase::Began,
+            screen: 0,
+        }
+    }
+
+    #[test]
+    fn touches_are_at_most_five_and_leave_no_trace_when_cleared() {
+        let mut s = InputState::IDLE;
+        assert!(s.touches().is_empty());
+        assert_eq!(s.pointer_source(), PointerSource::Mouse);
+        for i in 1..=5 {
+            assert!(s.push_touch(finger(i, i as f32)));
+        }
+        assert!(!s.push_touch(finger(6, 6.0)));
+        assert_eq!(s.touches().len(), crate::MAX_TOUCHES);
+        assert_eq!(s.touch(5).unwrap().position.x, 5.0);
+        assert_eq!(s.touch(6), None);
+        s.set_pointer_source(PointerSource::Touch);
+        assert_eq!(
+            (s.touches().len(), s.pointer_source()),
+            (5, PointerSource::Touch)
+        );
+        s.clear_touches();
+        assert_eq!(s.pointer_source(), PointerSource::Touch);
+        s.set_pointer_source(PointerSource::Mouse);
+        assert_eq!(s, InputState::IDLE);
+    }
+
+    #[test]
+    fn a_fingers_pointer_holds_primary_and_says_so() {
+        let mut s = InputState::IDLE;
+        s.set_pointer_button(PointerButton::Secondary, true);
+        let at = TouchPoint {
+            position: Vec2::new(4.0, 5.0),
+            screen: 1,
+            inside: true,
+        };
+        s.set_pointer_from_touch(Some(at));
+        assert_eq!(
+            (s.pointer, s.pointer_screen),
+            (Some(Vec2::new(4.0, 5.0)), 1)
+        );
+        assert!(s.pointer_down(PointerButton::Primary));
+        assert!(s.pointer_down(PointerButton::Secondary));
+        assert_eq!(s.pointer_source(), PointerSource::Touch);
+        // In the bars: held, without a position, like a mouse there.
+        s.set_pointer_from_touch(Some(TouchPoint {
+            inside: false,
+            ..at
+        }));
+        assert_eq!(s.pointer, None);
+        assert!(s.pointer_down(PointerButton::Primary));
+        // Lifted: released, and still a finger's.
+        s.set_pointer_from_touch(None);
+        assert!(!s.pointer_down(PointerButton::Primary));
+        assert_eq!(s.pointer_source(), PointerSource::Touch);
+    }
+
+    #[test]
+    fn merged_devices_keep_every_finger_and_the_pointers_source() {
+        let mut finger_side = InputState::IDLE;
+        finger_side.push_touch(finger(1, 2.0));
+        finger_side.set_pointer_from_touch(Some(TouchPoint {
+            position: Vec2::new(2.0, 1.0),
+            screen: 0,
+            inside: true,
+        }));
+        let mut s = InputState::IDLE;
+        s.merge(&finger_side);
+        assert_eq!(s, finger_side);
+        // A mouse already there keeps the pointer.
+        let mut mouse = InputState::IDLE;
+        mouse.pointer = Some(Vec2::ZERO);
+        mouse.merge(&finger_side);
+        assert_eq!(mouse.pointer, Some(Vec2::ZERO));
+        assert_eq!(mouse.pointer_source(), PointerSource::Mouse);
+        assert_eq!(mouse.touches(), finger_side.touches());
     }
 }

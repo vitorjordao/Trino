@@ -13,6 +13,15 @@
 //! Position, crossfades, layers and bus filters are the trait's defaults
 //! ([`Audio::audio_features`]).
 //!
+//! **Bus pause and music pan** (#198): [`Audio::pause_bus`] pauses every
+//! channel whose bus is held, the same `ndspChnSetPaused` the music uses (a
+//! loop or a stream resumes from the same sample; a sound started on a held
+//! bus starts held), and the music's pan is its channel's left/right gains.
+//! The pitch range is the portable 0.5..=2. **Bus filters stay out** (the
+//! DSP's per-channel biquads exist, but a bus is many channels that start and
+//! end on their own, and `ndspChnReset` clears a channel's filter; the CPU
+//! has no room for one): `ADR 0061 §4`.
+//!
 //! **Buses:** every channel remembers its bus and its own gains (volume,
 //! pan); a [`BusMixer`] gives each bus its gain (master × bus × ducking,
 //! mutes). [`N3dsAudio::poll`] — once per frame — advances the duck ramps
@@ -70,6 +79,11 @@ pub struct N3dsAudio {
     /// Each channel's pitch, q16 (a play resets it to 1).
     rates: [u32; CHANNELS],
     music_paused: bool,
+    /// The music's pan ([`Audio::set_music_pan`]); new tracks start there.
+    music_pan: f32,
+    /// Channels paused in the DSP now (one bit each): the music's pause
+    /// and the buses' ([`N3dsAudio::sync_holds`]).
+    held: u16,
     buses: BusMixer,
     last_us: Option<u32>,
 }
@@ -85,6 +99,8 @@ impl N3dsAudio {
             sent: [(u32::MAX, u32::MAX); CHANNELS],
             rates: [Q16_ONE; CHANNELS],
             music_paused: false,
+            music_pan: 0.0,
+            held: 0,
             buses: BusMixer::new(),
             last_us: None,
         }
@@ -146,11 +162,17 @@ impl N3dsAudio {
         let mut sounding = BusSet::EMPTY;
         for ch in 0..CHANNELS {
             match self.channels[ch] {
-                Some(p) if playing(ch as u32) => sounding.insert(p.bus),
+                // A held bus sounds nothing, so it ducks nothing.
+                Some(p) if playing(ch as u32) => {
+                    if !self.buses.held(p.bus) {
+                        sounding.insert(p.bus)
+                    }
+                }
                 Some(_) => self.channels[ch] = None,
                 None => {}
             }
         }
+        self.sync_holds();
         self.buses.update(dt, sounding);
         self.refresh();
     }
@@ -175,15 +197,43 @@ impl N3dsAudio {
         }
     }
 
+    /// Pause the channels that should be held (the music after
+    /// `pause_music`, whatever plays on a paused bus) and release the rest:
+    /// one `ndspChnSetPaused` per channel that changed.
+    fn sync_holds(&mut self) {
+        for ch in 0..CHANNELS {
+            let by_bus = self.channels[ch].is_some_and(|p| self.buses.held(p.bus));
+            let by_music = ch as u32 == MUSIC_CHANNEL && self.music_paused;
+            let want = by_bus || by_music;
+            let is = self.held & 1 << ch != 0;
+            if want != is {
+                unsafe { ffi::trino_ch_pause(ch as u32, want as u32) }
+                self.held ^= 1 << ch;
+            }
+        }
+    }
+
+    /// The music's left/right gains at its pan.
+    fn music_gains(&self) -> (f32, f32) {
+        SoundParams {
+            pan: self.music_pan,
+            ..SoundParams::DEFAULT
+        }
+        .gains()
+    }
+
     /// Start `clip` on `ch` with `gains` on `bus`.
     fn start(&mut self, ch: u32, clip: Clip, looped: bool, bus: Bus, gains: (f32, f32)) {
         unsafe { ffi::trino_wav_play(clip.wav, ch, looped as u32) }
         self.channels[ch as usize] = Some(Playing { bus, gains });
-        // ndspChnReset put the rate back, and unpaused it.
+        // ndspChnReset put the rate back, and unpaused it: a sound started on
+        // a held bus is held again below.
         self.rates[ch as usize] = Q16_ONE;
+        self.held &= !(1 << ch);
         if ch == MUSIC_CHANNEL {
             self.music_paused = false;
         }
+        self.sync_holds();
         // ndspChnReset put the mix back to full: send ours again.
         self.sent[ch as usize] = (u32::MAX, u32::MAX);
         self.refresh();
@@ -201,11 +251,12 @@ impl N3dsAudio {
 
     fn stop(&mut self, ch: u32) {
         unsafe { ffi::trino_channel_stop(ch) }
-        if ch == MUSIC_CHANNEL && self.music_paused {
-            unsafe { ffi::trino_ch_pause(ch, 0) }
+        if ch == MUSIC_CHANNEL {
             self.music_paused = false;
         }
         self.channels[ch as usize] = None;
+        // A stopped channel is released (a held one was paused in the DSP).
+        self.sync_holds();
         // The music comes back from under a stopped stinger.
         self.refresh();
     }
@@ -286,22 +337,55 @@ impl Audio for N3dsAudio {
         AudioFeatures {
             pitch: true,
             music_pause: true,
+            music_pan: true,
+            bus_pause: true,
             ..AudioFeatures::NONE
         }
     }
 
     fn pause_music(&mut self) {
         if self.channels[MUSIC_CHANNEL as usize].is_some() && !self.music_paused {
-            unsafe { ffi::trino_ch_pause(MUSIC_CHANNEL, 1) }
             self.music_paused = true;
+            self.sync_holds();
         }
     }
 
     fn resume_music(&mut self) {
         if self.music_paused {
-            unsafe { ffi::trino_ch_pause(MUSIC_CHANNEL, 0) }
             self.music_paused = false;
+            self.sync_holds();
         }
+    }
+
+    fn set_music_pan(&mut self, pan: f32) {
+        self.music_pan = if pan.is_nan() {
+            0.0
+        } else {
+            pan.clamp(-1.0, 1.0)
+        };
+        let gains = self.music_gains();
+        if let Some(p) = &mut self.channels[MUSIC_CHANNEL as usize] {
+            p.gains = gains;
+        }
+        self.refresh();
+    }
+
+    fn music_pan(&self) -> f32 {
+        self.music_pan
+    }
+
+    fn pause_bus(&mut self, bus: Bus) {
+        self.buses.set_paused(bus, true);
+        self.sync_holds();
+    }
+
+    fn resume_bus(&mut self, bus: Bus) {
+        self.buses.set_paused(bus, false);
+        self.sync_holds();
+    }
+
+    fn bus_paused(&self, bus: Bus) -> bool {
+        self.buses.paused(bus)
     }
 
     fn music_paused(&self) -> bool {
@@ -322,7 +406,8 @@ impl Audio for N3dsAudio {
 
     fn play_music(&mut self, music: MusicId, looped: bool) {
         if let Some(&clip) = self.music.get(&music.0) {
-            self.start(MUSIC_CHANNEL, clip, looped, clip.bus, (1.0, 1.0));
+            let gains = self.music_gains();
+            self.start(MUSIC_CHANNEL, clip, looped, clip.bus, gains);
         }
     }
 

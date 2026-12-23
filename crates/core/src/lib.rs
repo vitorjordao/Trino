@@ -103,8 +103,8 @@ pub use atmosphere::Atmosphere;
 pub use audio::{
     Ambience, Audio, AudioFeatures, AudioStats, Bus, BusFilter, BusMixer, BusSet, BusSettings,
     DuckRule, Listener, MAX_DUCK_RULES, MAX_MUSIC_LAYERS, MixerConfig, MusicId, PITCH_MAX,
-    PITCH_MIN, SoundBlob, SoundCodec, SoundId, SoundParams, SoundSource, VoiceId, clamp_pitch,
-    spatialize,
+    PITCH_MIN, PITCH_WIDE_MAX, PITCH_WIDE_MIN, SoundBlob, SoundCodec, SoundId, SoundParams,
+    SoundSource, VoiceId, clamp_pitch, clamp_pitch_within, spatialize,
 };
 pub use caps::{Caps, CapsError, Family, HwTier, TexelFormat};
 pub use clock::{Civil, PinnedClock};

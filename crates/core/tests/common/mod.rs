@@ -325,6 +325,8 @@ pub struct MockAudio {
     pub master: f32,
     pub music_volume: f32,
     pub stopped: Vec<VoiceId>,
+    /// What [`Audio::audio_features`] reports (the basics by default).
+    pub features: trino_core::AudioFeatures,
     next: u32,
 }
 
@@ -339,6 +341,7 @@ impl MockAudio {
             master: 1.0,
             music_volume: 1.0,
             stopped: Vec::new(),
+            features: trino_core::AudioFeatures::NONE,
             next: 0,
         }
     }
@@ -362,6 +365,10 @@ impl MockAudio {
 }
 
 impl Audio for MockAudio {
+    fn audio_features(&self) -> trino_core::AudioFeatures {
+        self.features
+    }
+
     fn play_sound(&mut self, sound: SoundId) {
         self.one_shots.push((sound, SoundParams::DEFAULT));
     }

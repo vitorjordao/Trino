@@ -27,6 +27,12 @@
 //! one can only go down. Music pause, position, crossfades, layers and bus
 //! filters are the trait's defaults ([`Audio::audio_features`]).
 //!
+//! **Music pan** (#198) is the music channel's left/right gains. **Pausing a
+//! bus and the bus filters are refused** ([`Audio::audio_features`] says so,
+//! ADR 0061 §3 and §4): libdragon's mixer has no way to hold a channel where
+//! it is (stopping loses the place), and the RSP mixes every channel in one
+//! pass, so there is no per-bus signal for a filter to run on.
+//!
 //! libdragon streams a wav64 from one file cursor, so **a sound plays on
 //! one channel at a time**: re-triggering a sound that is still playing
 //! restarts it (two overlapping copies of the same wav64 corrupt the
@@ -108,6 +114,8 @@ pub struct N64Audio {
     sent: [(u32, u32); CHANNELS],
     /// Each channel's pitch, q16 (`u32::MAX` after a play: unknown).
     rates: [u32; CHANNELS],
+    /// The music's pan ([`Audio::set_music_pan`]); new tracks start there.
+    music_pan: f32,
     buses: BusMixer,
     /// Channels playing at the last poll.
     playing: u32,
@@ -129,6 +137,7 @@ impl N64Audio {
             }; CHANNELS],
             sent: [(u32::MAX, u32::MAX); CHANNELS],
             rates: [Q16_ONE; CHANNELS],
+            music_pan: 0.0,
             buses: BusMixer::new(),
             playing: 0,
             last_poll_us: None,
@@ -218,7 +227,9 @@ impl N64Audio {
     }
 
     /// Channel `ch`'s volume now: its gains × its bus's gain, the music
-    /// ducked under a stinger.
+    /// ducked under a stinger. Never inlined: its soft-float body is ~0.5 KB
+    /// at each of its call sites, and the 4 MB tier has no heap to spare.
+    #[inline(never)]
     fn send(&mut self, ch: u32) {
         let c = self.channels[ch as usize];
         let mut g = self.buses.gain(c.bus);
@@ -269,6 +280,17 @@ impl N64Audio {
             }
         }
         self.channel_sound[channel as usize] = sound;
+    }
+
+    /// The music's left/right gains at its pan (one copy: the 4 MB tier has no
+    /// heap to spare for a second).
+    #[inline(never)]
+    fn music_gains(&self) -> (f32, f32) {
+        SoundParams {
+            pan: self.music_pan,
+            ..SoundParams::DEFAULT
+        }
+        .gains()
     }
 
     fn voice(&self, voice: VoiceId) -> Option<u32> {
@@ -346,8 +368,26 @@ impl Audio for N64Audio {
     fn audio_features(&self) -> AudioFeatures {
         AudioFeatures {
             pitch: true,
+            music_pan: true,
             ..AudioFeatures::NONE
         }
+    }
+
+    #[inline(never)]
+    fn set_music_pan(&mut self, pan: f32) {
+        self.music_pan = if pan.is_nan() {
+            0.0
+        } else {
+            pan.clamp(-1.0, 1.0)
+        };
+        self.channels[MUSIC_CHANNEL as usize].gains = self.music_gains();
+        if self.playing & 1 << MUSIC_CHANNEL != 0 {
+            self.send(MUSIC_CHANNEL);
+        }
+    }
+
+    fn music_pan(&self) -> f32 {
+        self.music_pan
     }
 
     fn stop_voice(&mut self, voice: VoiceId) {
@@ -366,7 +406,8 @@ impl Audio for N64Audio {
     fn play_music(&mut self, music: MusicId, looped: bool) {
         if let Some(&clip) = self.music.get(&music.0) {
             self.stop(MUSIC_CHANNEL);
-            self.start(clip.wav, MUSIC_CHANNEL, looped, (1.0, 1.0), clip.bus);
+            let gains = self.music_gains();
+            self.start(clip.wav, MUSIC_CHANNEL, looped, gains, clip.bus);
         }
     }
 

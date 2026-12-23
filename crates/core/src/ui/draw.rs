@@ -329,7 +329,10 @@ impl UiCore<[SlotData]> {
                         .and_then(|v| v.int())
                         .unwrap_or(min);
                     let t = if max > min {
-                        ((value - min) as f32 / (max - min) as f32).clamp(0.0, 1.0)
+                        // i64: a span like -2^31..2^31 - 1 overflows an i32.
+                        ((i64::from(value) - i64::from(min)) as f32
+                            / (i64::from(max) - i64::from(min)) as f32)
+                            .clamp(0.0, 1.0)
                     } else {
                         0.0
                     };

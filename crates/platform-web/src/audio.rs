@@ -87,6 +87,12 @@ const START_DELAY: f64 = 0.03;
 /// Bus gains glide to new values with this time constant (seconds): no
 /// zipper noise from per-frame duck steps.
 const GAIN_GLIDE: f64 = 0.01;
+/// A `BiquadFilterNode`'s resonance in dB for a Butterworth response (Q =
+/// 1/√2): for the low-pass and the high-pass it is a gain in dB, not a Q.
+const BUTTERWORTH_Q_DB: f32 = -3.010_3;
+/// Seconds after a filter goes off that its nodes leave the graph: the
+/// stages have glided open by then (15 time constants).
+const FILTER_OPEN_AFTER: f64 = 15.0 * GAIN_GLIDE;
 
 /// A loaded sound or track.
 struct Clip {
@@ -305,10 +311,25 @@ struct Playback {
     /// `since`; paused, `since` is `None` and `offset` holds.
     offset: f64,
     since: Option<f64>,
+    /// Held now (sources stopped, their place kept): by `pause_music`
+    /// (`music_held`), by its bus (`bus_held`), or both.
     paused: bool,
+    music_held: bool,
+    bus_held: bool,
 }
 
 impl Playback {
+    /// Hold or release the sources to match the two reasons: held while
+    /// either applies, released at clock time `when` once neither does.
+    fn sync_hold(&mut self, ctx: Option<&AudioContext>, t: f64, when: f64) {
+        let want = self.music_held || self.bus_held;
+        if want && !self.paused {
+            self.pause(t);
+        } else if !want && self.paused {
+            self.resume(ctx, when);
+        }
+    }
+
     fn ended(&self) -> bool {
         if self.paused {
             return false;
@@ -455,6 +476,17 @@ struct StreamCounters {
     played: u64,
 }
 
+/// A bus's filter: a high-pass node then a low-pass node (a band-pass uses
+/// both; a stage a filter doesn't use glides open). Spliced in while the
+/// filter is on, out again a moment after it goes off.
+struct FilterNodes {
+    high_pass: BiquadFilterNode,
+    low_pass: BiquadFilterNode,
+    /// Clock time to take the nodes out of the graph (the filter is off and
+    /// both stages have glided open).
+    remove_at: Option<f64>,
+}
+
 pub struct WebAudio {
     ctx: Option<AudioContext>,
     master: Option<GainNode>,
@@ -474,10 +506,12 @@ pub struct WebAudio {
     /// A crossfade's old tracks, fading out until their clock time.
     leaving: Vec<(Playback, f64)>,
     stinger: Option<Playback>,
-    /// A bus's filter node (the master's after the master gain) and the
+    /// A bus's filter nodes (the master's after the master gain) and the
     /// settings the game asked for (kept when silent).
-    filters: Vec<Option<BiquadFilterNode>>,
+    filters: Vec<Option<FilterNodes>>,
     filter_set: [Option<BusFilter>; Bus::COUNT],
+    /// The music's pan ([`Audio::set_music_pan`]): new tracks start there.
+    music_pan: f32,
     counters: StreamCounters,
     /// The page clock at the last [`WebAudio::poll`].
     last_poll: Option<f64>,
@@ -534,6 +568,7 @@ impl WebAudio {
             stinger: None,
             filters: (0..Bus::COUNT).map(|_| None).collect(),
             filter_set: [None; Bus::COUNT],
+            music_pan: 0.0,
             counters: StreamCounters::default(),
             last_poll: None,
         }
@@ -711,9 +746,28 @@ impl WebAudio {
     }
 
     /// [`WebAudio::start`] at a context time, from an offset, with a level
-    /// gain (music).
+    /// gain (music). A playback on a held bus starts held ([`Audio::pause_bus`]).
     #[allow(clippy::too_many_arguments)]
     fn start_at(
+        &mut self,
+        music: bool,
+        id: u32,
+        kind: Kind,
+        bus: Bus,
+        params: &SoundParams,
+        looped: bool,
+        how: Start,
+    ) -> Option<Playback> {
+        let mut p = self.build_at(music, id, kind, bus, params, looped, how)?;
+        if self.buses.held(bus) {
+            p.bus_held = true;
+            p.pause(self.clock());
+        }
+        Some(p)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn build_at(
         &mut self,
         music: bool,
         id: u32,
@@ -730,7 +784,11 @@ impl WebAudio {
             self.sounds.get(&id)?
         };
         let streamed = matches!(clip.data, ClipData::Stream { .. });
-        let rate = if streamed { 1.0 } else { params.rate() };
+        let rate = if streamed {
+            1.0
+        } else {
+            params.rate_in(&AudioFeatures::ALL)
+        };
         let length = clip.seconds();
         let offset = if length > 0.0 && looped {
             how.offset % length
@@ -756,6 +814,8 @@ impl WebAudio {
             offset,
             since: Some(when),
             paused: false,
+            music_held: false,
+            bus_held: false,
         };
         let (Some(ctx), Some(Some(bus_node))) = (&self.ctx, self.bus_nodes.get(bus.index())) else {
             return Some(silent);
@@ -875,6 +935,7 @@ impl WebAudio {
         }
         self.buses.update(dt, self.sounding());
         self.apply_bus_gains();
+        self.retire_filters();
     }
 
     /// Every playback that hasn't ended.
@@ -891,7 +952,8 @@ impl WebAudio {
     /// The buses something plays on.
     fn sounding(&self) -> BusSet {
         let mut s = BusSet::EMPTY;
-        for p in self.playbacks() {
+        // A held bus sounds nothing, so it ducks nothing.
+        for p in self.playbacks().filter(|p| !p.bus_held) {
             s.insert(p.bus);
         }
         s
@@ -926,7 +988,11 @@ impl WebAudio {
 
     /// The music at its volume, ducked while a stinger plays.
     fn apply_track_duck(&self) {
-        let duck = if self.stinger.is_some() { DUCK } else { 1.0 };
+        let duck = if self.stinger.as_ref().is_some_and(|s| !s.bus_held) {
+            DUCK
+        } else {
+            1.0
+        };
         let all = self
             .tracks
             .iter()
@@ -968,15 +1034,11 @@ impl WebAudio {
             level,
             level_node: true,
         };
-        let mut p = self.start_at(
-            true,
-            id.0,
-            Kind::Music,
-            bus,
-            &SoundParams::DEFAULT,
-            looped,
-            how,
-        )?;
+        let params = SoundParams {
+            pan: self.music_pan,
+            ..SoundParams::DEFAULT
+        };
+        let mut p = self.start_at(true, id.0, Kind::Music, bus, &params, looped, how)?;
         p.layer = layer;
         Some(p)
     }
@@ -995,6 +1057,56 @@ impl WebAudio {
 
     fn active(&self) -> usize {
         self.playbacks().count()
+    }
+
+    /// Hold the playbacks on a paused bus and release the rest (a held bus
+    /// is the bus or the master): their sources stop but keep their place,
+    /// the way `pause_music` holds a track. Released together, one context
+    /// time, so layers and loops stay in step.
+    fn apply_bus_holds(&mut self) {
+        let t = self.clock();
+        let when = t + if self.ctx.is_some() { START_DELAY } else { 0.0 };
+        let buses = self.buses;
+        let ctx = self.ctx.as_ref();
+        let all = self
+            .voices
+            .values_mut()
+            .chain(self.shots.iter_mut())
+            .chain(self.tracks.iter_mut())
+            .chain(self.leaving.iter_mut().map(|(p, _)| p))
+            .chain(self.stinger.iter_mut());
+        for p in all {
+            let held = buses.held(p.bus);
+            if p.bus_held != held {
+                p.bus_held = held;
+                p.sync_hold(ctx, t, when);
+            }
+        }
+        // The music comes back up (or goes down) with its stinger.
+        self.apply_track_duck();
+    }
+
+    /// Take the nodes of filters that went off out of the graph, once their
+    /// stages have glided open.
+    fn retire_filters(&mut self) {
+        let clock = self.clock();
+        for bus in Bus::ALL {
+            let due = self.filters[bus.index()]
+                .as_ref()
+                .and_then(|n| n.remove_at)
+                .is_some_and(|t| clock >= t);
+            if !due {
+                continue;
+            }
+            if let (Some((from, to)), Some(nodes)) =
+                (self.filter_ends(bus), self.filters[bus.index()].take())
+            {
+                let _ = from.disconnect();
+                let _ = nodes.high_pass.disconnect();
+                let _ = nodes.low_pass.disconnect();
+                let _ = from.connect_with_audio_node(&to);
+            }
+        }
     }
 }
 
@@ -1170,13 +1282,13 @@ impl Audio for WebAudio {
             if let Some((gain, pan)) = &p.nodes {
                 set_params(gain, pan, params);
             }
-            set_rate(p, params.rate());
+            set_rate(p, params.rate_in(&AudioFeatures::ALL));
         }
     }
 
     fn set_voice_pitch(&mut self, voice: VoiceId, pitch: f32) {
         if let Some(p) = self.voices.get_mut(&voice.0) {
-            set_rate(p, trino_core::clamp_pitch(pitch));
+            set_rate(p, AudioFeatures::ALL.clamp_pitch(pitch));
         }
     }
 
@@ -1255,21 +1367,26 @@ impl Audio for WebAudio {
             p.stop();
         }
         self.leaving.clear();
+        let ctx = self.ctx.as_ref();
         for p in self.tracks.iter_mut() {
-            p.pause(t);
+            p.music_held = true;
+            p.sync_hold(ctx, t, t);
         }
     }
 
     fn resume_music(&mut self) {
         // Every layer from one context time: they stay in step.
-        let when = self.clock() + if self.ctx.is_some() { START_DELAY } else { 0.0 };
+        let t = self.clock();
+        let when = t + if self.ctx.is_some() { START_DELAY } else { 0.0 };
+        let ctx = self.ctx.as_ref();
         for p in self.tracks.iter_mut() {
-            p.resume(self.ctx.as_ref(), when);
+            p.music_held = false;
+            p.sync_hold(ctx, t, when);
         }
     }
 
     fn music_paused(&self) -> bool {
-        self.tracks.first().is_some_and(|p| p.paused)
+        self.tracks.first().is_some_and(|p| p.music_held)
     }
 
     fn music_position(&self) -> Option<f32> {
@@ -1309,6 +1426,7 @@ impl Audio for WebAudio {
                 t.ramp(when, 1.0, fade);
             }
             if paused {
+                t.music_held = true;
                 t.pause(when);
             }
             self.tracks.push(t);
@@ -1349,39 +1467,93 @@ impl Audio for WebAudio {
             .map(|p| p.level.at(t))
     }
 
+    fn set_music_pan(&mut self, pan: f32) {
+        let pan = if pan.is_nan() {
+            0.0
+        } else {
+            pan.clamp(-1.0, 1.0)
+        };
+        self.music_pan = pan;
+        let Some(ctx) = &self.ctx else { return };
+        let at = ctx.current_time();
+        let all = self
+            .tracks
+            .iter()
+            .chain(self.leaving.iter().map(|(p, _)| p));
+        for p in all {
+            if let Some((_, node)) = &p.nodes {
+                let _ = node.pan().set_target_at_time(pan, at, GAIN_GLIDE);
+            }
+        }
+    }
+
+    fn music_pan(&self) -> f32 {
+        self.music_pan
+    }
+
+    fn pause_bus(&mut self, bus: Bus) {
+        self.buses.set_paused(bus, true);
+        self.apply_bus_holds();
+    }
+
+    fn resume_bus(&mut self, bus: Bus) {
+        self.buses.set_paused(bus, false);
+        self.apply_bus_holds();
+    }
+
+    fn bus_paused(&self, bus: Bus) -> bool {
+        self.buses.paused(bus)
+    }
+
     fn set_bus_filter(&mut self, bus: Bus, filter: Option<BusFilter>) {
         self.filter_set[bus.index()] = filter;
         let Some((from, to)) = self.filter_ends(bus) else {
             return;
         };
-        let at = self.clock();
+        let Some(ctx) = &self.ctx else { return };
+        let at = ctx.current_time();
+        let nyquist = ctx.sample_rate() / 2.0;
+        // A stage the filter doesn't use glides open: nothing cut.
+        let high = filter.and_then(|f| f.high_pass_hz()).unwrap_or(0.0);
+        let low = filter.and_then(|f| f.low_pass_hz()).unwrap_or(nyquist);
         let slot = bus.index();
-        match (filter, self.filters[slot].take()) {
-            (Some(f), Some(node)) => {
-                let _ = node
-                    .frequency()
-                    .set_target_at_time(f.cutoff(), at, GAIN_GLIDE);
-                self.filters[slot] = Some(node);
+        if self.filters[slot].is_none() {
+            if filter.is_none() {
+                return;
             }
-            (Some(f), None) => {
-                let Some(ctx) = &self.ctx else { return };
-                let Ok(node) = ctx.create_biquad_filter() else {
-                    return;
-                };
-                node.set_type(BiquadFilterType::Lowpass);
-                node.q().set_value(core::f32::consts::FRAC_1_SQRT_2);
-                node.frequency().set_value(f.cutoff());
-                let _ = from.disconnect();
-                let _ = from.connect_with_audio_node(&node);
-                let _ = node.connect_with_audio_node(&to);
-                self.filters[slot] = Some(node);
+            let (Ok(high_pass), Ok(low_pass)) =
+                (ctx.create_biquad_filter(), ctx.create_biquad_filter())
+            else {
+                return;
+            };
+            high_pass.set_type(BiquadFilterType::Highpass);
+            low_pass.set_type(BiquadFilterType::Lowpass);
+            for node in [&high_pass, &low_pass] {
+                node.q().set_value(BUTTERWORTH_Q_DB);
             }
-            (None, Some(node)) => {
-                let _ = from.disconnect();
-                let _ = node.disconnect();
-                let _ = from.connect_with_audio_node(&to);
-            }
-            (None, None) => {}
+            // Spliced in open (a pass-through), then glided to the setting.
+            high_pass.frequency().set_value(0.0);
+            low_pass.frequency().set_value(nyquist);
+            let _ = from.disconnect();
+            let _ = from.connect_with_audio_node(&high_pass);
+            let _ = high_pass.connect_with_audio_node(&low_pass);
+            let _ = low_pass.connect_with_audio_node(&to);
+            self.filters[slot] = Some(FilterNodes {
+                high_pass,
+                low_pass,
+                remove_at: None,
+            });
+        }
+        if let Some(nodes) = self.filters[slot].as_mut() {
+            let _ = nodes
+                .high_pass
+                .frequency()
+                .set_target_at_time(high, at, GAIN_GLIDE);
+            let _ = nodes
+                .low_pass
+                .frequency()
+                .set_target_at_time(low, at, GAIN_GLIDE);
+            nodes.remove_at = filter.is_none().then_some(at + FILTER_OPEN_AFTER);
         }
     }
 

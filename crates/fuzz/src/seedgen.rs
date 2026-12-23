@@ -204,10 +204,10 @@ pub fn generated_host() -> Vec<(&'static str, String, Vec<u8>)> {
         }
     }
     use trino_asset_pipeline::audio as a;
-    let master = a::Master {
-        rate: 16000,
-        samples: (0..1600).map(|i| ((i as f32) * 0.05).sin() * 0.5).collect(),
-    };
+    let master = a::Master::new(
+        16000,
+        (0..1600).map(|i| ((i as f32) * 0.05).sin() * 0.5).collect(),
+    );
     let settings = a::AudioSettings {
         codec: a::Codec::auto(trino_asset_pipeline::Platform::N3ds),
         auto: true,
@@ -225,16 +225,16 @@ pub fn generated_host() -> Vec<(&'static str, String, Vec<u8>)> {
     }
     // The shim's other paths (issue #121): a streamed DSP-ADPCM sound over
     // three chunks (contexts), PCM16 whole and streamed.
-    let long = a::Master {
-        rate: 16000,
-        samples: (0..30000)
+    let long = a::Master::new(
+        16000,
+        (0..30000)
             .map(|i| ((i as f32) * 0.03).sin() * 0.4)
             .collect(),
-    };
-    let short = a::Master {
-        rate: 8000,
-        samples: (0..600).map(|i| ((i as f32) * 0.2).sin() * 0.3).collect(),
-    };
+    );
+    let short = a::Master::new(
+        8000,
+        (0..600).map(|i| ((i as f32) * 0.2).sin() * 0.3).collect(),
+    );
     for (name, codec, stream, m) in [
         ("adpcm-stream", a::Codec::DspAdpcm, true, &long),
         ("pcm", a::Codec::Pcm, false, &short),

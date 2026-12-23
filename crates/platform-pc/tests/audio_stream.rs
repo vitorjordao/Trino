@@ -57,10 +57,7 @@ fn melody() -> Vec<f32> {
 
 #[test]
 fn a_ten_minute_stream_plays_with_bounded_ram() {
-    let master = Master {
-        rate: RATE,
-        samples: melody(),
-    };
+    let master = Master::new(RATE, melody());
     let settings = AudioSettings {
         codec: Codec::Vorbis,
         auto: false,

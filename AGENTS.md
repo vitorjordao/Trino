@@ -677,6 +677,25 @@ since #122.
     voice limit, virtual loops, `Doppler`; `update` once a frame.
   - Tests: `crates/core/tests/{voices,audio}.rs`, `crates/platform-pc/tests/audio_music.rs`,
     the `audio control` step; WAVs from `crates/platform-pc/tests/audio_evidence.rs`.
+- **Audio follow-ups (2026-12-22, ADR 0061, GitHub #198):** every new field is in
+  `AudioFeatures` and every new method has a default.
+  - **Bus filters:** `BusFilter::{LowPass, HighPass, BandPass { low_hz, high_hz }}` (12 dB/octave
+    Butterworth edges; a band-pass is a high-pass then a low-pass), `AudioFeatures::{bus_filter,
+    bus_filter_high_pass}`, `filters(&kind)`. PC: two stages per bus, a shape change or on/off
+    cross-fades 5 ms (no click), a moving cutoff glides; Web: a high-pass and a low-pass node that
+    glide to open. Not on the consoles (ADR 0061 §4).
+  - **`pause_bus` / `resume_bus` / `bus_paused`:** holds everything on a bus (loops and stream
+    decoders too) and continues from the same sample; `Bus::Master` holds all; a sound started on a
+    held bus starts held; a held bus ducks nothing. PC, Web and 3DS (`ndspChnSetPaused`); the N64
+    has no way to hold a mixer channel.
+  - **`set_music_pan` / `music_pan`** on all four targets (the stinger stays centered).
+  - **Pitch range:** `AudioFeatures::{pitch_min, pitch_max}` (0.25..=4 on the PC and the Web, the
+    portable 0.5..=2 elsewhere), `SoundParams::rate_in`, `VoicePool` follows the backend's range.
+  - **Ogg masters:** a `.ogg` source on the PC and the Web with `codec = "auto"` ships its bytes
+    unchanged (`Master::ogg`, `Encoded::source_ogg`).
+  - Tests: `crates/platform-pc/tests/audio_followups.rs`,
+    `crates/asset-pipeline/tests/audio_ogg_masters.rs`, the PC mixer's unit tests, the `audio control`
+    step.
 - **Clock, rumble, remapping, images (2026-11-24, ADR 0045, Bongo-Kart #180, #182,
   #183):** new `Platform` methods with defaults (no `GAME_API_VERSION` bump).
   - **`unix_seconds()`:** PC `SystemTime` (`TRINO_UNIX_TIME` pins it), Web `Date.now()`
@@ -2116,6 +2135,13 @@ cargo test --workspace
   on the header pages (decode errors), and in the last page the padded last packet can't
   be placed. Seek a page earlier, decode and drop to the sample, and fall back to decoding
   from the top (`VorbisDecode::seek`, `StreamDecoder::seek`).
+- **`BiquadFilterNode.Q` is in dB for the low-pass and the high-pass** (a gain, not a quality
+  factor): Butterworth is -3.01 dB. A pass-through needs no `disconnect` click: a high-pass at 0 Hz
+  and a low-pass at Nyquist are unity in the spec, so glide a stage open and remove the nodes later.
+- **A filter that changes shape clicks unless it fades.** A direct-form biquad continues a moving
+  cutoff from its own outputs, but a low-pass that becomes a high-pass, or a filter going on or off,
+  steps: the PC runs the old chain beside the new one and cross-fades 5 ms
+  (`BusFilterState`, `retuning_a_filter_never_clicks`).
 - **`PcAudio::render` offline fills a stream's ring once per call:** one call for seconds
   of output drains the half-second ring and the rest is silence. Render device-sized
   buffers (256–1024 frames) in tests (`audio_music.rs::render`).

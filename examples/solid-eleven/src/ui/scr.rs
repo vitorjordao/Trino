@@ -210,11 +210,18 @@ pub fn show<F>(
 
 /// The toolkit [`art`] lends over one node; for a row a scroll box cuts it
 /// is scissored to the box, and dropping it puts the scissor back.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
 pub struct Art<'r> {
     ui: Ui<'r>,
     restore: Option<Option<Rect>>,
 }
 
+/// The consoles have no scissor, so cut rows are not drawn there and the
+/// toolkit needs no guard. One would cost stack in every screen's frame.
+#[cfg(any(target_os = "none", target_os = "horizon"))]
+pub type Art<'r> = Ui<'r>;
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
 impl<'r> core::ops::Deref for Art<'r> {
     type Target = Ui<'r>;
     fn deref(&self) -> &Ui<'r> {
@@ -222,12 +229,14 @@ impl<'r> core::ops::Deref for Art<'r> {
     }
 }
 
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
 impl<'r> core::ops::DerefMut for Art<'r> {
     fn deref_mut(&mut self) -> &mut Ui<'r> {
         &mut self.ui
     }
 }
 
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
 impl Drop for Art<'_> {
     fn drop(&mut self) {
         if let Some(outer) = self.restore {
@@ -247,31 +256,39 @@ pub fn art<'r, const N: usize>(
     id: &str,
     item: u16,
 ) -> Option<(Art<'r>, Vec2)> {
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     let (on, rect, clip) = ui.rect_and_clip_of_item(screen, id, item)?;
+    #[cfg(any(target_os = "none", target_os = "horizon"))]
+    let (on, rect) = ui.rect_of_item(screen, id, item)?;
     let scale = ui.frame(on).scale;
     let size = Vec2::new(rect.size.x / scale, rect.size.y / scale);
     let picture = r.screen_size(on).unwrap_or(Vec2::new(
         r.caps().screen_width as f32,
         r.caps().screen_height as f32,
     ));
-    let mut restore = None;
-    if let Some(clip) = clip {
-        let outer = r.scissor();
-        let clip = outer.map_or(clip, |o| o.intersection(&clip));
-        r.set_scissor(Some(clip));
-        if r.scissor() != Some(clip) {
-            r.set_scissor(outer);
-            return None;
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    let restore = match clip {
+        Some(clip) => {
+            let outer = r.scissor();
+            let clip = outer.map_or(clip, |o| o.intersection(&clip));
+            r.set_scissor(Some(clip));
+            if r.scissor() != Some(clip) {
+                r.set_scissor(outer);
+                return None;
+            }
+            Some(outer)
         }
-        restore = Some(outer);
-    }
+        None => None,
+    };
     let ui = Ui {
         r,
         scale,
         origin: rect.pos,
         screen: picture,
     };
-    Some((Art { ui, restore }, size))
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    let ui = Art { ui, restore };
+    Some((ui, size))
 }
 
 /// Register node `id`'s rect (list item `item`) as tap target `hit`.

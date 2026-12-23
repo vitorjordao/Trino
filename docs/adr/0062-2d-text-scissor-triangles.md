@@ -51,9 +51,16 @@ cleared at `begin_frame`, when a render target opens or closes and on a screen s
 not clipped. The PC and the Web record the rectangle with each draw and map it to the pass's
 pixels, so it holds under a render scale.
 
-`Scroll` now draws a partly visible child under a scissor, on the renderers that take it. Input
-and `rect_of_item` still treat that child as hidden: a row a player can half see but not click
-is the lesser surprise than a hit box outside the frame.
+`Scroll` now draws a partly visible child under a scissor, on the renderers that take it, and
+the pointer reaches the part that shows. A click or hover there focuses the child without
+scrolling it into view, which would move it from under the pointer (the pad still scrolls what
+it focuses). `rect_of_item` keeps answering `None` for such a child, since its callers draw and
+hit-test the whole rect; `rect_and_clip_of_item` gives the rect and the box it shows in, for art
+drawn over a row (scissor it) and a game's own tap targets (intersect them). `solid-eleven`
+uses it for both.
+
+This changes what a screen looks like: where a box cut a row, the row used to be absent and now
+shows in part, with whatever a game draws over it only if the game asks for the clip.
 
 ### 4. 2D triangles go through the 2D list
 

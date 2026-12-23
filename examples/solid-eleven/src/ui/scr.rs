@@ -208,6 +208,34 @@ pub fn show<F>(
     g.menu_ui = ui;
 }
 
+/// The toolkit [`art`] lends over one node; for a row a scroll box cuts it
+/// is scissored to the box, and dropping it puts the scissor back.
+pub struct Art<'r> {
+    ui: Ui<'r>,
+    restore: Option<Option<Rect>>,
+}
+
+impl<'r> core::ops::Deref for Art<'r> {
+    type Target = Ui<'r>;
+    fn deref(&self) -> &Ui<'r> {
+        &self.ui
+    }
+}
+
+impl<'r> core::ops::DerefMut for Art<'r> {
+    fn deref_mut(&mut self) -> &mut Ui<'r> {
+        &mut self.ui
+    }
+}
+
+impl Drop for Art<'_> {
+    fn drop(&mut self) {
+        if let Some(outer) = self.restore {
+            self.ui.r.set_scissor(outer);
+        }
+    }
+}
+
 /// The immediate toolkit over node `id`'s rect (list item `item`, or
 /// [`NO_ITEM`]): design units from the node's top-left at the layout's
 /// scale, so art keeps its proportions inside the box the screen gave it.
@@ -218,29 +246,40 @@ pub fn art<'r, const N: usize>(
     screen: &UiScreen<'_>,
     id: &str,
     item: u16,
-) -> Option<(Ui<'r>, Vec2)> {
-    let (on, rect) = ui.rect_of_item(screen, id, item)?;
+) -> Option<(Art<'r>, Vec2)> {
+    let (on, rect, clip) = ui.rect_and_clip_of_item(screen, id, item)?;
     let scale = ui.frame(on).scale;
     let size = Vec2::new(rect.size.x / scale, rect.size.y / scale);
     let picture = r.screen_size(on).unwrap_or(Vec2::new(
         r.caps().screen_width as f32,
         r.caps().screen_height as f32,
     ));
-    Some((
-        Ui {
-            r,
-            scale,
-            origin: rect.pos,
-            screen: picture,
-        },
-        size,
-    ))
+    let mut restore = None;
+    if let Some(clip) = clip {
+        let outer = r.scissor();
+        let clip = outer.map_or(clip, |o| o.intersection(&clip));
+        r.set_scissor(Some(clip));
+        if r.scissor() != Some(clip) {
+            r.set_scissor(outer);
+            return None;
+        }
+        restore = Some(outer);
+    }
+    let ui = Ui {
+        r,
+        scale,
+        origin: rect.pos,
+        screen: picture,
+    };
+    Some((Art { ui, restore }, size))
 }
 
 /// Register node `id`'s rect (list item `item`) as tap target `hit`.
 pub fn hit(g: &mut SolidElevenGame, screen: &UiScreen<'_>, id: &str, item: u16, hit: u8) {
-    if let Some((on, rect)) = g.menu_ui.rect_of_item(screen, id, item) {
-        g.hits.add(rect, on, hit);
+    if let Some((on, rect, clip)) = g.menu_ui.rect_and_clip_of_item(screen, id, item) {
+        // Of a cut row, only what shows.
+        g.hits
+            .add(clip.map_or(rect, |c| rect.intersection(&c)), on, hit);
     }
 }
 
@@ -274,6 +313,91 @@ pub fn chrome(ui: &MenuUi, screen: &UiScreen<'_>, r: &mut dyn Renderer) {
             let pill = Rect::new(0.0, 0.0, size.x, size.y);
             a.slant(pill, Color::rgba(c.r / 3, c.g / 3, c.b / 3, 230), 3.0);
             a.slant_border(pill, c, 3.0, 1.0);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trino_core::ui::{Dir, NONE, NodeKind, Nodes, Scaling, Size, Theme, UiNode};
+    use trino_core::{Camera3, Material, ModelId, ModelParams, SpriteId, SpriteParams, Transform3};
+
+    /// A renderer that only holds a scissor.
+    struct Scissored(trino_core::Caps, Option<Rect>);
+
+    impl Renderer for Scissored {
+        fn caps(&self) -> &trino_core::Caps {
+            &self.0
+        }
+        fn begin_frame(&mut self, _clear: Color) {}
+        fn draw_sprite(&mut self, _s: SpriteId, _p: Vec2, _params: &SpriteParams) {}
+        fn set_camera(&mut self, _camera: &Camera3) {}
+        fn draw_model(&mut self, _m: ModelId, _t: &Transform3, _mat: Material, _p: &ModelParams) {}
+        fn end_frame(&mut self) {}
+        fn set_scissor(&mut self, rect: Option<Rect>) {
+            self.1 = rect;
+        }
+        fn scissor(&self) -> Option<Rect> {
+            self.1
+        }
+    }
+
+    #[test]
+    fn art_over_a_cut_row_is_scissored_and_puts_the_scissor_back() {
+        static NODES: [UiNode<'static>; 3] = [
+            UiNode {
+                kind: NodeKind::Scroll {
+                    dir: Dir::Vertical,
+                    gap: 0,
+                },
+                size: (Size::Px(100), Size::Px(24)),
+                end: 3,
+                ..UiNode::DEFAULT
+            },
+            UiNode {
+                id: "whole",
+                kind: NodeKind::Button,
+                size: (Size::Px(80), Size::Px(16)),
+                parent: 0,
+                end: 2,
+                ..UiNode::DEFAULT
+            },
+            UiNode {
+                id: "cut",
+                kind: NodeKind::Button,
+                size: (Size::Px(80), Size::Px(16)),
+                parent: 0,
+                end: 3,
+                ..UiNode::DEFAULT
+            },
+        ];
+        let screen = UiScreen {
+            name: "test",
+            reference: (320, 240),
+            scaling: Scaling::Integer,
+            wrap: false,
+            focus: NONE,
+            on_back: "",
+            theme: Theme::DEFAULT,
+            nodes: Nodes::Slice(&NODES),
+        };
+        let mut r = Scissored(trino_core::Caps::PC, None);
+        let mut ui = trino_core::Ui::<8>::new();
+        let env = trino_core::UiEnv::of(&r);
+        ui.draw(&mut r, &screen, &env);
+        assert_eq!(r.1, None);
+        let outer = Some(Rect::new(0.0, 0.0, 30.0, 1000.0));
+        r.1 = outer;
+        {
+            let (a, _) = art(&mut r, &ui, &screen, "cut", NO_ITEM).expect("it shows");
+            let inside = a.r.scissor().expect("scissored");
+            assert!(inside.size.x <= 30.0, "within the outer one: {inside:?}");
+        }
+        assert_eq!(r.1, outer, "put back");
+        {
+            let (a, _) = art(&mut r, &ui, &screen, "whole", NO_ITEM).unwrap();
+            assert_eq!(a.r.scissor(), outer);
         }
     }
 }

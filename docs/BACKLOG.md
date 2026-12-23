@@ -126,8 +126,7 @@ shipping a 3D game first**, then by cost:
   - The interface scale on the Graphics page (`DisplaySettings::ui_scale` is stored and
     applied, but only a game's own options page sets it).
   - ~~A scissor for partly visible children in a `Scroll`~~: **done** on the PC and the
-    Web (ADR 0062). The consoles still draw a child whole or not at all, and a partly
-    visible child takes no pointer input on any target.
+    Web (ADR 0062). The consoles still draw a child whole or not at all.
 - **2D text, scissor and triangles on the consoles (#196, ADR 0062)** (M). The hardware
   has a scissor, rotated sprites and triangles; nothing wires them up yet, because the
   N64 code is at the 4 MB limit (#210).

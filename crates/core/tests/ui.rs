@@ -2263,7 +2263,7 @@ fn scroll_boxes_clip_partly_visible_rows_where_there_is_a_scissor() {
     assert_eq!(r.scissor, None, "put back");
     assert!(
         ui.rect_of_item(&s, "s3", trino_core::ui::NO_ITEM).is_none(),
-        "still hidden to input"
+        "hidden to who asks for whole rows"
     );
 
     // Nested in a scissor of the game's: both apply, and it comes back.
@@ -2294,4 +2294,70 @@ fn scroll_boxes_clip_partly_visible_rows_where_there_is_a_scissor() {
     assert!(offset > 0.0 && offset % 16.0 != 0.0, "{offset}");
     let first = format!("s{}", offset as u32 / 16);
     assert_eq!(r.clipped[0], (first, Some(at)), "{:?}", r.clipped);
+}
+
+/// A cut row that shows is answered to a game that draws over it, and takes
+/// the pointer where it shows, without jumping under it. Without a scissor
+/// neither happens.
+#[test]
+fn the_part_of_a_cut_row_that_shows_takes_the_pointer() {
+    let mut t = Tree::new();
+    t.open(root());
+    t.open(UiNode {
+        id: "scroll",
+        size: (Size::Px(100), Size::Px(56)),
+        ..node(NodeKind::Scroll {
+            dir: Dir::Vertical,
+            gap: 0,
+        })
+    });
+    for id in ["s0", "s1", "s2", "s3", "s4", "s5"] {
+        t.leaf(button(id, id));
+    }
+    let s = t.screen();
+    let item = trino_core::ui::NO_ITEM;
+    // 16 px rows in a 56 px box: half of `s3` shows.
+    for clips in [true, false] {
+        let mut r = Rec::sized(320, 240);
+        r.clips = clips;
+        let mut ui = Ui::<64>::new();
+        let env = env_of(&r);
+        ui.draw(&mut r, &s, &env);
+        let bx = rect_of(&ui, &s, "scroll");
+        let px = bx.size.y / 56.0;
+        let cut = ui.rect_and_clip_of_item(&s, "s3", item);
+        assert_eq!(cut.is_some(), clips);
+        if let Some((on, rect, clip)) = cut {
+            assert_eq!(on, Screen::Top);
+            assert_eq!(rect.pos.y, bx.pos.y + 48.0 * px);
+            assert_eq!(rect.size.y, 16.0 * px);
+            assert_eq!(clip, Some(bx));
+        }
+        assert!(
+            ui.rect_and_clip_of_item(&s, "s0", item)
+                .unwrap()
+                .2
+                .is_none()
+        );
+        assert!(ui.rect_and_clip_of_item(&s, "s5", item).is_none());
+
+        let shown = Vec2::new(bx.pos.x + 4.0, bx.pos.y + 52.0 * px);
+        let past = Vec2::new(bx.pos.x + 4.0, bx.pos.y + 60.0 * px);
+        let events = tap(&mut ui, &s, Screen::Top, past);
+        assert!(!events.iter().any(|e| e.contains("Click")), "{events:?}");
+        let events = tap(&mut ui, &s, Screen::Top, shown);
+        assert_eq!(
+            events.iter().any(|e| e.contains("action: \"s3\"")),
+            clips,
+            "{events:?}"
+        );
+        assert_eq!(ui.scroll_of(1).unwrap().0, 0.0, "nothing moved");
+        if clips {
+            assert_eq!(ui.focused(&s).unwrap().0, "s3");
+            // The pad still scrolls what it focuses into view.
+            step(&mut ui, &s, Button::DpadDown);
+            assert_eq!(ui.focused(&s).unwrap().0, "s4");
+            assert!(ui.scroll_of(1).unwrap().0 > 0.0);
+        }
+    }
 }

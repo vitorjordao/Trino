@@ -251,9 +251,12 @@ pub enum NodeKind {
     /// A stack that scrolls along `dir`; children outside its box are not
     /// drawn, the focus scrolls them in. A child partly outside is drawn
     /// clipped where the renderer has a scissor
-    /// ([`crate::Caps::scissor`]) and not at all on the consoles; input and
-    /// [`rect_of_item`](super::UiCore::rect_of_item) treat it as hidden on
-    /// every target.
+    /// ([`crate::Caps::scissor`]) and the pointer reaches the part that
+    /// shows; on the consoles it is not drawn at all.
+    /// [`rect_of_item`](super::UiCore::rect_of_item) treats it as hidden on
+    /// every target
+    /// ([`rect_and_clip_of_item`](super::UiCore::rect_and_clip_of_item)
+    /// answers for it).
     Scroll { dir: Dir, gap: i16 },
     /// The first child repeated as many times as the int bound to `bind`
     /// says (at most `max`), stacked along `dir`.

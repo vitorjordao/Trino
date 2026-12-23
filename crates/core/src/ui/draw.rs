@@ -97,7 +97,7 @@ const MAX_LINES: usize = 16;
 /// Whether this build can clip a scroll box's partly visible rows. The
 /// consoles have no scissor ([`crate::Caps::scissor`]), so the code is not
 /// built into them (on the N64 code is RAM).
-const CLIPS: bool = cfg!(not(any(target_os = "none", target_os = "horizon")));
+pub(super) const CLIPS: bool = cfg!(not(any(target_os = "none", target_os = "horizon")));
 
 /// Colors and state of a control this frame.
 struct Look {
@@ -202,7 +202,8 @@ impl UiCore<[SlotData]> {
                 r.set_scissor(Some(clip));
                 // A console, or a renderer that wraps another without
                 // passing the scissor on, would draw the whole row.
-                if r.scissor() != Some(clip) {
+                self.cuts_drawn = r.scissor() == Some(clip);
+                if !self.cuts_drawn {
                     r.set_scissor(outer);
                     continue;
                 }
@@ -430,7 +431,7 @@ impl UiCore<[SlotData]> {
     /// around it, intersected, when it meets them. `None` for a slot outside
     /// every scroll box, outside its boxes, or holding a model (3D is not
     /// clipped).
-    fn partly_shown(&self, screen: &UiScreen<'_>, i: usize) -> Option<Rect> {
+    pub(super) fn partly_shown(&self, screen: &UiScreen<'_>, i: usize) -> Option<Rect> {
         let slot = self.per[i].slot;
         if matches!(
             screen.node(slot.node as usize).kind,

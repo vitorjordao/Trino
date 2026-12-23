@@ -215,6 +215,23 @@ The baked forms carry it two ways, byte for byte the same:
   step with its top block whole (57 608 bytes, `main` 50 168; the largest later request is
   46 488). With the Expansion Pak nothing changes (the memo keeps its
   size and the heap is 6 MB).
+
+  **The model markers (ADR 0057) took the next step, not the submeshes.** Merged together, the
+  base tier failed again at the same allocation, and the growth came from the markers' code
+  (+13.6 KB of linked text and data between the two CI images), not from the submeshes. Measured
+  on CI, base tier, memo 528 slots:
+
+  | Image | Linked text / data | Heap total | Top block before the palette meshes | Lowest in the palette step | Result |
+  |---|---|---|---|---|---|
+  | submeshes + ribbons (`0d4a03ba`) | 1 750 328 / 231 452 | 2 134 256 | 62 824 | 19 208 | pass |
+  | + model markers (`93450027`) | 1 763 896 / 232 740 | 2 119 408 | 47 976 | 4 360 | fail: a 10 168-byte allocation |
+
+  So the base memo went 528 → 496 slots (`MEMO_SLOTS_BASE`, 124 sets of four, 32 slots of
+  308 bytes, ~9.9 KB), which puts the top block back at about 58 KB before the palette meshes,
+  against the 46 488 bytes the next step asks for. The set count only has to be a multiple of
+  the four ways (`set_of` takes `slots.len() / WAYS` and a multiply-shift into that count, no
+  mask); 124 is. The self-test prints no memo hit rate, only per-scene frame times
+  (`TRINO_PERF_SCENE`); the base tier's before and after are in the pull request.
 - **The 8-submesh limit** is a bake error, not a silent merge.
 
 ### 7. Not done, and why

@@ -188,6 +188,7 @@ pub struct WebHost {
     /// The fingers as last published (`__trino.info.touches`).
     last_touches: String,
     last_fingers: (trino_core::PointerSource, usize),
+    last_device: Option<(bool, bool)>,
     /// The player's bus volumes as last stored (`trino-audio:<save_name>`
     /// in `localStorage`, the PC's `<save_name>.audio`).
     audio_key: String,
@@ -376,6 +377,7 @@ impl WebHost {
             last_input: String::new(),
             last_touches: String::new(),
             last_fingers: Default::default(),
+            last_device: None,
             audio_key,
             audio_saved: trino_core::BusSettings::default(),
             access_key,
@@ -587,6 +589,7 @@ impl WebHost {
         let at = self.input.shared.borrow().gesture_at_us;
         self.platform.gesture.note(at);
         self.platform.focused = self.input.focused();
+        self.platform.touch_screen |= self.input.has_touch();
     }
 
     /// The frame's input: gestures unlock audio, the pointer maps to game
@@ -647,6 +650,14 @@ impl WebHost {
                 .pointer
                 .map_or("none".into(), |p| format!("{:.0},{:.0}", p.x, p.y))
         );
+        // For the harness too: `__trino.info.device`.
+        use trino_core::Platform as _;
+        let device = (self.platform.has_touch_screen(), self.platform.is_mobile());
+        if self.last_device != Some(device) {
+            let text = format!("touch={} mobile={}", device.0 as u8, device.1 as u8);
+            crate::js::trino_info("device", &text);
+            self.last_device = Some(device);
+        }
         if summary != self.last_input {
             crate::js::trino_info("input", &summary);
             self.last_input = summary;

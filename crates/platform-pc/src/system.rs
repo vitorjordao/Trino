@@ -105,6 +105,8 @@ pub struct PcPlatform {
     /// The window lost the keyboard, as the host last said
     /// ([`set_focused`](Self::set_focused)).
     unfocused: bool,
+    /// A finger has touched the screen ([`set_touch_screen`](Self::set_touch_screen)).
+    touch_screen: bool,
     /// Opens addresses for [`Platform::open_url`] (the default browser;
     /// `None`: this host can't).
     url_opener: Option<Box<dyn UrlOpener>>,
@@ -163,6 +165,7 @@ impl PcPlatform {
             density: trino_core::density::DEFAULT,
             quit_requested: false,
             unfocused: false,
+            touch_screen: false,
             url_opener: Some(Box::new(CommandOpener::system())),
             opened_urls: Vec::new(),
         }
@@ -340,6 +343,12 @@ impl PcPlatform {
         self.unfocused = !focused;
     }
 
+    /// For [`Platform::has_touch_screen`]: a host says it each frame
+    /// ([`PcInput::has_touch`]).
+    pub fn set_touch_screen(&mut self, present: bool) {
+        self.touch_screen = present;
+    }
+
     pub fn publish_input(&mut self, input: &PcInput) {
         self.input = Some(input.info());
         self.pad_name = input.gamepad_name();
@@ -470,6 +479,10 @@ impl Platform for PcPlatform {
 
     fn focused(&self) -> bool {
         !self.unfocused
+    }
+
+    fn has_touch_screen(&self) -> bool {
+        self.touch_screen
     }
 
     fn display_density(&self) -> f32 {

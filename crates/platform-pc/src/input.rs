@@ -1166,6 +1166,12 @@ impl PcInput {
         self.cancel_touches();
     }
 
+    /// Has a finger landed since the start? winit can't say whether a touch
+    /// screen exists, so this is how a PC knows.
+    pub fn has_touch(&self) -> bool {
+        self.touches.seen()
+    }
+
     /// Every finger down ends as cancelled.
     pub fn cancel_touches(&mut self) {
         self.touches.cancel_all();
@@ -1652,9 +1658,11 @@ mod tests {
     #[test]
     fn a_tap_between_two_polls_begins_then_ends() {
         let mut input = PcInput::new();
+        assert!(!input.has_touch());
         touch(&mut input, TouchPhase::Started, 0, 5.0, 6.0);
         touch(&mut input, TouchPhase::Ended, 0, 5.0, 6.0);
         let s = input.poll();
+        assert!(input.has_touch());
         assert_eq!(fingers(&s), [(1, Phase::Began)]);
         assert!(s.pointer_down(PointerButton::Primary));
         assert_eq!(s.pointer, Some(Vec2::new(5.0, 6.0)));

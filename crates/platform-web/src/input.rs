@@ -183,7 +183,7 @@ impl WebInput {
         // Captured on the window, so an element's blur arrives too: it lets
         // go (as it always has), and only the window's own says the page
         // lost the focus.
-        let w: web_sys::EventTarget = window.clone().into();
+        let w = window.clone();
         let own = w.clone();
         listeners.push(listen(
             &window,
@@ -382,6 +382,11 @@ impl WebInput {
     /// Every finger down ends as cancelled.
     pub(crate) fn cancel_touches(&mut self) {
         self.shared.borrow_mut().touches.cancel_all();
+    }
+
+    /// Has a finger landed on the canvas since the start?
+    pub fn has_touch(&self) -> bool {
+        self.shared.borrow().touches.seen()
     }
 
     /// Does the page have the keyboard?

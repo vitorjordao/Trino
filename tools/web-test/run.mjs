@@ -50,10 +50,19 @@ const timeoutMs = Number(process.env.TRINO_WEB_TIMEOUT || 900) * 1000;
 // system's touch input does not. Returns what went wrong, and every value `info.touches` took.
 async function touchCheck(browser, run, url) {
   const bad = [];
+  // WebKit plays a phone, Chromium a laptop with a touch screen.
+  const phone = run.browser === "webkit";
   const context = await browser.newContext({
     viewport: { width: 800, height: 600 },
     deviceScaleFactor: 2,
     hasTouch: true,
+    ...(phone
+      ? {
+          userAgent:
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 " +
+            "(KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1",
+        }
+      : {}),
   });
   const page = await context.newPage();
   const cdp = run.browser === "chromium" ? await context.newCDPSession(page) : null;
@@ -197,6 +206,10 @@ async function touchCheck(browser, run, url) {
   // The mouse takes the pointer back.
   await pointerAt(b.x, b.y);
   await seen(/^Mouse$/, "the mouse is the pointer's source again");
+  // The game is told what it runs on.
+  const device = await page.evaluate(() => globalThis.__trino.info.device);
+  const want = `touch=1 mobile=${phone ? 1 : 0}`;
+  if (device !== want) bad.push(`device: wanted ${want}, got ${device}`);
   const first = await log();
 
   // A canvas that changes size cancels the fingers.
@@ -424,6 +437,9 @@ for (const run of plan) {
         extra.push(`audio did not unlock on a click (${r.audio_before} -> ${r.audio_after})`);
       }
       if (!r.input_ok) extra.push(`keys/pointer did not reach the game (${r.input_keys})`);
+      const device = await page.evaluate(() => globalThis.__trino.info.device);
+      if (device !== "touch=0 mobile=0") extra.push(`a desktop reads ${device}`);
+
       // 5) A lost focus lets go of a held key, and the game is told.
       await page.keyboard.down("KeyZ");
       const focusState = async (want) => {

@@ -422,6 +422,7 @@ impl ApplicationHandler for App {
                 }
                 let mut live = ctx.input.poll_players();
                 ctx.platform.set_focused(ctx.input.focused());
+                ctx.platform.set_touch_screen(ctx.input.has_touch());
                 ctx.platform.players.publish(ctx.input.seats());
                 if let Some(bot) = &mut ctx.bot {
                     if bot.done() {

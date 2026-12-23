@@ -281,6 +281,29 @@ pub struct ModelDecl {
     /// `false` (existing projects stay byte-identical).
     #[serde(default)]
     pub mirror_x: bool,
+    /// Keep a glTF's primitives as one index range per **material** (TMDL
+    /// `SUBM`, issue #177, ADR 0059) instead of merging them: a draw then
+    /// makes one batch per range, each with its own texture, material and
+    /// bounds. Default `false`: a model with several materials still bakes
+    /// as one mesh, byte for byte as before. At most 8 materials; a model
+    /// that uses one gets no section.
+    #[serde(default)]
+    pub submeshes: bool,
+    /// With `submeshes`: a baked texture per material, by the glTF
+    /// material's name or `#<index>` (`#default` for primitives without a
+    /// material): `textures = { wall = "sprites/wall", "#1" = "sprites/floor" }`.
+    /// UVs are kept (glTF `TEXCOORD_0`); a material left out draws with
+    /// the model's `texture`, else its vertex colors. A scene's
+    /// `materials` list can still replace any of them per entity.
+    #[serde(default)]
+    pub textures: BTreeMap<String, String>,
+    /// Bake a box per joint (TMDL `JBND`, issue #180): the vertices each
+    /// joint owns, in its own space, for hit tests against a part
+    /// (`Renderer::joint_bounds`). Default `false` (a model without it bakes
+    /// byte for byte as before). The model's glTF empties need no setting:
+    /// they bake as markers (`MRKR`) whenever the file has any.
+    #[serde(default)]
+    pub joint_bounds: bool,
 }
 
 /// One timeline event of a clip (`[models.*] events`).
@@ -335,6 +358,9 @@ impl ModelDecl {
         opts.anim_compression = self.anim_compression.and_then(|c| c.bounds());
         opts.ik = self.ik.clone();
         opts.mirror_x = self.mirror_x;
+        opts.submeshes = self.submeshes;
+        opts.textures = self.textures.clone();
+        opts.joint_bounds = self.joint_bounds;
         opts.events = self
             .events
             .iter()
@@ -608,6 +634,25 @@ impl Manifest {
                     return Err(format!(
                         "{}: model `{name}`: unknown platform `{p}` \
                          (pc, n64, 3ds, web, n64_expanded, n3ds_new)",
+                        path.display()
+                    ));
+                }
+            }
+            if !m.textures.is_empty() && !m.submeshes {
+                return Err(format!(
+                    "{}: model `{name}`: `textures` is per material, so it needs \
+                     `submeshes = true` (one texture for the whole model is `texture`)",
+                    path.display()
+                ));
+            }
+            for (material, sprite) in &m.textures {
+                let known = sprite
+                    .strip_prefix("sprites/")
+                    .is_some_and(|n| manifest.sprites.contains_key(n));
+                if !known {
+                    return Err(format!(
+                        "{}: model `{name}`: textures `{material}` = `{sprite}` is not a \
+                         sprite of the manifest (`sprites/<name>`)",
                         path.display()
                     ));
                 }

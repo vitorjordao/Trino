@@ -270,8 +270,14 @@ about the origin.
    anim_fps = 20          # optional (default 15)
    once = ["wave"]        # optional: clips that play once
    anim_compression = true            # optional: ANMC tracks, far less console RAM
+   joint_bounds = true                # optional: a box per joint (hit tests on a part)
    events.walk = [{ at = 0.0, name = "foot_l" }]   # optional: timeline events
    ```
+   Sockets: add an **Empty** (named `hand_r`, `hinge_a`...), parent it to the bone (Object >
+   Parent > Bone), leave it a leaf, and the export keeps it as a marker: the game reads its
+   world matrix with `renderer.marker_world(model, "hand_r", anim, &matrix)` (#180, ADR
+   0057). Rest-pose offset only (animate a bone, not the empty); no lights or helper empties
+   in the export (they would bake as markers); `model inspect` lists what baked.
    Clip logic (which clip when, crossfades, blend by speed) is an animation graph:
    `cargo xtask anim new robot --model models/robot`, then the `animation` skill.
    Replacing a fake object: change only its `file` (or use the editor's *Replace with real

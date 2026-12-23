@@ -35,6 +35,7 @@ const fn node(name: &'static str, tags: &'static [&'static str], x: f32, z: f32)
         glow: None,
         character: None,
         access: None,
+        surfaces: None,
     }
 }
 
@@ -418,8 +419,8 @@ fn baked_scene_rejects_bad_blobs() {
     // outline) and future versions need a rebake; v8 (no physics section)
     // and v9 (no turned boxes) still load (`scene_physics.rs` in the asset
     // pipeline), and so do v10 (turned boxes) and v11 (the props section,
-    // `props.rs`).
-    for v in [1u8, 2, 3, 4, 5, 6, 7, 12] {
+    // `props.rs`), and v12 (a surface per submesh, `submesh_materials.rs`).
+    for v in [1u8, 2, 3, 4, 5, 6, 7, 13] {
         let mut other = good.to_vec();
         other[4] = v;
         assert_eq!(

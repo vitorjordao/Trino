@@ -2886,7 +2886,22 @@ impl PcRenderer {
             let mesh = Mesh::from_layout(&tmdl, &layout);
             self.ensure_gpu_tnl();
             if let Some(gpu) = &mut self.gpu {
-                gpu.upload_mesh(&self.device, &self.queue, id.0, &mesh);
+                // A model with submeshes is resident one stream per
+                // submesh (the old ones go: the count may have changed); one
+                // without, the whole mesh under slot 0.
+                gpu.forget_mesh(id.0);
+                let slots = match layout.submesh_count() {
+                    0 => 0..=0,
+                    n => 1..=n as u8,
+                };
+                for slot in slots {
+                    gpu.upload_mesh(
+                        &self.device,
+                        &self.queue,
+                        gpu_tnl::mesh_key(id.0, slot),
+                        &mesh.with_submesh(slot),
+                    );
+                }
             }
         } else if let Some(gpu) = &mut self.gpu {
             gpu.forget_mesh(id.0);
@@ -2975,11 +2990,11 @@ impl PcRenderer {
         // dropped, so a later GPU draw never finds an old frame's.
         let active = self.gpu_tnl_active();
         if let Some(gpu) = &mut self.gpu
-            && gpu.has_mesh(key)
+            && gpu.has_mesh(gpu_tnl::mesh_key(key, 0))
         {
             if active {
                 let m = Mesh::from_layout(&blob, &layout);
-                gpu.write_mesh(&self.device, &self.queue, key, &m);
+                gpu.write_mesh(&self.device, &self.queue, gpu_tnl::mesh_key(key, 0), &m);
             } else {
                 gpu.forget_mesh(key);
             }
@@ -6726,7 +6741,9 @@ impl PcRenderer {
         let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
             return;
         };
+        let key = gpu_tnl::mesh_key(model.0, layout.submesh_slot(params.submesh));
         let mesh = Mesh::from_layout(tmdl, layout)
+            .with_submesh(params.submesh)
             .with_poses(&self.poses)
             .with_pose_cache(self.pose_cache.entries());
         let n = accepted.len() as u32;
@@ -6771,8 +6788,8 @@ impl PcRenderer {
                 self.webgl2,
             )
         });
-        if !gpu.has_mesh(model.0) {
-            gpu.upload_mesh(&self.device, &self.queue, model.0, &mesh);
+        if !gpu.has_mesh(key) {
+            gpu.upload_mesh(&self.device, &self.queue, key, &mesh);
         }
         if self.msaa > 1 {
             gpu.ensure_ms(&self.device, self.msaa);
@@ -6785,7 +6802,7 @@ impl PcRenderer {
         gpu.draw(
             &ctx,
             gpu_tnl::DrawKey {
-                model: model.0,
+                model: key,
                 mesh: &mesh,
                 params,
                 texture: accepted[0].1,
@@ -7284,6 +7301,14 @@ impl Renderer for PcRenderer {
             .pose_world(Some(*anim), out)
     }
 
+    fn inspect_model(&self, model: ModelId, f: &mut dyn FnMut(&Mesh<'_>)) -> bool {
+        let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
+            return false;
+        };
+        f(&Mesh::from_layout(tmdl, layout).with_markers(tmdl));
+        true
+    }
+
     fn set_local_lights(&mut self, lights: &[LocalLight]) {
         if let Some(r) = self.recording_state() {
             let s = r.lights(lights);
@@ -7432,6 +7457,28 @@ impl Renderer for PcRenderer {
             self.warm_wait(precompile::JobKind::GpuTnl);
         }
         self.prepare_pose(model, params);
+        // A model with submeshes drawn whole is one batch per submesh, each
+        // with its own baked texture (ADR 0059); its shadow is the whole
+        // model's, cast once.
+        if params.submesh == 0
+            && let Some(n) = self
+                .meshes
+                .get(&model.0)
+                .map(|(_, l)| l.submesh_count())
+                .filter(|&n| n > 0)
+        {
+            if params.shadow.casts() {
+                self.cast_shadow(model, matrix, params);
+            }
+            let each = ModelParams {
+                shadow: trino_core::shadow::ShadowCast::None,
+                ..*params
+            };
+            for i in 0..n {
+                self.draw_model_matrix(model, matrix, material, &each.only_submesh(i));
+            }
+            return;
+        }
         if params.shadow.casts() {
             self.cast_shadow(model, matrix, params);
         }
@@ -7440,9 +7487,15 @@ impl Renderer for PcRenderer {
             self.frame_stats.not_loaded += 1;
             return;
         };
+        let gpu_key = gpu_tnl::mesh_key(model.0, layout.submesh_slot(params.submesh));
         let mesh = Mesh::from_layout(tmdl, layout)
+            .with_submesh(params.submesh)
             .with_poses(&self.poses)
             .with_pose_cache(self.pose_cache.entries());
+        if params.submesh != 0 && mesh.index_count == 0 {
+            // A submesh the model does not have: nothing to draw.
+            return;
+        }
         self.frame_stats.models += 1;
         let texture = mesh
             .texture_for(params)
@@ -7567,8 +7620,8 @@ impl Renderer for PcRenderer {
                         self.webgl2,
                     )
                 });
-                if !gpu.has_mesh(model.0) {
-                    gpu.upload_mesh(&self.device, &self.queue, model.0, &mesh);
+                if !gpu.has_mesh(gpu_key) {
+                    gpu.upload_mesh(&self.device, &self.queue, gpu_key, &mesh);
                 }
                 if self.msaa > 1 {
                     gpu.ensure_ms(&self.device, self.msaa);
@@ -7576,7 +7629,7 @@ impl Renderer for PcRenderer {
                 gpu.draw(
                     &ctx,
                     gpu_tnl::DrawKey {
-                        model: model.0,
+                        model: gpu_key,
                         mesh: &mesh,
                         params,
                         texture: texkey,
@@ -7736,8 +7789,8 @@ impl Renderer for PcRenderer {
                         self.webgl2,
                     )
                 });
-                if !gpu.has_mesh(model.0) {
-                    gpu.upload_mesh(&self.device, &self.queue, model.0, &mesh);
+                if !gpu.has_mesh(gpu_key) {
+                    gpu.upload_mesh(&self.device, &self.queue, gpu_key, &mesh);
                 }
                 if self.msaa > 1 {
                     gpu.ensure_ms(&self.device, self.msaa);
@@ -7749,7 +7802,7 @@ impl Renderer for PcRenderer {
                 gpu.draw(
                     &ctx,
                     gpu_tnl::DrawKey {
-                        model: model.0,
+                        model: gpu_key,
                         mesh: &mesh,
                         params,
                         texture: texkey,
@@ -7927,6 +7980,29 @@ impl Renderer for PcRenderer {
             }
             return;
         }
+        // A model with submeshes is one instanced call per submesh (each
+        // its own texture); its shadows are the whole model's, cast once.
+        if params.submesh == 0
+            && let Some(n) = self
+                .meshes
+                .get(&model.0)
+                .map(|(_, l)| l.submesh_count())
+                .filter(|&n| n > 0)
+        {
+            if params.shadow.casts() {
+                for i in instances {
+                    self.cast_shadow(model, &i.matrix, params);
+                }
+            }
+            let each = ModelParams {
+                shadow: trino_core::shadow::ShadowCast::None,
+                ..*params
+            };
+            for k in 0..n {
+                self.draw_model_instances_with(model, instances, palettes, &each.only_submesh(k));
+            }
+            return;
+        }
         // The GPU path: every copy it accepts goes into one instanced draw;
         // a copy it doesn't (off screen, translucent) takes the CPU path
         // alone, as a separate draw would.
@@ -7941,8 +8017,12 @@ impl Renderer for PcRenderer {
                 return;
             };
             let mesh = Mesh::from_layout(tmdl, layout)
+                .with_submesh(params.submesh)
                 .with_poses(&self.poses)
                 .with_pose_cache(self.pose_cache.entries());
+            if params.submesh != 0 && mesh.index_count == 0 {
+                return; // a submesh the model does not have
+            }
             let screen = self.current_screen_size();
             let eye = self.eye_view();
             let ctx = tnl_context(

@@ -516,16 +516,20 @@ fn a_damaged_props_section_in_a_blob_reads_as_none_and_does_not_validate() {
 }
 
 /// `SceneNode` and `Entity` did not grow for the props: the data lives in
-/// the section, so the consoles' per-node and per-slot bytes are what they
-/// were (the `entity layout` step reports the same sizes on the N64).
+/// the section. Submeshes (#177) did grow them, by the sizes asserted below
+/// (the `entity layout` step reports the same sizes on the N64).
 #[test]
-fn scene_node_and_entity_keep_their_size() {
+fn scene_node_and_entity_have_the_sizes_the_adrs_list() {
     #[cfg(target_pointer_width = "64")]
     {
         // Measured on `main` before the props and again on the physics 2.2
         // base (where `Solid` grew from 28 to 44 bytes, which neither holds):
-        // the ADR 0049 table has Entity's 344.
-        assert_eq!(size_of::<trino_core::SceneNode>(), 384);
-        assert_eq!(size_of::<trino_core::Entity>(), 344);
+        // the ADR 0049 table has Entity's 344. Issue #177 (ADR 0059) added
+        // `ModelParams::submesh` (136 to 140 bytes: one byte, three of padding)
+        // and `SceneNode::surfaces` (a thin pointer), so a node is 400 and an
+        // entity, which holds one `ModelParams`, 352.
+        assert_eq!(size_of::<trino_core::ModelParams>(), 140);
+        assert_eq!(size_of::<trino_core::SceneNode>(), 400);
+        assert_eq!(size_of::<trino_core::Entity>(), 352);
     }
 }

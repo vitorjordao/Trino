@@ -72,7 +72,7 @@ pub fn to_rust_graded(
     );
     let _ = writeln!(
         out,
-        "#[allow(unused_imports)]\nuse trino_core::{{\n    AmbientOcclusion, AoQuality, Blend, Camera3, ClipId, Collider, Color, DetailTexture, Fog, Impostor,\n    LayersId, Light, LodLevel, Lods, Mat34, ModelId, ModelParams, NO_CELL, SceneNode, ShadowCast,\n    ShadowPlane, ShadowSettings, ShadowTier, Shading, Shape, SoundId, SoundSource, SpriteId,\n    StereoPolicy, StereoSettings, Tags, TexFilter, Vec2, Vec3, VisVolume, Water, Glow, GlowMode,\n    PostSettings, Tonemap, Bloom, LutId, NodeOutline, Rim, node_access,\n}};\n#[allow(unused_imports)]\nuse trino_core::physics::{{Character, RampDir}};\n"
+        "#[allow(unused_imports)]\nuse trino_core::{{\n    AmbientOcclusion, AoQuality, Blend, Camera3, ClipId, Collider, Color, DetailTexture, Fog, Impostor,\n    LayersId, Light, LodLevel, Lods, Mat34, ModelId, ModelParams, NO_CELL, SceneNode, ShadowCast,\n    ShadowPlane, ShadowSettings, ShadowTier, Shading, Shape, SoundId, SoundSource, SpriteId,\n    StereoPolicy, StereoSettings, Tags, TexFilter, Vec2, Vec3, VisVolume, Water, Glow, GlowMode,\n    PostSettings, Tonemap, Bloom, LutId, NodeOutline, Rim, node_access, SubmeshSurface, node_surfaces,\n}};\n#[allow(unused_imports)]\nuse trino_core::physics::{{Character, RampDir}};\n"
     );
     let env = &scene.environment;
     let cam = env.core_camera();
@@ -344,7 +344,7 @@ pub fn to_rust_graded(
             .collect();
         let _ = writeln!(
             out,
-            "    SceneNode {{\n        name: \"{}\",\n        tags: Tags::List(&[{}]),\n        matrix: Mat34 {{\n            m: [{}],\n        }},\n        model: {},\n        params: ModelParams {{\n            tint: {},\n            emissive: {},\n            shading: Shading::{},\n            double_sided: {},\n            anim: None,\n            texture: {},\n            palette: {},\n            gloss: {},\n            filter: TexFilter::{:?},\n            detail: {},\n            water: {},\n            shadow: {},\n            blend: Blend::{:?},\n            layers: LayersId::NONE,\n        }},\n        anim: {},\n        collider: {},\n        lod: {},\n        sound: {},\n        cell: {},\n        vis: {},\n        glow: {},\n        character: {},\n        access: {},\n    }},",
+            "    SceneNode {{\n        name: \"{}\",\n        tags: Tags::List(&[{}]),\n        matrix: Mat34 {{\n            m: [{}],\n        }},\n        model: {},\n        params: ModelParams {{\n            tint: {},\n            emissive: {},\n            shading: Shading::{},\n            double_sided: {},\n            anim: None,\n            texture: {},\n            palette: {},\n            gloss: {},\n            filter: TexFilter::{:?},\n            detail: {},\n            water: {},\n            shadow: {},\n            blend: Blend::{:?},\n            layers: LayersId::NONE,\n            submesh: 0,\n        }},\n        anim: {},\n        collider: {},\n        lod: {},\n        sound: {},\n        cell: {},\n        vis: {},\n        glow: {},\n        character: {},\n        access: {},\n        surfaces: {},\n    }},",
             esc(&item.name),
             tags.join(", "),
             rows.join(", "),
@@ -435,7 +435,8 @@ pub fn to_rust_graded(
                 ),
                 None => "None".into(),
             },
-            node_access(item, &v3)
+            node_access(item, &v3),
+            node_surfaces(item)
         );
     }
     let _ = writeln!(out, "];");
@@ -570,6 +571,43 @@ fn node_access(item: &crate::DrawItem, v3: &dyn Fn(trino_core::Vec3) -> String) 
         None => "None".into(),
     };
     format!("Some(&node_access([{}], {outline}))", ids.join(", "))
+}
+
+/// A node's `surfaces` field (issue #177): `None`, or its block built by
+/// `node_surfaces` from one surface per submesh.
+fn node_surfaces(item: &crate::DrawItem) -> String {
+    if item.surfaces.is_empty() || item.model.is_none() {
+        return "None".into();
+    }
+    let list: Vec<String> = item
+        .surfaces
+        .iter()
+        .map(|s| {
+            format!(
+                "SubmeshSurface {{ tint: {}, emissive: {}, shading: Shading::{:?}, double_sided: {}, \
+                 texture: {}, gloss: {}, filter: TexFilter::{:?}, detail: {}, blend: Blend::{:?} }}",
+                color(s.tint),
+                color(s.emissive),
+                s.shading,
+                s.double_sided,
+                match s.texture {
+                    Some(t) => format!("Some(SpriteId({:#010x}))", t.0),
+                    None => "None".into(),
+                },
+                s.gloss,
+                s.filter,
+                match s.detail {
+                    Some(d) => format!(
+                        "Some(DetailTexture {{ sprite: SpriteId({:#010x}), scale_log2: {} }})",
+                        d.sprite.0, d.scale_log2
+                    ),
+                    None => "None".into(),
+                },
+                s.blend
+            )
+        })
+        .collect();
+    format!("Some(&node_surfaces(&[{}]))", list.join(", "))
 }
 
 #[cfg(test)]

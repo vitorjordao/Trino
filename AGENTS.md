@@ -219,6 +219,15 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   `[models.*] mirror_x = true` (default `false`) reflects right-handed glTF geometry,
   normals, triangle winding, skeletons (`S·M·S`), clips (`(x, -y, -z, w)`), root motion,
   bounds and collision meshes across X so models draw as Blender shows them.
+  **Model markers and joint boxes** (#180, ADR 0057): glTF empties (hand sockets, hinge and
+  pin points) bake into TMDL `MRKR` (name, joint, matrix in the joint's space at the rest
+  pose; a node with a name and no mesh/camera/mesh below it, not a bone; ≤ 64, unique
+  names ≤ 63 bytes); `[models.*] joint_bounds = true` (opt-in) bakes `JBND`, an AABB per
+  joint in its own space. A game asks the renderer, headless included:
+  `Renderer::marker_world(model, name, anim, &matrix)`, `joint_world`, `joint_bounds`
+  (backends implement only `inspect_model`); `Mesh::marker/markers/joint_bounds/
+  marker_world/joint_world` for tools and tests. A model without empties bakes byte for
+  byte as before; `model inspect` lists both.
 
 - **Scaffolding + release**: `cargo xtask new <name>` renders
   `templates/new-game/` into `examples/<name>` (game crate + its own
@@ -591,6 +600,18 @@ since #122.
   `trino_core::props` (`PropsSection`, `Props`, never panics, no allocation),
   `BakedScene::props(node)`. The showcase's `warp-pad` reads three fields.
   Inspector (#175) and Unity importer (#173) are not done.
+- **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest
+  `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
+  bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;
+  one material used: no section). `ModelParams::submesh` (0 = all, `n` = range `n - 1`,
+  `only_submesh(i)`) is honoured by every backend's draw path; `Renderer::draw_model_submeshes`
+  takes a `SubmeshSurface` per range (the shadow is cast once, by the whole-model draw). Scenes:
+  `ModelComponent.materials: ["materials/a", ""]` (`""` keeps `material`), `DrawItem::surfaces`,
+  `SceneNode::surfaces` (a thin pointer to `NODE_SURFACES_BYTES`), TSCN v12 only for a scene that
+  uses them. Pitfalls: a draw site that builds a `Mesh` from a layout must call
+  `.with_submesh(params.submesh)`; resident per-mesh tables are keyed `(model, slot)` with
+  `MeshLayout::submesh_slot`; an N64 ranged model has per-range RSP copies and no whole, rigid or
+  water copy; `ModelParams` is 140 bytes and `SceneNode` 400 (pinned in `tests/props.rs`).
 - **Headless test mode (2026-12-09, ADR 0050, skill `test-all`):** a game with no window or
   display, deterministic, its picture and mix on disk (Unity's batch mode).
   `trino_runner_pc::headless::Headless<G>` drives it over `PcRenderer::new_headless`,
@@ -2439,7 +2460,7 @@ cargo test --workspace
   no hole for their 79 KB triangle batch (`memory allocation of 90112 bytes failed`,
   then `display_init` asserts and the run stalls) although 250 KB were free. Read
   `TRINO_HEAP … top=`, not the free bytes; the draw memo is the biggest boot allocation
-  (568 slots on the base tier since ADR 0047), and big batches are sized once with
+  (496 slots on the base tier since ADR 0059; 568 before), and big batches are sized once with
   `N64Renderer::reserve_batch` (build-n64 skill › assets).
 - **The PC `gamepad` feature is on in workspace builds, off in `-p` builds.** `apps/pc`
   enables it by default, so `cargo test --workspace` unifies it into
@@ -3123,6 +3144,13 @@ cargo test --workspace
 - **glTF custom attributes lose their underscore in the `gltf` crate:** `_SLOT` is
   `Semantic::Extras("SLOT")`. Blender exports them only with `export_attributes=True`
   (`export_glb` sets it), and always as float SCALAR, even from INT attributes.
+- **A marker is a rest-pose matrix in its joint's space, not a tracked empty.** An empty
+  animated by the clip itself (a socket that slides along its bone) keeps its rest offset;
+  animate a bone instead. The bake takes every named, meshless, cameraless node with no
+  mesh below it, so a stray light or helper empty in the export becomes a marker: delete
+  it from the export (lights are not recognised, the `gltf` crate's punctual-lights
+  feature is off). In a node-animated file (no skin) an empty is a joint, and its marker
+  is that joint's own matrix.
 - TMDL is extensible by **sections** (`BNDS`, `SKEL`, `ANIM`; unknown tags are skipped):
   add data as a new section instead of changing the base layout.
 - Rigid skeletons: ≤ 32 joints on the consoles (`MAX_JOINTS`) and ≤ 128 on the PC and the Web

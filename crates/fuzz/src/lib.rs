@@ -58,7 +58,7 @@ pub const TARGETS: &[Target] = &[
         name: "tmdl",
         formats: &[
             "TMDL", "SKEL", "ANIM", "ANMC", "SKW2", "SKW4", "SLOT", "TXUV", "TXID", "BNDS", "IKCH",
-            "ROOT", "AEVT",
+            "ROOT", "AEVT", "MRKR", "JBND", "SUBM",
         ],
         run: c::tmdl,
         max_len: 1 << 18,

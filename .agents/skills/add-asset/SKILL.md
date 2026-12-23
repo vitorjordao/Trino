@@ -76,6 +76,7 @@ pub const THEME: MusicId = MusicId::from_path("music/theme");
 [models.robot]
 file = "models/robot.glb"   # glTF 2.0 (.glb/.gltf), Y-up, meters
 mirror_x = true             # optional (default false): mirror right-handed glTF into Trino's left-handed world
+joint_bounds = true         # optional (default false): a box per joint (TMDL JBND), for hit tests on a part
 anim_fps = 20               # optional: clip sampling rate (default 15)
 platforms = ["pc"]          # optional: bake only for these (pc, n64, 3ds); default all
 once = ["wave"]             # optional: clips that play once (default: loop)
@@ -101,6 +102,28 @@ collision = "visual"        # optional: its triangles as a mesh collider (or "au
   variant needs the key too. A `.prim.ron` ignores it (it is built in the engine's
   frame), and a `model pose` export is written already mirrored (declared without it).
   Proof: `cargo test -p trino-asset-pipeline --test mirror_x`.
+- **Several materials (`submeshes = true`, issue #177, ADR 0059)**: by default a glTF's
+  materials merge into one batch. `submeshes = true` keeps one range per glTF material
+  (TMDL `SUBM`, at most 8, ascending by material index, the default material last;
+  more is a bake error). `textures = { wall = "sprites/brick", "#1" = "sprites/tile",
+  "#default" = "sprites/plain" }` bakes a texture per range: key by material name,
+  `#<index>` or `#default`, each a sprite of the manifest (`textures` needs `submeshes`).
+  A material left out takes the model's `texture`, else its vertex colors. One material used
+  writes no section. `cargo xtask model inspect` lists the ranges. A scene gives each range a
+  material with `materials: [..]` on the entity's `model` (see `scene-authoring`); code draws
+  a range with `ModelParams::only_submesh(i)` or all with `draw_model_submeshes`. Each range
+  is a batch: on the N64 keep the textures TMEM-sized, and expect the draw count to go up by
+  one per range (`scene budget` counts them). Proof: `cargo test -p trino-asset-pipeline
+  --test submeshes`.
+- **Markers (#180, ADR 0057)**: a named glTF empty (Blender: Add > Empty) with no mesh,
+  camera or mesh below it, and not a bone, bakes as a marker (TMDL `MRKR`): its joint
+  and its matrix in that joint's space at the rest pose. Names are unique (≤ 63 bytes), at
+  most 64 a model; a model without empties bakes byte for byte as before. In code:
+  `renderer.marker_world(model, "hand_r", anim, &transform.matrix())`, `joint_world(model, j,
+  anim, &matrix)`, `joint_bounds(model, j)`. Animated empties are not tracked (animate a bone);
+  a stray light/helper empty in the export becomes a marker, so drop it. `cargo xtask model
+  inspect` lists markers and (`--joint-bounds`, or the manifest key) the boxes. Proof:
+  `cargo test -p trino-asset-pipeline --test markers`, `-p trino-core --test model_markers`.
 - **Colors**: by default the color is baked into the vertices, from COLOR_0, else the
   base-color texture sampled at the vertex UV, else the base-color factor.
 - **Textures**: add `texture = "sprites/<tex>"` and the mesh keeps its UVs and draws

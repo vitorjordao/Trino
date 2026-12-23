@@ -318,6 +318,20 @@ fn music_control_degrades_to_the_basics() {
     assert_eq!(dyn_a.music_layer(0), None);
     dyn_a.set_bus_filter(Bus::Sfx, Some(BusFilter::LowPass { cutoff_hz: 800.0 }));
     assert_eq!(dyn_a.bus_filter(Bus::Sfx), None);
+    dyn_a.set_bus_filter(
+        Bus::Sfx,
+        Some(BusFilter::BandPass {
+            low_hz: 300.0,
+            high_hz: 3000.0,
+        }),
+    );
+    assert_eq!(dyn_a.bus_filter(Bus::Sfx), None);
+    // The follow-ups (#198): nothing holds, nothing pans, nothing reads back.
+    dyn_a.pause_bus(Bus::Sfx);
+    assert!(!dyn_a.bus_paused(Bus::Sfx));
+    dyn_a.resume_bus(Bus::Sfx);
+    dyn_a.set_music_pan(0.7);
+    assert_eq!(dyn_a.music_pan(), 0.0);
     assert_eq!(a.music, Some((theme, true)), "the layers' first");
     a.play_music_layers(&[], true);
     assert_eq!(a.music, Some((theme, true)), "no layers: nothing changes");
@@ -349,4 +363,114 @@ fn pitch_and_cutoff_stay_in_the_backends_range() {
     assert_eq!(lp(1.0), 20.0);
     assert_eq!(lp(1e6), 20_000.0);
     assert_eq!(lp(f32::NAN), 20_000.0);
+}
+
+/// The pitch range is the backend's ([`AudioFeatures::pitch_min`], #198):
+/// every target's 0.5..=2 by default, 0.25..=4 on the PC and the Web.
+#[test]
+fn the_pitch_range_is_the_backends() {
+    use trino_core::{
+        AudioFeatures, PITCH_MAX, PITCH_MIN, PITCH_WIDE_MAX, PITCH_WIDE_MIN, clamp_pitch_within,
+    };
+    let at = |p| SoundParams {
+        pitch: p,
+        ..SoundParams::DEFAULT
+    };
+    // A backend with no word on it keeps the old range.
+    assert_eq!(
+        (AudioFeatures::NONE.pitch_min, AudioFeatures::NONE.pitch_max),
+        (PITCH_MIN, PITCH_MAX)
+    );
+    assert_eq!(at(0.3).rate_in(&AudioFeatures::NONE), PITCH_MIN);
+    assert_eq!(at(3.0).rate_in(&AudioFeatures::NONE), PITCH_MAX);
+    // The wide one reaches the issue's 0.3 and 3, and stops at its own ends.
+    assert_eq!(at(0.3).rate_in(&AudioFeatures::ALL), 0.3);
+    assert_eq!(at(3.0).rate_in(&AudioFeatures::ALL), 3.0);
+    assert_eq!(at(0.01).rate_in(&AudioFeatures::ALL), PITCH_WIDE_MIN);
+    assert_eq!(at(99.0).rate_in(&AudioFeatures::ALL), PITCH_WIDE_MAX);
+    assert_eq!(at(f32::NAN).rate_in(&AudioFeatures::ALL), 1.0);
+    assert_eq!(clamp_pitch_within(5.0, 0.5, 3.0), 3.0);
+    // `rate()` is the portable range whatever the backend says.
+    assert_eq!(at(3.0).rate(), PITCH_MAX);
+    const { assert!(PITCH_WIDE_MIN < PITCH_MIN && PITCH_WIDE_MAX > PITCH_MAX) };
+}
+
+/// Bus filters of every kind keep their edges within the audible range and
+/// say which stages they need (#198).
+#[test]
+fn filter_edges_stay_audible_and_name_their_stages() {
+    use trino_core::{AudioFeatures, BusFilter};
+    let lp = BusFilter::LowPass { cutoff_hz: 800.0 };
+    let hp = BusFilter::HighPass { cutoff_hz: 300.0 };
+    let bp = BusFilter::BandPass {
+        low_hz: 300.0,
+        high_hz: 3000.0,
+    };
+    assert_eq!((lp.high_pass_hz(), lp.low_pass_hz()), (None, Some(800.0)));
+    assert_eq!((hp.high_pass_hz(), hp.low_pass_hz()), (Some(300.0), None));
+    assert_eq!(
+        (bp.high_pass_hz(), bp.low_pass_hz()),
+        (Some(300.0), Some(3000.0))
+    );
+    // Edges in either order; each kept within 20..=20 000 Hz.
+    let swapped = BusFilter::BandPass {
+        low_hz: 3000.0,
+        high_hz: 300.0,
+    };
+    assert_eq!(
+        (swapped.high_pass_hz(), swapped.low_pass_hz()),
+        (Some(300.0), Some(3000.0))
+    );
+    let wild = BusFilter::BandPass {
+        low_hz: 1.0,
+        high_hz: 1e6,
+    };
+    assert_eq!(
+        (wild.high_pass_hz(), wild.low_pass_hz()),
+        (Some(20.0), Some(20_000.0))
+    );
+    // NaN reads the end where the filter does nothing you'd hear.
+    let nan = f32::NAN;
+    assert_eq!(BusFilter::LowPass { cutoff_hz: nan }.cutoff(), 20_000.0);
+    assert_eq!(BusFilter::HighPass { cutoff_hz: nan }.cutoff(), 20.0);
+    let open = BusFilter::BandPass {
+        low_hz: nan,
+        high_hz: nan,
+    };
+    assert_eq!(
+        (open.high_pass_hz(), open.low_pass_hz()),
+        (Some(20.0), Some(20_000.0))
+    );
+    // What a backend with only a low-pass says it runs.
+    let low_only = AudioFeatures {
+        bus_filter: true,
+        ..AudioFeatures::NONE
+    };
+    assert!(low_only.filters(&lp) && !low_only.filters(&hp) && !low_only.filters(&bp));
+    assert!(AudioFeatures::ALL.filters(&bp) && AudioFeatures::ALL.filters(&hp));
+    assert!(!AudioFeatures::NONE.filters(&lp));
+}
+
+/// The mixer arithmetic of a held bus: the master holds every bus, and a
+/// pause is no player setting (#198).
+#[test]
+fn a_held_bus_is_the_bus_or_the_master() {
+    use trino_core::{Bus, BusMixer};
+    let mut m = BusMixer::new();
+    assert!(Bus::ALL.iter().all(|&b| !m.held(b) && !m.paused(b)));
+    m.set_paused(Bus::Sfx, true);
+    assert!(m.held(Bus::Sfx) && m.paused(Bus::Sfx));
+    assert!(!m.held(Bus::Music) && !m.held(Bus::Ui));
+    m.set_paused(Bus::Master, true);
+    assert!(Bus::ALL.iter().all(|&b| m.held(b)));
+    assert!(
+        !m.paused(Bus::Music),
+        "the master's pause isn't the bus's own"
+    );
+    m.set_paused(Bus::Master, false);
+    m.set_paused(Bus::Sfx, false);
+    assert!(Bus::ALL.iter().all(|&b| !m.held(b)));
+    // A pause isn't saved with the player's volumes.
+    m.set_paused(Bus::Sfx, true);
+    assert_eq!(m.settings(), BusMixer::new().settings());
 }

@@ -7,7 +7,8 @@ mod common;
 
 use common::MockAudio;
 use trino_core::{
-    Audio, Doppler, Listener, PITCH_MAX, PoolStats, SoundEmitter, SoundId, Vec3, VoicePool,
+    Audio, Doppler, Listener, PITCH_MAX, PITCH_MIN, PoolStats, SoundEmitter, SoundId, Vec3,
+    VoicePool,
 };
 
 const ENGINE: SoundId = SoundId::from_path("sounds/engine");
@@ -170,6 +171,43 @@ fn doppler_raises_an_approaching_sound_and_lowers_a_receding_one() {
     pool.set_doppler(Doppler::OFF);
     pool.update(&mut mix);
     assert_eq!(mix.voices[0].params.pitch, 1.5);
+}
+
+/// The pool narrows the doppler and the emitter's pitch to the backend's
+/// own range (#198): the consoles' 0.5..=2, the PC's and the Web's 0.25..=4.
+#[test]
+fn the_pool_keeps_the_pitch_to_the_backends_range() {
+    use trino_core::{AudioFeatures, PITCH_WIDE_MAX, PITCH_WIDE_MIN};
+    for (features, lo, hi) in [
+        (AudioFeatures::NONE, PITCH_MIN, PITCH_MAX),
+        (AudioFeatures::ALL, PITCH_WIDE_MIN, PITCH_WIDE_MAX),
+    ] {
+        let mut mix = MockAudio::new(8);
+        mix.features = features;
+        let mut pool = pool::<2>();
+        let v = pool
+            .play_voice_at(
+                &mut mix,
+                &SoundEmitter {
+                    pitch: 3.0,
+                    ..engine(1.0, 10)
+                },
+            )
+            .unwrap();
+        let want = 3.0f32.clamp(lo, hi);
+        assert_eq!(mix.voices[0].params.pitch, want, "3x");
+        pool.emitter_mut(v).unwrap().pitch = 0.3;
+        pool.update(&mut mix);
+        assert_eq!(mix.voices[0].params.pitch, 0.3f32.clamp(lo, hi), "0.3x");
+        // Past the end it stops at the backend's end, whatever the doppler.
+        let em = pool.emitter_mut(v).unwrap();
+        em.pitch = 100.0;
+        pool.update(&mut mix);
+        assert_eq!(mix.voices[0].params.pitch, hi);
+        pool.emitter_mut(v).unwrap().pitch = 0.001;
+        pool.update(&mut mix);
+        assert_eq!(mix.voices[0].params.pitch, lo);
+    }
 }
 
 #[test]

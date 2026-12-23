@@ -133,7 +133,8 @@ position, crossfades in sync, and layers it can fade per section.
 - **`set_bus_filter(bus, Some(BusFilter::LowPass { cutoff_hz }))`**, `None` to take it
   off; `bus_filter` reads it back. The cutoff is clamped to 20..=20 000 Hz (NaN → open).
   One kind for now: a low-pass is what "under water", "pause menu" and "behind a wall"
-  need; the enum leaves room for more.
+  need; the enum leaves room for more (the high-pass and the band-pass came with
+  [ADR 0061](0061-audio-bus-followups.md)).
 - **PC:** an RBJ biquad (Q = 1/√2) per filtered bus; voices on a filtered bus mix into
   the bus's buffer, filtered once, then into the output. Retuning keeps the filter's
   state (no click). The master's filter runs last.

@@ -2299,6 +2299,13 @@ pub fn audio_codecs<A: trino_core::Audio>(
 pub const AUDIO_PITCH_SOUND: trino_core::SoundId =
     trino_core::SoundId::from_path("sounds/water_splash");
 const AUDIO_PITCHES: [f32; 3] = [2.0, 1.0, 0.5];
+/// The PC's and the Web's wider range (#198): 3× and 0.3×, checked only
+/// where [`trino_core::AudioFeatures::pitch_min`] goes below the portable one.
+/// Not built for the N64 (`target_os = "none"`): it plays the portable range
+/// and refuses a held bus, which the read-backs hold it to, and its 4 MB tier
+/// has no heap to spare for phases that can't run there.
+#[cfg(not(target_os = "none"))]
+const AUDIO_WIDE_PITCHES: [f32; 2] = [3.0, 0.3];
 /// Frames a music check waits (a quarter of a second at 60 fps).
 const AUDIO_SETTLE: u32 = 15;
 /// A paused stream's chunk in flight lands within these frames.
@@ -2308,6 +2315,14 @@ const AUDIO_PAUSE_FILL: u32 = 5;
 enum ControlPhase {
     Start,
     Pitch(u8),
+    #[cfg(not(target_os = "none"))]
+    Wide(u8),
+    #[cfg(not(target_os = "none"))]
+    BusPlay,
+    #[cfg(not(target_os = "none"))]
+    BusHeld,
+    #[cfg(not(target_os = "none"))]
+    BusResumed,
     Play,
     Paused,
     Resumed,
@@ -2329,7 +2344,12 @@ fn plain(v: Option<f32>, none: f32) -> f32 {
 /// Step `audio control` (Bongo-Kart #175, #177, #179; ADR 0044) as a state
 /// machine, one call per frame like [`AudioCodecs`]. What the backend says
 /// it does ([`trino_core::Audio::audio_features`]) is held to what it does:
-/// - a bus filter reads back only where it exists;
+/// - a bus filter (low-pass, high-pass, band-pass), the music's pan and a bus
+///   hold read back only where the backend has them;
+/// - a voice on a held bus is still playing long after it would have ended,
+///   and goes on from where it was when the bus is released;
+/// - a sound at 3× and at 0.3× lasts about a third and 3.3 times as long
+///   where the backend's pitch range is the wide one;
 /// - a [`trino_core::VoicePool`] over the backend's voices keeps its budget:
 ///   a lower priority is refused, a higher one takes the lowest's slot, a
 ///   loop out of range goes virtual;
@@ -2348,6 +2368,9 @@ pub struct AudioControl {
     streamed: u32,
     /// How long each pitch played (µs), for the runners' logs.
     pub took: [u32; 3],
+    /// How long the wide pitches played (µs).
+    #[cfg(not(target_os = "none"))]
+    wide: [u32; 2],
 }
 
 impl Default for AudioControl {
@@ -2367,6 +2390,8 @@ impl AudioControl {
             held: 0.0,
             streamed: 0,
             took: [0; 3],
+            #[cfg(not(target_os = "none"))]
+            wide: [0; 2],
         }
     }
 
@@ -2383,10 +2408,10 @@ impl AudioControl {
         match self.phase {
             ControlPhase::Start => {
                 self.features = audio.audio_features();
-                bus_filter_reads_back(audio, self.features.bus_filter)?;
+                features_read_back(audio, &self.features)?;
                 voice_pool_holds_its_budget(audio)?;
                 if self.features.pitch {
-                    self.play_pitch(audio, 0, now_us)?;
+                    self.play_at(audio, AUDIO_PITCHES[0], ControlPhase::Pitch(0), now_us)?;
                 } else {
                     self.music(audio)?;
                 }
@@ -2396,7 +2421,13 @@ impl AudioControl {
                 if !audio.voice_playing(v) {
                     self.took[i as usize] = now_us.wrapping_sub(self.started);
                     if (i as usize) + 1 < AUDIO_PITCHES.len() {
-                        self.play_pitch(audio, i as usize + 1, now_us)?;
+                        let next = i as usize + 1;
+                        self.play_at(
+                            audio,
+                            AUDIO_PITCHES[next],
+                            ControlPhase::Pitch(i + 1),
+                            now_us,
+                        )?;
                     } else {
                         // Each about twice the last (the backends detect an
                         // end up to a frame late).
@@ -2404,10 +2435,72 @@ impl AudioControl {
                         if !(normal >= fast + fast / 2 && slow >= normal + normal / 2) {
                             return Err("audio control: pitch didn't scale the sound's length");
                         }
-                        self.music(audio)?;
+                        self.after_pitch(audio, now_us)?;
                     }
                 } else if self.frames > 4 * AUDIO_SOUND_TIMEOUT {
                     return Err("audio control: a pitched sound never finished");
+                }
+            }
+            #[cfg(not(target_os = "none"))]
+            ControlPhase::Wide(i) => {
+                let v = self.voice.ok_or("audio control: lost the pitched voice")?;
+                if !audio.voice_playing(v) {
+                    self.wide[i as usize] = now_us.wrapping_sub(self.started);
+                    if i == 0 {
+                        let slow = AUDIO_WIDE_PITCHES[1];
+                        self.play_at(audio, slow, ControlPhase::Wide(1), now_us)?;
+                    } else {
+                        // 3× lasts a third of a length and 0.3× three and a
+                        // third: halved and two and a half are the slack.
+                        let normal = self.took[1];
+                        if !(self.wide[0] <= normal / 2 && self.wide[1] >= normal * 5 / 2) {
+                            return Err("audio control: the wide pitch range didn't scale a sound");
+                        }
+                        self.bus_or_music(audio, now_us)?;
+                    }
+                } else if self.frames > 8 * AUDIO_SOUND_TIMEOUT {
+                    return Err("audio control: a wide-pitched sound never finished");
+                }
+            }
+            #[cfg(not(target_os = "none"))]
+            ControlPhase::BusPlay => {
+                // A quarter played, then the bus is held.
+                if now_us.wrapping_sub(self.started) >= self.took[1] / 4 {
+                    audio.pause_bus(trino_core::Bus::Sfx);
+                    if !audio.bus_paused(trino_core::Bus::Sfx) {
+                        return Err("audio control: the bus didn't pause");
+                    }
+                    self.enter(ControlPhase::BusHeld);
+                }
+            }
+            #[cfg(not(target_os = "none"))]
+            ControlPhase::BusHeld => {
+                // Twice its length later it would be long over; held, it is
+                // still there, and goes on once released.
+                if now_us.wrapping_sub(self.started) >= self.took[1] * 2 {
+                    let v = self.voice.ok_or("audio control: lost the held voice")?;
+                    if !audio.voice_playing(v) {
+                        return Err("audio control: a voice on a held bus ended");
+                    }
+                    audio.resume_bus(trino_core::Bus::Sfx);
+                    if audio.bus_paused(trino_core::Bus::Sfx) {
+                        return Err("audio control: the bus didn't resume");
+                    }
+                    self.started = now_us;
+                    self.enter(ControlPhase::BusResumed);
+                }
+            }
+            #[cfg(not(target_os = "none"))]
+            ControlPhase::BusResumed => {
+                let v = self.voice.ok_or("audio control: lost the held voice")?;
+                if !audio.voice_playing(v) {
+                    // It had a quarter played: most of a length is left.
+                    if now_us.wrapping_sub(self.started) < self.took[1] / 2 {
+                        return Err("audio control: a held voice didn't go on from where it was");
+                    }
+                    self.music(audio)?;
+                } else if self.frames > 8 * AUDIO_SOUND_TIMEOUT {
+                    return Err("audio control: a resumed voice never finished");
                 }
             }
             ControlPhase::Play => {
@@ -2490,14 +2583,15 @@ impl AudioControl {
         self.frames = 0;
     }
 
-    fn play_pitch(
+    fn play_at(
         &mut self,
         audio: &mut dyn trino_core::Audio,
-        i: usize,
+        pitch: f32,
+        phase: ControlPhase,
         now_us: u32,
     ) -> Result<(), &'static str> {
         let params = trino_core::SoundParams {
-            pitch: AUDIO_PITCHES[i],
+            pitch,
             ..trino_core::SoundParams::DEFAULT
         };
         let v = audio
@@ -2505,7 +2599,54 @@ impl AudioControl {
             .ok_or("audio control: no voice for the pitched sound")?;
         self.voice = Some(v);
         self.started = now_us;
-        self.enter(ControlPhase::Pitch(i as u8));
+        self.enter(phase);
+        Ok(())
+    }
+
+    /// After the pitches (#198): the wide range where the backend has it,
+    /// then a held bus where it does, then the music checks.
+    #[cfg(not(target_os = "none"))]
+    fn after_pitch(
+        &mut self,
+        audio: &mut dyn trino_core::Audio,
+        now_us: u32,
+    ) -> Result<(), &'static str> {
+        if self.features.pitch_min < trino_core::PITCH_MIN {
+            let wide = AUDIO_WIDE_PITCHES[0];
+            self.play_at(audio, wide, ControlPhase::Wide(0), now_us)
+        } else {
+            self.bus_or_music(audio, now_us)
+        }
+    }
+
+    /// The N64 plays the portable range and refuses a held bus.
+    #[cfg(target_os = "none")]
+    fn after_pitch(
+        &mut self,
+        audio: &mut dyn trino_core::Audio,
+        _now_us: u32,
+    ) -> Result<(), &'static str> {
+        self.music(audio)
+    }
+
+    /// Holding a bus where the backend does: a sound on the effects bus is
+    /// held a quarter in; else straight to the music checks.
+    #[cfg(not(target_os = "none"))]
+    fn bus_or_music(
+        &mut self,
+        audio: &mut dyn trino_core::Audio,
+        now_us: u32,
+    ) -> Result<(), &'static str> {
+        if !self.features.bus_pause {
+            return self.music(audio);
+        }
+        let params = trino_core::SoundParams::DEFAULT.on(trino_core::Bus::Sfx);
+        let v = audio
+            .play_voice(AUDIO_PITCH_SOUND, &params, false)
+            .ok_or("audio control: no voice for the bus pause")?;
+        self.voice = Some(v);
+        self.started = now_us;
+        self.enter(ControlPhase::BusPlay);
         Ok(())
     }
 
@@ -2548,24 +2689,49 @@ impl AudioControl {
     }
 }
 
-/// A bus filter reads back where the backend filters, and is never kept
-/// where it doesn't. Bits compared, no float op (an unset payload).
+/// What the backend says it does is what it reads back (#198): each bus
+/// filter kind exactly where [`trino_core::AudioFeatures::filters`] says, the
+/// music's pan, and a bus held. Nothing is kept where it isn't done. A float
+/// is read only where the backend does the thing (an unset payload).
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
-fn bus_filter_reads_back(
+fn features_read_back(
     audio: &mut dyn trino_core::Audio,
-    filters: bool,
+    f: &trino_core::AudioFeatures,
 ) -> Result<(), &'static str> {
     use trino_core::{Bus, BusFilter};
-    audio.set_bus_filter(Bus::Sfx, Some(BusFilter::LowPass { cutoff_hz: 800.0 }));
-    let ok = match audio.bus_filter(Bus::Sfx) {
-        Some(BusFilter::LowPass { cutoff_hz }) => {
-            filters && cutoff_hz.to_bits() == 800f32.to_bits()
+    let kinds = [
+        BusFilter::LowPass { cutoff_hz: 800.0 },
+        BusFilter::HighPass { cutoff_hz: 300.0 },
+        BusFilter::BandPass {
+            low_hz: 300.0,
+            high_hz: 3000.0,
+        },
+    ];
+    for k in kinds {
+        audio.set_bus_filter(Bus::Sfx, Some(k));
+        let got = audio.bus_filter(Bus::Sfx);
+        let ok = if f.filters(&k) {
+            got == Some(k)
+        } else {
+            got.is_none()
+        };
+        audio.set_bus_filter(Bus::Sfx, None);
+        if !ok || audio.bus_filter(Bus::Sfx).is_some() {
+            return Err("audio control: a feature doesn't read back as the backend says");
         }
-        None => !filters,
-    };
-    audio.set_bus_filter(Bus::Sfx, None);
-    if !ok || audio.bus_filter(Bus::Sfx).is_some() {
-        return Err("audio control: a bus filter doesn't read back as the backend says");
+    }
+    audio.set_music_pan(0.5);
+    let want = if f.music_pan { 0.5f32.to_bits() } else { 0 };
+    let pan_ok = audio.music_pan().to_bits() == want;
+    audio.set_music_pan(0.0);
+    if !pan_ok {
+        return Err("audio control: a feature doesn't read back as the backend says");
+    }
+    audio.pause_bus(Bus::Ui);
+    let held = audio.bus_paused(Bus::Ui);
+    audio.resume_bus(Bus::Ui);
+    if held != f.bus_pause || audio.bus_paused(Bus::Ui) {
+        return Err("audio control: a feature doesn't read back as the backend says");
     }
     Ok(())
 }

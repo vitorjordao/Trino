@@ -334,11 +334,21 @@ pub mod mixer {
         }
     }
 
-    /// A bus's low-pass (Bongo-Kart #177): an RBJ biquad, Q = 1/√2, one
-    /// state per channel (direct form I).
+    /// Which side of its corner a [`Stage`] passes.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum Pass {
+        Low,
+        High,
+    }
+
+    /// One 12 dB/octave stage of a bus filter (#177, #198): an
+    /// RBJ biquad, Q = 1/√2, one state per channel (direct form I). An off
+    /// stage passes the signal and keeps its history as that signal, so
+    /// switching it on later starts from what is playing, not from silence.
     #[derive(Clone, Copy, PartialEq, Debug)]
-    pub struct LowPass {
-        pub filter: BusFilter,
+    struct Stage {
+        /// `None`: off.
+        on: Option<(Pass, f32)>,
         b: [f32; 3],
         a: [f32; 2],
         /// Per channel: the last two inputs and outputs.
@@ -346,35 +356,59 @@ pub mod mixer {
         y: [[f32; 2]; 2],
     }
 
-    impl LowPass {
-        pub fn new(filter: BusFilter, rate: u32) -> LowPass {
-            let mut f = LowPass {
-                filter,
-                b: [1.0, 0.0, 0.0],
-                a: [0.0, 0.0],
-                x: [[0.0; 2]; 2],
-                y: [[0.0; 2]; 2],
-            };
-            f.retune(filter, rate);
-            f
-        }
+    impl Stage {
+        const OFF: Stage = Stage {
+            on: None,
+            b: [1.0, 0.0, 0.0],
+            a: [0.0, 0.0],
+            x: [[0.0; 2]; 2],
+            y: [[0.0; 2]; 2],
+        };
 
-        /// New settings, keeping the state (no click while a cutoff glides).
-        pub fn retune(&mut self, filter: BusFilter, rate: u32) {
-            self.filter = filter;
+        /// Set the corner (or switch off), keeping the state: no click while
+        /// a cutoff glides.
+        fn tune(&mut self, on: Option<(Pass, f32)>, rate: u32) {
+            self.on = on;
+            let Some((pass, hz)) = on else { return };
             let rate = rate.max(1) as f32;
-            let fc = filter.cutoff().min(rate * 0.45);
+            let fc = hz.min(rate * 0.45);
             let w0 = core::f32::consts::TAU * fc / rate;
             let (sin, cos) = w0.sin_cos();
             let alpha = sin / (2.0 * core::f32::consts::FRAC_1_SQRT_2);
             let a0 = 1.0 + alpha;
-            let b1 = (1.0 - cos) / a0;
-            self.b = [b1 * 0.5, b1, b1 * 0.5];
+            self.b = match pass {
+                Pass::Low => {
+                    let b1 = (1.0 - cos) / a0;
+                    [b1 * 0.5, b1, b1 * 0.5]
+                }
+                Pass::High => {
+                    let b1 = (1.0 + cos) / a0;
+                    [b1 * 0.5, -b1, b1 * 0.5]
+                }
+            };
             self.a = [-2.0 * cos / a0, (1.0 - alpha) / a0];
         }
 
         /// Filter interleaved stereo in place.
-        pub fn run(&mut self, buf: &mut [f32]) {
+        fn run(&mut self, buf: &mut [f32]) {
+            if self.on.is_none() {
+                // Off: the history follows the signal (its last two frames).
+                let frames = buf.len() / 2;
+                for c in 0..2 {
+                    if frames == 0 {
+                        break;
+                    }
+                    let last = buf[(frames - 1) * 2 + c];
+                    let before = if frames >= 2 {
+                        buf[(frames - 2) * 2 + c]
+                    } else {
+                        self.x[c][0]
+                    };
+                    self.x[c] = [last, before];
+                    self.y[c] = [last, before];
+                }
+                return;
+            }
             for frame in buf.as_chunks_mut::<2>().0 {
                 for (c, s) in frame.iter_mut().enumerate() {
                     let (x, y) = (&mut self.x[c], &mut self.y[c]);
@@ -392,6 +426,132 @@ pub mod mixer {
         }
     }
 
+    /// A bus filter's two stages: the high-pass, then the low-pass.
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    struct Chain {
+        hp: Stage,
+        lp: Stage,
+    }
+
+    impl Chain {
+        const OFF: Chain = Chain {
+            hp: Stage::OFF,
+            lp: Stage::OFF,
+        };
+
+        fn tune(&mut self, filter: Option<BusFilter>, rate: u32) {
+            let hp = filter.and_then(|f| f.high_pass_hz());
+            let lp = filter.and_then(|f| f.low_pass_hz());
+            self.hp.tune(hp.map(|hz| (Pass::High, hz)), rate);
+            self.lp.tune(lp.map(|hz| (Pass::Low, hz)), rate);
+        }
+
+        /// Which stages are on (what a retune that changes it fades).
+        fn shape(&self) -> (bool, bool) {
+            (self.hp.on.is_some(), self.lp.on.is_some())
+        }
+
+        fn run(&mut self, buf: &mut [f32]) {
+            self.hp.run(buf);
+            self.lp.run(buf);
+        }
+    }
+
+    /// Milliseconds a filter takes to fade between two shapes.
+    pub const FILTER_FADE_MS: u32 = 5;
+
+    /// A bus's filter (#177, #198): the chain the game asked for,
+    /// and while it changes shape (a low-pass becomes a band-pass, a filter
+    /// goes on or off) the old chain, still running, cross-faded into the new
+    /// one over [`FILTER_FADE_MS`]: no click. A cutoff that only moves keeps
+    /// its state and glides, with no fade.
+    #[derive(Clone, PartialEq, Debug)]
+    pub struct BusFilterState {
+        /// What the game asked for (`None` once taken off, while the old
+        /// chain fades out).
+        pub filter: Option<BusFilter>,
+        cur: Chain,
+        old: Option<Chain>,
+        /// Frames of the fade left, and in all.
+        left: usize,
+        total: usize,
+        /// Audio went through it (a filter taken off before any is gone at
+        /// once: the bus mixes as it did before).
+        ran: bool,
+        scratch: Vec<f32>,
+    }
+
+    impl BusFilterState {
+        /// A filter that fades in from the unfiltered bus.
+        pub fn new(filter: BusFilter, rate: u32) -> BusFilterState {
+            let mut cur = Chain::OFF;
+            cur.tune(Some(filter), rate);
+            BusFilterState {
+                filter: Some(filter),
+                cur,
+                old: Some(Chain::OFF),
+                left: fade_frames(rate),
+                total: fade_frames(rate),
+                ran: false,
+                scratch: Vec::new(),
+            }
+        }
+
+        /// A new setting (`None`: taking it off).
+        pub fn set(&mut self, filter: Option<BusFilter>, rate: u32) {
+            let mut next = self.cur;
+            next.tune(filter, rate);
+            if next.shape() != self.cur.shape() {
+                // Another shape: the old chain plays out while the new one
+                // fades in (one already fading keeps its own old chain).
+                if self.old.is_none() {
+                    self.old = Some(self.cur);
+                    self.left = fade_frames(rate);
+                    self.total = self.left;
+                }
+            }
+            self.cur = next;
+            self.filter = filter;
+        }
+
+        /// Nothing left to do: taken off and faded out.
+        pub fn gone(&self) -> bool {
+            self.filter.is_none() && (self.old.is_none() || !self.ran)
+        }
+
+        /// Filter interleaved stereo in place (also on silence: what played
+        /// rings out).
+        pub fn run(&mut self, buf: &mut [f32]) {
+            self.ran = true;
+            let Some(old) = self.old.as_mut() else {
+                self.cur.run(buf);
+                return;
+            };
+            self.scratch.clear();
+            self.scratch.extend_from_slice(buf);
+            old.run(&mut self.scratch);
+            self.cur.run(buf);
+            let frames = buf.len() / 2;
+            let total = self.total.max(1) as f32;
+            for i in 0..frames {
+                let done = self.total - self.left.min(self.total) + i;
+                let t = (done as f32 / total).min(1.0);
+                for c in 0..2 {
+                    let (wet, dry) = (buf[i * 2 + c], self.scratch[i * 2 + c]);
+                    buf[i * 2 + c] = dry + (wet - dry) * t;
+                }
+            }
+            self.left = self.left.saturating_sub(frames);
+            if self.left == 0 {
+                self.old = None;
+            }
+        }
+    }
+
+    fn fade_frames(rate: u32) -> usize {
+        (rate as u64 * FILTER_FADE_MS as u64 / 1000).max(1) as usize
+    }
+
     /// Music level while a stinger plays.
     pub const DUCK: f32 = 0.3;
 
@@ -404,9 +564,9 @@ pub mod mixer {
         pub underruns: u32,
         /// Samples the streams delivered.
         pub streamed: u64,
-        /// A low-pass per bus (`None`: the bus mixes straight into the
+        /// A filter per bus (`None`: the bus mixes straight into the
         /// output, as before #177).
-        pub filters: [Option<LowPass>; Bus::COUNT],
+        pub filters: [Option<BusFilterState>; Bus::COUNT],
         scratch: Vec<f32>,
         /// Each filtered bus's voices, before its filter.
         bus_bufs: [Vec<f32>; Bus::COUNT],
@@ -420,30 +580,39 @@ pub mod mixer {
                 rate: rate.max(1),
                 underruns: 0,
                 streamed: 0,
-                filters: [None; Bus::COUNT],
+                filters: std::array::from_fn(|_| None),
                 scratch: Vec::new(),
                 bus_bufs: Default::default(),
             }
         }
 
-        /// The buses something plays on.
+        /// The buses something plays on (not the paused: a held bus sounds
+        /// nothing, so it ducks nothing).
         pub fn sounding(&self) -> BusSet {
             let mut s = BusSet::EMPTY;
             for v in &self.voices {
-                if !v.paused {
+                if !v.paused && !self.buses.held(v.bus) {
                     s.insert(v.bus);
                 }
             }
             s
         }
 
-        /// Put a filter on `bus` or take it off.
+        /// Put a filter on `bus`, retune it or take it off. A filter that
+        /// changes shape or goes on or off fades ([`FILTER_FADE_MS`]).
         pub fn set_filter(&mut self, bus: Bus, filter: Option<BusFilter>) {
+            let rate = self.rate;
             let slot = &mut self.filters[bus.index()];
             match (filter, slot.as_mut()) {
-                (None, _) => *slot = None,
-                (Some(f), Some(lp)) => lp.retune(f, self.rate),
-                (Some(f), None) => *slot = Some(LowPass::new(f, self.rate)),
+                (None, None) => {}
+                (None, Some(f)) => {
+                    f.set(None, rate);
+                    if f.gone() {
+                        *slot = None;
+                    }
+                }
+                (Some(filter), Some(f)) => f.set(Some(filter), rate),
+                (Some(filter), None) => *slot = Some(BusFilterState::new(filter, rate)),
             }
         }
 
@@ -458,7 +627,10 @@ pub mod mixer {
                 .update(frames as f32 / self.rate as f32, sounding);
             let gains = self.buses.gains();
             out.fill(0.0);
-            let ducked = self.voices.iter().any(|v| v.kind == Kind::Stinger);
+            let ducked = self
+                .voices
+                .iter()
+                .any(|v| v.kind == Kind::Stinger && !self.buses.held(v.bus));
             // Voices in their order, straight into `out` (the order and the
             // sums of before #177), except those on a filtered bus: into
             // the bus's buffer, filtered and added after.
@@ -473,7 +645,12 @@ pub mod mixer {
                     buf.clear();
                 }
             }
-            for voice in self.voices.iter_mut().filter(|v| !v.paused) {
+            for voice in self.voices.iter_mut() {
+                // Held by `pause_music` or by its bus: nothing read, nothing
+                // mixed, the cursor stays.
+                if voice.paused || self.buses.held(voice.bus) {
+                    continue;
+                }
                 let k = gains[voice.bus.index()]
                     * if voice.kind == Kind::Music && ducked {
                         DUCK
@@ -498,17 +675,25 @@ pub mod mixer {
                 if !filtered[b.index()] {
                     continue;
                 }
-                if let Some(lp) = self.filters[b.index()].as_mut() {
+                let slot = &mut self.filters[b.index()];
+                if let Some(f) = slot.as_mut() {
                     // Run on silence too: what played rings out.
                     let buf = &mut self.bus_bufs[b.index()];
-                    lp.run(buf);
+                    f.run(buf);
                     for (o, s) in out.iter_mut().zip(buf.iter()) {
                         *o += s;
                     }
+                    if f.gone() {
+                        *slot = None;
+                    }
                 }
             }
-            if let Some(lp) = self.filters[Bus::Master.index()].as_mut() {
-                lp.run(out);
+            let master = &mut self.filters[Bus::Master.index()];
+            if let Some(f) = master.as_mut() {
+                f.run(out);
+                if f.gone() {
+                    *master = None;
+                }
             }
             self.voices.retain(|v| !v.over());
             for slot in out.iter_mut() {
@@ -520,9 +705,14 @@ pub mod mixer {
 
 use mixer::{Kind, Mixer, Ramp, Source, Voice};
 
+/// What the PC mixer does ([`AudioFeatures::ALL`]).
+const FEATURES: AudioFeatures = AudioFeatures::ALL;
+
 struct Shared {
     mixer: Mixer,
     next_id: u32,
+    /// The music's pan ([`Audio::set_music_pan`]): new tracks start there.
+    music_pan: f32,
 }
 
 impl Shared {
@@ -538,6 +728,15 @@ impl Shared {
         let v = Voice::new(self.next_id, source, looped, kind, bus, gains, length);
         self.mixer.voices.push(v);
         self.mixer.voices.last_mut().expect("just pushed")
+    }
+
+    /// Left and right gains of a music track at the music's pan.
+    fn music_gains(&self) -> (f32, f32) {
+        SoundParams {
+            pan: self.music_pan,
+            ..SoundParams::DEFAULT
+        }
+        .gains()
     }
 
     /// The music's voices still playing (not a crossfade's old track).
@@ -598,6 +797,7 @@ impl PcAudio {
         let shared = Arc::new(Mutex::new(Shared {
             mixer: Mixer::new(44_100),
             next_id: 0,
+            music_pan: 0.0,
         }));
 
         let (stream, sample_rate) = match Self::open_stream(shared.clone()) {
@@ -629,6 +829,7 @@ impl PcAudio {
             shared: Arc::new(Mutex::new(Shared {
                 mixer: Mixer::new(sample_rate),
                 next_id: 0,
+                music_pan: 0.0,
             })),
             sounds: HashMap::new(),
             music: HashMap::new(),
@@ -959,7 +1160,7 @@ impl Audio for PcAudio {
         };
         let bus = params.bus.unwrap_or(clip.bus);
         self.with_mixer(|s| {
-            s.push(source, false, Kind::Sfx, bus, params.gains()).rate = params.rate();
+            s.push(source, false, Kind::Sfx, bus, params.gains()).rate = params.rate_in(&FEATURES);
         });
     }
 
@@ -977,7 +1178,7 @@ impl Audio for PcAudio {
         let bus = params.bus.unwrap_or(clip.bus);
         self.with_mixer(|s| {
             let v = s.push(source, looped, Kind::Sfx, bus, params.gains());
-            v.rate = params.rate();
+            v.rate = params.rate_in(&FEATURES);
             VoiceId(v.id)
         })
     }
@@ -986,7 +1187,7 @@ impl Audio for PcAudio {
         self.with_mixer(|s| {
             if let Some(v) = s.mixer.voices.iter_mut().find(|v| v.id == voice.0) {
                 v.gains = params.gains();
-                v.rate = params.rate();
+                v.rate = params.rate_in(&FEATURES);
             }
         });
     }
@@ -994,7 +1195,7 @@ impl Audio for PcAudio {
     fn set_voice_pitch(&mut self, voice: VoiceId, pitch: f32) {
         self.with_mixer(|s| {
             if let Some(v) = s.mixer.voices.iter_mut().find(|v| v.id == voice.0) {
-                v.rate = trino_core::clamp_pitch(pitch);
+                v.rate = FEATURES.clamp_pitch(pitch);
             }
         });
     }
@@ -1017,7 +1218,8 @@ impl Audio for PcAudio {
             return;
         };
         self.with_mixer(|s| {
-            s.push(source, looped, Kind::Music, clip.bus, (1.0, 1.0));
+            let gains = s.music_gains();
+            s.push(source, looped, Kind::Music, clip.bus, gains);
         });
     }
 
@@ -1082,7 +1284,7 @@ impl Audio for PcAudio {
     }
 
     fn audio_features(&self) -> AudioFeatures {
-        AudioFeatures::ALL
+        FEATURES
     }
 
     fn pause_music(&mut self) {
@@ -1155,7 +1357,8 @@ impl Audio for PcAudio {
             s.mixer
                 .voices
                 .retain(|v| !(v.kind == Kind::Music && v.leaving && v.level.value <= 0.0));
-            let v = s.push(source, looped, Kind::Music, clip.bus, (1.0, 1.0));
+            let gains = s.music_gains();
+            let v = s.push(source, looped, Kind::Music, clip.bus, gains);
             match &v.source {
                 Source::Pcm(d) if !d.is_empty() => v.pos = (skip % d.len() as u64) as f64,
                 Source::Pcm(_) => {}
@@ -1185,7 +1388,8 @@ impl Audio for PcAudio {
         self.with_mixer(|s| {
             s.mixer.voices.retain(|v| v.kind != Kind::Music);
             for (i, src, bus) in sources {
-                let v = s.push(src, looped, Kind::Music, bus, (1.0, 1.0));
+                let gains = s.music_gains();
+                let v = s.push(src, looped, Kind::Music, bus, gains);
                 v.layer = i;
                 v.level = Ramp::at(if i == 0 { 1.0 } else { 0.0 });
             }
@@ -1215,12 +1419,44 @@ impl Audio for PcAudio {
         .flatten()
     }
 
+    fn set_music_pan(&mut self, pan: f32) {
+        let pan = if pan.is_nan() {
+            0.0
+        } else {
+            pan.clamp(-1.0, 1.0)
+        };
+        self.with_mixer(|s| {
+            s.music_pan = pan;
+            let gains = s.music_gains();
+            for v in s.mixer.voices.iter_mut().filter(|v| v.kind == Kind::Music) {
+                v.gains = gains;
+            }
+        });
+    }
+
+    fn music_pan(&self) -> f32 {
+        self.with_mixer(|s| s.music_pan).unwrap_or(0.0)
+    }
+
+    fn pause_bus(&mut self, bus: Bus) {
+        self.with_mixer(|s| s.mixer.buses.set_paused(bus, true));
+    }
+
+    fn resume_bus(&mut self, bus: Bus) {
+        self.with_mixer(|s| s.mixer.buses.set_paused(bus, false));
+    }
+
+    fn bus_paused(&self, bus: Bus) -> bool {
+        self.with_mixer(|s| s.mixer.buses.paused(bus))
+            .unwrap_or(false)
+    }
+
     fn set_bus_filter(&mut self, bus: Bus, filter: Option<BusFilter>) {
         self.with_mixer(|s| s.mixer.set_filter(bus, filter));
     }
 
     fn bus_filter(&self, bus: Bus) -> Option<BusFilter> {
-        self.with_mixer(|s| s.mixer.filters[bus.index()].map(|f| f.filter))
+        self.with_mixer(|s| s.mixer.filters[bus.index()].as_ref().and_then(|f| f.filter))
             .flatten()
     }
 
@@ -1570,6 +1806,139 @@ mod tests {
         let mut out = vec![0.0f32; 9600 * 2];
         m.mix(&mut out);
         assert!(rms(&left(&out)[2400..]) < 0.02 * plain_high);
+    }
+
+    /// RMS of `hz` through `filter` on the effects bus, after it settles.
+    fn through(rate: u32, hz: f32, filter: Option<BusFilter>) -> f32 {
+        let mut v = voice(sine(hz, rate, 9600), false);
+        v.bus = Bus::Sfx;
+        let mut m = Mixer::new(rate);
+        m.voices = vec![v];
+        m.set_filter(Bus::Sfx, filter);
+        let mut out = vec![0.0f32; 9600 * 2];
+        m.mix(&mut out);
+        rms(&left(&out)[2400..])
+    }
+
+    /// #198: a high-pass keeps what is over its corner and cuts what is far
+    /// under it; a band-pass cuts both ends and keeps the middle.
+    #[test]
+    fn a_high_pass_and_a_band_pass_cut_their_sides() {
+        let rate = 48_000;
+        let plain = |hz| through(rate, hz, None);
+        let hp = Some(BusFilter::HighPass { cutoff_hz: 2000.0 });
+        assert!(through(rate, 10_000.0, hp) > 0.95 * plain(10_000.0));
+        assert!(through(rate, 100.0, hp) < 0.01 * plain(100.0), "cut ~52 dB");
+        // The corner is 12 dB/octave Butterworth: -3 dB at the corner.
+        let at_corner = through(rate, 2000.0, hp) / plain(2000.0);
+        assert!(
+            (at_corner - std::f32::consts::FRAC_1_SQRT_2).abs() < 0.02,
+            "{at_corner}"
+        );
+        let bp = Some(BusFilter::BandPass {
+            low_hz: 400.0,
+            high_hz: 4000.0,
+        });
+        assert!(through(rate, 1500.0, bp) > 0.93 * plain(1500.0));
+        assert!(through(rate, 50.0, bp) < 0.02 * plain(50.0));
+        assert!(
+            through(rate, 16_000.0, bp) < 0.08 * plain(16_000.0),
+            "-24 dB two octaves up"
+        );
+        // The low-pass still cuts above and passes below.
+        let lp = Some(BusFilter::LowPass { cutoff_hz: 800.0 });
+        assert!(through(rate, 100.0, lp) > 0.95 * plain(100.0));
+        // Each edge is its own 12 dB/octave stage.
+        let low_edge = through(rate, 400.0, bp) / plain(400.0);
+        let high_edge = through(rate, 4000.0, bp) / plain(4000.0);
+        assert!(
+            (low_edge - std::f32::consts::FRAC_1_SQRT_2).abs() < 0.03,
+            "{low_edge}"
+        );
+        assert!(
+            (high_edge - std::f32::consts::FRAC_1_SQRT_2).abs() < 0.03,
+            "{high_edge}"
+        );
+    }
+
+    fn max_step(x: &[f32]) -> f32 {
+        x.windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max)
+    }
+
+    /// The issue's acceptance: retuning a filter doesn't click. A looped
+    /// chord, mostly bass, runs through every change a game can make — a
+    /// cutoff that jumps, a low-pass that becomes a high-pass or a
+    /// band-pass, a filter that goes on and off — and no step between two
+    /// samples is larger than the chord's own. Taking a high-pass off puts
+    /// the bass back at once unless it fades: that is the step that clicks.
+    #[test]
+    fn retuning_a_filter_never_clicks() {
+        let rate = 48_000u32;
+        // 100 Hz + 200 Hz + 5 kHz: 480 samples hold whole cycles of all three.
+        let chord: Vec<f32> = (0..480)
+            .map(|i| {
+                let t = i as f32 / rate as f32;
+                let tone = |hz: f32| (std::f32::consts::TAU * hz * t).sin();
+                0.3 * tone(100.0) + 0.2 * tone(200.0) + 0.05 * tone(5000.0)
+            })
+            .collect();
+        let natural = max_step(&chord);
+        let lp = |hz| Some(BusFilter::LowPass { cutoff_hz: hz });
+        let hp = |hz| Some(BusFilter::HighPass { cutoff_hz: hz });
+        let bp = |low_hz, high_hz| Some(BusFilter::BandPass { low_hz, high_hz });
+        let changes = [
+            lp(20_000.0),
+            lp(150.0),
+            hp(2000.0),
+            None,
+            lp(300.0),
+            bp(1000.0, 6000.0),
+            hp(150.0),
+            lp(20_000.0),
+            hp(2000.0),
+            lp(120.0),
+            None,
+            bp(300.0, 3000.0),
+            None,
+        ];
+        let mut m = Mixer::new(rate);
+        m.voices = vec![voice(chord, true)];
+        let mut heard = Vec::new();
+        let mut buf = vec![0.0f32; 128 * 2];
+        m.mix(&mut buf);
+        // Change every 3 buffers: 8 ms, enough for a fade to end.
+        for change in changes {
+            m.set_filter(Bus::Sfx, change);
+            for _ in 0..3 {
+                m.mix(&mut buf);
+                heard.extend(left(&buf));
+            }
+        }
+        let worst = max_step(&heard);
+        assert!(
+            worst <= natural * 1.3,
+            "a click: the largest step {worst} against the chord's own {natural}"
+        );
+    }
+
+    #[test]
+    fn a_held_bus_is_not_mixed_and_keeps_its_cursor() {
+        let mut held = voice(vec![0.1, 0.2, 0.3, 0.4], true);
+        held.bus = Bus::Sfx;
+        let mut other = voice(vec![0.5], true);
+        other.bus = Bus::Ui;
+        let mut m = mixer(vec![held, other]);
+        m.buses.set_paused(Bus::Sfx, true);
+        let mut out = [0.0f32; 6];
+        m.mix(&mut out);
+        assert_eq!(left(&out), [0.5, 0.5, 0.5], "only the UI");
+        assert_eq!(m.voices[0].pos, 0.0, "the cursor stayed");
+        assert!(m.sounding().contains(Bus::Ui) && !m.sounding().contains(Bus::Sfx));
+        m.buses.set_paused(Bus::Sfx, false);
+        m.mix(&mut out);
+        assert_eq!(left(&out), [0.6, 0.7, 0.8], "from its first sample");
     }
 
     #[test]

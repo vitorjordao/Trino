@@ -625,7 +625,7 @@ mod tests {
             looped: false,
             bus: trino_core::Bus::Music,
         };
-        let master = Master { rate, samples };
+        let master = Master::new(rate, samples);
         let enc = trino_asset_pipeline::audio::encode(
             trino_asset_pipeline::Platform::Pc,
             &settings,

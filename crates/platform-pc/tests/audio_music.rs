@@ -78,9 +78,12 @@ fn pitch_is_per_voice_and_scales_its_duration() {
     assert_eq!(ends[1], lone, "the plain voice kept its length");
     assert!(ends[0].abs_diff(lone / 2) <= STEP, "{ends:?} vs {lone}");
     assert!(ends[2].abs_diff(lone * 2) <= STEP, "{ends:?} vs {lone}");
-    // Out of range and NaN: clamped, never stuck or silent.
+    // Out of range and NaN: clamped to the PC's range (0.25..=4, #198), never
+    // stuck or silent.
     let wild = a.play_voice(SoundId(1), &at(9.0), false).unwrap();
-    assert!(length_of(&mut a, wild).abs_diff(lone / 2) <= STEP);
+    assert!(length_of(&mut a, wild).abs_diff(lone / 4) <= STEP);
+    let crawl = a.play_voice(SoundId(1), &at(0.01), false).unwrap();
+    assert!(length_of(&mut a, crawl).abs_diff(lone * 4) <= STEP);
     let nan = a.play_voice(SoundId(1), &at(f32::NAN), false).unwrap();
     assert_eq!(length_of(&mut a, nan), lone);
 }
@@ -189,10 +192,7 @@ fn a_synced_crossfade_seeks_a_stream() {
             looped: true,
             bus: Bus::Music,
         };
-        let master = Master {
-            rate: RATE,
-            samples,
-        };
+        let master = Master::new(RATE, samples);
         trino_asset_pipeline::audio::encode(Platform::Pc, &settings, &master, 1)
             .unwrap()
             .blob
@@ -270,6 +270,9 @@ fn a_bus_filter_is_set_read_and_taken_off() {
     assert!(rms < 0.01, "Nyquist hiss cut: {rms}");
     a.set_bus_filter(Bus::Sfx, None);
     assert_eq!(a.bus_filter(Bus::Sfx), None);
+    // Taking it off fades the bus back in over 5 ms (no click, #198); after
+    // that the bus mixes as it did, sample for sample.
+    render(&mut a, 64);
     let s = render(&mut a, 4);
     assert!(s.iter().all(|v| (v.abs() - 0.3).abs() < 1e-6), "{s:?}");
 }

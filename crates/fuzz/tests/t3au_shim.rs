@@ -31,12 +31,12 @@ fn the_shim_counts_the_buses_trino_core_has() {
 
 #[test]
 fn baked_containers_read_the_same_in_c_and_rust() {
-    let master = a::Master {
-        rate: 16000,
-        samples: (0..30000)
+    let master = a::Master::new(
+        16000,
+        (0..30000)
             .map(|i| ((i as f32) * 0.03).sin() * 0.4)
             .collect(),
-    };
+    );
     for (codec, stream) in [
         (a::Codec::DspAdpcm, false),
         (a::Codec::DspAdpcm, true),

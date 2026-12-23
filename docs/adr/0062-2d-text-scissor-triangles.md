@@ -34,6 +34,14 @@ all letters so an outline never covers a neighbor. It needs no second atlas and 
 on any bitmap font, and costs eight more sprites per glyph. A thick outline on a thin font shows
 the eight steps; a distance-field atlas would fix that and is a different feature.
 
+Translucent, the copies cannot be blended one by one: eight layers at 25% cover 90%, so a
+fading title would show its outline through the letters and keep a solid rim until the end.
+While the text's or the outline's alpha is under 255 the renderer draws the copies twice, in
+the frame's own alpha channel and nothing else: first every copy writes how much of what is
+behind its pixel keeps (the glyphs after the outline), then the glyphs and the outline paint,
+each pixel once. No extra target or pass, so it sorts with the other 2D. The limit: a texel is
+covered or not (half alpha up), so an antialiased font's edges harden while it fades.
+
 ### 3. The scissor replaces, it does not stack
 
 `set_scissor(Some(rect))` sets the rectangle every following 2D draw is cut to; `None` lifts it.

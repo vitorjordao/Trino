@@ -63,6 +63,47 @@ pub struct DrawCommand {
     pub tint: [f32; 4],
     /// The scissor this draw was recorded under.
     pub clip: Option<Clip>,
+    pub mode: SpriteMode,
+}
+
+/// How a sprite instance lands on the picture.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub enum SpriteMode {
+    /// Alpha-blended, as every sprite draw is.
+    #[default]
+    Blend,
+    /// Translucent outlined text, first pass: only the destination's alpha is
+    /// written, with how much of what is behind the pixel keeps (`tint.a`).
+    FadeMark,
+    /// Second pass: each marked pixel is painted once, by the first draw
+    /// that reaches it.
+    FadePaint,
+}
+
+/// Turn the copies of an outlined text (`text::draw_fx` with the text
+/// opaque: eight outline copies of every glyph, then the glyphs) into the
+/// passes that blend it as one at `alpha`: mark the outline, then the glyphs
+/// over it, then paint the glyphs and then what is left of the outline.
+pub fn push_fade(commands: &mut Vec<Cmd>, copies: &[Cmd], alpha: f32) {
+    let (outline, glyphs) = copies.split_at(copies.len() / 9 * 8);
+    let pass = |commands: &mut Vec<Cmd>, run: &[Cmd], mode: SpriteMode| {
+        commands.extend(run.iter().filter_map(|c| match c {
+            Cmd::Sprite(c) => {
+                let mut c = *c;
+                c.mode = mode;
+                if mode == SpriteMode::FadeMark {
+                    // What is left of what is behind.
+                    c.tint[3] = 1.0 - alpha * c.tint[3];
+                }
+                Some(Cmd::Sprite(c))
+            }
+            _ => None,
+        }));
+    };
+    pass(commands, outline, SpriteMode::FadeMark);
+    pass(commands, glyphs, SpriteMode::FadeMark);
+    pass(commands, glyphs, SpriteMode::FadePaint);
+    pass(commands, outline, SpriteMode::FadePaint);
 }
 
 /// GPU instance layout. Must match `shaders.wgsl` (`VsIn`) and
@@ -223,12 +264,13 @@ pub const TRI_VERTEX_STRIDE: u64 = core::mem::size_of::<TriVertex>() as u64;
 /// A contiguous stretch of same-pipeline work, in draw order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Segment {
-    /// Sprite instances sharing one texture and scissor (one instanced
-    /// draw call).
+    /// Sprite instances sharing one texture, scissor and mode (one
+    /// instanced draw call).
     Sprites {
         sprite: u32,
         instances: Range<u32>,
         clip: Option<Clip>,
+        mode: SpriteMode,
     },
     /// Vertex range into the 2D triangle buffer, one texture and scissor.
     Triangles2d {
@@ -287,6 +329,7 @@ pub fn make_command(
         uv0: [u0, v0],
         uv1: [u1, v1],
         clip: None,
+        mode: SpriteMode::Blend,
         tint: [
             params.tint.r as f32 / 255.0,
             params.tint.g as f32 / 255.0,
@@ -321,13 +364,15 @@ pub fn build_segments(commands: &[Cmd]) -> (Vec<Instance>, Vec<Segment>) {
                         sprite,
                         instances,
                         clip,
-                    }) if *sprite == cmd.sprite && *clip == cmd.clip => {
+                        mode,
+                    }) if *sprite == cmd.sprite && *clip == cmd.clip && *mode == cmd.mode => {
                         instances.end = index + 1;
                     }
                     _ => segments.push(Segment::Sprites {
                         sprite: cmd.sprite,
                         instances: index..index + 1,
                         clip: cmd.clip,
+                        mode: cmd.mode,
                     }),
                 }
             }
@@ -426,17 +471,20 @@ mod tests {
                 Segment::Sprites {
                     sprite: 1,
                     instances: 0..2,
-                    clip: None
+                    clip: None,
+                    mode: SpriteMode::Blend
                 },
                 Segment::Sprites {
                     sprite: 2,
                     instances: 2..3,
-                    clip: None
+                    clip: None,
+                    mode: SpriteMode::Blend
                 },
                 Segment::Sprites {
                     sprite: 1,
                     instances: 3..4,
-                    clip: None
+                    clip: None,
+                    mode: SpriteMode::Blend
                 },
             ]
         );
@@ -486,7 +534,8 @@ mod tests {
                 Segment::Sprites {
                     sprite: 1,
                     instances: 0..1,
-                    clip: None
+                    clip: None,
+                    mode: SpriteMode::Blend
                 },
                 Segment::Tris {
                     first: 0,
@@ -497,7 +546,8 @@ mod tests {
                 Segment::Sprites {
                     sprite: 1,
                     instances: 1..2,
-                    clip: None
+                    clip: None,
+                    mode: SpriteMode::Blend
                 },
                 Segment::Tris {
                     first: 9,
@@ -549,6 +599,7 @@ mod tests {
             sprite: 1,
             instances,
             clip,
+            mode: SpriteMode::Blend,
         };
         let run = |first, count, sprite, clip| Segment::Triangles2d {
             first,

@@ -179,9 +179,14 @@ impl Default for TextFx {
 /// pixels up, down, left, right and diagonally, all of them under all of the
 /// text (so one glyph's outline never covers its neighbor). The copies are
 /// tinted `color`, which multiplies the font's texels like any tint: a white
-/// font gives exactly `color`. Its alpha is multiplied by the text tint's, so
-/// fading text fades its outline; the copies overlap, so a translucent
-/// outline is uneven. It costs eight sprites per glyph.
+/// font gives exactly `color`. It costs eight sprites per glyph.
+///
+/// The outlined text blends as one, so it fades as one: a pixel a glyph
+/// covers gets the glyph's color at the text tint's alpha, a pixel only the
+/// outline covers gets `color` at its alpha times the text's, and nothing
+/// shows through. While either alpha is under 255, a texel counts as covered
+/// from half alpha up (an antialiased font's edges harden for the fade) and
+/// it costs eighteen sprites per glyph.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct TextOutline {
     pub width: f32,

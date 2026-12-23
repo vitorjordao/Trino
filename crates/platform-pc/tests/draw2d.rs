@@ -290,6 +290,102 @@ fn the_outline_surrounds_the_glyphs_and_never_covers_a_neighbor() {
     }
 }
 
+/// The eight copies of an outline overlap: a fading title must still blend
+/// as one, not show its outline through the letters.
+#[test]
+fn an_outlined_text_fades_as_one() {
+    let _gpu = gpu();
+    let Some(mut r) = fixture(SimProfile::Native) else {
+        return;
+    };
+    let w = r.internal_size().0;
+    let red = Color::rgb(255, 0, 0);
+    // (text alpha, outline alpha): 100, 50 and 25 % text, and a translucent
+    // outline under an opaque text.
+    for (text, outline) in [(255, 255), (128, 255), (64, 255), (255, 128), (128, 128)] {
+        let params = TextParams {
+            scale: 4.0,
+            tint: Color::rgba(255, 255, 255, text),
+            ..WHITE_TEXT
+        };
+        let fx = TextFx {
+            outline: Some(TextOutline {
+                width: 6.0,
+                color: Color::rgba(255, 0, 0, outline),
+            }),
+            ..TextFx::DEFAULT
+        };
+        let rim = ((outline as u32 * text as u32 + 127) / 255) as u8;
+        let got = frame(&mut r, |r| {
+            // What one blend of each color looks like.
+            let white = Color::rgba(255, 255, 255, text);
+            r.fill_rect(Rect::new(300.0, 300.0, 20.0, 20.0), white);
+            r.fill_rect(
+                Rect::new(340.0, 300.0, 20.0, 20.0),
+                Color::rgba(red.r, red.g, red.b, rim),
+            );
+            r.draw_text_fx(
+                font(),
+                Vec2::new(100.0, 100.0),
+                "AB",
+                &params,
+                &fx,
+                &mut |_| GlyphPose::IDENTITY,
+            );
+        });
+        let at = |x, y| px(&got, w, x, y);
+        let (core, edge) = (at(310, 310), at(350, 310));
+        let case = format!("text {text}, outline {outline}");
+        // In a glyph, also where its neighbor's outline covers it.
+        for x in [105, 111, 117] {
+            assert_near(at(x, 110), [core[0], core[1], core[2]], 1, &case);
+        }
+        // Outline only: a side, a corner, between the letters where both
+        // outlines meet, above and below.
+        for (x, y) in [(96, 110), (96, 96), (113, 110), (105, 96), (105, 127)] {
+            assert_near(at(x, y), [edge[0], edge[1], edge[2]], 1, &case);
+        }
+        assert_eq!(at(90, 110), at(0, 0), "{case}: past the outline");
+        assert_eq!(at(105, 110)[3], 255, "{case}: the picture stays opaque");
+    }
+    // Under a scissor, over another draw, and in a scene pass with MSAA and
+    // a render scale.
+    let params = TextParams {
+        scale: 16.0,
+        tint: Color::rgba(255, 255, 255, 128),
+        ..WHITE_TEXT
+    };
+    let fx = TextFx {
+        outline: Some(TextOutline {
+            width: 8.0,
+            color: red,
+        }),
+        ..TextFx::DEFAULT
+    };
+    for (scale, msaa) in [(1.0, false), (0.5, true)] {
+        r.set_render_scale(scale);
+        r.set_msaa(msaa);
+        let got = frame(&mut r, |r| {
+            r.fill_rect(Rect::new(0.0, 0.0, 640.0, 480.0), Color::rgb(0, 0, 200));
+            r.set_scissor(Some(Rect::new(0.0, 0.0, 200.0, 480.0)));
+            r.draw_text_fx(
+                font(),
+                Vec2::new(100.0, 100.0),
+                "AB",
+                &params,
+                &fx,
+                &mut |_| GlyphPose::IDENTITY,
+            );
+            r.set_scissor(None);
+            r.set_camera(&Camera3::DEFAULT);
+        });
+        let at = |x, y| px(&got, w, x, y);
+        assert_near(at(124, 150), [128, 128, 228], 2, "half white on blue");
+        assert_near(at(95, 150), [128, 0, 100], 2, "half red on blue");
+        assert_near(at(210, 150), [0, 0, 200], 2, "scissored");
+    }
+}
+
 #[test]
 fn a_quarter_turn_moves_every_lit_pixel_with_it() {
     let _gpu = gpu();

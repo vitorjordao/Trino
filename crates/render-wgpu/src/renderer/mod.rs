@@ -58,8 +58,8 @@ use crate::sim::SimProfile;
 pub const MAX_DYNAMIC_DRAWS: usize = 256;
 pub use ao::AoView;
 use batch::{
-    Cmd, INSTANCE_STRIDE, Segment, TRI_VERTEX_STRIDE, TexKey, TriKind, TriVertex, build_segments,
-    make_command,
+    Cmd, INSTANCE_STRIDE, Segment, SpriteMode, TRI_VERTEX_STRIDE, TexKey, TriKind, TriVertex,
+    build_segments, make_command,
 };
 pub use bench::{Bench, Calibration};
 use cvd::CvdKind;
@@ -410,6 +410,9 @@ pub struct PcRenderer {
     /// `draw_triangles_2d`'s pipeline, its vertices of the frame being
     /// recorded and their buffer (made by the first such draw).
     tri2d_pipeline: wgpu::RenderPipeline,
+    /// The mark and paint passes of fading outlined text
+    /// ([`batch::SpriteMode`]).
+    fade_pipelines: [wgpu::RenderPipeline; 2],
     tri2d_verts: Vec<tri2d::Tri2dVertex>,
     tri2d_buf: Option<wgpu::Buffer>,
     /// [`Renderer::set_scissor`]'s rectangle, screen pixels.
@@ -1313,7 +1316,19 @@ pub const MSAA_SAMPLES: u32 = 4;
 /// The scene pipelines of one target ([`scene_pipelines`]): sprite, tri,
 /// tri clamp, lit, then tri, tri clamp and lit for blended triangles, and
 /// the same three for additive ones (`Blend::Add`).
-pub(crate) const SCENE_PIPES: usize = 11;
+pub(crate) const SCENE_PIPES: usize = 13;
+
+/// `fs_fade_paint`'s blend: by what the mark left in the destination's alpha,
+/// so a pixel already painted (alpha 1) is left alone, and the alpha becomes
+/// 1 again.
+const FADE_PAINT: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::OneMinusDstAlpha,
+        dst_factor: wgpu::BlendFactor::DstAlpha,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: wgpu::BlendComponent::REPLACE,
+};
 
 /// `Blend::Add` (ADR 0043 §2): the source weighted by its alpha, added to
 /// what is there; the destination's alpha kept.
@@ -1553,7 +1568,7 @@ fn scene_pipelines(
         },
     ];
 
-    let make_sprite_pipeline = |samples: u32| {
+    let make_sprite_pipeline = |samples: u32, fragment: &str, blend, write_mask| {
         crate::renderer::pipes::render(
             device,
             wgpu::RenderPipelineDescriptor {
@@ -1571,12 +1586,12 @@ fn scene_pipelines(
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: shader,
-                    entry_point: Some("fs_sprite"),
+                    entry_point: Some(fragment),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
+                        blend,
+                        write_mask,
                     })],
                 }),
                 primitive: wgpu::PrimitiveState {
@@ -1695,7 +1710,7 @@ fn scene_pipelines(
         )
     };
     [
-        make_sprite_pipeline(samples),
+        make_sprite_pipeline(samples, "fs_sprite", Some(ALPHA), wgpu::ColorWrites::ALL),
         make_tri_pipeline("fs_tri", samples, true, ALPHA),
         make_tri_pipeline("fs_tri_clamp", samples, true, ALPHA),
         make_lit_pipeline(samples, true, ALPHA),
@@ -1706,6 +1721,13 @@ fn scene_pipelines(
         make_tri_pipeline("fs_tri_clamp_add", samples, false, ADDITIVE),
         make_lit_pipeline(samples, false, ADDITIVE),
         tri2d::pipeline(device, sprite_layout, shader, samples, format),
+        make_sprite_pipeline(samples, "fs_fade_mark", None, wgpu::ColorWrites::ALPHA),
+        make_sprite_pipeline(
+            samples,
+            "fs_fade_paint",
+            Some(FADE_PAINT),
+            wgpu::ColorWrites::ALL,
+        ),
     ]
 }
 
@@ -2455,6 +2477,8 @@ impl PcRenderer {
             add_clamp,
             add_lit,
             tri2d_pipeline,
+            fade_mark,
+            fade_paint,
         ] = scene_pipelines(&device, &sources, 1, OFFSCREEN_FORMAT);
 
         // Water: the lit vertices, groups 0..2 as the lit pipeline (the
@@ -2672,6 +2696,7 @@ impl PcRenderer {
             depth_tex,
             sprite_pipeline,
             tri2d_pipeline,
+            fade_pipelines: [fade_mark, fade_paint],
             scissor: None,
             tri2d_verts: Vec::new(),
             tri2d_buf: None,
@@ -6617,6 +6642,8 @@ impl PcRenderer {
                 &self.add_pipelines[1],
                 &self.add_pipelines[2],
                 &self.tri2d_pipeline,
+                &self.fade_pipelines[0],
+                &self.fade_pipelines[1],
             ],
         };
         let mut draws = 0;
@@ -6690,10 +6717,19 @@ impl PcRenderer {
             }
             match segment {
                 Segment::Sprites {
-                    sprite, instances, ..
+                    sprite,
+                    instances,
+                    mode,
+                    ..
                 } => {
                     if let Some(entry) = self.sprites.get(sprite) {
-                        pass.set_pipeline(pipes[0]);
+                        pass.set_pipeline(
+                            pipes[match mode {
+                                SpriteMode::Blend => 0,
+                                SpriteMode::FadeMark => 11,
+                                SpriteMode::FadePaint => 12,
+                            }],
+                        );
                         bind(0);
                         pass.set_vertex_buffer(0, self.instance_buf.slice(..));
                         pass.set_bind_group(1, &entry.bind_group, &[]);
@@ -7437,16 +7473,27 @@ impl Renderer for PcRenderer {
             return;
         };
         // One `draw_sprite` per glyph copy, so scissor and order apply.
-        trino_core::text::draw_fx(
-            self,
-            trino_core::text::atlas_of(font),
-            &entry.font(),
-            pos,
-            text,
-            params,
-            fx,
-            glyph,
-        );
+        let atlas = trino_core::text::atlas_of(font);
+        let table = entry.font();
+        // A translucent outlined text blends as one (the copies overlap).
+        let outline = fx.outline.filter(|o| o.width > 0.0 && o.color.a > 0);
+        let text_alpha = params.tint.a;
+        let fades =
+            outline.is_some_and(|o| text_alpha > 0 && (text_alpha < 255 || o.color.a < 255));
+        if !fades {
+            trino_core::text::draw_fx(self, atlas, &table, pos, text, params, fx, glyph);
+            return;
+        }
+        // Record the copies with the text opaque (the outline keeps its own
+        // alpha), then turn them into the two passes.
+        self.flush_model_batch();
+        let start = self.commands.len();
+        let mut opaque = *params;
+        opaque.tint.a = 255;
+        trino_core::text::draw_fx(self, atlas, &table, pos, text, &opaque, fx, glyph);
+        let copies = self.commands.split_off(start);
+        self.frame_stats.sprites += copies.len() as u32;
+        batch::push_fade(&mut self.commands, &copies, text_alpha as f32 / 255.0);
     }
 
     fn set_camera(&mut self, camera: &Camera3) {

@@ -331,7 +331,13 @@ const OUTLINE: [(f32, f32); 8] = [
 /// [`draw`] with [`TextFx`] and a [`GlyphPose`] per glyph: what backends
 /// with [`crate::Caps::text_effects`] implement
 /// [`Renderer::draw_text_fx`] with. One sprite draw per visible glyph, nine
-/// with an outline.
+/// with an outline: the eight outline copies of every glyph first, then the
+/// glyphs.
+///
+/// Blended one by one, translucent copies pile their alpha up where they
+/// overlap. A backend drawing translucent outlined text
+/// ([`TextOutline`](crate::TextOutline)) must blend the copies as one, as
+/// the engine's PC and Web renderer does; this function does not.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_fx(
     renderer: &mut dyn Renderer,

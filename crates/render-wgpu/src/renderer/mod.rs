@@ -29,6 +29,7 @@ pub use precompile::Hold as PrecompileHold;
 mod shadow;
 mod shadow_map;
 mod stereo;
+mod tri2d;
 pub use stereo::{FLIP_FRAMES as STEREO_FLIP_FRAMES, StereoView};
 mod upscale;
 mod water;
@@ -46,7 +47,7 @@ use trino_core::{
     GlyphPose, Instance, LightList, LightTier, LocalLight, Mat34, Material, ModelId, ModelParams,
     Palette, QualitySettings, Renderer, Ripple, Screen, ShadowFrame, ShadowPlane, ShadowSetting,
     ShadowSettings, ShadowTier, SpriteId, SpriteParams, TexFilter, TextFx, TextParams, Transform3,
-    Vec2, WaterState, WaterTier,
+    Vec2, Vertex2d, WaterState, WaterTier,
 };
 
 use crate::sim::SimProfile;
@@ -406,6 +407,11 @@ pub struct PcRenderer {
     /// The depth target itself: copied for the water's depth foam.
     depth_tex: wgpu::Texture,
     sprite_pipeline: wgpu::RenderPipeline,
+    /// `draw_triangles_2d`'s pipeline, its vertices of the frame being
+    /// recorded and their buffer (made by the first such draw).
+    tri2d_pipeline: wgpu::RenderPipeline,
+    tri2d_verts: Vec<tri2d::Tri2dVertex>,
+    tri2d_buf: Option<wgpu::Buffer>,
     /// [`Renderer::set_scissor`]'s rectangle, screen pixels.
     scissor: Option<trino_core::Rect>,
     tri_pipeline: wgpu::RenderPipeline,
@@ -1307,7 +1313,7 @@ pub const MSAA_SAMPLES: u32 = 4;
 /// The scene pipelines of one target ([`scene_pipelines`]): sprite, tri,
 /// tri clamp, lit, then tri, tri clamp and lit for blended triangles, and
 /// the same three for additive ones (`Blend::Add`).
-pub(crate) const SCENE_PIPES: usize = 10;
+pub(crate) const SCENE_PIPES: usize = 11;
 
 /// `Blend::Add` (ADR 0043 §2): the source weighted by its alpha, added to
 /// what is there; the destination's alpha kept.
@@ -1699,6 +1705,7 @@ fn scene_pipelines(
         make_tri_pipeline("fs_tri_add", samples, false, ADDITIVE),
         make_tri_pipeline("fs_tri_clamp_add", samples, false, ADDITIVE),
         make_lit_pipeline(samples, false, ADDITIVE),
+        tri2d::pipeline(device, sprite_layout, shader, samples, format),
     ]
 }
 
@@ -2447,6 +2454,7 @@ impl PcRenderer {
             add_plain,
             add_clamp,
             add_lit,
+            tri2d_pipeline,
         ] = scene_pipelines(&device, &sources, 1, OFFSCREEN_FORMAT);
 
         // Water: the lit vertices, groups 0..2 as the lit pipeline (the
@@ -2663,7 +2671,10 @@ impl PcRenderer {
             depth_view,
             depth_tex,
             sprite_pipeline,
+            tri2d_pipeline,
             scissor: None,
+            tri2d_verts: Vec::new(),
+            tri2d_buf: None,
             tri_pipeline,
             tri_clamp_pipeline,
             lit_pipeline,
@@ -4001,6 +4012,7 @@ impl PcRenderer {
     fn clear_top_lists(&mut self) {
         self.commands.clear();
         self.tri_verts.clear();
+        self.tri2d_verts.clear();
         self.scissor = None;
         self.pending_tris.clear();
         self.pending_tex.clear();
@@ -5705,6 +5717,14 @@ impl PcRenderer {
         self.tex3d.get(&key)
     }
 
+    /// The built-in 1×1 white texel `fill_rect` and untextured 2D triangles
+    /// sample.
+    fn ensure_white_sprite(&mut self) {
+        if !self.sprites.contains_key(&FILL_SPRITE.0) {
+            self.upload_sprite(FILL_SPRITE, 1, 1, &[255, 255, 255, 255]);
+        }
+    }
+
     /// The size of the screen draws go to now: what the T&L projects to.
     fn current_screen_size(&self) -> Vec2 {
         let (w, h) = match (&self.second, self.screen, self.target) {
@@ -5917,6 +5937,23 @@ impl PcRenderer {
         }
         self.times.upload_bytes += tri_bytes.len() as u32;
         self.tri_verts.clear();
+        let tri2d_bytes: &[u8] = bytemuck::cast_slice(&self.tri2d_verts);
+        if !tri2d_bytes.is_empty() {
+            let need = tri2d_bytes.len() as u64;
+            if self.tri2d_buf.as_ref().is_none_or(|b| b.size() < need) {
+                self.tri2d_buf = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("trino-tri2d-verts"),
+                    size: need.next_power_of_two(),
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+            }
+            if let Some(buf) = &self.tri2d_buf {
+                self.queue.write_buffer(buf, 0, tri2d_bytes);
+            }
+            self.times.upload_bytes += need as u32;
+        }
+        self.tri2d_verts.clear();
         // The lit triangles, the water and the GPU path's lit meshes read
         // the light sets.
         let gpu_lit = |first: u32, count: u32| {
@@ -5932,7 +5969,7 @@ impl PcRenderer {
                 )
             }
             Segment::Meshes { first, count, .. } => gpu_lit(*first, *count),
-            Segment::Sprites { .. } => false,
+            Segment::Sprites { .. } | Segment::Triangles2d { .. } => false,
         }) {
             let lights = self.light_sets.bytes();
             self.queue.write_buffer(&self.lights_buf, 0, &lights);
@@ -6579,6 +6616,7 @@ impl PcRenderer {
                 &self.add_pipelines[0],
                 &self.add_pipelines[1],
                 &self.add_pipelines[2],
+                &self.tri2d_pipeline,
             ],
         };
         let mut draws = 0;
@@ -6639,7 +6677,7 @@ impl PcRenderer {
         let mut is_clipped = false;
         for segment in segments {
             let clip = match segment {
-                Segment::Sprites { clip, .. } => *clip,
+                Segment::Sprites { clip, .. } | Segment::Triangles2d { clip, .. } => *clip,
                 Segment::Tris { .. } | Segment::Meshes { .. } => None,
             };
             if clip != is_clipped.then_some(clipped) {
@@ -6660,6 +6698,21 @@ impl PcRenderer {
                         pass.set_vertex_buffer(0, self.instance_buf.slice(..));
                         pass.set_bind_group(1, &entry.bind_group, &[]);
                         pass.draw(0..4, instances.clone());
+                        draws += 1;
+                    }
+                }
+                Segment::Triangles2d {
+                    first,
+                    count,
+                    sprite,
+                    ..
+                } => {
+                    if let (Some(entry), Some(buf)) = (self.sprites.get(sprite), &self.tri2d_buf) {
+                        pass.set_pipeline(pipes[10]);
+                        bind(15);
+                        pass.set_vertex_buffer(0, buf.slice(..));
+                        pass.set_bind_group(1, &entry.bind_group, &[]);
+                        pass.draw(*first..*first + *count, 0..1);
                         draws += 1;
                     }
                 }
@@ -7132,6 +7185,7 @@ impl Renderer for PcRenderer {
         self.target = None;
         self.commands.clear();
         self.tri_verts.clear();
+        self.tri2d_verts.clear();
         self.scissor = None;
         self.pending_tris.clear();
         self.pending_tex.clear();
@@ -7274,9 +7328,7 @@ impl Renderer for PcRenderer {
             size: rect.size,
         };
         // A built-in 1×1 white texel through the sprite path.
-        if !self.sprites.contains_key(&FILL_SPRITE.0) {
-            self.upload_sprite(FILL_SPRITE, 1, 1, &[255, 255, 255, 255]);
-        }
+        self.ensure_white_sprite();
         self.flush_model_batch();
         let params = SpriteParams {
             scale: Vec2::new(rect.size.x, rect.size.y),
@@ -7315,6 +7367,43 @@ impl Renderer for PcRenderer {
 
     fn scissor(&self) -> Option<trino_core::Rect> {
         self.scissor
+    }
+
+    fn draw_triangles_2d(&mut self, texture: Option<SpriteId>, vertices: &[Vertex2d]) {
+        let vertices = &vertices[..vertices.len() / 3 * 3];
+        // Not recorded for stereo either (no stereo profile draws them).
+        if !self.caps.triangles_2d || vertices.is_empty() {
+            return;
+        }
+        self.flush_model_batch();
+        let (sprite, per_texel) = match texture {
+            Some(t) => {
+                let Some(entry) = self.sprites.get(&t.0) else {
+                    self.frame_stats.not_loaded += 1;
+                    return;
+                };
+                let (w, h) = entry.size;
+                (t.0, Vec2::new(1.0 / w.max(1) as f32, 1.0 / h.max(1) as f32))
+            }
+            None => {
+                self.ensure_white_sprite();
+                (FILL_SPRITE.0, Vec2::ZERO)
+            }
+        };
+        let first = self.tri2d_verts.len() as u32;
+        let shift = self.stereo.shift_2d();
+        self.tri2d_verts.extend(
+            vertices
+                .iter()
+                .map(|v| tri2d::Tri2dVertex::new(v, shift, per_texel)),
+        );
+        self.frame_stats.sprites += 1;
+        self.commands.push(Cmd::Triangles2d {
+            first,
+            count: vertices.len() as u32,
+            sprite,
+            clip: clip_at(self.scissor, shift),
+        });
     }
 
     fn text_glyphs(

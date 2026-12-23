@@ -157,7 +157,7 @@ pub use render::{
     AnimBlend, AnimRef, BillboardParams, Blend, ClipId, DetailTexture, FontId, FrameStats,
     GlyphPose, Instance, Material, MaterialId, ModelId, ModelParams, Palette, Renderer, Screen,
     Shading, SpriteId, SpriteParams, SubmeshSurface, TexFilter, TextAlign, TextFx, TextOutline,
-    TextParams, Transform3,
+    TextParams, Transform3, Vertex2d,
 };
 pub use render3d::{
     Camera3, ClipInfo, DEFAULT_LIGHT, Fog, Light, MAX_CONSOLE_WEIGHTS, MAX_JOINTS, MAX_JOINTS_WIDE,

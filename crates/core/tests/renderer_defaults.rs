@@ -100,8 +100,8 @@ fn provided_renderer_methods_are_harmless_defaults() {
     dyn_r.fill_rect(Rect::new(0.0, 0.0, 10.0, 10.0), Color::WHITE);
     dyn_r.draw_text(FontId(3), Vec2::ZERO, "hello", &TextParams::DEFAULT);
     assert_eq!(dyn_r.measure_text(FontId(3), "hello", 2.0), Vec2::ZERO);
-    // Glyph text and the scissor (#196): a backend that has none
-    // hands out no glyphs, draws the plain text and clips nothing.
+    // Glyph text, scissor and 2D triangles (#196): a backend that has none
+    // hands out no glyphs, draws the plain text, clips and draws nothing.
     dyn_r.text_glyphs(
         FontId(3),
         Vec2::ZERO,
@@ -120,6 +120,9 @@ fn provided_renderer_methods_are_harmless_defaults() {
     dyn_r.set_scissor(Some(Rect::new(0.0, 0.0, 4.0, 4.0)));
     assert_eq!(dyn_r.scissor(), None);
     dyn_r.set_scissor(None);
+    let corner = trino_core::Vertex2d::new(Vec2::ZERO, Color::WHITE);
+    dyn_r.draw_triangles_2d(None, &[corner; 3]);
+    dyn_r.draw_triangles_2d(Some(SpriteId(1)), &[corner; 3]);
     assert_eq!(dyn_r.second_screen(), None);
     dyn_r.set_screen(1);
     dyn_r.end_frame();

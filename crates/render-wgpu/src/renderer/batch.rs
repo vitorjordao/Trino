@@ -164,6 +164,14 @@ pub enum TriKind {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Cmd {
     Sprite(DrawCommand),
+    /// A run of free-form 2D triangle vertices (`tri2d::Tri2dVertex`, in the
+    /// renderer's 2D list) over one sprite.
+    Triangles2d {
+        first: u32,
+        count: u32,
+        sprite: u32,
+        clip: Option<Clip>,
+    },
     /// `texture`: sprite handle sampled by these triangles (None = vertex
     /// colors only). `kind`: the pipeline.
     Tris {
@@ -220,6 +228,13 @@ pub enum Segment {
     Sprites {
         sprite: u32,
         instances: Range<u32>,
+        clip: Option<Clip>,
+    },
+    /// Vertex range into the 2D triangle buffer, one texture and scissor.
+    Triangles2d {
+        first: u32,
+        count: u32,
+        sprite: u32,
         clip: Option<Clip>,
     },
     /// Vertex range into the triangle vertex buffer, one texture.
@@ -316,6 +331,30 @@ pub fn build_segments(commands: &[Cmd]) -> (Vec<Instance>, Vec<Segment>) {
                     }),
                 }
             }
+            &Cmd::Triangles2d {
+                first,
+                count,
+                sprite,
+                clip,
+            } => match segments.last_mut() {
+                Some(Segment::Triangles2d {
+                    first: seg_first,
+                    count: seg_count,
+                    sprite: seg_sprite,
+                    clip: seg_clip,
+                }) if *seg_first + *seg_count == first
+                    && *seg_sprite == sprite
+                    && *seg_clip == clip =>
+                {
+                    *seg_count += count;
+                }
+                _ => segments.push(Segment::Triangles2d {
+                    first,
+                    count,
+                    sprite,
+                    clip,
+                }),
+            },
             Cmd::Tris {
                 first,
                 count,
@@ -483,23 +522,49 @@ mod tests {
     }
 
     #[test]
-    fn a_scissor_change_splits_sprite_runs() {
+    fn a_scissor_change_splits_sprite_and_triangle_runs() {
         let clipped = |clip| {
             let Cmd::Sprite(c) = cmd(1) else {
                 unreachable!()
             };
             Cmd::Sprite(DrawCommand { clip, ..c })
         };
+        let tris = |first, sprite, clip| Cmd::Triangles2d {
+            first,
+            count: 3,
+            sprite,
+            clip,
+        };
         let a = Some([0, 0, 4, 4]);
-        let (_, segments) = build_segments(&[clipped(None), clipped(a), clipped(a), clipped(None)]);
+        let (_, segments) = build_segments(&[
+            clipped(None),
+            clipped(a),
+            clipped(a),
+            tris(0, 7, a),
+            tris(3, 7, a),
+            tris(6, 7, None),
+            tris(9, 8, None),
+        ]);
         let sprites = |instances, clip| Segment::Sprites {
             sprite: 1,
             instances,
             clip,
         };
+        let run = |first, count, sprite, clip| Segment::Triangles2d {
+            first,
+            count,
+            sprite,
+            clip,
+        };
         assert_eq!(
             segments,
-            vec![sprites(0..1, None), sprites(1..3, a), sprites(3..4, None)]
+            vec![
+                sprites(0..1, None),
+                sprites(1..3, a),
+                run(0, 6, 7, a),
+                run(6, 3, 7, None),
+                run(9, 3, 8, None),
+            ]
         );
     }
 

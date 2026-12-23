@@ -214,6 +214,34 @@ impl Default for GlyphPose {
     }
 }
 
+/// One corner of a [`Renderer::draw_triangles_2d`] triangle.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Vertex2d {
+    /// Screen pixels, top-left origin, like [`Renderer::draw_sprite`].
+    pub pos: Vec2,
+    /// Texel coordinates in the texture's pixels, like
+    /// [`SpriteParams::region`]; ignored without a texture.
+    pub uv: Vec2,
+    /// Multiplies the texture (alpha blends); the whole color without one.
+    pub color: Color,
+}
+
+impl Vertex2d {
+    /// An untextured corner.
+    pub const fn new(pos: Vec2, color: Color) -> Self {
+        Vertex2d {
+            pos,
+            uv: Vec2::ZERO,
+            color,
+        }
+    }
+
+    /// The same corner sampling the texture at `uv`.
+    pub const fn textured(pos: Vec2, uv: Vec2, color: Color) -> Self {
+        Vertex2d { pos, uv, color }
+    }
+}
+
 /// Per-draw billboard parameters (see [`Renderer::draw_billboard`]).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct BillboardParams {
@@ -1234,8 +1262,9 @@ pub trait Renderer {
     }
 
     /// Clip the 2D draws that follow ([`draw_sprite`](Self::draw_sprite),
-    /// [`draw_text`](Self::draw_text), [`draw_text_fx`](Self::draw_text_fx)
-    /// and [`fill_rect`](Self::fill_rect)) to `rect`, in screen
+    /// [`draw_text`](Self::draw_text), [`draw_text_fx`](Self::draw_text_fx),
+    /// [`fill_rect`](Self::fill_rect) and
+    /// [`draw_triangles_2d`](Self::draw_triangles_2d)) to `rect`, in screen
     /// pixels like their positions; `None` lifts it. A rectangle with no
     /// area (or off the screen) draws nothing. 3D (models, billboards,
     /// meshes) is not clipped.
@@ -1263,6 +1292,16 @@ pub trait Renderer {
     fn scissor(&self) -> Option<Rect> {
         None
     }
+
+    /// Draw a list of screen-space triangles (each three `vertices`; one or
+    /// two left over are ignored) with a color per vertex, over `texture`
+    /// when given. A 2D draw like `draw_sprite`: painted in submission
+    /// order, blended by alpha, no depth, clipped by the
+    /// [scissor](Self::set_scissor); either winding draws. Texture edges
+    /// clamp. An unknown texture draws nothing. For shapes rectangles and
+    /// sprites can't make: slanted panels, speech balloons, gauges. Draws
+    /// nothing without [`Caps::triangles_2d`] (the consoles, the default).
+    fn draw_triangles_2d(&mut self, _texture: Option<SpriteId>, _vertices: &[Vertex2d]) {}
 
     /// Counters of the last finished frame (see [`FrameStats`]).
     fn stats(&self) -> FrameStats {

@@ -1,8 +1,9 @@
-//! Per-glyph text and the scissor on the PC renderer (issue
+//! Per-glyph text, the scissor and 2D triangles on the PC renderer (issue
 //! #196): a tilted, outlined title against its golden
 //! (`tests/golden/pc/title_tilted_outline.png`, `cargo xtask test --bless`),
 //! nothing drawn outside a scissor (also under a render scale, MSAA and a
-//! render target), and the console profiles drawing what the consoles draw.
+//! render target), triangles in either winding, and the console profiles
+//! drawing what the consoles draw.
 //!
 //! GPU-gated like the goldens: no adapter = skip, unless
 //! `TRINO_REQUIRE_GPU` is set.
@@ -15,7 +16,7 @@ use common::*;
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT};
 use trino_core::{
     Color, FontId, GlyphPose, Material, ModelParams, Rect, RenderTarget, Renderer, SpriteParams,
-    StereoSettings, TextAlign, TextFx, TextOutline, TextParams, Transform3, Vec2, Vec3,
+    StereoSettings, TextAlign, TextFx, TextOutline, TextParams, Transform3, Vec2, Vec3, Vertex2d,
 };
 use trino_platform_pc::{PcRenderer, SimProfile, StereoView};
 
@@ -46,6 +47,12 @@ fn frame(r: &mut PcRenderer, draw: impl FnOnce(&mut PcRenderer)) -> Vec<u8> {
 
 fn rgb(c: Color) -> [u8; 3] {
     [c.r, c.g, c.b]
+}
+
+fn corners(rect: Rect, color: Color) -> [Vertex2d; 6] {
+    let (a, b) = (rect.pos, rect.pos + rect.size);
+    let (tr, bl) = (Vec2::new(b.x, a.y), Vec2::new(a.x, b.y));
+    [a, tr, b, a, b, bl].map(|p| Vertex2d::new(p, color))
 }
 
 fn tilt(g: &trino_core::PlacedGlyph) -> GlyphPose {
@@ -196,14 +203,18 @@ fn default_fx_is_draw_text_and_consoles_ignore_the_new_calls() {
 
         let caps = *r.caps();
         let native = profile == SimProfile::Native;
-        assert_eq!((caps.text_effects, caps.scissor), (native, native));
+        assert_eq!(
+            (caps.text_effects, caps.scissor, caps.triangles_2d),
+            (native, native, native)
+        );
         let mut glyphs = 0;
         r.text_glyphs(font(), at, "AB?", &params, &mut |_| glyphs += 1);
         assert_eq!(glyphs, if native { 3 } else { 0 }, "{profile:?}");
         if native {
             continue;
         }
-        // A console profile: the fx and the scissor change no pixel.
+        // A console profile: the fx, the scissor and the triangles change
+        // no pixel.
         let ignored = frame(&mut r, |r| {
             r.set_scissor(Some(Rect::new(0.0, 0.0, 1.0, 1.0)));
             assert_eq!(r.scissor(), None);
@@ -216,6 +227,10 @@ fn default_fx_is_draw_text_and_consoles_ignore_the_new_calls() {
                 ..TextFx::DEFAULT
             };
             r.draw_text_fx(font(), at, "AB?\nBA", &params, &fx, &mut |g| tilt(g));
+            r.draw_triangles_2d(
+                None,
+                &corners(Rect::new(0.0, 0.0, 200.0, 200.0), Color::WHITE),
+            );
         });
         assert_eq!(plain, ignored, "{profile:?}: ignored");
     }
@@ -357,6 +372,24 @@ fn everything_2d(r: &mut PcRenderer) {
         &params,
         &fx,
         &mut |g| tilt(g),
+    );
+    let v = |x, y, c| Vertex2d::new(Vec2::new(x, y), c);
+    r.draw_triangles_2d(
+        None,
+        &[
+            v(20.0, 460.0, Color::rgb(255, 0, 0)),
+            v(320.0, 20.0, Color::rgb(0, 255, 0)),
+            v(620.0, 400.0, Color::rgba(0, 0, 255, 128)),
+        ],
+    );
+    let t = |x, y, u, v| Vertex2d::textured(Vec2::new(x, y), Vec2::new(u, v), Color::WHITE);
+    r.draw_triangles_2d(
+        Some(sprite(SPLIT)),
+        &[
+            t(90.0, 90.0, 0.0, 0.0),
+            t(250.0, 100.0, 8.0, 0.0),
+            t(120.0, 300.0, 0.0, 8.0),
+        ],
     );
 }
 
@@ -545,8 +578,69 @@ fn a_render_target_has_its_own_scissor() {
     assert_eq!(at(30, 10), [0, 0, 255]);
 }
 
+#[test]
+fn triangles_draw_in_either_winding_in_paint_order_with_color_and_texture() {
+    let _gpu = gpu();
+    let Some(mut r) = fixture(SimProfile::Native) else {
+        return;
+    };
+    let w = r.internal_size().0;
+    let red = Color::rgb(255, 0, 0);
+    let v = |x, y| Vertex2d::new(Vec2::new(x, y), red);
+    let got = frame(&mut r, |r| {
+        // Clockwise, then counter-clockwise.
+        r.draw_triangles_2d(None, &[v(10.0, 10.0), v(90.0, 10.0), v(10.0, 90.0)]);
+        r.draw_triangles_2d(None, &[v(110.0, 10.0), v(110.0, 90.0), v(190.0, 10.0)]);
+        // Under a rectangle drawn after it, over one drawn before it.
+        r.fill_rect(Rect::new(200.0, 10.0, 80.0, 80.0), Color::rgb(0, 255, 0));
+        r.draw_triangles_2d(None, &corners(Rect::new(220.0, 30.0, 40.0, 40.0), red));
+        r.fill_rect(Rect::new(230.0, 40.0, 20.0, 20.0), Color::rgb(0, 0, 255));
+        // Color per vertex: black on the left to white on the right.
+        let ramp = corners(Rect::new(10.0, 200.0, 256.0, 40.0), Color::BLACK).map(|c| Vertex2d {
+            color: if c.pos.x > 100.0 {
+                Color::WHITE
+            } else {
+                c.color
+            },
+            ..c
+        });
+        r.draw_triangles_2d(None, &ramp);
+        // The split sprite (green | blue), stretched over a quad.
+        let quad = corners(Rect::new(300.0, 10.0, 80.0, 80.0), Color::WHITE).map(|c| Vertex2d {
+            uv: Vec2::new((c.pos.x - 300.0) / 10.0, (c.pos.y - 10.0) / 10.0),
+            ..c
+        });
+        r.draw_triangles_2d(Some(sprite(SPLIT)), &quad);
+        // Two corners left over, and an unknown texture: nothing.
+        r.draw_triangles_2d(None, &[v(400.0, 10.0), v(480.0, 10.0)]);
+        r.draw_triangles_2d(
+            Some(trino_core::SpriteId(0xDEAD)),
+            &corners(Rect::new(400.0, 10.0, 80.0, 80.0), red),
+        );
+    });
+    let at = |x, y| {
+        let p = px(&got, w, x, y);
+        [p[0], p[1], p[2]]
+    };
+    assert_eq!(at(20, 20), [255, 0, 0], "clockwise");
+    assert_eq!(at(120, 20), [255, 0, 0], "counter-clockwise");
+    assert_eq!(at(80, 80), rgb(CLEAR), "past the long edge");
+    assert_eq!(at(210, 20), [0, 255, 0]);
+    assert_eq!(at(225, 35), [255, 0, 0]);
+    assert_eq!(at(240, 50), [0, 0, 255]);
+    for x in [20u32, 74, 138, 202, 258] {
+        let want = (x - 10) as u8;
+        assert_near(px(&got, w, x, 220), [want; 3], 2, "ramp");
+    }
+    assert_eq!(at(320, 50), [0, 255, 0], "left texels");
+    assert_eq!(at(360, 50), [0, 0, 255], "right texels");
+    assert_eq!(at(440, 50), rgb(CLEAR));
+    let s = r.stats();
+    assert_eq!((s.sprites, s.not_loaded), (7, 1), "{s:?}");
+}
+
 /// Stereo records and replays the frame's calls on the 3DS profile, which
-/// has no scissor or glyph effects: the recording is as before.
+/// has no scissor, glyph effects or triangles: the recording is as before.
 #[test]
 fn a_stereo_recording_is_untouched_by_the_calls_the_profile_ignores() {
     let _gpu = gpu();
@@ -576,6 +670,10 @@ fn a_stereo_recording_is_untouched_by_the_calls_the_profile_ignores() {
             ..TextFx::DEFAULT
         };
         r.draw_text_fx(font(), at, "AB?", &params, &fx, &mut |g| tilt(g));
+        r.draw_triangles_2d(
+            None,
+            &corners(Rect::new(0.0, 0.0, 99.0, 99.0), Color::WHITE),
+        );
     });
     assert!(plain == with);
     assert_eq!(r.stats().stereo, stats);

@@ -33,6 +33,7 @@ exists? [FEATURES.md](FEATURES.md).
 | a HUD, a counter, a menu background | `draw_sprite`, `draw_text`, `fill_rect` after the last 3D draw | screen space, drawn at the output resolution after the render scale and post |
 | a title with tilted, bouncing or outlined letters | `draw_text_fx` with a `TextFx` and one `GlyphPose` per glyph | `draw_text`'s layout, nothing allocated; consoles draw the plain text |
 | 2D cut to a rectangle (a list, a minimap, a portrait) | `set_scissor`, nested with `Rect::intersection` of `scissor()` | PC and Web; `Caps::scissor` says where |
+| a slanted panel, a speech bubble tail, a radial gauge | `draw_triangles_2d` with a list of `Vertex2d` | screen space in paint order with the other 2D; PC and Web (`Caps::triangles_2d`) |
 | a menu with focus, pad/mouse/touch, translations | a `ui/<name>.ui.ron` screen with `ScreenBlob` + `Ui<N>` | laid out per target (safe area, 3DS touch screen), checked by `ui check` |
 | a 3D object | `draw_model` with `ModelParams` | the core's T&L and each platform's hardware path; a surface is data |
 | one object placed by a matrix (a hierarchy) | `draw_model_matrix` | parents multiply matrices; no per-part `Transform3` |

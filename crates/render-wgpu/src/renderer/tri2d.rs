@@ -1,0 +1,83 @@
+//! Free-form 2D triangles ([`trino_core::Renderer::draw_triangles_2d`]):
+//! the vertex layout and the pipeline. They share the sprites' pass state
+//! (alpha blending, submission order, no depth) and bind group, so a
+//! triangle samples its texture exactly as a sprite does.
+
+use trino_core::{Vec2, Vertex2d};
+
+/// GPU vertex. Must match `shaders.wgsl` (`Tri2dIn`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct Tri2dVertex {
+    /// Pixels, internal resolution.
+    pub pos: [f32; 2],
+    /// Normalized texture coordinates.
+    pub uv: [f32; 2],
+    pub color: [u8; 4],
+}
+
+pub const TRI2D_STRIDE: u64 = core::mem::size_of::<Tri2dVertex>() as u64;
+
+impl Tri2dVertex {
+    /// `v` moved `shift` pixels right, its texel coordinates divided by the
+    /// texture's size (`inv`; zero for an untextured triangle).
+    pub fn new(v: &Vertex2d, shift: f32, inv: Vec2) -> Self {
+        Tri2dVertex {
+            pos: [v.pos.x + shift, v.pos.y],
+            uv: [v.uv.x * inv.x, v.uv.y * inv.y],
+            color: [v.color.r, v.color.g, v.color.b, v.color.a],
+        }
+    }
+}
+
+pub fn pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    samples: u32,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let attrs = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Unorm8x4];
+    super::pipes::render(
+        device,
+        wgpu::RenderPipelineDescriptor {
+            label: Some("trino-tri2d-pipeline"),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_tri2d"),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: TRI2D_STRIDE,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &attrs,
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some("fs_tri2d"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            // Both windings draw: no culling.
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: samples,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        },
+    )
+}

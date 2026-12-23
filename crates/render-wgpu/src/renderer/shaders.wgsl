@@ -121,6 +121,39 @@ fn fs_sprite(in: VsOut) -> @location(0) vec4<f32> {
     return plain;
 }
 
+// Free-form 2D triangles (`draw_triangles_2d`, tri2d.rs): a color and a
+// texel per corner, over the sprites' texture group. Untextured ones sample
+// the 1x1 white texture.
+struct Tri2dIn {
+    @location(0) pos: vec2<f32>,   // pixels, internal resolution
+    @location(1) uv: vec2<f32>,
+    @location(2) color: vec4<f32>,
+};
+
+@vertex
+fn vs_tri2d(in: Tri2dIn) -> VsOut {
+    let ndc = vec2<f32>(
+        in.pos.x / globals.screen.x * 2.0 - 1.0,
+        1.0 - in.pos.y / globals.screen.y * 2.0,
+    );
+    var out: VsOut;
+    out.clip = vec4<f32>(ndc, 0.0, 1.0);
+    out.uv = in.uv;
+    out.tint = in.color;
+    return out;
+}
+
+@fragment
+fn fs_tri2d(in: VsOut) -> @location(0) vec4<f32> {
+    let plain = textureSample(t_sprite, s_sprite, in.uv) * in.tint;
+    if globals.look == 1u {
+        // The N64 look on the native profile (`TRINO_LOOK=n64`).
+        let c = sample_3point(in.uv) * in.tint;
+        return vec4<f32>(quantize_5551(c, vec2<u32>(in.clip.xy)).rgb, c.a);
+    }
+    return plain;
+}
+
 // ---------------------------------------------------------------------------
 // Triangle pass (3D): screen-space triangles produced by the engine's
 // software T&L (trino_core::render3d): lit vertex colors × one texture per

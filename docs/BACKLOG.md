@@ -128,9 +128,9 @@ shipping a 3D game first**, then by cost:
   - ~~A scissor for partly visible children in a `Scroll`~~: **done** on the PC and the
     Web (ADR 0062). The consoles still draw a child whole or not at all, and a partly
     visible child takes no pointer input on any target.
-- **2D text effects and scissor on the consoles (#196, ADR 0062)** (M). The hardware
-  has a scissor and rotated sprites; nothing wires them up yet, because the N64 code is
-  at the 4 MB limit (#210).
+- **2D text, scissor and triangles on the consoles (#196, ADR 0062)** (M). The hardware
+  has a scissor, rotated sprites and triangles; nothing wires them up yet, because the
+  N64 code is at the 4 MB limit (#210).
 - **Localization follow-ups (#59, ADR 0026)** (S–M each).
   - Plan & Party (another repository) on the engine's tables: its `pnp8` glyph set
     becomes `chars = "auto"` + `extra_chars`, its `i18n.rs` a `Localizer`.

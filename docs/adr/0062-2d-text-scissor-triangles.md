@@ -1,15 +1,15 @@
-# ADR 0062: per-glyph text and a 2D scissor
+# ADR 0062: per-glyph text, a 2D scissor and 2D triangles
 
-Status: accepted (December 2026). Issue #196. No format changes: four defaulted `Renderer`
-methods, two `Caps` fields and a few plain types, so the game-api version stays (a new method
+Status: accepted (December 2026). Issue #196. No format changes: five defaulted `Renderer`
+methods, three `Caps` fields and a few plain types, so the game-api version stays (a new method
 with a default does not change the dylib's ABI). The number of this ADR may change if another
 PR takes it first.
 
 ## Context
 
-2D was sprites, rectangles and whole strings. A title whose letters tilt and bounce and a
-list that scrolls inside a frame had no path: a game could not reach the glyph table and
-nothing clipped.
+2D was sprites, rectangles and whole strings. A title whose letters tilt and bounce, a list
+that scrolls inside a frame and a panel that isn't a rectangle had no path: a game could not
+reach the glyph table, nothing clipped, and the only triangles were 3D ones.
 
 ## Decisions
 
@@ -47,21 +47,28 @@ pixels, so it holds under a render scale.
 and `rect_of_item` still treat that child as hidden: a row a player can half see but not click
 is the lesser surprise than a hit box outside the frame.
 
-### 4. The consoles declare it instead
+### 4. 2D triangles go through the 2D list
 
-`Caps::text_effects` and `scissor` are true on the PC and the Web and false on
+`draw_triangles_2d(texture, &[Vertex2d])` takes screen-space corners with a texel and a color
+each. It is recorded in the same list as sprites and text, so paint order is submission order,
+with no depth test, either winding and the scissor. Untextured triangles sample the same white
+texel `fill_rect` uses.
+
+### 5. The consoles declare it instead
+
+`Caps::text_effects`, `scissor` and `triangles_2d` are true on the PC and the Web and false on
 the N64 and the 3DS (and on the PC's console profiles, which must draw like the console). There
-`draw_text_fx` draws the plain text and the scissor is ignored.
+`draw_text_fx` draws the plain text, the scissor is ignored and triangles draw nothing.
 
-Both consoles have the hardware (a scissor register, rotated sprites). It is not
+Both consoles have the hardware (a scissor register, rotated sprites, triangles). It is not
 wired because on a 4 MB N64 code is memory and the image is at the limit (issue #210): the
 console path had to cost as little as possible. The scroll clipping is compiled out of the
 console builds for the same reason.
 
 ## Consequences
 
-- A game asks `Caps` before building a layout that depends on clipping.
-- A renderer that wraps another must forward the four methods, or the wrapped one draws plain
+- A game asks `Caps` before building a layout that depends on clipping or triangles.
+- A renderer that wraps another must forward the five methods, or the wrapped one draws plain
   text and clips nothing (`Scroll` checks that the scissor was taken before drawing a row it
   would have to cut).
 - Follow-up: the console backends (BACKLOG).

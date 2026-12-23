@@ -89,16 +89,18 @@ billboards (`draw_billboard`) are z-tested and fogged with the 3D and carry part
 `Renderer::on_screen(Screen::Bottom)` sends the next draws, 2D and 3D, to the 3DS touch
 screen; single-screen targets return `false` so the game skips them.
 
-For titles and HUDs, `draw_text_fx` turns a block of text, poses every letter and
-outlines it (`text_glyphs` hands out the laid-out glyphs to a game that wants to draw them
-itself), and `set_scissor` cuts the 2D draws to a rectangle. The PC and the Web have both
-(`Caps::text_effects`, `scissor`); the consoles draw plain text and clip nothing.
+For titles and free-form HUDs, `draw_text_fx` turns a block of text, poses every letter
+and outlines it (`text_glyphs` hands out the laid-out glyphs to a game that wants to draw
+them itself), `set_scissor` cuts the 2D draws to a rectangle, and `draw_triangles_2d`
+draws colored or textured triangles in screen space (panels of any shape, speech bubbles,
+gauges). The PC and the Web have the three (`Caps::text_effects`, `scissor`,
+`triangles_2d`); the consoles draw plain text, nothing clipped and no triangles.
 
 | | PC | Web | N64 | 3DS |
 |---|---|---|---|---|
 | Sprites per frame (strict mode) | no limit | no limit | 512 | 4096 |
 | Largest texture side | 4096 | 4096 | 256 | 1024 |
-| Glyph effects, scissor | yes | yes | no | no |
+| Glyph effects, scissor, 2D triangles | yes | yes | no | no |
 | Second screen | simulated by the 3DS profile | — | — | the 320x240 touch screen |
 | Particle caps | `particle_scale` of the quality preset | same | the effect's N64 cap | the 3DS cap, ×2 on a New 3DS |
 

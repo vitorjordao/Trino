@@ -209,7 +209,12 @@ zones need `TIMESTAMP_QUERY`: none on WebGL2.
   `maxTouchPoints` stays 0 even with `hasTouch`, so `has_touch_screen` turns on with the
   first finger there.
 - A blur or a focus dispatched on `window` is what the backend listens for; a hidden page
-  is `visibilitychange`.
+  is `visibilitychange`. Both events in one `evaluate` make a loss that is over before the
+  next frame, which the game must still read.
+- In another site's frame, a touch gives the game the focus only because `touchstart` calls
+  `canvas.focus()` (the prevented tap wouldn't), and Firefox gives it back with a `focus`
+  on the document alone. `frameCheck` proves both with `page.touchscreen.tap`, a real
+  touch in all three engines.
 - WebKit doesn't launch on Fedora (it wants Ubuntu's `libicu74`, `libmanette`): run
   `run.mjs` in the Playwright image with `--network host` against a server on the host
   that sends the COOP/COEP headers.

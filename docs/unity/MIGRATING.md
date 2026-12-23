@@ -649,7 +649,8 @@ reused), `position` is in game pixels with Y down, and `TouchPhase` has the same
 names (`Canceled` is spelled `Cancelled`). `Input.simulateMouseWithTouches` is always on;
 `input.pointer_source()` says when the pointer is a finger's. `Input.touchSupported` is
 `platform.has_touch_screen()`, `Application.isMobilePlatform` is `platform.is_mobile()`
-and `Application.isFocused` is `platform.focused()`. See
+and `Application.isFocused` is `platform.focused()`. A click read on release (`IPointerUpHandler`)
+also asks `input.pointer_cancelled()`: a cancelled finger lets go without clicking. See
 [Several fingers](../COOKBOOK.md#several-fingers).
 
 The other `Application` calls a shipped game makes are one line each:

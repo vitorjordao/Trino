@@ -32,6 +32,11 @@ controls needs two of them at once (move with one thumb, act with the other).
   fingers ignores the pointer while the source is `Touch`.
 - **Fingers that can't be followed are cancelled:** `touchcancel`, the window or page losing
   focus, a hidden page, a turned screen and a picture that changes size.
+- **A press taken away is not a click.** When the pointer's finger is cancelled, or the focus
+  is lost with a mouse button held, the buttons release in a frame where
+  `InputState::pointer_cancelled()` is true. The engine's UI drops what was pressed; a game
+  that clicks on release asks first. It is bit 7 of the pointer buttons' byte, so recordings,
+  netplay and `merge` carry it with no format change.
 
 ### Focus
 
@@ -40,6 +45,12 @@ leaving the window stayed down until pressed again). So on losing focus the PC a
 let go of every key and mouse button and cancel every finger; pads keep reporting.
 `Platform::focused()` (always true on the consoles) tells the game. It is the host's state,
 not part of the recorded input: pause or mute on it, don't branch the simulation on it.
+
+A loss is held until the game has read it: no frame runs while a page is hidden, and the
+focus is often back before the next one. So every loss reads `false` for one frame at least.
+
+A touch on the Web's canvas focuses it. The prevented tap would not, and a game embedded in
+another page would read unfocused for good.
 
 ### Where it lives
 

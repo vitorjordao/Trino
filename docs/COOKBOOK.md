@@ -281,6 +281,11 @@ game pixels (outside the picture for a finger in the bars), a `screen` and a `ph
 `Began`, `Moved`, `Stationary`, then `Ended` or `Cancelled` (the window lost focus, the
 phone turned) for one last frame. A tap shorter than a frame still begins and ends.
 
+`Began`, `Ended` and `Cancelled` last one frame: read the fingers once per frame, outside a
+`FixedStep`'s step loop (a frame with no step would miss them, one with two would see them
+twice). A game that clicks on release also checks `input.pointer_cancelled()`: a cancelled
+finger or a lost focus lets go without a click, as the engine's UI does.
+
 The oldest finger is also the pointer, so menus work untouched. A game that reads the
 fingers checks `input.pointer_source()` and ignores a finger's pointer, or one tap counts
 twice:

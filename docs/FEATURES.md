@@ -458,9 +458,10 @@ Read more: [ARCHITECTURE.md](ARCHITECTURE.md#robustness-fuzzing-and-saves-issue-
 back, a position in game pixels and a phase (began, moved, stationary, ended, cancelled).
 A tap shorter than a frame still begins and ends; a lost focus, a turned screen or a
 changed window size cancels. The oldest finger is also the pointer, and
-`InputState::pointer_source()` says so. `TREC` records the fingers.
-`Platform::focused()` tells the game it has the keyboard: the PC and the Web release what
-is held when they lose it.
+`InputState::pointer_source()` says so. What is cancelled never clicks: the frame says
+`InputState::pointer_cancelled()`, and the engine's UI drops the press. `TREC` records the
+fingers. `Platform::focused()` tells the game it has the keyboard: the PC and the Web release
+what is held when they lose it, and every loss is read for a frame at least.
 
 | | PC | Web | N64 | 3DS |
 |---|---|---|---|---|

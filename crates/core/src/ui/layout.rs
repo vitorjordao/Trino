@@ -682,8 +682,9 @@ impl Solver<'_, '_, '_> {
         };
         let n = self.screen.node_at(i);
         let mut f = 0u8;
-        // A node a scroll box cuts is not drawn, nor what it holds: a row
-        // shows whole or not at all. A list (or a nested scroll box)
+        // A node a scroll box cuts is flagged, and what it holds: where
+        // there is no scissor it is not drawn (a row shows whole or not at
+        // all), elsewhere its part that shows is. A list (or a nested scroll box)
         // without a fill is only the rows' frame, longer than the box by
         // design: its rows decide one by one (issue #95).
         let frame =

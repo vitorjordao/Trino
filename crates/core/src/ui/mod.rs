@@ -319,7 +319,9 @@ impl<'a> UiEnv<'a> {
 
 /// Slot flags ([`Slot::flags`]).
 pub mod flags {
-    /// Outside its scroll box: laid out, not drawn, still reachable.
+    /// Outside its scroll box, whole or in part: laid out, still reachable
+    /// by the pad. Not drawn where there is no scissor; drawn under it
+    /// otherwise, if a part shows.
     pub const CLIPPED: u8 = 1;
     /// Its text is past its box.
     pub const OVERFLOW: u8 = 2;
@@ -960,7 +962,9 @@ impl UiCore<[SlotData]> {
             .map(|s| (s.offset, s.max))
     }
 
-    /// Not drawn: clipped by a scroll box (or inside one that is).
+    /// Clipped by a scroll box, whole or in part (or inside one that is).
+    /// A part may still show: see
+    /// [`rect_and_clip_of_item`](Self::rect_and_clip_of_item).
     pub fn is_hidden(&self, slot: usize) -> bool {
         slot >= self.count || self.hidden(slot)
     }

@@ -468,9 +468,12 @@ pub enum Blend {
     ///   additive colors dim (half intensity or less) where they overlap
     ///   bright things on the N64.
     ///
-    /// The hardware T&L paths (the N64's RSP, the 3DS's PICA200, the PC's
-    /// GPU T&L) leave additive draws to the CPU T&L: they are meant small
-    /// (effects, not the level).
+    /// The consoles' hardware T&L paths (the N64's RSP, the 3DS's PICA200)
+    /// leave additive draws to the CPU T&L: keep them small there. The PC's
+    /// and the Web's GPU T&L takes them (issue #226), each copy placed among
+    /// the batch's translucent draws by the view depth of its bounding
+    /// sphere's center, as a translucent copy is. Between themselves
+    /// additive draws give the same sum in any order.
     Add,
 }
 

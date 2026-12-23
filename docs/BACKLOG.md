@@ -338,6 +338,18 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — additive draws on the PC's GPU T&L (2026-12-23, branch `feat/pc-gpu-additive`, GitHub #226, ADR 0016 §14)
+
+| Item | Evidence |
+|---|---|
+| `PcGpuReject::Additive` removed: the PC and the Web draw `Blend::Add` models on the GPU T&L (`MeshPass::Add`, one pass a copy); consoles unchanged | `core/tests/blend.rs`, `platform-pc/tests/additive.rs` (the CPU/GPU oracle) |
+| An additive copy sorts by depth with translucent copies and blended CPU triangles | `a_spark_keeps_its_place_among_translucent_draws` |
+| The CPU cost no longer grows with the mesh | `an_additive_draws_cpu_work_does_not_grow_with_its_vertices`; `pc_tnl_bench::additive_passes`, numbers in the ADR |
+
+Not done: additive draws whose texture has blending texels stay on the CPU path (`TextureAlpha`).
+
+---
+
 ## Done — ribbons: lines, trails and ropes over dynamic meshes (2026-12-21, branch `feat/ribbon`, GitHub #192, ADR 0058)
 
 | Item | Evidence |

@@ -127,7 +127,8 @@ pub enum Cmd {
     },
     /// Instanced draw calls of the GPU T&L path (`gpu_tnl::GpuBatch`
     /// indices): a batch's opaque GPU draws, ahead of its CPU triangles,
-    /// its translucent ones among the CPU path's blended triangles, and
+    /// its translucent and additive ones among the CPU path's blended
+    /// triangles, and
     /// (`water`) its water surfaces, last.
     Meshes {
         first: u32,

@@ -5049,8 +5049,8 @@ impl PcRenderer {
     /// The native profile's batch also holds its CPU draws as jobs (run
     /// here, [`cpu_tnl`]) and its GPU T&L draws. The opaque ones become
     /// instanced draw calls ahead of the CPU triangles: depth-tested and
-    /// written, they need no painter order. The translucent ones (each copy
-    /// its own item) are merged back to front with the CPU path's blended
+    /// written, they need no painter order. The translucent and additive ones
+    /// (each copy its own item) are merged back to front with the CPU path's blended
     /// triangles, and the water surfaces go last, after the CPU path's
     /// (ADR 0016 §13).
     fn flush_model_batch(&mut self) {
@@ -5193,13 +5193,10 @@ impl PcRenderer {
             .unwrap_or(keys.len());
         self.push_tri_runs(&order[..blend_at]);
         self.push_shadow_runs();
-        // The blended triangles and the GPU path's translucent copies, back
-        // to front: one stream, cut wherever the other is farther.
+        // The blended and additive triangles and the GPU path's translucent
+        // and additive copies, back to front: one stream, cut wherever the other is farther.
         let (gpu_blend, gpu_water) = match &self.gpu {
-            Some(g) => (
-                g.sorted(gpu_tnl::MeshPass::Blend),
-                g.sorted(gpu_tnl::MeshPass::Water),
-            ),
+            Some(g) => (g.sorted(false), g.sorted(true)),
             None => (Vec::new(), Vec::new()),
         };
         for run in merge_back_to_front(&keys[blend_at..water_at], &gpu_blend) {
@@ -6830,11 +6827,7 @@ impl PcRenderer {
                 texture: accepted[0].1,
                 lit: accepted[0].2,
                 cutout,
-                pass: if accepted[0].3 {
-                    gpu_tnl::MeshPass::Blend
-                } else {
-                    gpu_tnl::MeshPass::Opaque
-                },
+                pass: accepted[0].3,
             },
             &insts,
         );
@@ -6999,8 +6992,13 @@ fn push_ctx(ctxs: &mut Vec<TnlContext>, ctx: TnlContext) -> u32 {
 }
 
 /// A copy the GPU path accepted: its instance, texture, whether it is
-/// shaded per pixel and whether it blends.
-type GpuInstanceOf = (gpu_tnl::GpuInstance, Option<TexKey>, bool, bool);
+/// shaded per pixel and its pass.
+type GpuInstanceOf = (
+    gpu_tnl::GpuInstance,
+    Option<TexKey>,
+    bool,
+    gpu_tnl::MeshPass,
+);
 
 /// [`PcRenderer::n64_estimate`]: the frame's 3D on the N64.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -7817,10 +7815,10 @@ impl Renderer for PcRenderer {
                 if self.msaa > 1 {
                     gpu.ensure_ms(&self.device, self.msaa);
                 }
-                // A translucent draw blends after the batch's opaque ones,
-                // sorted back to front with the CPU path's blended
-                // triangles (it was a CPU reason until ADR 0016 §13).
-                let blend = trino_core::render3d::pc_translucent(&mesh, params);
+                // A translucent or additive draw goes after the batch's
+                // opaque ones, sorted back to front with the CPU path's
+                // blended triangles (CPU reasons until ADR 0016 §13 and
+                // issue #226).
                 gpu.draw(
                     &ctx,
                     gpu_tnl::DrawKey {
@@ -7830,11 +7828,7 @@ impl Renderer for PcRenderer {
                         texture: texkey,
                         lit,
                         cutout,
-                        pass: if blend {
-                            gpu_tnl::MeshPass::Blend
-                        } else {
-                            gpu_tnl::MeshPass::Opaque
-                        },
+                        pass: gpu_tnl::MeshPass::of(&mesh, params),
                     },
                     &[inst],
                 );
@@ -8026,8 +8020,8 @@ impl Renderer for PcRenderer {
             return;
         }
         // The GPU path: every copy it accepts goes into one instanced draw;
-        // a copy it doesn't (off screen, translucent) takes the CPU path
-        // alone, as a separate draw would.
+        // a copy it doesn't (a blending texture) takes the CPU path alone, as a
+        // separate draw would.
         let mut accepted: Vec<GpuInstanceOf> = Vec::with_capacity(instances.len());
         let mut rest: Vec<(Mat34, ModelParams)> = Vec::new();
         // The accepted copies' shadows (the rest cast theirs as draws).
@@ -8101,7 +8095,7 @@ impl Renderer for PcRenderer {
                         gpu_tnl::instance(&ctx, &mesh, &i.matrix, &p, affine, detail, lit_draw),
                         texture.map(|t| TexKey::model(t.0, &p, self.tex_filter)),
                         lit,
-                        trino_core::render3d::pc_translucent(&mesh, &p),
+                        gpu_tnl::MeshPass::of(&mesh, &p),
                     ));
                 } else {
                     rest.push((i.matrix, p));
@@ -8112,9 +8106,9 @@ impl Renderer for PcRenderer {
             self.cast_shadow(model, m, params);
         }
         // The plain copies and the lit ones take different pipelines, and
-        // the translucent ones another pass (each copy sorted on its own):
-        // one call each.
-        let mut groups: [Vec<GpuInstanceOf>; 4] = Default::default();
+        // the translucent or additive ones another pass (each copy sorted on
+        // its own): one call each.
+        let mut groups: [Vec<GpuInstanceOf>; 2 * gpu_tnl::MeshPass::COUNT] = Default::default();
         for a in accepted {
             groups[a.2 as usize + 2 * a.3 as usize].push(a);
         }

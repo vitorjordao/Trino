@@ -7,7 +7,9 @@
 //! identically; pixels come from rounding both edges, so neighbors never
 //! leave gaps.
 
-use super::node::{Align, AxisAnchor, Dir, ImageFit, Justify, NodeKind, Overflow, Scaling, Size};
+use super::node::{
+    Align, AxisAnchor, Children, Dir, ImageFit, Justify, NodeKind, Overflow, Scaling, Size,
+};
 use super::values::{NO_ITEM, lookup};
 use super::{
     Frame, Insets, MAX_DEPTH, MAX_SCROLLS, NONE, ScrollBox, Slot, TextMeasure, UiEnv, UiNode,
@@ -418,9 +420,16 @@ impl Solver<'_, '_, '_> {
 
     /// The visible children of `i` as seen by list item `item`.
     fn kids(&self, i: usize, item: u16) -> impl Iterator<Item = usize> + '_ {
-        self.screen
-            .children(i)
-            .filter(move |&c| self.visible(&self.screen.node_at(c), item))
+        let mut children = self.screen.children(i);
+        core::iter::from_fn(move || self.next_kid(&mut children, item))
+    }
+
+    /// One out-of-line copy of the search for every caller: inlined into
+    /// each, it cost the N64 several KB of heap (code is RAM there), and
+    /// LLVM started doing that when unrelated code was added to the crate.
+    #[inline(never)]
+    fn next_kid(&self, children: &mut Children<'_, '_>, item: u16) -> Option<usize> {
+        children.find(|&c| self.visible(&self.screen.node_at(c), item))
     }
 
     /// The node's outer size when its parent offers `avail` (once per

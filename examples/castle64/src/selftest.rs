@@ -1069,14 +1069,12 @@ pub fn fill_rect(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     Ok(true)
 }
 
-/// Glyph access, `set_scissor` and `draw_triangles_2d`: a rectangle half
-/// outside the scissor and a triangle, where the target has them; the whole
-/// rectangle and no triangle where its caps refuse them.
+/// Glyph access, `set_scissor` and `draw_triangles_2d`: a rectangle cut on
+/// the right, above and below and a triangle, where the target has them; the
+/// whole rectangle and no triangle where its caps refuse them.
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
 pub fn draw_2d(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
-    use trino_core::{GlyphPose, TextFx, Vertex2d};
     let caps = *renderer.caps();
-    let (w, h) = (caps.screen_width as f32, caps.screen_height as f32);
     let mut glyphs = 0;
     renderer.text_glyphs(FONT, Vec2::ZERO, "ab c", &TextParams::DEFAULT, &mut |_| {
         glyphs += 1
@@ -1084,36 +1082,61 @@ pub fn draw_2d(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     if glyphs != if caps.text_effects { 3 } else { 0 } {
         return Err("draw 2d: text_glyphs does not match the caps");
     }
+    for _ in 0..3 {
+        draw_2d_frame(renderer)?;
+    }
+    let size = (caps.screen_width.into(), caps.screen_height.into());
+    check_draw_2d(&caps, size, |x, y| renderer.read_pixel(x, y))
+}
+
+/// One frame of the `draw 2d` step, for a caller that reads it back itself
+/// (a browser can't wait for the GPU in place).
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn draw_2d_frame(renderer: &mut dyn Renderer) -> Result<(), &'static str> {
+    use trino_core::{GlyphPose, TextFx, Vertex2d};
+    let caps = *renderer.caps();
+    let (w, h) = (caps.screen_width as f32, caps.screen_height as f32);
     let green = Color::rgb(0, 255, 0);
     let corner = |x: f32, y: f32| Vertex2d::new(Vec2::new(w * x, h * y), green);
-    for _ in 0..3 {
-        renderer.begin_frame(Color::BLACK);
-        renderer.set_scissor(Some(Rect::new(0.0, 0.0, w * 0.5, h)));
-        if renderer.scissor().is_some() != caps.scissor {
-            return Err("draw 2d: the scissor does not match the caps");
-        }
-        renderer.fill_rect(
-            Rect::new(w * 0.25, h * 0.25, w * 0.5, h * 0.25),
-            Color::rgb(255, 0, 0),
-        );
-        renderer.set_scissor(None);
-        renderer.draw_triangles_2d(
-            None,
-            &[corner(0.25, 0.6), corner(0.75, 0.6), corner(0.25, 0.9)],
-        );
-        renderer.draw_text_fx(
-            FONT,
-            Vec2::new(w * 0.6, h * 0.8),
-            "tilt",
-            &TextParams::DEFAULT,
-            &TextFx::DEFAULT,
-            &mut |_| GlyphPose {
-                rotation: 0.1,
-                ..GlyphPose::IDENTITY
-            },
-        );
-        renderer.end_frame();
+    renderer.begin_frame(Color::BLACK);
+    // Off center in Y, so a scissor applied upside down misses.
+    renderer.set_scissor(Some(Rect::new(0.0, h * 0.3, w * 0.5, h * 0.15)));
+    if renderer.scissor().is_some() != caps.scissor {
+        return Err("draw 2d: the scissor does not match the caps");
     }
+    renderer.fill_rect(
+        Rect::new(w * 0.25, h * 0.25, w * 0.5, h * 0.25),
+        Color::rgb(255, 0, 0),
+    );
+    renderer.set_scissor(None);
+    renderer.draw_triangles_2d(
+        None,
+        &[corner(0.25, 0.6), corner(0.75, 0.6), corner(0.25, 0.9)],
+    );
+    renderer.draw_text_fx(
+        FONT,
+        Vec2::new(w * 0.6, h * 0.8),
+        "tilt",
+        &TextParams::DEFAULT,
+        &TextFx::DEFAULT,
+        &mut |_| GlyphPose {
+            rotation: 0.1,
+            ..GlyphPose::IDENTITY
+        },
+    );
+    renderer.end_frame();
+    Ok(())
+}
+
+/// The pixels of a [`draw_2d_frame`] drawn at `size`, `read` giving one:
+/// `Ok(false)` where it can't.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_draw_2d(
+    caps: &trino_core::Caps,
+    size: (u32, u32),
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    let (w, h) = (size.0 as f32, size.1 as f32);
     let black = [0, 0, 0];
     let past = if caps.scissor { black } else { [255, 0, 0] };
     let inside = if caps.triangles_2d {
@@ -1122,11 +1145,13 @@ pub fn draw_2d(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
         black
     };
     for ((x, y), want) in [
-        ((0.35, 0.35), [255, 0, 0]),
-        ((0.65, 0.35), past),
+        ((0.35, 0.37), [255, 0, 0]),
+        ((0.65, 0.37), past),
+        ((0.35, 0.27), past),
+        ((0.35, 0.48), past),
         ((0.35, 0.68), inside),
     ] {
-        let Some(got) = renderer.read_pixel((w * x) as u32, (h * y) as u32) else {
+        let Some(got) = read((w * x) as u32, (h * y) as u32) else {
             return Ok(false);
         };
         let close = |a: u8, b: u8| (a as i32 - b as i32).abs() <= 40;

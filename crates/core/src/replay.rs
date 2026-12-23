@@ -61,12 +61,14 @@
 //! changed), then `dt` (4), the mask (1), per changed player a 16-bit field
 //! mask and the changed fields' raw bits, and the hash (8). Each field of a
 //! player: buttons (4), stick (8), right stick (8), triggers (8), pointer
-//! (1 tag, 8 if present, 1 screen), pointer buttons (1), wheel (4), keys
+//! (1 tag, 8 if present, 1 screen), pointer buttons (1; bit 7 = the press
+//! was cancelled), wheel (4), keys
 //! (16), pad (1), touches (1 byte: the count in bits 0..2, bit 7 = the
 //! pointer is a finger's; then per finger id (4), position (8), phase (1),
 //! screen (1); issue #199). A field bit a recording never needed is never
-//! written, so a recording without touches has the bytes it always had; a
-//! build that doesn't know the bit reports the recording corrupt.
+//! written, so a recording without touches has the bytes it always had. A
+//! build that doesn't know the bit stops at that frame as at a corrupt one:
+//! its [`Session`] ends the replay there, with a verdict over fewer frames.
 
 use crate::input::{InputState, KeySet};
 use crate::math::Vec2;
@@ -794,6 +796,9 @@ pub struct Reader<'a> {
     cur: PlayersInput,
     dt: f32,
     index: u32,
+    /// The fingers this target stores: a test plays the N64, with none.
+    #[cfg(test)]
+    touch_capacity: usize,
 }
 
 impl<'a> Reader<'a> {
@@ -809,6 +814,8 @@ impl<'a> Reader<'a> {
             cur: PlayersInput::NONE,
             dt: 0.0,
             index: 0,
+            #[cfg(test)]
+            touch_capacity: TOUCH_CAPACITY,
         })
     }
 
@@ -850,6 +857,8 @@ impl<'a> Reader<'a> {
             cur: cursor.cur,
             dt: cursor.dt,
             index: cursor.index,
+            #[cfg(test)]
+            touch_capacity: TOUCH_CAPACITY,
         }
     }
 
@@ -932,7 +941,11 @@ impl<'a> Reader<'a> {
             return Err(ReplayError::Corrupt);
         }
         let count = (meta & 7) as usize;
-        check_touches(count, TOUCH_CAPACITY)?;
+        #[cfg(not(test))]
+        let capacity = TOUCH_CAPACITY;
+        #[cfg(test)]
+        let capacity = self.touch_capacity;
+        check_touches(count, capacity)?;
         s.clear_touches();
         s.set_pointer_source(if meta & 0x80 != 0 {
             PointerSource::Touch
@@ -2001,11 +2014,74 @@ mod tests {
             assert_eq!(f.players.players[0], p.players[0], "frame {i}");
         }
         assert!(r.next_frame().is_none());
-        // A damaged finger field is an error, never a panic.
+        // A cut recording is an error, never a panic.
         for cut in HEADER_LEN..bytes.len() {
             let mut r = Reader::new(&bytes[..cut]).unwrap();
-            while let Some(Ok(_)) = r.next_frame() {}
+            let end = loop {
+                match r.next_frame() {
+                    Some(Ok(_)) => {}
+                    end => break end,
+                }
+            };
+            assert!(matches!(end, Some(Err(_))), "cut at {cut}: {end:?}");
         }
+    }
+
+    /// Issue #199: a replay drops the same presses the player's run did.
+    #[test]
+    fn a_recording_holds_a_cancelled_press() {
+        let mut held = InputState::IDLE;
+        held.set_pointer_button(crate::PointerButton::Primary, true);
+        let mut lost = InputState::IDLE;
+        lost.set_pointer_cancelled(true);
+        let dt = 1.0f32 / 60.0;
+        let s = [held, lost, InputState::IDLE].map(|i| (PlayersInput::single(i), dt));
+        let bytes = record(&s, 0);
+        let mut r = Reader::new(&bytes).unwrap();
+        for (p, _) in &s {
+            let f = r.next_frame().unwrap().unwrap();
+            assert_eq!(f.players.players[0], p.players[0]);
+        }
+    }
+
+    /// Issue #199: the finger field is checked as it is read.
+    #[test]
+    fn a_tampered_finger_field_is_corrupt() {
+        let mut s = InputState::IDLE;
+        s.push_touch(Touch {
+            id: 1,
+            position: Vec2::new(2.0, 3.0),
+            phase: TouchPhase::Began,
+            screen: 0,
+        });
+        let bytes = record(&[(PlayersInput::single(s), 1.0 / 60.0)], 0);
+        // Head, dt, connected, field mask, then the field.
+        let meta = HEADER_LEN + 1 + 4 + 1 + 2;
+        let (phase, screen) = (meta + 13, meta + 14);
+        assert_eq!(
+            (bytes[meta], bytes[phase], bytes[screen]),
+            (1, TouchPhase::Began as u8, 0)
+        );
+        let read = |at: usize, value: u8| {
+            let mut b = bytes.clone();
+            b[at] = value;
+            Reader::new(&b).unwrap().next_frame().unwrap().err()
+        };
+        // Reserved bits, more fingers than any target, no such phase or screen.
+        for (at, value) in [
+            (meta, 0x09),
+            (meta, 0x11),
+            (meta, 0x21),
+            (meta, 0x41),
+            (meta, 6),
+            (meta, 7),
+            (phase, 5),
+            (phase, 255),
+            (screen, 2),
+        ] {
+            assert_eq!(read(at, value), Some(ReplayError::Corrupt), "{at}: {value}");
+        }
+        assert_eq!(read(screen, 1), None);
     }
 
     /// Issue #199: a recording without fingers has the bytes it had before
@@ -2060,15 +2136,21 @@ mod tests {
         assert_eq!(check_touches(1, 0), Err(ReplayError::NoTouches));
         assert_eq!(check_touches(5, 5), Ok(()));
         assert_eq!(check_touches(6, 5), Err(ReplayError::Corrupt));
+        // The N64's path: a reader that stores none, over a real recording.
         let bytes = record(&finger_session(), 0);
         let mut session = Session::replay_any(&bytes, None).unwrap();
         if let SessionMode::Replay { replay, .. } = &mut session.mode {
-            replay.refused = Some(ReplayError::NoTouches);
+            replay.reader.touch_capacity = 0;
         }
+        let mut fed = 0;
+        while session.input(&PlayersInput::NONE, 0.0).is_some() {
+            fed += 1;
+        }
+        assert_eq!(fed, 1, "the frame before the fingers");
         let mut line = std::string::String::new();
         session.verdict("n64", &mut line).unwrap();
         assert!(
-            line.starts_with("TRINO_REPLAY: refused at frame 0: the recording has touches"),
+            line.starts_with("TRINO_REPLAY: refused at frame 1: the recording has touches"),
             "{line}"
         );
     }

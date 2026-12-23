@@ -424,7 +424,27 @@ for (const run of plan) {
         extra.push(`audio did not unlock on a click (${r.audio_before} -> ${r.audio_after})`);
       }
       if (!r.input_ok) extra.push(`keys/pointer did not reach the game (${r.input_keys})`);
-      // 5) Several fingers at once.
+      // 5) A lost focus lets go of a held key, and the game is told.
+      await page.keyboard.down("KeyZ");
+      const focusState = async (want) => {
+        try {
+          await page.waitForFunction(
+            (w) => new RegExp(w).test(globalThis.__trino.info.input || ""),
+            want,
+            { timeout: 15000, polling: 50 },
+          );
+        } catch {
+          extra.push(`focus: wanted ${want}, got ${await page.evaluate(() => globalThis.__trino.info.input)}`);
+        }
+      };
+      await focusState("^A ");
+      await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+      await focusState("^ .* unfocused$");
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await focusState("^ stick=0,0 pointer=[0-9,a-z]+$");
+      await page.keyboard.up("KeyZ");
+
+      // 6) Several fingers at once.
       if (run.browser !== "firefox") {
         const game = smoke ? "" : "game=castle64&";
         const touch = await touchCheck(browser, run, `${base}?${game}backend=${run.backend}`);

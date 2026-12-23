@@ -586,6 +586,7 @@ impl WebHost {
         self.platform.density = trino_core::density::sanitize(ratio as f32);
         let at = self.input.shared.borrow().gesture_at_us;
         self.platform.gesture.note(at);
+        self.platform.focused = self.input.focused();
     }
 
     /// The frame's input: gestures unlock audio, the pointer maps to game
@@ -632,8 +633,13 @@ impl WebHost {
             .filter(|b| state.is_down(**b))
             .map(|b| format!("{b:?}"))
             .collect();
+        let lost = if self.platform.focused {
+            ""
+        } else {
+            " unfocused"
+        };
         let summary = format!(
-            "{} stick={},{} pointer={}",
+            "{} stick={},{} pointer={}{lost}",
             held.join("+"),
             state.stick.x,
             state.stick.y,

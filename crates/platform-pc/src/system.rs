@@ -102,6 +102,9 @@ pub struct PcPlatform {
     /// The game asked to quit ([`Platform::request_quit`]); the host takes it
     /// after the frame.
     quit_requested: bool,
+    /// The window lost the keyboard, as the host last said
+    /// ([`set_focused`](Self::set_focused)).
+    unfocused: bool,
     /// Opens addresses for [`Platform::open_url`] (the default browser;
     /// `None`: this host can't).
     url_opener: Option<Box<dyn UrlOpener>>,
@@ -159,6 +162,7 @@ impl PcPlatform {
             }; MAX_PLAYERS],
             density: trino_core::density::DEFAULT,
             quit_requested: false,
+            unfocused: false,
             url_opener: Some(Box::new(CommandOpener::system())),
             opened_urls: Vec::new(),
         }
@@ -330,6 +334,12 @@ impl PcPlatform {
 
     /// The host publishes the input backend's state: support, a pending
     /// rebind, the pad's name and every binding's label.
+    /// The window's focus, for [`Platform::focused`]: a host says it each
+    /// frame ([`PcInput::focused`]).
+    pub fn set_focused(&mut self, focused: bool) {
+        self.unfocused = !focused;
+    }
+
     pub fn publish_input(&mut self, input: &PcInput) {
         self.input = Some(input.info());
         self.pad_name = input.gamepad_name();
@@ -456,6 +466,10 @@ impl Platform for PcPlatform {
     fn save_image(&mut self, name: &str, image: &trino_core::RgbaImage) -> Result<(), SaveError> {
         let dir = self.images_dir().ok_or(SaveError::Unsupported)?;
         crate::image::write_png(&dir, name, image)
+    }
+
+    fn focused(&self) -> bool {
+        !self.unfocused
     }
 
     fn display_density(&self) -> f32 {

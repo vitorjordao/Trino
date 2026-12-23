@@ -14,6 +14,9 @@
 //! [`InputState::pointer_source`] saying so, until the mouse moves or
 //! clicks again. `blur`, a hidden page, a rotated screen and a canvas that
 //! changes size cancel them.
+//!
+//! **Focus**: the page's `blur`, or being hidden, lets go of every key,
+//! mouse button and finger ([`WebInput::focused`] is then `false`).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -42,6 +45,8 @@ pub(crate) struct Shared {
     touches: TouchTracker<Vec2>,
     /// The pointer and its button were last moved by a finger.
     from_touch: bool,
+    /// The page lost the keyboard: its window's `blur`, or hidden.
+    unfocused: bool,
     /// A gesture happened (the runtime resumes audio on it).
     pub(crate) gesture: bool,
     /// The page clock (µs) at the last gesture: what `open_url`'s freshness
@@ -54,6 +59,14 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    /// Let go of every key and mouse button and cancel every finger: their
+    /// releases go elsewhere.
+    fn release_all(&mut self) {
+        self.keyboard.release_all();
+        self.buttons = [false; 3];
+        self.touches.cancel_all();
+    }
+
     /// A click, key or tap just happened.
     fn mark_gesture(&mut self) {
         self.gesture = true;
@@ -167,20 +180,38 @@ impl WebInput {
             },
         ));
         let s = shared.clone();
+        // Captured on the window, so an element's blur arrives too: it lets
+        // go (as it always has), and only the window's own says the page
+        // lost the focus.
+        let w: web_sys::EventTarget = window.clone().into();
+        let own = w.clone();
         listeners.push(listen(
             &window,
             "blur",
             true,
-            move |_: web_sys::FocusEvent| {
+            move |e: web_sys::FocusEvent| {
                 let mut s = s.borrow_mut();
-                s.keyboard.release_all();
-                s.buttons = [false; 3];
-                s.touches.cancel_all();
+                s.release_all();
+                if e.target().as_ref() == Some(&own) {
+                    s.unfocused = true;
+                }
+            },
+        ));
+        let s = shared.clone();
+        listeners.push(listen(
+            &window,
+            "focus",
+            true,
+            move |e: web_sys::FocusEvent| {
+                if e.target().as_ref() == Some(&w) {
+                    s.borrow_mut().unfocused = false;
+                }
             },
         ));
         // A hidden page gets no releases, and a turned screen moves the
         // picture under the fingers.
         if let Some(document) = web_sys::window().and_then(|w| w.document()) {
+            shared.borrow_mut().unfocused = !document.has_focus().unwrap_or(true);
             let s = shared.clone();
             let d = document.clone();
             listeners.push(listen(
@@ -188,8 +219,12 @@ impl WebInput {
                 "visibilitychange",
                 true,
                 move |_: web_sys::Event| {
+                    let mut s = s.borrow_mut();
                     if d.visibility_state() == web_sys::VisibilityState::Hidden {
-                        s.borrow_mut().touches.cancel_all();
+                        s.release_all();
+                        s.unfocused = true;
+                    } else {
+                        s.unfocused = !d.has_focus().unwrap_or(true);
                     }
                 },
             ));
@@ -347,6 +382,11 @@ impl WebInput {
     /// Every finger down ends as cancelled.
     pub(crate) fn cancel_touches(&mut self) {
         self.shared.borrow_mut().touches.cancel_all();
+    }
+
+    /// Does the page have the keyboard?
+    pub fn focused(&self) -> bool {
+        !self.shared.borrow().unfocused
     }
 
     /// Did a click, key or touch happen since the last call?

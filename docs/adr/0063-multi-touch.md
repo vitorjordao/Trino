@@ -33,6 +33,14 @@ controls needs two of them at once (move with one thumb, act with the other).
 - **Fingers that can't be followed are cancelled:** `touchcancel`, the window or page losing
   focus, a hidden page, a turned screen and a picture that changes size.
 
+### Focus
+
+A window or page that loses the keyboard gets no releases (on Wayland a key held while
+leaving the window stayed down until pressed again). So on losing focus the PC and the Web
+let go of every key and mouse button and cancel every finger; pads keep reporting.
+`Platform::focused()` (always true on the consoles) tells the game. It is the host's state,
+not part of the recorded input: pause or mute on it, don't branch the simulation on it.
+
 ### Where it lives
 
 - `trino_core::touch::TouchTracker` turns the system's events into frames. The PC, the Web and

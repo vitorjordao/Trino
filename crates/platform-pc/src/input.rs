@@ -40,6 +40,10 @@
 //! mouse moves or clicks again. The window's size changing or the window
 //! being hidden cancels them.
 //!
+//! **Focus**: a window that loses it (`WindowEvent::Focused(false)`) gets no
+//! releases, so every key and mouse button is let go and every finger
+//! cancelled ([`PcInput::release_all`]); pads keep reporting.
+//!
 //! Every key also sets its [`Key`] bit in [`InputState::keys`]
 //! ([`keys_for`]: letters, digits, F1–F12, arrows, navigation, modifiers,
 //! punctuation), so a game can offer PC shortcuts on top of the console
@@ -624,6 +628,8 @@ pub struct PcInput {
     from_touch: bool,
     /// The window's size as last told ([`PcInput::window_resized`]).
     window_size: Option<(u32, u32)>,
+    /// The window said it lost the keyboard.
+    unfocused: bool,
     #[cfg(feature = "gamepad")]
     gilrs: Option<gilrs::Gilrs>,
 }
@@ -1086,6 +1092,13 @@ impl PcInput {
                 MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
             }),
             WindowEvent::Touch(t) => self.handle_touch(t, finger),
+            WindowEvent::Focused(focused) => {
+                self.unfocused = !focused;
+                if !focused {
+                    self.release_all();
+                }
+                return false;
+            }
             // A hidden window gets no releases.
             WindowEvent::Occluded(true) => {
                 self.cancel_touches();
@@ -1134,6 +1147,23 @@ impl PcInput {
             }
             TouchPhase::Cancelled => self.touches.cancel(key),
         }
+    }
+
+    /// Does the window have the keyboard? `true` until it says otherwise.
+    pub fn focused(&self) -> bool {
+        !self.unfocused
+    }
+
+    /// Let go of every key and mouse button and cancel every finger, as a
+    /// lost focus does. A key pressed since the last poll still reads once.
+    /// Pads are not touched.
+    pub fn release_all(&mut self) {
+        self.held.clear();
+        self.wasd = [false; 4];
+        self.state.keys = Default::default();
+        self.state.stick = Vec2::ZERO;
+        self.state.set_pointer_bits(0);
+        self.cancel_touches();
     }
 
     /// Every finger down ends as cancelled.
@@ -1701,5 +1731,32 @@ mod tests {
         assert_eq!(s.pointer_source(), PointerSource::Mouse);
         assert_eq!(s.pointer, Some(Vec2::new(1.0, 2.0)));
         assert!(!s.pointer_down(PointerButton::Primary));
+    }
+
+    /// Issue #199: a window that loses the focus gets no releases.
+    #[test]
+    fn losing_the_focus_lets_go_of_everything_but_the_pad() {
+        let mut input = PcInput::new();
+        let send = |input: &mut PcInput, event: WindowEvent| {
+            input.handle_window_event_in(&event, |_, _| None, |_, _, _| None);
+        };
+        assert!(input.focused());
+        input.handle_key(KeyCode::KeyZ, true);
+        input.handle_key(KeyCode::KeyD, true);
+        input.handle_mouse_button(MouseButton::Right, true);
+        touch(&mut input, TouchPhase::Started, 0, 5.0, 5.0);
+        let held = input.poll();
+        assert!(held.is_down(Button::A) && held.stick.x == 1.0);
+        send(&mut input, WindowEvent::Focused(false));
+        assert!(!input.focused());
+        let s = input.poll();
+        assert_eq!(s.button_bits(), 0);
+        assert_eq!(s.stick, Vec2::ZERO);
+        assert_eq!(s.keys, trino_core::KeySet::default());
+        assert_eq!(s.pointer_bits(), 0);
+        assert_eq!(fingers(&s), [(1, Phase::Cancelled)]);
+        send(&mut input, WindowEvent::Focused(true));
+        assert!(input.focused());
+        assert_eq!(input.poll().button_bits(), 0, "nothing comes back");
     }
 }

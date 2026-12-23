@@ -224,6 +224,8 @@ pub fn engine_checks(
         touch_replay()?;
         platform.log("TRINO_STEP:touch two fingers replayed to the PC's state\n");
     }
+    #[cfg(target_os = "none")]
+    platform.log("TRINO_STEP:touch left out on the N64\n");
     platform.log("TRINO_STEP:engine ok\n");
     Ok(())
 }

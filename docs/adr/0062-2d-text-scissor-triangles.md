@@ -91,3 +91,9 @@ console builds for the same reason.
   text and clips nothing (`Scroll` checks that the scissor was taken before drawing a row it
   would have to cut).
 - Follow-up: the console backends (BACKLOG).
+- One rasterizer measured doesn't keep the scissor exactly: lavapipe in Mesa 25.2.8, in a
+  multisampled pass, paints half the samples of one pixel past a left or top edge that is not
+  a multiple of 64. Plain wgpu shows it too; it is exact there without MSAA, and with it on
+  lavapipe in Mesa 26.3.2 and on a RADV GPU (Mesa 26.3.2). It is the rasterizer's, so the
+  renderer does not clip again in the shader for it: the scissor test probes the adapter in
+  plain wgpu and allows that pixel only where the probe finds it.

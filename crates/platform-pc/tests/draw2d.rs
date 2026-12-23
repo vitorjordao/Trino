@@ -10,6 +10,7 @@
 
 mod common;
 
+use std::io::Write as _;
 use std::path::PathBuf;
 
 use common::*;
@@ -515,19 +516,157 @@ fn everything_2d(r: &mut PcRenderer) {
     );
 }
 
+/// What this adapter's rasterizer paints past a scissor in a 4x MSAA pass,
+/// in plain wgpu, no engine code: the adapter's name and whether one pixel
+/// past the left edge and past the top edge is painted. A conformant
+/// rasterizer paints none. Only those two sides are looked at, and only one
+/// pixel: anything else is for the assertions to fail on.
+fn scissor_leak() -> (String, bool, bool) {
+    const SIDE: u32 = 256;
+    // Not a multiple of 64 (a software rasterizer's tile).
+    const AT: u32 = 100;
+    const SHADER: &str = r"
+        @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+            let p = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+            return vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+        }
+        @fragment fn fs() -> @location(0) vec4<f32> { return vec4<f32>(1.0); }
+    ";
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+    let name = adapter.get_info().name;
+    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: None,
+        source: wgpu::ShaderSource::Wgsl(SHADER.into()),
+    });
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs"),
+            compilation_options: Default::default(),
+            targets: &[Some(format.into())],
+        }),
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState {
+            count: 4,
+            ..Default::default()
+        },
+        multiview_mask: None,
+        cache: None,
+    });
+    let texture = |sample_count, usage| {
+        device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: SIDE,
+                height: SIDE,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage,
+            view_formats: &[],
+        })
+    };
+    let samples = texture(4, wgpu::TextureUsages::RENDER_ATTACHMENT);
+    let resolved = texture(
+        1,
+        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+    );
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: u64::from(SIDE * SIDE * 4),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    {
+        let samples = samples.create_view(&Default::default());
+        let resolve = resolved.create_view(&Default::default());
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &samples,
+                resolve_target: Some(&resolve),
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_pipeline(&pipeline);
+        pass.set_scissor_rect(AT, AT, 64, 64);
+        pass.draw(0..3, 0..1);
+    }
+    encoder.copy_texture_to_buffer(
+        resolved.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(SIDE * 4),
+                rows_per_image: None,
+            },
+        },
+        resolved.size(),
+    );
+    queue.submit([encoder.finish()]);
+    buffer
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, |r| r.unwrap());
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let data = buffer.slice(..).get_mapped_range();
+    let painted = |x: u32, y: u32| data[((y * SIDE + x) * 4 + 3) as usize] > 0;
+    let mid = AT + 32;
+    assert!(painted(AT, mid) && painted(mid, AT), "the probe drew");
+    let left = painted(AT - 1, mid) && !painted(AT - 2, mid);
+    let top = painted(mid, AT - 1) && !painted(mid, AT - 2);
+    (name, left, top)
+}
+
 /// Inside `rect` the frame is `full`'s, outside it `bare`'s exactly.
 /// Inside, a gradient may round one step differently under a scissor.
 /// `margin` pixels around the edge are not checked (a scaled scene is
-/// upscaled with a filter).
+/// upscaled with a filter), nor `leak.x` more outside its left edge and
+/// `leak.y` more above its top one (a driver's rasterizer, `scissor_leak`).
 #[track_caller]
-fn assert_clipped(got: &[u8], full: &[u8], bare: &[u8], w: u32, rect: Rect, margin: f32) {
+fn assert_clipped(
+    got: &[u8],
+    full: &[u8],
+    bare: &[u8],
+    w: u32,
+    rect: Rect,
+    margin: f32,
+    leak: Vec2,
+) {
     let mut outside_drawn = 0;
     for (i, p) in got.as_chunks::<4>().0.iter().enumerate() {
         let (x, y) = ((i as u32 % w) as f32 + 0.5, (i as u32 / w) as f32 + 0.5);
-        let dx = (rect.pos.x - x).max(x - rect.pos.x - rect.size.x);
-        let dy = (rect.pos.y - y).max(y - rect.pos.y - rect.size.y);
-        let distance = dx.max(dy);
-        if margin > 0.0 && distance.abs() < margin {
+        let (right, bottom) = (x - rect.pos.x - rect.size.x, y - rect.pos.y - rect.size.y);
+        let distance = (rect.pos.x - x).max(rect.pos.y - y).max(right).max(bottom);
+        let grown = (rect.pos.x - leak.x - x)
+            .max(rect.pos.y - leak.y - y)
+            .max(right)
+            .max(bottom);
+        if distance.abs() < margin || (distance > 0.0 && grown < margin) {
             continue;
         }
         let (want, slack) = if distance < 0.0 { (full, 1) } else { (bare, 0) };
@@ -561,11 +700,11 @@ fn nothing_is_drawn_outside_the_scissor() {
     r.set_scissor(Some(rect));
     assert_eq!(r.scissor(), Some(rect));
     let got = under(&mut r, rect);
-    assert_clipped(&got, &full, &bare, w, rect, 0.0);
+    assert_clipped(&got, &full, &bare, w, rect, 0.0, Vec2::ZERO);
     // Partly off the screen.
     let corner = Rect::new(-50.0, -50.0, 250.0, 200.0);
     let got = under(&mut r, corner);
-    assert_clipped(&got, &full, &bare, w, corner, 0.0);
+    assert_clipped(&got, &full, &bare, w, corner, 0.0, Vec2::ZERO);
     // No area, inside out or off the screen: nothing at all.
     for clip in [
         Rect::new(100.0, 100.0, 0.0, 50.0),
@@ -640,12 +779,32 @@ fn the_scissor_holds_under_a_render_scale_and_msaa() {
             &ModelParams::DEFAULT,
         );
     };
+    // Some rasterizers paint past a scissor in a multisampled pass: measured
+    // here, without the engine, and allowed only where found, only with MSAA.
+    let (adapter, left, top) = scissor_leak();
+    assert!(r.adapter_info().starts_with(&adapter), "the same adapter");
+    // Not `eprintln!`: the test harness holds that back when a test passes,
+    // and the log of a run must say when the allowance was used.
+    let _ = writeln!(
+        std::io::stderr(),
+        "scissor probe (4x MSAA, plain wgpu) on {}: one pixel painted past the left edge: \
+         {left}, past the top edge: {top}",
+        r.adapter_info()
+    );
     for (scale, msaa) in [(1.0, false), (0.5, false), (0.5, true), (1.0, true)] {
         r.set_render_scale(scale);
         r.set_msaa(msaa);
         let w = r.internal_size().0;
         let rect = Rect::new(120.0, 100.0, 240.0, 180.0);
-        let margin = if scale < 1.0 { 2.0 } else { 0.0 };
+        // The upscale is bilinear. At scale 0.5 a scene pixel is 2 picture
+        // pixels, so the picture's pixel centers 0.5 px from an edge blend the
+        // scene pixels on both sides of it, and those 1.5 px away only their
+        // own side's: a margin of 1 px (0.5 / scale). None unscaled.
+        let margin = if scale < 1.0 { 0.5 / scale } else { 0.0 };
+        // The driver's one scene pixel, in picture pixels, on the sides it
+        // showed.
+        let past = |leaks: bool| if msaa && leaks { 1.0 / scale } else { 0.0 };
+        let leak = Vec2::new(past(left), past(top));
         for before in [true, false] {
             let draws = |r: &mut PcRenderer, clip: Option<Rect>, two_d: bool| {
                 frame(r, |r| {
@@ -668,7 +827,7 @@ fn the_scissor_holds_under_a_render_scale_and_msaa() {
             let bare = draws(&mut r, None, false);
             let full = draws(&mut r, None, true);
             let got = draws(&mut r, Some(rect), true);
-            assert_clipped(&got, &full, &bare, w, rect, margin);
+            assert_clipped(&got, &full, &bare, w, rect, margin, leak);
         }
     }
 }

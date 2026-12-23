@@ -8,7 +8,12 @@
 //! the remote peers do. Sticks and triggers keep 1/127 and 1/255 steps; the
 //! PC keyboard ([`InputState::keys`]), the pointer and the wheel don't cross
 //! (a netplayed game reads the console buttons and sticks, the input every
-//! target has).
+//! target has). **Fingers don't cross either** (issue #199): neither format
+//! has room for them, and every peer — the local player included — feeds the
+//! game the quantized input, so a netplayed game sees no
+//! [`InputState::touches`] anywhere. A finger still reaches it as the
+//! pointer (`[net] pointer`), whose source reads
+//! [`PointerSource::Mouse`](crate::PointerSource::Mouse) there.
 
 use crate::input::InputState;
 use crate::math::Vec2;
@@ -340,5 +345,36 @@ mod tests {
         assert_eq!(NetPad::quantize(&q), q);
         assert_eq!(NetPad::from_input(&InputState::IDLE), NetPad::IDLE);
         assert_eq!(NetPad::IDLE.to_input(), InputState::IDLE);
+    }
+
+    /// Issue #199: fingers don't cross the net, on purpose: every peer (the
+    /// local one too) feeds the game the quantized input, which has none.
+    #[test]
+    fn touches_stay_on_their_machine() {
+        let mut s = InputState::IDLE;
+        s.push_touch(crate::Touch {
+            id: 7,
+            position: Vec2::new(3.0, 4.0),
+            phase: crate::TouchPhase::Began,
+            screen: 0,
+        });
+        s.set_pointer_from_touch(Some(crate::TouchPoint {
+            position: Vec2::new(3.0, 4.0),
+            screen: 0,
+            inside: true,
+        }));
+        let all = NetExtras {
+            keys: true,
+            pointer: true,
+        };
+        let got = NetInput::from_input(&s, all, (320, 240)).to_input((320, 240));
+        assert!(got.touches().is_empty());
+        assert_eq!(got.pointer_source(), crate::PointerSource::Mouse);
+        let p = got.pointer.unwrap();
+        assert!(
+            (p.x - 3.0).abs() < 0.01 && (p.y - 4.0).abs() < 0.01,
+            "{p:?}"
+        );
+        assert!(NetPad::from_input(&s).to_input().touches().is_empty());
     }
 }

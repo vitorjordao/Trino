@@ -123,6 +123,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0059](adr/0059-tmdl-submeshes.md) | Submeshes: several materials per model (TMDL `SUBM`, up to 8 index ranges with their own texture, a draw per range on every platform, `ModelParams::submesh`, `Renderer::draw_model_submeshes`, TSCN v12 surfaces, the manifest's `submeshes = true`) |
 | [0060](adr/0060-host-services.md) | Host services: the display density in logical pixels (`display_density`, `density::picture_px`), `can_quit`/`request_quit` and `can_open_url`/`open_url` (an address check shared by both hosts, the PC's launcher without a shell, the Web's user-gesture rule); documented no-ops on the consoles |
 | [0061](adr/0061-audio-bus-followups.md) | Audio follow-ups: high-pass and band-pass bus filters (PC, Web; refused on the consoles, with the measured cost), `pause_bus`, the music's pan, a 0.25 to 4 pitch range where the backend has it, and `.ogg` masters shipped as they are |
+| [0063](adr/0063-multi-touch.md) | Multi-touch: up to five fingers in `InputState` with ids that never repeat, the pointer's source, a press taken away without a click, focus in `Platform`, and one field in `TREC`; the N64 refuses a recording with fingers |
 
 ## Plans and history
 

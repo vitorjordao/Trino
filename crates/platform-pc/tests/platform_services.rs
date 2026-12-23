@@ -647,3 +647,24 @@ fn the_trace_names_the_pc_whatever_profile_it_simulates() {
         );
     }
 }
+
+/// Issue #199: the host says what the window's focus is.
+#[test]
+fn the_windows_focus_reaches_the_game() {
+    let mut p = PcPlatform::new(&Caps::N64);
+    assert!(p.focused(), "until the window says otherwise");
+    p.set_focused(false);
+    assert!(!p.focused());
+    p.set_focused(true);
+    assert!(p.focused());
+}
+
+/// Issue #199: a PC learns of a touch screen from its first finger, and is
+/// never a phone.
+#[test]
+fn a_touch_screen_is_known_once_the_host_says() {
+    let mut p = PcPlatform::new(&Caps::N64);
+    assert!(!p.has_touch_screen() && !p.is_mobile());
+    p.set_touch_screen(true);
+    assert!(p.has_touch_screen() && !p.is_mobile());
+}

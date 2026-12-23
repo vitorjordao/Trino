@@ -256,7 +256,8 @@ fn hex(s: &str) -> Option<u64> {
     u64::from_str_radix(s.trim_start_matches("0x"), 16).ok()
 }
 
-/// A `TRINO_REPLAY: ok …` / `TRINO_REPLAY: diverged at frame …` line.
+/// A `TRINO_REPLAY: ok …`, `diverged at frame …` or `refused at frame …`
+/// line (refused: not ok, and nothing diverged).
 pub fn parse_verdict(line: &str) -> Option<Verdict> {
     let rest = line.split_once("TRINO_REPLAY: ")?.1.trim();
     let platform = rest.rsplit_once(" on ")?.1.to_string();
@@ -268,6 +269,16 @@ pub fn parse_verdict(line: &str) -> Option<Verdict> {
             frames: field("frames=")?.parse().ok()?,
             checked: field("checked=")?.parse().ok()?,
             hash: hex(field("hash=")?)?,
+            diverged: None,
+        });
+    }
+    if let Some(r) = rest.strip_prefix("refused at frame ") {
+        return Some(Verdict {
+            platform,
+            ok: false,
+            frames: r.split_once(':')?.0.parse().ok()?,
+            checked: 0,
+            hash: 0,
             diverged: None,
         });
     }
@@ -815,7 +826,11 @@ fn run_device(
     } else {
         println!(
             "replay: {} on {} ({}) — {} frames, {} hashes checked, final hash {:#018x}",
-            if v.ok { "ok" } else { "diverged" },
+            match (v.ok, v.diverged) {
+                (true, _) => "ok",
+                (false, Some(_)) => "diverged",
+                (false, None) => "refused",
+            },
             v.platform,
             d.device.name(),
             v.frames,
@@ -848,6 +863,10 @@ fn run_cmd(project: &Project, file: &Path, args: &[&str], json_out: bool) -> Res
         println!("{}", v.json());
     } else {
         match v.diverged {
+            None if !v.ok => println!(
+                "replay: refused on {} at frame {}: the recording needs what this target doesn't store",
+                v.platform, v.frames
+            ),
             None => println!(
                 "replay: ok on {} — {} frames, {} hashes checked, final hash {:#018x}",
                 v.platform, v.frames, v.checked, v.hash
@@ -1087,6 +1106,15 @@ mod tests {
         .unwrap();
         assert_eq!(bad.diverged, Some((101, 0xaa, 0xbb)));
         assert!(!bad.ok);
+        // Issue #199: a recording with touches on a target that stores none.
+        let refused = parse_verdict(
+            "TRINO_REPLAY: refused at frame 12: the recording has touches, which this target doesn't store on n64",
+        )
+        .unwrap();
+        assert_eq!(
+            (refused.ok, refused.frames, refused.diverged),
+            (false, 12, None)
+        );
         assert_eq!(parse_verdict("TRINO_STEP:replay ok frames=1"), None);
     }
 

@@ -73,6 +73,11 @@ impl Default for N3dsPlatform {
 }
 
 impl Platform for N3dsPlatform {
+    /// The bottom screen: one finger ([`trino_core::InputState::touches`]).
+    fn has_touch_screen(&self) -> bool {
+        true
+    }
+
     fn now_micros(&self) -> u64 {
         let now = runtime::now_us();
         if now < self.last_us.get() {

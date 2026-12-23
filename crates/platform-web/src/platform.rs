@@ -56,6 +56,13 @@ pub struct WebPlatform {
     /// `devicePixelRatio`, published by the runtime each frame
     /// ([`Platform::display_density`]).
     pub(crate) density: f32,
+    /// [`Platform::focused`], as the page last was.
+    pub(crate) focused: bool,
+    /// [`Platform::has_touch_screen`]: the browser counts touch points, or a
+    /// finger has landed.
+    pub(crate) touch_screen: bool,
+    /// [`Platform::is_mobile`].
+    mobile: bool,
     /// The player's last click, key or tap, as the runtime reports it: the
     /// rule `open_url` keeps ([`crate::gesture`]).
     pub(crate) gesture: crate::gesture::GestureWindow,
@@ -101,6 +108,9 @@ impl WebPlatform {
             rumble: trino_core::HostedRumble::new(),
             rumble_support: [trino_core::RumbleSupport::Unsupported; trino_core::MAX_PLAYERS],
             density: trino_core::density::DEFAULT,
+            focused: true,
+            touch_screen: web_sys::window().is_some_and(|w| w.navigator().max_touch_points() > 0),
+            mobile: crate::quality::mobile(),
             gesture: crate::gesture::GestureWindow::new(),
         }
     }
@@ -381,6 +391,18 @@ impl Platform for WebPlatform {
         }
         let png = crate::image::encode_png(image).ok_or(SaveError::Io)?;
         crate::image::download(&format!("{name}.png"), &png)
+    }
+
+    fn focused(&self) -> bool {
+        self.focused
+    }
+
+    fn has_touch_screen(&self) -> bool {
+        self.touch_screen
+    }
+
+    fn is_mobile(&self) -> bool {
+        self.mobile
     }
 
     fn display_density(&self) -> f32 {

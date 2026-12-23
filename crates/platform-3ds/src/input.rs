@@ -4,9 +4,13 @@
 //!
 //! The touch screen is the pointer, in its own pixels (320x240) with
 //! `pointer_screen = 1` (the renderer's second screen). A touch holds
-//! `PointerButton::Primary`.
+//! `PointerButton::Primary`. It is also the one finger of
+//! [`InputState::touches`] (issue #199), on screen 1.
 
-use trino_core::{DeviceKind, Input, InputState, PlayersInput, PointerButton, Seats, Vec2};
+use trino_core::{
+    DeviceKind, Input, InputState, PlayersInput, PointerButton, PointerSource, Seats, TouchPoint,
+    TouchTracker, Vec2,
+};
 
 use crate::ffi;
 
@@ -14,12 +18,14 @@ use crate::ffi;
 /// them as port 1, issue #67; more players need two consoles).
 pub struct N3dsInput {
     seats: Seats,
+    touches: TouchTracker<Vec2>,
 }
 
 impl N3dsInput {
     pub const fn new() -> N3dsInput {
         N3dsInput {
             seats: Seats::new(),
+            touches: TouchTracker::new(),
         }
     }
 
@@ -52,10 +58,23 @@ impl Input for N3dsInput {
         let cstick = unsafe { ffi::trino_cstick() };
         let mut state = crate::pad::decode(bits, stick, cstick);
         let touch = unsafe { ffi::trino_touch() };
-        if let Some(p) = touch_point(touch) {
+        let at = touch_point(touch);
+        if let Some(p) = at {
             state.pointer = Some(p);
             state.pointer_screen = 1;
             state.set_pointer_button(PointerButton::Primary, true);
+        }
+        self.touches.single(at);
+        self.touches
+            .frame_into(&mut state, |position, _| TouchPoint {
+                position,
+                screen: 1,
+                inside: true,
+            });
+        // Only once a finger has landed, so a recording without touches
+        // stays as it was.
+        if self.touches.seen() {
+            state.set_pointer_source(PointerSource::Touch);
         }
         state
     }

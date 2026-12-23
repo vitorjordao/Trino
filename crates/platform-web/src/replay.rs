@@ -142,6 +142,6 @@ impl WebSession {
         let mut line = String::new();
         let _ = self.session.verdict(self.platform, &mut line);
         crate::js::log(&line);
-        Some(replay.diverged.is_none())
+        Some(replay.diverged.is_none() && replay.refused.is_none())
     }
 }

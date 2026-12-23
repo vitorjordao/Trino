@@ -452,6 +452,28 @@ Read more: [ARCHITECTURE.md](ARCHITECTURE.md#robustness-fuzzing-and-saves-issue-
 [ADR 0037](adr/0037-robustness-fuzzing-and-save-recovery.md); skill
 [`robustness`](../.agents/skills/robustness/SKILL.md).
 
+## Fingers, focus and mobile
+
+`InputState::touches()` is every finger on a touch screen, each with an id that never comes
+back, a position in game pixels and a phase (began, moved, stationary, ended, cancelled).
+A tap shorter than a frame still begins and ends; a lost focus, a turned screen or a
+changed window size cancels. The oldest finger is also the pointer, and
+`InputState::pointer_source()` says so. What is cancelled never clicks: the frame says
+`InputState::pointer_cancelled()`, and the engine's UI drops the press. `TREC` records the
+fingers. `Platform::focused()` tells the game it has the keyboard: the PC and the Web release
+what is held when they lose it, and every loss is read for a frame at least.
+
+| | PC | Web | N64 | 3DS |
+|---|---|---|---|---|
+| fingers at once | 5 | 5 | none | 1 (the touch screen) |
+| `has_touch_screen` | after the first finger | `maxTouchPoints > 0` | no | yes |
+| `is_mobile` | no | phones and tablets | no | no |
+| `focused` | the window's | the page's | always | always |
+
+A netplayed game reads no fingers (the wire format has no room for them), and an N64
+refuses a recording that has them.
+[ADR 0063](adr/0063-multi-touch.md), [COOKBOOK.md](COOKBOOK.md#several-fingers).
+
 ## Shipping
 
 Achievements, stats, rich presence and a cloud hint are one `Platform` API on every
@@ -492,7 +514,7 @@ Read more: [SHIPPING.md](SHIPPING.md), [ADR 0029](adr/0029-shipping-services-pac
 
 The PC's renderer in a browser tab: `trino-platform-web` draws with `trino-render-wgpu`
 on a canvas, WebGPU where the browser has it and WebGL2 elsewhere. Input by
-`KeyboardEvent.code`, pointer lock, touch and standard-mapping pads; Web Audio with an
+`KeyboardEvent.code`, pointer lock, several fingers and standard-mapping pads; Web Audio with an
 autoplay unlock; `localStorage` saves; one asset pack per game with KTX2 textures. `cargo
 xtask test web` runs the self-test in Chromium (WebGL2 and WebGPU), Firefox and WebKit.
 

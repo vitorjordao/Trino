@@ -1396,6 +1396,7 @@ impl ApplicationHandler for Host {
             WindowEvent::Resized(size) => {
                 ctx.renderer.resize(size.width, size.height);
                 refit(ctx, self.profile);
+                ctx.input.window_resized(size.width, size.height);
             }
             // Dragged to another monitor, or the system's scale changed.
             WindowEvent::ScaleFactorChanged { .. } => publish(ctx, self.profile),
@@ -1427,6 +1428,8 @@ impl ApplicationHandler for Host {
                     ctx.input.seats_mut().apply(r);
                 }
                 let mut live = ctx.input.poll_players();
+                ctx.platform.set_focused(ctx.input.take_focused());
+                ctx.platform.set_touch_screen(ctx.input.has_touch());
                 if let Some(s) = &mut ctx.store {
                     s.input(&mut live.players[0], &mut ctx.platform);
                 }

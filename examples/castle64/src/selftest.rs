@@ -217,8 +217,129 @@ pub fn engine_checks(
     platform.log("TRINO_STEP:shader precompile\n");
     let warm = shader_precompile(renderer, platform)?;
     log_precompile(platform, &warm);
+    // Fingers (issue #199). The N64 stores none, so it leaves the step out.
+    #[cfg(not(target_os = "none"))]
+    {
+        platform.log("TRINO_STEP:touch\n");
+        touch_replay()?;
+        platform.log("TRINO_STEP:touch two fingers replayed to the PC's state\n");
+    }
+    #[cfg(target_os = "none")]
+    platform.log("TRINO_STEP:touch left out on the N64\n");
     platform.log("TRINO_STEP:engine ok\n");
     Ok(())
+}
+
+/// The `touch` step's recording of two fingers, and the state a probe game
+/// reaches with them, **both recorded on the PC**: every target with fingers
+/// must write the same bytes and replay them to the same state (issue #199).
+#[cfg(not(target_os = "none"))]
+pub const TOUCH_RECORDING_HASH: u64 = 0x152e_a9dc_1106_22c5;
+#[cfg(not(target_os = "none"))]
+pub const TOUCH_STATE_HASH: u64 = 0x339c_5dfa_33d1_aeb6;
+
+/// Hashes what it reads of the fingers and the pointer.
+#[cfg(not(target_os = "none"))]
+struct FingerProbe(trino_core::StateHasher);
+
+#[cfg(not(target_os = "none"))]
+impl trino_core::Game for FingerProbe {
+    fn update(&mut self, input: &InputState, _: &mut dyn trino_core::Audio, _: f32) {
+        let h = &mut self.0;
+        for t in input.touches() {
+            h.u32(t.id).u8(t.phase as u8).u8(t.screen).vec2(t.position);
+        }
+        h.bool(input.pointer_source() == trino_core::PointerSource::Touch)
+            .u8(input.pointer_bits());
+        if let Some(p) = input.pointer {
+            h.vec2(p);
+        }
+    }
+
+    fn render(&mut self, _: &mut dyn Renderer) {}
+
+    fn state_hash(&self) -> Option<u64> {
+        Some(self.0.value())
+    }
+}
+
+/// Record two synthetic fingers (they land, move, lift and are cancelled)
+/// and replay them: the recording's bytes and the final state are the PC's.
+/// Returns the state's hash.
+#[cfg(not(target_os = "none"))]
+#[inline(never)]
+pub fn touch_replay() -> Result<u64, &'static str> {
+    use trino_core::replay::{HEADER_LEN, Header, Reader, Recorder, SliceSink};
+    use trino_core::{Game, PlayersInput, StateHasher, TouchPoint, TouchTracker};
+
+    const DT: f32 = 1.0 / 60.0;
+    let mut fingers = TouchTracker::<Vec2>::new();
+    let mut buf = [0u8; 1024];
+    let mut sink = SliceSink::new(&mut buf);
+    let mut game = FingerProbe(StateHasher::new());
+    let mut rec = Recorder::begin(Header::new("touch", (320, 240), 1, 1), &mut sink);
+    for frame in 0..8 {
+        match frame {
+            1 => {
+                fingers.down(0, Vec2::new(10.5, 20.25));
+                fingers.down(1, Vec2::new(-4.0, 200.0));
+            }
+            3 => fingers.moved(0, Vec2::new(64.0, 32.5)),
+            5 => fingers.up(0, Vec2::new(64.0, 32.5)),
+            6 => fingers.cancel(1),
+            _ => {}
+        }
+        let mut input = InputState::IDLE;
+        let finger = fingers.frame_into(&mut input, |position, _| TouchPoint {
+            position,
+            screen: 0,
+            inside: position.x >= 0.0,
+        });
+        if frame > 0 {
+            input.set_pointer_from_touch(finger);
+        }
+        game.update(&input, &mut Silent, DT);
+        rec.frame(
+            &mut sink,
+            &PlayersInput::single(input),
+            DT,
+            game.state_hash(),
+        );
+    }
+    let head = rec.finish_header();
+    let len = sink.len;
+    if sink.dropped > 0 {
+        return Err("touch: the recording doesn't fit its buffer");
+    }
+    buf[..HEADER_LEN].copy_from_slice(&head);
+    let bytes = &buf[..len];
+    if StateHasher::new().bytes(bytes).value() != TOUCH_RECORDING_HASH {
+        return Err("touch: the recording differs from the PC's");
+    }
+    let mut reader = Reader::new(bytes).map_err(|e| e.message())?;
+    let mut replayed = FingerProbe(StateHasher::new());
+    while let Some(frame) = reader.next_frame() {
+        let frame = frame.map_err(|e| e.message())?;
+        replayed.update(&frame.players.players[0], &mut Silent, frame.dt);
+        if frame.hash != replayed.state_hash() {
+            return Err("touch: the replay diverged");
+        }
+    }
+    let hash = replayed.0.value();
+    if hash != TOUCH_STATE_HASH {
+        return Err("touch: the state differs from the PC's");
+    }
+    Ok(hash)
+}
+
+#[cfg(test)]
+mod touch_tests {
+    use super::*;
+
+    #[test]
+    fn two_fingers_replay_to_the_pinned_state() {
+        assert_eq!(touch_replay(), Ok(TOUCH_STATE_HASH));
+    }
 }
 
 /// The session name of the `trace` step's lines (`cargo xtask test`

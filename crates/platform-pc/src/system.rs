@@ -102,6 +102,11 @@ pub struct PcPlatform {
     /// The game asked to quit ([`Platform::request_quit`]); the host takes it
     /// after the frame.
     quit_requested: bool,
+    /// The window lost the keyboard, as the host last said
+    /// ([`set_focused`](Self::set_focused)).
+    unfocused: bool,
+    /// A finger has touched the screen ([`set_touch_screen`](Self::set_touch_screen)).
+    touch_screen: bool,
     /// Opens addresses for [`Platform::open_url`] (the default browser;
     /// `None`: this host can't).
     url_opener: Option<Box<dyn UrlOpener>>,
@@ -159,6 +164,8 @@ impl PcPlatform {
             }; MAX_PLAYERS],
             density: trino_core::density::DEFAULT,
             quit_requested: false,
+            unfocused: false,
+            touch_screen: false,
             url_opener: Some(Box::new(CommandOpener::system())),
             opened_urls: Vec::new(),
         }
@@ -328,6 +335,18 @@ impl PcPlatform {
         self.hw_tier = tier;
     }
 
+    /// The window's focus, for [`Platform::focused`]: a host says it each
+    /// frame ([`PcInput::take_focused`]).
+    pub fn set_focused(&mut self, focused: bool) {
+        self.unfocused = !focused;
+    }
+
+    /// For [`Platform::has_touch_screen`]: a host says it each frame
+    /// ([`PcInput::has_touch`]).
+    pub fn set_touch_screen(&mut self, present: bool) {
+        self.touch_screen = present;
+    }
+
     /// The host publishes the input backend's state: support, a pending
     /// rebind, the pad's name and every binding's label.
     pub fn publish_input(&mut self, input: &PcInput) {
@@ -456,6 +475,14 @@ impl Platform for PcPlatform {
     fn save_image(&mut self, name: &str, image: &trino_core::RgbaImage) -> Result<(), SaveError> {
         let dir = self.images_dir().ok_or(SaveError::Unsupported)?;
         crate::image::write_png(&dir, name, image)
+    }
+
+    fn focused(&self) -> bool {
+        !self.unfocused
+    }
+
+    fn has_touch_screen(&self) -> bool {
+        self.touch_screen
     }
 
     fn display_density(&self) -> f32 {

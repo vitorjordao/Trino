@@ -273,6 +273,66 @@ fn touching(input: &InputState, button: Rect) -> bool {
 }
 ```
 
+### Several fingers
+
+`input.touches()` is every finger on the touch screen: up to five on the PC and the Web,
+one on the 3DS, none on the N64. Each has an `id` that never comes back, a `position` in
+game pixels (outside the picture for a finger in the bars), a `screen` and a `phase`:
+`Began`, `Moved`, `Stationary`, then `Ended` or `Cancelled` (the window lost focus, the
+phone turned) for one last frame. A tap shorter than a frame still begins and ends.
+
+`Began`, `Ended` and `Cancelled` last one frame: read the fingers once per frame, outside a
+`FixedStep`'s step loop (a frame with no step would miss them, one with two would see them
+twice). A game that clicks on release also checks `input.pointer_cancelled()`: a cancelled
+finger or a lost focus lets go without a click, as the engine's UI does.
+
+The oldest finger is also the pointer, so menus work untouched. A game that reads the
+fingers checks `input.pointer_source()` and ignores a finger's pointer, or one tap counts
+twice:
+
+<!-- snippet: crates/core/tests/touch.rs#touch-controls -->
+```rust
+/// Two thumbs on a 320-pixel-wide picture: a finger that lands on the left
+/// half is a stick around where it landed, one on the right half holds jump.
+/// A mouse jumps with its button.
+#[derive(Default)]
+struct Thumbs {
+    /// The stick's finger and where it landed.
+    stick: Option<(u32, Vec2)>,
+}
+
+impl Thumbs {
+    /// The stick (Y-up, each axis -1..=1) and whether jump is held.
+    fn read(&mut self, input: &InputState) -> (Vec2, bool) {
+        let mut stick = Vec2::ZERO;
+        // A finger is also the pointer: don't count it twice.
+        let mut jump = input.pointer_source() == PointerSource::Mouse
+            && input.pointer_down(PointerButton::Primary);
+        for t in input.touches() {
+            if t.phase == TouchPhase::Began && t.position.x < 160.0 && self.stick.is_none() {
+                self.stick = Some((t.id, t.position));
+            }
+            match self.stick {
+                Some((id, from)) if id == t.id => {
+                    if t.phase.is_down() {
+                        let x = (t.position.x - from.x) / 32.0;
+                        let y = (from.y - t.position.y) / 32.0;
+                        stick = Vec2::new(x.clamp(-1.0, 1.0), y.clamp(-1.0, 1.0));
+                    } else {
+                        self.stick = None;
+                    }
+                }
+                _ => jump |= t.phase.is_down() && t.position.x >= 160.0,
+            }
+        }
+        (stick, jump)
+    }
+}
+```
+
+`platform.has_touch_screen()` says whether to draw the controls (the PC only knows after
+the first finger) and `platform.is_mobile()` whether this is a phone or a tablet.
+
 ### Save progress
 
 Saves are framed and versioned, and written a step per frame (one EEPROM block on the

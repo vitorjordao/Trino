@@ -625,6 +625,9 @@ impl<G: Game> Headless<G> {
         let r = session
             .replay_state()
             .ok_or("not a replay session (internal)")?;
+        if let Some(e) = r.refused {
+            return Err(e.message().to_string());
+        }
         if let Some(d) = r.diverged {
             return Err(format!(
                 "diverged at frame {} (expected {:#018x}, got {:#018x})",

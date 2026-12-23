@@ -94,6 +94,10 @@ impl UiCore<[SlotData]> {
         let before = self.focus;
 
         // Pointer: hover focuses (when it moves), press + release clicks.
+        // A press taken away (a cancelled finger, a lost focus) is dropped.
+        if input.pointer_cancelled() {
+            self.pressed = None;
+        }
         for on in [Screen::Top, Screen::Bottom] {
             self.pointer(screen, input, prev, on, &mut events);
         }

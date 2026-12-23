@@ -34,7 +34,8 @@
 /// 5: the state exports for recordings and rollback (issue #67):
 /// `trino_game_state_hash`, `trino_game_state_size`, `trino_game_save_state`,
 /// `trino_game_load_state`.
-pub const GAME_API_VERSION: u32 = 5;
+/// 6: `InputState` gained the touches and the pointer's source (issue #199).
+pub const GAME_API_VERSION: u32 = 6;
 
 /// Generates the hot-reload exports for a game state type implementing
 /// `trino_core::Game`:

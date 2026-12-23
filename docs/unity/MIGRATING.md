@@ -67,7 +67,7 @@ code translates, and how far the result is from the original.
 | PlayerPrefs | Versioned saves | **By hand**: write a new format |
 | PlayMode tests and bots | The headless test mode | **Today** |
 | Timeline, NavMesh, Terrain | None | Not planned |
-| Touch controls with several fingers | One pointer | **Not yet** ([#199](https://github.com/vitorjordao/Trino/issues/199)) |
+| Touch controls with several fingers | `InputState::touches()`, up to five on the PC and the Web ([below](#touch-controls)) | **Today** |
 | WebGL build with your own page | The engine's page | **Not yet** ([#201](https://github.com/vitorjordao/Trino/issues/201)) |
 
 ## 0. Decide what "the same" means
@@ -643,8 +643,16 @@ shape casts (sphere, capsule, box), overlaps, triggers and a character controlle
 
 Declare your actions with the engine's action map, keep the bindings, and use the pad
 family for button glyphs in text. Vibration patterns are a small sequencer over the
-platform's rumble. More than one finger on a touch screen is
-[#199](https://github.com/vitorjordao/Trino/issues/199).
+platform's rumble.
+
+<a id="touch-controls"></a>`Input.touches` is `input.touches()`: `fingerId` is `id` (never
+reused), `position` is in game pixels with Y down, and `TouchPhase` has the same five
+names (`Canceled` is spelled `Cancelled`). `Input.simulateMouseWithTouches` is always on;
+`input.pointer_source()` says when the pointer is a finger's. `Input.touchSupported` is
+`platform.has_touch_screen()`, `Application.isMobilePlatform` is `platform.is_mobile()`
+and `Application.isFocused` is `platform.focused()`. A click read on release (`IPointerUpHandler`)
+also asks `input.pointer_cancelled()`: a cancelled finger lets go without clicking. See
+[Several fingers](../COOKBOOK.md#several-fingers).
 
 The other `Application` calls a shipped game makes are one line each:
 

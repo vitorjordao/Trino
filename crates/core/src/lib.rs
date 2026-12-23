@@ -80,6 +80,7 @@ pub mod target;
 pub mod text;
 pub mod threads;
 pub mod tilemap;
+pub mod touch;
 pub mod trace;
 mod trig;
 pub mod ui;
@@ -193,6 +194,9 @@ pub use target::RenderTarget;
 pub use text::{BitmapFont, GlyphIndex, PlacedGlyph, TextBuf};
 pub use threads::ThreadSetting;
 pub use tilemap::{TILE_SIZE, Tilemap, TilemapError};
+pub use touch::{
+    MAX_TOUCHES, PointerSource, TOUCH_CAPACITY, Touch, TouchPhase, TouchPoint, TouchTracker,
+};
 pub use ui::{Insets, Slots, Ui, UiCore, UiEnv, UiEvent, UiEvents, UiScreen, UiStats};
 pub use url::OpenUrlError;
 pub use version::BuildInfo;

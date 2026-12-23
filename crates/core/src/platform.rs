@@ -314,6 +314,36 @@ pub trait Platform {
         crate::density::DEFAULT
     }
 
+    /// Does the game's window (PC) or page (Web) have the keyboard? When it
+    /// loses it, the backend lets go of every key and mouse button and
+    /// cancels every finger (pads keep reporting), so nothing stays stuck,
+    /// and nothing clicks ([`InputState::pointer_cancelled`]
+    /// (crate::InputState::pointer_cancelled)). Every loss reads `false` for
+    /// a frame at least, even one that was over before the next frame.
+    /// Always `true` on the consoles. It is the host's state, not part of the
+    /// input a recording holds: use it to pause or mute, not to decide what
+    /// the simulation does.
+    fn focused(&self) -> bool {
+        true
+    }
+
+    /// Is there a touch screen, so on-screen controls make sense? The Web:
+    /// `navigator.maxTouchPoints`, or a finger seen. The PC: only once a
+    /// finger has landed (the windowing library can't ask). The 3DS: always
+    /// (one finger). The N64: never. A touch laptop has one and is not
+    /// [`mobile`](Self::is_mobile). Draw by it, don't simulate by it: it
+    /// isn't recorded, so a replay answers for the machine replaying it (a
+    /// headless one: `false`).
+    fn has_touch_screen(&self) -> bool {
+        false
+    }
+
+    /// Is this a phone or a tablet? Only the Web can be (its browser says
+    /// so); the PC and the consoles answer `false`.
+    fn is_mobile(&self) -> bool {
+        false
+    }
+
     /// Whether [`request_quit`](Self::request_quit) can end the game: `true`
     /// on the PC, `false` in a browser (a page can't close its tab), on the
     /// N64 (no operating system to return to) and on the 3DS. Show a "Quit"

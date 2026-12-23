@@ -67,7 +67,7 @@ fn storage() -> Option<web_sys::Storage> {
 }
 
 /// This page runs in a phone's or a tablet's browser.
-fn mobile() -> bool {
+pub(crate) fn mobile() -> bool {
     let Some(nav) = web_sys::window().map(|w| w.navigator()) else {
         return false;
     };

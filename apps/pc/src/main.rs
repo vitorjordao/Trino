@@ -388,6 +388,7 @@ impl ApplicationHandler for App {
                 ctx.renderer.resize(size.width, size.height);
                 ctx.platform
                     .set_display_density(ctx.window.scale_factor() as f32);
+                ctx.input.window_resized(size.width, size.height);
             }
             WindowEvent::ScaleFactorChanged { .. } => ctx
                 .platform
@@ -420,6 +421,8 @@ impl ApplicationHandler for App {
                     ctx.input.seats_mut().apply(r);
                 }
                 let mut live = ctx.input.poll_players();
+                ctx.platform.set_focused(ctx.input.take_focused());
+                ctx.platform.set_touch_screen(ctx.input.has_touch());
                 ctx.platform.players.publish(ctx.input.seats());
                 if let Some(bot) = &mut ctx.bot {
                     if bot.done() {

@@ -484,6 +484,9 @@ impl Solver<'_, '_, '_> {
     }
 
     /// The node's content size (inside its padding) for `avail` room.
+    // Size over inlining on the consoles (issue #210): what the inliner
+    // picks here moves with unrelated code, by kilobytes.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn content(&self, i: usize, item: u16, avail: Vec2, depth: usize) -> Vec2 {
         if depth >= MAX_DEPTH {
             return Vec2::ZERO;
@@ -672,6 +675,7 @@ impl Solver<'_, '_, '_> {
     /// Give node `i` the rect `rect` (virtual units of screen `on`) and lay
     /// its children out inside it. `clip` is the scroll box it must fit in
     /// to be drawn.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     #[allow(clippy::too_many_arguments)]
     fn place(
         &mut self,
@@ -852,6 +856,7 @@ impl Solver<'_, '_, '_> {
         Rect::new(x, y, w, h)
     }
 
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     #[allow(clippy::too_many_arguments)]
     fn stack(
         &mut self,

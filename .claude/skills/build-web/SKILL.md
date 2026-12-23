@@ -200,6 +200,25 @@ zones need `TIMESTAMP_QUERY`: none on WebGL2.
 - `display_density` is `devicePixelRatio`, read every frame (a zoom changes it without a canvas
   resize).
 
+## Touch and focus in the harness (issue #199)
+
+- Chromium takes real fingers over CDP (`Input.dispatchTouchEvent`): `touchStart` and
+  `touchMove` list every finger held, `touchEnd` lists the ones that **lift**.
+- Desktop WebKit has no such channel and `new Touch(...)` is an "Illegal constructor", so
+  the harness dispatches plain events carrying `touches` / `changedTouches` objects. Its
+  `maxTouchPoints` stays 0 even with `hasTouch`, so `has_touch_screen` turns on with the
+  first finger there.
+- A blur or a focus dispatched on `window` is what the backend listens for; a hidden page
+  is `visibilitychange`. Both events in one `evaluate` make a loss that is over before the
+  next frame, which the game must still read.
+- In another site's frame, a touch gives the game the focus only because `touchstart` calls
+  `canvas.focus()` (the prevented tap wouldn't), and Firefox gives it back with a `focus`
+  on the document alone. `frameCheck` proves both with `page.touchscreen.tap`, a real
+  touch in all three engines.
+- WebKit doesn't launch on Fedora (it wants Ubuntu's `libicu74`, `libmanette`): run
+  `run.mjs` in the Playwright image with `--network host` against a server on the host
+  that sends the COOP/COEP headers.
+
 ## GPU-less Linux (CI)
 
 What the `web` job needs, all found the hard way (reproduce with Docker:

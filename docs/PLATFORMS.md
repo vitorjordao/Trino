@@ -439,8 +439,11 @@ What a browser changes:
   bindings; game keys (arrows, Space, Tab, WASD, the bound keys) don't scroll the page,
   Ctrl/Cmd shortcuts stay the browser's. The mouse is `InputState::pointer`; **Lock
   mouse** (or `canvas.requestPointerLock()`) moves a virtual pointer by the mouse's deltas
-  for 3D navigation. Touch is the pointer and its primary button. Gamepads in the W3C
-  standard mapping act like the PC's (A/B/X/Y, LB+LT = L, RB+RT = R, sticks, analog
+  for 3D navigation. Every finger is in `InputState::touches()` (five at most), and the
+  oldest is also the pointer and its primary button (`pointer_source()` says so).
+  `touchcancel`, a lost focus, a hidden page, a turned screen and a new size cancel the
+  fingers without a click. A touch on the canvas gives an embedding frame the focus.
+  Gamepads in the W3C standard mapping act like the PC's (A/B/X/Y, LB+LT = L, RB+RT = R, sticks, analog
   triggers).
 - **The canvas** follows its element through a `ResizeObserver`, in device pixels
   (`devicePixelContentBoxSize`, or the CSS size × `devicePixelRatio` on Safari), so Retina

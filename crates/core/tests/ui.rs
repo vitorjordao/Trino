@@ -16,6 +16,7 @@ use trino_core::{
     PointerButton, Rect, Renderer, Screen, SpriteId, SpriteParams, TextAlign, TextParams,
     Transform3, Ui, UiEnv, UiEvent, UiScreen, UiStats, Vec2,
 };
+use trino_core::{TouchPoint, TouchTracker};
 
 // ------------------------------------------------------------- helpers ----
 
@@ -1008,6 +1009,76 @@ fn the_mouse_hovers_and_clicks_and_a_touch_taps_the_bottom_screen() {
     let mut away = InputState::default();
     away.pointer = Some(Vec2::new(300.0, 200.0));
     assert!(ui.update(&s, &away, &down, 0.0).clicked().is_none());
+}
+
+/// One frame of a finger-driven pointer, as a backend builds it; did it
+/// click?
+fn finger_frame(
+    ui: &mut Ui<64>,
+    s: &UiScreen<'static>,
+    fingers: &mut TouchTracker<Vec2>,
+    prev: &mut InputState,
+) -> bool {
+    let mut now = IDLE;
+    let primary = fingers.frame_into(&mut now, |position, _| TouchPoint {
+        position,
+        screen: 0,
+        inside: true,
+    });
+    now.set_pointer_from_touch(primary);
+    now.set_pointer_cancelled(fingers.primary_cancelled());
+    let clicked = ui.update(s, &now, prev, 1.0 / 60.0).clicked().is_some();
+    *prev = now;
+    clicked
+}
+
+/// Issue #199: a press taken away (a cancelled finger, a lost focus) is not
+/// a click; letting go still is one.
+#[test]
+fn a_cancelled_press_never_clicks() {
+    let mut t = Tree::new();
+    t.open(root());
+    t.leaf(button("quit", "QUIT"));
+    let s = t.screen();
+    let mut ui = laid_out(&s, &Rec::sized(320, 240));
+    let rect = rect_of(&ui, &s, "quit");
+    let at = rect.pos + rect.size * 0.5;
+    let mut fingers = TouchTracker::<Vec2>::new();
+    let mut prev = IDLE;
+
+    // `touchcancel`, a turned or resized screen: every finger is cancelled.
+    fingers.down(0, at);
+    assert!(!finger_frame(&mut ui, &s, &mut fingers, &mut prev));
+    fingers.cancel_all();
+    assert!(!finger_frame(&mut ui, &s, &mut fingers, &mut prev));
+    // The button still works.
+    fingers.down(0, at);
+    assert!(!finger_frame(&mut ui, &s, &mut fingers, &mut prev));
+    fingers.up(0, at);
+    assert!(finger_frame(&mut ui, &s, &mut fingers, &mut prev));
+    // Only the pressing finger is cancelled: the one that takes the pointer
+    // over doesn't inherit the press.
+    fingers.down(0, at);
+    fingers.down(1, at);
+    assert!(!finger_frame(&mut ui, &s, &mut fingers, &mut prev));
+    fingers.cancel(0);
+    assert!(!finger_frame(&mut ui, &s, &mut fingers, &mut prev));
+    fingers.up(1, at);
+    assert!(!finger_frame(&mut ui, &s, &mut fingers, &mut prev));
+
+    // A mouse keeps its place when the window lets go of its button.
+    let mut down = IDLE;
+    down.pointer = Some(at);
+    down.set_pointer_button(PointerButton::Primary, true);
+    assert!(ui.update(&s, &down, &IDLE, 0.0).clicked().is_none());
+    let mut lost = IDLE;
+    lost.pointer = Some(at);
+    lost.set_pointer_cancelled(true);
+    assert!(ui.update(&s, &lost, &down, 0.0).clicked().is_none());
+    assert!(ui.update(&s, &down, &lost, 0.0).clicked().is_none());
+    let mut up = IDLE;
+    up.pointer = Some(at);
+    assert!(ui.update(&s, &up, &down, 0.0).clicked().is_some());
 }
 
 #[test]

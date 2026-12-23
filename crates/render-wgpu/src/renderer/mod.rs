@@ -5059,6 +5059,28 @@ impl PcRenderer {
         )
     }
 
+    /// Window pixel → where a finger is (issue #199): the pointer's mapping
+    /// ([`window_to_pointer`](Self::window_to_pointer)) without its bounds,
+    /// so a finger in the bars, or dragged off the picture, keeps a position
+    /// (outside the picture's size) with `inside` false. `screen` is the one
+    /// the finger landed on (`None`: a landing, which picks it). `None`
+    /// without a window surface.
+    pub fn window_to_touch(
+        &self,
+        x: f64,
+        y: f64,
+        screen: Option<u8>,
+    ) -> Option<trino_core::TouchPoint> {
+        let ss = self.surface.as_ref()?;
+        Some(window_to_touch(
+            self.internal_size,
+            self.second.as_ref().map(|sc| sc.size),
+            (ss.config.width, ss.config.height),
+            (x as f32, y as f32),
+            screen,
+        ))
+    }
+
     /// Depth-sort the pending model batch and enqueue it as triangle
     /// commands (painter's order across every mesh of the batch). Batches
     /// with textured draws are then grouped by texture (stable: depth order
@@ -8889,6 +8911,31 @@ fn window_to_screen(
     hit(b, s).map(|p| (p, 1))
 }
 
+/// [`window_to_screen`] for a finger: on a screen it keeps (`screen`), or
+/// picks (the one under it, else the main one), in that screen's pixels even
+/// outside it.
+pub fn window_to_touch(
+    main: (u32, u32),
+    second: Option<(u32, u32)>,
+    surface: (u32, u32),
+    (x, y): (f32, f32),
+    screen: Option<u8>,
+) -> trino_core::TouchPoint {
+    let under = window_to_screen(main, second, surface, x, y).map(|(_, s)| s);
+    let screen = screen.or(under).unwrap_or(0);
+    let (top, below) = present_layout(main, second, surface);
+    let (rect, size, screen) = match (screen, below, second) {
+        (1, Some(b), Some(s)) => (b, s, 1),
+        _ => (top, main, 0),
+    };
+    let (u, v) = ((x - rect.0) / rect.2, (y - rect.1) / rect.3);
+    trino_core::TouchPoint {
+        position: trino_core::Vec2::new(u * size.0 as f32, v * size.1 as f32),
+        screen,
+        inside: (0.0..1.0).contains(&u) && (0.0..1.0).contains(&v),
+    }
+}
+
 /// Inverse of [`present_rect`] for one window pixel.
 #[cfg(test)]
 fn window_to_game(
@@ -8927,6 +8974,64 @@ mod headless_tests {
 #[cfg(test)]
 mod present_tests {
     use super::*;
+
+    /// A finger maps as the pointer does, on wide phones, older screens and
+    /// the usual 16:9, at every pixel scale; in the bars it keeps a position
+    /// outside the picture.
+    #[test]
+    fn a_finger_maps_as_the_pointer_does_on_16_9_20_9_and_4_3() {
+        // 16:9, 20:9 (a phone on its side, in device pixels: CSS size × the
+        // density), 4:3, and a portrait phone (bars above and below).
+        let outputs = [
+            (1920, 1080),
+            (2400, 1080),
+            (800 * 3, 360 * 3),
+            (2048, 1536),
+            (1280, 720),
+            (1080, 2400),
+        ];
+        for out in outputs {
+            for scale in [0, 1, 2, 3] {
+                let (w, h, _) = crate::sim::native_internal(out, scale);
+                let (vx, vy, vw, vh) = present_rect((w, h), out);
+                for (fx, fy) in [(0.0, 0.0), (0.25, 0.75), (0.5, 0.5), (0.999, 0.999)] {
+                    let (x, y) = (vx + fx * vw, vy + fy * vh);
+                    let t = window_to_touch((w, h), None, out, (x, y), None);
+                    let (p, screen) = window_to_screen((w, h), None, out, x, y).unwrap();
+                    assert_eq!(
+                        (t.position, t.screen, t.inside),
+                        (p, screen, true),
+                        "{out:?}"
+                    );
+                    assert!((p.x - fx * w as f32).abs() < 0.5, "{out:?} {scale}: {p:?}");
+                }
+                // Left of the picture and below it: outside, not clamped.
+                let t = window_to_touch((w, h), None, out, (vx - 8.0, vy + vh + 8.0), None);
+                assert!(!t.inside, "{out:?} {scale}");
+                assert!(t.position.x < 0.0 && t.position.y > h as f32, "{t:?}");
+                assert_eq!(window_to_screen((w, h), None, out, vx - 8.0, vy), None);
+            }
+        }
+        // A fixed console picture in a 20:9 window: bars at the sides.
+        let t = window_to_touch((320, 240), None, (2400, 1080), (0.0, 0.0), None);
+        assert!(!t.inside && t.position.x < 0.0, "{t:?}");
+    }
+
+    /// With two screens (the simulated 3DS) a finger keeps the screen it
+    /// landed on when it is dragged across.
+    #[test]
+    fn a_finger_keeps_the_screen_it_landed_on() {
+        let (main, second, out) = ((400, 240), Some((320, 240)), (800, 960));
+        let (top, below) = present_layout(main, second, out);
+        let below = below.unwrap();
+        let at = (below.0 + 10.0, below.1 + 10.0);
+        let landed = window_to_touch(main, second, out, at, None);
+        assert_eq!(landed.screen, 1);
+        let dragged = (top.0 + 10.0, top.1 + 10.0);
+        let t = window_to_touch(main, second, out, dragged, Some(landed.screen));
+        assert_eq!((t.screen, t.inside), (1, false));
+        assert!(t.position.y < 0.0, "{t:?}");
+    }
 
     /// Native pictures on real monitors: a whole-number upscale, the same
     /// in x and y (never stretched), bars only where the aspect is out of

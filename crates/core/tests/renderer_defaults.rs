@@ -100,6 +100,26 @@ fn provided_renderer_methods_are_harmless_defaults() {
     dyn_r.fill_rect(Rect::new(0.0, 0.0, 10.0, 10.0), Color::WHITE);
     dyn_r.draw_text(FontId(3), Vec2::ZERO, "hello", &TextParams::DEFAULT);
     assert_eq!(dyn_r.measure_text(FontId(3), "hello", 2.0), Vec2::ZERO);
+    // Glyph text and the scissor (#196): a backend that has none
+    // hands out no glyphs, draws the plain text and clips nothing.
+    dyn_r.text_glyphs(
+        FontId(3),
+        Vec2::ZERO,
+        "hello",
+        &TextParams::DEFAULT,
+        &mut |_| panic!("no glyph table"),
+    );
+    dyn_r.draw_text_fx(
+        FontId(3),
+        Vec2::ZERO,
+        "hello",
+        &TextParams::DEFAULT,
+        &trino_core::TextFx::DEFAULT,
+        &mut |_| panic!("no glyph is posed"),
+    );
+    dyn_r.set_scissor(Some(Rect::new(0.0, 0.0, 4.0, 4.0)));
+    assert_eq!(dyn_r.scissor(), None);
+    dyn_r.set_scissor(None);
     assert_eq!(dyn_r.second_screen(), None);
     dyn_r.set_screen(1);
     dyn_r.end_frame();

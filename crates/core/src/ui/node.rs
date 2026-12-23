@@ -249,7 +249,11 @@ pub enum NodeKind {
     /// Children in rows of `cols` equal columns.
     Grid { cols: u8, gap: (i16, i16) },
     /// A stack that scrolls along `dir`; children outside its box are not
-    /// drawn (2D has no scissor on the consoles), the focus scrolls them in.
+    /// drawn, the focus scrolls them in. A child partly outside is drawn
+    /// clipped where the renderer has a scissor
+    /// ([`crate::Caps::scissor`]) and not at all on the consoles; input and
+    /// [`rect_of_item`](super::UiCore::rect_of_item) treat it as hidden on
+    /// every target.
     Scroll { dir: Dir, gap: i16 },
     /// The first child repeated as many times as the int bound to `bind`
     /// says (at most `max`), stacked along `dir`.

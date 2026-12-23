@@ -4,7 +4,52 @@
 //! Pure code — everything here is unit-testable without a GPU.
 
 use core::ops::Range;
-use trino_core::{SpriteParams, Vec2};
+use trino_core::{Rect, SpriteParams, Vec2};
+
+/// A 2D draw's scissor: the edges `[x0, y0, x1, y1]` in screen pixels,
+/// whole.
+pub type Clip = [i32; 4];
+
+/// `rect`'s edges to the nearest pixel (the edges, not the size: rectangles
+/// that touch stay seamless). A rectangle with no area, a negative size or
+/// a NaN is empty.
+pub fn clip_of(rect: Rect) -> Clip {
+    // The float-to-int cast saturates and maps NaN to 0.
+    let edge = |v: f32| (v + 0.5).floor() as i32;
+    let (x0, y0) = (edge(rect.pos.x), edge(rect.pos.y));
+    [
+        x0,
+        y0,
+        edge(rect.pos.x + rect.size.x).max(x0),
+        edge(rect.pos.y + rect.size.y).max(y0),
+    ]
+}
+
+/// The scissor rectangle `(x, y, width, height)` of a pass whose viewport
+/// has `physical` pixels for a screen of `logical` pixels (a render scale),
+/// cut to the viewport; `None` when nothing is left to draw.
+pub fn scissor_pixels(
+    clip: Option<Clip>,
+    logical: (u32, u32),
+    physical: (u32, u32),
+) -> Option<(u32, u32, u32, u32)> {
+    let Some([x0, y0, x1, y1]) = clip else {
+        return Some((0, 0, physical.0, physical.1));
+    };
+    let map = |v: i32, from: u32, to: u32| {
+        let v = v as f64 * to as f64 / from.max(1) as f64;
+        (v + 0.5).floor().clamp(0.0, to as f64) as u32
+    };
+    let (px0, px1) = (
+        map(x0, logical.0, physical.0),
+        map(x1, logical.0, physical.0),
+    );
+    let (py0, py1) = (
+        map(y0, logical.1, physical.1),
+        map(y1, logical.1, physical.1),
+    );
+    (px1 > px0 && py1 > py0).then(|| (px0, py0, px1 - px0, py1 - py0))
+}
 
 /// One recorded `draw_sprite` call, resolved against the sprite's pixel size.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -16,6 +61,8 @@ pub struct DrawCommand {
     pub uv0: [f32; 2],
     pub uv1: [f32; 2],
     pub tint: [f32; 4],
+    /// The scissor this draw was recorded under.
+    pub clip: Option<Clip>,
 }
 
 /// GPU instance layout. Must match `shaders.wgsl` (`VsIn`) and
@@ -168,8 +215,13 @@ pub const TRI_VERTEX_STRIDE: u64 = core::mem::size_of::<TriVertex>() as u64;
 /// A contiguous stretch of same-pipeline work, in draw order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Segment {
-    /// Sprite instances sharing one texture (one instanced draw call).
-    Sprites { sprite: u32, instances: Range<u32> },
+    /// Sprite instances sharing one texture and scissor (one instanced
+    /// draw call).
+    Sprites {
+        sprite: u32,
+        instances: Range<u32>,
+        clip: Option<Clip>,
+    },
     /// Vertex range into the triangle vertex buffer, one texture.
     Tris {
         first: u32,
@@ -219,6 +271,7 @@ pub fn make_command(
         rotation: params.rotation,
         uv0: [u0, v0],
         uv1: [u1, v1],
+        clip: None,
         tint: [
             params.tint.r as f32 / 255.0,
             params.tint.g as f32 / 255.0,
@@ -249,12 +302,17 @@ pub fn build_segments(commands: &[Cmd]) -> (Vec<Instance>, Vec<Segment>) {
                     tint: cmd.tint,
                 });
                 match segments.last_mut() {
-                    Some(Segment::Sprites { sprite, instances }) if *sprite == cmd.sprite => {
+                    Some(Segment::Sprites {
+                        sprite,
+                        instances,
+                        clip,
+                    }) if *sprite == cmd.sprite && *clip == cmd.clip => {
                         instances.end = index + 1;
                     }
                     _ => segments.push(Segment::Sprites {
                         sprite: cmd.sprite,
                         instances: index..index + 1,
+                        clip: cmd.clip,
                     }),
                 }
             }
@@ -328,15 +386,18 @@ mod tests {
             vec![
                 Segment::Sprites {
                     sprite: 1,
-                    instances: 0..2
+                    instances: 0..2,
+                    clip: None
                 },
                 Segment::Sprites {
                     sprite: 2,
-                    instances: 2..3
+                    instances: 2..3,
+                    clip: None
                 },
                 Segment::Sprites {
                     sprite: 1,
-                    instances: 3..4
+                    instances: 3..4,
+                    clip: None
                 },
             ]
         );
@@ -385,7 +446,8 @@ mod tests {
             vec![
                 Segment::Sprites {
                     sprite: 1,
-                    instances: 0..1
+                    instances: 0..1,
+                    clip: None
                 },
                 Segment::Tris {
                     first: 0,
@@ -395,7 +457,8 @@ mod tests {
                 },
                 Segment::Sprites {
                     sprite: 1,
-                    instances: 1..2
+                    instances: 1..2,
+                    clip: None
                 },
                 Segment::Tris {
                     first: 9,
@@ -417,6 +480,61 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_scissor_change_splits_sprite_runs() {
+        let clipped = |clip| {
+            let Cmd::Sprite(c) = cmd(1) else {
+                unreachable!()
+            };
+            Cmd::Sprite(DrawCommand { clip, ..c })
+        };
+        let a = Some([0, 0, 4, 4]);
+        let (_, segments) = build_segments(&[clipped(None), clipped(a), clipped(a), clipped(None)]);
+        let sprites = |instances, clip| Segment::Sprites {
+            sprite: 1,
+            instances,
+            clip,
+        };
+        assert_eq!(
+            segments,
+            vec![sprites(0..1, None), sprites(1..3, a), sprites(3..4, None)]
+        );
+    }
+
+    #[test]
+    fn a_scissor_rounds_to_edges_and_follows_the_render_scale() {
+        let clip = |x, y, w, h| clip_of(Rect::new(x, y, w, h));
+        assert_eq!(clip(1.0, 2.0, 3.0, 4.0), [1, 2, 4, 6]);
+        // Edges round, so neighbours share one.
+        assert_eq!(clip(0.4, 0.6, 10.2, 1.0), [0, 1, 11, 2]);
+        for empty in [
+            clip(3.0, 3.0, 0.0, 5.0),
+            clip(3.0, 3.0, -2.0, 5.0),
+            clip(f32::NAN, 3.0, 5.0, 5.0),
+        ] {
+            assert!(empty[2] <= empty[0] || empty[3] <= empty[1], "{empty:?}");
+            assert_eq!(scissor_pixels(Some(empty), (64, 64), (64, 64)), None);
+        }
+        let screen = (640, 480);
+        let at = |c, to| scissor_pixels(c, screen, to);
+        assert_eq!(at(None, screen), Some((0, 0, 640, 480)));
+        assert_eq!(
+            at(Some([-10, 470, 30, 999]), screen),
+            Some((0, 470, 30, 10))
+        );
+        assert_eq!(at(Some([700, 0, 800, 10]), screen), None);
+        assert_eq!(
+            at(Some([100, 100, 300, 200]), (320, 240)),
+            Some((50, 50, 100, 50))
+        );
+        assert_eq!(
+            at(Some([10, 10, 20, 20]), (1280, 960)),
+            Some((20, 20, 20, 20))
+        );
+        let huge = clip_of(Rect::new(-1e30, -1e30, f32::INFINITY, f32::INFINITY));
+        assert_eq!(at(Some(huge), screen), Some((0, 0, 640, 480)));
     }
 
     /// GPU draw calls merge into one segment, except water ones: the

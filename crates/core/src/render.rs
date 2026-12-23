@@ -20,6 +20,7 @@
 use crate::caps::Caps;
 use crate::math::{Color, Rect, Vec2, Vec3};
 use crate::math3d::Mat34;
+use crate::text::PlacedGlyph;
 
 /// Handle to a baked sprite/texture. Stable across live reloads: the ID is
 /// derived from the asset's logical path, so a rebake swaps content in place.
@@ -143,6 +144,73 @@ impl TextParams {
 impl Default for TextParams {
     fn default() -> Self {
         Self::DEFAULT
+    }
+}
+
+/// What [`Renderer::draw_text_fx`] does to a whole block of text on top of
+/// [`TextParams`]: turn it and outline it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct TextFx {
+    /// Turns the laid-out block (every line and its alignment), radians,
+    /// clockwise on screen like [`SpriteParams::rotation`].
+    pub rotation: f32,
+    /// The point the block turns about, pixels from the draw position
+    /// (zero: the position [`TextAlign`] aligns around, at the first line's
+    /// top).
+    pub origin: Vec2,
+    pub outline: Option<TextOutline>,
+}
+
+impl TextFx {
+    pub const DEFAULT: TextFx = TextFx {
+        rotation: 0.0,
+        origin: Vec2::ZERO,
+        outline: None,
+    };
+}
+
+impl Default for TextFx {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// A text outline drawn as eight copies of the text, moved `width` screen
+/// pixels up, down, left, right and diagonally, all of them under all of the
+/// text (so one glyph's outline never covers its neighbor). The copies are
+/// tinted `color`, which multiplies the font's texels like any tint: a white
+/// font gives exactly `color`. Its alpha is multiplied by the text tint's, so
+/// fading text fades its outline; the copies overlap, so a translucent
+/// outline is uneven. It costs eight sprites per glyph.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct TextOutline {
+    pub width: f32,
+    pub color: Color,
+}
+
+/// What a [`Renderer::draw_text_fx`] callback changes about one glyph.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct GlyphPose {
+    /// Pixels, in the text's own axes (it turns with [`TextFx::rotation`]).
+    pub offset: Vec2,
+    /// Radians about the glyph's center, added to the block's.
+    pub rotation: f32,
+    /// Multiplies [`TextParams::scale`], about the glyph's center.
+    pub scale: Vec2,
+}
+
+impl GlyphPose {
+    /// The glyph where the layout put it.
+    pub const IDENTITY: GlyphPose = GlyphPose {
+        offset: Vec2::ZERO,
+        rotation: 0.0,
+        scale: Vec2::ONE,
+    };
+}
+
+impl Default for GlyphPose {
+    fn default() -> Self {
+        Self::IDENTITY
     }
 }
 
@@ -1129,6 +1197,71 @@ pub trait Renderer {
     /// Size in pixels `text` would cover at `scale` (zero for unknown fonts).
     fn measure_text(&self, _font: FontId, _text: &str, _scale: f32) -> Vec2 {
         Vec2::ZERO
+    }
+
+    /// Hand `emit` every glyph [`draw_text`](Self::draw_text) would draw, in
+    /// string order, where it would draw it ([`PlacedGlyph`]): for a game
+    /// that keeps them (in its own array) or places its own art by them.
+    /// Nothing is drawn or allocated. No glyphs for an unknown font, nor
+    /// without [`Caps::text_effects`] (the consoles).
+    fn text_glyphs(
+        &self,
+        _font: FontId,
+        _pos: Vec2,
+        _text: &str,
+        _params: &TextParams,
+        _emit: &mut dyn FnMut(&PlacedGlyph),
+    ) {
+    }
+
+    /// [`draw_text`](Self::draw_text) with the whole block turned and
+    /// outlined ([`TextFx`]) and each glyph moved, turned and scaled by
+    /// `glyph`'s answer ([`GlyphPose`]). With an outline, `glyph` is asked
+    /// once per copy (nine times a glyph), so it must answer by the glyph
+    /// alone. [`TextFx::DEFAULT`] with [`GlyphPose::IDENTITY`] draws exactly
+    /// what `draw_text` draws. Without [`Caps::text_effects`] (the consoles,
+    /// the default) `fx` and `glyph` are ignored: the plain text is drawn.
+    fn draw_text_fx(
+        &mut self,
+        font: FontId,
+        pos: Vec2,
+        text: &str,
+        params: &TextParams,
+        _fx: &TextFx,
+        _glyph: &mut dyn FnMut(&PlacedGlyph) -> GlyphPose,
+    ) {
+        self.draw_text(font, pos, text, params);
+    }
+
+    /// Clip the 2D draws that follow ([`draw_sprite`](Self::draw_sprite),
+    /// [`draw_text`](Self::draw_text), [`draw_text_fx`](Self::draw_text_fx)
+    /// and [`fill_rect`](Self::fill_rect)) to `rect`, in screen
+    /// pixels like their positions; `None` lifts it. A rectangle with no
+    /// area (or off the screen) draws nothing. 3D (models, billboards,
+    /// meshes) is not clipped.
+    ///
+    /// It **replaces** the current rectangle, it does not stack. To nest,
+    /// intersect with the outer one and put that back afterwards:
+    ///
+    /// ```
+    /// # use trino_core::{Rect, Renderer};
+    /// # fn panel(r: &mut dyn Renderer, inner: Rect) {
+    /// let outer = r.scissor();
+    /// r.set_scissor(Some(outer.map_or(inner, |o| o.intersection(&inner))));
+    /// // ... the panel's draws ...
+    /// r.set_scissor(outer);
+    /// # }
+    /// ```
+    ///
+    /// Cleared by `begin_frame`, `begin_target`, `end_target` and a switch
+    /// of screen. Ignored without [`Caps::scissor`] (the consoles, the
+    /// default): the draws that follow are not clipped.
+    fn set_scissor(&mut self, _rect: Option<Rect>) {}
+
+    /// The rectangle [`set_scissor`](Self::set_scissor) holds (`None` also
+    /// where it is ignored).
+    fn scissor(&self) -> Option<Rect> {
+        None
     }
 
     /// Counters of the last finished frame (see [`FrameStats`]).

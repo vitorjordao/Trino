@@ -262,7 +262,9 @@ file = "scenes/level1.scene.ron"   # path from the PROJECT ROOT; bakes to a TSCN
 
 - **Fonts**: code uses `renderer.draw_text(FontId::from_path("fonts/hud"), pos, "TEXT",
   &TextParams::DEFAULT)` and formats numbers with `TextBuf<N>` (no alloc). The atlas
-  is a sprite (CI4 on N64). Missing characters draw as `?`.
+  is a sprite (CI4 on N64). Missing characters draw as `?`. Titles with tilted or
+  outlined letters: `draw_text_fx` with a `TextFx` and a `GlyphPose` per glyph (PC and
+  Web; the consoles draw the plain text, `Caps::text_effects`).
 - **Blobs**: they are `'static`, read once at load.
 - **Baked scenes**: load with `BakedScene::parse(platform.blob(BlobId::from_path("scenes/level1"))?)`
   (see `scene-authoring`).

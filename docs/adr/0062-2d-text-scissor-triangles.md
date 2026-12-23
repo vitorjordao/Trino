@@ -1,0 +1,67 @@
+# ADR 0062: per-glyph text and a 2D scissor
+
+Status: accepted (December 2026). Issue #196. No format changes: four defaulted `Renderer`
+methods, two `Caps` fields and a few plain types, so the game-api version stays (a new method
+with a default does not change the dylib's ABI). The number of this ADR may change if another
+PR takes it first.
+
+## Context
+
+2D was sprites, rectangles and whole strings. A title whose letters tilt and bounce and a
+list that scrolls inside a frame had no path: a game could not reach the glyph table and
+nothing clipped.
+
+## Decisions
+
+### 1. Glyphs are handed out, not allocated
+
+`trino_core::text::place` walks a string like the layout does and calls a closure with one
+`PlacedGlyph` each: character, atlas region, position, size, advance, and its index, line, word
+and the line's word count (what spreading the space between words needs). No list, no alloc.
+`Renderer::text_glyphs` does it with a renderer's font.
+
+`draw_text_fx` draws that text with a `TextFx` (turn the block about an origin, outline) and a
+closure that returns each glyph's `GlyphPose` (offset, turn, scale about its center). It is a
+separate method with a separate struct: `TextParams` keeps its three fields, so existing
+struct literals compile and `draw_text`, and the console code behind it, are untouched.
+`place` repeats the layout walk instead of extending it for the same reason; a test holds the
+two to the same positions.
+
+### 2. The outline is eight offset copies
+
+Every glyph is drawn eight times, moved by the width in the eight directions, all copies under
+all letters so an outline never covers a neighbor. It needs no second atlas and no shader, works
+on any bitmap font, and costs eight more sprites per glyph. A thick outline on a thin font shows
+the eight steps; a distance-field atlas would fix that and is a different feature.
+
+### 3. The scissor replaces, it does not stack
+
+`set_scissor(Some(rect))` sets the rectangle every following 2D draw is cut to; `None` lifts it.
+A nested clip is the caller's: read `scissor()`, set the `Rect::intersection`, put the old one
+back. A stack would need storage in every backend and an answer for unbalanced pops. It is
+cleared at `begin_frame`, when a render target opens or closes and on a screen switch. The 3D is
+not clipped. The PC and the Web record the rectangle with each draw and map it to the pass's
+pixels, so it holds under a render scale.
+
+`Scroll` now draws a partly visible child under a scissor, on the renderers that take it. Input
+and `rect_of_item` still treat that child as hidden: a row a player can half see but not click
+is the lesser surprise than a hit box outside the frame.
+
+### 4. The consoles declare it instead
+
+`Caps::text_effects` and `scissor` are true on the PC and the Web and false on
+the N64 and the 3DS (and on the PC's console profiles, which must draw like the console). There
+`draw_text_fx` draws the plain text and the scissor is ignored.
+
+Both consoles have the hardware (a scissor register, rotated sprites). It is not
+wired because on a 4 MB N64 code is memory and the image is at the limit (issue #210): the
+console path had to cost as little as possible. The scroll clipping is compiled out of the
+console builds for the same reason.
+
+## Consequences
+
+- A game asks `Caps` before building a layout that depends on clipping.
+- A renderer that wraps another must forward the four methods, or the wrapped one draws plain
+  text and clips nothing (`Scroll` checks that the scissor was taken before drawing a row it
+  would have to cut).
+- Follow-up: the console backends (BACKLOG).

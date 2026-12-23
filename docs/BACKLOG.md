@@ -125,8 +125,12 @@ shipping a 3D game first**, then by cost:
     high-contrast themes (#60)~~: **done** (ADR 0027).
   - The interface scale on the Graphics page (`DisplaySettings::ui_scale` is stored and
     applied, but only a game's own options page sets it).
-  - A scissor for partly visible children in a `Scroll` (2D has none on the consoles, so
-    a child is drawn whole or not at all).
+  - ~~A scissor for partly visible children in a `Scroll`~~: **done** on the PC and the
+    Web (ADR 0062). The consoles still draw a child whole or not at all, and a partly
+    visible child takes no pointer input on any target.
+- **2D text effects and scissor on the consoles (#196, ADR 0062)** (M). The hardware
+  has a scissor and rotated sprites; nothing wires them up yet, because the N64 code is
+  at the 4 MB limit (#210).
 - **Localization follow-ups (#59, ADR 0026)** (S–M each).
   - Plan & Party (another repository) on the engine's tables: its `pnp8` glyph set
     becomes `chars = "auto"` + `extra_chars`, its `i18n.rs` a `Localizer`.

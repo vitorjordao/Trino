@@ -67,6 +67,13 @@ pub fn engine_checks(
     if fill_rect(renderer)? {
         platform.log("TRINO_STEP:fill rect probed\n");
     }
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    {
+        platform.log("TRINO_STEP:draw 2d\n");
+        if draw_2d(renderer)? {
+            platform.log("TRINO_STEP:draw 2d probed the scissor\n");
+        }
+    }
     platform.log("TRINO_STEP:ui layout\n");
     if ui_layout(renderer, platform)? {
         platform.log("TRINO_STEP:ui layout probed focus, pad and touch\n");
@@ -1057,6 +1064,58 @@ pub fn fill_rect(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
         let close = |a: u8, b: u8| (a as i32 - b as i32).abs() <= 40;
         if !(close(got.r, want[0]) && close(got.g, want[1]) && close(got.b, want[2])) {
             return Err("fill_rect: wrong color (opaque, blended or outside)");
+        }
+    }
+    Ok(true)
+}
+
+/// Glyph access and `set_scissor`: a rectangle half outside the scissor,
+/// cut where the target has one, whole where its caps refuse it.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn draw_2d(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    use trino_core::{GlyphPose, TextFx};
+    let caps = *renderer.caps();
+    let (w, h) = (caps.screen_width as f32, caps.screen_height as f32);
+    let mut glyphs = 0;
+    renderer.text_glyphs(FONT, Vec2::ZERO, "ab c", &TextParams::DEFAULT, &mut |_| {
+        glyphs += 1
+    });
+    if glyphs != if caps.text_effects { 3 } else { 0 } {
+        return Err("draw 2d: text_glyphs does not match the caps");
+    }
+    for _ in 0..3 {
+        renderer.begin_frame(Color::BLACK);
+        renderer.set_scissor(Some(Rect::new(0.0, 0.0, w * 0.5, h)));
+        if renderer.scissor().is_some() != caps.scissor {
+            return Err("draw 2d: the scissor does not match the caps");
+        }
+        renderer.fill_rect(
+            Rect::new(w * 0.25, h * 0.25, w * 0.5, h * 0.25),
+            Color::rgb(255, 0, 0),
+        );
+        renderer.set_scissor(None);
+        renderer.draw_text_fx(
+            FONT,
+            Vec2::new(w * 0.6, h * 0.8),
+            "tilt",
+            &TextParams::DEFAULT,
+            &TextFx::DEFAULT,
+            &mut |_| GlyphPose {
+                rotation: 0.1,
+                ..GlyphPose::IDENTITY
+            },
+        );
+        renderer.end_frame();
+    }
+    let black = [0, 0, 0];
+    let past = if caps.scissor { black } else { [255, 0, 0] };
+    for ((x, y), want) in [((0.35, 0.35), [255, 0, 0]), ((0.65, 0.35), past)] {
+        let Some(got) = renderer.read_pixel((w * x) as u32, (h * y) as u32) else {
+            return Ok(false);
+        };
+        let close = |a: u8, b: u8| (a as i32 - b as i32).abs() <= 40;
+        if !(close(got.r, want[0]) && close(got.g, want[1]) && close(got.b, want[2])) {
+            return Err("draw 2d: wrong color (scissor)");
         }
     }
     Ok(true)

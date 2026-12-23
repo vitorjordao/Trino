@@ -155,8 +155,9 @@ pub use quality::{
 };
 pub use render::{
     AnimBlend, AnimRef, BillboardParams, Blend, ClipId, DetailTexture, FontId, FrameStats,
-    Instance, Material, MaterialId, ModelId, ModelParams, Palette, Renderer, Screen, Shading,
-    SpriteId, SpriteParams, SubmeshSurface, TexFilter, TextAlign, TextParams, Transform3,
+    GlyphPose, Instance, Material, MaterialId, ModelId, ModelParams, Palette, Renderer, Screen,
+    Shading, SpriteId, SpriteParams, SubmeshSurface, TexFilter, TextAlign, TextFx, TextOutline,
+    TextParams, Transform3,
 };
 pub use render3d::{
     Camera3, ClipInfo, DEFAULT_LIGHT, Fog, Light, MAX_CONSOLE_WEIGHTS, MAX_JOINTS, MAX_JOINTS_WIDE,
@@ -189,7 +190,7 @@ pub use stereo::{
     StereoStats,
 };
 pub use target::RenderTarget;
-pub use text::{BitmapFont, GlyphIndex, TextBuf};
+pub use text::{BitmapFont, GlyphIndex, PlacedGlyph, TextBuf};
 pub use threads::ThreadSetting;
 pub use tilemap::{TILE_SIZE, Tilemap, TilemapError};
 pub use ui::{Insets, Slots, Ui, UiCore, UiEnv, UiEvent, UiEvents, UiScreen, UiStats};

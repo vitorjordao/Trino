@@ -762,7 +762,7 @@ impl Solver<'_, '_, '_> {
                         content.size.y,
                     ),
                 };
-                let inner = clip.map_or(content, |c| intersect(&c, &content));
+                let inner = clip.map_or(content, |c| c.intersection(&content));
                 let used = self.stack(
                     i,
                     item,
@@ -1135,14 +1135,6 @@ fn cross_size(n: &UiNode<'_>, dir: Dir) -> Size {
         Dir::Horizontal => n.size.1,
         Dir::Vertical => n.size.0,
     }
-}
-
-fn intersect(a: &Rect, b: &Rect) -> Rect {
-    let x0 = a.pos.x.max(b.pos.x);
-    let y0 = a.pos.y.max(b.pos.y);
-    let x1 = (a.pos.x + a.size.x).min(b.pos.x + b.size.x);
-    let y1 = (a.pos.y + a.size.y).min(b.pos.y + b.size.y);
-    Rect::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
 }
 
 pub(super) fn abs(v: f32) -> f32 {

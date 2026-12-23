@@ -43,10 +43,10 @@ use trino_core::render3d::{
 };
 use trino_core::{
     AmbientOcclusion, AoSetting, AoTier, Caps, Color, DynamicMesh, FontId, FrameLimit, FrameStats,
-    Instance, LightList, LightTier, LocalLight, Mat34, Material, ModelId, ModelParams, Palette,
-    QualitySettings, Renderer, Ripple, Screen, ShadowFrame, ShadowPlane, ShadowSetting,
-    ShadowSettings, ShadowTier, SpriteId, SpriteParams, TexFilter, TextParams, Transform3, Vec2,
-    WaterState, WaterTier,
+    GlyphPose, Instance, LightList, LightTier, LocalLight, Mat34, Material, ModelId, ModelParams,
+    Palette, QualitySettings, Renderer, Ripple, Screen, ShadowFrame, ShadowPlane, ShadowSetting,
+    ShadowSettings, ShadowTier, SpriteId, SpriteParams, TexFilter, TextFx, TextParams, Transform3,
+    Vec2, WaterState, WaterTier,
 };
 
 use crate::sim::SimProfile;
@@ -406,6 +406,8 @@ pub struct PcRenderer {
     /// The depth target itself: copied for the water's depth foam.
     depth_tex: wgpu::Texture,
     sprite_pipeline: wgpu::RenderPipeline,
+    /// [`Renderer::set_scissor`]'s rectangle, screen pixels.
+    scissor: Option<trino_core::Rect>,
     tri_pipeline: wgpu::RenderPipeline,
     /// Same as `tri_pipeline` with clamped 3-point sampling (billboards).
     tri_clamp_pipeline: wgpu::RenderPipeline,
@@ -2661,6 +2663,7 @@ impl PcRenderer {
             depth_view,
             depth_tex,
             sprite_pipeline,
+            scissor: None,
             tri_pipeline,
             tri_clamp_pipeline,
             lit_pipeline,
@@ -3998,6 +4001,7 @@ impl PcRenderer {
     fn clear_top_lists(&mut self) {
         self.commands.clear();
         self.tri_verts.clear();
+        self.scissor = None;
         self.pending_tris.clear();
         self.pending_tex.clear();
         self.pending_add.clear();
@@ -6617,9 +6621,39 @@ impl PcRenderer {
             }
         }
         pass.set_bind_group(0, globals_bg, &[]);
+        // The screen's pixels and the pass's (they differ under a render
+        // scale), for the 2D draws' scissors.
+        let (logical, physical) = match (dest, &self.second, &self.scene) {
+            (Dest::Target(id), _, _) => self
+                .targets
+                .get(&id)
+                .map_or((self.internal_size, self.internal_size), |t| {
+                    (t.size, t.size)
+                }),
+            (Dest::Second, Some(sc), _) => (sc.size, sc.size),
+            (Dest::Main, _, Some(t)) if scene => (self.internal_size, t.size),
+            _ => (self.internal_size, self.internal_size),
+        };
+        // The scissor the pass is under: none at its start.
+        let mut clipped: batch::Clip = [0; 4];
+        let mut is_clipped = false;
         for segment in segments {
+            let clip = match segment {
+                Segment::Sprites { clip, .. } => *clip,
+                Segment::Tris { .. } | Segment::Meshes { .. } => None,
+            };
+            if clip != is_clipped.then_some(clipped) {
+                let Some((x, y, w, h)) = batch::scissor_pixels(clip, logical, physical) else {
+                    continue;
+                };
+                pass.set_scissor_rect(x, y, w, h);
+                is_clipped = clip.is_some();
+                clipped = clip.unwrap_or_default();
+            }
             match segment {
-                Segment::Sprites { sprite, instances } => {
+                Segment::Sprites {
+                    sprite, instances, ..
+                } => {
                     if let Some(entry) = self.sprites.get(sprite) {
                         pass.set_pipeline(pipes[0]);
                         bind(0);
@@ -7098,6 +7132,7 @@ impl Renderer for PcRenderer {
         self.target = None;
         self.commands.clear();
         self.tri_verts.clear();
+        self.scissor = None;
         self.pending_tris.clear();
         self.pending_tex.clear();
         self.pending_add.clear();
@@ -7151,6 +7186,7 @@ impl Renderer for PcRenderer {
         }
         self.ensure_target(target);
         self.target = Some((target.sprite.0, clear));
+        self.scissor = None;
         true
     }
 
@@ -7167,6 +7203,7 @@ impl Renderer for PcRenderer {
         self.main_cmds += cmds;
         self.main_tris += tris;
         self.target = None;
+        self.scissor = None;
         self.frame_stats.targets += 1;
     }
 
@@ -7187,7 +7224,8 @@ impl Renderer for PcRenderer {
             self.frame_stats.not_loaded += 1;
             return;
         };
-        let cmd = make_command(sprite.0, pos, entry.size, params);
+        let mut cmd = make_command(sprite.0, pos, entry.size, params);
+        cmd.clip = clip_at(self.scissor, self.stereo.shift_2d());
         // Texture pressure at the profile's texel size: what a console
         // must stream into texture memory for this draw (the region only —
         // sub-rect blits load just that on N64/3DS).
@@ -7247,8 +7285,10 @@ impl Renderer for PcRenderer {
         };
         if self.screen == 0 {
             let (w, h) = (self.internal_size.0 as f32, self.internal_size.1 as f32);
-            let cw = (rect.pos.x + rect.size.x).min(w) - rect.pos.x.max(0.0);
-            let ch = (rect.pos.y + rect.size.y).min(h) - rect.pos.y.max(0.0);
+            // What of it can show: the scissor bounds a flash too.
+            let seen = self.scissor.map_or(rect, |s| rect.intersection(&s));
+            let cw = (seen.pos.x + seen.size.x).min(w) - seen.pos.x.max(0.0);
+            let ch = (seen.pos.y + seen.size.y).min(h) - seen.pos.y.max(0.0);
             let coverage = (cw.max(0.0) * ch.max(0.0)) / (w * h).max(1.0);
             if coverage >= 0.25 {
                 self.flash_level = self
@@ -7260,8 +7300,64 @@ impl Renderer for PcRenderer {
         // The shader's flat-color sentinel (fs_sprite).
         cmd.uv0 = [-2.0, -2.0];
         cmd.uv1 = [-2.0, -2.0];
+        cmd.clip = clip_at(self.scissor, self.stereo.shift_2d());
         self.frame_stats.sprites += 1;
         self.commands.push(Cmd::Sprite(cmd));
+    }
+
+    fn set_scissor(&mut self, rect: Option<trino_core::Rect>) {
+        // Never recorded for stereo: the only stereo profile (the 3DS's)
+        // has no scissor.
+        if self.caps.scissor {
+            self.scissor = rect;
+        }
+    }
+
+    fn scissor(&self) -> Option<trino_core::Rect> {
+        self.scissor
+    }
+
+    fn text_glyphs(
+        &self,
+        font: FontId,
+        pos: Vec2,
+        text: &str,
+        params: &TextParams,
+        emit: &mut dyn FnMut(&trino_core::PlacedGlyph),
+    ) {
+        if let (true, Some(entry)) = (self.caps.text_effects, self.fonts.get(&font.0)) {
+            trino_core::text::place(&entry.font(), pos, text, params, emit);
+        }
+    }
+
+    fn draw_text_fx(
+        &mut self,
+        font: FontId,
+        pos: Vec2,
+        text: &str,
+        params: &TextParams,
+        fx: &TextFx,
+        glyph: &mut dyn FnMut(&trino_core::PlacedGlyph) -> GlyphPose,
+    ) {
+        if !self.caps.text_effects {
+            self.draw_text(font, pos, text, params);
+            return;
+        }
+        let Some(entry) = self.fonts.get(&font.0).cloned() else {
+            self.frame_stats.not_loaded += 1;
+            return;
+        };
+        // One `draw_sprite` per glyph copy, so scissor and order apply.
+        trino_core::text::draw_fx(
+            self,
+            trino_core::text::atlas_of(font),
+            &entry.font(),
+            pos,
+            text,
+            params,
+            fx,
+            glyph,
+        );
     }
 
     fn set_camera(&mut self, camera: &Camera3) {
@@ -8200,6 +8296,7 @@ impl Renderer for PcRenderer {
                 self.main_tris += tris;
             }
             self.screen = 1;
+            self.scissor = None;
         }
     }
 
@@ -8512,6 +8609,17 @@ fn unpad_rows(data: &[u8], size: (u32, u32), padded: u32) -> Vec<u8> {
 /// The texel `fill_rect` stretches (a handle no asset path hashes to in
 /// practice: fnv1a of a reserved name).
 const FILL_SPRITE: SpriteId = SpriteId::from_path("\0trino/fill");
+
+/// The scissor a 2D draw is recorded under, moved with the draw (stereo's
+/// layer depth shifts 2D sideways).
+fn clip_at(scissor: Option<trino_core::Rect>, shift: f32) -> Option<batch::Clip> {
+    scissor.map(|r| {
+        batch::clip_of(trino_core::Rect {
+            pos: Vec2::new(r.pos.x + shift, r.pos.y),
+            size: r.size,
+        })
+    })
+}
 
 /// A caster of the Map tier: what the light pass draws of it.
 struct MapCaster {

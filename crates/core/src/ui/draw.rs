@@ -94,6 +94,11 @@ fn push_int<const L: usize>(buf: &mut TextBuf<L>, v: i32) {
 /// Most lines a wrapped text draws.
 const MAX_LINES: usize = 16;
 
+/// Whether this build can clip a scroll box's partly visible rows. The
+/// consoles have no scissor ([`crate::Caps::scissor`]), so the code is not
+/// built into them (on the N64 code is RAM).
+const CLIPS: bool = cfg!(not(any(target_os = "none", target_os = "horizon")));
+
 /// Colors and state of a control this frame.
 struct Look {
     fill: Option<Color>,
@@ -179,8 +184,29 @@ impl UiCore<[SlotData]> {
         let mut depth = 0i8;
         for i in 0..self.count {
             let slot = self.per[i].slot;
-            if slot.on != which || self.hidden(i) {
+            if slot.on != which {
                 continue;
+            }
+            // Scrolled partly out of its box: drawn under a scissor where
+            // the renderer takes one, else not at all.
+            let mut restore = None;
+            if self.hidden(i) {
+                if !CLIPS {
+                    continue;
+                }
+                let Some(clip) = self.partly_shown(screen, i) else {
+                    continue;
+                };
+                let outer = r.scissor();
+                let clip = outer.map_or(clip, |o| o.intersection(&clip));
+                r.set_scissor(Some(clip));
+                // A console, or a renderer that wraps another without
+                // passing the scissor on, would draw the whole row.
+                if r.scissor() != Some(clip) {
+                    r.set_scissor(outer);
+                    continue;
+                }
+                restore = Some(outer);
             }
             if slot.depth != depth {
                 depth = slot.depth;
@@ -388,10 +414,40 @@ impl UiCore<[SlotData]> {
             if icons && let Some(icon) = n.cvd_icon {
                 self.cvd_icon(r, rect, icon, scale);
             }
+            if let Some(outer) = restore {
+                r.set_scissor(outer);
+            }
         }
         if depth != 0 {
             r.set_layer_depth(crate::stereo::LayerDepth::SCREEN);
         }
+    }
+
+    /// What of hidden slot `i` shows: the content boxes of the scroll boxes
+    /// around it, intersected, when it meets them. `None` for a slot outside
+    /// every scroll box, outside its boxes, or holding a model (3D is not
+    /// clipped).
+    fn partly_shown(&self, screen: &UiScreen<'_>, i: usize) -> Option<Rect> {
+        let slot = self.per[i].slot;
+        if matches!(
+            screen.node(slot.node as usize).kind,
+            NodeKind::Model3d { .. }
+        ) {
+            return None;
+        }
+        let scale = self.frames[slot.on.index() as usize].scale;
+        let mut clip: Option<Rect> = None;
+        let mut at = slot.parent;
+        while at != super::NONE {
+            let up = &self.per[at as usize];
+            let n = screen.node(up.slot.node as usize);
+            if matches!(n.kind, NodeKind::Scroll { .. }) {
+                let content = inset_px(up.rect, &n, scale);
+                clip = Some(clip.map_or(content, |c| c.intersection(&content)));
+            }
+            at = up.slot.parent;
+        }
+        clip.filter(|c| c.intersects(&self.per[i].rect) && c.size.x > 0.0 && c.size.y > 0.0)
     }
 
     /// A node's color-vision icon: at the layout's scale (smaller if the

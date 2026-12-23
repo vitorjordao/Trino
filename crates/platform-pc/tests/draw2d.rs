@@ -1,0 +1,582 @@
+//! Per-glyph text and the scissor on the PC renderer (issue
+//! #196): a tilted, outlined title against its golden
+//! (`tests/golden/pc/title_tilted_outline.png`, `cargo xtask test --bless`),
+//! nothing drawn outside a scissor (also under a render scale, MSAA and a
+//! render target), and the console profiles drawing what the consoles draw.
+//!
+//! GPU-gated like the goldens: no adapter = skip, unless
+//! `TRINO_REQUIRE_GPU` is set.
+
+mod common;
+
+use std::path::PathBuf;
+
+use common::*;
+use trino_core::render3d::{Camera3, DEFAULT_LIGHT};
+use trino_core::{
+    Color, FontId, GlyphPose, Material, ModelParams, Rect, RenderTarget, Renderer, SpriteParams,
+    StereoSettings, TextAlign, TextFx, TextOutline, TextParams, Transform3, Vec2, Vec3,
+};
+use trino_platform_pc::{PcRenderer, SimProfile, StereoView};
+
+const CLEAR: Color = Color::rgb(24, 26, 40);
+const WHITE_TEXT: TextParams = TextParams::DEFAULT;
+
+/// One GPU test at a time in this binary (see `local_lights.rs`).
+static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn gpu() -> std::sync::MutexGuard<'static, ()> {
+    GPU.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A renderer with the fixture project's assets.
+fn fixture(profile: SimProfile) -> Option<PcRenderer> {
+    let mut r = headless(profile)?;
+    let dir = tempfile::tempdir().unwrap();
+    upload(&bake_project(dir.path()), &mut r, None);
+    Some(r)
+}
+
+fn frame(r: &mut PcRenderer, draw: impl FnOnce(&mut PcRenderer)) -> Vec<u8> {
+    r.begin_frame(CLEAR);
+    draw(r);
+    r.end_frame();
+    r.read_offscreen()
+}
+
+fn rgb(c: Color) -> [u8; 3] {
+    [c.r, c.g, c.b]
+}
+
+fn tilt(g: &trino_core::PlacedGlyph) -> GlyphPose {
+    GlyphPose {
+        rotation: 6.0_f32.to_radians() * if g.index.is_multiple_of(2) { -1.0 } else { 1.0 },
+        offset: Vec2::new(
+            (g.word as f32 - (g.line_words - 1) as f32 * 0.5) * 24.0,
+            0.0,
+        ),
+        ..GlyphPose::IDENTITY
+    }
+}
+
+/// A title in the engine's pixel font, each letter tilted ±6°, the words
+/// spread, outlined; a second line turned as a block.
+#[test]
+fn a_tilted_outlined_title_matches_its_golden() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (root, out) = (dir.path().join("assets"), dir.path().join("baked"));
+    std::fs::create_dir_all(root.join("shared/fonts")).unwrap();
+    std::fs::write(
+        root.join("manifest.toml"),
+        "version = 1\n[fonts.title]\nfile = \"fonts/title.png\"\ncell = [6, 10]\n",
+    )
+    .unwrap();
+    std::fs::copy(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/shared/fonts/trino5x7.png"),
+        root.join("shared/fonts/title.png"),
+    )
+    .unwrap();
+    trino_asset_pipeline::bake_all(&root, trino_asset_pipeline::Platform::Pc, &out).unwrap();
+    upload(
+        &trino_asset_pipeline::load_dir(&out, None).unwrap(),
+        &mut r,
+        None,
+    );
+    let font = FontId::from_path("fonts/title");
+
+    let big = TextParams {
+        scale: 8.0,
+        tint: Color::rgb(255, 210, 40),
+        align: TextAlign::Center,
+    };
+    let outline = TextOutline {
+        width: 4.0,
+        color: Color::rgb(160, 20, 30),
+    };
+    let got = frame(&mut r, |r| {
+        let fx = TextFx {
+            outline: Some(outline),
+            ..TextFx::DEFAULT
+        };
+        r.draw_text_fx(
+            font,
+            Vec2::new(320.0, 110.0),
+            "BIG TITLE!",
+            &big,
+            &fx,
+            &mut tilt,
+        );
+        let small = TextParams { scale: 4.0, ..big };
+        let block = TextFx {
+            rotation: -12.0_f32.to_radians(),
+            origin: Vec2::new(0.0, 40.0),
+            ..fx
+        };
+        r.draw_text_fx(
+            font,
+            Vec2::new(320.0, 270.0),
+            "a turned block,\ntwo lines of it",
+            &small,
+            &block,
+            &mut |_| GlyphPose::IDENTITY,
+        );
+    });
+    assert_golden("title_tilted_outline", &got, r.internal_size());
+}
+
+fn golden_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/golden/pc")
+}
+
+/// Turned texels land on either side of an edge by the driver's rounding:
+/// up to 0.5% of the pixels may differ.
+fn assert_golden(name: &str, rgba: &[u8], (w, h): (u32, u32)) {
+    let path = golden_dir().join(format!("{name}.png"));
+    if std::env::var("TRINO_BLESS").is_ok() {
+        write_png(&path, w, h, rgba);
+        return;
+    }
+    let file = std::fs::File::open(&path)
+        .unwrap_or_else(|e| panic!("{}: {e} (cargo xtask test --bless)", path.display()));
+    let mut reader = png::Decoder::new(std::io::BufReader::new(file))
+        .read_info()
+        .unwrap();
+    let mut want = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut want).unwrap();
+    assert_eq!((info.width, info.height), (w, h), "{name}: size");
+    let far = differing(rgba, &want, 2);
+    if far * 200 > (w * h) as usize {
+        let actual = golden_dir().join("actual").join(format!("{name}.png"));
+        write_png(&actual, w, h, rgba);
+        panic!(
+            "{name}: {far} pixels differ from the golden; see {}",
+            actual.display()
+        );
+    }
+}
+
+fn differing(a: &[u8], b: &[u8], tolerance: u8) -> usize {
+    a.as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.as_chunks::<4>().0)
+        .filter(|(a, b)| (0..3).any(|c| a[c].abs_diff(b[c]) > tolerance))
+        .count()
+}
+
+#[test]
+fn default_fx_is_draw_text_and_consoles_ignore_the_new_calls() {
+    let _gpu = gpu();
+    for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
+        let Some(mut r) = fixture(profile) else {
+            return;
+        };
+        let params = TextParams {
+            scale: 3.0,
+            tint: Color::rgb(0, 255, 0),
+            align: TextAlign::Center,
+        };
+        let at = Vec2::new(100.0, 40.0);
+        let plain = frame(&mut r, |r| r.draw_text(font(), at, "AB?\nBA", &params));
+        let fx = frame(&mut r, |r| {
+            r.draw_text_fx(
+                font(),
+                at,
+                "AB?\nBA",
+                &params,
+                &TextFx::DEFAULT,
+                &mut |_| GlyphPose::IDENTITY,
+            )
+        });
+        assert_eq!(plain, fx, "{profile:?}: default fx");
+
+        let caps = *r.caps();
+        let native = profile == SimProfile::Native;
+        assert_eq!((caps.text_effects, caps.scissor), (native, native));
+        let mut glyphs = 0;
+        r.text_glyphs(font(), at, "AB?", &params, &mut |_| glyphs += 1);
+        assert_eq!(glyphs, if native { 3 } else { 0 }, "{profile:?}");
+        if native {
+            continue;
+        }
+        // A console profile: the fx and the scissor change no pixel.
+        let ignored = frame(&mut r, |r| {
+            r.set_scissor(Some(Rect::new(0.0, 0.0, 1.0, 1.0)));
+            assert_eq!(r.scissor(), None);
+            let fx = TextFx {
+                rotation: 0.5,
+                outline: Some(TextOutline {
+                    width: 3.0,
+                    color: Color::rgb(255, 0, 0),
+                }),
+                ..TextFx::DEFAULT
+            };
+            r.draw_text_fx(font(), at, "AB?\nBA", &params, &fx, &mut |g| tilt(g));
+        });
+        assert_eq!(plain, ignored, "{profile:?}: ignored");
+    }
+}
+
+#[test]
+fn the_outline_surrounds_the_glyphs_and_never_covers_a_neighbor() {
+    let _gpu = gpu();
+    let Some(mut r) = fixture(SimProfile::Native) else {
+        return;
+    };
+    // The fixture's glyphs are 3x6 blocks advancing 4: at x4, 12x24 blocks
+    // at x = 100 and 116, 4 px apart.
+    let params = TextParams {
+        scale: 4.0,
+        ..WHITE_TEXT
+    };
+    let red = Color::rgb(255, 0, 0);
+    let fx = TextFx {
+        outline: Some(TextOutline {
+            width: 6.0,
+            color: red,
+        }),
+        ..TextFx::DEFAULT
+    };
+    let got = frame(&mut r, |r| {
+        r.draw_text_fx(
+            font(),
+            Vec2::new(100.0, 100.0),
+            "AB",
+            &params,
+            &fx,
+            &mut |_| GlyphPose::IDENTITY,
+        );
+    });
+    let w = r.internal_size().0;
+    let at = |x, y| {
+        let p = px(&got, w, x, y);
+        [p[0], p[1], p[2]]
+    };
+    // The fixture font's texels are white, so each draw shows its tint.
+    assert_eq!(at(105, 110), [255, 255, 255]);
+    assert_eq!(at(117, 110), [255, 255, 255], "the second glyph is on top");
+    // Left, above, below, a corner, and between the two letters.
+    for (x, y) in [
+        (96, 110),
+        (105, 96),
+        (105, 127),
+        (96, 96),
+        (113, 110),
+        (133, 127),
+    ] {
+        assert_eq!(at(x, y), rgb(red), "outline at {x},{y}");
+    }
+    for (x, y) in [(90, 110), (105, 90), (105, 133), (137, 110)] {
+        assert_eq!(at(x, y), rgb(CLEAR), "past the outline at {x},{y}");
+    }
+}
+
+#[test]
+fn a_quarter_turn_moves_every_lit_pixel_with_it() {
+    let _gpu = gpu();
+    let Some(mut r) = fixture(SimProfile::Native) else {
+        return;
+    };
+    let params = TextParams {
+        scale: 5.0,
+        tint: Color::WHITE,
+        align: TextAlign::Right,
+    };
+    // The pivot: pos + origin.
+    let (pos, origin) = (Vec2::new(300.0, 200.0), Vec2::new(20.0, 40.0));
+    let (cx, cy) = (320u32, 240u32);
+    let flat = frame(&mut r, |r| r.draw_text(font(), pos, "AB?\nA", &params));
+    let fx = TextFx {
+        rotation: core::f32::consts::FRAC_PI_2,
+        origin,
+        ..TextFx::DEFAULT
+    };
+    let turned = frame(&mut r, |r| {
+        r.draw_text_fx(font(), pos, "AB?\nA", &params, &fx, &mut |_| {
+            GlyphPose::IDENTITY
+        })
+    });
+    let (w, h) = r.internal_size();
+    let mut lit = 0;
+    for y in 0..h {
+        for x in 0..w {
+            let p = px(&flat, w, x, y);
+            if p == px(&flat, w, 0, 0) {
+                continue;
+            }
+            lit += 1;
+            // Pixel centers turned a quarter clockwise about (cx, cy).
+            let (tx, ty) = (cx + cy - y - 1, cy + x - cx);
+            assert_eq!(px(&turned, w, tx, ty), p, "{x},{y} -> {tx},{ty}");
+        }
+    }
+    assert_eq!(lit, 4 * 15 * 30, "four 15x30 blocks");
+    assert!(differing(&flat, &turned, 0) > 0);
+}
+
+/// Every kind of 2D draw, all of them crossing the middle of the frame.
+fn everything_2d(r: &mut PcRenderer) {
+    for i in 0..5 {
+        let at = Vec2::new(60.0 + 110.0 * i as f32, 60.0 + 70.0 * i as f32);
+        r.draw_sprite(
+            sprite(SPLIT),
+            at,
+            &SpriteParams {
+                scale: Vec2::new(12.0, 12.0),
+                rotation: 0.3 * i as f32,
+                ..SpriteParams::DEFAULT
+            },
+        );
+    }
+    r.fill_rect(
+        Rect::new(40.0, 200.0, 560.0, 40.0),
+        Color::rgba(255, 255, 255, 100),
+    );
+    let params = TextParams {
+        scale: 10.0,
+        tint: Color::rgb(255, 0, 255),
+        align: TextAlign::Center,
+    };
+    r.draw_text(font(), Vec2::new(320.0, 50.0), "AB?BAAB?", &params);
+    let fx = TextFx {
+        rotation: 0.4,
+        outline: Some(TextOutline {
+            width: 5.0,
+            color: Color::WHITE,
+        }),
+        ..TextFx::DEFAULT
+    };
+    r.draw_text_fx(
+        font(),
+        Vec2::new(320.0, 250.0),
+        "BABABABA",
+        &params,
+        &fx,
+        &mut |g| tilt(g),
+    );
+}
+
+/// Inside `rect` the frame is `full`'s, outside it `bare`'s exactly.
+/// Inside, a gradient may round one step differently under a scissor.
+/// `margin` pixels around the edge are not checked (a scaled scene is
+/// upscaled with a filter).
+#[track_caller]
+fn assert_clipped(got: &[u8], full: &[u8], bare: &[u8], w: u32, rect: Rect, margin: f32) {
+    let mut outside_drawn = 0;
+    for (i, p) in got.as_chunks::<4>().0.iter().enumerate() {
+        let (x, y) = ((i as u32 % w) as f32 + 0.5, (i as u32 / w) as f32 + 0.5);
+        let dx = (rect.pos.x - x).max(x - rect.pos.x - rect.size.x);
+        let dy = (rect.pos.y - y).max(y - rect.pos.y - rect.size.y);
+        let distance = dx.max(dy);
+        if margin > 0.0 && distance.abs() < margin {
+            continue;
+        }
+        let (want, slack) = if distance < 0.0 { (full, 1) } else { (bare, 0) };
+        let want = &want[i * 4..i * 4 + 4];
+        assert!(
+            p.iter().zip(want).all(|(a, b)| a.abs_diff(*b) <= slack),
+            "at {x},{y}: {p:?}, want {want:?}"
+        );
+        outside_drawn += usize::from(full[i * 4..i * 4 + 4] != bare[i * 4..i * 4 + 4]);
+    }
+    assert!(outside_drawn > 0, "the draws are there to clip");
+}
+
+#[test]
+fn nothing_is_drawn_outside_the_scissor() {
+    let _gpu = gpu();
+    let Some(mut r) = fixture(SimProfile::Native) else {
+        return;
+    };
+    let w = r.internal_size().0;
+    let bare = frame(&mut r, |_| {});
+    let full = frame(&mut r, everything_2d);
+    let rect = Rect::new(101.0, 77.0, 260.0, 190.0);
+    let under = |r: &mut PcRenderer, clip| {
+        frame(r, |r| {
+            r.set_scissor(Some(clip));
+            assert!(r.scissor().is_some());
+            everything_2d(r);
+        })
+    };
+    r.set_scissor(Some(rect));
+    assert_eq!(r.scissor(), Some(rect));
+    let got = under(&mut r, rect);
+    assert_clipped(&got, &full, &bare, w, rect, 0.0);
+    // Partly off the screen.
+    let corner = Rect::new(-50.0, -50.0, 250.0, 200.0);
+    let got = under(&mut r, corner);
+    assert_clipped(&got, &full, &bare, w, corner, 0.0);
+    // No area, inside out or off the screen: nothing at all.
+    for clip in [
+        Rect::new(100.0, 100.0, 0.0, 50.0),
+        Rect::new(100.0, 100.0, -20.0, 50.0),
+        Rect::new(700.0, 10.0, 50.0, 50.0),
+        Rect::new(-100.0, -100.0, 100.0, 100.0),
+        Rect::new(f32::NAN, 0.0, 50.0, 50.0),
+    ] {
+        assert!(under(&mut r, clip) == bare, "{clip:?}");
+    }
+    // `begin_frame` lifts it, and so does `None`.
+    r.set_scissor(Some(rect));
+    assert!(frame(&mut r, everything_2d) == full);
+    let lifted = frame(&mut r, |r| {
+        r.set_scissor(Some(Rect::new(0.0, 0.0, 0.0, 0.0)));
+        everything_2d(r);
+        r.set_scissor(None);
+        r.fill_rect(Rect::new(0.0, 0.0, 30.0, 30.0), Color::WHITE);
+    });
+    assert_eq!(&lifted[..3], &[255, 255, 255]);
+}
+
+#[test]
+fn nested_scissors_intersect_and_restore() {
+    let _gpu = gpu();
+    let Some(mut r) = fixture(SimProfile::Native) else {
+        return;
+    };
+    let w = r.internal_size().0;
+    let outer = Rect::new(100.0, 100.0, 200.0, 200.0);
+    let inner = Rect::new(250.0, 50.0, 200.0, 100.0);
+    let all = Rect::new(0.0, 0.0, 640.0, 480.0);
+    let got = frame(&mut r, |r| {
+        r.set_scissor(Some(outer));
+        let was = r.scissor();
+        r.set_scissor(was.map(|o| o.intersection(&inner)));
+        r.fill_rect(all, Color::rgb(255, 0, 0));
+        r.set_scissor(was);
+        r.fill_rect(Rect::new(0.0, 250.0, 640.0, 10.0), Color::rgb(0, 255, 0));
+    });
+    let at = |x, y| {
+        let p = px(&got, w, x, y);
+        [p[0], p[1], p[2]]
+    };
+    assert_eq!(at(260, 120), [255, 0, 0], "in both");
+    assert_eq!(at(240, 120), rgb(CLEAR), "outer only");
+    assert_eq!(at(320, 120), rgb(CLEAR), "inner only");
+    assert_eq!(at(120, 255), [0, 255, 0], "the outer one is back");
+    assert_eq!(at(320, 255), rgb(CLEAR));
+}
+
+/// 2D before the last 3D draw lands in the scaled, multisampled scene pass
+/// and 2D after it on the picture: the scissor, in screen pixels, holds in
+/// both, and the 3D is not clipped.
+#[test]
+fn the_scissor_holds_under_a_render_scale_and_msaa() {
+    let _gpu = gpu();
+    let Some(mut r) = fixture(SimProfile::Native) else {
+        return;
+    };
+    let ball = |r: &mut PcRenderer| {
+        r.set_camera(&Camera3 {
+            eye: Vec3::new(0.0, 0.0, -6.0),
+            target: Vec3::ZERO,
+            ..Camera3::DEFAULT
+        });
+        r.set_light(&DEFAULT_LIGHT);
+        r.draw_model(
+            model(BALL),
+            &Transform3::default(),
+            Material::VertexLit,
+            &ModelParams::DEFAULT,
+        );
+    };
+    for (scale, msaa) in [(1.0, false), (0.5, false), (0.5, true), (1.0, true)] {
+        r.set_render_scale(scale);
+        r.set_msaa(msaa);
+        let w = r.internal_size().0;
+        let rect = Rect::new(120.0, 100.0, 240.0, 180.0);
+        let margin = if scale < 1.0 { 2.0 } else { 0.0 };
+        for before in [true, false] {
+            let draws = |r: &mut PcRenderer, clip: Option<Rect>, two_d: bool| {
+                frame(r, |r| {
+                    let flat = |r: &mut PcRenderer| {
+                        if two_d {
+                            r.set_scissor(clip);
+                            everything_2d(r);
+                            r.set_scissor(None);
+                        }
+                    };
+                    if before {
+                        flat(r);
+                        ball(r);
+                    } else {
+                        ball(r);
+                        flat(r);
+                    }
+                })
+            };
+            let bare = draws(&mut r, None, false);
+            let full = draws(&mut r, None, true);
+            let got = draws(&mut r, Some(rect), true);
+            assert_clipped(&got, &full, &bare, w, rect, margin);
+        }
+    }
+}
+
+#[test]
+fn a_render_target_has_its_own_scissor() {
+    let _gpu = gpu();
+    let Some(mut r) = fixture(SimProfile::Native) else {
+        return;
+    };
+    let target = RenderTarget::new("targets/clip", 64, 32);
+    let w = r.internal_size().0;
+    let got = frame(&mut r, |r| {
+        r.set_scissor(Some(Rect::new(0.0, 0.0, 1.0, 1.0)));
+        assert!(r.begin_target(&target, Color::rgb(0, 0, 255)));
+        assert_eq!(r.scissor(), None, "a target starts unclipped");
+        r.set_scissor(Some(Rect::new(8.0, 8.0, 16.0, 16.0)));
+        r.fill_rect(Rect::new(0.0, 0.0, 64.0, 32.0), Color::rgb(255, 0, 0));
+        r.end_target();
+        assert_eq!(r.scissor(), None, "and leaves none behind");
+        r.draw_sprite(target.sprite, Vec2::ZERO, &SpriteParams::DEFAULT);
+    });
+    let at = |x, y| {
+        let p = px(&got, w, x, y);
+        [p[0], p[1], p[2]]
+    };
+    assert_eq!(at(10, 10), [255, 0, 0]);
+    assert_eq!(at(4, 4), [0, 0, 255]);
+    assert_eq!(at(30, 10), [0, 0, 255]);
+}
+
+/// Stereo records and replays the frame's calls on the 3DS profile, which
+/// has no scissor or glyph effects: the recording is as before.
+#[test]
+fn a_stereo_recording_is_untouched_by_the_calls_the_profile_ignores() {
+    let _gpu = gpu();
+    let Some(mut r) = fixture(SimProfile::N3ds) else {
+        return;
+    };
+    r.set_stereo_view(StereoView::Anaglyph);
+    let settings = StereoSettings::new(0.2, 4.0).with_slider(1.0);
+    let params = TextParams {
+        scale: 4.0,
+        ..WHITE_TEXT
+    };
+    let at = Vec2::new(40.0, 40.0);
+    let plain = frame(&mut r, |r| {
+        r.set_stereo(Some(&settings));
+        r.set_layer_depth(trino_core::LayerDepth(6));
+        r.draw_text(font(), at, "AB?", &params);
+    });
+    let stats = r.stats().stereo;
+    assert_eq!(stats.eyes, 2);
+    let with = frame(&mut r, |r| {
+        r.set_stereo(Some(&settings));
+        r.set_layer_depth(trino_core::LayerDepth(6));
+        r.set_scissor(Some(Rect::new(0.0, 0.0, 1.0, 1.0)));
+        let fx = TextFx {
+            rotation: 1.0,
+            ..TextFx::DEFAULT
+        };
+        r.draw_text_fx(font(), at, "AB?", &params, &fx, &mut |g| tilt(g));
+    });
+    assert!(plain == with);
+    assert_eq!(r.stats().stereo, stats);
+}

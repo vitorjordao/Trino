@@ -57,7 +57,7 @@ fn two_fingers_are_read_in_one_frame() {
     let root = dir.path().join("assets");
     common::write_project(&root);
     let cfg = HeadlessConfig::new("fingers", SimProfile::N64)
-        .assets(AssetSource::bake(&root, &dir.path().join("baked")));
+        .assets(AssetSource::bake(&root, dir.path().join("baked")));
     let mut h = match Headless::new(cfg, |_| Fingers::default()) {
         Ok(h) => h,
         Err(HeadlessError::NoGpu(e)) => {

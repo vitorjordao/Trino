@@ -64,6 +64,10 @@ pub struct DrawItem {
     /// absolute name paths (`./x` expanded inside a prefab); the baked
     /// version is in [`Resolved::props`].
     pub props: Option<crate::PropsComponent>,
+    /// One surface per submesh of its model (`materials`, issue #177): empty
+    /// for the usual single-surface model. Only the model's own draw uses
+    /// them (a LOD level draws with `params`).
+    pub surfaces: Vec<trino_core::SubmeshSurface>,
 }
 
 impl DrawItem {
@@ -91,7 +95,16 @@ impl DrawItem {
             o.at(matrix)
                 .draw(r, camera, model, matrix, trino_core::Material::VertexLit);
         }
-        r.draw_model_matrix(model, matrix, trino_core::Material::VertexLit, params);
+        match &self.model {
+            Some((own, _)) if *own == model && !self.surfaces.is_empty() => r.draw_model_submeshes(
+                model,
+                matrix,
+                trino_core::Material::VertexLit,
+                params,
+                &self.surfaces,
+            ),
+            _ => r.draw_model_matrix(model, matrix, trino_core::Material::VertexLit, params),
+        }
     }
 
     /// Whether this item becomes a game-side `SceneNode` (codegen, TSCN):
@@ -565,6 +578,7 @@ fn visit(
 
     let mut params = ModelParams::DEFAULT;
     let mut material = None;
+    let mut surfaces: Vec<trino_core::SubmeshSurface> = Vec::new();
     let model = model_c.map(|m| {
         params = match &m.material {
             Some(path) => match ctx.lib.materials.get(path) {
@@ -579,6 +593,60 @@ fn visit(
             None => crate::MaterialDef::default().params(m.tint),
         };
         material = m.material.clone();
+        // One surface per submesh: entry `i`'s material, or the model's own.
+        if m.materials.len() > trino_core::MAX_SUBMESHES {
+            ctx.out.warnings.push(format!(
+                "{name}: {} materials, a model has at most {} submeshes — the rest are ignored",
+                m.materials.len(),
+                trino_core::MAX_SUBMESHES
+            ));
+        }
+        for path in m.materials.iter().take(trino_core::MAX_SUBMESHES) {
+            if path.is_empty() {
+                surfaces.push(trino_core::SubmeshSurface::of(&params));
+                continue;
+            }
+            let def = match ctx.lib.materials.get(path) {
+                Some(def) => def,
+                None => {
+                    ctx.out
+                        .warnings
+                        .push(format!("{name}: unknown material `{path}`"));
+                    surfaces.push(trino_core::SubmeshSurface::of(&params));
+                    continue;
+                }
+            };
+            if def.water.is_some() {
+                ctx.out.warnings.push(format!(
+                    "{name}: material `{path}` is a water surface — water is a whole \
+                     model's, it is ignored on a submesh"
+                ));
+            }
+            surfaces.push(trino_core::SubmeshSurface::of(&def.params(m.tint)));
+        }
+        // One entry per submesh: a range with none is not drawn. Checked
+        // where the model's submeshes are known (`Library::model_submeshes`, filled with the bounds).
+        if !m.materials.is_empty() && !ctx.lib.model_bounds.is_empty() {
+            let have = ctx.lib.model_submeshes.get(&m.path).copied().unwrap_or(0);
+            let wanted = have.max(1);
+            if m.materials.len() != wanted {
+                ctx.out.warnings.push(format!(
+                    "{name}: `materials` has {} entries, but `{}` has {} submesh{} — {}",
+                    m.materials.len(),
+                    m.path,
+                    have,
+                    if have == 1 { "" } else { "es" },
+                    if m.materials.len() < wanted {
+                        "the rest are not drawn"
+                    } else if have == 0 {
+                        "it is drawn as one batch (declare `submeshes = true` on it) and only \
+                         the first entry applies"
+                    } else {
+                        "the extra entries draw nothing"
+                    }
+                ));
+            }
+        }
         if let Some(a) = &m.anim {
             params.anim = Some(AnimRef::new(ClipId::from_name(&a.clip), ctx.time * a.speed));
         }
@@ -817,6 +885,7 @@ fn visit(
         semantic_names,
         outline,
         props,
+        surfaces,
     });
 
     if let Some(inst) = &e.prefab {

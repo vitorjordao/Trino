@@ -83,8 +83,17 @@ pub struct N64Renderer {
     caps: Caps,
     /// Stage/model timing on the console clock while profiling is on.
     profile: Option<RenderProfile>,
-    /// RSP copies of the meshes the overlay can draw (`rsp.rs`).
+    /// RSP copies of the meshes the overlay can draw (`rsp.rs`), by `(model,
+    /// slot)`: slot 0 is a whole mesh; a model with submeshes (ADR 0059) has
+    /// one copy per submesh under slots 1.. and none whole.
     rsp_meshes: BTreeMap<u32, RspMesh>,
+    /// The RSP copies of a model with submeshes, one per submesh `(model,
+    /// slot, copy)` with slot 1 and up (ADR 0059). A short list, not a second
+    /// map: its few entries are scanned, and the map's code is not built twice.
+    rsp_parts: Vec<(u32, u8, RspMesh)>,
+    /// A mesh with submeshes was registered: a draw looks its model up
+    /// before drawing (a game without them pays one flag test per draw).
+    ranged: bool,
     /// Send eligible draws to the RSP overlay (`set_rsp`; on by default).
     rsp_on: bool,
     /// RSP draw commands of the pending batch: submitted right after the
@@ -246,8 +255,8 @@ const GRAVE_FRAMES: u32 = 4;
 /// memo of 1024 slots left ~5 pairs of a 100-draw frame sharing a slot,
 /// rebuilding each other every frame (GitHub #139).
 const MEMO_SLOTS: usize = 1024;
-/// The memo on the base N64 (4 MB): 536 slots (~163 KB instead of ~312 KB),
-/// 134 sets of [`memo::WAYS`]. The gated scenes draw at most ~70–100 draws
+/// The memo on the base N64 (4 MB): 496 slots (~153 KB instead of ~312 KB),
+/// 124 sets of [`memo::WAYS`]. The gated scenes draw at most ~70–100 draws
 /// a frame (Solid Eleven's match; castle64 ~27), and a set's LRU keeps a
 /// frame's draws (GitHub #139): 100 draws over 144 sets leave a set with
 /// more than four about once in ten frames' layouts. 768 direct-mapped
@@ -262,8 +271,17 @@ const MEMO_SLOTS: usize = 1024;
 /// re-cut Thin-LTO and the image grew 176 bytes with no ribbon code in it
 /// (`math3d::sqrt` and `anim::ik::solve` inlined differently), which put the
 /// top block at 51 208 bytes and failed the same 10 KB allocation; eight sets,
-/// ~9.9 KB, bring it back to ~61 KB.
-const MEMO_SLOTS_BASE: usize = 536;
+/// ~9.9 KB, bring it back to ~61 KB. 536 → 528 for the submeshes' code (ADR 0059:
+/// the image grew 7.9 KB, 6.6 KB of it code, and the top block went 50 168 →
+/// 45 832 bytes before the palette meshes at 568 and failed a 10 KB allocation;
+/// 568 → 544 first, then 528 once the next step's 46 KB block was 632 bytes
+/// short; the self-test's palette blobs were also built at their size then),
+/// and the model markers' queries (ADR 0057: +8 KB of linked code) with them:
+/// 536 → 528 for the two together. 528 → 496 once both were in the image (the
+/// markers' code, 13.6 KB of linked text and data, took the top block before the
+/// palette meshes from 62 824 to 47 976 bytes, 1.5 KB over the 46 488-byte
+/// allocation after them, and a 10 KB one failed); eight sets, ~9.9 KB.
+const MEMO_SLOTS_BASE: usize = 496;
 /// A memo entry: the command, then `RspPan` (s, q, r2) and the view
 /// translation the command was made for, as float bits, then a colored
 /// command's color words (`rsp::color_words`) or a textured command's
@@ -506,6 +524,8 @@ impl N64Renderer {
             caps: crate::hw::caps_of_memory(crate::runtime::memory_size()),
             profile: None,
             rsp_meshes: BTreeMap::new(),
+            rsp_parts: Vec::new(),
+            ranged: false,
             rsp_on: true,
             pending_rsp: Vec::new(),
             rsp_cull: 0,
@@ -838,7 +858,13 @@ impl N64Renderer {
     /// shades it with the frame's ripples, and adds their rings; it goes in
     /// the water bucket.
     fn draw_water(&mut self, model: ModelId, matrix: &Mat34, params: &ModelParams) {
-        if self.rsp_on && self.draw_water_rsp(model, matrix, params) {
+        // The RSP water copy is a whole mesh's: a model with submeshes
+        // takes the CPU's water, one submesh at a time.
+        let whole = self
+            .meshes
+            .get(&model.0)
+            .is_none_or(|(_, l)| l.submesh_count() == 0);
+        if self.rsp_on && whole && self.draw_water_rsp(model, matrix, params) {
             return;
         }
         let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
@@ -847,7 +873,10 @@ impl N64Renderer {
         let Some(w) = params.water else {
             return;
         };
-        let mesh = Mesh::from_layout(tmdl, layout);
+        let mesh = Mesh::from_layout(tmdl, layout).with_submesh(params.submesh);
+        if params.submesh != 0 && mesh.index_count == 0 {
+            return; // a submesh the model does not have
+        }
         self.frame_stats.models += 1;
         let texture = mesh
             .texture_for(params)
@@ -1086,21 +1115,46 @@ impl N64Renderer {
             return false;
         };
         let mesh = Mesh::from_layout(&tmdl, &layout);
-        if rsp_mesh_supported(&mesh)
-            && let Some(rm) = rsp::build(&mesh)
-        {
-            self.rsp_meshes.insert(id, rm);
-        }
-        self.rsp_flat.retain(|k, _| k.0 != id);
-        self.rsp_rigid.remove(&id);
-        self.rsp_water.remove(&id);
-        // A translucent textured mesh is likely a water surface: its water copy
-        // now, not on the first frame that draws it.
-        if !mesh.opaque_colors() && rsp_water_mesh_check(&mesh).is_ok() {
-            self.rsp_water.insert(id, rsp::build(&mesh));
-        }
-        if mesh.joint_count() > 0 && rsp_rigid_check(&mesh).is_ok() {
-            self.rsp_rigid.insert(id, Rc::new(rigid_copy(&mesh)));
+        // Allocation order matters on the base N64 (GitHub #110: the heap's
+        // free block is whole or split by it): the copies are built first,
+        // the stale ones dropped after, as they always were.
+        if mesh.submesh_count() > 0 {
+            // A model with submeshes: an RSP copy of each (its own opacity,
+            // texture and vertices), none of the whole, and no rigid or
+            // water copy (those draw the whole mesh).
+            self.ranged = true;
+            self.bury_rsp_copies(id);
+            for slot in 1..=mesh.submesh_count() as u8 {
+                let part = mesh.with_submesh(slot);
+                if rsp_mesh_supported(&part)
+                    && let Some(rm) = rsp::build(&part)
+                {
+                    self.rsp_parts.push((id, slot, rm));
+                }
+            }
+            self.rsp_flat.retain(|k, _| k.0 != id);
+            self.rsp_rigid.remove(&id);
+            self.rsp_water.remove(&id);
+        } else {
+            if !self.rsp_parts.is_empty() {
+                self.bury_rsp_copies(id); // the id held a model with submeshes
+            }
+            if rsp_mesh_supported(&mesh)
+                && let Some(rm) = rsp::build(&mesh)
+            {
+                self.rsp_meshes.insert(id, rm);
+            }
+            self.rsp_flat.retain(|k, _| k.0 != id);
+            self.rsp_rigid.remove(&id);
+            self.rsp_water.remove(&id);
+            // A translucent textured mesh is likely a water surface: its water copy
+            // now, not on the first frame that draws it.
+            if !mesh.opaque_colors() && rsp_water_mesh_check(&mesh).is_ok() {
+                self.rsp_water.insert(id, rsp::build(&mesh));
+            }
+            if mesh.joint_count() > 0 && rsp_rigid_check(&mesh).is_ok() {
+                self.rsp_rigid.insert(id, Rc::new(rigid_copy(&mesh)));
+            }
         }
         self.meshes.insert(id, (tmdl, layout));
         self.pose_cache.clear();
@@ -1159,7 +1213,7 @@ impl N64Renderer {
         let Some((tmdl, layout)) = self.meshes.get(&model.0).cloned() else {
             return Err("mesh not registered".into());
         };
-        let mesh = Mesh::from_layout(&tmdl, &layout);
+        let mesh = Mesh::from_layout(&tmdl, &layout).with_submesh(params.submesh);
         let mv = self.tnl_ctx.projection().0.mul(matrix);
         let Some(d) = rsp_eligible_mv(&self.tnl_ctx, &mesh, matrix, &mv, params) else {
             return Err("draw not RSP-eligible".into());
@@ -1168,11 +1222,15 @@ impl N64Renderer {
         let flat = (params.shading == Shading::Flat).then(|| flat_ratios(matrix));
         let rm = match flat {
             Some(ratios) => {
-                let key = (model.0, WHOLE, ratios);
+                let key = (
+                    model.0,
+                    flat_part(layout.submesh_slot(params.submesh)),
+                    ratios,
+                );
                 bake_flat(&mut self.rsp_flat, key, &mesh);
                 self.rsp_flat.get(&key).and_then(Option::as_ref)
             }
-            None => self.rsp_meshes.get(&model.0),
+            None => self.rsp_copy(model.0, layout.submesh_slot(params.submesh)),
         };
         let Some(rm) = rm else {
             return Err("mesh has no RSP copy".into());
@@ -1335,6 +1393,34 @@ impl N64Renderer {
         true
     }
 
+    /// The RSP copy of a model's submesh `slot` (0: the whole mesh).
+    fn rsp_copy(&self, id: u32, slot: u8) -> Option<&RspMesh> {
+        if slot == 0 {
+            return self.rsp_meshes.get(&id);
+        }
+        self.rsp_parts
+            .iter()
+            .find(|p| p.0 == id && p.1 == slot)
+            .map(|p| &p.2)
+    }
+
+    /// A model's whole and per-submesh RSP copies to the grave.
+    fn bury_rsp_copies(&mut self, id: u32) {
+        let now = self.water_frame_no;
+        if let Some(m) = self.rsp_meshes.remove(&id) {
+            self.grave.push((now, Grave::Rsp(m)));
+        }
+        let mut i = 0;
+        while i < self.rsp_parts.len() {
+            if self.rsp_parts[i].0 == id {
+                let (_, _, m) = self.rsp_parts.swap_remove(i);
+                self.grave.push((now, Grave::Rsp(m)));
+            } else {
+                i += 1;
+            }
+        }
+    }
+
     /// Forget a mesh and its RSP copies (flat, rigid, water), freed a few
     /// frames on like [`N64Renderer::unregister`]'s sprites.
     pub fn unregister_mesh(&mut self, id: u32) -> bool {
@@ -1344,9 +1430,7 @@ impl N64Renderer {
         self.pose_cache.clear();
         self.memo_gen = self.memo_gen.wrapping_add(1);
         let now = self.water_frame_no;
-        if let Some(m) = self.rsp_meshes.remove(&id) {
-            self.grave.push((now, Grave::Rsp(m)));
-        }
+        self.bury_rsp_copies(id);
         let flat: Vec<FlatKey> = self
             .rsp_flat
             .keys()
@@ -1592,6 +1676,39 @@ impl N64Renderer {
         }
     }
 
+    /// A model with submeshes drawn whole (ADR 0059): one batch per submesh,
+    /// each with its own baked texture, RSP copy and bounds; its shadow is
+    /// the whole model's, cast once. `false`: the model has none, so the
+    /// draw is the common one. Out of line: only such models pay for it.
+    #[inline(never)]
+    #[cfg_attr(target_os = "none", optimize(size))]
+    fn draw_ranges(
+        &mut self,
+        model: ModelId,
+        matrix: &Mat34,
+        material: Material,
+        params: &ModelParams,
+    ) -> bool {
+        let n = match self.meshes.get(&model.0) {
+            Some((_, l)) if l.submesh_count() > 0 => l.submesh_count(),
+            _ => return false,
+        };
+        if params.anim.is_some_and(|a| a.pose != 0) {
+            self.prepare_pose(model, params);
+        }
+        if params.shadow.casts() {
+            self.cast_shadow(model, matrix, params);
+        }
+        let each = ModelParams {
+            shadow: trino_core::shadow::ShadowCast::None,
+            ..*params
+        };
+        for i in 0..n {
+            self.draw_model_matrix(model, matrix, material, &each.only_submesh(i));
+        }
+        true
+    }
+
     /// The part of [`Renderer::draw_model_matrix`] before the memo for the
     /// draws that need it: water, an animation pose, a shadow, a rigid
     /// skeleton. `true` when the draw is done.
@@ -1639,13 +1756,18 @@ impl N64Renderer {
             self.frame_stats.not_loaded += 1;
             return;
         };
+        let slot = layout.submesh_slot(params.submesh);
         let mesh = Mesh::from_layout(tmdl, layout)
+            .with_submesh(params.submesh)
             .with_poses(&self.poses)
             .with_pose_cache(self.pose_cache.entries());
+        if params.submesh != 0 && mesh.index_count == 0 {
+            return; // a submesh the model does not have
+        }
         self.frame_stats.models += 1;
         // `view · model` once: the eligibility test and the command share it.
         let eligible_zone = trino_core::trace::Zone::begin("eligible");
-        let rsp = match self.rsp_meshes.get(&model.0) {
+        let rsp = match self.rsp_copy(model.0, slot) {
             Some(rm) if self.rsp_on => {
                 let mv = self.tnl_ctx.projection().0.mul(matrix);
                 let d = rsp_eligible_mv(&self.tnl_ctx, &mesh, matrix, &mv, params);
@@ -1660,7 +1782,7 @@ impl N64Renderer {
         // A flat draw goes out with the mesh's flat copy (face normals).
         let rsp = match rsp {
             Some((_, d, mv)) if params.shading == Shading::Flat => {
-                let key = (model.0, WHOLE, flat_ratios(matrix));
+                let key = (model.0, flat_part(slot), flat_ratios(matrix));
                 bake_flat(&mut self.rsp_flat, key, &mesh);
                 let rm = self.rsp_flat.get(&key).and_then(Option::as_ref);
                 rm.map(|rm| (rm, d, mv))
@@ -1890,6 +2012,30 @@ fn pack_color(c: Color) -> u32 {
 }
 
 impl Renderer for N64Renderer {
+    /// One shared copy of the provided loop (ADR 0059): the default method
+    /// would be built again in every codegen unit that draws a scene.
+    #[inline(never)]
+    fn draw_model_submeshes(
+        &mut self,
+        model: ModelId,
+        matrix: &Mat34,
+        material: Material,
+        params: &ModelParams,
+        surfaces: &[trino_core::SubmeshSurface],
+    ) {
+        if surfaces.is_empty() {
+            self.draw_model_matrix(model, matrix, material, params);
+            return;
+        }
+        for (i, s) in surfaces.iter().enumerate() {
+            let mut p = s.over(params).only_submesh(i);
+            if i > 0 {
+                p.shadow = trino_core::shadow::ShadowCast::None;
+            }
+            self.draw_model_matrix(model, matrix, material, &p);
+        }
+    }
+
     fn caps(&self) -> &Caps {
         &self.caps
     }
@@ -1997,6 +2143,15 @@ impl Renderer for N64Renderer {
             .pose_world(Some(*anim), out)
     }
 
+    #[cfg_attr(target_os = "none", optimize(size))]
+    fn inspect_model(&self, model: ModelId, f: &mut dyn FnMut(&Mesh<'_>)) -> bool {
+        let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
+            return false;
+        };
+        f(&Mesh::from_layout(tmdl, layout).with_markers(tmdl));
+        true
+    }
+
     fn set_local_lights(&mut self, lights: &[LocalLight]) {
         // Per vertex, no flush. The memo needs no new generation: a
         // remembered command is an RSP draw no light reached, and a hit
@@ -2043,10 +2198,14 @@ impl Renderer for N64Renderer {
         &mut self,
         model: ModelId,
         matrix: &Mat34,
-        _material: Material,
+        material: Material,
         params: &ModelParams,
     ) {
         trino_core::zone!("draw");
+        // A model with submeshes drawn whole: one draw per submesh.
+        if self.ranged && params.submesh == 0 && self.draw_ranges(model, matrix, material, params) {
+            return;
+        }
         // Water, poses, shadows and skeletons: out of the common draw's
         // way (GitHub #139: this function is every RSP draw's hot path,
         // and its size is I-cache the game's own loop needs).
@@ -2314,6 +2473,13 @@ type FlatCopies = BTreeMap<FlatKey, Option<RspMesh>>;
 /// A flat copy of the whole mesh (not a rigid part).
 const WHOLE: u32 = u32::MAX;
 
+/// The flat key's part of a draw of submesh `slot` ([`MeshLayout::submesh_slot`]):
+/// [`WHOLE`] for a whole mesh, `WHOLE - slot` for a submesh (a rigid part is
+/// a joint, below [`MAX_JOINTS`]: no clash).
+const fn flat_part(slot: u8) -> u32 {
+    WHOLE - slot as u32
+}
+
 /// A rigid mesh's RSP parts by joint and their bind-pose spheres.
 pub struct RigidCopy {
     parts: Vec<Option<RspMesh>>,
@@ -2332,7 +2498,8 @@ fn bake_flat(copies: &mut FlatCopies, key: FlatKey, mesh: &Mesh) {
 #[cold]
 #[inline(never)]
 fn bake_flat_cold(copies: &mut FlatCopies, key: FlatKey, mesh: &Mesh) {
-    let part = (key.1 != WHOLE).then_some(key.1 as usize);
+    // A joint's part, or a whole mesh or submesh (`flat_part`).
+    let part = (key.1 < MAX_JOINTS as u32).then_some(key.1 as usize);
     copies.insert(key, rsp::build_flat(mesh, part, key.2));
 }
 

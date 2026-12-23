@@ -21,7 +21,8 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   When a backend needs no new code, the feature is in the right place
   (`render3d`, `anim`, `vis` and `physics` are all core-only).
 - Data that grows goes in a **new section or field**, never in a changed layout:
-  - TMDL: add a tag; unknown tags are skipped.
+  - TMDL: add a tag; unknown tags are skipped (`SUBM`, #177, ADR 0059, is the latest: it
+    narrows index ranges of the one mesh, so an old reader draws the model whole).
   - Scene RON: add an optional, defaulted field (no version bump). Removing or
     renaming a field needs a version bump plus a migration in `Scene::from_ron`.
   - TSCN: frozen at the first release (BACKLOG P0 #2). After that, every change
@@ -48,6 +49,12 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
     longer payload in the colored and textured builds only (`TrinoCmd_DrawPal`), so the
     commands without it keep their size and the white and water overlays their bytes,
     and a flag word the copy brings into `DRAW` that the vertex loop tests per pass.
+- **A field that selects part of a mesh needs every draw site that builds a `Mesh`** (the
+  `submesh` byte of #177): `Mesh::from_layout(..).with_submesh(params.submesh)` in each
+  backend's draw, water and shadow-free paths, resident per-mesh tables keyed
+  `(model, MeshLayout::submesh_slot(sel))`, a memo key with the field, and a prologue in
+  `draw_model_matrix` and the instanced draw that loops the parts when `submesh == 0` on a
+  model that has them (`Mesh::submesh_draws`). The shadow is cast once, before the loop.
 - A per-vertex T&L input that is unused by most draws gets resolved once per draw into
   `Setup`, and the vertex reads it through a predictable `Option` branch. Don't add a
   const generic: it would double every `tessellate_joints` body on the N64's 16 KB

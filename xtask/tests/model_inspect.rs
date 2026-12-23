@@ -8,6 +8,10 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
+#[path = "support/two_materials.rs"]
+mod two_materials;
+use two_materials::write_two_material_gltf;
+
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
 }
@@ -431,4 +435,154 @@ fn model_pose_exports_a_static_model() {
         let err = String::from_utf8_lossy(&o.stderr);
         assert!(err.contains(needle), "{args:?}: {err}");
     }
+}
+
+#[test]
+fn submeshes_are_listed_in_material_order_with_their_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = write_two_material_gltf(dir.path());
+    let file = file.to_str().unwrap();
+    // Without the flag the model is one batch, as it always was.
+    let (ok, v) = json(&[file]);
+    assert!(ok, "{v}");
+    assert!(v["submeshes"].as_array().unwrap().is_empty(), "{v}");
+    // With it: one range per material, the wall (material 0) first.
+    let (ok, v) = json(&[file, "--submeshes"]);
+    assert!(ok, "{v}");
+    let ranges = v["submeshes"].as_array().unwrap();
+    assert_eq!(ranges.len(), 2, "{v}");
+    assert_eq!(v["triangles"], 2);
+    assert_eq!(ranges[0]["material_name"], "wall", "{v}");
+    assert_eq!(ranges[1]["material_name"], "roof", "{v}");
+    for r in ranges {
+        assert_eq!(r["triangles"], 1, "{v}");
+    }
+    let o = inspect(&[file, "--submeshes"]);
+    let text = String::from_utf8_lossy(&o.stdout);
+    assert!(text.contains("2 submeshes"), "{text}");
+    assert!(text.contains("submesh 0"), "{text}");
+    assert!(text.contains("wall") && text.contains("roof"), "{text}");
+}
+
+fn b64(bytes: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let n = chunk.len();
+        let v = (chunk[0] as u32) << 16
+            | (*chunk.get(1).unwrap_or(&0) as u32) << 8
+            | *chunk.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            out.push(if i <= n {
+                T[(v >> (18 - 6 * i) & 63) as usize] as char
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
+/// Two mesh nodes (`body`, and `arm` turning over a clip) and an empty,
+/// `hand_socket`, under the arm: a hand socket in a node-animated file.
+fn write_socket_gltf(path: &std::path::Path) {
+    let mut buf: Vec<u8> = Vec::new();
+    let mut f = |vals: &[f32]| {
+        for v in vals {
+            buf.extend_from_slice(&v.to_le_bytes());
+        }
+    };
+    f(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+    f(&[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+    for i in [0u16, 1, 2, 0] {
+        buf.extend_from_slice(&i.to_le_bytes());
+    }
+    let h = std::f32::consts::FRAC_PI_4;
+    let mut f = |vals: &[f32]| {
+        for v in vals {
+            buf.extend_from_slice(&v.to_le_bytes());
+        }
+    };
+    f(&[0.0, 1.0]);
+    f(&[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, h.sin(), h.cos()]);
+    let json = format!(
+        r#"{{
+  "asset": {{"version": "2.0"}}, "scene": 0, "scenes": [{{"nodes": [0]}}],
+  "nodes": [
+    {{"name": "body", "mesh": 0, "children": [1]}},
+    {{"name": "arm", "mesh": 0, "translation": [2.0, 0.0, 0.0], "children": [2]}},
+    {{"name": "hand_socket", "translation": [1.0, 0.5, 0.0]}}
+  ],
+  "meshes": [{{"primitives": [{{"attributes": {{"POSITION": 0, "NORMAL": 1}}, "indices": 2}}]}}],
+  "animations": [{{"name": "wave",
+    "samplers": [{{"input": 3, "output": 4, "interpolation": "LINEAR"}}],
+    "channels": [{{"sampler": 0, "target": {{"node": 1, "path": "rotation"}}}}]}}],
+  "buffers": [{{"byteLength": {len}, "uri": "data:application/octet-stream;base64,{data}"}}],
+  "bufferViews": [
+    {{"buffer": 0, "byteOffset": 0, "byteLength": 36}},
+    {{"buffer": 0, "byteOffset": 36, "byteLength": 36}},
+    {{"buffer": 0, "byteOffset": 72, "byteLength": 6}},
+    {{"buffer": 0, "byteOffset": 80, "byteLength": 8}},
+    {{"buffer": 0, "byteOffset": 88, "byteLength": 32}}
+  ],
+  "accessors": [
+    {{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0,0,0], "max": [1,1,0]}},
+    {{"bufferView": 1, "componentType": 5126, "count": 3, "type": "VEC3"}},
+    {{"bufferView": 2, "componentType": 5123, "count": 3, "type": "SCALAR"}},
+    {{"bufferView": 3, "componentType": 5126, "count": 2, "type": "SCALAR", "min": [0], "max": [1]}},
+    {{"bufferView": 4, "componentType": 5126, "count": 2, "type": "VEC4"}}
+  ]
+}}"#,
+        len = buf.len(),
+        data = b64(&buf),
+    );
+    std::fs::write(path, json).unwrap();
+}
+
+#[test]
+fn markers_and_joint_boxes_are_listed() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("socket.gltf");
+    write_socket_gltf(&file);
+    let file = file.to_str().unwrap();
+
+    // Markers always; joint boxes only when asked for.
+    let (ok, v) = json(&[file]);
+    assert!(ok, "{v}");
+    let markers = v["markers"].as_array().unwrap();
+    assert_eq!(markers.len(), 1, "{v}");
+    assert_eq!(markers[0]["name"], "hand_socket");
+    assert_eq!(
+        markers[0]["joint"], 2,
+        "an animated file's empty is a joint"
+    );
+    assert_eq!(v["joint_bounds"].as_array().unwrap().len(), 0);
+
+    let (ok, v) = json(&[file, "--joint-bounds"]);
+    assert!(ok, "{v}");
+    let boxes = v["joint_bounds"].as_array().unwrap();
+    // The body and the arm own a triangle each; the empty owns nothing.
+    assert_eq!(boxes.len(), 2, "{v}");
+    assert_eq!(boxes[0]["joint"], 0);
+    assert_eq!(boxes[1]["joint"], 1);
+    assert_eq!(boxes[1]["min"], serde_json::json!([0.0, 0.0, 0.0]));
+    assert_eq!(boxes[1]["max"], serde_json::json!([1.0, 1.0, 0.0]));
+
+    // The baked blob agrees with the report.
+    let opts = trino_asset_pipeline::ModelOptions {
+        joint_bounds: true,
+        ..Default::default()
+    };
+    let blob = trino_asset_pipeline::bake_model(std::path::Path::new(file), &opts).unwrap();
+    let mesh = trino_core::Mesh::from_tmdl(&blob).unwrap();
+    assert_eq!(mesh.marker("hand_socket").unwrap().joint, Some(2));
+    assert!(mesh.joint_bounds(2).is_none());
+
+    let o = inspect(&[file, "--joint-bounds"]);
+    let t = String::from_utf8_lossy(&o.stdout);
+    assert!(
+        t.contains("marker `hand_socket`: joint 2 hand_socket"),
+        "{t}"
+    );
+    assert!(t.contains("joint 1 arm box:"), "{t}");
 }

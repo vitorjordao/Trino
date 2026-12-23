@@ -14,6 +14,9 @@ use trino_platform_pc::{PcRenderer, SimProfile};
 use trino_scene::budget::{self, FrameBudget, RenderPath};
 use trino_scene::{Entity, Library, ModelComponent, Scene, Target, resolve_for};
 
+#[path = "support/two_materials.rs"]
+mod two_materials;
+
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
 }
@@ -862,4 +865,62 @@ fn outlines_and_water_palettes_reach_the_budget() {
     );
     // Slots 1 and 4 of the card: a tint can't stand in for both.
     assert!(advice[0].contains("2 slots"), "{advice:?}");
+}
+
+/// Submeshes (issue #177): one draw per range on every platform, whether
+/// the entity gives each a material or draws the model whole, and the
+/// budget agrees with a model baked as one batch only when it is one.
+#[test]
+fn a_model_with_two_submeshes_is_two_draws_on_every_platform() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = two_materials::write_two_material_gltf(dir.path());
+    let bake = |submeshes: bool| {
+        let opts = trino_asset_pipeline::ModelOptions {
+            submeshes,
+            ..Default::default()
+        };
+        trino_asset_pipeline::bake_model(&file, &opts).unwrap()
+    };
+    let id = trino_core::asset_id("models/house");
+    let plain: HashMap<u32, Vec<u8>> = HashMap::from([(id, bake(false))]);
+    let ranged: HashMap<u32, Vec<u8>> = HashMap::from([(id, bake(true))]);
+    let mut lib = Library::default();
+    lib.materials
+        .insert("materials/a".into(), Default::default());
+    lib.materials
+        .insert("materials/b".into(), Default::default());
+    let mut scene = Scene::new("budget");
+    scene.environment.camera.eye = [1.5, 2.0, -6.0];
+    scene.environment.camera.target = [1.5, 0.5, 0.0];
+    let mut house = Entity::new("house").with_model(ModelComponent::new("models/house"));
+    for t in [Target::N64, Target::N3ds, Target::Pc] {
+        assert_eq!(
+            estimate(&scene_with(&scene, &house), &lib, &plain, t).draws,
+            1,
+            "{t:?}"
+        );
+        assert_eq!(
+            estimate(&scene_with(&scene, &house), &lib, &ranged, t).draws,
+            2,
+            "{t:?}"
+        );
+    }
+    house = Entity::new("house").with_model(ModelComponent {
+        materials: vec!["materials/a".into(), "materials/b".into()],
+        ..ModelComponent::new("models/house")
+    });
+    for t in [Target::N64, Target::N3ds, Target::Pc] {
+        let b = estimate(&scene_with(&scene, &house), &lib, &ranged, t);
+        assert_eq!(b.draws, 2, "{t:?}: a draw per range");
+        // Every range has its path and, on the N64, its own reason or RSP.
+        if t == Target::N64 {
+            assert_eq!(b.rsp_draws + b.cpu_draws, 2);
+        }
+    }
+}
+
+fn scene_with(base: &Scene, e: &Entity) -> Scene {
+    let mut s = base.clone();
+    s.entities.push(e.clone());
+    s
 }

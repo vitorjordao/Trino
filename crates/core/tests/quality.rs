@@ -37,6 +37,7 @@ const LAMP: SceneNode = SceneNode {
     glow: None,
     character: None,
     access: None,
+    surfaces: None,
 };
 
 fn at(z: f32) -> Vec3 {

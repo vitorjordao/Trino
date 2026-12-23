@@ -46,7 +46,7 @@ no_std reader lives in `trino-core` (`PropsSection`, `Props`, `PropList`, `PropK
 ### 2. A separate section, not a `SceneNode` field
 
 `SceneNode` (384 bytes on a 64-bit host) and `Entity` (344, ADR 0049) do not change:
-`scene_node_and_entity_keep_their_size` pins both. A node with no props costs nothing, and
+`scene_node_and_entity_have_the_sizes_the_adrs_list` pins both. A node with no props costs nothing, and
 the base N64 pays no RAM for a scene that has none.
 
 The props live in a **props section** inside the TSCN's data table, indexed by node index:

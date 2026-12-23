@@ -323,12 +323,20 @@ pub enum MeshPass {
     Water,
 }
 
+/// The key of a resident mesh stream: the model's handle and the submesh it
+/// holds, as [`trino_core::MeshLayout::submesh_slot`] gives it (0: the whole
+/// mesh). A model with submeshes keeps one stream per submesh, so a draw of
+/// one uploads and draws only its own triangles.
+pub fn mesh_key(model: u32, slot: u8) -> u64 {
+    (model as u64) << 8 | slot as u64
+}
+
 /// A recorded draw of the current batch: `count` instances from `first`
 /// in the batch's instance list. Blended and water draws hold one copy
 /// each, with the view depth they sort by.
 #[derive(Clone, Copy, Debug)]
 struct GpuDraw {
-    model: u32,
+    model: u64,
     ctx: u32,
     joints: u32,
     texture: Option<TexKey>,
@@ -359,7 +367,7 @@ impl GpuDraw {
 /// One instanced draw call of the frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GpuBatch {
-    model: u32,
+    model: u64,
     ctx: u32,
     joints: u32,
     pub texture: Option<TexKey>,
@@ -376,7 +384,8 @@ pub struct GpuBatch {
 /// What a draw needs besides its instance: the mesh, the joints of its pose
 /// (none for a static mesh), its texture and whether back faces show.
 pub struct DrawKey<'a> {
-    pub model: u32,
+    /// The resident mesh's [`mesh_key`].
+    pub model: u64,
     pub mesh: &'a Mesh<'a>,
     pub params: &'a ModelParams,
     pub texture: Option<TexKey>,
@@ -399,7 +408,7 @@ pub struct GpuTnl {
     /// The same into the post stack's HDR target (issue #64): single
     /// sampled, then multisampled; built when post first runs.
     hdr_pipelines: [Option<[wgpu::RenderPipeline; MESH_PIPES]>; 2],
-    meshes: HashMap<u32, GpuMesh>,
+    meshes: HashMap<u64, GpuMesh>,
     /// Vertex buffers created for meshes so far (uploads, and a dynamic
     /// mesh growing past its buffer): a mesh rewritten every frame in
     /// place adds none.
@@ -661,7 +670,7 @@ impl GpuTnl {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        model: u32,
+        model: u64,
         mesh: &Mesh,
     ) {
         let verts = mesh_vertices(mesh);
@@ -696,7 +705,7 @@ impl GpuTnl {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        model: u32,
+        model: u64,
         mesh: &Mesh,
     ) {
         let mut stream = core::mem::take(&mut self.stream);
@@ -731,12 +740,14 @@ impl GpuTnl {
 
     /// Drop mesh `model`'s stream (its blob changed: re-uploaded on the
     /// next draw).
+    /// A model with submeshes keeps one stream per submesh: all of them go.
     pub fn forget_mesh(&mut self, model: u32) {
-        self.meshes.remove(&model);
+        self.meshes.retain(|k, _| (*k >> 8) != model as u64);
     }
 
-    pub fn has_mesh(&self, model: u32) -> bool {
-        self.meshes.contains_key(&model)
+    /// Whether the stream under `key` ([`mesh_key`]) is resident.
+    pub fn has_mesh(&self, key: u64) -> bool {
+        self.meshes.contains_key(&key)
     }
 
     /// Resident vertex bytes (every uploaded mesh).

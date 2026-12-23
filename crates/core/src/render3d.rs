@@ -121,6 +121,26 @@ pub use pose_cache::{POSE_CACHE_ENTRIES, PoseCache, PoseCacheEntry};
 ///   color; slot `s` multiplies the vertex RGB by entry `s - 1` of the
 ///   draw's [`ModelParams::palette`] (before tint and lighting). Baked only
 ///   when some vertex has a non-zero slot (glTF attribute `_SLOT`).
+/// - `SUBM` (issue #177, ADR 0059): the index array split into **submeshes**,
+///   one per material. `u32 count` (1..=[`MAX_SUBMESHES`]), then per submesh
+///   [`SUBMESH_BYTES`] bytes: `u32 first_index, u32 index_count` (both
+///   multiples of 3, the ranges ascending and disjoint), `u32 texture`
+///   (sprite handle, 0 = the model's `TXID`), `u32 material` (the source
+///   material slot, [`NO_MATERIAL`] = none), `u32 flags` (bit 0: every
+///   vertex it uses is opaque), `center f32*3, radius f32` (its bounding
+///   sphere, over every animation frame). A draw names one submesh
+///   ([`ModelParams::submesh`]) or all of them. Written only when a model
+///   has two or more, so every other model is byte for byte what it was.
+/// - `MRKR` (issue #180): model markers, the glTF empties (hand sockets,
+///   hinge and pin points). `u32 count`, then per marker `u8 joint`
+///   ([`MARKER_NO_JOINT`]: none, the matrix is in model space), `u8 name_len`,
+///   `name` (UTF-8, at most [`MAX_MARKER_NAME`] bytes) and `local Mat34 (12
+///   f32, row-major)`: the marker in its joint's space at the rest pose
+///   ([`Marker`]). Not read by the T&L.
+/// - `JBND` (issue #180, after `SKEL`, opt-in `joint_bounds`): a box per
+///   joint that owns vertices, in that joint's space at the bind pose. `u32
+///   count`, then per entry `u8 joint, min f32*3, max f32*3`
+///   ([`Mesh::joint_bounds`]). Not read by the T&L.
 pub const TMDL_MAGIC: &[u8; 4] = b"TMDL";
 
 /// The body of the first section `tag` of a TMDL blob, if any (sections
@@ -149,6 +169,19 @@ pub fn tmdl_section<'a>(bytes: &'a [u8], tag: &[u8; 4]) -> Option<&'a [u8]> {
 /// Highest color slot a vertex may name (`SLOT`): the palette has
 /// [`MAX_SLOT`] entries ([`crate::Palette`]).
 pub const MAX_SLOT: u8 = 4;
+
+/// The joint a `MRKR` entry names when no joint owns the marker (a static
+/// model's, or one under no joint): its matrix is in model space.
+pub const MARKER_NO_JOINT: u8 = 0xFF;
+
+/// Most markers a model may bake (`MRKR`).
+pub const MAX_MARKERS: usize = 64;
+
+/// Longest marker name, in bytes.
+pub const MAX_MARKER_NAME: usize = 63;
+
+const MARKER_MATRIX_BYTES: usize = 12 * 4;
+const JBND_ENTRY_BYTES: usize = 1 + 6 * 4;
 
 /// Most joints a console skeleton may have (the N64 and the 3DS,
 /// [`Caps::max_joints`](crate::Caps::max_joints)). Joint matrices live on
@@ -179,6 +212,45 @@ pub const POSE_JOINTS: usize = MAX_JOINTS;
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
 pub const POSE_JOINTS: usize = MAX_JOINTS_WIDE;
 
+/// Most submeshes (`SUBM`) a model may have: the materials of one mesh.
+/// A model with more is refused at the bake, with the way out (merge
+/// materials), and by [`Mesh::from_tmdl`].
+pub const MAX_SUBMESHES: usize = 8;
+
+/// Bytes of one `SUBM` record.
+pub const SUBMESH_BYTES: usize = 36;
+
+/// [`Submesh::material`] of a submesh whose source has no material slot (a
+/// fake object, or the glTF default material).
+pub const NO_MATERIAL: u32 = u32::MAX;
+
+/// One submesh of a model (`SUBM`): the triangles that share a material.
+/// [`Mesh::submesh`] reads it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Submesh {
+    /// Its first index in the model's index array (a multiple of 3).
+    pub first_index: u32,
+    /// Its indices (a multiple of 3): `index_count / 3` triangles.
+    pub index_count: u32,
+    /// Its baked default texture; `None` = the model's ([`Mesh::default_texture`]).
+    pub texture: Option<SpriteId>,
+    /// The source material's slot (a glTF material index), or [`NO_MATERIAL`].
+    /// Tools and the importers map a submesh back to its material by it.
+    pub material: u32,
+    /// Every vertex it uses is opaque: a translucent submesh next to an
+    /// opaque one draws each its own way.
+    pub opaque: bool,
+    /// Its bounding sphere in model space, over every animation frame.
+    pub bounds: (Vec3, f32),
+}
+
+impl Submesh {
+    /// Triangles in it.
+    pub const fn triangles(&self) -> u32 {
+        self.index_count / 3
+    }
+}
+
 const JOINT_BYTES: usize = 4 + 12 * 4 + 10 * 4;
 const SAMPLE_BYTES: usize = 10 * 4;
 const CLIP_HEADER: usize = 16;
@@ -205,6 +277,14 @@ pub struct Mesh<'a> {
     wide: Option<&'a [u8]>,
     /// `SLOT`: color slot (0..=[`MAX_SLOT`]) per vertex.
     slots: Option<&'a [u8]>,
+    /// `SUBM`: the submesh records (empty: one submesh, the whole mesh).
+    submeshes: &'a [[u8; SUBMESH_BYTES]],
+    /// `MRKR`: the section body, `u32 count` first (empty: no markers),
+    /// checked once at parse.
+    markers: &'a [u8],
+    /// `JBND`: the section body, `u32 count` first (empty: none baked),
+    /// checked once at parse.
+    joint_bounds: &'a [u8],
     /// Every vertex color has alpha 255 (checked once, at parse).
     opaque: bool,
     /// Every normal has unit length (checked once, at parse): the
@@ -265,6 +345,7 @@ pub struct MeshLayout {
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     wide: Option<Span>,
     slots: Option<Span>,
+    submeshes: Span,
     opaque: bool,
     unit_normals: bool,
     axis_normals: bool,
@@ -278,7 +359,79 @@ impl MeshLayout {
     pub fn bounds(&self) -> Option<(Vec3, f32)> {
         self.bounds
     }
+
+    /// The model's submeshes ([`Mesh::submesh_count`]) without rebuilding
+    /// the mesh: 0 for a model without a `SUBM` section.
+    #[inline]
+    pub fn submesh_count(&self) -> usize {
+        self.submeshes.len / SUBMESH_BYTES
+    }
+
+    /// The [`ModelParams::submesh`] a draw of this model needs in a table
+    /// keyed by `(model, submesh)` (the PC's resident GPU meshes, the RSP
+    /// copies): the selection itself for a model with submeshes, and 0 for
+    /// one without (its one submesh is the whole mesh, whichever of 0 and 1
+    /// the draw names).
+    #[inline]
+    pub fn submesh_slot(&self, sel: u8) -> u8 {
+        if self.submeshes.len == 0 { 0 } else { sel }
+    }
 }
+
+/// A named point of a model (issue #180): a glTF empty (a hand socket, a
+/// hinge, a pin) baked into the `MRKR` section. A game finds it with
+/// [`Mesh::marker`] and puts it in the world with [`Mesh::marker_world`] or
+/// [`Renderer::marker_world`](crate::Renderer::marker_world).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Marker<'a> {
+    /// The empty's name in the source file.
+    pub name: &'a str,
+    /// The joint the marker follows (`None`: it is fixed in model space).
+    pub joint: Option<usize>,
+    /// The marker in its joint's space at the rest pose (in model space
+    /// when `joint` is `None`).
+    pub local: Mat34,
+}
+
+/// The markers of a mesh ([`Mesh::markers`]).
+#[derive(Clone, Copy, Debug)]
+pub struct Markers<'a> {
+    rest: &'a [u8],
+    left: usize,
+}
+
+impl<'a> Iterator for Markers<'a> {
+    type Item = Marker<'a>;
+
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    fn next(&mut self) -> Option<Marker<'a>> {
+        if self.left == 0 {
+            return None;
+        }
+        self.left -= 1;
+        let (joint, name_len) = (self.rest[0], self.rest[1] as usize);
+        let name = core::str::from_utf8(&self.rest[2..2 + name_len]).unwrap_or("");
+        let at = 2 + name_len;
+        let mut local = Mat34::IDENTITY;
+        for (r, row) in local.m.iter_mut().enumerate() {
+            for (c, cell) in row.iter_mut().enumerate() {
+                *cell = rd_f32(self.rest, at + (r * 4 + c) * 4);
+            }
+        }
+        self.rest = &self.rest[at + MARKER_MATRIX_BYTES..];
+        Some(Marker {
+            name,
+            joint: (joint != MARKER_NO_JOINT).then_some(joint as usize),
+            local,
+        })
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.left, Some(self.left))
+    }
+}
+
+impl ExactSizeIterator for Markers<'_> {}
 
 #[derive(Clone, Copy, Debug)]
 struct SkeletonLayout {
@@ -469,6 +622,9 @@ impl<'a> Mesh<'a> {
             blend: None,
             wide: None,
             slots: None,
+            submeshes: &[],
+            markers: &[],
+            joint_bounds: &[],
             opaque: true,
             unit_normals: true,
             axis_normals: true,
@@ -636,6 +792,19 @@ impl<'a> Mesh<'a> {
                     }
                     mesh.slots = Some(&body[..v]);
                 }
+                b"SUBM" => mesh.submeshes = mesh.parse_submeshes(body)?,
+                b"MRKR" => {
+                    if !Self::check_markers(body, mesh.joint_count()) {
+                        return Err(MeshError::BadSection);
+                    }
+                    mesh.markers = body;
+                }
+                b"JBND" => {
+                    if !Self::check_joint_bounds(body, mesh.joint_count()) {
+                        return Err(MeshError::BadSection);
+                    }
+                    mesh.joint_bounds = body;
+                }
                 _ => {} // unknown section: skip
             }
             at = body_at + len;
@@ -673,6 +842,7 @@ impl<'a> Mesh<'a> {
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             wide: self.wide.map(span),
             slots: self.slots.map(span),
+            submeshes: span(self.submeshes.as_flattened()),
             opaque: self.opaque,
             unit_normals: self.unit_normals,
             axis_normals: self.axis_normals,
@@ -716,12 +886,43 @@ impl<'a> Mesh<'a> {
                 w
             },
             slots: l.slots.map(|s| s.get(blob)),
+            submeshes: l.submeshes.get(blob).as_chunks().0,
+            markers: &[],
+            joint_bounds: &[],
             opaque: l.opaque,
             unit_normals: l.unit_normals,
             axis_normals: l.axis_normals,
             max_edge2: l.max_edge2,
             edge_box: l.edge_box,
         }
+    }
+
+    /// This mesh with its markers and joint boxes (`MRKR`, `JBND`) read
+    /// from `blob`, the bytes it was laid out from. [`MeshLayout`] keeps
+    /// no span for them (a layout is held per model and per memo slot on
+    /// the consoles, whose heap is tight; #216 took a field out for the
+    /// same reason), so [`from_layout`](Self::from_layout) leaves both
+    /// empty: this walks the section chain after the vertex and index
+    /// arrays, a handful of 8-byte headers. The blob was validated when
+    /// the layout was taken. Call it on the whole mesh, before
+    /// [`with_submesh`](Self::with_submesh): the walk starts after the
+    /// model's own index array, which a submesh's copy no longer has.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn with_markers(mut self, blob: &'a [u8]) -> Self {
+        let mut at = 12 + self.vertex_count * 28 + self.index_count * 2;
+        while blob.len() >= at + 8 {
+            let len = rd_u32(blob, at + 4) as usize;
+            let Some(body) = blob.get(at + 8..).and_then(|b| b.get(..len)) else {
+                break;
+            };
+            match &blob[at..at + 4] {
+                b"MRKR" => self.markers = body,
+                b"JBND" => self.joint_bounds = body,
+                _ => {}
+            }
+            at += 8 + len;
+        }
+        self
     }
 
     /// The longest edge of any triangle, squared, and the largest `|x|`,
@@ -759,6 +960,120 @@ impl<'a> Mesh<'a> {
     /// The longest edge squared ([`Mesh::longest_edge2`]) as checked at parse.
     pub fn max_edge2(&self) -> f32 {
         self.max_edge2
+    }
+
+    /// Validate a `SUBM` body against the index array and the colors:
+    /// ranges in bounds, whole triangles, ascending and disjoint, a sound
+    /// sphere, and the `opaque` bit the colors say.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    fn parse_submeshes(&self, body: &'a [u8]) -> Result<&'a [[u8; SUBMESH_BYTES]], MeshError> {
+        if body.len() < 4 {
+            return Err(MeshError::BadSection);
+        }
+        let count = rd_u32(body, 0) as usize;
+        let Some(end) = count
+            .checked_mul(SUBMESH_BYTES)
+            .and_then(|n| n.checked_add(4))
+            .filter(|&e| (1..=MAX_SUBMESHES).contains(&count) && e <= body.len())
+        else {
+            return Err(MeshError::BadSection);
+        };
+        let records: &[[u8; SUBMESH_BYTES]] = body[4..end].as_chunks().0;
+        let mut next = 0usize;
+        for r in records {
+            let at = |k: usize| rd_u32(r, k * 4);
+            let (first, n) = (at(0) as usize, at(1) as usize);
+            let stop = first.checked_add(n);
+            if n == 0
+                || first % 3 != 0
+                || n % 3 != 0
+                || first < next
+                || stop.is_none_or(|e| e > self.index_count)
+            {
+                return Err(MeshError::BadSection);
+            }
+            next = first + n;
+            let sphere = [rd_f32(r, 20), rd_f32(r, 24), rd_f32(r, 28), rd_f32(r, 32)];
+            if sphere.iter().any(|f| !f.is_finite()) || sphere[3] < 0.0 {
+                return Err(MeshError::BadSection);
+            }
+            let opaque = self.indices[first..next]
+                .iter()
+                .all(|&b| self.colors[u16::from_le_bytes(b) as usize][3] == 255);
+            if at(4) != opaque as u32 {
+                return Err(MeshError::BadSection);
+            }
+        }
+        Ok(records)
+    }
+
+    /// Submeshes this model has: 0 without a `SUBM` section (the whole mesh
+    /// is the one submesh, [`Mesh::submesh_draws`] is 1), else 1 to
+    /// [`MAX_SUBMESHES`].
+    #[inline]
+    pub fn submesh_count(&self) -> usize {
+        self.submeshes.len()
+    }
+
+    /// Submesh `i` (0-based), when the model has a `SUBM` section and `i`
+    /// is one of its submeshes.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn submesh(&self, i: usize) -> Option<Submesh> {
+        let r = self.submeshes.get(i)?;
+        let at = |k: usize| rd_u32(r, k * 4);
+        Some(Submesh {
+            first_index: at(0),
+            index_count: at(1),
+            texture: Some(at(2)).filter(|&t| t != 0).map(SpriteId),
+            material: at(3),
+            opaque: at(4) & 1 != 0,
+            bounds: (rd_vec3(r, 20), rd_f32(r, 32)),
+        })
+    }
+
+    /// How many draws a [`ModelParams::submesh`] of 0 makes of this mesh:
+    /// one per submesh, or 1 for a model without the section. A backend
+    /// that draws more than one loops over this and draws submesh
+    /// [`ModelParams::only_submesh`]`(i)` each time.
+    #[inline]
+    pub fn submesh_draws(&self) -> usize {
+        self.submeshes.len().max(1)
+    }
+
+    /// This mesh as [`ModelParams::submesh`] `sel` selects it: `0` is the
+    /// mesh itself; `n` ≥ 1 is submesh `n - 1` alone, with its own indices,
+    /// default texture, bounds and opacity (the vertices stay shared, so
+    /// nothing is copied). A model without `SUBM` has one submesh, the whole
+    /// mesh; any `sel` past the submeshes selects **nothing** (no triangles),
+    /// so a scene with more materials than a model has submeshes draws the
+    /// extra ones as empty, never as a second copy of the mesh.
+    #[inline(never)]
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn with_submesh(self, sel: u8) -> Mesh<'a> {
+        if sel == 0 {
+            return self;
+        }
+        let i = sel as usize - 1;
+        match self.submesh(i) {
+            Some(s) => {
+                let first = s.first_index as usize;
+                let n = s.index_count as usize;
+                Mesh {
+                    indices: &self.indices[first..first + n],
+                    index_count: n,
+                    texture: s.texture.or(self.texture),
+                    bounds: Some(s.bounds),
+                    opaque: s.opaque,
+                    ..self
+                }
+            }
+            None if self.submeshes.is_empty() && i == 0 => self,
+            None => Mesh {
+                indices: &[],
+                index_count: 0,
+                ..self
+            },
+        }
     }
 
     fn parse_skeleton(body: &'a [u8], v: usize) -> Result<Skeleton<'a>, MeshError> {
@@ -1229,6 +1544,138 @@ impl<'a> Mesh<'a> {
         }
         let p = rd_u32(skel.joints, j * JOINT_BYTES) as i32;
         (p >= 0 && (p as usize) < j).then_some(p as usize)
+    }
+
+    /// Is `body` a well-formed `MRKR` section for a skeleton of `joints`
+    /// joints: every record in bounds, UTF-8 names within
+    /// [`MAX_MARKER_NAME`], a joint that exists (or [`MARKER_NO_JOINT`]),
+    /// finite matrices, and nothing after the last record.
+    #[inline(never)]
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    fn check_markers(body: &[u8], joints: usize) -> bool {
+        if body.len() < 4 {
+            return false;
+        }
+        let count = rd_u32(body, 0) as usize;
+        if count > MAX_MARKERS {
+            return false;
+        }
+        let mut at = 4;
+        for _ in 0..count {
+            if body.len() < at + 2 {
+                return false;
+            }
+            let (joint, name_len) = (body[at], body[at + 1] as usize);
+            let end = at + 2 + name_len + MARKER_MATRIX_BYTES;
+            if name_len > MAX_MARKER_NAME
+                || body.len() < end
+                || (joint != MARKER_NO_JOINT && joint as usize >= joints)
+                || core::str::from_utf8(&body[at + 2..at + 2 + name_len]).is_err()
+                || (0..12).any(|k| !rd_f32(body, at + 2 + name_len + k * 4).is_finite())
+            {
+                return false;
+            }
+            at = end;
+        }
+        at == body.len()
+    }
+
+    /// Is `body` a well-formed `JBND` section: `count` entries of an
+    /// existing joint and a finite box with `min <= max`, nothing after.
+    #[inline(never)]
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    fn check_joint_bounds(body: &[u8], joints: usize) -> bool {
+        if body.len() < 4 {
+            return false;
+        }
+        let count = rd_u32(body, 0) as usize;
+        if count > joints || body.len() != 4 + count * JBND_ENTRY_BYTES {
+            return false;
+        }
+        (0..count).all(|e| {
+            let at = 4 + e * JBND_ENTRY_BYTES;
+            let (lo, hi) = (rd_vec3(body, at + 1), rd_vec3(body, at + 13));
+            (body[at] as usize) < joints
+                && [lo.x, lo.y, lo.z, hi.x, hi.y, hi.z]
+                    .iter()
+                    .all(|c| c.is_finite())
+                && lo.x <= hi.x
+                && lo.y <= hi.y
+                && lo.z <= hi.z
+        })
+    }
+
+    /// Markers this model carries (`MRKR`, issue #180).
+    pub fn marker_count(&self) -> usize {
+        if self.markers.is_empty() {
+            0
+        } else {
+            rd_u32(self.markers, 0) as usize
+        }
+    }
+
+    /// Every marker, in the order they were baked.
+    pub fn markers(&self) -> Markers<'a> {
+        Markers {
+            rest: self.markers.get(4..).unwrap_or(&[]),
+            left: self.marker_count(),
+        }
+    }
+
+    /// The marker called `name` (`None`: the model has none by that name).
+    /// A linear walk over at most [`MAX_MARKERS`] records: look it up once
+    /// and keep the result, not every frame, on the consoles.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn marker(&self, name: &str) -> Option<Marker<'a>> {
+        self.markers().find(|m| m.name == name)
+    }
+
+    /// The box of the vertices joint `j` owns, `(min, max)` in that joint's
+    /// space at the bind pose (`JBND`, baked with the manifest's
+    /// `joint_bounds = true`). `None`: no box was baked, or the joint owns
+    /// no vertex. A box of a rigid joint moves with [`pose_world`]'s matrix
+    /// for `j`; a smooth-skinned vertex counts for its heaviest joint.
+    ///
+    /// [`pose_world`]: Self::pose_world
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn joint_bounds(&self, j: usize) -> Option<(Vec3, Vec3)> {
+        let body = self.joint_bounds;
+        let count = if body.is_empty() {
+            0
+        } else {
+            rd_u32(body, 0) as usize
+        };
+        (0..count).find_map(|e| {
+            let at = 4 + e * JBND_ENTRY_BYTES;
+            (body[at] as usize == j).then(|| (rd_vec3(body, at + 1), rd_vec3(body, at + 13)))
+        })
+    }
+
+    /// Joint `j`'s matrix in world space: `model` (the draw's model matrix)
+    /// times the joint's model-space [`pose_world`](Self::pose_world) matrix
+    /// for `anim` (the rest pose when `None`). `None` when the model has no
+    /// joint `j`. This mesh must carry the pose table the `anim` names, if
+    /// any ([`with_poses`](Self::with_poses)); a plain clip needs none.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn joint_world(&self, j: usize, anim: Option<AnimRef>, model: &Mat34) -> Option<Mat34> {
+        let mut w = [Mat34::IDENTITY; POSE_JOINTS];
+        let n = self.pose_world(anim, &mut w);
+        (j < n).then(|| model.mul(&w[j]))
+    }
+
+    /// Marker `name`'s matrix in world space: `model` times the marker's
+    /// joint's posed matrix for `anim` times the marker's local matrix (a
+    /// marker under no joint is just `model` times its own). `None` when
+    /// the model has no such marker.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn marker_world(&self, name: &str, anim: Option<AnimRef>, model: &Mat34) -> Option<Mat34> {
+        let m = self.marker(name)?;
+        match m.joint {
+            None => Some(model.mul(&m.local)),
+            Some(j) => self
+                .joint_world(j, anim, model)
+                .map(|world| world.mul(&m.local)),
+        }
     }
 
     /// A layer's samples of one role at joint `j`, blended by weight

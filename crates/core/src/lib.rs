@@ -156,13 +156,13 @@ pub use quality::{
 pub use render::{
     AnimBlend, AnimRef, BillboardParams, Blend, ClipId, DetailTexture, FontId, FrameStats,
     Instance, Material, MaterialId, ModelId, ModelParams, Palette, Renderer, Screen, Shading,
-    SpriteId, SpriteParams, TexFilter, TextAlign, TextParams, Transform3,
+    SpriteId, SpriteParams, SubmeshSurface, TexFilter, TextAlign, TextParams, Transform3,
 };
 pub use render3d::{
     Camera3, ClipInfo, DEFAULT_LIGHT, Fog, Light, MAX_CONSOLE_WEIGHTS, MAX_JOINTS, MAX_JOINTS_WIDE,
-    MAX_SKIN_WEIGHTS, Mesh, MeshError, MeshLayout, POSE_JOINTS, PcGpuReject, Rim, RspReject,
-    ScreenTri, SurfaceScratch, SurfaceVert, TnlContext, TnlScratch, TnlStats, tessellate,
-    tessellate_surface, tessellate_with,
+    MAX_SKIN_WEIGHTS, MAX_SUBMESHES, Marker, Mesh, MeshError, MeshLayout, NO_MATERIAL, POSE_JOINTS,
+    PcGpuReject, Rim, RspReject, ScreenTri, Submesh, SurfaceScratch, SurfaceVert, TnlContext,
+    TnlScratch, TnlStats, tessellate, tessellate_surface, tessellate_with,
 };
 pub use replay::{Recorder, Replay, ReplayError, StateHasher};
 pub use ribbon::{
@@ -172,7 +172,8 @@ pub use ribbon::{
 pub use rng::Rng;
 pub use rumble::{DutyCycle, HostedRumble, Rumble, RumbleSupport};
 pub use scene::{
-    BakedScene, LodLevel, LodPick, Lods, NodeAccess, NodeOutline, SceneNode, Tags, node_access,
+    BakedScene, LodLevel, LodPick, Lods, NODE_SURFACES_BYTES, NodeAccess, NodeOutline, SceneNode,
+    SubmeshSurfaces, Tags, node_access, node_surfaces,
 };
 pub use services::{
     AchievementId, AchievementInfo, AchievementList, AchievementState, AchievementTable,

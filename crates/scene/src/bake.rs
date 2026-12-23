@@ -4,8 +4,9 @@
 //! collide identically (tested in `xtask/tests/showcase_render.rs`).
 
 use trino_core::scene::{
-    TSCN_BASE_VERSION, TSCN_ENV_BYTES, TSCN_ENV_PROPS_BYTES, TSCN_HEADER, TSCN_MAGIC,
-    TSCN_NODE_BYTES, TSCN_PROPS_VERSION, TSCN_VERSION,
+    NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_ENV_BYTES, TSCN_ENV_PROPS_BYTES,
+    TSCN_ENV_SURFACES_BYTES, TSCN_HEADER, TSCN_MAGIC, TSCN_NODE_BYTES, TSCN_PROPS_VERSION,
+    TSCN_SURFACES_VERSION, TSCN_VERSION, node_surfaces,
 };
 use trino_core::{Color, Shading, Shape};
 
@@ -49,6 +50,11 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
             None
         }
     };
+
+    // The surfaces section (v12, issue #177, ADR 0059): one surface per
+    // submesh for the nodes that draw a model under `materials`. Written
+    // only when some node has them, which makes the blob a v12 one.
+    let surfaces = surfaces_section(&items);
 
     let mut out = Vec::new();
     out.extend_from_slice(TSCN_MAGIC);
@@ -95,8 +101,13 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     debug_assert_eq!(out.len(), TSCN_HEADER + TSCN_ENV_BYTES);
     // The props section's (offset, length), patched at the end (v11).
     let props_at = out.len();
-    if props.is_some() {
+    if props.is_some() || surfaces.is_some() {
         out.extend_from_slice(&[0; TSCN_ENV_PROPS_BYTES]);
+    }
+    // The surfaces section's (v12); a v12 blob always has both pointers.
+    let surfaces_at = out.len();
+    if surfaces.is_some() {
+        out.extend_from_slice(&[0; TSCN_ENV_SURFACES_BYTES]);
     }
 
     let mut strings = Vec::new();
@@ -338,9 +349,40 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
         out[props_at..props_at + 4].copy_from_slice(&at.to_le_bytes());
         out[props_at + 4..props_at + 8].copy_from_slice(&(section.len() as u32).to_le_bytes());
     }
+    if let Some(section) = &surfaces {
+        version = TSCN_SURFACES_VERSION;
+        let at = strings.len() as u32;
+        strings.extend_from_slice(section);
+        out[surfaces_at..surfaces_at + 4].copy_from_slice(&at.to_le_bytes());
+        out[surfaces_at + 4..surfaces_at + 8]
+            .copy_from_slice(&(section.len() as u32).to_le_bytes());
+    }
     out[4..6].copy_from_slice(&version.to_le_bytes());
     out.extend_from_slice(&strings);
     (out, warnings)
+}
+
+/// The surfaces section of the exported `items` (`u32 count`, the nodes'
+/// indices, then a block per node), or `None` when no node has surfaces.
+fn surfaces_section(items: &[&crate::DrawItem]) -> Option<Vec<u8>> {
+    let with: Vec<(usize, &crate::DrawItem)> = items
+        .iter()
+        .enumerate()
+        .filter(|(_, it)| it.model.is_some() && !it.surfaces.is_empty())
+        .map(|(i, it)| (i, *it))
+        .collect();
+    if with.is_empty() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(4 + with.len() * (4 + NODE_SURFACES_BYTES));
+    out.extend_from_slice(&(with.len() as u32).to_le_bytes());
+    for (i, _) in &with {
+        out.extend_from_slice(&(*i as u32).to_le_bytes());
+    }
+    for (_, it) in &with {
+        out.extend_from_slice(&node_surfaces(&it.surfaces));
+    }
+    Some(out)
 }
 
 /// The physics section of the nodes (per node: its cell, collider and

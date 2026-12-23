@@ -1,0 +1,305 @@
+//! `submeshes = true` on `[models.*]` (issue #177, ADR 0059): a glTF with
+//! several materials bakes to one TMDL with a `SUBM` range per material.
+
+mod common;
+
+use std::path::Path;
+
+use common::{Gltf, write_png};
+use trino_asset_pipeline::{Manifest, ModelOptions, Platform, bake_all, bake_model, load_dir};
+use trino_core::render3d::tmdl_section;
+use trino_core::{Mesh, SpriteId, Vec3};
+
+/// Three triangles in three primitives: roof (material 1) at x = 2, wall
+/// (material 0) at x = 0, and a second roof piece at x = 4. Material 0 is
+/// named `wall`, material 1 `roof`; both have UVs.
+fn write_house(path: &Path, extra_materials: usize) {
+    let mut g = Gltf::new();
+    let mut prims = Vec::new();
+    let tri = |g: &mut Gltf, x: f32, material: usize| {
+        let pos = g.f32s("VEC3", &[x, 0.0, 0.0, x + 1.0, 0.0, 0.0, x, 1.0, 0.0]);
+        let nrm = g.f32s("VEC3", &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+        let uv = g.f32s("VEC2", &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+        let idx = g.u16s("SCALAR", &[0, 1, 2]);
+        format!(
+            "{{\"attributes\": {{\"POSITION\": {pos}, \"NORMAL\": {nrm}, \"TEXCOORD_0\": {uv}}}, \"indices\": {idx}, \"material\": {material}}}"
+        )
+    };
+    prims.push(tri(&mut g, 2.0, 1));
+    prims.push(tri(&mut g, 0.0, 0));
+    prims.push(tri(&mut g, 4.0, 1));
+    for k in 0..extra_materials {
+        prims.push(tri(&mut g, 6.0 + k as f32 * 2.0, 2 + k));
+    }
+    let materials: Vec<String> = (0..2 + extra_materials)
+        .map(|i| match i {
+            0 => "{\"name\": \"wall\"}".to_string(),
+            1 => "{\"name\": \"roof\"}".to_string(),
+            n => format!("{{\"name\": \"extra{n}\"}}"),
+        })
+        .collect();
+    g.write(
+        path,
+        &format!(
+            r#""scene": 0, "scenes": [{{"nodes": [0]}}],
+"nodes": [{{"name": "house", "mesh": 0}}],
+"materials": [{}],
+"meshes": [{{"primitives": [{}]}}]"#,
+            materials.join(","),
+            prims.join(",")
+        ),
+    );
+}
+
+fn opts(submeshes: bool) -> ModelOptions {
+    ModelOptions {
+        submeshes,
+        ..ModelOptions::default()
+    }
+}
+
+#[test]
+fn without_the_option_the_model_bakes_as_one_batch_byte_for_byte() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("house.gltf");
+    write_house(&file, 0);
+    let plain = bake_model(&file, &opts(false)).unwrap();
+    assert!(tmdl_section(&plain, b"SUBM").is_none());
+    let mesh = Mesh::from_tmdl(&plain).unwrap();
+    assert_eq!((mesh.submesh_count(), mesh.index_count), (0, 9));
+    // `textures` without `submeshes` changes nothing either.
+    let mut with_textures = opts(false);
+    with_textures
+        .textures
+        .insert("wall".into(), "sprites/wall".into());
+    assert_eq!(bake_model(&file, &with_textures).unwrap(), plain);
+}
+
+#[test]
+fn one_range_per_material_in_material_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("house.gltf");
+    write_house(&file, 0);
+    let blob = bake_model(&file, &opts(true)).unwrap();
+    let mesh = Mesh::from_tmdl(&blob).unwrap();
+    assert_eq!(mesh.submesh_count(), 2);
+    let (wall, roof) = (mesh.submesh(0).unwrap(), mesh.submesh(1).unwrap());
+    // Ascending glTF material: the wall (0) first, then the roof (1), which
+    // merged its two primitives.
+    assert_eq!((wall.material, wall.index_count), (0, 3));
+    assert_eq!((roof.material, roof.index_count), (1, 6));
+    assert_eq!((wall.first_index, roof.first_index), (0, 3));
+    assert_eq!(wall.texture, None, "no texture declared");
+    assert!(wall.opaque && roof.opaque);
+    // The whole mesh keeps all nine indices and its vertices.
+    assert_eq!((mesh.index_count, mesh.vertex_count), (9, 9));
+
+    // Each range's sphere covers its own triangles, not the other's.
+    for (i, r) in [wall, roof].into_iter().enumerate() {
+        let part = mesh.with_submesh(i as u8 + 1);
+        let (c, radius) = r.bounds;
+        for k in 0..part.index_count {
+            let p = part.position(part.index(k) as usize);
+            let d = p - c;
+            assert!(d.dot(d).sqrt() <= radius + 1e-4, "submesh {i} vertex {k}");
+        }
+    }
+    let wall_sphere = mesh.submesh(0).unwrap().bounds;
+    assert!(
+        wall_sphere.0.x < 1.5,
+        "the wall's sphere is around x = 0..1"
+    );
+    // The vertex data is untouched: the same triangles, regrouped.
+    let mut xs: Vec<f32> = (0..mesh.vertex_count).map(|i| mesh.position(i).x).collect();
+    xs.sort_by(f32::total_cmp);
+    assert_eq!(xs.first().copied(), Some(0.0));
+    assert_eq!(xs.last().copied(), Some(5.0));
+}
+
+#[test]
+fn a_texture_per_material_by_name_index_and_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("house.gltf");
+    write_house(&file, 0);
+    let mut o = opts(true);
+    o.textures.insert("wall".into(), "sprites/wall".into());
+    o.textures.insert("#1".into(), "sprites/roof".into());
+    let mesh_blob = bake_model(&file, &o).unwrap();
+    let mesh = Mesh::from_tmdl(&mesh_blob).unwrap();
+    assert!(mesh.has_uvs());
+    assert_eq!(
+        mesh.submesh(0).unwrap().texture,
+        Some(SpriteId::from_path("sprites/wall"))
+    );
+    assert_eq!(
+        mesh.submesh(1).unwrap().texture,
+        Some(SpriteId::from_path("sprites/roof"))
+    );
+    assert_eq!(
+        mesh.default_texture(),
+        None,
+        "no texture for the whole model"
+    );
+    assert_eq!(
+        mesh.with_submesh(2)
+            .texture_for(&trino_core::ModelParams::DEFAULT),
+        Some(SpriteId::from_path("sprites/roof"))
+    );
+    // A material left out takes the model's `texture`.
+    let mut o = opts(true);
+    o.texture = Some("sprites/base".into());
+    o.textures.insert("wall".into(), "sprites/wall".into());
+    let blob = bake_model(&file, &o).unwrap();
+    let mesh = Mesh::from_tmdl(&blob).unwrap();
+    assert_eq!(
+        mesh.submesh(1).unwrap().texture,
+        None,
+        "the range has none of its own: the model's applies at draw time"
+    );
+    assert_eq!(
+        mesh.default_texture(),
+        Some(SpriteId::from_path("sprites/base"))
+    );
+    assert_eq!(
+        mesh.with_submesh(2)
+            .texture_for(&trino_core::ModelParams::DEFAULT),
+        Some(SpriteId::from_path("sprites/base"))
+    );
+}
+
+#[test]
+fn one_material_used_writes_no_section_and_its_texture_is_the_models() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("one.gltf");
+    // A glTF whose only primitive uses material 1 (material 0 unused).
+    let mut g = Gltf::new();
+    let pos = g.f32s("VEC3", &[0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+    let nrm = g.f32s("VEC3", &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+    let uv = g.f32s("VEC2", &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+    let idx = g.u16s("SCALAR", &[0, 1, 2]);
+    g.write(
+        &file,
+        &format!(
+            r#""scene": 0, "scenes": [{{"nodes": [0]}}],
+"nodes": [{{"name": "one", "mesh": 0}}],
+"materials": [{{"name": "unused"}}, {{"name": "used"}}],
+"meshes": [{{"primitives": [{{"attributes": {{"POSITION": {pos}, "NORMAL": {nrm}, "TEXCOORD_0": {uv}}}, "indices": {idx}, "material": 1}}]}}]"#
+        ),
+    );
+    let mut o = opts(true);
+    o.textures.insert("used".into(), "sprites/used".into());
+    let blob = bake_model(&file, &o).unwrap();
+    assert!(tmdl_section(&blob, b"SUBM").is_none());
+    let mesh = Mesh::from_tmdl(&blob).unwrap();
+    assert_eq!(mesh.submesh_count(), 0);
+    assert_eq!(
+        mesh.default_texture(),
+        Some(SpriteId::from_path("sprites/used"))
+    );
+}
+
+#[test]
+fn more_than_eight_materials_is_a_bake_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("many.gltf");
+    write_house(&file, 7); // 2 + 7 = 9 materials
+    let err = bake_model(&file, &opts(true)).unwrap_err();
+    assert!(
+        err.contains("submeshes") || err.contains("materials"),
+        "{err}"
+    );
+    assert!(err.contains('8'), "{err}");
+    // Eight is fine.
+    write_house(&file, 6);
+    let blob = bake_model(&file, &opts(true)).unwrap();
+    assert_eq!(Mesh::from_tmdl(&blob).unwrap().submesh_count(), 8);
+}
+
+#[test]
+fn mirroring_keeps_the_ranges() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("house.gltf");
+    write_house(&file, 0);
+    let plain = Mesh::from_tmdl(&bake_model(&file, &opts(true)).unwrap())
+        .unwrap()
+        .submesh(1)
+        .unwrap()
+        .index_count;
+    let mut o = opts(true);
+    o.mirror_x = true;
+    let blob = bake_model(&file, &o).unwrap();
+    let mesh = Mesh::from_tmdl(&blob).unwrap();
+    assert_eq!(mesh.submesh_count(), 2);
+    assert_eq!(mesh.submesh(1).unwrap().index_count, plain);
+    // The wall (x 0..1 in glTF) is at x -1..0 once mirrored; its sphere too.
+    let c = mesh.submesh(0).unwrap().bounds.0;
+    assert!(c.x < 0.0, "{c:?}");
+    let _ = Vec3::ZERO;
+}
+
+fn manifest(extra: &str) -> String {
+    format!(
+        "version = 1\n\n[sprites.wall]\nfile = \"sprites/wall.png\"\n\n[sprites.roof]\nfile = \"sprites/roof.png\"\n\n[models.house]\nfile = \"models/house.gltf\"\n{extra}"
+    )
+}
+
+#[test]
+fn the_manifest_bakes_two_textured_ranges_and_checks_its_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let assets = dir.path().join("assets");
+    write_house(&assets.join("shared/models/house.gltf"), 0);
+    write_png(
+        &assets.join("shared/sprites/wall.png"),
+        8,
+        8,
+        [200, 60, 60, 255],
+    );
+    write_png(
+        &assets.join("shared/sprites/roof.png"),
+        8,
+        8,
+        [60, 60, 200, 255],
+    );
+    let manifest_path = assets.join("manifest.toml");
+
+    // `textures` needs `submeshes`.
+    std::fs::write(
+        &manifest_path,
+        manifest("textures = { wall = \"sprites/wall\" }\n"),
+    )
+    .unwrap();
+    let err = Manifest::load(&manifest_path).unwrap_err();
+    assert!(err.contains("submeshes"), "{err}");
+
+    // A texture that is not a sprite of the manifest.
+    std::fs::write(
+        &manifest_path,
+        manifest("submeshes = true\ntextures = { wall = \"sprites/nowhere\" }\n"),
+    )
+    .unwrap();
+    let err = Manifest::load(&manifest_path).unwrap_err();
+    assert!(err.contains("sprites/nowhere"), "{err}");
+
+    std::fs::write(
+        &manifest_path,
+        manifest(
+            "submeshes = true\ntextures = { wall = \"sprites/wall\", roof = \"sprites/roof\" }\n",
+        ),
+    )
+    .unwrap();
+    let out = dir.path().join("out");
+    bake_all(&assets, Platform::Pc, &out).unwrap();
+    let loaded = load_dir(&out, None).unwrap();
+    let id = trino_core::asset_id("models/house");
+    let model = loaded.models.iter().find(|m| m.id == id).unwrap();
+    let mesh = Mesh::from_tmdl(&model.tmdl).unwrap();
+    assert_eq!(mesh.submesh_count(), 2);
+    assert_eq!(
+        mesh.submesh(0).unwrap().texture,
+        Some(SpriteId::from_path("sprites/wall"))
+    );
+    assert_eq!(
+        mesh.submesh(1).unwrap().texture,
+        Some(SpriteId::from_path("sprites/roof"))
+    );
+}

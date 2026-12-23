@@ -192,6 +192,7 @@ fn run_job(
         return TnlStats::default();
     };
     let mesh = Mesh::from_layout(blob, layout)
+        .with_submesh(job.params.submesh)
         .with_poses(poses)
         .with_pose_cache(cache);
     let ctx = &ctxs[job.ctx as usize];

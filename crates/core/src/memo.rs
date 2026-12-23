@@ -41,6 +41,7 @@ impl MemoKey {
     /// shadow draw beside the command and never changes the command.
     /// `layers` is excluded: the consoles draw the base texture alone
     /// ([`crate::Caps::surface_layers`] is false there, ADR 0047).
+    /// `submesh` is keyed (a model's submeshes are different commands).
     /// Additive draws ([`crate::Blend::Add`]) are never memoized: the RSP
     /// leaves them to the CPU.
     pub fn new(model: u32, generation: u32, matrix: &Mat34, params: &ModelParams) -> Option<Self> {
@@ -58,10 +59,13 @@ impl MemoKey {
         k[1] = generation;
         let t = params.tint;
         k[2] = u32::from_be_bytes([t.r, t.g, t.b, t.a]);
+        // The submesh rides in the word's top nibble (1..=MAX_SUBMESHES draw
+        // one; a selection past 15 draws nothing, so its key never lands).
         k[3] = params.shading as u32
             | (params.double_sided as u32) << 8
             | (params.filter as u32) << 16
-            | params.detail.map_or(0, |d| 1 + d.scale_log2 as u32) << 24;
+            | params.detail.map_or(0, |d| 1 + d.scale_log2 as u32) << 24
+            | (params.submesh.min(15) as u32) << 28;
         for (r, row) in matrix.m.iter().enumerate() {
             for (c, v) in row.iter().enumerate() {
                 k[4 + r * 4 + c] = v.to_bits();

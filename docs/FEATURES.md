@@ -46,7 +46,7 @@ finer z-buffer (on the N64 at 100 m: 0.13 m under 0.3, 0.76 m under 0.05) but ke
 off the N64's RSP (`RspReject::CustomNear`), whose overlay bakes 0.05.
 `Camera3::world_to_screen(point, screen)` is the T&L's own projection of a world point, for HUD
 markers and speech balloons: `None` behind the near plane, a point (maybe off the picture) in
-front of it, and `world_to_screen_visible` for on-picture only. [ADR 0054](adr/0054-camera-roll-near-plane-world-to-screen.md).
+front of it, and `world_to_screen_visible` for on-picture only. [ADR 0059](adr/0054-camera-roll-near-plane-world-to-screen.md).
 
 | | PC | Web | N64 | 3DS |
 |---|---|---|---|---|
@@ -120,7 +120,16 @@ already draws.
 
 **You touch:** `ModelParams::anim` (`AnimRef`), `trino_core::anim::{AnimGraphInstance,
 GraphBlob, GraphTables, GraphInstance}`, `Renderer::push_pose`; manifest keys `events`,
-`root_motion`, `anim_compression`, `ik`; `cargo xtask model inspect`, `anim check|simulate`.
+`root_motion`, `anim_compression`, `ik`, `joint_bounds`; `Renderer::marker_world`,
+`joint_world`, `joint_bounds`; `cargo xtask model inspect`, `anim check|simulate`.
+
+**Markers and joint boxes.** A glTF empty (a hand socket, a hinge, a pin) bakes as a named
+marker on the joint it follows, so a thrown object starts at the hand:
+`renderer.marker_world(model, "hand_r", anim, &transform.matrix())` is its world matrix for
+the draw's `AnimRef` and model matrix, from the pose the renderer draws with (layered poses and
+foot IK included), and it works in a headless run. `joint_bounds = true` adds an AABB per joint
+(`renderer.joint_bounds(model, joint)`) for hit tests against a part. A model without empties
+bakes byte for byte as before. [ADR 0057](adr/0057-model-markers-and-joint-bounds.md).
 
 | `Caps::anim_layers` (layers / clip samples per pose) | PC | Web | N64 | +Pak | 3DS | New |
 |---|---|---|---|---|---|---|
@@ -135,7 +144,8 @@ tab).*
 Read more: [ADR 0004](adr/0004-authored-content.md) (rigid animation),
 [0034](adr/0034-animation-graphs-and-clip-data.md),
 [0039](adr/0039-animation-layers-2d-blend-inertialization.md),
-[0040](adr/0040-graph-tables-and-crowd-instances.md); skills
+[0040](adr/0040-graph-tables-and-crowd-instances.md),
+[0057](adr/0057-model-markers-and-joint-bounds.md) (markers); skills
 [`animation`](../.agents/skills/animation/SKILL.md),
 [`blender-asset`](../.agents/skills/blender-asset/SKILL.md).
 
@@ -149,7 +159,9 @@ same files, and a running editor or scene player reloads them. An entity's `plat
 block swaps its model, material or scale per target, or leaves it out. An entity can also
 carry typed game data, `props` (a kind and fields, with references to other entities),
 baked next to the nodes and read without allocation with `BakedScene::props(node)`
-(ADR 0053).
+(ADR 0053). A model baked with `submeshes = true` keeps one range per glTF material (up to
+8, a texture each) and an entity gives each range a material with `materials: [..]`
+(ADR 0059).
 
 **You touch:** the RON files; `cargo xtask scene check|export|budget|shot`; at run time a
 `[scenes.*]` bake read by `BakedScene` or `scene export` output read as
@@ -161,7 +173,8 @@ baked next to the nodes and read without allocation with `BakedScene::props(node
 *Per-platform variants of one scene, from the editor's Game view (ADR 0009).*
 
 Read more: [ASSETS.md](ASSETS.md), [ADR 0004](adr/0004-authored-content.md),
-[0009](adr/0009-platform-aware-authoring.md), [0053](adr/0053-scene-props.md); skill
+[0009](adr/0009-platform-aware-authoring.md), [0053](adr/0053-scene-props.md),
+[0055](adr/0059-tmdl-submeshes.md); skill
 [`scene-authoring`](../.agents/skills/scene-authoring/SKILL.md).
 
 ## The editor

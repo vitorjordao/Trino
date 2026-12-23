@@ -33,6 +33,7 @@ const fn marker(x: f32, y: f32, z: f32) -> SceneNode {
         glow: None,
         character: None,
         access: None,
+        surfaces: None,
     }
 }
 

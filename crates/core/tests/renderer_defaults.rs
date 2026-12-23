@@ -52,6 +52,12 @@ fn provided_renderer_methods_are_harmless_defaults() {
     });
     dyn_r.set_local_lights(&[trino_core::LocalLight::point(Vec3::ZERO, Color::WHITE, 2.0)]);
     dyn_r.set_wetness(0.5);
+    // A backend that keeps no mesh to show: every model query is `None`.
+    let (id, m) = (ModelId(1), Mat34::IDENTITY);
+    assert!(!dyn_r.inspect_model(id, &mut |_| panic!("no mesh")));
+    assert!(dyn_r.joint_world(id, 0, None, &m).is_none());
+    assert!(dyn_r.marker_world(id, "hand", None, &m).is_none());
+    assert!(dyn_r.joint_bounds(id, 0).is_none());
     // A target without surface layers hands out none: the draw is the base.
     let layers = trino_core::SurfaceLayers::new(trino_core::SpriteId(1), 8.0);
     assert_eq!(dyn_r.surface_layers(&layers), trino_core::LayersId::NONE);

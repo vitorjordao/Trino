@@ -117,6 +117,7 @@ fn node(lod: &'static [LodLevel]) -> SceneNode {
         glow: None,
         character: None,
         access: None,
+        surfaces: None,
     }
 }
 

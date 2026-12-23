@@ -454,7 +454,7 @@ impl N64Host {
         self_test: impl FnOnce(&mut N64Host, &mut G) -> Result<(), String>,
         setup: impl FnOnce(&mut N64Host),
     ) -> ! {
-        let mut host = N64Host::boot();
+        let mut host = boot_boxed();
         setup(&mut host);
         let mut game = boxed(make);
         if Self::test_mode() {
@@ -481,6 +481,14 @@ impl N64Host {
         }
         host.run(&mut *game)
     }
+}
+
+/// [`N64Host::boot`] into a box, from a frame that is popped right after:
+/// the host is about 9 KB, and held by value in `main` it stayed on the
+/// 64 KB stack under every frame of the run.
+#[inline(never)]
+fn boot_boxed() -> Box<N64Host> {
+    Box::new(N64Host::boot())
 }
 
 /// Build the game straight into a box from a frame that is popped right

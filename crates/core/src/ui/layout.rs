@@ -7,7 +7,9 @@
 //! identically; pixels come from rounding both edges, so neighbors never
 //! leave gaps.
 
-use super::node::{Align, AxisAnchor, Dir, ImageFit, Justify, NodeKind, Overflow, Scaling, Size};
+use super::node::{
+    Align, AxisAnchor, Children, Dir, ImageFit, Justify, NodeKind, Overflow, Scaling, Size,
+};
 use super::values::{NO_ITEM, lookup};
 use super::{
     Frame, Insets, MAX_DEPTH, MAX_SCROLLS, NONE, ScrollBox, Slot, TextMeasure, UiEnv, UiNode,
@@ -418,9 +420,16 @@ impl Solver<'_, '_, '_> {
 
     /// The visible children of `i` as seen by list item `item`.
     fn kids(&self, i: usize, item: u16) -> impl Iterator<Item = usize> + '_ {
-        self.screen
-            .children(i)
-            .filter(move |&c| self.visible(&self.screen.node_at(c), item))
+        let mut children = self.screen.children(i);
+        core::iter::from_fn(move || self.next_kid(&mut children, item))
+    }
+
+    /// One out-of-line copy of the search for every caller: inlined into
+    /// each, it cost the N64 several KB of heap (code is RAM there), and
+    /// LLVM started doing that when unrelated code was added to the crate.
+    #[inline(never)]
+    fn next_kid(&self, children: &mut Children<'_, '_>, item: u16) -> Option<usize> {
+        children.find(|&c| self.visible(&self.screen.node_at(c), item))
     }
 
     /// The node's outer size when its parent offers `avail` (once per
@@ -686,8 +695,9 @@ impl Solver<'_, '_, '_> {
         };
         let n = self.screen.node_at(i);
         let mut f = 0u8;
-        // A node a scroll box cuts is not drawn, nor what it holds: a row
-        // shows whole or not at all. A list (or a nested scroll box)
+        // A node a scroll box cuts is flagged, and what it holds: where
+        // there is no scissor it is not drawn (a row shows whole or not at
+        // all), elsewhere its part that shows is. A list (or a nested scroll box)
         // without a fill is only the rows' frame, longer than the box by
         // design: its rows decide one by one (issue #95).
         let frame =
@@ -766,7 +776,7 @@ impl Solver<'_, '_, '_> {
                         content.size.y,
                     ),
                 };
-                let inner = clip.map_or(content, |c| intersect(&c, &content));
+                let inner = clip.map_or(content, |c| c.intersection(&content));
                 let used = self.stack(
                     i,
                     item,
@@ -1140,14 +1150,6 @@ fn cross_size(n: &UiNode<'_>, dir: Dir) -> Size {
         Dir::Horizontal => n.size.1,
         Dir::Vertical => n.size.0,
     }
-}
-
-fn intersect(a: &Rect, b: &Rect) -> Rect {
-    let x0 = a.pos.x.max(b.pos.x);
-    let y0 = a.pos.y.max(b.pos.y);
-    let x1 = (a.pos.x + a.size.x).min(b.pos.x + b.size.x);
-    let y1 = (a.pos.y + a.size.y).min(b.pos.y + b.size.y);
-    Rect::new(x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
 }
 
 pub(super) fn abs(v: f32) -> f32 {

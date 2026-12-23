@@ -2,6 +2,7 @@
 //! clicks, touch taps. One code path for every target: an N64 has only the
 //! pad, a 3DS adds the bottom screen's touch, a PC the mouse and keys.
 
+use super::draw;
 use super::layout::{abs, floor};
 use super::node::NodeKind;
 use super::values::UiValue;
@@ -100,6 +101,7 @@ impl UiCore<[SlotData]> {
         for on in [Screen::Top, Screen::Bottom] {
             self.pointer(screen, input, prev, on, &mut events);
         }
+        let pointed = self.focus;
 
         // Pad and keys.
         let dir = held_dir(input);
@@ -154,7 +156,12 @@ impl UiCore<[SlotData]> {
                 id: screen.node_at(s.node as usize).id,
                 item: s.item,
             });
-            self.scroll_into_view(at);
+            // A cut row the pointer is on stays where it is: scrolling it
+            // whole would move it from under the pointer.
+            let under_pointer = draw::CLIPS && self.focus == pointed && self.hidden(at);
+            if !under_pointer {
+                self.scroll_into_view(at);
+            }
         }
         events
     }
@@ -175,7 +182,7 @@ impl UiCore<[SlotData]> {
         let Some(at) = at else {
             return;
         };
-        let hit = self.hit(on, at);
+        let hit = self.hit(screen, on, at);
         if let (Some(p), Some(h)) = (p, hit)
             && last != Some(p)
         {
@@ -214,11 +221,15 @@ impl UiCore<[SlotData]> {
         }
     }
 
-    /// The topmost enabled control under `p` on screen `on`.
-    fn hit(&self, on: Screen, p: Vec2) -> Option<usize> {
+    /// The topmost enabled control under `p` on screen `on`, the part of a
+    /// cut row that shows included.
+    fn hit(&self, screen: &UiScreen<'_>, on: Screen, p: Vec2) -> Option<usize> {
         (0..self.count).rev().find(|&i| {
             let s = &self.per[i].slot;
-            s.on == on && s.has(flags::FOCUSABLE) && !self.hidden(i) && self.per[i].rect.contains(p)
+            s.on == on
+                && s.has(flags::FOCUSABLE)
+                && self.per[i].rect.contains(p)
+                && (!self.hidden(i) || self.cut_clip(screen, i).is_some_and(|c| c.contains(p)))
         })
     }
 

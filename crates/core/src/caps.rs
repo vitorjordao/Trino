@@ -254,6 +254,21 @@ pub struct Caps {
     /// model past it, naming the model and the per-platform variant key;
     /// strict mode panics on a model past the active profile's.
     pub max_joints: u16,
+    /// Do [`crate::Renderer::text_glyphs`] and
+    /// [`crate::Renderer::draw_text_fx`] apply (turned, outlined, per-glyph
+    /// text)? The PC's native profile and the Web. `false` on the consoles
+    /// (and the PC's console profiles): the plain text is drawn, no glyphs
+    /// are handed out.
+    pub text_effects: bool,
+    /// Does [`crate::Renderer::set_scissor`] clip 2D draws? The PC's native
+    /// profile and the Web. `false` on the consoles (and the PC's console
+    /// profiles), where it is ignored and a UI scroll box shows only whole
+    /// rows.
+    pub scissor: bool,
+    /// Does [`crate::Renderer::draw_triangles_2d`] draw? The PC's native
+    /// profile and the Web. `false` on the consoles (and the PC's console
+    /// profiles), which draw nothing.
+    pub triangles_2d: bool,
     /// Most weights per vertex a skin blends: 2 on the consoles (opt-in
     /// `skinning = "smooth"`, `SKW2`), 4 on the PC and the Web
     /// (`skinning = "smooth4"`, `SKW4`). A model that asks for four bakes
@@ -395,6 +410,9 @@ impl Caps {
         atmosphere: false,
         max_joints: 32,
         max_skin_weights: 2,
+        text_effects: false,
+        scissor: false,
+        triangles_2d: false,
     };
 
     /// An N64 with the Expansion Pak: [`Caps::N64`] with 8 MiB of RDRAM.
@@ -461,6 +479,9 @@ impl Caps {
         atmosphere: false,
         max_joints: 32,
         max_skin_weights: 2,
+        text_effects: false,
+        scissor: false,
+        triangles_2d: false,
     };
 
     /// A New Nintendo 3DS (or New 2DS XL) with the speedup on: 804 MHz, the
@@ -526,6 +547,9 @@ impl Caps {
         atmosphere: true,
         max_joints: 128,
         max_skin_weights: 4,
+        text_effects: true,
+        scissor: true,
+        triangles_2d: true,
     };
 
     /// A web browser (WebGPU, or WebGL2 where there is none; issue #47):
@@ -581,6 +605,9 @@ impl Caps {
         atmosphere: true,
         max_joints: 128,
         max_skin_weights: 4,
+        text_effects: true,
+        scissor: true,
+        triangles_2d: true,
     };
 
     /// The same console's table for `tier`: [`Caps::N64`] ↔

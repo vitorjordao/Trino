@@ -1565,6 +1565,9 @@ pub struct Probe<'f> {
     /// height times the draw's scale): Steam Deck's legibility check
     /// (`cargo xtask deck check`, issue #61).
     pub min_text_px: Option<f32>,
+    /// Kept where `caps` has a scissor, so a scroll box's partly visible
+    /// rows count in the draws as they do on that target.
+    scissor: Option<trino_core::Rect>,
 }
 
 impl<'f> Probe<'f> {
@@ -1577,6 +1580,7 @@ impl<'f> Probe<'f> {
             missing: Default::default(),
             unknown_fonts: Default::default(),
             min_text_px: None,
+            scissor: None,
         }
     }
 }
@@ -1609,6 +1613,14 @@ impl Renderer for Probe<'_> {
     }
     fn measure_text(&self, font: FontId, text: &str, scale: f32) -> Vec2 {
         self.fonts.measure(font, text, scale)
+    }
+    fn set_scissor(&mut self, rect: Option<trino_core::Rect>) {
+        if self.caps.scissor {
+            self.scissor = rect;
+        }
+    }
+    fn scissor(&self) -> Option<trino_core::Rect> {
+        self.scissor
     }
     fn second_screen(&self) -> Option<Vec2> {
         (self.caps.family == Family::N3ds).then_some(Vec2::new(320.0, 240.0))

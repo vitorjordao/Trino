@@ -6,9 +6,10 @@
 //!    `localStorage`, textured 3D, texture formats, billboards, occlusion,
 //!    two screens, skinning, palettes, instancing, local lights, AO, water,
 //!    impostors, particles, portals), then audio and idle input. The
-//!    probes read pixels back where the browser can wait for the GPU
-//!    (WebGL2); on WebGPU they report themselves skipped (`TRINO_STEP:…
-//!    skipped`), and the golden frames below hold the picture instead.
+//!    probes read pixels back where the browser can wait for the GPU;
+//!    where it can't (every browser tried, WebGL2 too) they report
+//!    themselves skipped (`TRINO_STEP:… skipped`), and the golden frames
+//!    below hold the picture instead.
 //!    Then `quality bench` (#55): the quality calibration as a page runs
 //!    it on `?quality=auto`, one presented frame per animation frame timed
 //!    by the intervals, done in 3 s with the renderer as it was. Then
@@ -35,16 +36,20 @@
 //!    equal the PC's and the consoles' (`solid_eleven::selftest`).
 //! 5. Golden frames read back at 640×480 — the showcase river and the
 //!    castle64 hub — handed to the harness (`trino_frame`), which compares
-//!    them with `tests/golden/web/`.
+//!    them with `tests/golden/web/`. A read back of the `draw 2d` frame is
+//!    probed here, so the scissor and the triangles are checked in a
+//!    browser.
 //!
 //! `TRINO_TEST_PASS` or `TRINO_TEST_FAIL:<why>` ends the run.
 
-use trino_core::{Button, Game, InputState, Platform, Vec2};
+use trino_core::{Button, Color, Game, InputState, Platform, Renderer, Vec2};
 use trino_platform_web::js;
 use trino_platform_web::{Flow, WebHost, run};
 use trino_render_wgpu::PendingRead;
 
 const DT: f32 = 1.0 / 60.0;
+/// The read back that is probed here, not compared with a golden.
+const DRAW_2D: &str = "draw 2d";
 /// The golden frames' size (the Web profile's starting picture).
 pub const GOLDEN: (u32, u32) = (640, 480);
 /// Simulation time per animation frame for the long stages (ms).
@@ -620,6 +625,12 @@ impl Run {
                         "texture_formats",
                         Some(host.renderer.start_read_offscreen()),
                     ));
+                    // The `draw 2d` probes, on a frame read back over the
+                    // next frames: in place, a browser gives no pixel.
+                    if let Err(e) = castle64::selftest::draw_2d_frame(&mut host.renderer) {
+                        self.failed = Some(e.into());
+                    }
+                    reads.push((DRAW_2D, Some(host.renderer.start_read_offscreen())));
                     host.renderer.set_internal_size(saved.0, saved.1);
                     host.renderer.set_msaa(msaa);
                     return Flow::Continue;
@@ -629,8 +640,22 @@ impl Run {
                         && let Some(px) = host.renderer.poll_read(r)
                     {
                         let (w, h) = r.size();
-                        js::trino_frame(name, w, h, &px);
-                        js::log(&format!("TRINO_STEP:golden frame {name} {w}x{h}"));
+                        if *name == DRAW_2D {
+                            let read = |x: u32, y: u32| {
+                                let at = ((y * w + x) * 4) as usize;
+                                px.get(at..at + 4)
+                                    .map(|p| Color::rgba(p[0], p[1], p[2], p[3]))
+                            };
+                            let caps = host.renderer.caps();
+                            match castle64::selftest::check_draw_2d(caps, (w, h), read) {
+                                Ok(true) => js::log("TRINO_STEP:draw 2d probed on a read back"),
+                                Ok(false) => self.failed = Some("draw 2d: no pixels".into()),
+                                Err(e) => self.failed = Some(e.into()),
+                            }
+                        } else {
+                            js::trino_frame(name, w, h, &px);
+                            js::log(&format!("TRINO_STEP:golden frame {name} {w}x{h}"));
+                        }
                         *read = None;
                     }
                 }

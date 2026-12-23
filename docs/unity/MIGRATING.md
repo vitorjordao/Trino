@@ -59,7 +59,7 @@ code translates, and how far the result is from the original.
 | Coroutines | Timers and sequences in your state | **A recipe** ([step 4.5](#45-coroutines), the cookbook) |
 | ScriptableObjects | RON or blob assets the game reads | **By hand**; typed tables are **not yet** ([#184](https://github.com/vitorjordao/Trino/issues/184)) |
 | uGUI built in scenes | `ui/*.ui.ron` screens | **By hand** |
-| uGUI built from code, animated | Draw calls from your game | **Today**; per-glyph text and clipping are **not yet** ([#196](https://github.com/vitorjordao/Trino/issues/196)) |
+| uGUI built from code, animated | Draw calls from your game | **Today**; `draw_text_fx` (per letter, outline), `set_scissor` and `draw_triangles_2d` on the PC and the Web ([ADR 0062](../adr/0062-2d-text-scissor-triangles.md)), ask `Caps`; the consoles draw the plain text, unclipped |
 | TextMeshPro / dynamic fonts | Bitmap fonts baked at one size | **Today**; scalable fonts are **not yet** ([#195](https://github.com/vitorjordao/Trino/issues/195)) |
 | AudioClips | WAV masters in the manifest | **Today**, mono; stereo is **not yet** ([#197](https://github.com/vitorjordao/Trino/issues/197)) |
 | Audio synthesized at run time | None | Render each sound to a WAV once, in Unity or outside it |
@@ -371,7 +371,8 @@ both engines and compare the heights. A 5 mm step changes a jump.
 - Text bakes at one pixel size and draws crisp at integer scales. For a UI with a
   continuous scale, bake the sizes you use, until scalable fonts
   ([#195](https://github.com/vitorjordao/Trino/issues/195)). Outlines and per-letter
-  transforms are in [#196](https://github.com/vitorjordao/Trino/issues/196).
+  transforms are `draw_text_fx`, on the PC and the Web
+  ([ADR 0062](../adr/0062-2d-text-scissor-triangles.md)).
 - Unity's built-in font (`LegacyRuntime.ttf`) belongs to Unity. Replace it.
 
 ### 3.10 Localization and saves

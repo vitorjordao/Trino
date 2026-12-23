@@ -3185,3 +3185,5 @@ cargo test --workspace
 - `JointMask.0` is `u32` on a console and `u128` elsewhere (`JointBits`): read it with
   `word(w)` / `has(j)` and build it with `from_words`, or a game that names `.0` stops compiling
   on one of the targets.
+- A `Renderer` that wraps another must forward every defaulted method: a missing
+  `set_scissor`/`scissor`/`draw_text_fx` draws unclipped plain text with no error.

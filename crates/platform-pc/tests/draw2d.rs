@@ -386,6 +386,32 @@ fn an_outlined_text_fades_as_one() {
     }
 }
 
+/// Flat triangles flash like `fill_rect`, by what shows of them.
+#[test]
+fn the_flash_monitor_watches_flat_triangles() {
+    let _gpu = gpu();
+    let Some(mut r) = fixture(SimProfile::Native) else {
+        return;
+    };
+    let strobe = |r: &mut PcRenderer, rect: Rect, clip: Option<Rect>| {
+        let before = r.flash_strobes();
+        for i in 0..40 {
+            frame(r, |r| {
+                if i % 2 == 0 {
+                    r.set_scissor(clip);
+                    r.draw_triangles_2d(None, &corners(rect, Color::WHITE));
+                }
+            });
+        }
+        r.flash_strobes() - before
+    };
+    let screen = Rect::new(0.0, 0.0, 640.0, 480.0);
+    let small = Rect::new(0.0, 0.0, 100.0, 100.0);
+    assert_eq!(strobe(&mut r, small, None), 0, "a small shape");
+    assert_eq!(strobe(&mut r, screen, Some(small)), 0, "cut to a small one");
+    assert_eq!(strobe(&mut r, screen, None), 1, "the screen");
+}
+
 #[test]
 fn a_quarter_turn_moves_every_lit_pixel_with_it() {
     let _gpu = gpu();

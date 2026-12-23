@@ -5170,6 +5170,31 @@ impl PcRenderer {
 
     /// [`Self::flush_model_batch`]'s work: sort the pending triangles and
     /// expand them into GPU vertices.
+    /// Untextured 2D triangles flash like `fill_rect` does: a call that
+    /// shows on a quarter of the screen or more reports its brightness to the
+    /// flash monitor (each triangle's corners averaged; overlaps count twice).
+    fn watch_flat_triangles(&mut self, vertices: &[Vertex2d]) {
+        let (w, h) = (self.internal_size.0 as f32, self.internal_size.1 as f32);
+        let screen = trino_core::Rect::new(0.0, 0.0, w, h);
+        let seen = self.scissor.map_or(screen, |s| screen.intersection(&s));
+        let (mut level, mut coverage) = (0.0, 0.0);
+        for t in vertices.as_chunks::<3>().0 {
+            let area = tri2d::area_within([t[0].pos, t[1].pos, t[2].pos], seen);
+            let share = area / (w * h).max(1.0);
+            if share > 0.0 {
+                let mean = |c: fn(Color) -> u8| {
+                    (t.iter().map(|v| c(v.color) as u32).sum::<u32>() / 3) as u8
+                };
+                let color = Color::rgba(mean(|c| c.r), mean(|c| c.g), mean(|c| c.b), mean(|c| c.a));
+                level += trino_core::FlashMonitor::level_of(color, share);
+                coverage += share;
+            }
+        }
+        if coverage >= 0.25 {
+            self.flash_level = self.flash_level.max(level.min(1.0));
+        }
+    }
+
     fn flush_model_batch_now(&mut self) {
         // Painter order as keys (texture group, depth, submission index) —
         // the same order the console backends draw in.
@@ -7426,6 +7451,9 @@ impl Renderer for PcRenderer {
                 (FILL_SPRITE.0, Vec2::ZERO)
             }
         };
+        if texture.is_none() && self.screen == 0 {
+            self.watch_flat_triangles(vertices);
+        }
         let first = self.tri2d_verts.len() as u32;
         let shift = self.stereo.shift_2d();
         self.tri2d_verts.extend(

@@ -3,7 +3,7 @@
 //! (alpha blending, submission order, no depth) and bind group, so a
 //! triangle samples its texture exactly as a sprite does.
 
-use trino_core::{Vec2, Vertex2d};
+use trino_core::{Rect, Vec2, Vertex2d};
 
 /// GPU vertex. Must match `shaders.wgsl` (`Tri2dIn`).
 #[repr(C)]
@@ -80,4 +80,66 @@ pub fn pipeline(
             cache: None,
         },
     )
+}
+
+/// The area of `tri` inside `bounds`, in pixels (for the flash monitor).
+pub fn area_within(tri: [Vec2; 3], bounds: Rect) -> f32 {
+    // Cut by the four edges in turn (Sutherland-Hodgman): each cut adds at
+    // most one corner to the three.
+    let mut poly = [Vec2::ZERO; 8];
+    poly[..3].copy_from_slice(&tri);
+    let mut count = 3;
+    let (lo, hi) = (bounds.pos, bounds.pos + bounds.size);
+    for edge in 0..4 {
+        // How far inside the edge a point is.
+        let inside = |p: Vec2| match edge {
+            0 => p.x - lo.x,
+            1 => hi.x - p.x,
+            2 => p.y - lo.y,
+            _ => hi.y - p.y,
+        };
+        let from = poly;
+        let mut kept = 0;
+        for i in 0..count {
+            let (a, b) = (from[i], from[(i + 1) % count]);
+            let (da, db) = (inside(a), inside(b));
+            if da >= 0.0 && kept < poly.len() {
+                poly[kept] = a;
+                kept += 1;
+            }
+            if (da >= 0.0) != (db >= 0.0) && kept < poly.len() {
+                let t = da / (da - db);
+                poly[kept] = Vec2::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+                kept += 1;
+            }
+        }
+        count = kept;
+    }
+    let mut twice = 0.0;
+    for i in 0..count {
+        let (a, b) = (poly[i], poly[(i + 1) % count]);
+        twice += a.x * b.y - b.x * a.y;
+    }
+    twice.abs() * 0.5
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_triangle_is_measured_by_what_shows_of_it() {
+        let screen = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let at = |x, y| Vec2::new(x, y);
+        let half = [at(0.0, 0.0), at(100.0, 0.0), at(0.0, 100.0)];
+        assert_eq!(area_within(half, screen), 5000.0);
+        // Either winding.
+        assert_eq!(area_within([half[0], half[2], half[1]], screen), 5000.0);
+        // Far larger than the screen: the screen.
+        let cover = [at(-50.0, -50.0), at(400.0, -50.0), at(-50.0, 400.0)];
+        assert_eq!(area_within(cover, screen), 10_000.0);
+        assert_eq!(area_within(half, Rect::new(0.0, 0.0, 10.0, 10.0)), 100.0);
+        assert_eq!(area_within(half, Rect::new(200.0, 0.0, 10.0, 10.0)), 0.0);
+        assert_eq!(area_within(half, Rect::new(0.0, 0.0, 0.0, 0.0)), 0.0);
+    }
 }

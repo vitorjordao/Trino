@@ -69,6 +69,10 @@ each. It is recorded in the same list as sprites and text, so paint order is sub
 with no depth test, either winding and the scissor. Untextured triangles sample the same white
 texel `fill_rect` uses.
 
+The flash monitor (issue #66) counts the untextured ones as it counts `fill_rect`: what a call's
+triangles show of the screen, their corners' colors averaged. Overlapping triangles count twice,
+which errs on the side of a warning.
+
 ### 5. The consoles declare it instead
 
 `Caps::text_effects`, `scissor` and `triangles_2d` are true on the PC and the Web and false on

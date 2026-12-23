@@ -1304,7 +1304,8 @@ pub trait Renderer {
     /// order, blended by alpha, no depth, clipped by the
     /// [scissor](Self::set_scissor); either winding draws. Texture edges
     /// clamp. An unknown texture draws nothing. For shapes rectangles and
-    /// sprites can't make: slanted panels, speech balloons, gauges. Draws
+    /// sprites can't make: slanted panels, speech balloons, gauges. The
+    /// flash monitor watches untextured ones as it does `fill_rect`. Draws
     /// nothing without [`Caps::triangles_2d`] (the consoles, the default).
     fn draw_triangles_2d(&mut self, _texture: Option<SpriteId>, _vertices: &[Vertex2d]) {}
 

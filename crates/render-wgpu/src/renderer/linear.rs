@@ -130,6 +130,11 @@ impl LinearKey {
         }
         let (sh, up, down) = l.ambient.terms();
         let fog = self.base.light.fog;
+        let m = &l.reflection;
+        let mirror = [m.horizon, m.sky - m.horizon, m.ground - m.horizon]
+            .map(|c| c * m.strength)
+            .map(|c| [c.x, c.y, c.z]);
+        let mirror: [f32; 9] = core::array::from_fn(|i| mirror[i / 3][i % 3]);
         LinearSet {
             to_sun: v4(
                 -self.base.light.dir.normalized(),
@@ -149,8 +154,10 @@ impl LinearKey {
                 l.diffuse,
                 (l.falloff == LocalFalloff::InverseSquare) as u32 as f32,
             ],
-            sh: sh.c.map(|c| v4(c, 0.0)),
-            up: v4(up, 0.0),
+            // The mirrored surroundings ride where the harmonics have no
+            // fourth number: all zeros without them.
+            sh: core::array::from_fn(|i| v4(sh.c[i], mirror[i])),
+            up: v4(up, l.reflection.strength.clamp(0.0, 1.0)),
             down: v4(down, 0.0),
             lights,
         }

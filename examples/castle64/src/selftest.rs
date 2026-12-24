@@ -3409,7 +3409,8 @@ pub fn dynamic_mesh(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
 
 /// The linear-light tier ([`Renderer::set_linear_light`], ADR 0067): a gray
 /// quad under a slanted sun, a three-color ambient and a lamp, one frame
-/// with each falloff, shows what `trino_core::lit::shade_linear` works out
+/// with each falloff (the second a glossy half metal that mirrors its
+/// surroundings, ADR 0069), shows what `trino_core::lit::shade_linear` works out
 /// at its center; then 21 small quads of 21 suns, one more than a uniform
 /// block holds, the last one in its own light. The consoles have no such tier and compile none of it.
 #[cfg(any(target_os = "none", target_os = "horizon"))]
@@ -3420,7 +3421,9 @@ pub fn linear_light(_: &mut dyn Renderer) -> Result<DynamicProbe, &'static str> 
 /// See above.
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
 pub fn linear_light(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'static str> {
-    use trino_core::lit::{self, Ambient, LinearLight, LinearScene, LinearSurface, LocalFalloff};
+    use trino_core::lit::{
+        self, Ambient, LinearLight, LinearScene, LinearSurface, LocalFalloff, Reflection,
+    };
     use trino_core::{DynVertex, DynamicMesh, LocalLight};
     let caps = *renderer.caps();
     if !caps.linear_light {
@@ -3477,7 +3480,16 @@ pub fn linear_light(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
             return Err("linear light: the 21st sun of a frame lights with another's light");
         }
     }
-    for falloff in [LocalFalloff::Smooth, LocalFalloff::InverseSquare] {
+    let surroundings = Reflection {
+        sky: Vec3::new(0.3, 0.5, 0.9),
+        horizon: Vec3::new(0.7, 0.6, 0.5),
+        ground: Vec3::new(0.1, 0.08, 0.05),
+        strength: 1.0,
+    };
+    for (falloff, reflection, gloss, metal) in [
+        (LocalFalloff::Smooth, Reflection::OFF, 0, 0),
+        (LocalFalloff::InverseSquare, surroundings, 102, 128),
+    ] {
         let light = LinearLight {
             sun: Vec3::new(0.5, 0.45, 0.4),
             ambient: Ambient::Trilight {
@@ -3486,6 +3498,7 @@ pub fn linear_light(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
                 ground: Vec3::new(0.05, 0.04, 0.03),
             },
             falloff,
+            reflection,
             ..LinearLight::DEFAULT
         };
         renderer.begin_frame(Color::BLACK);
@@ -3498,6 +3511,8 @@ pub fn linear_light(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
             &trino_core::Mat34::IDENTITY,
             &ModelParams {
                 double_sided: true,
+                gloss,
+                metal,
                 ..ModelParams::DEFAULT
             },
         );
@@ -3512,8 +3527,8 @@ pub fn linear_light(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
                 normal: n,
                 albedo: lit::linear(gray),
                 emissive: Vec3::ZERO,
-                gloss: 0.0,
-                metal: 0.0,
+                gloss: gloss as f32 / 255.0,
+                metal: metal as f32 / 255.0,
             },
             &LinearScene {
                 linear: &light,

@@ -1,4 +1,4 @@
-//! Per-pixel lighting in linear light (issue #185, ADR 0065): the CPU
+//! Per-pixel lighting in linear light (issue #185, ADR 0067): the CPU
 //! reference of the tier the PC's native profile and the Web draw while a
 //! frame asks for it ([`crate::Renderer::set_linear_light`],
 //! [`crate::Caps::linear_light`]). Off by default: without it every target
@@ -11,7 +11,7 @@
 //!
 //! ```text
 //! out = albedo · diffuse · (ambient(n) + sun · max(n·l, 0) · visible + Σ local)
-//!       + highlights + emissive
+//!       + highlights + emissive · texture
 //! ```
 //!
 //! then fogged in linear light and encoded once. `visible` is the shadow
@@ -230,6 +230,14 @@ impl Ambient {
         max0(sh.eval(n) + up * n.y.max(0.0) + down * (-n.y).max(0.0))
     }
 
+    /// The average over every direction: what a surface without a normal
+    /// (a mesh vertex whose normal is zero) receives.
+    pub fn mean(&self) -> Vec3 {
+        // The harmonics past the first average to zero, `max(±y, 0)` to 1/4.
+        let (sh, up, down) = self.terms();
+        max0(sh.c[0] + (up + down) * 0.25)
+    }
+
     /// Every kind in one form, the shader's: harmonics, plus a color times
     /// `max(y, 0)` and one times `max(−y, 0)`.
     pub fn terms(&self) -> (AmbientSh, Vec3, Vec3) {
@@ -299,6 +307,44 @@ impl LinearLight {
     }
 }
 
+impl LinearLight {
+    /// This light with every number that is not finite as 0: one `NaN`
+    /// would spread to every pixel. What a renderer keeps.
+    pub fn finite(&self) -> LinearLight {
+        let f = |v: f32| if v.is_finite() { v } else { 0.0 };
+        let v3 = |v: Vec3| Vec3::new(f(v.x), f(v.y), f(v.z));
+        LinearLight {
+            sun: v3(self.sun),
+            ambient: match self.ambient {
+                Ambient::Flat(c) => Ambient::Flat(v3(c)),
+                Ambient::Trilight {
+                    sky,
+                    equator,
+                    ground,
+                } => Ambient::Trilight {
+                    sky: v3(sky),
+                    equator: v3(equator),
+                    ground: v3(ground),
+                },
+                Ambient::Sh(sh) => Ambient::Sh(AmbientSh { c: sh.c.map(v3) }),
+            },
+            falloff: self.falloff,
+            diffuse: f(self.diffuse),
+            shadow_strength: f(self.shadow_strength),
+        }
+    }
+}
+
+/// The intensity a lamp shines with here: never negative (a lamp takes no
+/// light away), and 0 when it is not a finite number.
+pub fn lamp_intensity(light: &LocalLight) -> f32 {
+    if light.intensity.is_finite() {
+        light.intensity.max(0.0)
+    } else {
+        0.0
+    }
+}
+
 impl Default for LinearLight {
     fn default() -> Self {
         LinearLight::DEFAULT
@@ -310,12 +356,14 @@ impl Default for LinearLight {
 pub struct LinearSurface {
     /// World position.
     pub pos: Vec3,
-    /// Unit world normal.
+    /// Unit world normal; zero (a mesh without one) takes
+    /// [`Ambient::mean`] alone.
     pub normal: Vec3,
     /// The color light multiplies: vertex color, tint and texture, each
     /// decoded, then multiplied.
     pub albedo: Vec3,
-    /// Added after the light.
+    /// Added after the light: the draw's emissive times the texture, each
+    /// decoded (a window's glow keeps its picture).
     pub emissive: Vec3,
     /// 0..1 ([`crate::ModelParams::gloss`] / 255).
     pub gloss: f32,
@@ -339,6 +387,9 @@ pub struct LinearScene<'a> {
 pub fn shade_linear(s: &LinearSurface, scene: &LinearScene, visible: f32) -> Vec3 {
     let l = scene.linear;
     let n = s.normal;
+    if n.dot(n) < 1e-8 {
+        return mul(s.albedo, l.ambient.mean()) * l.diffuse + s.emissive;
+    }
     // Wet: surfaces facing up darken and turn glossy, as on the per-pixel
     // tier.
     let wet = scene.wetness.clamp(0.0, 1.0) * smoothstep(0.55, 0.9, n.y);
@@ -358,7 +409,7 @@ pub fn shade_linear(s: &LinearSurface, scene: &LinearScene, visible: f32) -> Vec
         if d2 <= 0.0 {
             continue;
         }
-        let mut k = l.falloff.distance(d2, light.radius) * light.intensity;
+        let mut k = l.falloff.distance(d2, light.radius) * lamp_intensity(light);
         if k <= 0.0 {
             continue;
         }

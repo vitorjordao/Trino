@@ -753,7 +753,7 @@ since #122.
     `--features trino-core/trace` (the GPU zones `atmosphere`, `sun shafts`).
   - **Tests:** `crates/platform-pc/tests/atmosphere.rs` (both paths against `apply`),
     the core unit tests.
-- **Linear-light tier (2026-12-24, ADR 0065, issues #185, #187):** sun, ambient, lamps and
+- **Linear-light tier (2026-12-24, ADR 0067, issues #185, #187):** sun, ambient, lamps and
   shadow per pixel in linear light on the PC native profile and the Web, off by default.
   - **API:** `r.set_linear_light(Some(&LinearLight { sun, ambient, falloff, diffuse,
     shadow_strength }))` every frame (cleared at `begin_frame`; `LinearLight::from_light`
@@ -763,6 +763,11 @@ since #122.
     keep `Light`.
   - **Shadow:** the map is drawn before the scene and scales each fragment's sun; the
     composite doesn't run, so ambient, lamps, unlit and translucent draws keep their light.
+    The tier is the whole frame's: a draw lit by `Light` beside it has no mapped shadow
+    (`PcFrameTimes::linear_mixed`, a warning in debug builds).
+  - **States:** 20 lighting states share a uniform block (WebGL2's 16 KB), 16 blocks a frame,
+    each bound at a dynamic offset; past 320 a draw takes `Light`
+    (`PcFrameTimes::{linear_states, linear_refused}`), never another draw's state.
   - **Code:** `renderer/linear.rs`, `linear.wgsl` (shading), `linear_mesh.wgsl` and
     `linear_tri.wgsl` (the two T&L paths' vertex stages); pipelines built on first use.
   - **Scenes:** `environment.linear_light`, `shadow(unshadowed: true)`, codegen
@@ -3213,6 +3218,9 @@ cargo test --workspace
   (ADR 0047 §7 did, for the layers' weights).
 - **A CPU reference for a picture uses the core's own `math3d::sin`/`cos`** for the camera's
   focal length: they are coarse polynomials, and `f32::cos` moves a shadow's edge by a texel
-  (7/255 in a penumbra, ADR 0065).
+  (7/255 in a penumbra, ADR 0067).
+- **A full table of per-draw states must refuse, never hand out its last entry** (ADR 0067
+  §7): the ninth sun of a frame lit its object with the eighth's light *and camera*, and no
+  test had more than two. Test a table at its size, one past it, and past its last block.
 - A `Renderer` that wraps another must forward every defaulted method: a missing
   `set_scissor`/`scissor`/`draw_text_fx` draws unclipped plain text with no error.

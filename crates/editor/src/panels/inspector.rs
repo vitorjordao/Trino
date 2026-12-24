@@ -2497,7 +2497,7 @@ pub(crate) fn light_card(ui: &mut egui::Ui, light: &mut trino_scene::LightDef) {
     }
 }
 
-/// The scene's linear-light tier (`Environment::linear_light`, ADR 0065):
+/// The scene's linear-light tier (`Environment::linear_light`, ADR 0067):
 /// what the PC and the Web light per pixel; the consoles keep the Light
 /// section's.
 pub(crate) fn linear_light(

@@ -240,7 +240,7 @@ pub struct ShowcaseGame {
     /// Screen-space ambient occlusion (PC native only; the exported
     /// scene's `AO`, none from a baked scene unless the host sets it).
     pub ao: Option<AmbientOcclusion>,
-    /// The linear-light tier (PC and Web; ADR 0065).
+    /// The linear-light tier (PC and Web; ADR 0067).
     pub linear_light: Option<trino_core::lit::LinearLight>,
     /// Stereo 3D (the 3DS top screen; the exported scene's `STEREO`, none
     /// from a baked scene unless the host sets it: TSCN carries none).

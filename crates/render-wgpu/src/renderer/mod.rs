@@ -317,6 +317,15 @@ pub struct PcFrameTimes {
     /// GPU draw calls (instanced sprite runs and triangle runs, both
     /// screens).
     pub draw_calls: u32,
+    /// The linear-light tier's lighting states this frame, its render
+    /// targets' included (issue #185): 20 share a uniform block, a frame
+    /// holds 320.
+    pub linear_states: u32,
+    /// Draws past those states: lit by the base light, without shadow.
+    pub linear_refused: u32,
+    /// Draws the game lit with the base light in a frame whose sun's map
+    /// is the linear tier's: they lose their mapped shadow.
+    pub linear_mixed: u32,
     /// Model draws shaded per pixel (`tessellate_surface`: a local light,
     /// gloss or wetness reaches them); the rest take `tessellate_with`.
     pub lit_draws: u32,
@@ -574,6 +583,10 @@ pub struct PcRenderer {
     /// the frame's sets and, once a frame drew under one, the GPU side.
     linear: Option<trino_core::lit::LinearLight>,
     linear_sets: linear::LinearSets,
+    /// The screen's opaque lit draws without a linear light this frame, and
+    /// whether the game was told what mixing the two costs.
+    base_lit: u32,
+    mix_warned: bool,
     linear_gpu: Option<linear::LinearGpu>,
     /// This frame's shadows (`set_shadows`, `set_shadow_receivers`;
     /// cleared at `begin_frame`), what shows of them (`set_shadow_view`,
@@ -820,6 +833,8 @@ struct LinearTri {
     emissive: Color,
     /// Under the sun's map.
     receives: bool,
+    /// The block its set is in (`linear.rs`).
+    block: u8,
 }
 
 const NO_SURFACE: SurfaceVert = SurfaceVert {
@@ -2831,6 +2846,8 @@ impl PcRenderer {
             light_sets: lights::LightSets::default(),
             linear: None,
             linear_sets: linear::LinearSets::default(),
+            base_lit: 0,
+            mix_warned: false,
             linear_gpu: None,
             water_state: WaterState::NONE,
             water_sets: water::WaterSets::default(),
@@ -4108,6 +4125,7 @@ impl PcRenderer {
         self.pending_surf.clear();
         self.light_sets.clear();
         self.linear_sets.clear();
+        self.base_lit = 0;
         self.water_sets.clear();
         self.pending_shadow.clear();
         self.map_casters.clear();
@@ -5377,12 +5395,14 @@ impl PcRenderer {
             (None, Mode::Opaque) => TriKind::Plain,
             (None, Mode::Blend) => TriKind::PlainBlend,
             (None, Mode::Add) => TriKind::PlainAdd,
-            (Some(s), Mode::Opaque) if s.linear.is_some() => TriKind::Linear,
-            (Some(s), Mode::Blend) if s.linear.is_some() => TriKind::LinearBlend,
-            (Some(s), Mode::Add) if s.linear.is_some() => TriKind::LinearAdd,
-            (Some(_), Mode::Opaque) => TriKind::Lit,
-            (Some(_), Mode::Blend) => TriKind::LitBlend,
-            (Some(_), Mode::Add) => TriKind::LitAdd,
+            (Some(s), mode) => match (s.linear, mode) {
+                (Some(l), Mode::Opaque) => TriKind::Linear(l.block),
+                (Some(l), Mode::Blend) => TriKind::LinearBlend(l.block),
+                (Some(l), Mode::Add) => TriKind::LinearAdd(l.block),
+                (None, Mode::Opaque) => TriKind::Lit,
+                (None, Mode::Blend) => TriKind::LitBlend,
+                (None, Mode::Add) => TriKind::LitAdd,
+            },
         };
         let mut run_start = self.tri_verts.len() as u32;
         let mut run = order.first().map(|(t, _, s, b, _)| (*t, kind(s, *b)));
@@ -5446,7 +5466,9 @@ impl PcRenderer {
                             u16::from_le_bytes([l.emissive.r, l.emissive.g]),
                             v.tex[1] & 255 | (l.emissive.b as u16) << 8,
                         ];
-                        v.set += if l.receives { 2048.0 } else { 0.0 };
+                        // `LinOut::glow`'s fourth number: 14 bits, the ten
+                        // above still exact in f32.
+                        v.set = (s.set | s.mask << 5 | (l.receives as u32) << 13) as f32;
                     }
                 }
                 self.tri_verts.push(v);
@@ -6305,6 +6327,7 @@ impl PcRenderer {
                     self.webgl2,
                 )
             });
+            let debug = (self.shadow_view == ShadowView::Debug).then_some(ShadowView::DEBUG_COLOR);
             gpu.ensure(
                 &self.device,
                 if hdr {
@@ -6321,8 +6344,22 @@ impl PcRenderer {
                 &mut encoder,
                 &self.linear_sets,
                 linear_map.as_ref().map(|m| (m, self.map_verts.as_slice())),
+                debug,
             );
             self.times.shadow_maps += linear_map.is_some() as u32;
+        }
+        (self.times.linear_states, self.times.linear_refused) = self.linear_sets.counts();
+        if linear_map.is_some() && self.base_lit > 0 {
+            self.times.linear_mixed = self.base_lit;
+            if cfg!(debug_assertions) && !self.mix_warned {
+                self.mix_warned = true;
+                eprintln!(
+                    "[trino] linear light: {} draws of this frame were lit by the base light \
+                     and have no mapped shadow: a frame's shadow is either the linear \
+                     tier's or the base's. Call set_linear_light once, before the first draw.",
+                    self.base_lit
+                );
+            }
         }
         let mut load = (wgpu::LoadOp::Clear(clear), wgpu::LoadOp::Clear(1.0));
         let mut first_part = first_part;
@@ -6973,15 +7010,17 @@ impl PcRenderer {
                             pass.set_bind_group(2, &self.lights_bg, &[]);
                             (pipes[9], 14)
                         }
-                        TriKind::Linear | TriKind::LinearBlend | TriKind::LinearAdd => {
+                        TriKind::Linear(block)
+                        | TriKind::LinearBlend(block)
+                        | TriKind::LinearAdd(block) => {
                             // Built before the frame's passes.
                             let Some((p, sets)) = linear else {
                                 continue;
                             };
-                            pass.set_bind_group(2, sets, &[]);
+                            pass.set_bind_group(2, sets, &[linear::block_offset(*block)]);
                             match kind {
-                                TriKind::Linear => (&p.tri[0], 16),
-                                TriKind::LinearBlend => (&p.tri[1], 17),
+                                TriKind::Linear(_) => (&p.tri[0], 16),
+                                TriKind::LinearBlend(_) => (&p.tri[1], 17),
                                 _ => (&p.tri[2], 18),
                             }
                         }
@@ -7051,12 +7090,14 @@ impl PcRenderer {
     }
 
     /// One instanced GPU T&L draw of `model` (`draw_model_instances` on
-    /// the GPU path): the copies' instances, the call's pose and texture.
+    /// the GPU path): the copies' instances, the call's pose, texture and
+    /// block of linear sets.
     fn draw_gpu_instances(
         &mut self,
         model: ModelId,
         params: &ModelParams,
         accepted: &[GpuInstanceOf],
+        linear: Option<u8>,
     ) {
         if self.gpu.is_none() && self.gpu_tnl_active() {
             self.warm_wait(precompile::JobKind::GpuTnl);
@@ -7130,7 +7171,7 @@ impl PcRenderer {
                 params,
                 texture: accepted[0].1,
                 lit: accepted[0].2,
-                linear: accepted[0].2 && self.linear.is_some(),
+                linear,
                 cutout,
                 pass: accepted[0].3,
             },
@@ -7298,27 +7339,6 @@ fn push_ctx(ctxs: &mut Vec<TnlContext>, ctx: TnlContext) -> u32 {
 
 /// A copy the GPU path accepted: its instance, texture, whether it is
 /// shaded per pixel and its pass.
-/// The set a per-pixel lit draw names: a linear one under a linear light,
-/// else the lit pipelines'.
-fn light_set(
-    (sets, linear_sets): (&mut lights::LightSets, &mut linear::LinearSets),
-    linear: Option<&trino_core::lit::LinearLight>,
-    camera: &Camera3,
-    light: &Light,
-    locals: &LightList,
-    wetness: f32,
-) -> u32 {
-    let base = lights::SetKey::new(camera, light, locals, wetness);
-    match linear {
-        None => sets.index(base),
-        Some(l) => linear_sets.index(linear::LinearKey {
-            base,
-            linear: *l,
-            depth: camera.view().m[2],
-        }),
-    }
-}
-
 type GpuInstanceOf = (
     gpu_tnl::GpuInstance,
     Option<TexKey>,
@@ -7462,6 +7482,7 @@ impl Renderer for PcRenderer {
         self.speed_blur = None;
         self.light_sets.clear();
         self.linear_sets.clear();
+        self.base_lit = 0;
         self.water_state = WaterState::NONE;
         self.water_sets.clear();
         self.shadows.clear();
@@ -7747,7 +7768,7 @@ impl Renderer for PcRenderer {
     fn set_linear_light(&mut self, light: Option<&trino_core::lit::LinearLight>) {
         // Never recorded for a stereo replay: the 3DS profile has no such
         // tier. No flush: each draw names its set.
-        self.linear = light.filter(|_| self.caps.linear_light).copied();
+        self.linear = light.filter(|_| self.caps.linear_light).map(|l| l.finite());
     }
 
     fn push_pose(&mut self, pose: &trino_core::anim::AnimPose) -> trino_core::AnimRef {
@@ -8101,7 +8122,7 @@ impl Renderer for PcRenderer {
                         params,
                         texture: texkey,
                         lit: false,
-                        linear: false,
+                        linear: None,
                         cutout: false,
                         pass: gpu_tnl::MeshPass::Water,
                     },
@@ -8213,13 +8234,6 @@ impl Renderer for PcRenderer {
         let relief = layers.is_some_and(|l| l.relief_mm > 0);
         // The mesh's colors weigh the layers instead of tinting.
         let painted = layers.is_some_and(|l| l.vertex_weights);
-        let lit =
-            per_pixel && !unlit && (reach != 0 || self.wetness > 0.0 || params.gloss > 0 || relief);
-        // Under a linear light every lit draw is shaded per pixel by it.
-        let linear = if native && !unlit { self.linear } else { None };
-        let lit = lit || linear.is_some();
-        let receives =
-            linear.is_some() && self.receives(gpu_tnl::MeshPass::of(&mesh, params), params);
         if native && trino_core::render3d::pc_offscreen(&ctx, &mesh, matrix) {
             // Wholly outside the view: nothing to draw on either path (a CPU
             // job would still transform every vertex to cull them).
@@ -8228,6 +8242,27 @@ impl Renderer for PcRenderer {
                 .cpu(model.0, 1, 1, 0, PcGpuReject::Offscreen);
             return;
         }
+        // Under a linear light every lit draw is shaded per pixel by it; one
+        // that finds no set left takes the base light, whole.
+        let pass = gpu_tnl::MeshPass::of(&mesh, params);
+        let linear = match self.linear.filter(|_| native && !unlit) {
+            Some(l) => self.linear_sets.slot(linear::LinearKey::new(
+                &self.camera,
+                &self.light,
+                &self.locals,
+                self.wetness,
+                &l,
+            )),
+            None => {
+                self.base_lit += (native && !unlit && self.receives(pass, params)) as u32;
+                None
+            }
+        };
+        let lit = linear.is_some()
+            || per_pixel
+                && !unlit
+                && (reach != 0 || self.wetness > 0.0 || params.gloss > 0 || relief);
+        let receives = linear.is_some() && self.receives(pass, params);
         if native {
             let sprite = texture.and_then(|t| self.sprites.get(&t.0));
             // A masked texture is cut on the GPU; one that blends stays.
@@ -8240,14 +8275,15 @@ impl Renderer for PcRenderer {
                 // Shaded per pixel on the GPU too: the lit pipelines read
                 // the same light set and mask the CPU path's lit job would.
                 let lit_draw = lit.then(|| gpu_tnl::LitDraw {
-                    set: light_set(
-                        (&mut self.light_sets, &mut self.linear_sets),
-                        linear.as_ref(),
-                        &self.camera,
-                        &self.light,
-                        &self.locals,
-                        self.wetness,
-                    ),
+                    set: match linear {
+                        Some(s) => s.set,
+                        None => self.light_sets.index(lights::SetKey::new(
+                            &self.camera,
+                            &self.light,
+                            &self.locals,
+                            self.wetness,
+                        )),
+                    },
                     mask: reach,
                     gloss: params.gloss,
                     receives,
@@ -8289,7 +8325,7 @@ impl Renderer for PcRenderer {
                         params,
                         texture: texkey,
                         lit,
-                        linear: linear.is_some(),
+                        linear: linear.map(|s| s.block),
                         cutout,
                         pass: gpu_tnl::MeshPass::of(&mesh, params),
                     },
@@ -8309,20 +8345,22 @@ impl Renderer for PcRenderer {
             self.times.lit_draws += lit as u32;
             let kind = if lit {
                 cpu_tnl::JobKind::Lit {
-                    set: light_set(
-                        (&mut self.light_sets, &mut self.linear_sets),
-                        linear.as_ref(),
-                        &self.camera,
-                        &self.light,
-                        &self.locals,
-                        self.wetness,
-                    ),
+                    set: match linear {
+                        Some(s) => s.set,
+                        None => self.light_sets.index(lights::SetKey::new(
+                            &self.camera,
+                            &self.light,
+                            &self.locals,
+                            self.wetness,
+                        )),
+                    },
                     mask: reach,
                     gloss: params.gloss as f32 / 255.0,
-                    linear: linear.map(|_| LinearTri {
+                    linear: linear.map(|s| LinearTri {
                         tint: params.tint,
                         emissive: params.emissive,
                         receives,
+                        block: s.block,
                     }),
                 }
             } else {
@@ -8504,6 +8542,8 @@ impl Renderer for PcRenderer {
         // separate draw would.
         let mut accepted: Vec<GpuInstanceOf> = Vec::with_capacity(instances.len());
         let mut rest: Vec<(Mat34, ModelParams)> = Vec::new();
+        // Their set of the linear tier, once one asked for it.
+        let mut linear_slot: Option<Option<linear::Slot>> = None;
         // The accepted copies' shadows (the rest cast theirs as draws).
         let mut cast: Vec<Mat34> = Vec::new();
         self.prepare_pose(model, params);
@@ -8545,13 +8585,6 @@ impl Renderer for PcRenderer {
                     .filter(|_| texture.is_some() && self.caps.surface_layers);
                 let relief = layers.is_some_and(|l| l.relief_mm > 0);
                 let painted = layers.is_some_and(|l| l.vertex_weights);
-                let lit = per_pixel
-                    && !unlit
-                    && (reach != 0 || self.wetness > 0.0 || p.gloss > 0 || relief);
-                let linear = if unlit { None } else { self.linear };
-                let lit = lit || linear.is_some();
-                let receives =
-                    linear.is_some() && self.receives(gpu_tnl::MeshPass::of(&mesh, &p), &p);
                 let alpha = texture
                     .and_then(|t| self.sprites.get(&t.0))
                     .is_some_and(|e| e.alpha && !e.cutout);
@@ -8563,17 +8596,40 @@ impl Renderer for PcRenderer {
                     if p.shadow.casts() {
                         cast.push(i.matrix);
                     }
+                    // The copies share the call's lighting state, so its set.
+                    let pass = gpu_tnl::MeshPass::of(&mesh, &p);
+                    let linear = match self.linear.filter(|_| !unlit) {
+                        Some(l) => *linear_slot.get_or_insert_with(|| {
+                            self.linear_sets.slot(linear::LinearKey::new(
+                                &self.camera,
+                                &self.light,
+                                &self.locals,
+                                self.wetness,
+                                &l,
+                            ))
+                        }),
+                        None => {
+                            self.base_lit += (!unlit && self.receives(pass, &p)) as u32;
+                            None
+                        }
+                    };
+                    let lit = linear.is_some()
+                        || per_pixel
+                            && !unlit
+                            && (reach != 0 || self.wetness > 0.0 || p.gloss > 0 || relief);
+                    let receives = linear.is_some() && self.receives(pass, &p);
                     let detail = detail_scale(&self.sprites, texture, &p);
                     let affine = !trino_core::render3d::split_policy(&ctx, &mesh, &p);
                     let lit_draw = lit.then(|| gpu_tnl::LitDraw {
-                        set: light_set(
-                            (&mut self.light_sets, &mut self.linear_sets),
-                            linear.as_ref(),
-                            &self.camera,
-                            &self.light,
-                            &self.locals,
-                            self.wetness,
-                        ),
+                        set: match linear {
+                            Some(s) => s.set,
+                            None => self.light_sets.index(lights::SetKey::new(
+                                &self.camera,
+                                &self.light,
+                                &self.locals,
+                                self.wetness,
+                            )),
+                        },
                         mask: reach,
                         gloss: p.gloss,
                         receives,
@@ -8604,7 +8660,12 @@ impl Renderer for PcRenderer {
         }
         for group in &groups {
             if !group.is_empty() {
-                self.draw_gpu_instances(model, params, group);
+                self.draw_gpu_instances(
+                    model,
+                    params,
+                    group,
+                    linear_slot.flatten().map(|s| s.block),
+                );
             }
         }
         for (m, p) in rest {

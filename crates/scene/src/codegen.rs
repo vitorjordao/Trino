@@ -125,7 +125,7 @@ pub fn to_rust_graded(
         None => "None".into(),
     };
     let _ = writeln!(out, "pub const AO: Option<AmbientOcclusion> = {ao};\n");
-    // The linear-light tier (ADR 0065):
+    // The linear-light tier (ADR 0067):
     // `Renderer::set_linear_light(LINEAR_LIGHT.as_ref())` every frame (the
     // PC and the Web run it; the consoles ignore it).
     let linear = match env.core_linear_light() {

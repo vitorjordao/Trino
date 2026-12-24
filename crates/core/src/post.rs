@@ -350,7 +350,9 @@ pub fn tonemap(t: Tonemap, l: [f32; 3]) -> [f32; 3] {
     }
 }
 
-/// The Khronos PBR Neutral specification's equations: the mirror
+/// The Khronos PBR Neutral specification's equations
+/// (<https://github.com/KhronosGroup/ToneMapping>, Apache License 2.0; no
+/// code of it copied): the mirror
 /// reflection `F90` of a common dielectric taken off, then light past `KS`
 /// compressed toward 1 and desaturated by `KD`.
 fn neutral(l: [f32; 3]) -> [f32; 3] {

@@ -1000,7 +1000,7 @@ pub trait Renderer {
     fn set_speed_blur(&mut self, _blur: Option<&crate::post::SpeedBlur>) {}
 
     /// Light this frame's next 3D draws per pixel in linear light
-    /// ([`crate::lit::LinearLight`], issue #185, ADR 0065) where
+    /// ([`crate::lit::LinearLight`], issue #185, ADR 0067) where
     /// [`Caps::linear_light`] is true (PC native, the Web): an HDR sun,
     /// a three-color or harmonic ambient, and mapped shadows that remove
     /// the sun's part alone. The direction and the fog stay
@@ -1010,6 +1010,14 @@ pub trait Renderer {
     /// as always. Cleared at [`begin_frame`](Self::begin_frame). The
     /// consoles and the PC's console profiles ignore it and draw
     /// [`Light`](crate::Light).
+    ///
+    /// **It is the whole frame's**: call it before the first draw and keep
+    /// one on to the end (its values may change between draws). The frame's
+    /// shadow map then belongs to it, and a draw lit by
+    /// [`Light`](crate::Light) in the same frame has no mapped shadow (a
+    /// debug build says so). A frame holds 320 lighting states (camera,
+    /// light, linear light, lamps, wetness); a draw past them is lit by
+    /// [`Light`](crate::Light), without shadow, and counted.
     fn set_linear_light(&mut self, _light: Option<&crate::lit::LinearLight>) {}
 
     /// The air for this frame ([`crate::atmosphere::Atmosphere`], ADR

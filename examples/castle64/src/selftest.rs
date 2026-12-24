@@ -3401,10 +3401,11 @@ pub fn dynamic_mesh(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
     Ok(DynamicProbe::Probed)
 }
 
-/// The linear-light tier ([`Renderer::set_linear_light`], ADR 0065): a gray
+/// The linear-light tier ([`Renderer::set_linear_light`], ADR 0067): a gray
 /// quad under a slanted sun, a three-color ambient and a lamp, one frame
 /// with each falloff, shows what `trino_core::lit::shade_linear` works out
-/// at its center. The consoles have no such tier and compile none of it.
+/// at its center; then 21 small quads of 21 suns, one more than a uniform
+/// block holds, the last one in its own light. The consoles have no such tier and compile none of it.
 #[cfg(any(target_os = "none", target_os = "horizon"))]
 pub fn linear_light(_: &mut dyn Renderer) -> Result<DynamicProbe, &'static str> {
     Ok(DynamicProbe::NoneHere)
@@ -3436,6 +3437,40 @@ pub fn linear_light(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
         LocalLight::point(Vec3::new(0.0, 0.0, -0.8), Color::rgb(255, 160, 80), 2.0)
             .with_intensity(0.2),
     ];
+    // Drawn first, so a target that reads no pixel back draws it too.
+    let suns = |i: u32| LinearLight {
+        sun: Vec3::new(0.1 + 0.04 * i as f32, 0.5, 0.9 - 0.04 * i as f32),
+        ..LinearLight::DEFAULT
+    };
+    renderer.begin_frame(Color::BLACK);
+    renderer.set_camera(&camera);
+    renderer.set_light(&sun);
+    for i in 0..21 {
+        renderer.set_linear_light(Some(&suns(i)));
+        // A row across the middle; the last one at the center.
+        let x = if i == 20 { 0.0 } else { -1.0 + 0.04 * i as f32 };
+        let mut at = trino_core::Mat34::IDENTITY;
+        at.m[0] = [0.03, 0.0, 0.0, x];
+        at.m[1] = [0.0, 0.1, 0.0, 0.0];
+        renderer.draw_mesh(
+            &DynamicMesh::new(&quad, &[0, 2, 1, 0, 3, 2]),
+            &at,
+            &ModelParams {
+                double_sided: true,
+                ..ModelParams::DEFAULT
+            },
+        );
+    }
+    renderer.end_frame();
+    let (x, y) = (caps.screen_width as u32 / 2, caps.screen_height as u32 / 2);
+    if let Some(got) = renderer.read_pixel(x, y) {
+        let want = lit::linear(gray);
+        let s = suns(20).sun * 0.8;
+        let want = lit::display(Vec3::new(want.x * s.x, want.y * s.y, want.z * s.z));
+        if got.r.abs_diff(want.r) > 3 || got.b.abs_diff(want.b) > 3 {
+            return Err("linear light: the 21st sun of a frame lights with another's light");
+        }
+    }
     for falloff in [LocalFalloff::Smooth, LocalFalloff::InverseSquare] {
         let light = LinearLight {
             sun: Vec3::new(0.5, 0.45, 0.4),

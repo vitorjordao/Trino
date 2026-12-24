@@ -248,7 +248,7 @@ pub struct Caps {
     /// profiles, whose air is the per-vertex [`crate::render3d::Fog`].
     pub atmosphere: bool,
     /// Does [`crate::Renderer::set_linear_light`] draw (issue #185, ADR
-    /// 0065)? The PC's native profile and the Web: sun, ambient, local
+    /// 0067)? The PC's native profile and the Web: sun, ambient, local
     /// lights and the sun's shadow per pixel in linear light
     /// ([`crate::lit`]). `false` elsewhere, which draws
     /// [`crate::Light`] as always.

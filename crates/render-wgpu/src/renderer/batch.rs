@@ -190,10 +190,10 @@ pub enum TriKind {
     LitAdd,
     /// [`Lit`](Self::Lit), [`LitBlend`](Self::LitBlend) and
     /// [`LitAdd`](Self::LitAdd) triangles of the linear-light tier (ADR
-    /// 0065, `linear.rs`): their set is a linear one.
-    Linear,
-    LinearBlend,
-    LinearAdd,
+    /// 0067, `linear.rs`): their set is one of this block of linear ones.
+    Linear(u8),
+    LinearBlend(u8),
+    LinearAdd(u8),
     /// A water surface (ADR 0015): translucent, after the batch's others.
     Water,
     /// Blob and planar shadows (ADR 0025, `shadow.rs`): blended over the

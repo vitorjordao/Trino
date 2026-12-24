@@ -1,5 +1,5 @@
 //! The linear-light tier's CPU reference (`trino_core::lit`, issue #185,
-//! ADR 0065) against sums done by hand.
+//! ADR 0067) against sums done by hand.
 
 use trino_core::lit::{
     Ambient, AmbientSh, LinearLight, LinearScene, LinearSurface, LocalFalloff, ShadowLookup,
@@ -271,4 +271,84 @@ fn the_lookup_filters_the_edge_and_fades_with_distance() {
     assert_eq!(at(-0.5, 20.0, 1.0), 1.0);
     // Turned away from the sun: the diffuse term is already 0.
     assert_eq!(look.visibility(Vec3::ZERO, DOWN, UP, 5.0, 1.0, &half), 1.0);
+}
+
+/// A mesh without normals takes the ambient's average alone: no sun, no
+/// lamp, no wet darkening.
+#[test]
+fn a_zero_normal_takes_the_mean_ambient() {
+    let tri = Ambient::Trilight {
+        sky: BLUE,
+        equator: v(0.4),
+        ground: RED,
+    };
+    // Over the sphere, max(y, 0) averages 1/4.
+    near(tri.mean(), Vec3::new(0.45, 0.2, 0.45), 1e-6);
+    near(Ambient::Flat(RED).mean(), RED, 0.0);
+    // The mean is what `eval` averages to.
+    let probe = Ambient::Sh(AmbientSh::from_radiance(12, &|d| {
+        v(1.0 + 0.3 * d.y + 0.2 * d.x)
+    }));
+    for a in [tri, probe] {
+        let mean = AmbientSh::from_radiance(24, &|d| a.eval(d)).c[0];
+        near(a.mean(), mean, 1e-3);
+    }
+    let l = LinearLight {
+        sun: v(3.0),
+        ambient: tri,
+        diffuse: 0.5,
+        ..LinearLight::DEFAULT
+    };
+    let lamp = [LocalLight::point(UP, Color::WHITE, 5.0)];
+    let s = LinearSurface {
+        normal: Vec3::ZERO,
+        gloss: 1.0,
+        emissive: v(0.1),
+        ..floor(v(0.8))
+    };
+    let mut sc = scene(&l, &lamp);
+    sc.wetness = 1.0;
+    let c = shade_linear(&s, &sc, 1.0);
+    near(c, tri.mean() * 0.4 + v(0.1), 1e-6);
+}
+
+/// A lamp never takes light away, and one bad number is a dark term, not a
+/// black picture.
+#[test]
+fn bad_numbers_are_dark_terms() {
+    let l = LinearLight {
+        ambient: Ambient::Flat(v(0.2)),
+        ..LinearLight::DEFAULT
+    };
+    let lamp = LocalLight::point(UP, Color::WHITE, 5.0);
+    let bare = shade_linear(&floor(v(0.5)), &scene(&l, &[]), 1.0);
+    for bad in [-2.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let lamps = [lamp.with_intensity(bad)];
+        assert_eq!(
+            shade_linear(&floor(v(0.5)), &scene(&l, &lamps), 1.0),
+            bare,
+            "{bad}"
+        );
+    }
+    let broken = LinearLight {
+        sun: Vec3::new(f32::NAN, 1.0, f32::INFINITY),
+        ambient: Ambient::Trilight {
+            sky: Vec3::new(1.0, f32::NAN, 0.0),
+            equator: v(0.2),
+            ground: v(f32::NAN),
+        },
+        diffuse: f32::NAN,
+        ..LinearLight::DEFAULT
+    };
+    let l = broken.finite();
+    assert_eq!((l.sun, l.diffuse), (GREEN, 0.0));
+    assert_eq!(
+        l.ambient,
+        Ambient::Trilight {
+            sky: RED,
+            equator: v(0.2),
+            ground: Vec3::ZERO,
+        }
+    );
+    assert_eq!(LinearLight::DEFAULT.finite(), LinearLight::DEFAULT);
 }

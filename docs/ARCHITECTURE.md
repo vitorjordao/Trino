@@ -336,7 +336,7 @@ is set (the PC's native profile, the Web): the sun, a flat, three-color or harmo
 the lamps with either falloff. `trino_core::lit::shade_linear` is the reference the shaders
 (`renderer/linear*.wgsl`) are held to. The shadow map is then drawn before the scene and
 scales each fragment's own sun term, so the composite that darkens the finished frame does
-not run. The consoles keep `set_light`. Details in [ADR 0065](adr/0065-linear-light-tier.md).
+not run. The consoles keep `set_light`. Details in [ADR 0067](adr/0067-linear-light-tier.md).
 
 ### Post-processing per tier (issue #64)
 

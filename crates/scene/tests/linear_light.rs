@@ -1,4 +1,4 @@
-//! The linear-light tier in scene files (ADR 0065): what a file says, what
+//! The linear-light tier in scene files (ADR 0067): what a file says, what
 //! the renderer gets, what `scene export` writes.
 
 use trino_core::Vec3;

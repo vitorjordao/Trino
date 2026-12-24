@@ -43,6 +43,7 @@ use trino_core::{Color, Mat34, ModelParams, Shading};
 
 use super::OFFSCREEN_FORMAT;
 use super::batch::TexKey;
+use super::linear;
 
 /// The opaque, cutout, lit and translucent pipelines' module.
 pub(crate) const MESH_WGSL: &str = concat!(
@@ -131,14 +132,16 @@ const FLAG_SKINNED: u32 = 8;
 /// Four weights per vertex (`SKW4`): the vertex stage sums four joints.
 const FLAG_WEIGHTS4: u32 = 32;
 /// Shaded per pixel (the lit pipelines); bits 8..16 the gloss, 16..19 the
-/// light set, 19..27 the light mask, 27 receives the sun's map (linear tier).
+/// light set, 19..27 the light mask; the linear tier's 27 receives the sun's
+/// map, 28..30 the set's two high bits.
 const FLAG_LIT: u32 = 16;
 /// The vertex colors weigh the draw's surface layers and tint nothing
 /// ([`painted_instance`]).
 const FLAG_PAINTED: u32 = 64;
 
 /// What a per-pixel lit draw adds to its instance: the light set it reads
-/// (`lights::LightSets::index`, 0..8), the lights that reach it (one bit
+/// (`lights::LightSets::index`, 0..8, or the linear tier's `Slot::set`,
+/// 0..20), the lights that reach it (one bit
 /// per local light) and its gloss (0..=255, `ModelParams::gloss`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LitDraw {
@@ -156,6 +159,7 @@ impl LitDraw {
             | (self.set & 7) << 16
             | (self.mask & 255) << 19
             | (self.receives as u32) << 27
+            | (self.set >> 3 & 3) << 28
     }
 }
 
@@ -383,7 +387,7 @@ struct GpuDraw {
     texture: Option<TexKey>,
     double_sided: bool,
     lit: bool,
-    linear: bool,
+    linear: Option<u8>,
     cutout: bool,
     pass: MeshPass,
     depth: f32,
@@ -418,8 +422,9 @@ pub struct GpuBatch {
     pipe: u8,
     /// The lit pipelines (the light sets bound).
     pub lit: bool,
-    /// The linear tier's pipelines and sets instead (`linear.rs`).
-    pub linear: bool,
+    /// The linear tier's pipelines instead, and this block of its sets
+    /// (`linear.rs`).
+    pub linear: Option<u8>,
     /// The cutout pipelines.
     pub cutout: bool,
     pub pass: MeshPass,
@@ -436,8 +441,8 @@ pub struct DrawKey<'a> {
     pub texture: Option<TexKey>,
     /// Shaded per pixel: every instance carries a [`LitDraw`].
     pub lit: bool,
-    /// Shaded by the linear tier (`lit` too: its set is a linear one).
-    pub linear: bool,
+    /// Shaded by the linear tier (`lit` too: its set is one of this block).
+    pub linear: Option<u8>,
     /// The texture's alpha is a mask: cut at half alpha.
     pub cutout: bool,
     /// Opaque, translucent or additive (every copy sorted on its own) or
@@ -1080,7 +1085,9 @@ impl GpuTnl {
     /// Whether any draw call of `range` is lit (its pass needs the light
     /// sets written).
     pub fn any_lit(&self, range: Range<u32>) -> bool {
-        self.batches(range).iter().any(|b| b.lit && !b.linear)
+        self.batches(range)
+            .iter()
+            .any(|b| b.lit && b.linear.is_none())
     }
 
     /// Record the draw calls `range` into `pass` (`ms`: the multisampled
@@ -1115,16 +1122,16 @@ impl GpuTnl {
             let Some(mesh) = self.meshes.get(&b.model) else {
                 continue;
             };
-            if b.linear {
+            if let Some(block) = b.linear {
                 let Some((pipes, sets)) = linear else {
                     continue;
                 };
                 pass.set_pipeline(&pipes[linear_slot(b.pipe as usize)]);
-                pass.set_bind_group(3, sets, &[]);
+                pass.set_bind_group(3, sets, &[linear::block_offset(block)]);
             } else {
                 pass.set_pipeline(&pipes[b.pipe as usize]);
             }
-            if b.linear {
+            if b.linear.is_some() {
                 // Bound above.
             } else if b.pass == MeshPass::Water {
                 pass.set_bind_group(3, water, &[]);

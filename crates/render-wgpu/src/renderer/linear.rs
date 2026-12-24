@@ -1,13 +1,14 @@
-//! The linear-light tier's GPU side (issue #185, ADR 0065): the frame's
+//! The linear-light tier's GPU side (issue #185, ADR 0067): the frame's
 //! linear light sets, the sun's map bound beside them, and the pipelines of
 //! `linear.wgsl` on both T&L paths. Built the first time a frame draws
 //! under [`trino_core::Renderer::set_linear_light`]; a game that never does
 //! creates nothing here.
 
-use trino_core::lit::{LinearLight, LocalFalloff, ShadowLookup, linear};
-use trino_core::{MAX_LOCAL_LIGHTS, Vec3};
+use trino_core::lit::{LinearLight, LocalFalloff, ShadowLookup, lamp_intensity, linear};
+use trino_core::render3d::{Camera3, Light};
+use trino_core::{Color, LightList, MAX_LOCAL_LIGHTS, Vec3};
 
-use super::lights::{GpuLight, MAX_SETS, SetKey};
+use super::lights::{GpuLight, SetKey};
 use super::{gpu_tnl, shadow_map};
 
 /// The bind group's slot in each module (`LINEAR_GROUP`).
@@ -59,8 +60,27 @@ pub(crate) struct LinearSet {
     lights: [GpuLight; MAX_LOCAL_LIGHTS],
 }
 
-const SETS_BYTES: u64 = (core::mem::size_of::<LinearSet>() * MAX_SETS) as u64;
-const SUN_MAP_BYTES: u64 = 80;
+/// Sets a draw can choose from: what fits the 16 KB a WebGL2 uniform
+/// binding may have. Must match `linear.wgsl` (`LinSets`) and fit the five
+/// bits a draw names its set with.
+pub(crate) const SETS_PER_BLOCK: usize = 20;
+/// Blocks of sets a frame may open, one uniform buffer: a draw binds its
+/// own at a dynamic offset.
+pub(crate) const MAX_BLOCKS: usize = 16;
+/// Lighting states a frame may draw in linear light, its render targets'
+/// included. Past them a draw takes the base light ([`LinearSets::slot`]).
+pub(crate) const MAX_STATES: usize = SETS_PER_BLOCK * MAX_BLOCKS;
+
+const SETS_BYTES: u64 = (core::mem::size_of::<LinearSet>() * SETS_PER_BLOCK) as u64;
+const _: () = assert!(SETS_BYTES <= 16 * 1024);
+/// From one block to the next: the largest offset alignment WebGPU allows.
+const BLOCK_STRIDE: u64 = SETS_BYTES.next_multiple_of(256);
+const SUN_MAP_BYTES: u64 = 96;
+
+/// Where block `block` starts, as the bind group's dynamic offset.
+pub(super) fn block_offset(block: u8) -> u32 {
+    block as u32 * BLOCK_STRIDE as u32
+}
 
 /// What makes two linear draws share a set.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -72,6 +92,33 @@ pub(crate) struct LinearKey {
 }
 
 impl LinearKey {
+    /// `linear` is kept as it comes ([`LinearLight::finite`] is the
+    /// renderer's `set_linear_light`'s to call); the lamps' intensities
+    /// become the ones they shine with, so a `NaN` one still equals itself.
+    pub fn new(
+        camera: &Camera3,
+        light: &Light,
+        locals: &LightList,
+        wetness: f32,
+        linear: &LinearLight,
+    ) -> LinearKey {
+        let mut base = SetKey::new(camera, light, locals, wetness);
+        let lamps = locals.as_slice();
+        if lamps.iter().any(|l| l.intensity != lamp_intensity(l)) {
+            let mut clean = [lamps[0]; MAX_LOCAL_LIGHTS];
+            for (c, l) in clean.iter_mut().zip(lamps) {
+                *c = l.with_intensity(lamp_intensity(l));
+            }
+            base.locals = LightList::EMPTY;
+            base.locals.set(&clean[..lamps.len()], lamps.len() as u8);
+        }
+        LinearKey {
+            base,
+            linear: *linear,
+            depth: camera.view().m[2],
+        }
+    }
+
     fn gpu(&self) -> LinearSet {
         let l = &self.linear;
         let v4 = |v: Vec3, w: f32| [v.x, v.y, v.z, w];
@@ -110,45 +157,91 @@ impl LinearKey {
     }
 }
 
-/// A frame's linear sets ([`super::lights::LightSets`]' rule: past
-/// [`MAX_SETS`] states the rest takes the last).
+/// Where a draw finds its lighting state.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Slot {
+    pub block: u8,
+    /// 0..[`SETS_PER_BLOCK`].
+    pub set: u32,
+}
+
+/// A frame's linear sets.
 #[derive(Default)]
 pub(crate) struct LinearSets {
     keys: Vec<LinearKey>,
+    /// Draws that found no room ([`slot`](Self::slot)).
+    refused: u32,
+    /// The game was told (once a run).
+    warned: bool,
 }
 
 impl LinearSets {
     pub fn clear(&mut self) {
         self.keys.clear();
+        self.refused = 0;
     }
 
     pub fn is_empty(&self) -> bool {
         self.keys.is_empty()
     }
 
-    pub fn index(&mut self, key: LinearKey) -> u32 {
-        if let Some(i) = self.keys.iter().position(|k| *k == key) {
-            return i as u32;
-        }
-        if self.keys.len() < MAX_SETS {
-            self.keys.push(key);
-        }
-        self.keys.len() as u32 - 1
+    /// The states in use and the draws refused.
+    pub fn counts(&self) -> (u32, u32) {
+        (self.keys.len() as u32, self.refused)
     }
 
-    fn sets(&self) -> Vec<LinearSet> {
-        let mut sets = vec![bytemuck::Zeroable::zeroed(); MAX_SETS];
-        for (s, k) in sets.iter_mut().zip(&self.keys) {
-            *s = k.gpu();
+    /// The slot of `key`: the one it already has, or the next free one.
+    /// `None` once [`MAX_STATES`] others are in use: never another
+    /// state's. The caller draws with the base light then; it is counted,
+    /// and said once.
+    pub fn slot(&mut self, key: LinearKey) -> Option<Slot> {
+        // Draws come in runs of one state: the last one first.
+        let i = match self.keys.iter().rposition(|k| *k == key) {
+            Some(i) => i,
+            None if self.keys.len() < MAX_STATES => {
+                self.keys.push(key);
+                self.keys.len() - 1
+            }
+            None => {
+                self.refused += 1;
+                if !self.warned {
+                    self.warned = true;
+                    eprintln!(
+                        "[trino] linear light: more than {MAX_STATES} lighting states in a \
+                         frame; the draws past them take the base light, without shadow. A \
+                         state is a camera, a light, a linear light, a lamp list and a wetness."
+                    );
+                }
+                return None;
+            }
+        };
+        Some(Slot {
+            block: (i / SETS_PER_BLOCK) as u8,
+            set: (i % SETS_PER_BLOCK) as u32,
+        })
+    }
+
+    fn blocks(&self) -> usize {
+        self.keys.len().div_ceil(SETS_PER_BLOCK)
+    }
+
+    /// The buffer's bytes, block after block, up to the last set in use.
+    fn bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.blocks() * BLOCK_STRIDE as usize);
+        for (i, block) in self.keys.chunks(SETS_PER_BLOCK).enumerate() {
+            out.resize(i * BLOCK_STRIDE as usize, 0);
+            for k in block {
+                out.extend_from_slice(bytemuck::bytes_of(&k.gpu()));
+            }
         }
-        sets
+        out
     }
 }
 
-/// `SunMap` in the shader; `None`: no map this frame, the sun reaches
-/// everything.
-fn sun_map(look: Option<&ShadowLookup>) -> [f32; 20] {
-    let mut f = [0.0; 20];
+/// `SunMap` in the shader; no `look`: no map this frame, the sun reaches
+/// everything. `debug`: the color the shadow's debug view paints.
+fn sun_map(look: Option<&ShadowLookup>, debug: Option<Color>) -> [f32; 24] {
+    let mut f = [0.0; 24];
     if let Some(l) = look {
         for (i, v) in l.matrix.m.iter().flatten().enumerate() {
             f[i] = *v;
@@ -156,6 +249,9 @@ fn sun_map(look: Option<&ShadowLookup>) -> [f32; 20] {
         f[12..16].copy_from_slice(&[l.offset, l.bias, l.spacing, l.distance]);
         f[16] = l.taps as f32;
         f[17] = 1.0;
+        if let Some(c) = debug {
+            f[20..24].copy_from_slice(&[c.r, c.g, c.b, c.a].map(|v| v as f32 / 255.0));
+        }
     }
     f
 }
@@ -171,8 +267,12 @@ pub(super) struct LinearPipes {
 pub(super) struct LinearGpu {
     bgl: wgpu::BindGroupLayout,
     sets: wgpu::Buffer,
+    /// Blocks `sets` holds.
+    blocks: usize,
     params: wgpu::Buffer,
     compare: wgpu::Sampler,
+    /// The map `bg` binds.
+    map: wgpu::TextureView,
     pub bg: wgpu::BindGroup,
     light: shadow_map::LightPass,
     tri_shader: wgpu::ShaderModule,
@@ -181,6 +281,15 @@ pub(super) struct LinearGpu {
     mesh_layout: wgpu::PipelineLayout,
     /// By HDR, then multisampled.
     pipes: [[Option<LinearPipes>; 2]; 2],
+}
+
+fn uniform_buffer(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
 }
 
 fn bind(
@@ -196,7 +305,14 @@ fn bind(
         label: Some("trino-linear-bg"),
         layout: bgl,
         entries: &[
-            entry(0, sets.as_entire_binding()),
+            entry(
+                0,
+                wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: sets,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(SETS_BYTES),
+                }),
+            ),
             entry(1, params.as_entire_binding()),
             entry(2, wgpu::BindingResource::TextureView(map)),
             entry(3, wgpu::BindingResource::Sampler(compare)),
@@ -211,12 +327,12 @@ impl LinearGpu {
         tex3d: &wgpu::BindGroupLayout,
         webgl2: bool,
     ) -> LinearGpu {
-        let uniform = |binding, size| wgpu::BindGroupLayoutEntry {
+        let uniform = |binding, size, dynamic| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
             ty: wgpu::BindingType::Buffer {
                 ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
+                has_dynamic_offset: dynamic,
                 min_binding_size: wgpu::BufferSize::new(size),
             },
             count: None,
@@ -224,8 +340,8 @@ impl LinearGpu {
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("trino-linear-bgl"),
             entries: &[
-                uniform(0, SETS_BYTES),
-                uniform(1, SUN_MAP_BYTES),
+                uniform(0, SETS_BYTES, true),
+                uniform(1, SUN_MAP_BYTES, false),
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -244,16 +360,8 @@ impl LinearGpu {
                 },
             ],
         });
-        let buffer = |label, size| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
-        let sets = buffer("trino-linear-sets", SETS_BYTES);
-        let params = buffer("trino-linear-sun-map", SUN_MAP_BYTES);
+        let sets = uniform_buffer(device, "trino-linear-sets", BLOCK_STRIDE);
+        let params = uniform_buffer(device, "trino-linear-sun-map", SUN_MAP_BYTES);
         let compare = shadow_map::compare_sampler(device);
         // A frame without a map binds one texel it never reads.
         let empty = shadow_map::map_texture(device, 1);
@@ -286,8 +394,10 @@ impl LinearGpu {
             light: shadow_map::LightPass::new(device),
             bgl,
             sets,
+            blocks: 1,
             params,
             compare,
+            map: empty,
             bg,
             pipes: Default::default(),
         }
@@ -338,7 +448,7 @@ impl LinearGpu {
     }
 
     /// Write the frame's sets and, with a map, draw its casters `verts`
-    /// from the sun. Before the scene's pass. Returns the bytes uploaded.
+    /// from the sun (`debug`: the shadow's debug view, in this color). Before the scene's pass. Returns the bytes uploaded.
     pub(super) fn encode(
         &mut self,
         device: &wgpu::Device,
@@ -346,33 +456,44 @@ impl LinearGpu {
         encoder: &mut wgpu::CommandEncoder,
         sets: &LinearSets,
         map: Option<(&shadow_map::MapUniform, &[[f32; 3]])>,
+        debug: Option<Color>,
     ) -> u32 {
-        let bytes = sets.sets();
-        queue.write_buffer(&self.sets, 0, bytemuck::cast_slice(&bytes));
+        let mut rebind = false;
+        if sets.blocks() > self.blocks {
+            self.blocks = sets.blocks().next_power_of_two().min(MAX_BLOCKS);
+            let size = self.blocks as u64 * BLOCK_STRIDE;
+            self.sets = uniform_buffer(device, "trino-linear-sets", size);
+            rebind = true;
+        }
+        let bytes = sets.bytes();
+        queue.write_buffer(&self.sets, 0, &bytes);
         let look =
             map.map(|(p, _)| ShadowLookup::new(&p.fit, p.map_size, p.softness, p.taps, p.distance));
         queue.write_buffer(
             &self.params,
             0,
-            bytemuck::cast_slice(&sun_map(look.as_ref())),
+            bytemuck::cast_slice(&sun_map(look.as_ref(), debug)),
         );
-        let mut uploaded = (SETS_BYTES + SUN_MAP_BYTES) as u32;
+        let mut uploaded = bytes.len() as u32 + SUN_MAP_BYTES as u32;
         if let Some((p, verts)) = map {
             let (n, fresh) =
                 self.light
                     .encode(device, queue, encoder, verts, &p.fit.matrix, p.map_size);
             uploaded += n;
             if fresh {
-                let view = self.light.view().expect("just drawn");
-                self.bg = bind(
-                    device,
-                    &self.bgl,
-                    &self.sets,
-                    &self.params,
-                    view,
-                    &self.compare,
-                );
+                self.map = self.light.view().expect("just drawn").clone();
+                rebind = true;
             }
+        }
+        if rebind {
+            self.bg = bind(
+                device,
+                &self.bgl,
+                &self.sets,
+                &self.params,
+                &self.map,
+                &self.compare,
+            );
         }
         uploaded
     }
@@ -381,9 +502,9 @@ impl LinearGpu {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use trino_core::LocalLight;
     use trino_core::lit::Ambient;
     use trino_core::render3d::DEFAULT_LIGHT;
-    use trino_core::{Camera3, Color, LightList, LocalLight};
 
     fn key(linear: LinearLight) -> LinearKey {
         let mut locals = LightList::EMPTY;
@@ -391,11 +512,7 @@ mod tests {
             &[LocalLight::point(Vec3::ZERO, Color::rgb(188, 0, 255), 3.0).with_intensity(4.0)],
             8,
         );
-        LinearKey {
-            base: SetKey::new(&Camera3::DEFAULT, &DEFAULT_LIGHT, &locals, 0.25),
-            linear,
-            depth: [0.0, 0.0, 1.0, 5.0],
-        }
+        LinearKey::new(&Camera3::DEFAULT, &DEFAULT_LIGHT, &locals, 0.25, &linear)
     }
 
     #[test]
@@ -435,7 +552,60 @@ mod tests {
             shadow_strength: 0.5,
             ..LinearLight::DEFAULT
         });
-        assert_eq!([sets.index(a), sets.index(b), sets.index(a)], [0, 1, 0]);
+        let at = |set| Some(Slot { block: 0, set });
+        assert_eq!([a, b, a].map(|k| sets.slot(k)), [at(0), at(1), at(0)]);
+    }
+
+    /// Past a block another opens; past the last one a draw gets no set,
+    /// never another state's.
+    #[test]
+    fn states_fill_blocks_and_then_are_refused() {
+        let state = |i: usize| {
+            key(LinearLight {
+                sun: Vec3::ONE * i as f32,
+                ..LinearLight::DEFAULT
+            })
+        };
+        let mut sets = LinearSets::default();
+        for i in 0..MAX_STATES {
+            let want = Slot {
+                block: (i / 20) as u8,
+                set: (i % 20) as u32,
+            };
+            assert_eq!(sets.slot(state(i)), Some(want));
+        }
+        assert_eq!(sets.counts(), (MAX_STATES as u32, 0));
+        assert_eq!(sets.slot(state(MAX_STATES)), None);
+        assert_eq!(sets.slot(state(21)), Some(Slot { block: 1, set: 1 }));
+        assert_eq!(sets.counts(), (MAX_STATES as u32, 1));
+        // Set 1 of block 1 is where its offset says.
+        let at = block_offset(1) as usize + core::mem::size_of::<LinearSet>();
+        let set: LinearSet =
+            bytemuck::pod_read_unaligned(&sets.bytes()[at..at + core::mem::size_of::<LinearSet>()]);
+        assert_eq!(set.sun[0], 21.0);
+        sets.clear();
+        assert_eq!(sets.counts(), (0, 0));
+    }
+
+    /// A lamp takes no light away, and a `NaN` one still shares its set.
+    #[test]
+    fn a_lamp_without_a_real_intensity_is_dark() {
+        for bad in [-3.0, f32::NAN, f32::INFINITY] {
+            let mut locals = LightList::EMPTY;
+            let lamp = LocalLight::point(Vec3::ZERO, Color::WHITE, 3.0);
+            locals.set(&[lamp, lamp.with_intensity(bad)], 8);
+            let k = LinearKey::new(
+                &Camera3::DEFAULT,
+                &DEFAULT_LIGHT,
+                &locals,
+                0.0,
+                &LinearLight::DEFAULT,
+            );
+            let lights = k.gpu().lights;
+            assert_eq!(lights[0].color_spot[0], 1.0);
+            assert_eq!(lights[1].color_spot, [0.0; 4]);
+            assert!(k == k, "{bad} never shares a set");
+        }
     }
 
     #[test]

@@ -1,4 +1,4 @@
-// The linear-light tier (issue #185, ADR 0065): the sun, the ambient, the
+// The linear-light tier (issue #185, ADR 0067): the sun, the ambient, the
 // local lights and the sun's shadow per pixel, in linear light, encoded
 // once on the way out. The CPU reference is `trino_core::lit`.
 //
@@ -39,8 +39,10 @@ struct LinSet {
     lights: array<LinLight, 8>,
 };
 
+// One block (linear.rs, `SETS_PER_BLOCK`): 15,680 of the 16,384 bytes a
+// WebGL2 uniform may have. The draw binds its block at a dynamic offset.
 struct LinSets {
-    sets: array<LinSet, 8>,
+    sets: array<LinSet, 20>,
 };
 
 // The sun's map (`ShadowLookup`).
@@ -52,6 +54,8 @@ struct SunMap {
     look: vec4<f32>,
     // x: compares per side, y: 1 while the frame has a map.
     taps: vec4<f32>,
+    // The debug view's shadow color, encoded; w: its opacity (0: no view).
+    debug: vec4<f32>,
 };
 
 @group(LINEAR_GROUP) @binding(0) var<uniform> lin_sets: LinSets;
@@ -69,14 +73,14 @@ struct LinOut {
     @location(3) base: vec4<f32>,
     // rgb: the tint, encoded; w: gloss 0..1.
     @location(4) @interpolate(flat) tint: vec4<f32>,
-    // rgb: the emissive, encoded; w: the set | light mask << 3 |
-    // receives << 11.
+    // rgb: the emissive, encoded; w: the set | light mask << 5 |
+    // receives << 13 (exact in f32 up to 24 bits).
     @location(5) @interpolate(flat) glow: vec4<f32>,
     // What the vertex weighs the draw's surface layers with.
     @location(6) weights: vec3<f32>,
 };
 
-const LIN_RECEIVES: u32 = 2048u;
+const LIN_RECEIVES: u32 = 8192u;
 
 fn lin_decode(v: vec3<f32>) -> vec3<f32> {
     let c = max(v, vec3<f32>(0.0));
@@ -128,6 +132,19 @@ fn sun_visible(world: vec3<f32>, n: vec3<f32>, ndl: f32, z: f32, strength: f32) 
     return 1.0 - strength * blocked * fade;
 }
 
+// Linear light as the target takes it: fogged at view depth `z`, encoded,
+// and under the shadow's debug view its color where the sun doesn't reach.
+fn lin_finish(s: u32, lit: vec3<f32>, z: f32, visible: f32) -> vec3<f32> {
+    let l = &lin_sets.sets[s];
+    var rgb = lit;
+    if (*l).fog.w > 0.5 {
+        let f = clamp((z - (*l).misc.x) * (*l).misc.y, 0.0, 1.0);
+        rgb += ((*l).fog.rgb - rgb) * f;
+    }
+    let shown = lin_encode(rgb);
+    return shown + (sun_map.debug.rgb - shown) * ((1.0 - visible) * sun_map.debug.w);
+}
+
 fn linear_color(in: LinOut) -> vec4<f32> {
     // Sampled unconditionally: textureSample requires uniform control flow.
     let base = textureSample(t_sprite, s_sprite, in.uv.xy);
@@ -136,16 +153,25 @@ fn linear_color(in: LinOut) -> vec4<f32> {
     let relief = layer_relief(in.normal, in.world, surf.w);
 
     let bits = u32(in.glow.w + 0.5);
-    let s = bits & 7u;
-    let mask = (bits >> 3u) & 255u;
+    let s = bits & 31u;
+    let mask = (bits >> 5u) & 255u;
     let l = &lin_sets.sets[s];
-    var albedo = lin_decode(in.base.rgb) * lin_decode(in.tint.rgb) * lin_decode(surf.rgb);
+    var texel = lin_decode(surf.rgb);
     if in.uv.z > 0.0 {
-        albedo *= lin_decode(detail.rgb);
+        texel *= lin_decode(detail.rgb);
+    }
+    let albedo = lin_decode(in.base.rgb) * lin_decode(in.tint.rgb) * texel;
+    let emissive = lin_decode(in.glow.rgb) * texel;
+    let z = dot((*l).depth, vec4<f32>(in.world, 1.0));
+    let alpha = in.base.a * base.a;
+    if dot(in.normal, in.normal) < 1e-8 {
+        // A mesh without a normal here: the ambient's average alone
+        // (`Ambient::mean`).
+        let mean = max((*l).sh[0].rgb + ((*l).up.rgb + (*l).down.rgb) * 0.25, vec3<f32>(0.0));
+        return vec4<f32>(lin_finish(s, albedo * mean * (*l).misc.z + emissive, z, 1.0), alpha);
     }
     let n = normalize(relief);
     let v = normalize((*l).eye.xyz - in.world);
-    let z = dot((*l).depth, vec4<f32>(in.world, 1.0));
     let wet = (*l).sun.w * smoothstep(0.55, 0.9, n.y);
     let gloss = max(in.tint.w, wet * 0.9);
 
@@ -155,7 +181,9 @@ fn linear_color(in: LinOut) -> vec4<f32> {
     if (bits & LIN_RECEIVES) != 0u {
         // The surface's own normal: the relief is no geometry to push off.
         let g = normalize(in.normal);
-        visible = sun_visible(in.world, g, dot(g, to_sun), z, (*l).to_sun.w);
+        // The debug view shows the shadow whole.
+        let strength = select((*l).to_sun.w, 1.0, sun_map.debug.w > 0.0);
+        visible = sun_visible(in.world, g, dot(g, to_sun), z, strength);
     }
     let sun = (*l).sun.rgb * visible;
     var diffuse = lin_ambient(s, n) + sun * ndl;
@@ -197,12 +225,8 @@ fn linear_color(in: LinOut) -> vec4<f32> {
             shine += c * specular(n, dir, v, gloss);
         }
     }
-    var rgb = albedo * diffuse * ((*l).misc.z * (1.0 - 0.4 * wet)) + shine + lin_decode(in.glow.rgb);
-    if (*l).fog.w > 0.5 {
-        let f = clamp((z - (*l).misc.x) * (*l).misc.y, 0.0, 1.0);
-        rgb += ((*l).fog.rgb - rgb) * f;
-    }
-    return vec4<f32>(lin_encode(rgb), in.base.a * base.a);
+    let rgb = albedo * diffuse * ((*l).misc.z * (1.0 - 0.4 * wet)) + shine + emissive;
+    return vec4<f32>(lin_finish(s, rgb, z, visible), alpha);
 }
 
 @fragment

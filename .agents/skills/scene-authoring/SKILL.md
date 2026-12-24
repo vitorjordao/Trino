@@ -204,7 +204,7 @@ rules in mind:
 
 See `scenes/interior.scene.ron` for a working portal example.
 
-### Linear light on the PC and the Web (issue #185, ADR 0065)
+### Linear light on the PC and the Web (issue #185, ADR 0067)
 
 - `environment.linear_light: Some(())` lights per pixel in linear light with the scene's own
   `light`; add `sun: 1.6` (bare, may pass 1), `ambient: Trilight(sky: .., equator: ..,
@@ -212,7 +212,11 @@ See `scenes/interior.scene.ron` for a working portal example.
   `shadow_strength`. The consoles ignore the block: tune `light` for them too.
 - Turning it on changes the picture even with equal numbers (sums in linear light are
   brighter than sums of encoded colors). A sun past 1 needs `post` with a tonemap, or it
-  clips at white.
+  clips at white; where the browser has no float target (some WebGL2) it clips even with one.
+- It is the frame's: don't draw part of it with `set_linear_light` off, those draws lose
+  their mapped shadow. A frame holds 320 lighting states (camera, light, lamps, wetness).
+- A material's emissive shows through its texture; a mesh without normals takes the
+  ambient's average.
 - The sun's shadow then takes only the sun's part, and `ShadowsDef::color` is not read. An
   entity's `shadow: Some((cast: None, unshadowed: true))` keeps it out.
 - Codegen writes `LINEAR_LIGHT`; TSCN carries none.

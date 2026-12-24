@@ -184,6 +184,8 @@ struct MeshVert {
     // The vertex color after its palette entry, before tint and light
     // (0..1, encoded): the linear tier's albedo.
     raw: vec3<f32>,
+    // The normal's squared length before it was normalized.
+    normal_len2: f32,
 };
 
 @vertex
@@ -318,6 +320,7 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
     // An unlit draw's zero normal leaves it to the vertex color
     // (`shade_lit`), as the CPU path's surface does.
     mv.normal = select(normalize(n), vec3<f32>(0.0), shading == SHADING_UNLIT);
+    mv.normal_len2 = dot(n, n);
     mv.raw = vec3<f32>(c.rgb) / 255.0;
     mv.base = vec4<f32>(vec3<f32>(c.rgb) * tint.rgb, f32(c.a) * tint.a) / 255.0;
     return mv;

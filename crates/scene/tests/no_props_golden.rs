@@ -38,7 +38,7 @@ fn golden_path(name: &str) -> std::path::PathBuf {
         .join(name)
 }
 
-/// What every module gained with the linear-light tier (ADR 0065).
+/// What every module gained with the linear-light tier (ADR 0067).
 const LINEAR_LIGHT_USE: &str = "#[allow(unused_imports)]
 use trino_core::lit::{Ambient, AmbientSh, LinearLight, LocalFalloff};
 ";

@@ -112,7 +112,7 @@ pub struct Environment {
     /// baked into model vertex colors — `trino_core::ao`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ao: Option<AmbientOcclusionDef>,
-    /// The linear-light tier (`trino_core::lit`, ADR 0065): the sun, the
+    /// The linear-light tier (`trino_core::lit`, ADR 0067): the sun, the
     /// ambient and the shadow map worked out per pixel in linear light on
     /// the PC and the Web. The consoles ignore it and keep `light`.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1017,9 +1017,16 @@ fn linear_light_cost_at_1080p() {
     let Some(mut r) = headless(SimProfile::Native) else {
         return;
     };
-    r.set_internal_size(1920, 1080);
+    // `TRINO_BENCH_SCALE=4` draws 4x the lines and columns: on a fast GPU
+    // a 1080p frame is shorter than its clocks take to settle, and the
+    // cost per pixel only shows on more pixels.
+    let scale: u32 = std::env::var("TRINO_BENCH_SCALE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1);
+    r.set_internal_size(1920 * scale, 1080 * scale);
     setup(&mut r);
-    println!("adapter: {}", r.adapter_info());
+    println!("adapter: {}, {:?}", r.adapter_info(), r.internal_size());
     let mut crowd = objects(0);
     for i in 0..400 {
         let at = [

@@ -3203,8 +3203,10 @@ fn linear_light_panel_lights_the_view_and_saves() {
     assert_eq!(h.state().doc.scene.environment.linear_light, None);
     h.state_mut().cmds.push(Cmd::Select(None));
     h.run_steps(3);
+    let before = h.state().scene_view.pixels();
     click(&mut h, "Linear light (PC, Web)");
     h.run_steps(4);
+    assert!(h.state().scene_view.pixels() != before, "the view is relit");
     let on = h.state().doc.scene.environment.linear_light;
     assert_eq!(on, Some(trino_scene::LinearLightDef::default()));
     h.state_mut().cmds.push(Cmd::Save);
@@ -3215,6 +3217,7 @@ fn linear_light_panel_lights_the_view_and_saves() {
     h.run_steps(4);
     let off = h.state().doc.scene.environment.linear_light.unwrap();
     assert!(!off.enabled, "off keeps the block");
+    assert!(h.state().scene_view.pixels() == before, "the old light");
     h.state_mut().cmds.push(Cmd::Undo);
     h.run_steps(4);
     let back = h.state().doc.scene.environment.linear_light.unwrap();

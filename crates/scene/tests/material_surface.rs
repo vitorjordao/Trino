@@ -2,6 +2,9 @@
 //! file to the draw: RON, the library's check, the exported code, and the
 //! TSCN of a node's own params and of its submesh surfaces.
 
+use trino_core::scene::{
+    TSCN_ENV_V12_BYTES, TSCN_HEADER, TSCN_MATERIAL_VERSION, TSCN_SURFACES_VERSION,
+};
 use trino_core::{BakedScene, EmissiveStrength};
 use trino_scene::{Entity, Library, MaterialDef, ModelComponent, Scene, bake, codegen, resolve};
 
@@ -109,24 +112,60 @@ fn the_baked_scene_hands_both_fields_to_the_node_and_its_surfaces() {
 }
 
 #[test]
-fn a_scene_without_them_bakes_the_bytes_and_version_it_did() {
-    let (plain, lib) = scene(MaterialDef {
+fn a_scene_with_either_is_one_an_older_reader_refuses() {
+    let version = |b: &[u8]| u16::from_le_bytes([b[4], b[5]]);
+    let plain = MaterialDef {
         emissive_strength: 1.0,
         metal: 0,
         ..lamp()
-    });
-    let (strong, strong_lib) = scene(lamp());
-    let (a, b) = (bake(&plain, &lib), bake(&strong, &strong_lib));
-    assert_eq!(
-        (a.len(), &a[..8]),
-        (b.len(), &b[..8]),
-        "same version, same size"
+    };
+    let (s, lib) = scene(plain.clone());
+    let before = bake(&s, &lib);
+    // What `main` wrote, byte for byte (`tscn_ladder.rs`, `no_props_golden.rs`
+    // and `submesh_materials.rs` hold the bytes of each lower version).
+    assert_eq!(version(&before), TSCN_SURFACES_VERSION);
+    for (strength, metal) in [(4.0, 0), (1.0, 0x5A), (0.0, 0), (1.0, 1)] {
+        let with = MaterialDef {
+            emissive_strength: strength,
+            metal,
+            ..plain.clone()
+        };
+        let (both, lib) = scene(with);
+        // On the node alone, and on a submesh's surface alone.
+        for kept in 0..2 {
+            let mut s = both.clone();
+            s.entities.remove(1 - kept);
+            let blob = bake(&s, &lib);
+            assert_eq!(version(&blob), TSCN_MATERIAL_VERSION, "{strength} {metal}");
+        }
+        // The nodes differ from the plain scene's in their own two bytes only.
+        let blob = bake(&both, &lib);
+        assert_eq!(blob.len(), before.len());
+        let nodes = TSCN_HEADER + TSCN_ENV_V12_BYTES..;
+        let moved = before[nodes.clone()]
+            .iter()
+            .zip(&blob[nodes])
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!((2..=5).contains(&moved), "{moved} bytes moved");
+    }
+}
+
+/// `TRINO_WRITE_SEED=<dir>` writes the fuzz seed `tscn` starts from for v13:
+/// `fuzz/seeds/tscn/material_v13`.
+#[test]
+fn the_fuzz_seed_is_a_v13_scene() {
+    let (s, lib) = scene(lamp());
+    let blob = bake(&s, &lib);
+    if let Ok(dir) = std::env::var("TRINO_WRITE_SEED") {
+        std::fs::write(std::path::Path::new(&dir).join("material_v13"), &blob).unwrap();
+        return;
+    }
+    let seed = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fuzz/seeds/tscn/material_v13"
     );
-    // Two bytes of the node, four of its surface: metal's two nibbles sit
-    // beside the filter and the detail scale, the strength in the alpha the
-    // emissive never used.
-    let moved = a.iter().zip(&b).filter(|(x, y)| x != y).count();
-    assert_eq!(moved, 5);
+    assert!(std::fs::read(seed).unwrap() == blob, "{seed} is stale");
 }
 
 #[test]

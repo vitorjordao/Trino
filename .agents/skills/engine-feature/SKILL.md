@@ -26,7 +26,10 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   - Scene RON: add an optional, defaulted field (no version bump). Removing or
     renaming a field needs a version bump plus a migration in `Scene::from_ron`.
   - TSCN: frozen at the first release (BACKLOG P0 #2). After that, every change
-    bumps the version and adds a migration in `BakedScene::parse`.
+    bumps the version and adds a migration in `BakedScene::parse`. Reserved bytes and
+    unused bits count: an older reader may read them (v12's took a metal in a filter's high
+    bits for another filter). Give the scenes that use them a version of their own
+    (`TSCN_MATERIAL_VERSION`), so the rest keep their bytes, and test the refusal.
   - Game API: a new `Platform`/`Game` method that changes the dylib ABI bumps
     `GAME_API_VERSION`. A new `Renderer`/`Platform` method **with a default**
     does not: the host and the dylib share `trino-core`, and a core change

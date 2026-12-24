@@ -491,7 +491,7 @@ pub struct ModelParams {
     /// [`Renderer::draw_model_submeshes`]. One byte, in the padding.
     pub submesh: u8,
     /// How many times [`emissive`](Self::emissive) shines (issue #186, ADR
-    /// 0064): past 1 it is brighter than white in the post stack's float
+    /// 0065): past 1 it is brighter than white in the post stack's float
     /// target, so bloom picks it up, and without post it stays white where
     /// a dark texture would have dimmed it. PC native and Web; the consoles
     /// draw the color alone. One byte, in the padding.

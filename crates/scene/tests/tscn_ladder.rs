@@ -8,6 +8,7 @@
 //! | turned boxes, no props | v10, exactly what the physics 2.2 writer wrote |
 //! | props, with or without turned boxes | v11: v10's layout plus the props pointer |
 //! | a surface per submesh on some node | v12: v11's layout plus the surfaces pointer |
+//! | an emissive strength or a metal on some draw | v13: v12's layout |
 //!
 //! Rung 1 is pinned by `no_props_golden.rs` (bytes from `main`). Rung 2 is
 //! pinned here against bytes written by the physics 2.2 writer
@@ -18,8 +19,8 @@ use trino_core::BakedScene;
 use trino_core::physics::BakedPhysics;
 use trino_core::scene::SceneError;
 use trino_core::scene::{
-    TSCN_BASE_VERSION, TSCN_ENV_BYTES, TSCN_HEADER, TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION,
-    TSCN_VERSION, TscnView,
+    TSCN_BASE_VERSION, TSCN_ENV_BYTES, TSCN_HEADER, TSCN_MATERIAL_VERSION, TSCN_PROPS_VERSION,
+    TSCN_SURFACES_VERSION, TSCN_VERSION, TscnView,
 };
 use trino_scene::{
     ColliderComponent, Entity, Library, ModelComponent, PropValue, PropsComponent, Scene, ShapeDef,
@@ -80,6 +81,25 @@ fn bake(s: &Scene) -> Vec<u8> {
     blob
 }
 
+/// `s` with its last node's model under a metal.
+fn metal(mut s: Scene) -> Scene {
+    let last = s.entities.last_mut().unwrap();
+    last.model.as_mut().unwrap().material = Some("materials/steel".into());
+    s
+}
+
+fn bake_metal(s: &Scene) -> Vec<u8> {
+    let mut lib = Library::default();
+    let steel = trino_scene::MaterialDef {
+        metal: 0x5A,
+        ..Default::default()
+    };
+    lib.materials.insert("materials/steel".into(), steel);
+    let (blob, warnings) = bake::to_tscn(s, &lib);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    blob
+}
+
 fn physics_bytes(blob: &[u8]) -> Vec<u8> {
     let view = TscnView::parse(blob).unwrap();
     let section = view.physics().expect("the scene has colliders");
@@ -98,7 +118,7 @@ fn data_table_len(blob: &[u8]) -> usize {
     let env = TSCN_ENV_BYTES
         + match version(blob) {
             TSCN_PROPS_VERSION => 8,
-            TSCN_SURFACES_VERSION => 16,
+            TSCN_SURFACES_VERSION | TSCN_MATERIAL_VERSION => 16,
             _ => 0,
         };
     let nodes = u32::from_le_bytes(blob[8..12].try_into().unwrap()) as usize;
@@ -194,16 +214,37 @@ fn each_version_loads_and_the_next_is_refused() {
         (bake(&turned()), TSCN_VERSION),
         (bake(&with_props(turned())), TSCN_PROPS_VERSION),
         (bake(&with_materials(turned())), TSCN_SURFACES_VERSION),
+        (bake_metal(&metal(turned())), TSCN_MATERIAL_VERSION),
     ] {
         assert_eq!(version(&blob), v);
         let mut other = blob.clone();
-        other[4..6].copy_from_slice(&(TSCN_SURFACES_VERSION + 1).to_le_bytes());
+        other[4..6].copy_from_slice(&(TSCN_MATERIAL_VERSION + 1).to_le_bytes());
         assert_eq!(
             BakedScene::parse(Box::leak(other.into_boxed_slice())).unwrap_err(),
-            SceneError::UnsupportedVersion(TSCN_SURFACES_VERSION + 1)
+            SceneError::UnsupportedVersion(TSCN_MATERIAL_VERSION + 1)
         );
         assert!(BakedScene::parse(Box::leak(blob.into_boxed_slice())).is_ok());
     }
+}
+
+#[test]
+fn a_metal_makes_it_v13_and_keeps_every_section_of_the_lower_rungs() {
+    // Alone: both pointers there, both sections empty.
+    let blob = bake_metal(&metal(turned()));
+    assert_eq!(physics_bytes(&blob), physics_bytes(&bake(&turned())));
+    let baked = BakedScene::parse(Box::leak(blob.into_boxed_slice())).unwrap();
+    baked.validate_props().unwrap();
+    baked.validate_surfaces().unwrap();
+    assert!(baked.props_section().is_empty() && baked.node(0).surfaces.is_none());
+    assert_eq!(baked.node(2).params.metal, 0x5A);
+    // With props and submesh materials.
+    let blob = bake_metal(&metal(with_props(with_materials(turned()))));
+    assert_eq!(version(&blob), TSCN_MATERIAL_VERSION);
+    let baked = BakedScene::parse(Box::leak(blob.into_boxed_slice())).unwrap();
+    baked.validate_surfaces().unwrap();
+    assert_eq!(baked.props(0).unwrap().get_i32("n"), Some(7));
+    assert!(baked.node(0).surfaces.is_some());
+    assert_eq!(baked.node(2).params.metal, 0x5A);
 }
 
 #[test]

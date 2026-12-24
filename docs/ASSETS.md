@@ -549,6 +549,10 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   the node (`None` for the rest). Read with `SceneNode::submesh_surfaces()`;
   `draw_nodes` draws one batch per surface. `BakedScene::validate_surfaces` checks a section
   (`parse` does not look at it, like props).
+- **Emissive strength and metal** (`emissive_strength`, `metal` in a material, TSCN v13,
+  [ADR 0065](adr/0065-emissive-strength-and-metal.md)): a scene where some draw has either bakes
+  **TSCN v13**, v12's layout, so an engine from before them refuses it instead of misreading a
+  surface. Other scenes keep their version and bytes.
 - **Collision** (TSCN v7, [ADR 0035](adr/0035-physics-2.md)):
   - **Colliders.** An entity's `collider: Some((shape: Box(size: (1, 1, 1)), offset: (0,
     0.5, 0), trigger: false, layer: "world", one_way: false))`.

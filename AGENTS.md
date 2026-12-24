@@ -618,8 +618,8 @@ since #122.
   passes white in the post stack's float target, so bloom sees it. `metal` (0..=255) takes
   the lights' diffuse away and tints the highlights by the albedo (it needs `gloss`). PC native
   and Web, both T&L paths, held to `trino_core::surface`; the consoles and the PC's console
-  profiles ignore them. `ModelParams` stays 140 bytes; TSCN keeps its versions (reserved
-  bytes). A new draw path in the renderer must carry both. Tests:
+  profiles ignore them. `ModelParams` stays 140 bytes; a scene that uses either bakes as TSCN
+  v13 (older readers refuse it), the others keep their bytes. A new draw path in the renderer must carry both. Tests:
   `crates/platform-pc/tests/material_surface.rs`, `crates/{core,scene}/tests/material_surface.rs`.
 - **Headless test mode (2026-12-09, ADR 0050, skill `test-all`):** a game with no window or
   display, deterministic, its picture and mix on disk (Unity's batch mode).
@@ -1975,8 +1975,8 @@ cargo test --workspace
 
 ## Pitfalls
 
-- **WGSL: parenthesize a shift beside `|` or `&`, and a mask beside `!=`.** naga accepts the
-  mix, Chrome's WebGPU rejects the module (`crates/render-wgpu/tests/wgsl_grammar.rs`).
+- **WGSL: parenthesize a shift beside `|` or `&`, a mask beside `!=`, and `&&` beside `||`.**
+  naga accepts the mix, Chrome's WebGPU rejects the module (`crates/render-wgpu/tests/wgsl_grammar.rs`).
 - **A ribbon is built in the space it is drawn in.** `Alignment::View { eye }` takes the
   eye in the mesh's own space: build in world space and draw with `Mat34::IDENTITY`, or
   bring the eye into the model's space. A corner sharper than `miter_limit` folds its quad

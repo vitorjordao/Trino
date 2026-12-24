@@ -2,7 +2,7 @@
 
 Status: accepted (December 2026). Issue #186, first part (scrolling UVs, decals and texture
 wrap follow). Adds two defaulted fields to `ModelParams`, `SubmeshSurface` and
-`*.material.ron`. No format version changes: the TSCN bytes they use were reserved or unused.
+`*.material.ron`, and TSCN v13, written only for a scene that uses them.
 
 ## Context
 
@@ -66,8 +66,13 @@ targets are 8-bit with no post stack to feed; `Glow` (ADR 0033) is their halo.
 - **TSCN:** the node's two reserved bytes (strength xor 16, so that 0 is the default, and the
   metal). A 20-byte submesh surface had none left: the metal takes the high nibbles of the filter
   and detail-scale bytes, the strength the alpha of the emissive, stored so that the default is
-  the 255 already there. A scene without the fields bakes the same bytes, and an older reader
-  draws a newer scene without them.
+  the 255 already there. The sizes do not change, but an older reader takes a surface's metal for
+  its filter and detail scale (`0x5A` turned `Point` into `Default` and a scale of 1 into 4). So a
+  scene where some draw has either field is written as **TSCN v13**, which an older reader refuses
+  (`UnsupportedVersion`: rebake or update), like props (v11) and submesh surfaces (v12). v13 is
+  v12's layout with both pointers always there: at most 16 bytes more. A scene without the fields
+  keeps its version and its bytes; readers take v8 to v13
+  (`crates/scene/tests/{material_surface,tscn_ladder}.rs`).
 
 ### 5. Unity import
 

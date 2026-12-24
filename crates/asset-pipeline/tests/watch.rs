@@ -111,3 +111,49 @@ file = "scenes/level.scene.ron"
     write_png(&assets.join("shared/sprites/a.png"), 1, 1, [1, 1, 1, 255]);
     assert_eq!(next(&rx, Duration::from_secs(1)), None);
 }
+
+/// The watcher bakes through the record (issue #224): a save reports its own
+/// asset's handle, and bakes nothing else.
+#[test]
+fn a_save_bakes_and_reports_only_its_own_asset() {
+    use trino_asset_pipeline::{BakeMode, bake_recorded};
+    let dir = tempfile::tempdir().unwrap();
+    let assets = dir.path().join("assets");
+    let out = dir.path().join("out");
+    let mut manifest = String::from("version = 1\n");
+    for n in ["a", "b", "c"] {
+        write_png(
+            &assets.join(format!("shared/{n}.png")),
+            4,
+            4,
+            [9, 0, 0, 255],
+        );
+        manifest.push_str(&format!("[sprites.{n}]\nfile = \"{n}.png\"\n"));
+    }
+    std::fs::write(assets.join("manifest.toml"), manifest).unwrap();
+    let bake = || bake_recorded(&assets, Platform::Pc, &out, 2, BakeMode::Changed).unwrap();
+    assert_eq!(bake().rebaked.len(), 3);
+
+    let (tx, rx) = mpsc::channel();
+    let guard = match watch(assets.clone(), Platform::Pc, out.clone(), move |ids| {
+        let _ = tx.send(ids);
+    }) {
+        Ok(g) => g,
+        Err(e) => {
+            eprintln!("skipping: file watching unavailable here: {e}");
+            return;
+        }
+    };
+    // A baked file no one asks to bake again keeps its time.
+    let other = out.join(format!("{:08x}.sprite", asset_id("sprites/c")));
+    let before = std::fs::metadata(&other).unwrap().modified().unwrap();
+    let b = asset_id("sprites/b");
+    write_png(&assets.join("shared/b.png"), 4, 4, [0, 9, 0, 255]);
+    assert_eq!(wait_for(&rx, b), vec![b]);
+    drop(guard);
+    assert_eq!(
+        std::fs::metadata(&other).unwrap().modified().unwrap(),
+        before
+    );
+    assert_eq!(bake().rebaked, [""; 0], "the watcher left its record");
+}

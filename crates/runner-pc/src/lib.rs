@@ -1136,9 +1136,10 @@ impl Host {
         if let Some(h) = heap() {
             platform.set_heap(h);
         }
-        // A package ships its assets baked; a development run bakes them.
+        // A package ships its assets baked; a development run bakes
+        // the ones that changed since the last (issue #224).
         if cfg.package.is_none() {
-            trino_asset_pipeline::bake_all(
+            trino_asset_pipeline::bake_for_run(
                 &cfg.assets_dir(),
                 trino_asset_pipeline::Platform::Pc,
                 &cfg.baked_dir(),

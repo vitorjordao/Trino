@@ -10,7 +10,7 @@ cargo xtask build web [--release]              # target/web/{index.html, trino.j
 cargo xtask build web --release --out dist/web # a folder to upload (the editor's Export Web Package)
 cargo xtask run web [--port 8080] [--query "?game=solid-eleven&backend=webgl2"]
 cargo xtask test web [--browsers chromium,firefox,webkit] [--headed] [--no-build] [--bless]
-cargo xtask assets web                         # the Web bake alone (KTX2 beside the masters)
+cargo xtask assets web                         # the Web bake alone (KTX2 beside the masters); only what changed, --full: everything
 ```
 
 ADR 0019 is the design; `docs/PLATFORMS.md` › Web the user guide.

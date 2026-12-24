@@ -448,7 +448,7 @@ groups = ["level1"]              # default ["boot"]: loaded at boot, always resi
 
 ## Verify
 
-1. `cargo xtask assets pc` (and `cargo xtask build n64|3ds` when toolchains exist) — format
+1. `cargo xtask assets pc` (bakes what changed; `--full` bakes everything) (and `cargo xtask build n64|3ds` when toolchains exist) — format
    or resolution problems are bake **errors**, never silent fallbacks.
 2. `cargo xtask scene check` if scenes/prefabs reference the asset.
 3. `cargo xtask assets check` when it is in a group (or a scene's `requires` changed).

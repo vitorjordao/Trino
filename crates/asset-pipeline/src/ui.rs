@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use trino_scene::ui::{Flat, Fonts, Langs, Level, ScreenDef, validate};
 
+use crate::record::Session;
 use crate::{Manifest, Platform, resolve_source};
 
 /// Screens live in `<project>/ui/`.
@@ -89,6 +90,17 @@ pub fn png_size(path: &Path) -> Option<(u16, u16)> {
 /// structural errors ([`validate`]) fails the bake; layout warnings are
 /// `cargo xtask ui check`'s.
 pub fn bake(root: &Path, manifest: &Manifest, platform: Platform) -> Result<Vec<UiBlob>, String> {
+    bake_through(root, manifest, platform, None)
+}
+
+/// [`bake`], keeping the animation graphs and collision meshes the bake
+/// record vouches for (both read whole models, issue #224).
+pub(crate) fn bake_through(
+    root: &Path,
+    manifest: &Manifest,
+    platform: Platform,
+    session: Option<&Session>,
+) -> Result<Vec<UiBlob>, String> {
     let mut out = Vec::new();
     let mut errors = Vec::new();
     for path in screen_files(root) {
@@ -175,7 +187,7 @@ pub fn bake(root: &Path, manifest: &Manifest, platform: Platform) -> Result<Vec<
     // on this platform, resident like the screens.
     // On the consoles a graph rides its model's groups (a model loaded
     // with a level brings its graph; issue #112).
-    match crate::anim_graph::bake_all_models(root, manifest, platform) {
+    match crate::anim_graph::bake_through(root, manifest, platform, session) {
         Ok(graphs) => out.extend(graphs.into_iter().map(|(logical, bytes, model)| UiBlob {
             logical,
             bytes,
@@ -185,7 +197,7 @@ pub fn bake(root: &Path, manifest: &Manifest, platform: Platform) -> Result<Vec<
     }
     // Collision meshes and the layer matrix (issue #66), resident: the
     // game's controller and queries read them while it plays.
-    match crate::collision::blobs(root, manifest, platform) {
+    match crate::collision::blobs_through(root, manifest, platform, session) {
         Ok(blobs) => out.extend(blobs.into_iter().map(|(logical, bytes)| UiBlob {
             logical,
             bytes,

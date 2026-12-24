@@ -42,6 +42,7 @@ pub mod par;
 pub mod particles;
 pub mod primitive;
 pub mod quality;
+pub mod record;
 pub mod resolve;
 pub mod rig;
 pub mod saves;
@@ -55,7 +56,7 @@ pub mod ui;
 pub mod watch;
 
 pub use ao::{AoBake, AoDecl, bake_vertex_ao};
-pub use bake::{BakeError, BakeReport, bake_all, bake_all_with};
+pub use bake::{BakeError, BakeReport, bake_all, bake_all_with, bake_for_run, bake_recorded};
 pub use bake::{decode_master, decode_png};
 pub use font::{BakedFont, FontDecl, bake_font};
 pub use groups::{BundleBuilder, Compression, GroupDecl};
@@ -71,7 +72,8 @@ pub use model::{
     manifest_model_facts, material_names,
 };
 pub use primitive::{Pivot, Primitive, Shape};
+pub use record::BakeMode;
 pub use resolve::resolve_source;
-pub use stamp::{Baked, bake_and_stamp, bake_if_stale};
+pub use stamp::{Baked, bake_and_stamp, bake_changed_and_stamp, bake_if_stale};
 pub use texture::{BcFormat, N3dsFormat, N64Format};
 pub use tier::{TierBlob, tier_twins};

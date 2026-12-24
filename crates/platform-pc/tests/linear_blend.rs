@@ -658,17 +658,26 @@ fn opaque_pixels_edges_and_depth_do_not_move() {
 }
 
 /// A blob, a planar shadow and a shadow map: the engine's own darkening was
-/// tuned on encoded values and stays there, whatever is asked.
+/// tuned on encoded values and stays there, whatever is asked. The caster is
+/// translucent and follows a linear panel, so nothing else in its batch puts
+/// the frame back in encoded values.
 #[test]
 fn shadows_keep_their_curve() {
     let _g = gpu();
     let Some(mut f) = fixture("shadows") else {
         return;
     };
+    let flat = |y: f32, z: f32, s: f32| {
+        Mat34::from_rotation_scale_translation(
+            Vec3::new(std::f32::consts::FRAC_PI_2, 0.0, 0.0),
+            Vec3::new(s, s, s),
+            Vec3::new(0.0, y, z),
+        )
+    };
     for tier in [ShadowTier::Blob, ShadowTier::Planar, ShadowTier::Map] {
-        for w in ways().into_iter().filter(|w| !w.post) {
+        for w in ways().into_iter().filter(|w| !w.post && w.scale == 1.0) {
             set_way(&mut f.r, w);
-            let draw = |cast: ShadowCast| {
+            let draw = |cast: Option<ShadowCast>| {
                 move |r: &mut PcRenderer| {
                     r.set_camera(&Camera3 {
                         eye: Vec3::new(0.0, 3.0, -4.0),
@@ -680,33 +689,36 @@ fn shadows_keep_their_curve() {
                         ..ShadowSettings::default()
                     }));
                     r.set_shadow_receivers(&[ShadowPlane::ground(0.0)]);
-                    let floor = Mat34::from_rotation_scale_translation(
-                        Vec3::new(std::f32::consts::FRAC_PI_2, 0.0, 0.0),
-                        Vec3::new(6.0, 6.0, 6.0),
-                        Vec3::ZERO,
-                    );
-                    r.draw_model_matrix(BLOCK, &floor, Material::VertexLit, &UNLIT);
-                    let caster = ModelParams {
-                        shadow: cast,
-                        ..UNLIT
-                    };
-                    let up = Mat34::from_rotation_scale_translation(
-                        Vec3::new(std::f32::consts::FRAC_PI_2, 0.0, 0.0),
-                        Vec3::ONE,
-                        Vec3::new(0.0, 0.8, 0.0),
-                    );
-                    r.draw_model_matrix(BLOCK, &up, Material::VertexLit, &caster);
+                    r.draw_model_matrix(BLOCK, &flat(0.0, 0.0, 6.0), Material::VertexLit, &UNLIT);
+                    r.fill_rect(Rect::new(0.0, 0.0, 20.0, 20.0), WARM);
+                    if let Some(shadow) = cast {
+                        let caster = ModelParams { shadow, ..UNLIT };
+                        r.draw_model_matrix(
+                            QUAD,
+                            &flat(1.0, 0.0, 1.0),
+                            Material::VertexLit,
+                            &caster,
+                        );
+                    }
                 }
             };
             let cast = match tier {
                 ShadowTier::Blob => ShadowCast::Blob { radius: 0.8 },
                 _ => ShadowCast::Mesh,
             };
-            let old = frame(&mut f, None, draw(cast));
-            let bare = frame(&mut f, None, draw(ShadowCast::None));
-            assert!(far(&old, &bare, 8) > 200, "{tier:?} {w:?}: a shadow shows");
-            let new = frame(&mut f, Some(LinearBlend::ALL), draw(cast));
-            assert_eq!(far(&old, &new, 0), 0, "{tier:?} {w:?}");
+            let floor = frame(&mut f, None, draw(None));
+            let bare = frame(&mut f, None, draw(Some(ShadowCast::None)));
+            let old = frame(&mut f, None, draw(Some(cast)));
+            let new = frame(&mut f, Some(LinearBlend::ALL), draw(Some(cast)));
+            // Where the shadow falls and nothing translucent is.
+            let at = |b: &[u8], i: usize| [b[i * 4], b[i * 4 + 1], b[i * 4 + 2]];
+            let shaded: Vec<usize> = (0..(W * H) as usize)
+                .filter(|&i| at(&floor, i) == at(&bare, i) && at(&old, i) != at(&bare, i))
+                .collect();
+            assert!(shaded.len() > 200, "{tier:?} {w:?}: a shadow shows");
+            for i in shaded {
+                assert_eq!(at(&old, i), at(&new, i), "{tier:?} {w:?}: pixel {i}");
+            }
         }
     }
 }

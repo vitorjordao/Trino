@@ -226,3 +226,182 @@ fn bench_decoding_a_games_sounds() {
         }
     }
 }
+
+/// `cargo test --release -p trino-runner-pc --test sounds two_hundred --
+/// --ignored --nocapture`: issue #225's case, a game with a couple hundred
+/// Ogg Vorbis files (generated here: 0.2 to 6 s, mono, 22 to 48 kHz), loaded
+/// in turn against on 8 workers. Each load is a process of its own, as a
+/// game's start is, so one's memory doesn't hide in what another freed: its
+/// wall time and, on Linux, the peak it added. The time the clips take on
+/// their own says what a machine with nothing else to do could reach.
+#[test]
+#[ignore = "a measurement"]
+fn bench_two_hundred_ogg_clips() {
+    const CLIPS: usize = 200;
+    const THREADS: u32 = 8;
+    const LOAD: &str = "TRINO_BENCH_SOUND_LOAD";
+    const DIR: &str = "TRINO_BENCH_SOUND_DIR";
+    if let (Ok(threads), Some(dir)) = (std::env::var(LOAD), std::env::var_os(DIR)) {
+        let list: Vec<LoadedSound> = (0..CLIPS)
+            .map(|i| {
+                loaded(
+                    i,
+                    std::fs::read(Path::new(&dir).join(i.to_string())).unwrap(),
+                )
+            })
+            .collect();
+        return one_load(&list, threads.parse().unwrap());
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let list: Vec<LoadedSound> = generated_oggs(CLIPS)
+        .into_iter()
+        .enumerate()
+        .map(|(i, blob)| {
+            std::fs::write(dir.path().join(i.to_string()), &blob).unwrap();
+            loaded(i, blob)
+        })
+        .collect();
+    let load = || std::fs::read_to_string("/proc/loadavg").unwrap_or_default();
+    println!(
+        "{CLIPS} Ogg clips, {:.0} s of sound, {} KB; {} CPUs, load {}",
+        list.iter()
+            .map(|s| s.frames as f64 / s.sample_rate as f64)
+            .sum::<f64>(),
+        list.iter().map(|s| s.blob.len()).sum::<usize>() / 1024,
+        std::thread::available_parallelism().map_or(1, |n| n.get()),
+        load().trim()
+    );
+    let decoder = PcAudio::new_offline(48_000).decoder();
+    // The least of five runs: what each clip takes when nothing interrupts.
+    let own: Vec<f64> = list
+        .iter()
+        .map(|s| {
+            let one = || {
+                let t = std::time::Instant::now();
+                std::hint::black_box(decoder.decode(&s.blob).unwrap());
+                t.elapsed().as_secs_f64() * 1e3
+            };
+            (0..5).map(|_| one()).fold(f64::INFINITY, f64::min)
+        })
+        .collect();
+    println!(
+        "{:.0} ms of decoding, the longest clip {:.1} ms",
+        own.iter().sum::<f64>(),
+        own.iter().copied().fold(0.0, f64::max)
+    );
+    let run = |threads: u32| {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["bench_two_hundred_ogg_clips", "--exact", "--ignored"])
+            .arg("--nocapture")
+            .env(LOAD, threads.to_string())
+            .env(DIR, dir.path())
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(out.status.success(), "{text}");
+        let at = text.find("load of").unwrap_or_else(|| panic!("{text}"));
+        text[at..].lines().next().unwrap().to_string()
+    };
+    for pair in 0..7 {
+        // Each side goes first as often as the other; 0 = uploaded in turn.
+        let sides = if pair % 2 == 0 {
+            [0, THREADS]
+        } else {
+            [THREADS, 0]
+        };
+        for threads in sides {
+            println!("{}; machine load {}", run(threads), load().trim());
+        }
+    }
+}
+
+/// Load `sounds` as a start does and print what it took; `threads` 0 =
+/// uploaded in turn, the path before issue #225.
+fn one_load(sounds: &[LoadedSound], threads: u32) {
+    let mut audio = PcAudio::new_offline(48_000);
+    let before = peak_reset();
+    let t = std::time::Instant::now();
+    if threads == 0 {
+        for s in sounds {
+            audio.upload_sound_blob(SoundId(s.id), &s.blob).unwrap();
+        }
+    } else {
+        let clips = decode_sounds(audio.decoder(), sounds, threads);
+        for (s, clip) in sounds.iter().zip(clips) {
+            audio.insert_sound(SoundId(s.id), clip.unwrap());
+        }
+    }
+    let ms = t.elapsed().as_secs_f64() * 1e3;
+    let peak = status_kb("VmHWM:").zip(before).map(|(p, b)| p - b);
+    let held: usize = sounds.iter().map(|s| audio.clip_bytes(s.id, false)).sum();
+    println!(
+        "\nload of {} clips on {threads} workers: {ms:.0} ms, peak {peak:?} KB, clips {} KB",
+        sounds.len(),
+        held / 1024
+    );
+}
+
+/// `n` clips encoded as the PC bake encodes a WAV: a few partials under a
+/// decay with some noise, of many lengths and rates.
+fn generated_oggs(n: usize) -> Vec<Vec<u8>> {
+    use trino_asset_pipeline::audio::{AudioSettings, Codec, Master, encode};
+    let mut rng = trino_core::Rng::new(225);
+    (0..n)
+        .map(|i| {
+            let rate = [22_050, 44_100, 48_000][i % 3];
+            let frames = (rate as f32 * rng.range_f32(0.2, 6.0)) as usize;
+            let hz = rng.range_f32(80.0, 1200.0);
+            let samples = (0..frames)
+                .map(|f| {
+                    let t = f as f32 / rate as f32;
+                    let tone = [1.0f32, 2.0, 3.5]
+                        .iter()
+                        .map(|k| (t * hz * k * std::f32::consts::TAU).sin() / (k * 3.0))
+                        .sum::<f32>();
+                    tone * (-t).exp() + rng.range_f32(-0.04, 0.04)
+                })
+                .collect();
+            let settings = AudioSettings {
+                codec: Codec::Vorbis,
+                auto: false,
+                quality: 6.0,
+                sample_rate: None,
+                stream: false,
+                looped: false,
+                bus: trino_core::Bus::Sfx,
+            };
+            let master = Master::new(rate, samples);
+            let out = encode(Target::Pc, &settings, &master, i as u32).unwrap();
+            out.blob.unwrap()
+        })
+        .collect()
+}
+
+fn loaded(i: usize, blob: Vec<u8>) -> LoadedSound {
+    let b = SoundBlob::parse(&blob).unwrap();
+    assert!(b.codec == trino_core::SoundCodec::Vorbis && !b.stream);
+    LoadedSound {
+        logical: format!("sounds/generated-{i}"),
+        id: i as u32 + 1,
+        sample_rate: b.sample_rate,
+        frames: b.frames as usize,
+        codec: b.codec,
+        bus: b.bus,
+        looped: b.looped,
+        stream: b.stream,
+        blob,
+    }
+}
+
+/// A `/proc/self/status` field in KB (Linux).
+fn status_kb(field: &str) -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/self/status").ok()?;
+    let line = text.lines().find(|l| l.starts_with(field))?;
+    line.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// Start the process's peak memory again from what it holds now, returned.
+fn peak_reset() -> Option<u64> {
+    std::fs::write("/proc/self/clear_refs", "5").ok()?;
+    status_kb("VmRSS:")
+}

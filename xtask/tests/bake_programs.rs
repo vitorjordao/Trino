@@ -10,6 +10,15 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, MutexGuard};
+
+/// One test at a time: they build into the same target folder, and one that
+/// sets `CARGO_TARGET_DIR` makes the others' pipeline build again between
+/// two of their runs.
+fn alone() -> MutexGuard<'static, ()> {
+    static TARGET: Mutex<()> = Mutex::new(());
+    TARGET.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -21,6 +30,7 @@ fn root() -> PathBuf {
 #[test]
 #[ignore = "builds xtask and the PC app"]
 fn xtask_and_the_pc_app_keep_each_others_bake() {
+    let _alone = alone();
     let base = root().join("target/test-projects");
     std::fs::create_dir_all(&base).unwrap();
     let project = tempfile::tempdir_in(&base).unwrap();
@@ -108,6 +118,7 @@ fn a_library_edited_with_another_projects_target_folder_bakes_again() {
 }
 
 fn a_library_edited_bakes_again(by_environment: bool) {
+    let _alone = alone();
     let target = root().join("target");
     let base = target.join("test-projects");
     std::fs::create_dir_all(&base).unwrap();

@@ -804,6 +804,12 @@ since #122.
     `linear_tri.wgsl` (the two T&L paths' vertex stages); pipelines built on first use.
   - **Scenes:** `environment.linear_light`, `shadow(unshadowed: true)`, codegen
     `LINEAR_LIGHT`; not in TSCN. Editor: scene settings › Linear Light.
+  - **Reflection (ADR 0069, #237):** `LinearLight::reflection` (`trino_core::reflection`:
+    `Reflection { sky, horizon, ground, strength }`, strength 0 = off, the default): surfaces
+    mirror three colors by height, blurred by `gloss`, in a metal's color or by Fresnel. A metal
+    gives up `metal · min(strength, 1)` of its ambient. `Lobe`'s fits live twice, in the core and
+    in `linear.wgsl` (`lin_mirror`): change both. Scenes: `reflection`, `surroundings`. It rides
+    in the `w`s of the set's harmonics; those are full now.
   - **`Tonemap::Neutral`** is Khronos PBR Neutral, from its published equations.
   - **Tests:** `crates/{core,scene,platform-pc}/tests/linear_light.rs`.
 - **Surface layers (2026-12-05, ADR 0047, Bongo-Kart #82):** up to three textures over a

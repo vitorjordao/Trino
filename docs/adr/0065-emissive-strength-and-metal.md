@@ -94,7 +94,8 @@ emission past the range is cut and reported (`hdr_emission`).
   the tint and the texture all multiply encoded values; one term in another space would make
   strength 1 differ from the emissive as it was.
 - **Reflecting an environment map.** The engine has none; the ambient argument above is what a
-  metal does without one.
+  metal does without one. Under the linear-light tier a scene can give it three colors to mirror
+  instead ([ADR 0069](0069-linear-environment-reflection.md)).
 
 ### With the linear-light tier
 

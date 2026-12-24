@@ -64,6 +64,7 @@ pub mod post;
 pub mod precompile;
 pub mod props;
 pub mod quality;
+pub mod reflection;
 pub mod render;
 pub mod render3d;
 pub mod replay;

@@ -768,6 +768,14 @@ since #122.
   `window.open` only inside a one-second user gesture (`platform-web/src/gesture.rs`); the consoles answer
   `Unsupported`. Tests: `crates/platform-pc/tests/host_services.rs`, `crates/platform-web/src/gesture.rs`, the
   `host services` step, and the Web harness's one-tab-on-a-click check (`tools/web-test/run.mjs`).
+- **The last call before closing (2026-12-24, ADR 0072, issue #221 item 1):**
+  `Game::closing(&mut dyn Platform)`, a no-op by default, writes what changed since the last save.
+  The PC calls it once from the window's end (`exiting`: the close button, `request_quit`), after the
+  recording is written and under `trino_runner_pc::closing::LIMIT` (3 s, then the process exits with
+  70); never after a smoke run, a replay or a bot. The Web calls it on `visibilitychange` (hidden) and
+  `pagehide`, once per disappearance (`trino_platform_web::closing::HideCalls`), and the game may go
+  on: save, take nothing down. The consoles never call it. `Headless::close()` for tests;
+  `WebHost::on_closing` for a host of its own; `GAME_API_VERSION` 7.
 - **Atmosphere (2026-12-05, ADR 0048, Bongo-Kart #84, #91):** exponential height fog lit
   by the sun over the finished 3D (aerial perspective, valley mist, the sky's halo), and
   sun shafts.

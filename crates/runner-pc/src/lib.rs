@@ -61,6 +61,7 @@
 //! `TRINO_DRAW_REPORT=1` (or `=<n>` rows) adds `TRINO_DRAWS:` lines: the
 //! models that cost the most, their path (GPU or CPU T&L) and why.
 
+pub mod closing;
 pub mod crash;
 pub mod frame;
 pub mod headless;
@@ -1405,6 +1406,23 @@ impl ApplicationHandler for Host {
             ctx.session.finish();
             if let Some(n) = &ctx.net {
                 println!("{}", n.line());
+            }
+            // The game's last call (issue #221), after the recording: a game
+            // that hangs in it loses nothing the host holds. Not at the end
+            // of a smoke run or a replay, which nobody closed.
+            if self.smoke_frames.is_none() && !ctx.session.is_replay() {
+                closing::last_call(|| ctx.game.closing(&mut ctx.platform));
+                save_audio_settings(&ctx.audio, &self.config.audio_file(), &mut ctx.audio_saved);
+                save_access_settings(
+                    &mut ctx.platform,
+                    &self.config.access_file(),
+                    ctx.access_persist,
+                );
+                save_services(
+                    &mut ctx.platform,
+                    &self.config.services_file(),
+                    ctx.services_persist,
+                );
             }
         }
     }

@@ -2,7 +2,7 @@
 //! statically here (the dylib swap itself is `xtask/tests/hot_reload.rs`):
 //! the version handshake, and `update`/`render` forwarding to the game
 //! with the host's platform, input, audio and renderer, and the state
-//! hooks replays and netplay call (`GAME_API_VERSION` 6).
+//! hooks replays and netplay call (`GAME_API_VERSION` 7).
 
 use trino_core::{
     Audio, Button, Caps, Color, Game, InputState, MusicId, Platform, Renderer, SoundId, SpriteId,
@@ -19,6 +19,7 @@ pub struct Probe {
     clock: u64,
     blob_len: Option<usize>,
     frames: u32,
+    closed_at: Option<u64>,
 }
 
 impl Game for Probe {
@@ -48,6 +49,10 @@ impl Game for Probe {
         renderer.begin_frame(Color::BLACK);
         renderer.draw_sprite(SpriteId(9), Vec2::new(1.0, 2.0), &SpriteParams::DEFAULT);
         renderer.end_frame();
+    }
+
+    fn closing(&mut self, platform: &mut dyn Platform) {
+        self.closed_at = Some(platform.now_micros());
     }
 
     fn state_hash(&self) -> Option<u64> {
@@ -127,7 +132,7 @@ impl Renderer for Host {
 #[test]
 fn exports_handshake_and_forward_to_the_game() {
     assert_eq!(trino_game_api_version(), GAME_API_VERSION);
-    assert_eq!(GAME_API_VERSION, 6, "bump on purpose, with the host");
+    assert_eq!(GAME_API_VERSION, 7, "bump on purpose, with the host");
 
     let mut game = Probe::default();
     let mut host = Host {
@@ -160,6 +165,10 @@ fn exports_handshake_and_forward_to_the_game() {
     assert_eq!(game.frames, 1);
     assert_eq!(host.frames, 1);
     assert_eq!(host.sprites, [(9, Vec2::new(1.0, 2.0))]);
+
+    assert_eq!(game.closed_at, None);
+    trino_game_closing(&mut game, &mut host);
+    assert_eq!(game.closed_at, Some(42), "the last call, with the platform");
 
     // The state hooks (replays, rollback) reach the game too.
     assert_eq!(trino_game_state_hash(&game), Some(2));

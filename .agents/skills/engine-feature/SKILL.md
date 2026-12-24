@@ -585,7 +585,8 @@ verified by `crates/core/tests/physics_{world,controller}.rs` and the self-test'
   in one go. castle64's `replay` step does this.
 - **A `Game` method a host calls through the hot-reload boundary needs an export**
   (`trino_game_state_hash` …) and a `GAME_API_VERSION` bump. `apps/pc`'s reload build
-  wraps the export in a `Game` (`HotHash`).
+  wraps the export in a `Game` (`HotGame`), and `headless::DynGame` forwards by hand: a
+  method missing in either is silently its default.
 - **A std crate the hosts share but the platform crates may not depend on** (ggrs,
   sockets) gets its own name rule in `dep_graph.rs` (`trino-net`: core only) and plugs
   into `trino-runner-pc`, `apps/web` and the editor.

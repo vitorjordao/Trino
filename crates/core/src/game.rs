@@ -98,6 +98,24 @@ pub trait Game {
         None
     }
 
+    /// The last call before the game ends (issue #221): write what changed
+    /// since the last [`Platform::save_write`]. No update follows on the PC;
+    /// the call is not part of a recording, and a replay never makes it.
+    ///
+    /// - **PC:** the window's close button, [`Platform::request_quit`] and
+    ///   whatever else ends the window's loop. A game that hasn't returned
+    ///   after three seconds is ended where it is, so save first. A killed
+    ///   process, a crash or a power cut gives no call.
+    /// - **Web, best effort:** the page is hidden or left. A browser doesn't
+    ///   tell a tab that closes from one that comes back, so the game may go
+    ///   on after it and get the call again: save, take nothing down. What
+    ///   needs the page to stay open (a request, a promise) may never
+    ///   finish; `save_write` does. A browser may also drop a tab unsaid.
+    /// - **N64, 3DS:** never called. Save when something is worth keeping.
+    fn closing(&mut self, platform: &mut dyn Platform) {
+        let _ = platform;
+    }
+
     /// The picture changed size (PC: window resized, fullscreen toggled,
     /// pixel scale changed). `screen` is the new internal resolution, the
     /// same space as `InputState::pointer`. Consoles never call it.

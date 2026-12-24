@@ -544,7 +544,13 @@ for (const run of plan) {
         timeout: 120000,
       });
       const after = await page.evaluate(slots);
-      r.save_persisted = smoke || (saved !== "|" && saved === after);
+      // Leaving the page made the self-test's last call write one more save
+      // (issue #221), into the older slot: once, though the browser tells of
+      // it twice (hidden, then left).
+      const [was, is] = [saved.split("|"), after.split("|")];
+      const written = is.filter((s, i) => s !== was[i]).length;
+      r.save_persisted = smoke || (saved !== "|" && written < 2);
+      r.save_on_leaving = smoke || written === 1;
 
       // 3) Audio: suspended until a gesture, running after a click.
       r.audio_before = await page.evaluate(() => globalThis.__trino.info.audio);
@@ -569,6 +575,7 @@ for (const run of plan) {
 
       const extra = [];
       if (!r.save_persisted) extra.push("the save did not survive a reload");
+      if (!r.save_on_leaving) extra.push(`leaving the page wrote ${written} save slot(s), not 1`);
       if (r.audio_before === "none") {
         // A browser build without Web Audio (Playwright's WebKit on
         // Windows): the backend runs silent, which the self-test covered.
@@ -610,6 +617,19 @@ for (const run of plan) {
         await page.evaluate(lose);
         if (!(await until(page, "input", / unfocused$/))) extra.push(`focus: ${what} between two frames never read`);
         await focusState("^ stick=0,0 pointer=[0-9,a-z]+$");
+      }
+      // Hidden, then left: one last call for the game; back and hidden
+      // again: another (issue #221).
+      const closings = () => page.evaluate(() => Number(globalThis.__trino.info.closing || 0));
+      for (let i = 0; i < 2; i++) {
+        const [calls, frames] = [await closings(), await page.evaluate(() => Number(globalThis.__trino.info.frames))];
+        await page.evaluate(hideAndShow);
+        await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+        const told = (await closings()) - calls;
+        const ran = (await page.evaluate(() => Number(globalThis.__trino.info.frames))) - frames;
+        // A frame between the two events makes the second one news.
+        if (told < 1 || told > 1 + Math.min(ran, 1)) extra.push(`closing: ${told} calls for one hidden page (${ran} frames)`);
+        await page.waitForFunction((f) => Number(globalThis.__trino.info.frames) > f + 1, frames, { timeout: 15000 });
       }
       // A held mouse button is cancelled, not released.
       await page.mouse.down();

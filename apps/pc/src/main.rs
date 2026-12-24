@@ -75,6 +75,7 @@ mod hot_game {
             dt: f32,
         );
         pub fn trino_game_render(state: &mut Castle64Game, renderer: &mut dyn Renderer);
+        pub fn trino_game_closing(state: &mut Castle64Game, platform: &mut dyn Platform);
         pub fn trino_game_state_hash(state: &Castle64Game) -> Option<u64>;
     }
 }
@@ -99,6 +100,9 @@ impl trino_core::Game for HotGame<'_> {
     }
     fn render(&mut self, renderer: &mut dyn trino_core::Renderer) {
         hot_game::trino_game_render(self.0, renderer);
+    }
+    fn closing(&mut self, platform: &mut dyn trino_core::Platform) {
+        hot_game::trino_game_closing(self.0, platform);
     }
     fn state_hash(&self) -> Option<u64> {
         hot_game::trino_game_state_hash(self.0)
@@ -364,6 +368,30 @@ impl ApplicationHandler for App {
         // A recording is written (a replay reported) when the window closes.
         if let Some(ctx) = &mut self.ctx {
             ctx.session.finish();
+            // The game's last call (issue #221): not for a scene, a smoke
+            // run, a bot's run or a replay.
+            if self.smoke_frames.is_none()
+                && ctx.player.is_none()
+                && ctx.bot.is_none()
+                && !ctx.session.is_replay()
+            {
+                trino_runner_pc::closing::last_call(|| {
+                    if let Some(game) = &mut ctx.showcase {
+                        trino_core::Game::closing(game, &mut ctx.platform);
+                        return;
+                    }
+                    #[cfg(feature = "reload")]
+                    let game = &mut HotGame(&mut ctx.game);
+                    #[cfg(not(feature = "reload"))]
+                    let game = &mut ctx.game;
+                    trino_core::Game::closing(game, &mut ctx.platform);
+                });
+                trino_runner_pc::save_services(
+                    &mut ctx.platform,
+                    &access_file().with_extension("achievements"),
+                    ctx.services_persist,
+                );
+            }
         }
     }
 

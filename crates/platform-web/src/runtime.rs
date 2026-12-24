@@ -207,7 +207,13 @@ pub struct WebHost {
     /// The boot warm-up (#101) is still to be reported.
     warm_pending: bool,
     _observer: Option<Observer>,
+    /// The game's last call ([`on_closing`](Self::on_closing)).
+    closing: Option<ClosingCallback>,
+    hidden: crate::closing::HideCalls,
 }
+
+/// What [`WebHost::on_closing`] keeps.
+type ClosingCallback = Box<dyn FnMut(&mut WebHost)>;
 
 fn local_storage() -> Option<web_sys::Storage> {
     web_sys::window().and_then(|w| w.local_storage().ok().flatten())
@@ -697,26 +703,30 @@ impl WebHost {
         players
     }
 
-    /// Per-frame housekeeping after the game ran: audio (streams, voices,
-    /// ducks, the player's volumes) and the banner, the game's display and
-    /// quality requests, the frame meter.
-    pub fn end_frame(&mut self) {
-        self.audio.poll();
-        // The frame's rumble to the pads, and what they can do (Bongo-Kart
-        // #180).
-        while let Some((player, r, ms)) = self.platform.rumble.take_sent() {
-            self.input.rumble(player, r, ms);
+    /// Call `f` when the page is hidden or left, best effort (issue #221):
+    /// the game's `Game::closing` and what else must be written now. The
+    /// page may come back and its frames go on. Before [`run`].
+    pub fn on_closing(&mut self, f: impl FnMut(&mut WebHost) + 'static) {
+        self.closing = Some(Box::new(f));
+    }
+
+    /// The page is going: once per disappearance, whatever the browser
+    /// tells of it (`visibilitychange`, then `pagehide`).
+    fn page_hidden(&mut self) {
+        if !self.hidden.hide(self.frames) {
+            return;
         }
-        for p in 0..trino_core::MAX_PLAYERS as u8 {
-            self.platform.rumble_support[p as usize] = self.input.rumble_support(p);
+        if let Some(mut f) = self.closing.take() {
+            f(self);
+            self.closing = Some(f);
+            self.persist();
+            crate::js::trino_info("closing", &self.hidden.count().to_string());
         }
-        // A rebind completed or the game changed the bindings: store them.
-        if let Some(text) = self.input.take_bindings_change()
-            && self.config.keep_input
-            && let Some(s) = local_storage()
-        {
-            let _ = s.set_item(&self.input_key, &text);
-        }
+    }
+
+    /// Store what the player and the game changed: volumes, accessibility,
+    /// achievements.
+    fn persist(&mut self) {
         // The game changed the player's volumes (its options): store them.
         let now = self.audio.bus_settings();
         if now != self.audio_saved {
@@ -746,6 +756,29 @@ impl WebHost {
             let n = state.pack(MAX_ACHIEVEMENTS, MAX_STATS, &mut buf);
             let _ = s.set_item(&self.services_key, &crate::b64::encode(&buf[..n]));
         }
+    }
+
+    /// Per-frame housekeeping after the game ran: audio (streams, voices,
+    /// ducks, the player's volumes) and the banner, the game's display and
+    /// quality requests, the frame meter.
+    pub fn end_frame(&mut self) {
+        self.audio.poll();
+        // The frame's rumble to the pads, and what they can do (Bongo-Kart
+        // #180).
+        while let Some((player, r, ms)) = self.platform.rumble.take_sent() {
+            self.input.rumble(player, r, ms);
+        }
+        for p in 0..trino_core::MAX_PLAYERS as u8 {
+            self.platform.rumble_support[p as usize] = self.input.rumble_support(p);
+        }
+        // A rebind completed or the game changed the bindings: store them.
+        if let Some(text) = self.input.take_bindings_change()
+            && self.config.keep_input
+            && let Some(s) = local_storage()
+        {
+            let _ = s.set_item(&self.input_key, &text);
+        }
+        self.persist();
         let running = self.audio.running();
         if self.last_audio != Some(running) {
             crate::js::trino_audio_banner(!running);
@@ -830,6 +863,7 @@ pub fn run(host: WebHost, mut frame: impl FnMut(&mut WebHost, f32) -> Flow + 'st
     // entries the browser's profiler shows.
     let mut trace = trace::start();
     let host = Rc::new(RefCell::new(host));
+    listen_for_the_end(&host);
     let last = Rc::new(Cell::new(None::<f64>));
     let tick: Rc<RefCell<Option<FrameCallback>>> = Rc::new(RefCell::new(None));
     let again = tick.clone();
@@ -867,6 +901,38 @@ pub fn run(host: WebHost, mut frame: impl FnMut(&mut WebHost, f32) -> Flow + 'st
     std::mem::forget(tick);
 }
 
+/// Tell `host` when the page is hidden or left. `visibilitychange` is the
+/// last thing a phone's browser says; `pagehide` covers a tab closed or
+/// another address opened where the first doesn't come.
+fn listen_for_the_end(host: &Rc<RefCell<WebHost>>) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let listen = |target: &web_sys::EventTarget, event: &str, hidden: fn() -> bool| {
+        let host = host.clone();
+        let f = Closure::<dyn FnMut()>::new(move || {
+            // An event never interrupts a frame; one that somehow did is
+            // let go rather than panicking on the borrow.
+            if hidden()
+                && let Ok(mut h) = host.try_borrow_mut()
+            {
+                h.page_hidden();
+            }
+        });
+        let _ = target.add_event_listener_with_callback(event, f.as_ref().unchecked_ref());
+        // The page's whole life, like the frame callback.
+        f.forget();
+    };
+    if let Some(d) = window.document() {
+        listen(&d, "visibilitychange", || {
+            web_sys::window()
+                .and_then(|w| w.document())
+                .is_some_and(|d| d.visibility_state() == web_sys::VisibilityState::Hidden)
+        });
+    }
+    listen(&window, "pagehide", || true);
+}
+
 /// Run `make(screen)`'s game on the page: the backend on `config`, the
 /// pack at `pack_url`, then a frame per animation frame. Errors show over
 /// the canvas.
@@ -884,7 +950,7 @@ pub fn run_game<G: Game + 'static>(
         if let Err(e) = host.load_pack(&pack_url).await {
             return fail(&e);
         }
-        let mut game = make(host.screen());
+        let game = make(host.screen());
         let query = Query::from_location();
         // `?replay=<url>` / `?record` (issue #67): the game is the save's
         // name, as on the PC.
@@ -905,7 +971,13 @@ pub fn run_game<G: Game + 'static>(
         // like the PC's TRINO_SMOKE_FRAMES.
         let smoke = query.get("frames").and_then(|f| f.parse::<u64>().ok());
         let mut frames = 0u64;
+        let game = Rc::new(RefCell::new(game));
+        if smoke.is_none() && !session.is_replay() {
+            let game = game.clone();
+            host.on_closing(move |host| game.borrow_mut().closing(&mut host.platform));
+        }
         run(host, move |host, dt| {
+            let game = &mut *game.borrow_mut();
             if let Some(screen) = host.sync_size() {
                 game.resize(screen);
             }
@@ -925,7 +997,7 @@ pub fn run_game<G: Game + 'static>(
             }
             host.pump_groups();
             game.update_with(&mut host.platform, &players.players[0], &mut host.audio, dt);
-            session.after(&game, &players, dt);
+            session.after(game, &players, dt);
             host.renderer
                 .apply_access(&trino_core::Platform::access(&host.platform));
             game.render(&mut host.renderer);

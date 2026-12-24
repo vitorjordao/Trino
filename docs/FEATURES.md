@@ -503,6 +503,15 @@ decide whether to show the entry; the calls themselves are safe everywhere.
 | `request_quit` | ends the run after the frame | no-op (`can_quit` is false: a page can't close its tab) | no-op | no-op |
 | `open_url` | the default browser, through the OS launcher with no shell | a new tab, only on a click, key or tap (`NeedsGesture` otherwise) | `Unsupported` | `Unsupported` |
 
+**The last call** (issue #221): `Game::closing(platform)` runs before the game ends, to write
+what changed since the last `save_write`.
+
+| | PC | Web | N64, 3DS |
+|---|---|---|---|
+| `Game::closing` | the close button, `request_quit`; once, at most three seconds | the page hidden or left, best effort; the game may go on and get it again | never |
+
+[ADR 0072](adr/0072-closing-call.md).
+
 Only `http` and `https` addresses with a host, plain ASCII and no credentials pass
 (`trino_core::url::check`); anything else is `Invalid`, on every platform that can open one.
 Call `open_url` in the update that sees the press: a browser spends one tab per gesture.

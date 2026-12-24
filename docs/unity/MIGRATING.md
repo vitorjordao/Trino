@@ -673,6 +673,7 @@ The other `Application` calls a shipped game makes are one line each:
 | Unity | Trino |
 |---|---|
 | `Application.OpenURL(url)` | `platform.open_url(url)`, an `http` or `https` address, called in the update that sees the press (a browser opens a tab only for a click, key or tap: `Err(NeedsGesture)` otherwise). `platform.can_open_url()` says whether to show the link; the consoles answer `Unsupported`. |
+| `OnApplicationQuit`, `OnApplicationPause(true)` to save | `Game::closing(platform)`: call `save_write` in it. The PC's window closing (three seconds at most) and, best effort, a page hidden or left, which may come back. Never on the consoles. |
 | `Application.Quit()` | `platform.request_quit()`: the PC ends after the frame, everywhere else it does nothing. Show a Quit entry only when `platform.can_quit()`. |
 | `Screen.dpi`, the touch target's size | `platform.display_density()` (physical pixels per logical pixel, 1 on the consoles) and `trino_core::density::picture_px(logical, density, pixel_scale)`; `density::dpi(density)` if the code thinks in dots per inch. |
 

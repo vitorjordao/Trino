@@ -321,6 +321,9 @@ impl Game for DynGame {
     fn render(&mut self, renderer: &mut dyn trino_core::Renderer) {
         self.0.render(renderer)
     }
+    fn closing(&mut self, platform: &mut dyn trino_core::Platform) {
+        self.0.closing(platform)
+    }
     fn state_hash(&self) -> Option<u64> {
         self.0.state_hash()
     }
@@ -492,6 +495,13 @@ impl<G: Game> Headless<G> {
     /// env-driven run ([`run_from_env`]) stops at once.
     pub fn quit_requested(&self) -> bool {
         self.quit
+    }
+
+    /// Tell the game it is ending ([`Game::closing`], issue #221), as a
+    /// window does when it closes, with no time limit. The run is the
+    /// caller's: it may go on, as a browser's page does.
+    pub fn close(&mut self) {
+        self.game.closing(&mut self.platform);
     }
 
     /// The addresses the game opened through `Platform::open_url`, oldest
@@ -1292,6 +1302,10 @@ pub fn run_from_env<G: Game>(env: EnvRun, make: impl FnOnce(Vec2) -> G) -> Resul
         rms_acc.1 += h.last_audio().len() as u64;
     }
     let verdict = session.finish();
+    // Where a window would have closed on the game's own request.
+    if h.quit_requested() && !session.is_replay() {
+        crate::closing::last_call(|| h.close());
+    }
     // Outputs asked for by name that couldn't be written: the run still
     // reports what it did, then fails.
     let mut failed: Option<String> = None;

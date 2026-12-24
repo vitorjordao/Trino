@@ -354,8 +354,8 @@ pub trait Platform {
 
     /// Ask the host to end the game, as the window's close button does. The
     /// host finishes the frame, writes what it persists (settings, saves
-    /// already written stay) and exits; the game doesn't get another
-    /// update. A documented no-op where [`can_quit`](Self::can_quit) is
+    /// already written stay) and exits; the game gets
+    /// [`Game::closing`](crate::Game::closing) and no other update. A documented no-op where [`can_quit`](Self::can_quit) is
     /// `false` (the default), so a game may call it everywhere.
     fn request_quit(&mut self) {}
 

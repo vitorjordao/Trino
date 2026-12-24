@@ -61,7 +61,8 @@ cargo trino ui check       # every UI screen on every target and language (--jso
 cargo trino ui shot title --platform 3ds --out title.png   # see a screen as a target shows it
 cargo trino build web      # target/web: index.html, trino.js, trino.wasm, assets/ (WebGPU or WebGL2)
 cargo trino run web        # ... served on 127.0.0.1 and opened in the browser
-cargo trino build web --release --out dist/web   # a folder to upload (itch.io, GitHub Pages)
+cargo trino build web --release --out dist/web   # a folder to upload (GitHub Pages)
+cargo trino package web --itch                    # dist/<name>-<version>-web.zip, and the butler line to upload it
 cargo trino test web       # a smoke run in Chromium, Firefox and WebKit (needs Node.js)
 ```
 

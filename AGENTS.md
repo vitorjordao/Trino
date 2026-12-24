@@ -920,7 +920,8 @@ since #122.
   `{ phase, loaded, total, error }` (`download`, `prepare`, `ready`, `failed`), kept in
   `__trino.loading`; `platform-web/src/progress.rs` counts. New projects ship a page with a
   bar, a rotate prompt, fullscreen and texts per language. `test web` checks it
-  (`run.mjs --own-page`).
+  (`run.mjs --own-page`). `cargo xtask package web [--itch]` zips a clean release build
+  (`xtask/src/package/web.rs`), with `wasm-opt` only where the machine has it.
 - **Console hardware tiers (2026-10-18, ADR 0020, GitHub #54):** one ROM / `.3dsx`
   serves both variants of each console.
   - **Core:** `HwTier { Base, Expanded }`; `Caps::N64_EXPANDED` (8 MB) and
@@ -1906,6 +1907,8 @@ cargo xtask i18n stats | fonts [--platform n64] | list [--json]     # words per 
 cargo xtask services check|lock|list [--json]      # achievements: ids, stats, icons, strings, the shipped bit order
 cargo xtask services export steam [--out dir]      # Steamworks files: CSV, loc VDF, rich presence, Steam Input, icons
 cargo xtask package pc [--target os] [--steam] [--itch] [--smoke] [--json] --project <dir>   # a game as players get it
+cargo xtask package web [--itch] [--json] --project <dir>   # the browser game as a zip (index.html at its root) + every file's size; butler's line is printed, never run
+cargo xtask test web --dir <folder> --project <dir>   # the browser test on an unpacked package
 cargo xtask package config [set key=value ..]      # trino.toml's packaging keys, edited in place
 cargo xtask package 3ds --cia [--selftest]         # the installable 3DS title (+ its .cxi for Azahar)
 cargo xtask deck check [--json]                    # the Steam Deck Verified checklist

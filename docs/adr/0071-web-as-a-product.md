@@ -1,6 +1,6 @@
-# ADR 0071: A Web build as a product: the project's page and its loading progress
+# ADR 0071: A Web build as a product: the project's page, its loading progress, the package
 
-Status: accepted (December 2026, GitHub #201, first part)
+Status: accepted (December 2026, GitHub #201)
 
 ## Context
 
@@ -46,6 +46,20 @@ engine, so any page or framework can use it.
 The rotate prompt, fullscreen, the orientation lock, texts per language. Each needs a
 tap or a choice only the project can make, and Safari lacks the lock. The starter page in
 `templates/standalone/web/` does all of them with no network request but its own build's.
+
+### 4. `package web` zips a clean build and uploads nothing
+
+- The build goes to `target/package/web`, emptied first: `target/web` keeps the bundles
+  of groups that no longer exist.
+- The zip is read back before it is reported. One without `index.html` at the root
+  (a folder around everything, the usual mistake) is an error, not an upload that shows
+  a blank frame.
+- `wasm-opt` is used where it exists and never required: two machines may give modules
+  of different sizes, and the report says which it was. It gets the features rustc's and
+  wasm-bindgen's modules already use and no others. It runs before the page is written,
+  since the page holds the module's size.
+- `butler push` is printed only. An upload is public, and is a person's decision.
+- `test web --dir` tests an unpacked zip, so CI proves the files players get.
 
 ## Alternatives
 

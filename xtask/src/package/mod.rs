@@ -23,10 +23,13 @@
 //! `codesign` + `notarytool`) and says it skipped otherwise. `--smoke`
 //! copies the result outside the repository and runs it for 30 frames.
 //!
+//! `package web [--itch]` zips the browser build ([`web`]).
+//!
 //! A package builds on its own OS (CI has a runner for each); Windows also
 //! builds on Linux where `x86_64-w64-mingw32-gcc` is installed.
 
 pub mod icon;
+mod web;
 pub mod winres;
 pub mod zip;
 
@@ -40,6 +43,7 @@ use crate::project::Project;
 const USAGE: &str = "xtask: usage:\n  \
     cargo xtask package pc [--target linux|windows|macos] [--steam] [--itch] [--out <dir>] \
     [--smoke] [--json]\n  \
+    cargo xtask package web [--itch] [--out <dir>] [--json]\n  \
     cargo xtask package 3ds --cia [--selftest | --no-build] [--out <dir>] [--json]\n  \
     cargo xtask package config [--json]\n  \
     cargo xtask package config set <key>=<value>.. (pc.icon, pc.identifier, steam.app_id, ..)";
@@ -158,6 +162,18 @@ pub fn run(project: &Project, args: &[&str]) -> ExitCode {
                 };
                 pc(project, os, out, steam, itch, smoke, json)
             }
+            ["web"] => {
+                for (given, flag) in [
+                    (target.is_some(), "--target"),
+                    (steam, "--steam"),
+                    (smoke, "--smoke"),
+                ] {
+                    if given {
+                        return Err(format!("package web has no {flag}"));
+                    }
+                }
+                web::web(project, out, itch, json)
+            }
             ["3ds"] if cia => crate::package::cia(project, out, selftest, no_build, json),
             ["config"] => config_show(project),
             ["config", "set", pairs @ ..] if !pairs.is_empty() => config_set(project, pairs),
@@ -195,16 +211,18 @@ fn say(json: bool, line: &str) {
     }
 }
 
-/// The PC crate as cargo sees it: version, bin name, features, and the
-/// target directory.
+/// A host crate as cargo sees it: version, bin name (none for the Web's
+/// library), features, and the target directory.
 struct Crate {
     version: String,
-    bin: String,
+    bin: Option<String>,
     features: Vec<String>,
     target_dir: PathBuf,
 }
 
-fn metadata(project: &Project) -> Result<Crate, String> {
+/// The crate `package` of the project's workspace; `key` names it in
+/// `trino.toml`.
+fn crate_info(project: &Project, package: &str, key: &str) -> Result<Crate, String> {
     let out = Command::new(cargo())
         .args(["metadata", "--no-deps", "--format-version", "1"])
         .current_dir(&project.root)
@@ -220,14 +238,8 @@ fn metadata(project: &Project) -> Result<Crate, String> {
         serde_json::from_slice(&out.stdout).map_err(|e| format!("cargo metadata: {e}"))?;
     let pkg = v["packages"]
         .as_array()
-        .and_then(|ps| ps.iter().find(|p| p["name"] == project.pc_package.as_str()))
-        .ok_or_else(|| {
-            format!(
-                "no crate `{}` in {} ([pc] package)",
-                project.pc_package,
-                project.root.display()
-            )
-        })?;
+        .and_then(|ps| ps.iter().find(|p| p["name"] == package))
+        .ok_or_else(|| format!("no crate `{package}` in {} ({key})", project.root.display()))?;
     let bin = pkg["targets"]
         .as_array()
         .and_then(|ts| {
@@ -238,8 +250,7 @@ fn metadata(project: &Project) -> Result<Crate, String> {
             })
         })
         .and_then(|t| t["name"].as_str())
-        .ok_or_else(|| format!("`{}` has no binary", project.pc_package))?
-        .to_string();
+        .map(String::from);
     let features = pkg["features"]
         .as_object()
         .map(|f| f.keys().cloned().collect())
@@ -453,7 +464,11 @@ fn pc(
         );
     }
     let triple = triple_for(os)?;
-    let krate = metadata(project)?;
+    let krate = crate_info(project, &project.pc_package, "[pc] package")?;
+    let bin = krate
+        .bin
+        .clone()
+        .ok_or_else(|| format!("`{}` has no binary", project.pc_package))?;
     let mut features = match &project.ship.features {
         Some(f) => f.clone(),
         None => ["gamepad"]
@@ -481,7 +496,7 @@ fn pc(
         triple,
         name: project.name.clone(),
         title: project.title.clone(),
-        bin: krate.bin.clone(),
+        bin,
         version: project
             .ship
             .version

@@ -31,9 +31,8 @@
 //! What costs next to nothing (the mix, the presets, UI screens, string
 //! tables, particles, LUTs, scenes) has no unit: it bakes every time.
 
-use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{DefaultHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -47,6 +46,7 @@ use crate::manifest::{Manifest, Platform};
 #[cfg(test)]
 mod lock;
 mod probe;
+mod program;
 
 /// How a recorded bake ([`crate::bake_recorded`]) treats the record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -103,44 +103,31 @@ const CHECKPOINT: Duration = Duration::from_secs(5);
 ///
 /// Two programs of one workspace (xtask, the game, the editor) that bake
 /// the same bytes have the same version, whatever else they link.
+///
+/// When the libraries can't be told (a `[patch]` with a folder, a target
+/// folder moved away from its lock file, another project's lock file), it is
+/// the program's own identity: rebuilt, it bakes everything once.
 fn tool_version(platform: Platform) -> String {
-    let mut sources = env!("TRINO_PIPELINE_SOURCES").to_string();
-    if sources.is_empty() {
+    static KNOWN: OnceLock<bool> = OnceLock::new();
+    let known = *KNOWN.get_or_init(|| {
+        !env!("TRINO_PIPELINE_SOURCES").is_empty() && program::goes_by(env!("TRINO_PIPELINE_LOCK"))
+    });
+    let made_of = if known {
+        concat!(
+            env!("TRINO_PIPELINE_SOURCES"),
+            "-",
+            env!("TRINO_PIPELINE_LIBRARIES")
+        )
+        .to_string()
+    } else {
         let (len, time) = crate::stamp::tool();
-        sources = format!("program-{len}-{time}");
-    }
-    let mut libraries = env!("TRINO_PIPELINE_LIBRARIES").to_string();
-    if libraries.is_empty() {
-        libraries = format!("types-{:016x}", library_types());
-    }
+        format!("program-{len}-{time}")
+    };
     let compiler = env!("TRINO_PIPELINE_COMPILER");
     static PROBES: [OnceLock<String>; 2] = [OnceLock::new(), OnceLock::new()];
     let probe = PROBES[usize::from(platform == Platform::Web)]
         .get_or_init(|| hash_bytes(&probe::bytes(platform)));
-    format!("{sources}-{libraries}-{compiler}-{probe}")
-}
-
-/// The libraries when no lock file can be told to be this build's (a target
-/// folder moved elsewhere): the ids of their types. They change with a
-/// library's version and with every option of the crates below it, the ones
-/// that change nothing too, so two programs may drop each other's record.
-fn library_types() -> u64 {
-    let mut h = DefaultHasher::new();
-    fn id<T: Any>(_: &T, h: &mut DefaultHasher) {
-        TypeId::of::<T>().hash(h);
-    }
-    TypeId::of::<png::ColorType>().hash(&mut h);
-    TypeId::of::<gltf::Gltf>().hash(&mut h);
-    TypeId::of::<hound::WavSpec>().hash(&mut h);
-    TypeId::of::<ab_glyph::FontVec>().hash(&mut h);
-    TypeId::of::<texpresso::Params>().hash(&mut h);
-    TypeId::of::<basis_universal::BasisTextureFormat>().hash(&mut h);
-    TypeId::of::<lewton::VorbisError>().hash(&mut h);
-    TypeId::of::<vorbis_rs::VorbisError>().hash(&mut h);
-    TypeId::of::<ron::Value>().hash(&mut h);
-    TypeId::of::<toml::Value>().hash(&mut h);
-    id(&bcdec_rs::bc1, &mut h);
-    h.finish()
+    format!("{made_of}-{compiler}-{probe}")
 }
 
 /// One unit of a bake, as the record keeps it.
@@ -900,18 +887,16 @@ mod tests {
     }
 
     #[test]
-    fn the_tool_version_names_the_sources_the_libraries_and_the_compiler() {
+    fn the_tool_version_names_the_compiler_and_the_platforms_libraries() {
         let v = tool_version(Platform::Pc);
         assert_eq!(v, tool_version(Platform::Pc));
         assert_ne!(v, tool_version(Platform::Web), "Basis bakes only there");
-        assert!(
-            v.starts_with(env!("TRINO_PIPELINE_SOURCES")) && !v.starts_with("program-"),
-            "{v}"
-        );
         assert!(v.contains(env!("TRINO_PIPELINE_COMPILER")), "{v}");
-        let libraries = env!("TRINO_PIPELINE_LIBRARIES");
-        assert_eq!(libraries.is_empty(), v.contains("-types-"), "{v}");
-        assert!(v.contains(libraries), "{v}");
+        // Known by its content or by itself, never by neither.
+        let sources = env!("TRINO_PIPELINE_SOURCES");
+        let content = !sources.is_empty() && v.starts_with(sources);
+        assert_ne!(content, v.starts_with("program-"), "{v}");
+        assert!(!content || v.contains(env!("TRINO_PIPELINE_LIBRARIES")));
     }
 
     /// A project folder with one input; `out` is its baked folder.

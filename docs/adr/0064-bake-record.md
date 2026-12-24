@@ -42,17 +42,27 @@ sprite brought all of it back.
 
   Two programs that bake the same bytes keep each other's record. The program's own identity (what
   the stamp uses) would drop it on every rebuild of the game, the case this is for. It is the
-  fallback where the sources are not beside the crate, or where a library is a `[patch]` with a
-  folder, whose content the lock file does not name.
+  fallback wherever something the bytes come from can't be named: the sources are not beside the
+  crate, a library is a `[patch]` with a folder, or the lock file is not known (next). A program
+  known only by itself bakes everything once after each rebuild, and never keeps an old asset.
 - **The lock file is the built workspace's**, found from the build's output folder
   (`<workspace>/target`). With the engine as a submodule the game's build goes by the game's
   `Cargo.lock`, not by `engine/Cargo.lock`, which lies nearer to the crate; the editor and
-  `cargo trino` are built in the engine's workspace and go by the engine's. When the target folder
-  is moved (`CARGO_TARGET_DIR`, `target-dir`, `build-dir`) that lock can't be found for sure, and
-  the type ids of those libraries stand in. They change with a library's version, and with options
-  that don't matter, so programs may drop each other's record; they miss an edit inside a patched
-  folder, and a target folder moved into another workspace by `--target-dir` is not noticed. Use
-  `--full` there.
+  `cargo trino` are built in the engine's workspace and go by the engine's. **When the target folder is
+  moved** (#234), the lock file is not known and the program's own identity stands in: each rebuilt
+  program bakes everything once, and xtask and the game don't keep each other's record. Two checks
+  find it out:
+  - `build.rs` sees `CARGO_TARGET_DIR` and its kin, a `target-dir` or `build-dir` in a cargo
+    configuration above the target folder, and a target folder with no lock file beside it;
+  - a project's own configuration, or `--target-dir`, can name the target folder of *another*
+    project, whose lock file is then the one beside it, and cargo doesn't tell a build script
+    whose build it runs in. So the program looks when it bakes (`record/program.rs`): cargo writes
+    the files a program was built from beside it (`<program>.d`), and each must have that lock file
+    as the nearest one above it, or be the engine's. A program without that list (a test, a
+    program copied elsewhere) goes by itself too.
+
+  Before, the type ids of the libraries stood in for the lock file. They missed an edit inside a
+  patched folder, and the other project's lock file was believed.
 - **Files no entry has any more are removed** after a recorded bake (names a bake gives:
   `<hash>.<kind>`), so the folder equals a clean bake's after an asset leaves the manifest or a
   texture stops needing its `.bc`.

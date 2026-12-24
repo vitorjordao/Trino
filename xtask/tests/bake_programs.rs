@@ -1,6 +1,8 @@
 //! xtask and the PC app take each other's bake record (ADR 0064): two
 //! programs of one workspace that link their libraries with different
-//! options (xtask's `image` also reads TGA) but bake the same bytes.
+//! options (xtask's `image` also reads TGA) but bake the same bytes. And a
+//! project whose target folder is not beside its lock file (issue #234)
+//! bakes again after a library changes.
 //!
 //! Slow (it builds both programs, each alone: `cargo test --workspace`
 //! would give them the same options), so `#[ignore]`d; CI's desktop job runs
@@ -74,7 +76,8 @@ fn xtask_and_the_pc_app_keep_each_others_bake() {
     let first = run("xtask", &bake);
     assert!(first.contains("(2 rebaked,"), "{first}");
     let by_xtask = tool();
-    assert!(!by_xtask.contains("-types-"), "no lock file: {by_xtask}");
+    let itself = by_xtask.contains("program-");
+    assert!(!itself, "the lock file is not known: {by_xtask}");
     run("trino-app-pc", &[]);
     assert_eq!(tool(), by_xtask, "the PC app dropped xtask's record");
     let second = run("xtask", &bake);
@@ -86,4 +89,141 @@ fn xtask_and_the_pc_app_keep_each_others_bake() {
     assert_eq!(tool(), by_xtask);
     let third = run("xtask", &bake);
     assert!(third.contains("(0 rebaked,"), "{third}");
+}
+
+/// `CARGO_TARGET_DIR` set, and a library of the bake patched to a folder.
+#[test]
+#[ignore = "builds a project with the asset pipeline"]
+fn a_library_edited_with_the_target_folder_in_the_environment_bakes_again() {
+    a_library_edited_bakes_again(true);
+}
+
+/// The project's own cargo configuration builds into the target folder of
+/// another project, the engine: the lock file beside it is the engine's,
+/// where the library is the published one.
+#[test]
+#[ignore = "builds a project with the asset pipeline"]
+fn a_library_edited_with_another_projects_target_folder_bakes_again() {
+    a_library_edited_bakes_again(false);
+}
+
+fn a_library_edited_bakes_again(by_environment: bool) {
+    let target = root().join("target");
+    let base = target.join("test-projects");
+    std::fs::create_dir_all(&base).unwrap();
+    let project = tempfile::tempdir_in(&base).unwrap();
+    let put = |name: &str, text: &str| {
+        let path = project.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    // A `Path` as a TOML or Rust string, on Windows too.
+    let text = |path: &Path| format!("{:?}", path.display().to_string());
+
+    // The library that reads WAV files, copied to the project's folder.
+    let library = published("hound");
+    for file in ["src/lib.rs", "src/read.rs", "src/write.rs", "Cargo.toml"] {
+        put(
+            &format!("hound/{file}"),
+            &std::fs::read_to_string(library.join(file)).unwrap(),
+        );
+    }
+    let name = if by_environment {
+        "moved-env"
+    } else {
+        "moved-config"
+    };
+    put(
+        "Cargo.toml",
+        &format!(
+            "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n\
+             [workspace]\n\n[dependencies]\ntrino-asset-pipeline = {{ path = {} }}\n\n\
+             [patch.crates-io]\nhound = {{ path = \"hound\" }}\n",
+            text(&root().join("crates/asset-pipeline"))
+        ),
+    );
+    put(
+        "Cargo.lock",
+        &std::fs::read_to_string(root().join("Cargo.lock")).unwrap(),
+    );
+    put(
+        "src/main.rs",
+        "use std::path::Path;\nuse trino_asset_pipeline::{Platform, bake_for_run};\n\n\
+         fn main() {\n    let (assets, out) = (Path::new(\"assets\"), Path::new(\"baked/pc\"));\n    \
+         let report = bake_for_run(assets, Platform::Pc, out).unwrap();\n    \
+         println!(\"rebaked {}\", report.rebaked.len());\n}\n",
+    );
+    if !by_environment {
+        put(
+            ".cargo/config.toml",
+            &format!("[build]\ntarget-dir = {}\n", text(&target)),
+        );
+    }
+    put(
+        "assets/manifest.toml",
+        "version = 1\n\n[sounds.beep]\nfile = \"sounds/beep.wav\"\ncodec = \"pcm\"\n",
+    );
+    let beep = project.path().join("assets/shared/sounds/beep.wav");
+    std::fs::create_dir_all(beep.parent().unwrap()).unwrap();
+    std::fs::copy(root().join("assets/shared/sounds/beep.wav"), beep).unwrap();
+
+    let run = || {
+        let mut cargo = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+        cargo
+            .args(["run", "--quiet", "--offline"])
+            .current_dir(project.path())
+            .env_remove("TRINO_BAKE")
+            .env_remove("CARGO_BUILD_TARGET_DIR")
+            .env_remove("CARGO_TARGET_DIR");
+        if by_environment {
+            cargo.env("CARGO_TARGET_DIR", &target);
+        }
+        let out = cargo.output().unwrap();
+        let errors = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{errors}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    let baked = || {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(project.path().join("baked/pc"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.extension().is_none_or(|e| e != "toml"))
+            .collect();
+        files.sort();
+        files
+            .iter()
+            .map(|f| std::fs::read(f).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(run(), "rebaked 1");
+    let before = baked();
+    assert_eq!(run(), "rebaked 0", "the same program keeps its bake");
+
+    // Read every sample at half its height.
+    let source = std::fs::read_to_string(library.join("src/lib.rs")).unwrap();
+    let whole = "reader.read_le_i16().map(|x| x as i32)";
+    let edited = source.replace(whole, "reader.read_le_i16().map(|x| x as i32 / 2)");
+    assert_ne!(
+        edited, source,
+        "the library reads its samples elsewhere now"
+    );
+    put("hound/src/lib.rs", &edited);
+    assert_eq!(run(), "rebaked 1", "the old sound was kept");
+    assert_ne!(baked(), before);
+}
+
+/// Where cargo keeps the source of a library the engine uses.
+fn published(name: &str) -> PathBuf {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let out = Command::new(cargo)
+        .args(["metadata", "--format-version", "1", "--offline"])
+        .current_dir(root())
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let meta: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let packages = meta["packages"].as_array().unwrap();
+    let package = packages.iter().find(|p| p["name"] == name).unwrap();
+    let manifest = package["manifest_path"].as_str().unwrap();
+    Path::new(manifest).parent().unwrap().to_path_buf()
 }

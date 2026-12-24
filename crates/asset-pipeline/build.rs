@@ -1,13 +1,16 @@
 //! The pipeline's own version, for the bake record (`src/record.rs`):
 //! - `TRINO_PIPELINE_SOURCES`: a hash of the sources a bake's bytes come
 //!   from (this crate, the core and the scene formats). An engine with one
-//!   line changed there never reuses an older engine's bake. Empty when a
-//!   source folder is not where the engine's repository has it (a vendored
-//!   copy) or a library is a folder (a `[patch]`): the record then goes by
-//!   the running program itself.
+//!   line changed there never reuses an older engine's bake. Empty when
+//!   something the bytes come from can't be named: a source folder is not
+//!   where the engine's repository has it (a vendored copy), a library is a
+//!   folder (a `[patch]`), or the build's `Cargo.lock` is not known (the
+//!   target folder was moved). The record then goes by the running program
+//!   itself.
 //! - `TRINO_PIPELINE_LIBRARIES`: a hash of the libraries this build links,
 //!   by the `Cargo.lock` of the workspace being built (`src/record/lock.rs`).
-//!   Empty when that lock can't be told for sure.
+//! - `TRINO_PIPELINE_LOCK`: that file, for the program to check that it is
+//!   its own workspace's (`src/record/program.rs`).
 //! - `TRINO_PIPELINE_COMPILER`: the compiler, the target and the
 //!   optimization level.
 
@@ -60,8 +63,9 @@ fn main() {
         let text = std::fs::read_to_string(path).ok()?;
         lock::libraries(&text, &required)
     });
-    // A library whose content the lock can't name is a source too.
-    whole &= lock.is_none() || libraries.is_some();
+    // What a library does is part of the bytes too: with no lock file to
+    // go by, or one that can't name a library's content, nothing is known.
+    whole &= libraries.is_some();
     emit("SOURCES", whole.then(|| h.text()));
     emit(
         "LIBRARIES",
@@ -71,6 +75,8 @@ fn main() {
             h.text()
         }),
     );
+
+    emit("LOCK", lock.map(|path| path.display().to_string()));
 
     let rustc = std::process::Command::new(var("RUSTC")).arg("-vV").output();
     let mut h = Fnv::new();

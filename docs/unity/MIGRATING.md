@@ -575,7 +575,8 @@ Pause and hit-stop stay what they were (writes to the time scale), and whatever 
 `FixedStep::new(50)` is Unity's 0.02 s, `advance(dt)` returns the steps to run (capped, so a
 long frame cannot start a spiral) and `Steps::alpha`, the fraction of a step for the
 interpolated draw. Its time is whole microseconds, so the same `dt` series gives the same
-counts on every target and in a recording. `Time.timeScale = 0` is a `dt` of 0. The
+counts on every target and in a recording. Unity's `Time.maximumDeltaTime` is
+`RunConfig::max_dt` and `WebConfig::max_dt` (0.1 s by default). `Time.timeScale = 0` is a `dt` of 0. The
 recipe is in [COOKBOOK.md](../COOKBOOK.md#run-a-simulation-at-a-fixed-step); the random
 numbers that decide what the game does belong in the state (`trino_core::Rng`, hashed with
 `Rng::hash_into`), and the cosmetic ones in another generator outside it.

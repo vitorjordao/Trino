@@ -503,6 +503,13 @@ decide whether to show the entry; the calls themselves are safe everywhere.
 | `request_quit` | ends the run after the frame | no-op (`can_quit` is false: a page can't close its tab) | no-op | no-op |
 | `open_url` | the default browser, through the OS launcher with no shell | a new tab, only on a click, key or tap (`NeedsGesture` otherwise) | `Unsupported` | `Unsupported` |
 
+**The frame time limit** (issue #245): a frame's `dt` is cut to 0.1 s. A game that bounds its
+own catch-up sets `RunConfig::max_dt` (PC) or `WebConfig::max_dt` (Web), for example to
+`1.0 / 3.0`; `Platform::frame_seconds(dt)` is the uncut time, for menus and timers outside
+the simulation (not recorded; `dt` itself on the consoles and in a replay). The first frame
+after a hidden tab or a minimized window lasts all the time away, so it reaches the game as
+one frame of `max_dt`.
+
 Only `http` and `https` addresses with a host, plain ASCII and no credentials pass
 (`trino_core::url::check`); anything else is `Invalid`, on every platform that can open one.
 Call `open_url` in the update that sees the press: a browser spends one tab per gesture.

@@ -273,3 +273,71 @@ fn a_quit_request_ends_the_run_and_an_address_is_only_logged() {
     );
     assert_eq!(h.opened_urls(), ["https://example.com/feedback"]);
 }
+
+/// Adds up the time it was given, and what it was told the frames took.
+#[derive(Default)]
+struct Timed {
+    given: Vec<f32>,
+    told: Vec<f32>,
+}
+
+impl Game for Timed {
+    fn update(&mut self, _: &InputState, _: &mut dyn Audio, _: f32) {}
+
+    fn update_with(
+        &mut self,
+        platform: &mut dyn Platform,
+        _: &InputState,
+        _: &mut dyn Audio,
+        dt: f32,
+    ) {
+        self.given.push(dt);
+        self.told.push(platform.frame_seconds(dt));
+    }
+
+    fn render(&mut self, r: &mut dyn Renderer) {
+        r.begin_frame(Color::rgb(0, 0, 0));
+        r.end_frame();
+    }
+}
+
+/// A recording made under a longer limit (`RunConfig::max_dt`, issue #245)
+/// plays back what the game got, though this host's own limit is shorter;
+/// nothing else of the clock comes back.
+#[test]
+fn a_replay_keeps_the_frame_time_it_recorded_past_the_default_limit() {
+    use trino_core::replay::{HEADER_LEN, Header, Session};
+    let dts = [1.0 / 60.0, 0.2, 1.0 / 3.0, 0.1];
+    let mut bytes = Vec::new();
+    let mut s = Session::record(Header::new("timed", (320, 240), 1, 2), &mut |b: &[u8]| {
+        bytes.extend_from_slice(b)
+    });
+    let mut game = Timed::default();
+    if let Some(h) = s.start(&game) {
+        bytes[..HEADER_LEN].copy_from_slice(&h);
+    }
+    for dt in dts {
+        let (p, dt) = s.input(&PlayersInput::NONE, dt).unwrap();
+        game.given.push(dt);
+        s.after(&game, &p, dt, &mut |b: &[u8]| bytes.extend_from_slice(b));
+    }
+    bytes[..HEADER_LEN].copy_from_slice(&s.finish_header().unwrap());
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("assets");
+    common::write_project(&root);
+    let cfg = HeadlessConfig::new("timed", SimProfile::N64)
+        .assets(AssetSource::bake(&root, dir.path().join("baked")));
+    let mut h = match Headless::new(cfg, |_| Timed::default()) {
+        Ok(h) => h,
+        Err(HeadlessError::NoGpu(e)) => {
+            assert!(std::env::var("TRINO_REQUIRE_GPU").is_err(), "{e}");
+            eprintln!("skipping: {e}");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    h.run_replay(&bytes, None).unwrap();
+    assert_eq!(h.game().given, dts);
+    assert_eq!(h.game().told, dts);
+}

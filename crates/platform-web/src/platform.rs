@@ -56,6 +56,9 @@ pub struct WebPlatform {
     /// `devicePixelRatio`, published by the runtime each frame
     /// ([`Platform::display_density`]).
     pub(crate) density: f32,
+    /// The frame's uncut time ([`Platform::frame_seconds`]); `None` in a
+    /// replay.
+    pub(crate) frame_seconds: Option<f32>,
     /// [`Platform::focused`], as the page last was.
     pub(crate) focused: bool,
     /// [`Platform::has_touch_screen`]: the browser counts touch points, or a
@@ -108,6 +111,7 @@ impl WebPlatform {
             rumble: trino_core::HostedRumble::new(),
             rumble_support: [trino_core::RumbleSupport::Unsupported; trino_core::MAX_PLAYERS],
             density: trino_core::density::DEFAULT,
+            frame_seconds: None,
             focused: true,
             touch_screen: web_sys::window().is_some_and(|w| w.navigator().max_touch_points() > 0),
             mobile: crate::quality::mobile(),
@@ -387,6 +391,10 @@ impl Platform for WebPlatform {
         }
         let png = crate::image::encode_png(image).ok_or(SaveError::Io)?;
         crate::image::download(&format!("{name}.png"), &png)
+    }
+
+    fn frame_seconds(&self, dt: f32) -> f32 {
+        self.frame_seconds.unwrap_or(dt)
     }
 
     fn focused(&self) -> bool {

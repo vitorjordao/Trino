@@ -8,8 +8,8 @@ use common::*;
 use trino_core::render3d::{Mesh, MeshError, tessellate};
 use trino_core::scene::{NODE_SURFACES_BYTES, SubmeshSurfaces, node_surfaces};
 use trino_core::{
-    Blend, Color, DetailTexture, Mat34, Material, ModelId, ModelParams, NO_MATERIAL, Renderer,
-    Shading, SpriteId, SubmeshSurface, TexFilter, Vec3,
+    Blend, Color, DetailTexture, EmissiveStrength, Mat34, Material, ModelId, ModelParams,
+    NO_MATERIAL, Renderer, Shading, SpriteId, SubmeshSurface, TexFilter, Vec3,
 };
 
 /// One `SUBM` record: first index, index count, texture, glTF material,
@@ -342,6 +342,8 @@ fn a_surface_block_round_trips_every_field() {
         filter: TexFilter::Point,
         detail: Some(DetailTexture::new(SpriteId(9), 3)),
         blend: Blend::Add,
+        emissive_strength: EmissiveStrength::new(4.0),
+        metal: 0xA5,
     };
     let b = SubmeshSurface::of(&ModelParams::DEFAULT);
     let block = node_surfaces(&[a, b]);

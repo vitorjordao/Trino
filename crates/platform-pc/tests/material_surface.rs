@@ -715,8 +715,8 @@ fn cost_of_the_fields_per_draw() {
         ..lit
     };
     const DRAWS: usize = 400;
-    let run = |r: &mut PcRenderer, p: &ModelParams| {
-        const FRAMES: u32 = 40;
+    let block = |r: &mut PcRenderer, p: &ModelParams| {
+        const FRAMES: u32 = 16;
         let mut cpu = std::time::Duration::ZERO;
         let start = std::time::Instant::now();
         for _ in 0..FRAMES {
@@ -736,6 +736,15 @@ fn cost_of_the_fields_per_draw() {
         r.read_offscreen(); // waits for the GPU
         let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3 / FRAMES as f64;
         (ms(start.elapsed()), ms(cpu))
+    };
+    // The best of five short blocks: another program's work only ever adds.
+    let run = |r: &mut PcRenderer, p: &ModelParams| {
+        let mut best = (f64::MAX, f64::MAX);
+        for _ in 0..5 {
+            let (frame, cpu) = block(r, p);
+            best = (best.0.min(frame), best.1.min(cpu));
+        }
+        best
     };
     for (hw, path) in [(true, "gpu T&L"), (false, "cpu T&L")] {
         r.set_hw_tnl(hw);

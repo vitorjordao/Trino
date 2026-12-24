@@ -1,0 +1,378 @@
+//! What the linear tier's surfaces mirror (`trino_core::reflection`, issue
+//! #237, ADR 0069), against numbers worked out by hand and against the
+//! microfacet integral itself.
+
+use trino_core::lit::{
+    Ambient, AmbientSh, LinearLight, LinearScene, LinearSurface, Reflection, shade_linear,
+};
+use trino_core::reflection::{Lobe, head_on};
+use trino_core::{Color, LocalLight, Vec3};
+
+const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+
+/// Red above, green across, blue below: a color says where it came from.
+const SKY: Reflection = Reflection {
+    sky: Vec3::new(1.0, 0.0, 0.0),
+    horizon: Vec3::new(0.0, 1.0, 0.0),
+    ground: Vec3::new(0.0, 0.0, 1.0),
+    strength: 1.0,
+};
+
+#[track_caller]
+fn near(a: Vec3, b: Vec3, eps: f32) {
+    let d = a - b;
+    let worst = d.x.abs().max(d.y.abs()).max(d.z.abs());
+    assert!(worst <= eps, "{a:?} vs {b:?} ({worst})");
+}
+
+fn v(x: f32) -> Vec3 {
+    Vec3::new(x, x, x)
+}
+
+/// In the shade: the ambient and the surroundings alone.
+fn shade(s: &LinearSurface, linear: &LinearLight, eye: Vec3) -> Vec3 {
+    let scene = LinearScene {
+        linear,
+        sun_dir: Vec3::new(0.0, -1.0, 0.0),
+        locals: &[],
+        wetness: 0.0,
+        eye,
+    };
+    shade_linear(s, &scene, 0.0)
+}
+
+fn surface(normal: Vec3, albedo: Vec3, gloss: f32, metal: f32) -> LinearSurface {
+    LinearSurface {
+        pos: Vec3::ZERO,
+        normal,
+        albedo,
+        emissive: Vec3::ZERO,
+        gloss,
+        metal,
+    }
+}
+
+fn lit_by(reflection: Reflection) -> LinearLight {
+    LinearLight {
+        ambient: Ambient::Flat(v(0.3)),
+        reflection,
+        ..LinearLight::DEFAULT
+    }
+}
+
+/// A polished white metal is a mirror: the color at the mirrored height, all
+/// of it, and none of the ambient.
+#[test]
+fn a_polished_metal_shows_the_sky_it_faces() {
+    let l = lit_by(SKY);
+    // The eye level with the surface, normals tilted by t: the mirrored
+    // height is sin 2t. For the 3-4-5 normals, 2 · 0.6 · 0.8 = 0.96.
+    for (n, want) in [
+        (Vec3::new(0.0, 0.6, -0.8), Vec3::new(0.96, 0.04, 0.0)),
+        (Vec3::new(0.0, -0.6, -0.8), Vec3::new(0.0, 0.04, 0.96)),
+        (Vec3::new(0.0, 0.0, -1.0), Vec3::new(0.0, 1.0, 0.0)),
+    ] {
+        let eye = Vec3::new(0.0, 0.0, -9.0);
+        near(shade(&surface(n, v(1.0), 1.0, 1.0), &l, eye), want, 1e-4);
+        // A gold one mirrors it in its own color, but for the edge's share:
+        // Schlick's (1 − n·v)⁵ is 0.2⁵ = 0.00032 at a cosine of 0.8.
+        let gold = Vec3::new(1.0, 0.5, 0.25);
+        let c = shade(&surface(n, gold, 1.0, 1.0), &l, eye);
+        near(c, Vec3::new(want.x, want.y * 0.5, want.z * 0.25), 0.0075);
+    }
+}
+
+/// The rougher, the less it gathers and the more of the sky it blurs. The
+/// numbers at a gloss of 0 are the integral's: 0.307 of the light head-on,
+/// from around the normal at 0.629 of its height.
+#[test]
+fn a_rough_metal_blurs_and_darkens_it() {
+    let l = lit_by(SKY);
+    let up = |gloss| shade(&surface(UP, v(1.0), gloss, 1.0), &l, UP * 5.0);
+    near(up(1.0), Vec3::new(1.0, 0.0, 0.0), 1e-4);
+    // Looking down on it: the horizon's share is what the sky's lacks.
+    let rough = up(0.0);
+    near(rough, Vec3::new(0.307 * 0.63, 0.307 * 0.37, 0.0), 0.02);
+    let half = up(0.5);
+    assert!(rough.x < half.x && half.x < 1.0, "{half:?}");
+    assert!(half.y > 0.05 && half.y < half.x, "{half:?}");
+}
+
+/// Anything but a metal mirrors 4 % head-on, whatever its color, and nearly
+/// all at the edge: on top of its ambient.
+#[test]
+fn the_rest_mirror_at_grazing_angles() {
+    let white = Reflection {
+        sky: v(1.0),
+        horizon: v(1.0),
+        ground: v(1.0),
+        strength: 1.0,
+    };
+    let l = lit_by(white);
+    let bare = lit_by(Reflection::OFF);
+    let n = Vec3::new(0.0, 0.0, -1.0);
+    let gain = |cos: f32, gloss, albedo| {
+        let eye = Vec3::new((1.0 - cos * cos).sqrt(), 0.0, -cos) * 7.0;
+        let s = surface(n, albedo, gloss, 0.0);
+        shade(&s, &l, eye) - shade(&s, &bare, eye)
+    };
+    for albedo in [Vec3::ZERO, v(0.8), Vec3::new(0.9, 0.1, 0.0)] {
+        near(gain(1.0, 1.0, albedo), v(0.04), 1e-3);
+        near(gain(1.0, 0.0, albedo), v(0.0123), 2e-3);
+        // Schlick at 60°: 0.04 + 0.96 / 32 = 0.07; at a cosine of 0.1,
+        // 0.04 + 0.96 · 0.59049 = 0.607.
+        near(gain(0.5, 1.0, albedo), v(0.07), 0.01);
+        near(gain(0.1, 1.0, albedo), v(0.607), 0.035);
+    }
+    // A matte one has little edge to show.
+    assert!(gain(0.1, 0.0, v(0.8)).x < 0.06);
+}
+
+/// Off by default and at a strength of 0, to the bit, whatever the colors.
+#[test]
+fn a_strength_of_zero_is_the_light_without_it() {
+    assert_eq!(LinearLight::DEFAULT.reflection, Reflection::OFF);
+    assert_eq!(
+        LinearLight::from_light(&trino_core::DEFAULT_LIGHT).reflection,
+        Reflection::OFF
+    );
+    let eye = Vec3::new(1.0, 2.0, -3.0);
+    for strength in [0.0, -1.0, f32::NAN] {
+        let off = Reflection { strength, ..SKY };
+        assert_eq!(off.finite(), Reflection::OFF);
+        for metal in [0.0, 0.7, 1.0] {
+            let s = surface(Vec3::new(0.0, 0.6, -0.8), v(0.5), 0.6, metal);
+            // 0.5 of the ambient's 0.3.
+            assert_eq!(shade(&s, &lit_by(off.finite()), eye), v(0.15));
+            assert_eq!(
+                shade(
+                    &s,
+                    &lit_by(Reflection {
+                        strength: 0.0,
+                        ..SKY
+                    }),
+                    eye
+                ),
+                v(0.15)
+            );
+        }
+    }
+}
+
+/// The strength scales what is mirrored and, up to 1, trades a metal's
+/// ambient for it, so nothing jumps where it leaves 0.
+#[test]
+fn the_strength_trades_a_metals_ambient_for_its_reflection() {
+    let n = Vec3::new(0.0, 0.6, -0.8);
+    let eye = Vec3::new(0.0, 0.0, -9.0);
+    let s = surface(n, v(1.0), 1.0, 1.0);
+    let at = |strength| shade(&s, &lit_by(Reflection { strength, ..SKY }), eye);
+    let sky = Vec3::new(0.96, 0.04, 0.0);
+    near(at(1e-4), v(0.3), 1e-3);
+    near(at(0.5), v(0.15) + sky * 0.5, 1e-4);
+    near(at(1.0), sky, 1e-4);
+    near(at(2.0), sky * 2.0, 1e-4);
+    // Half a metal keeps half of it.
+    let half = surface(n, v(1.0), 1.0, 0.5);
+    let c = shade(&half, &lit_by(SKY), eye);
+    near(c, v(0.15) + sky * 0.52, 1e-3);
+}
+
+/// The sun's shadow takes none of it, a wet floor mirrors as if polished,
+/// and a mesh without normals mirrors nothing.
+#[test]
+fn what_else_changes_a_reflection() {
+    let l = lit_by(SKY);
+    let eye = Vec3::new(0.0, 1.0, -6.0);
+    let s = surface(UP, v(0.5), 0.0, 0.0);
+    let lamp = [LocalLight::point(UP * 2.0, Color::WHITE, 4.0)];
+    let mut scene = LinearScene {
+        linear: &l,
+        sun_dir: UP * -1.0,
+        locals: &lamp,
+        wetness: 0.0,
+        eye,
+    };
+    let bare = LinearLight {
+        reflection: Reflection::OFF,
+        ..l
+    };
+    let gain = |scene: &LinearScene, visible| {
+        let off = LinearScene {
+            linear: &bare,
+            ..*scene
+        };
+        shade_linear(&s, scene, visible) - shade_linear(&s, &off, visible)
+    };
+    near(gain(&scene, 1.0), gain(&scene, 0.0), 1e-6);
+    let dry = gain(&scene, 0.0);
+    scene.wetness = 1.0;
+    let wet = gain(&scene, 0.0);
+    assert!(wet.y > dry.y * 4.0, "{wet:?} vs {dry:?}");
+    let blank = surface(Vec3::ZERO, v(0.5), 1.0, 1.0);
+    near(shade(&blank, &l, eye), v(0.15), 1e-6);
+}
+
+#[test]
+fn the_ambients_colors_make_a_start() {
+    let r = Reflection::from_ambient(&Ambient::Trilight {
+        sky: SKY.sky,
+        equator: SKY.horizon,
+        ground: SKY.ground,
+    });
+    assert_eq!(r, SKY);
+    let flat = Reflection::from_ambient(&Ambient::Flat(v(0.2)));
+    assert_eq!(
+        (flat.sky, flat.horizon, flat.ground),
+        (v(0.2), v(0.2), v(0.2))
+    );
+    // Harmonics that lean along x: the horizon is the average around it.
+    let sh = AmbientSh::from_radiance(16, &|d| v(1.0 + 0.5 * d.x));
+    near(
+        Reflection::from_ambient(&Ambient::Sh(sh)).horizon,
+        v(1.0),
+        5e-3,
+    );
+}
+
+/// The reflected share of light arriving from everywhere, its mean
+/// direction and the mean of `|direction · up|`, from the model itself: the
+/// glTF 2.0 specification's GGX distribution, separable Smith masking and
+/// Schlick Fresnel, sampled by the distribution (Karis 2013, equation 8's
+/// estimator).
+struct Truth {
+    whole: f64,
+    mean: [f64; 3],
+    wide: Vec<f64>,
+}
+
+fn integrate(nv: f64, gloss: f64, f0: f64, ups: &[[f64; 3]]) -> Truth {
+    let a2 = (1.0 - gloss).powi(4);
+    let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    // The normal is z, the eye in the xz plane.
+    let eye = [(1.0 - nv * nv).sqrt(), 0.0, nv];
+    let g1 = |c: f64| 2.0 * c / (c + (a2 + (1.0 - a2) * c * c).sqrt());
+    let (rings, turns) = (256, 128);
+    let mut t = Truth {
+        whole: 0.0,
+        mean: [0.0; 3],
+        wide: vec![0.0; ups.len()],
+    };
+    for i in 0..rings {
+        let u = (i as f64 + 0.5) / rings as f64;
+        let nh = ((1.0 - u) / (1.0 + (a2 - 1.0) * u)).sqrt();
+        let across = (1.0 - nh * nh).sqrt();
+        for j in 0..turns {
+            let p = core::f64::consts::TAU * (j as f64 + 0.5) / turns as f64;
+            let h = [across * p.cos(), across * p.sin(), nh];
+            let vh = dot(eye, h);
+            let l: [f64; 3] = core::array::from_fn(|k| 2.0 * vh * h[k] - eye[k]);
+            if vh <= 0.0 || l[2] <= 0.0 {
+                continue;
+            }
+            let fresnel = f0 + (1.0 - f0) * (1.0 - vh).powi(5);
+            let w = g1(l[2]) * g1(nv) * vh / (nh * nv) * fresnel / (rings * turns) as f64;
+            t.whole += w;
+            for (m, l) in t.mean.iter_mut().zip(l) {
+                *m += w * l;
+            }
+            for (m, up) in t.wide.iter_mut().zip(ups) {
+                *m += w * dot(l, *up).abs();
+            }
+        }
+    }
+    t
+}
+
+/// The fits against the integral they stand for, over a pale horizon (1)
+/// between a darker sky (0.4) and a dark ground (0.1), every angle and every way up. The
+/// bounds are what ADR 0069 states.
+#[test]
+fn the_formulas_hold_to_the_microfacet_integral() {
+    let ups: Vec<[f64; 3]> = (0..24)
+        .map(|i| {
+            let y = 1.0 - 2.0 * (i as f64 + 0.5) / 24.0;
+            let a = 2.399_963 * i as f64;
+            let q = (1.0 - y * y).sqrt();
+            [q * a.cos(), y, q * a.sin()]
+        })
+        .collect();
+    for (f0, mean_max, worst_max) in [(1.0, 0.01, 0.08), (0.04, 0.002, 0.06)] {
+        let (mut sum, mut weight, mut worst) = (0.0, 0.0, 0.0f64);
+        for i in 0..12 {
+            let nv = (i as f64 + 1.0) / 12.0;
+            for g in 0..=8 {
+                // At a gloss of 1 the distribution is a point: nearly it.
+                let gloss = (g as f64 / 8.0).min(0.98);
+                let t = integrate(nv, gloss, f0, &ups);
+                for (k, up) in ups.iter().enumerate() {
+                    let y = t.mean[0] * up[0] + t.mean[1] * up[1] + t.mean[2] * up[2];
+                    // 0.4 × max(y, 0) + 0.1 × max(−y, 0) + (1 − |y|).
+                    let (above, below) = ((t.wide[k] + y) * 0.5, (t.wide[k] - y) * 0.5);
+                    let want = above * 0.4 + below * 0.1 + t.whole - t.wide[k];
+                    let r = Reflection {
+                        sky: v(0.4),
+                        horizon: v(1.0),
+                        ground: v(0.1),
+                        strength: 1.0,
+                    };
+                    // Turned so that `up` is y: its height over the normal
+                    // (z) and the eye are all that counts.
+                    let (n, eye) = facing(up, nv);
+                    let got = r.mirrored(n, eye, gloss as f32, v(f0 as f32)).x as f64;
+                    let e = (got - want).abs();
+                    worst = worst.max(e);
+                    // A sphere's picture has an area of nv under each angle.
+                    sum += e * nv;
+                    weight += nv;
+                }
+            }
+        }
+        let mean = sum / weight;
+        println!("f0 {f0}: mean {mean:.4}, worst {worst:.4}");
+        assert!(mean <= mean_max && worst <= worst_max, "{mean} {worst}");
+    }
+}
+
+/// The normal and the eye of [`integrate`]'s frame seen where `up` is y.
+fn facing(up: &[f64; 3], nv: f64) -> (Vec3, Vec3) {
+    // Any two directions across `up` complete the frame.
+    let u = Vec3::new(up[0] as f32, up[1] as f32, up[2] as f32);
+    let side = if u.x.abs() < 0.5 {
+        Vec3::new(1.0, 0.0, 0.0)
+    } else {
+        Vec3::new(0.0, 0.0, 1.0)
+    };
+    let a = u.cross(side).normalized();
+    let b = u.cross(a);
+    let turn = |d: Vec3| Vec3::new(d.dot(a), d.dot(u), d.dot(b));
+    let across = (1.0 - nv * nv).sqrt() as f32;
+    (
+        turn(Vec3::new(0.0, 0.0, 1.0)),
+        turn(Vec3::new(across, 0.0, nv as f32)),
+    )
+}
+
+/// What a lobe is at the ends: a mirror when polished, the normal's own
+/// hemisphere when rough, and never more light than arrives.
+#[test]
+fn a_lobe_keeps_to_its_bounds() {
+    for i in 0..=20 {
+        let nv = i as f32 / 20.0;
+        let m = Lobe::new(nv, 1.0);
+        assert_eq!((m.along_normal, m.along_mirror), (0.0, 1.0));
+        assert_eq!((m.width, m.steep), (0.0, 1.0));
+        assert!((m.scale + m.bias - 1.0).abs() < 1e-6);
+        // Schlick's own curve, within the fit.
+        assert!((m.bias - (1.0 - nv).powi(5)).abs() < 0.035, "{nv}");
+        for g in 0..=20 {
+            let l = Lobe::new(nv, g as f32 / 20.0);
+            assert!(l.scale >= 0.0 && l.bias >= 0.0, "{nv} {g}: {l:?}");
+            assert!(l.scale + l.bias <= 1.02, "{nv} {g}: {l:?}");
+        }
+    }
+    assert_eq!(Lobe::new(0.4, 0.0).along_mirror, 0.0);
+    let gold = Vec3::new(1.0, 0.7, 0.3);
+    assert_eq!(head_on(gold, 0.0), v(0.04));
+    near(head_on(gold, 1.0), gold, 1e-6);
+}

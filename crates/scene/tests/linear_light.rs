@@ -2,8 +2,10 @@
 //! the renderer gets, what `scene export` writes.
 
 use trino_core::Vec3;
-use trino_core::lit::{Ambient, LinearLight, LocalFalloff, linear};
-use trino_scene::{Entity, LinearAmbientDef, LinearLightDef, LocalFalloffDef, Scene, Target};
+use trino_core::lit::{Ambient, LinearLight, LocalFalloff, Reflection, linear};
+use trino_scene::{
+    Entity, LinearAmbientDef, LinearLightDef, LinearSurroundingsDef, LocalFalloffDef, Scene, Target,
+};
 
 const SCENE: &str = r#"(
     version: 3,
@@ -113,5 +115,66 @@ fn the_exported_code_carries_it() {
     assert!(code.contains("sun: Vec3::new(2.0, "), "{code}");
     assert!(code.contains("ambient: Ambient::Flat(Vec3::new(0.25, 0.25, 0.25))"));
     assert!(code.contains("falloff: LocalFalloff::InverseSquare"));
+    assert!(code.contains("..LinearLight::DEFAULT"));
     assert!(code.contains("flags: DrawFlags(4)"));
+}
+
+/// What the surfaces mirror (ADR 0069): off and unwritten unless asked for,
+/// the ambient's colors or its own.
+#[test]
+fn a_reflection_is_asked_for_and_survives_a_save() {
+    let s = scene("linear_light: Some((sun: 2.0)),");
+    assert_eq!(
+        s.environment.core_linear_light().unwrap().reflection,
+        Reflection::OFF
+    );
+    let text = s.to_ron();
+    assert!(!text.contains("reflection") && !text.contains("surroundings"));
+
+    let s = scene(
+        "linear_light: Some((reflection: 0.5, ambient: Trilight(sky: (255, 0, 0), \
+         equator: (0, 255, 0), ground: (0, 0, 255), intensity: 0.5))),",
+    );
+    let ambient = Reflection {
+        sky: Vec3::new(0.5, 0.0, 0.0),
+        horizon: Vec3::new(0.0, 0.5, 0.0),
+        ground: Vec3::new(0.0, 0.0, 0.5),
+        strength: 0.5,
+    };
+    assert_eq!(
+        s.environment.core_linear_light().unwrap().reflection,
+        ambient
+    );
+
+    let s = scene(
+        "linear_light: Some((reflection: 1.0, surroundings: Gradient(sky: (0, 0, 255), \
+         horizon: (255, 255, 255), ground: (255, 0, 0), intensity: 3.0))),",
+    );
+    let own = Reflection {
+        sky: Vec3::new(0.0, 0.0, 3.0),
+        horizon: Vec3::ONE * 3.0,
+        ground: Vec3::new(3.0, 0.0, 0.0),
+        strength: 1.0,
+    };
+    assert_eq!(s.environment.core_linear_light().unwrap().reflection, own);
+    let again = Scene::from_ron(&s.to_ron()).expect("its own text parses");
+    assert_eq!(again.environment.linear_light, s.environment.linear_light);
+
+    let lib = trino_scene::Library::default();
+    let code = trino_scene::codegen::to_rust_for(&s, &lib, Target::Pc).0;
+    assert!(code.contains("reflection: trino_core::lit::Reflection {"));
+    assert!(code.contains("horizon: Vec3::new(3.0, 3.0, 3.0)"), "{code}");
+
+    // A file's bad numbers mirror nothing.
+    for reflection in [-1.0, f32::NAN, f32::INFINITY] {
+        let l = LinearLightDef {
+            reflection,
+            surroundings: LinearSurroundingsDef::Ambient,
+            ..Default::default()
+        };
+        assert_eq!(
+            l.core(&trino_core::DEFAULT_LIGHT).reflection,
+            Reflection::OFF
+        );
+    }
 }

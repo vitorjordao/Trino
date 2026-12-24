@@ -8,6 +8,11 @@
 // and surface layers (group 1) and `specular`. LINEAR_GROUP is the light
 // sets' slot in each: 3 and 2. SUNMAP is the map's texture type, set after
 // the WebGL2 rewrite of the scene's depth.
+//
+// MIRRORS is `true` in the modules of a frame that mirrors its surroundings
+// (ADR 0069) and `false` in the others', whose compiled code is then what it
+// was without the reflection: even skipped at run time, the term made a
+// driver round one pixel in 300,000 another way.
 
 struct LinLight {
     pos_radius: vec4<f32>,
@@ -32,7 +37,10 @@ struct LinSet {
     // w: 1 = inverse-square local lights.
     misc: vec4<f32>,
     // The ambient's harmonics (`AmbientSh`), then what the normal's height
-    // adds up and down (`Ambient::terms`).
+    // adds up and down (`Ambient::terms`). In w, the surroundings the
+    // surfaces mirror (`Reflection`, times its strength): the horizon's rgb
+    // in 0..2, what the sky adds to it in 3..5 and the ground in 6..8; up.w:
+    // the strength, at most 1 (0: off).
     sh: array<vec4<f32>, 9>,
     up: vec4<f32>,
     down: vec4<f32>,
@@ -103,6 +111,28 @@ fn lin_ambient(s: u32, n: vec3<f32>) -> vec3<f32> {
     a = max(a, vec3<f32>(0.0));
     a += (*l).up.rgb * max(n.y, 0.0) + (*l).down.rgb * max(-n.y, 0.0);
     return max(a, vec3<f32>(0.0));
+}
+
+// `Reflection::mirrored`: the surroundings a surface of roughness `r` (1 −
+// gloss) mirrors, `f0` of them head-on. The formulas are `Lobe`'s.
+fn lin_mirror(s: u32, n: vec3<f32>, v: vec3<f32>, r: f32, f0: vec3<f32>) -> vec3<f32> {
+    let l = &lin_sets.sets[s];
+    let nv = clamp(dot(n, v), 0.0, 1.0);
+    let a = r * r;
+    // How much is gathered from everywhere: f0 * scale + bias.
+    let bias = exp2(nv * (-5.849 - 9.317 * nv) + r * (-2.028 + 10.336 * nv - 7.155 * r));
+    let whole = 1.0 - a * (1.433 - 2.362 * nv - 2.068 * r + 6.279 * r * nv - 0.245 * nv * nv
+        + a * (1.013 - 3.366 * nv));
+    // The height of the lobe's mean direction, and its blur of the horizon.
+    let along_n = a * ((2.636 - 2.601 * nv) * (1.0 - r) + 0.629 * r);
+    let along_m = (1.0 - a) * (1.0 + a * (0.548 * nv - 0.602));
+    let y = along_n * n.y + along_m * (2.0 * nv * n.y - v.y);
+    let width = r * (0.613 - 0.157 * r);
+    let wide = sqrt(y * y * (1.0 - 0.497 * a) + width * width);
+    let light = vec3<f32>((*l).sh[0].w, (*l).sh[1].w, (*l).sh[2].w)
+        + vec3<f32>((*l).sh[3].w, (*l).sh[4].w, (*l).sh[5].w) * ((wide + y) * 0.5)
+        + vec3<f32>((*l).sh[6].w, (*l).sh[7].w, (*l).sh[8].w) * ((wide - y) * 0.5);
+    return max(light * (f0 * (whole - bias) + bias), vec3<f32>(0.0));
 }
 
 // `ShadowLookup::visibility`: how much of the sun reaches the point.
@@ -230,8 +260,13 @@ fn linear_color(in: LinOut) -> vec4<f32> {
             shine += c * specular(n, dir, v, gloss);
         }
     }
-    let rgb = albedo * diffuse * ((*l).misc.z * (1.0 - 0.4 * wet))
+    var rgb = albedo * diffuse * ((*l).misc.z * (1.0 - 0.4 * wet))
         + shine * (1.0 + (albedo - 1.0) * metal) + emissive;
+    if MIRRORS && (*l).up.w > 0.0 {
+        rgb += lin_mirror(s, n, v, 1.0 - gloss, vec3<f32>(0.04) + (albedo - 0.04) * metal);
+        // A metal's share of the ambient stood in for it.
+        rgb -= albedo * lin_ambient(s, n) * (metal * (*l).up.w * (*l).misc.z * (1.0 - 0.4 * wet));
+    }
     return vec4<f32>(lin_finish(s, rgb, z, visible), alpha);
 }
 

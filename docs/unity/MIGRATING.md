@@ -387,6 +387,9 @@ both engines and compare the heights. A 5 mm step changes a jump.
   ([#195](https://github.com/vitorjordao/Trino/issues/195)). Outlines and per-letter
   transforms are `draw_text_fx`, on the PC and the Web
   ([ADR 0062](../adr/0062-2d-text-scissor-triangles.md)).
+- A sprite imported with the Bilinear filter mode draws that way with
+  `SpriteParams::filter: TexFilter::Bilinear`, on the PC and the Web; the default reads the
+  nearest texel ([ADR 0070](../adr/0070-sprite-filter.md)).
 - Unity's built-in font (`LegacyRuntime.ttf`) belongs to Unity. Replace it.
 
 ### 3.10 Localization and saves

@@ -150,6 +150,12 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   per vertex on the CPU path. Prove it byte for byte
   against a screen of the same size on both T&L paths, with a mutation that drops its
   commands (`crates/platform-pc/tests/render_target.rs`).
+- **A field added to `SpriteParams` (the filter: ADR 0070)** reaches the GPU through
+  `make_command`, `Instance` (56 bytes, now with no spare one) and the key of
+  `Segment::Sprites`; leave it out of the key and two draws share the first one's state. Prefer
+  a bind group or an instance value to a pipeline: a new pipeline needs its HDR and multisampled
+  twins too. Test it with an atlas whose neighbors have a color found nowhere else, and count
+  `frame_times().draw_calls` for the runs.
 - **A field added to a per-frame state (a light, a reflection: ADR 0069) needs four frames
   of its own:** several states that differ in it alone, the off one first and last (the
   state's comparison, the choice of pipelines); the post stack on (the HDR twins are other

@@ -838,6 +838,13 @@ since #122.
     (uniform control flow for the samples and derivatives).
   - **Tests:** `crates/platform-pc/tests/surface_layers.rs` (both paths against
     `layers::shade`), the core unit tests.
+- **Filter per sprite (2026-12-24, ADR 0070, issue #249):** `SpriteParams::filter`
+  (`TexFilter`; `Default` and `Point` = the nearest texel, as always). `Bilinear` is held half a
+  texel inside `region` in `fs_sprite` (`sprite_uv`), so an atlas neighbor never shows; level 0
+  only. PC native and Web (`Caps::sprite_filter`); the consoles and the PC's console profiles
+  ignore it. The filter is in `Segment::Sprites`' key; no pipeline of its own. The quad's edge is
+  still a hard cut: art needs a transparent texel, in its own color, inside the region. Tests:
+  `crates/platform-pc/tests/sprite_filter.rs`, the `draw 2d` step.
 - **Render targets (2026-11-24, ADR 0046, Bongo-Kart #184):** a small scene drawn into a
   texture that a sprite or a model then samples (mirrors, monitors, stadium screens).
   - **API:** `RenderTarget::new("targets/mirror", w, h)` names it, and its `sprite` handle

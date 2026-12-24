@@ -6383,6 +6383,7 @@ impl PcRenderer {
                 },
                 if ms { self.msaa } else { 1 },
                 hdr,
+                self.linear_sets.mirrors(),
             );
             self.times.upload_bytes += gpu.encode(
                 &self.device,
@@ -6906,10 +6907,11 @@ impl PcRenderer {
                 &self.fade_pipelines[1],
             ],
         };
+        let mirrors = self.linear_sets.mirrors();
         let linear = self
             .linear_gpu
             .as_ref()
-            .and_then(|g| Some((g.pipes(hdr, ms.is_some())?, &g.bg)));
+            .and_then(|g| Some((g.pipes(mirrors, hdr, ms.is_some())?, &g.bg)));
         let mut draws = 0;
         // Pipeline changes: the kind each segment binds (sprites, plain,
         // clamped, lit, water, GPU T&L), counted when it differs.

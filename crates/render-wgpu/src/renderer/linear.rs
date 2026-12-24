@@ -15,30 +15,32 @@ use super::{gpu_tnl, shadow_map};
 const TRI_GROUP: u32 = 2;
 const MESH_GROUP: u32 = 3;
 
-/// The shared shading for a module whose lights' slot is `group`.
-fn shading(group: u32) -> String {
+/// The shared shading for a module whose lights' slot is `group`, with or
+/// without the reflection ([`LinearSets::mirrors`]).
+fn shading(group: u32, mirrors: bool) -> String {
     include_str!("linear.wgsl")
         .replace("LINEAR_GROUP", &group.to_string())
         .replace("SUNMAP", "texture_depth_2d")
+        .replace("MIRRORS", &mirrors.to_string())
 }
 
 /// The CPU path's module. The scene's other entry points come along; on
 /// WebGL2 its depth reads are rewritten as the scene's own module's are.
-pub(crate) fn tri_wgsl(webgl2: bool) -> String {
+pub(crate) fn tri_wgsl(webgl2: bool, mirrors: bool) -> String {
     let scene = if webgl2 {
         super::depth_as_float(super::SCENE_WGSL)
     } else {
         super::SCENE_WGSL.to_string()
     };
-    scene + &shading(TRI_GROUP) + include_str!("linear_tri.wgsl")
+    scene + &shading(TRI_GROUP, mirrors) + include_str!("linear_tri.wgsl")
 }
 
 /// The GPU T&L path's module.
-pub(crate) fn mesh_wgsl() -> String {
+pub(crate) fn mesh_wgsl(mirrors: bool) -> String {
     [
         include_str!("shaders_tnl.wgsl"),
         include_str!("layers.wgsl"),
-        &shading(MESH_GROUP),
+        &shading(MESH_GROUP, mirrors),
         include_str!("linear_mesh.wgsl"),
     ]
     .concat()
@@ -192,6 +194,12 @@ impl LinearSets {
         self.keys.is_empty()
     }
 
+    /// Some state mirrors its surroundings: the frame draws with the
+    /// pipelines that can.
+    pub fn mirrors(&self) -> bool {
+        self.keys.iter().any(|k| k.linear.reflection.is_on())
+    }
+
     /// The states in use and the draws refused.
     pub fn counts(&self) -> (u32, u32) {
         (self.keys.len() as u32, self.refused)
@@ -282,12 +290,14 @@ pub(super) struct LinearGpu {
     map: wgpu::TextureView,
     pub bg: wgpu::BindGroup,
     light: shadow_map::LightPass,
-    tri_shader: wgpu::ShaderModule,
-    mesh_shader: wgpu::ShaderModule,
+    /// The CPU path's module and the GPU path's, without the reflection,
+    /// then with it. Built with their first pipelines.
+    shaders: [Option<[wgpu::ShaderModule; 2]>; 2],
+    webgl2: bool,
     tri_layout: wgpu::PipelineLayout,
     mesh_layout: wgpu::PipelineLayout,
-    /// By HDR, then multisampled.
-    pipes: [[Option<LinearPipes>; 2]; 2],
+    /// By reflection, HDR, then multisampled.
+    pipes: [[[Option<LinearPipes>; 2]; 2]; 2],
 }
 
 fn uniform_buffer(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
@@ -373,12 +383,6 @@ impl LinearGpu {
         // A frame without a map binds one texel it never reads.
         let empty = shadow_map::map_texture(device, 1);
         let bg = bind(device, &bgl, &sets, &params, &empty, &compare);
-        let module = |label, source: String| {
-            device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(label),
-                source: wgpu::ShaderSource::Wgsl(source.into()),
-            })
-        };
         let layout = |label, groups: &[Option<&wgpu::BindGroupLayout>]| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(label),
@@ -396,8 +400,8 @@ impl LinearGpu {
                 "trino-linear-mesh-layout",
                 &[Some(globals), Some(tex3d), Some(&tnl), Some(&bgl)],
             ),
-            tri_shader: module("linear_tri.wgsl", tri_wgsl(webgl2)),
-            mesh_shader: module("linear_mesh.wgsl", mesh_wgsl()),
+            shaders: Default::default(),
+            webgl2,
             light: shadow_map::LightPass::new(device),
             bgl,
             sets,
@@ -410,27 +414,42 @@ impl LinearGpu {
         }
     }
 
-    pub(super) fn pipes(&self, hdr: bool, ms: bool) -> Option<&LinearPipes> {
-        self.pipes[hdr as usize][ms as usize].as_ref()
+    pub(super) fn pipes(&self, mirrors: bool, hdr: bool, ms: bool) -> Option<&LinearPipes> {
+        self.pipes[mirrors as usize][hdr as usize][ms as usize].as_ref()
     }
 
-    /// Build the pipelines of a target if they are missing.
+    /// Build the pipelines of a target if they are missing, with the
+    /// reflection or without.
     pub(super) fn ensure(
         &mut self,
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         samples: u32,
         hdr: bool,
+        mirrors: bool,
     ) {
-        let slot = &mut self.pipes[hdr as usize][(samples > 1) as usize];
+        let slot = &mut self.pipes[mirrors as usize][hdr as usize][(samples > 1) as usize];
         if slot.is_some() {
             return;
         }
+        let webgl2 = self.webgl2;
+        let [tri_shader, mesh_shader] = self.shaders[mirrors as usize].get_or_insert_with(|| {
+            let module = |label, source: String| {
+                device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some(label),
+                    source: wgpu::ShaderSource::Wgsl(source.into()),
+                })
+            };
+            [
+                module("linear_tri.wgsl", tri_wgsl(webgl2, mirrors)),
+                module("linear_mesh.wgsl", mesh_wgsl(mirrors)),
+            ]
+        });
         let tri = |write, blend| {
             super::lit_tri_pipeline(
                 device,
                 &self.tri_layout,
-                &self.tri_shader,
+                tri_shader,
                 ("vs_tri_linear", "fs_linear"),
                 (format, samples),
                 write,
@@ -447,7 +466,7 @@ impl LinearGpu {
             mesh: gpu_tnl::linear_pipelines(
                 device,
                 &self.mesh_layout,
-                &self.mesh_shader,
+                mesh_shader,
                 samples,
                 format,
             ),
@@ -632,7 +651,12 @@ mod tests {
 
     #[test]
     fn webgl2_translates_both_modules() {
-        for (name, source) in [("tri", tri_wgsl(true)), ("mesh", mesh_wgsl())] {
+        for (name, source) in [
+            ("tri", tri_wgsl(true, false)),
+            ("mesh", mesh_wgsl(false)),
+            ("tri, mirroring", tri_wgsl(true, true)),
+            ("mesh, mirroring", mesh_wgsl(true)),
+        ] {
             let n = super::super::webgl2_tests::glsl_es_300(&source)
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
             assert!(n > 0, "{name}");

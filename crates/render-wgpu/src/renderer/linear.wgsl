@@ -8,6 +8,11 @@
 // and surface layers (group 1) and `specular`. LINEAR_GROUP is the light
 // sets' slot in each: 3 and 2. SUNMAP is the map's texture type, set after
 // the WebGL2 rewrite of the scene's depth.
+//
+// MIRRORS is `true` in the modules of a frame that mirrors its surroundings
+// (ADR 0069) and `false` in the others', whose compiled code is then what it
+// was without the reflection: even skipped at run time, the term made a
+// driver round one pixel in 300,000 another way.
 
 struct LinLight {
     pos_radius: vec4<f32>,
@@ -216,12 +221,7 @@ fn linear_color(in: LinOut) -> vec4<f32> {
     }
     let sun = (*l).sun.rgb * visible;
     let keep = 1.0 - metal;
-    var diffuse = lin_ambient(s, n);
-    if (*l).up.w > 0.0 {
-        // A metal's share of the ambient stands in for its reflection.
-        diffuse *= 1.0 - metal * (*l).up.w;
-    }
-    diffuse += sun * ndl * keep;
+    var diffuse = lin_ambient(s, n) + sun * ndl * keep;
     var shine = vec3<f32>(0.0);
     if gloss > 0.0 && ndl > 0.0 {
         shine = sun * specular(n, to_sun, v, gloss);
@@ -262,8 +262,10 @@ fn linear_color(in: LinOut) -> vec4<f32> {
     }
     var rgb = albedo * diffuse * ((*l).misc.z * (1.0 - 0.4 * wet))
         + shine * (1.0 + (albedo - 1.0) * metal) + emissive;
-    if (*l).up.w > 0.0 {
+    if MIRRORS && (*l).up.w > 0.0 {
         rgb += lin_mirror(s, n, v, 1.0 - gloss, vec3<f32>(0.04) + (albedo - 0.04) * metal);
+        // A metal's share of the ambient stood in for it.
+        rgb -= albedo * lin_ambient(s, n) * (metal * (*l).up.w * (*l).misc.z * (1.0 - 0.4 * wet));
     }
     return vec4<f32>(lin_finish(s, rgb, z, visible), alpha);
 }

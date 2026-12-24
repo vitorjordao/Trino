@@ -132,6 +132,12 @@ pub fn engine_checks(
     } else {
         platform.log("TRINO_STEP:additive skipped (no read_pixel)\n");
     }
+    platform.log("TRINO_STEP:scroll clamp decal\n");
+    if scroll_clamp_decal(renderer)? {
+        platform.log("TRINO_STEP:scroll clamp decal probed both paths\n");
+    } else {
+        platform.log("TRINO_STEP:scroll clamp decal skipped (no read_pixel)\n");
+    }
     platform.log("TRINO_STEP:camera\n");
     if camera(renderer)? {
         platform.log("TRINO_STEP:camera probed roll, world_to_screen and near plane\n");
@@ -3676,6 +3682,7 @@ struct ProbeScene<'a> {
 }
 
 /// Draw `draws` in `scene` three times (the consoles' pipelines settle),
+/// half a second into the frame's clock (what a scrolling texture reads),
 /// then read `probes` into `out`; false where `read_pixel` is unsupported.
 /// Every pixel-probing step of #178–#181 shares it: on the base N64 the
 /// self-test's code is heap, and a closure per step inlined its own copy
@@ -3693,6 +3700,7 @@ fn probe_frames(
         renderer.begin_frame(Color::BLACK);
         renderer.set_camera(&scene.camera);
         renderer.set_light(scene.light);
+        renderer.set_water(0.5, &[]);
         if scene.post.is_some() {
             renderer.set_post(scene.post);
         }
@@ -3819,6 +3827,130 @@ pub fn additive(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
         .all(|c| c.r as u32 + c.g as u32 + c.b as u32 <= 3 * tol as u32)
     {
         return Err("additive: the backdrop is black under the probes");
+    }
+    Ok(true)
+}
+
+/// Scrolling, clamped and coplanar draws (issue #186, ADR 0066) through the
+/// target's own renderer. A card of four colored quadrants half a repeat on
+/// shows each quadrant where its neighbor was, along u and along v; clamped,
+/// its far edge goes on instead. Each is drawn plain (the N64's RSP) and as a
+/// decal (the CPU T&L everywhere but on the PC's GPU path). Then a mark in the
+/// very plane of a floor seen at a low angle, 8 m away: no probe on it may
+/// show the floor. `Ok(false)` where `read_pixel` is unsupported.
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn scroll_clamp_decal(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    use trino_core::{DrawFlags, UvScroll};
+    let caps = *renderer.caps();
+    let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
+    let mut scene = ProbeScene {
+        camera: probe_camera(),
+        light: &DEFAULT_LIGHT,
+        post: None,
+    };
+    let half = scene.camera.fov_y * 0.5;
+    let px = 80.0;
+    let size = px * 1.2 / (cos(half) / sin(half) * screen.y * 0.5);
+    let card = Transform3 {
+        scale: Vec3::new(size, size, 1.0),
+        ..Transform3::default()
+    };
+    let (cx, cy, q) = (screen.x * 0.5, screen.y * 0.5, px * 0.25);
+    let quarters = [
+        (cx - q, cy - q),
+        (cx + q, cy - q),
+        (cx - q, cy + q),
+        (cx + q, cy + q),
+    ];
+    let mut params = flat_gray(255, Blend::Alpha);
+    let mut still = [Color::BLACK; 4];
+    let same = |a: Color, b: Color| {
+        let near = |a: u8, b: u8| (a as i32 - b as i32).abs() <= 24;
+        near(a.r, b.r) && near(a.g, b.g) && near(a.b, b.b)
+    };
+    // One repeat a second, half a second in: which quadrant each probe shows.
+    let cases = [
+        (UvScroll::NONE, DrawFlags::NONE, [0usize, 1, 2, 3]),
+        (UvScroll::new(1.0, 0.0), DrawFlags::NONE, [1, 0, 3, 2]),
+        (UvScroll::new(0.0, 1.0), DrawFlags::NONE, [2, 3, 0, 1]),
+        (UvScroll::new(1.0, 0.0), DrawFlags::CLAMP, [1, 1, 3, 3]),
+    ];
+    for path in [DrawFlags::NONE, DrawFlags::DECAL] {
+        for (k, (scroll, flags, from)) in cases.into_iter().enumerate() {
+            params.uv_scroll = scroll;
+            params.flags = flags.with(path);
+            let mut seen = [Color::BLACK; 4];
+            let draw = ProbeDraw {
+                model: CARD,
+                at: &card,
+                params: &params,
+            };
+            if !probe_frames(renderer, &scene, &[draw], &quarters, &mut seen) {
+                return Ok(false);
+            }
+            if k == 0 {
+                still = seen;
+                if same(seen[0], seen[1]) || same(seen[0], seen[2]) {
+                    return Err("scroll: the card's quadrants look the same");
+                }
+                continue;
+            }
+            for (got, from) in seen.into_iter().zip(from) {
+                if !same(got, still[from]) {
+                    return Err(if k == 3 {
+                        "clamp: the texture did not stop at its edge"
+                    } else {
+                        "scroll: the texture is not half a repeat on"
+                    });
+                }
+            }
+        }
+    }
+
+    // The floor is dim, the mark is not.
+    scene.camera = Camera3 {
+        eye: Vec3::new(0.0, 0.0, -8.0),
+        ..Camera3::DEFAULT
+    };
+    let turn = 1.25;
+    let floor = Transform3 {
+        rotation: Vec3::new(turn, 0.0, 0.0),
+        scale: Vec3::new(7.0, 7.0, 1.0),
+        ..Transform3::default()
+    };
+    let mark = Transform3 {
+        scale: Vec3::new(2.3, 2.3, 1.0),
+        ..floor
+    };
+    let mut probes = [(0.0, 0.0); 16];
+    for (k, p) in probes.iter_mut().enumerate() {
+        // Off the seams between the quadrants.
+        let (x, y) = ((k % 4) as f32 * 0.55 - 0.85, (k / 4) as f32 * 0.55 - 0.85);
+        let at = Vec3::new(x, y * cos(turn), y * sin(turn));
+        let Some(at) = scene.camera.world_to_screen(at, screen) else {
+            return Err("decal: the mark projects behind the camera");
+        };
+        *p = (at.x, at.y);
+    }
+    let dim = flat_gray(40, Blend::Alpha);
+    params.uv_scroll = UvScroll::NONE;
+    params.flags = DrawFlags::DECAL;
+    let draw = |at, params| ProbeDraw {
+        model: CARD,
+        at,
+        params,
+    };
+    // In either order: the depth decides.
+    for draws in [
+        [draw(&mark, &params), draw(&floor, &dim)],
+        [draw(&floor, &dim), draw(&mark, &params)],
+    ] {
+        let mut seen = [Color::BLACK; 16];
+        probe_frames(renderer, &scene, &draws, &probes, &mut seen);
+        if !seen.into_iter().all(card_lit) {
+            return Err("decal: the floor shows through a mark in its plane");
+        }
     }
     Ok(true)
 }

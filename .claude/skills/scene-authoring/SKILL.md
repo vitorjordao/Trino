@@ -13,7 +13,7 @@ editor (and a running `TRINO_SCENE` player) reloads them live. Formats are docum
 |---|---|---|
 | `scenes/<name>.scene.ron` | — | entity tree + environment |
 | `prefabs/<name>.prefab.ron` | `prefabs/<name>` | reusable linked entity tree |
-| `assets/materials/<name>.material.ron` | `materials/<name>` | surface (tint, shading, emissive and its strength, metal, gloss, sides) |
+| `assets/materials/<name>.material.ron` | `materials/<name>` | surface (tint, shading, emissive and its strength, metal, gloss, sides, scroll, decal, wrap) |
 | `assets/shared/models/proxies/<name>.prim.ron` + manifest | `models/<name>` | fake object (see `add-asset`) |
 
 ## Scene (v3)
@@ -195,8 +195,9 @@ rules in mind:
   catches every shadow under it: give such entities a tight collider or no `receive`.
   `cargo xtask scene budget` prints each platform's `shadows:` line (casters, blobs,
   planar, mapped, over budget, receivers).
-- **Coplanar surfaces z-fight on the N64.** Keep decals and water several cm above the
-  ground (16-bit z); the showcase pond sits at 10 cm.
+- **Coplanar surfaces z-fight.** Give a mark's material `decal: true` (ADR 0066). Water can't
+  be a decal: keep it several cm above the ground (the N64's 16-bit z); the showcase pond sits
+  at 10 cm.
 - **Portal visibility:** a camera outside every cell sees everything. Nodes outside
   all cells (`NO_CELL`: walls, sky, exterior) always draw.
 - **Up to 64 cells** per scene. A cell's `groups` stream with it (see Asset groups above; up to 64

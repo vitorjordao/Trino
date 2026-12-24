@@ -11,6 +11,8 @@ use trino_core::{
 };
 #[allow(unused_imports)]
 use trino_core::physics::{Character, RampDir};
+#[allow(unused_imports)]
+use trino_core::lit::{Ambient, AmbientSh, LinearLight, LocalFalloff};
 
 pub const CLEAR: Color = Color::rgb(132, 178, 226);
 pub const CAMERA: Camera3 = Camera3 {
@@ -30,6 +32,8 @@ pub const LIGHT: Light = Light {
 };
 
 pub const AO: Option<AmbientOcclusion> = None;
+
+pub const LINEAR_LIGHT: Option<LinearLight> = None;
 
 pub const SHADOWS: Option<ShadowSettings> = None;
 

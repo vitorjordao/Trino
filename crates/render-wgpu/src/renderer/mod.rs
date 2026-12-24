@@ -5441,8 +5441,11 @@ impl PcRenderer {
                         // the surface (linear_tri.wgsl).
                         let t = rgba(l.tint);
                         v.color = [t[0], t[1], t[2], v.color[3]];
-                        v.tex[0] = u32::from_le_bytes([l.emissive.r, l.emissive.g, l.emissive.b, 0])
-                            as f32;
+                        // The detail layer's scale (≤ 16) keeps its byte.
+                        v.tex = [
+                            u16::from_le_bytes([l.emissive.r, l.emissive.g]),
+                            v.tex[1] & 255 | (l.emissive.b as u16) << 8,
+                        ];
                         v.set += if l.receives { 2048.0 } else { 0.0 };
                     }
                 }

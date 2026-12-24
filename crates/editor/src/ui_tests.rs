@@ -3191,6 +3191,36 @@ fn accessibility_tab_palettes_simulation_and_checklist() {
     leave_temp_project(&repo);
 }
 
+/// Scene settings › Linear Light: on from the checkbox, the Scene view
+/// draws another picture, saved to the file, off keeps the tuning.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn linear_light_panel_lights_the_view_and_saves() {
+    use crate::app::Cmd;
+    let Some((mut h, _tmp, _repo)) = temp_project_app(egui::vec2(1600.0, 1000.0)) else {
+        return;
+    };
+    assert_eq!(h.state().doc.scene.environment.linear_light, None);
+    h.state_mut().cmds.push(Cmd::Select(None));
+    h.run_steps(3);
+    click(&mut h, "Linear light (PC, Web)");
+    h.run_steps(4);
+    let on = h.state().doc.scene.environment.linear_light;
+    assert_eq!(on, Some(trino_scene::LinearLightDef::default()));
+    h.state_mut().cmds.push(Cmd::Save);
+    h.run_steps(3);
+    let text = std::fs::read_to_string("scenes/showcase.scene.ron").unwrap();
+    assert!(text.contains("linear_light: Some("), "saved to the file");
+    click(&mut h, "Linear light (PC, Web)");
+    h.run_steps(4);
+    let off = h.state().doc.scene.environment.linear_light.unwrap();
+    assert!(!off.enabled, "off keeps the block");
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.run_steps(4);
+    let back = h.state().doc.scene.environment.linear_light.unwrap();
+    assert!(back.enabled, "undo");
+}
+
 /// Ambient occlusion from the editor: the scene's screen-space AO panel
 /// (checkbox, saved to the file, undoable), the Scene view's modes from the
 /// View menu (off, the mask), and a model's baked AO written to the

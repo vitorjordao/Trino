@@ -72,6 +72,8 @@ struct LinOut {
     // rgb: the emissive, encoded; w: the set | light mask << 3 |
     // receives << 11.
     @location(5) @interpolate(flat) glow: vec4<f32>,
+    // What the vertex weighs the draw's surface layers with.
+    @location(6) weights: vec3<f32>,
 };
 
 const LIN_RECEIVES: u32 = 2048u;
@@ -130,7 +132,7 @@ fn linear_color(in: LinOut) -> vec4<f32> {
     // Sampled unconditionally: textureSample requires uniform control flow.
     let base = textureSample(t_sprite, s_sprite, in.uv.xy);
     let detail = textureSample(t_detail, s_detail, in.uv.xy * max(in.uv.z, 1.0));
-    let surf = layered(in.uv.xy, base);
+    let surf = layered(in.uv.xy, base, in.weights);
     let relief = layer_relief(in.normal, in.world, surf.w);
 
     let bits = u32(in.glow.w + 0.5);

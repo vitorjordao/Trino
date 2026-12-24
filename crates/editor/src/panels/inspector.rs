@@ -2226,6 +2226,21 @@ fn scene_settings(app: &mut App, ui: &mut egui::Ui) {
     theme::component(ui, "env-light", icon::SUN, c::WARN, "Light", |ui| {
         light_card(ui, &mut env.light)
     });
+    let linear_top = ui.cursor().min;
+    theme::component(
+        ui,
+        "env-linear-light",
+        icon::SUN_DIM,
+        c::TEXT_WEAK,
+        "Linear Light",
+        |ui| linear_light(ui, &mut env.linear_light, &env.light),
+    );
+    if app.inspect_focus.as_deref() == Some("linear-light") {
+        ui.scroll_to_rect(
+            egui::Rect::from_min_size(linear_top, Vec2::new(1.0, 1.0)),
+            Some(egui::Align::TOP),
+        );
+    }
     theme::component(ui, "env-fog", icon::CLOUD_FOG, c::TEXT_WEAK, "Fog", |ui| {
         let mut on = env.fog.is_some();
         if ui.checkbox(&mut on, "Distance fog (N64 classic)").changed() {
@@ -2479,6 +2494,141 @@ pub(crate) fn light_card(ui: &mut egui::Ui, light: &mut trino_scene::LightDef) {
         theme::prop(ui, "Rim color", |ui| {
             theme::color_rgb(ui, &mut light.rim_color)
         });
+    }
+}
+
+/// The scene's linear-light tier (`Environment::linear_light`, ADR 0065):
+/// what the PC and the Web light per pixel; the consoles keep the Light
+/// section's.
+pub(crate) fn linear_light(
+    ui: &mut egui::Ui,
+    linear: &mut Option<trino_scene::LinearLightDef>,
+    light: &trino_scene::LightDef,
+) {
+    use trino_scene::{LinearAmbientDef, LocalFalloffDef};
+    let mut on = linear.is_some_and(|l| l.enabled);
+    if ui
+        .checkbox(&mut on, "Linear light (PC, Web)")
+        .on_hover_text(
+            "Lights every pixel in linear light, and the shadow map takes only the \
+             sun's part. The N64 and the 3DS keep the Light section's look.",
+        )
+        .changed()
+    {
+        // Keep the tuning when turning it off.
+        match linear {
+            Some(l) => l.enabled = on,
+            None => *linear = Some(trino_scene::LinearLightDef::default()),
+        }
+    }
+    let Some(l) = linear.as_mut().filter(|l| l.enabled) else {
+        return;
+    };
+    let given = (1.0 - light.ambient).max(0.0);
+    theme::prop(ui, "Sun", |ui| {
+        let mut own = l.sun.is_some();
+        let r = ui
+            .checkbox(&mut own, "")
+            .on_hover_text("Its own strength; off: 1 − the Light section's ambient");
+        r.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, own, "Own sun strength")
+        });
+        if r.changed() {
+            l.sun = own.then_some(given);
+        }
+        if let Some(s) = &mut l.sun {
+            let r = ui.add(theme::slider(s, 0.0..=8.0));
+            crate::panels::audio::name_slider(&r, "Linear sun");
+        }
+    });
+    theme::prop(ui, "Ambient", |ui| {
+        let kind = match l.ambient {
+            LinearAmbientDef::Light => "The Light section's",
+            LinearAmbientDef::Trilight { .. } => "Three colors",
+            LinearAmbientDef::Sh(_) => "Harmonics",
+        };
+        egui::ComboBox::from_id_salt("linear-ambient")
+            .selected_text(kind)
+            .show_ui(ui, |ui| {
+                let is_light = l.ambient == LinearAmbientDef::Light;
+                if ui
+                    .selectable_label(is_light, "The Light section's")
+                    .clicked()
+                {
+                    l.ambient = LinearAmbientDef::Light;
+                }
+                let three = matches!(l.ambient, LinearAmbientDef::Trilight { .. });
+                if ui.selectable_label(three, "Three colors").clicked() && !three {
+                    let sky = light.ambient_color;
+                    let ground = light.ground_color.unwrap_or(sky);
+                    l.ambient = LinearAmbientDef::Trilight {
+                        sky,
+                        equator: core::array::from_fn(|i| {
+                            ((sky[i] as u16 + ground[i] as u16) / 2) as u8
+                        }),
+                        ground,
+                        intensity: light.ambient,
+                    };
+                }
+                // Harmonics come from a file (nine colors are no form).
+                if matches!(l.ambient, LinearAmbientDef::Sh(_)) {
+                    let _ = ui.selectable_label(true, "Harmonics");
+                }
+            });
+    });
+    match &mut l.ambient {
+        LinearAmbientDef::Trilight {
+            sky,
+            equator,
+            ground,
+            intensity,
+        } => {
+            theme::prop(ui, "Sky", |ui| theme::color_rgb(ui, sky));
+            theme::prop(ui, "Equator", |ui| theme::color_rgb(ui, equator));
+            theme::prop(ui, "Ground", |ui| theme::color_rgb(ui, ground));
+            theme::prop(ui, "Intensity", |ui| {
+                let r = ui.add(theme::slider(intensity, 0.0..=4.0));
+                crate::panels::audio::name_slider(&r, "Linear ambient intensity");
+            });
+        }
+        LinearAmbientDef::Sh(_) => {
+            ui.add(
+                egui::Label::new(
+                    RichText::new("Nine colors, edited in the scene file")
+                        .size(12.0)
+                        .color(c::TEXT_FAINT),
+                )
+                .wrap(),
+            );
+        }
+        LinearAmbientDef::Light => {}
+    }
+    theme::prop(ui, "Falloff", |ui| {
+        let name = |k: LocalFalloffDef| match k {
+            LocalFalloffDef::Smooth => "Smooth (every tier's)",
+            LocalFalloffDef::InverseSquare => "Inverse square",
+        };
+        egui::ComboBox::from_id_salt("linear-falloff")
+            .selected_text(name(l.falloff))
+            .show_ui(ui, |ui| {
+                for k in [LocalFalloffDef::Smooth, LocalFalloffDef::InverseSquare] {
+                    ui.selectable_value(&mut l.falloff, k, name(k));
+                }
+            })
+            .response
+            .on_hover_text("How local lights fade with distance");
+    });
+    theme::prop(ui, "Diffuse", |ui| {
+        ui.add(theme::slider(&mut l.diffuse, 0.0..=1.0))
+            .on_hover_text("Multiplies every surface's color");
+    });
+    theme::prop(ui, "Shadow", |ui| {
+        let r = ui.add(theme::slider(&mut l.shadow_strength, 0.0..=1.0));
+        crate::panels::audio::name_slider(&r, "Linear shadow strength");
+        r.on_hover_text("How much of the sun its shadow takes (needs Shadows on)");
+    });
+    if ui.small_button("Reset to defaults").clicked() {
+        *l = trino_scene::LinearLightDef::default();
     }
 }
 
@@ -3138,6 +3288,7 @@ pub(crate) fn scene_post(
             TonemapDef::Reinhard => "Reinhard",
             TonemapDef::Aces => "ACES (filmic)",
             TonemapDef::AgX => "AgX",
+            TonemapDef::Neutral => "Neutral (Khronos PBR)",
         };
         egui::ComboBox::from_id_salt("post-tonemap")
             .selected_text(name(p.tonemap))
@@ -3599,6 +3750,19 @@ fn shadow_component(
                 "Blob and planar shadows land on the top of its collider (else its \
              model's bounds): a floor, a table, a platform",
             );
+    });
+    theme::prop(ui, "Sun shadow", |ui| {
+        let mut lands = !sh.unshadowed;
+        if ui
+            .checkbox(&mut lands, "darkens it")
+            .on_hover_text(
+                "Under Linear Light: whether the sun's shadow map darkens this model. \
+                 The other tiers ignore it.",
+            )
+            .changed()
+        {
+            sh.unshadowed = !lands;
+        }
     });
     // What each tier draws for it.
     let blob = if sh.radius > 0.0 {

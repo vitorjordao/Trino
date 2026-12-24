@@ -17,5 +17,6 @@ fn vs_mesh_linear(v: MeshIn, inst: InstIn) -> LinOut {
     );
     // The set (3 bits), the light mask (8) and whether it receives (1).
     out.glow = vec4<f32>(vec3<f32>(unpack(inst.misc.y).rgb) / 255.0, f32((flags >> 16u) & 4095u));
+    out.weights = m.out.weights;
     return out;
 }

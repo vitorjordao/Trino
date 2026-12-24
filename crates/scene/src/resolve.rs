@@ -652,6 +652,7 @@ fn visit(
         }
         if let Some(s) = &e.shadow {
             params.shadow = s.core();
+            params.no_shadow_receive = s.unshadowed;
         }
         (m.model_id(), m.path.clone())
     });

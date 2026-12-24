@@ -36,6 +36,7 @@ exists? [FEATURES.md](FEATURES.md).
 | 2D cut to a rectangle (a list, a minimap, a portrait) | `set_scissor`, nested with `Rect::intersection` of `scissor()` | PC and Web; `Caps::scissor` says where |
 | a slanted panel, a speech bubble tail, a radial gauge | `draw_triangles_2d` with a list of `Vertex2d` | screen space in paint order with the other 2D; PC and Web (`Caps::triangles_2d`) |
 | a menu with focus, pad/mouse/touch, translations | a `ui/<name>.ui.ron` screen with `ScreenBlob` + `Ui<N>` | laid out per target (safe area, 3DS touch screen), checked by `ui check` |
+| a smooth card or icon, turned or at a size other than its own | `SpriteParams::filter: TexFilter::Bilinear` | PC and Web; stays inside `region`. Leave one transparent texel, in the shape's color, around it inside the region: the quad's own edge is a hard cut |
 | a 3D object | `draw_model` with `ModelParams` | the core's T&L and each platform's hardware path; a surface is data |
 | one object placed by a matrix (a hierarchy) | `draw_model_matrix` | parents multiply matrices; no per-part `Transform3` |
 | a crowd of the same mesh | `draw_model_instances` (`_with` for palettes) | one instanced call on the PC and the Web, a loop elsewhere, no backend code |

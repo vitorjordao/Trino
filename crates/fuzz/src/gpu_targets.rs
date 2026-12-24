@@ -18,8 +18,8 @@ use std::cell::RefCell;
 
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT, Mesh};
 use trino_core::{
-    Color, FontId, Material, ModelId, ModelParams, Renderer, SpriteId, SpriteParams, TextParams,
-    Transform3, Vec2, Vec3,
+    Color, FontId, Material, ModelId, ModelParams, Renderer, SpriteId, SpriteParams, TexFilter,
+    TextParams, Transform3, Vec2, Vec3,
 };
 use trino_platform_pc::{CompressedFormat, PcRenderer, SimProfile};
 
@@ -248,6 +248,7 @@ fn frame(r: &mut PcRenderer, up: &Uploaded, salt: u8) {
     let params = SpriteParams {
         scale: Vec2::new(1.0 + f32::from(salt % 4), 1.0),
         rotation: f32::from(salt) * 0.1,
+        filter: [TexFilter::Default, TexFilter::Bilinear][usize::from(salt % 2)],
         ..SpriteParams::default()
     };
     let mut x = 0.0;

@@ -647,9 +647,10 @@ since #122.
 - **Additive blending (2026-11-23, ADR 0043 §2, Bongo-Kart #179):** `ModelParams::blend`
   (`Blend::Alpha` default, `Blend::Add` = `dst + src·a`, depth tested, never written;
   water ignores it), `blend: Add` in materials, TSCN's reserved surface byte. Additive
-  draws leave the RSP, the PICA200 and the PC's GPU T&L (`PcGpuReject::Additive`) and the
-  N64 memo; their CPU triangles take each target's mode: PC/Web three scene pipelines
-  sorted among the blended triangles, N64 a bucket with `RDPQ_BLENDER_ADDITIVE`
+  draws leave the RSP, the PICA200 and the N64 memo; the PC/Web GPU T&L takes them
+  (`MeshPass::Add`, #226, ADR 0016 §14): one pass per copy, sorted back to front with the
+  translucent copies and the blended CPU triangles. CPU triangles take each target's mode:
+  PC/Web three scene pipelines sorted among the blended triangles, N64 a bucket with `RDPQ_BLENDER_ADDITIVE`
   (`trino_3d_additive`; the RDP wraps a sum past white: keep it dim), 3DS a bucket with
   `GPU_BLEND_ADD`. Tests: `crates/platform-pc/tests/additive.rs`, `crates/core/tests/
   blend.rs`, the `additive` step.

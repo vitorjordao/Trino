@@ -360,12 +360,26 @@ like any master):
     emissive_strength: 4.0,       // optional, 0..15.9: × emissive, past white (PC and Web)
     metal: 200,                   // optional, 0..255: colored highlights, less diffuse (PC and Web)
     gloss: 120,                   // optional: the highlights themselves
+    uv_scroll: (0.0, 0.5),        // optional: repeats per second (±32) on set_water's clock
+    decal: true,                  // optional: lies in another surface's plane, covers it
+    wrap: Clamp,                  // optional: Repeat (default) | Clamp at the edges
 )
 ```
 
 An emissive only blooms when it passes the bloom's threshold in linear light: white is 1.0, so
 a threshold of 1.0 needs `emissive_strength` above 1 (2 of white is about 5 in linear light).
 A metal without `gloss` is only darker.
+
+`uv_scroll`, `decal` and `wrap` work on every target (ADR 0066), not on water:
+
+- **The scroll stands still without a clock.** The game calls `set_water(time, &[])` every frame
+  even with no water in it. It moves the whole draw: a submesh's material cannot scroll alone.
+- **A decal is two triangles in the surface's own plane**, not lifted. It hides whatever is
+  thinner than its shift in front of it (5 cm at 1 m and 80 cm at 10 m on the N64, 2 cm on the
+  PC), and it leaves the RSP and the PICA200 for the CPU T&L: about 0.47 ms each on the N64, so
+  keep to 8 in view at 60 fps, 16 at 30; marks that share a texture go in one mesh (ADR 0066 §3).
+- **Clamp** a picture that fills its quad; UVs past 0..1 then smear its edge texel. Not with
+  `uv_scroll` (`scene check` says so).
 
 **Water** (ADR 0015): add `water: Some((flow_speed: (0.0, -0.3), detail_flow: (0.04, -0.55),
 wave_amplitude: 0.04, wave_frequency: 0.55, ripple_responsiveness: 1.0))` (every field

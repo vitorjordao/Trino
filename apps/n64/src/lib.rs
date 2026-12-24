@@ -267,6 +267,27 @@ mod n64 {
         true
     }
 
+    /// The heap's room at its tightest over the whole self-test (GitHub
+    /// #186). The self-test's own code is taken from the heap: on the 4 MB
+    /// console a step more once ran it out of memory in the middle of the
+    /// palette meshes, on a layout of code no other machine had. Say how near
+    /// that is, and fail here, by name, before it is.
+    #[inline(never)]
+    fn check_slack() -> bool {
+        const SLACK: u32 = 32 * 1024;
+        let low = runtime::heap_low();
+        runtime::log(&format!(
+            "TRINO_HEAP:slack={low} of {SLACK} at the least, over the whole self-test\n"
+        ));
+        if low < SLACK {
+            runtime::log(&format!(
+                "TRINO_TEST_FAIL:heap: {low} bytes were left at the tightest, under {SLACK} \
+                 (give back what a step no longer needs: `forget_meshes` in micro.rs)\n"
+            ));
+        }
+        low >= SLACK
+    }
+
     // Steps 0b–0d share one ShowcaseGame (~25 KB), boxed once and reset in
     // place by each step: libdragon's main stack is 64 KB, and a game built
     // by value per step (constructor frame + the caller's slot) stacked
@@ -1001,6 +1022,15 @@ mod n64 {
                         renderer.batch_bytes(),
                         renderer.trims()
                     ));
+                    // That batch (100 KB) was the micro scenes' alone, and the
+                    // river's copy needs 47 KB in one piece (GitHub #186).
+                    renderer.trim_buffers();
+                    runtime::log(&format!(
+                        "TRINO_HEAP:top={} low={} batch={} before the water scenes\n",
+                        runtime::heap_top_free(),
+                        runtime::heap_low(),
+                        renderer.batch_bytes()
+                    ));
                     // 7) Water (ADR 0015): the showcase's river under its
                     // scene camera, the hero wading in (gated like the
                     // castle64 scenes; the river's own line is `models/river`).
@@ -1025,7 +1055,9 @@ mod n64 {
                         // last, since the voice channels it plays on keep
                         // their sample buffers.
                         audio_control(renderer, audio);
-                        runtime::log("TRINO_TEST_PASS\n");
+                        if check_slack() {
+                            runtime::log("TRINO_TEST_PASS\n");
+                        }
                     }
                 }
             }

@@ -568,7 +568,10 @@ Physics is core code: every target runs the same bits.
 - **The base N64's heap.** The players, replay and host code is ~45 KB of every N64
   image, which the 4 MB console pays from its heap. Without the Expansion Pak the draw
   memo has 768 slots instead of 1 024 (−78 KB), which leaves the self-test's peak
-  213 KB under the RAM (gate: 128 KB). `TRINO_HEAP … top=` shows the top free block.
+  213 KB under the RAM (gate: 128 KB). `TRINO_HEAP … top=` shows the top free block. The self-test also
+  prints the least room its heap had at any allocation (`TRINO_HEAP:slack=`, `runtime::heap_low`)
+  and fails under 32 KB (32,768 bytes): CI's ROM had 40,960 bytes in December 2026, 8 KB to spare. What a feature adds to every image, used or not,
+  is written in its ADR: scroll, decals and clamp are 2.1 KB of a game's ROM (ADR 0066).
 
 ## Traces on each platform (ADR 0030)
 

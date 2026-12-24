@@ -14,13 +14,14 @@ use trino_core::memo::{self, MemoKey, MemoSlot, words_eq};
 use trino_core::perf::RenderProfile;
 use trino_core::render3d::{
     Camera3, DEFAULT_LIGHT, Light, MAX_JOINTS, Mesh, MeshLayout, Ring, RspDraw, RspPan, RspPart,
-    ScreenTri, TexBind, TnlContext, TnlScratch, TnlStats, WaterRsp, face_normal, flat_normal,
-    flat_ratios, painter_index, painter_key, ring_on_rsp, ripple_over_surface, rsp_band, rsp_color,
-    rsp_color_terms, rsp_eligible_mv, rsp_hull_inside, rsp_mesh_supported, rsp_palette,
-    rsp_part_bounds, rsp_rigid_check, rsp_rigid_draws, rsp_water_margin, rsp_water_mesh_check,
-    water_plane, water_rings_with, water_rsp, water_rsp_frame, water_vertex,
+    ScreenTri, TexBind, TexWrap, TnlContext, TnlScratch, TnlStats, WaterRsp, face_normal,
+    flat_normal, flat_ratios, painter_index, painter_key, ring_on_rsp, ripple_over_surface,
+    rsp_band, rsp_color, rsp_color_terms, rsp_eligible_mv, rsp_hull_inside, rsp_mesh_supported,
+    rsp_palette, rsp_part_bounds, rsp_rigid_check, rsp_rigid_draws, rsp_water_margin,
+    rsp_water_mesh_check, water_plane, water_rings_with, water_rsp, water_rsp_frame, water_vertex,
 };
 use trino_core::shadow::{self as sh, BLOB_TEXTURE_SIZE, ShadowPlan};
+use trino_core::surface::{place, uv_shift};
 use trino_core::text::{BitmapFont, GlyphIndex};
 use trino_core::{
     BillboardParams, Blend, Caps, Color, FontId, FrameStats, LightList, LocalLight, MAX_RIPPLES,
@@ -812,7 +813,8 @@ impl N64Renderer {
             if bound != Some(tex) {
                 match sprite {
                     Some((entry, t)) => {
-                        let flags = t.clamp as u32 | ((t.filter == TexFilter::Point) as u32) << 1;
+                        let flags =
+                            wrap_flags(t.wrap) | ((t.filter == TexFilter::Point) as u32) << 1;
                         unsafe {
                             ffi::trino_3d_texture_ex(entry.ptr, core::ptr::null_mut(), flags)
                         };
@@ -1024,7 +1026,7 @@ impl N64Renderer {
                             let detail = t
                                 .detail
                                 .and_then(|d| self.sprites.get(&d.sprite.0).map(|e| (e.ptr, d)));
-                            let flags = t.clamp as u32
+                            let flags = wrap_flags(t.wrap)
                                 | ((t.filter == TexFilter::Point) as u32) << 1
                                 | detail.map_or(0, |(_, d)| (d.scale_log2 as u32) << 4);
                             let dptr = detail.map_or(core::ptr::null_mut(), |(p, _)| p);
@@ -1654,6 +1656,22 @@ fn emit_tri_tex(tri: &ScreenTri) {
     unsafe { ffi::trino_tri_tex(v.as_ptr()) }
 }
 
+/// `trino_3d_texture_ex`'s addressing bits: bit 0 clamps and cuts at half
+/// alpha (billboards), bit 2 only clamps.
+fn wrap_flags(w: TexWrap) -> u32 {
+    (w == TexWrap::Cutout) as u32 | ((w == TexWrap::Clamp) as u32) << 2
+}
+
+/// The texels a draw's scroll has moved its texture at `time`. Out of line
+/// and small: every textured draw's code passes here, few of them scroll,
+/// and what the image grows by is the heap's (GitHub #186).
+#[inline(never)]
+#[cfg_attr(target_os = "none", optimize(size))]
+fn scroll_texels(params: &ModelParams, time: f32, size: [f32; 2]) -> [f32; 2] {
+    let [u, v] = uv_shift(params.uv_scroll.offset(time));
+    [u * size[0], v * size[1]]
+}
+
 impl N64Renderer {
     /// Queue one RSP draw command. Streaming: hand the overlay a chunk as
     /// soon as it is full (and the batch holds no CPU triangles), so the
@@ -1811,12 +1829,13 @@ impl N64Renderer {
             if let Some((id, size)) = tex {
                 let b = TexBind::model(id, params, self.tex_filter);
                 let detail = b.detail.filter(|d| self.sprites.contains_key(&d.sprite.0));
-                let flags = b.clamp as u32
+                let flags = wrap_flags(b.wrap)
                     | ((b.filter == TexFilter::Point) as u32) << 1
                     | detail.map_or(0, |d| (d.scale_log2 as u32) << 4);
                 let bind = [id, detail.map_or(0, |d| d.sprite.0), flags];
                 let c = rsp_color_terms(&self.tnl_ctx, params);
-                let entry = rsp::tex_entry(&c, &mv, size, [0.0, 0.0], bind);
+                let shift = scroll_texels(params, self.water_state.time, size);
+                let entry = rsp::tex_entry(&c, &mv, size, shift, bind);
                 let mut words = words;
                 words[0] |= rsp::TEXTURED;
                 // Recolored slots (never remembered: `MemoKey` refuses a
@@ -1916,6 +1935,10 @@ impl N64Renderer {
             &mut |tri| pending.push(tri),
         );
         tnl_zone.end();
+        if !params.uv_scroll.is_none() || params.flags.decal() {
+            let offset = params.uv_scroll.offset(self.water_state.time);
+            place(&self.caps, params, offset, &mut self.pending_tris[before..]);
+        }
         self.frame_stats.tnl.add(&tnl);
         if let Some(p) = &mut self.profile {
             p.record_model(model, now_us().wrapping_sub(t0), &tnl);

@@ -19,7 +19,9 @@ use trino_core::render3d::{
     MeshLayout, ScreenTri, SurfaceScratch, TnlContext, TnlScratch, TnlStats, tessellate_surface,
     tessellate_with,
 };
-use trino_core::{Color, EmissiveStrength, Mat34, Mesh, ModelParams, Shading, surface, trace};
+use trino_core::{
+    Caps, Color, EmissiveStrength, Mat34, Mesh, ModelParams, Shading, surface, trace,
+};
 
 use super::batch::TexKey;
 use super::{LinearTri, NO_SURFACE, SurfTri};
@@ -67,6 +69,8 @@ pub struct CpuJob {
     /// (`SurfaceLayers::vertex_weights`): the mesh is drawn white and its
     /// colors come out in [`ChunkOut::paint`].
     pub painted: bool,
+    /// How far the draw's texture has scrolled (`UvScroll::offset`).
+    pub offset: [u16; 2],
 }
 
 /// What the emissive of a triangle's draw adds to each corner's color when
@@ -117,7 +121,9 @@ pub struct ChunkOut {
 
 /// Tessellate `jobs` with up to `threads` workers; the chunks come back in
 /// job order. `pool` grows to one scratch per worker.
+#[allow(clippy::too_many_arguments)]
 pub fn run(
+    caps: &Caps,
     meshes: &HashMap<u32, (Vec<u8>, MeshLayout)>,
     ctxs: &[TnlContext],
     poses: &[AnimPose],
@@ -136,7 +142,15 @@ pub fn run(
         pool.push(Scratch::new());
     }
     if workers == 1 {
-        return vec![run_chunk(meshes, ctxs, poses, cache, jobs, &mut pool[0])];
+        return vec![run_chunk(
+            caps,
+            meshes,
+            ctxs,
+            poses,
+            cache,
+            jobs,
+            &mut pool[0],
+        )];
     }
     let chunks = split(jobs, workers, total);
     std::thread::scope(|s| {
@@ -151,7 +165,7 @@ pub fn run(
                     let _lane =
                         trace::bind_thread(trace::track::on(trace::track::WORKER, i as u8 + 1));
                     trino_core::zone!("tnl chunk");
-                    run_chunk(meshes, ctxs, poses, cache, part, scratch)
+                    run_chunk(caps, meshes, ctxs, poses, cache, part, scratch)
                 })
             })
             .collect();
@@ -183,6 +197,7 @@ fn split(jobs: &[CpuJob], workers: usize, total: u32) -> Vec<std::ops::Range<usi
 }
 
 fn run_chunk(
+    caps: &Caps,
     meshes: &HashMap<u32, (Vec<u8>, MeshLayout)>,
     ctxs: &[TnlContext],
     poses: &[AnimPose],
@@ -195,6 +210,9 @@ fn run_chunk(
         let before = out.tris.len();
         let t0 = web_time::Instant::now();
         let stats = run_job(meshes, ctxs, poses, cache, job, scratch, &mut out);
+        if !matches!(job.kind, JobKind::Ready(_)) {
+            surface::place(caps, &job.params, job.offset, &mut out.tris[before..]);
+        }
         if out.glow.len() > before {
             // A draw out of the fog has one glow for all its triangles.
             let one = out.glow[before];
@@ -498,6 +516,7 @@ mod tests {
                     texture: None,
                     tris,
                     painted: false,
+                    offset: [0, 0],
                 }
             })
             .collect();
@@ -511,15 +530,42 @@ mod tests {
             (tris, per_job)
         };
         let mut pool = Vec::new();
-        let serial = flat(run(&meshes, &ctxs, &[], &[], &jobs, &mut pool, 1));
+        let serial = flat(run(
+            &Caps::PC,
+            &meshes,
+            &ctxs,
+            &[],
+            &[],
+            &jobs,
+            &mut pool,
+            1,
+        ));
         assert!(serial.0.len() > 10_000, "a real workload");
         for threads in [2, 3, 8, 64] {
-            let chunks = run(&meshes, &ctxs, &[], &[], &jobs, &mut pool, threads);
+            let chunks = run(
+                &Caps::PC,
+                &meshes,
+                &ctxs,
+                &[],
+                &[],
+                &jobs,
+                &mut pool,
+                threads,
+            );
             assert_eq!(chunks.len(), threads.min(jobs.len()), "{threads} workers");
             assert_eq!(flat(chunks), serial, "{threads} workers");
         }
         // A small batch stays on one thread.
-        let small = run(&meshes, &ctxs, &[], &[], &jobs[..1], &mut pool, 8);
+        let small = run(
+            &Caps::PC,
+            &meshes,
+            &ctxs,
+            &[],
+            &[],
+            &jobs[..1],
+            &mut pool,
+            8,
+        );
         assert_eq!(small.len(), 1);
     }
 
@@ -534,6 +580,7 @@ mod tests {
             texture: None,
             tris,
             painted: false,
+            offset: [0, 0],
         };
         let jobs: Vec<CpuJob> = [900, 10, 10, 10, 500, 500, 2000, 1, 1]
             .into_iter()

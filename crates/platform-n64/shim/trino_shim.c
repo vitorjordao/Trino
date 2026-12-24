@@ -555,6 +555,25 @@ uint32_t trino_heap_trim(void)
     return (uint32_t)malloc_trim(0);
 }
 
+// The least the heap ever had left past its end (what sbrk still could hand
+// out), noted at every allocation of Rust's: `top` between two steps says
+// nothing of what a step held at once, and this is what an image that grew
+// takes away.
+static uint32_t trino_heap_least = UINT32_MAX;
+
+static void trino_heap_note_room(void)
+{
+    extern char *__heap_end;
+    extern char *__heap_top;
+    uint32_t room = (uint32_t)(__heap_top - __heap_end);
+    if (room < trino_heap_least) trino_heap_least = room;
+}
+
+uint32_t trino_heap_low(void)
+{
+    return trino_heap_least;
+}
+
 // The global allocator's memalign, with one retry after giving the free top
 // chunk back (see trino_heap_trim): a block bigger than either the top chunk
 // or the sbrk room, but not their sum, then fits. Out of line here, so each
@@ -562,8 +581,11 @@ uint32_t trino_heap_trim(void)
 void *trino_memalign(size_t align, size_t size)
 {
     void *p = memalign(align, size);
-    if (!p && malloc_trim(0))
+    trino_heap_note_room();
+    if (!p && malloc_trim(0)) {
         p = memalign(align, size);
+        trino_heap_note_room();
+    }
     return p;
 }
 
@@ -678,7 +700,8 @@ static void trino_t3_texture_mode(int detail, uint32_t flags)
 }
 
 // Textured 3D with a filter and an optional detail layer (see ffi.rs):
-// flags bit 0 clamp, bit 1 point filter, bits 4..7 the detail's repeats
+// flags bit 0 clamp and half-alpha cutout, bit 1 point filter, bit 2 clamp
+// alone, bits 4..7 the detail's repeats
 // per base repeat (log2). The detail tile reads the same texture
 // coordinates as TILE0, shifted so it tiles 2^n times per base repeat
 // whatever the two sizes; the 2-cycle combiner multiplies it in:
@@ -687,7 +710,7 @@ static __attribute__((noinline)) uint32_t trino_3d_texture_ex_body(void* sprite,
 {
     sprite_t* sp = (sprite_t*)sprite;
     sprite_t* dt = (sprite_t*)detail;
-    uint32_t clamp = flags & 1;
+    uint32_t clamp = flags & 5;
     int shift = (flags >> 4) & 15;
     if (dt) {
         int a = trino_tmem_bytes(sp), b = trino_tmem_bytes(dt);

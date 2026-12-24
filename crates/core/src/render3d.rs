@@ -2586,6 +2586,9 @@ pub enum RspReject {
     /// `NEAR_PLANE * 0x7FFF` into its z-buffer constant, so the CPU T&L
     /// draws everything under such a camera.
     CustomNear,
+    /// A decal ([`crate::DrawFlags::DECAL`]): the CPU T&L moves its depth
+    /// toward the camera by its slope on screen; the overlay has no bias.
+    Decal,
 }
 
 impl RspReject {
@@ -2616,6 +2619,7 @@ impl RspReject {
             RspReject::LightTerms => "sky/ground or rim light",
             RspReject::Water => "water surface",
             RspReject::CustomNear => "custom near plane",
+            RspReject::Decal => "decal",
         }
     }
 }
@@ -2896,6 +2900,9 @@ pub fn rsp_check_mv(
     }
     if params.tint.a < 255 || params.blend != crate::render::Blend::Alpha {
         return Err(RspReject::Translucent);
+    }
+    if params.flags.decal() {
+        return Err(RspReject::Decal);
     }
     let (c, r) = mesh.bounds().ok_or(RspReject::NoBounds)?;
     let c = mv.transform_point(c);
@@ -3336,6 +3343,9 @@ pub fn rsp_rigid_draws(
     }
     if params.tint.a < 255 || params.blend != crate::render::Blend::Alpha {
         return Err(RspReject::Translucent);
+    }
+    if params.flags.decal() {
+        return Err(RspReject::Decal);
     }
     if params.texture.is_some() {
         return Err(RspReject::Textured);
@@ -4587,13 +4597,26 @@ fn tessellate_joints<const SKINNED: bool, const SMOOTH: bool, const WIDE: bool>(
     stats
 }
 
+/// What a texture does past its edges in a batch (backend helper).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum TexWrap {
+    /// Tiles: a model's draw.
+    #[default]
+    Repeat,
+    /// Stops at the edge texel ([`crate::DrawFlags::CLAMP`]).
+    Clamp,
+    /// A billboard: stops at the edge, and a texel less than half opaque is
+    /// not drawn where the target cuts sprites out.
+    Cutout,
+}
+
 /// What a backend's batch triangles sample (backend helper): the sprite,
-/// tiled (models) or clamped (billboards), its filter already resolved
+/// tiled or clamped ([`TexWrap`]), its filter already resolved
 /// (never [`TexFilter::Default`]) and the detail layer of the draw.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct TexBind {
     pub id: u32,
-    pub clamp: bool,
+    pub wrap: TexWrap,
     pub filter: TexFilter,
     pub detail: Option<DetailTexture>,
     /// A water draw's detail-layer scroll, in 1/65536 of its repeat (u, v)
@@ -4608,7 +4631,11 @@ impl TexBind {
     pub fn model(id: u32, params: &ModelParams, default: TexFilter) -> TexBind {
         TexBind {
             id,
-            clamp: false,
+            wrap: if params.flags.clamp() && params.water.is_none() {
+                TexWrap::Clamp
+            } else {
+                TexWrap::Repeat
+            },
             filter: match params.filter {
                 TexFilter::Default => default,
                 f => f,
@@ -4622,7 +4649,7 @@ impl TexBind {
     pub fn billboard(id: u32, default: TexFilter) -> TexBind {
         TexBind {
             id,
-            clamp: true,
+            wrap: TexWrap::Cutout,
             filter: default,
             detail: None,
             water: None,
@@ -4648,7 +4675,7 @@ impl TexBind {
         let d = self.detail.map_or(0, |d| {
             (d.sprite.0 as u64 & 0x00FF_FFFF) << 4 | d.scale_log2 as u64
         });
-        ((self.id as u64) << 32 | d << 3 | (self.filter as u64) << 1 | self.clamp as u64) + 1
+        ((self.id as u64) << 32 | d << 4 | (self.filter as u64) << 2 | self.wrap as u64) + 1
     }
 }
 
@@ -5191,6 +5218,17 @@ pub(crate) mod tests {
                 cull_back: true,
             },
         }; MAX_JOINTS];
+        // A decal's parts need the CPU's depth shift: none on the RSP, by the
+        // draw's own rule and by the plan.
+        let decal = ModelParams {
+            flags: crate::DrawFlags::DECAL,
+            ..slid
+        };
+        assert_eq!(
+            rsp_rigid_draws(&ctx, &rigid, &id, &decal, &joints, &bounds, &mut out),
+            Err(RspReject::Decal)
+        );
+        assert_eq!(rsp_plan(&ctx, &rigid, &id, &decal), Err(RspReject::Decal));
         let n = rsp_rigid_draws(&ctx, &rigid, &id, &slid, &joints, &bounds, &mut out).unwrap();
         assert_eq!(n, 2);
         assert!(

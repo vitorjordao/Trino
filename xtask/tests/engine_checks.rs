@@ -330,6 +330,27 @@ fn the_additive_step_adds_on_every_profile() {
     }
 }
 
+/// The `scroll clamp decal` step (issue #186) on the native profile (both
+/// T&L paths) and each console profile.
+#[test]
+fn the_scroll_clamp_decal_step_holds_on_every_profile() {
+    use castle64::selftest::scroll_clamp_decal;
+    let save_dir = tempfile::tempdir().unwrap();
+    for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
+        let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        for gpu in [true, false] {
+            renderer.set_hw_tnl(gpu);
+            assert_eq!(
+                scroll_clamp_decal(&mut renderer),
+                Ok(true),
+                "{profile:?}, GPU path {gpu}"
+            );
+        }
+    }
+}
+
 /// The `camera` step (issue #193) on the native profile (both T&L paths)
 /// and each console profile: a 2 degree roll tilts a bar to where
 /// `world_to_screen` puts its ends, a card stops at its projected edges,

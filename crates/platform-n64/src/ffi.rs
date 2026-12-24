@@ -102,6 +102,8 @@ unsafe extern "C" {
     /// Heap bytes in use / in total (libdragon `sys_get_heap_stats`).
     pub fn trino_heap_used() -> u32;
     pub fn trino_heap_top_free() -> u32;
+    /// The least [`trino_heap_top_free`]'s sbrk room ever was.
+    pub fn trino_heap_low() -> u32;
     pub fn trino_heap_trim() -> u32;
     pub fn trino_memalign(align: usize, size: usize) -> *mut core::ffi::c_void;
     pub fn trino_heap_total() -> u32;
@@ -115,8 +117,8 @@ unsafe extern "C" {
     /// half-alpha cutout); 0: tiled.
     pub fn trino_3d_texture(sprite: *mut c_void, clamp: u32);
     /// `trino_3d_texture` with options: `flags` bit 0 clamp, bit 1 point
-    /// filter, bits 4..8 the detail layer's scale (log2). `detail` (may be
-    /// null) is multiplied over the texture by the 2-cycle combiner from
+    /// filter, bit 2 clamp without the half-alpha cutout, bits 4..8 the
+    /// detail layer's scale (log2). `detail` (may be null) is multiplied over the texture by the 2-cycle combiner from
     /// TILE1; a pair that doesn't fit TMEM draws without it. Returns 1 when
     /// the detail is on.
     pub fn trino_3d_texture_ex(sprite: *mut c_void, detail: *mut c_void, flags: u32) -> u32;

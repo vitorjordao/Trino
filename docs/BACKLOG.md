@@ -159,8 +159,10 @@ shipping a 3D game first**, then by cost:
      needed 10 cm.
    - Workaround that works today: draw the world at a smaller scale (1/128 gives about 1 cm per depth step at 40–60 m). A per-camera depth near would
      make it unnecessary.
-   - Either raise the near plane per scene, or add a material `decal` flag mapping to
-     `Z_MODE_DECAL` on N64 (and a depth bias on PC/3DS).
+   - ~~A material `decal` flag~~: **done** (issue #186, ADR 0066) on every target, by moving
+     the mark a few depth steps and its slope on the CPU T&L.
+   - Open: a nearer precision for the rest of the scene (a near plane per scene), and
+     `Z_MODE_DECAL` on the RSP path, for marks with many triangles.
 6. **RDP antialiasing + the VI AA/divot stage** (M).
    - With rdpq AA enabled, partial coverage reaches the VI. The `AA_DEDITHER` filter
      already set in the shim would then antialias edges and run the divot filter.
@@ -346,7 +348,7 @@ shipping a 3D game first**, then by cost:
 | Item | Evidence |
 |---|---|
 | `Renderer::set_linear_light`, `trino_core::lit` (three ambients, two falloffs, `shade_linear`) | `core/tests/linear_light.rs`: sums worked out by hand |
-| Both T&L paths per pixel; the shadow map takes the sun's part only; `ModelParams::no_shadow_receive` | `platform-pc/tests/linear_light.rs`: within 1/255 of the core; without the call, byte for byte the old frame |
+| Both T&L paths per pixel; the shadow map takes the sun's part only; `DrawFlags::NO_SHADOW_RECEIVE` | `platform-pc/tests/linear_light.rs`: within 1/255 of the core; without the call, byte for byte the old frame |
 | `Tonemap::Neutral` (Khronos PBR Neutral) | `core/src/post.rs`'s table; `platform-pc/tests/post.rs` holds the shader to the core |
 | Scenes `linear_light` and `unshadowed`, codegen, scene settings › Linear Light | `scene/tests/linear_light.rs`, `editor/src/ui_tests.rs` |
 

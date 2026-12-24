@@ -9,6 +9,7 @@
 //! | props, with or without turned boxes | v11: v10's layout plus the props pointer |
 //! | a surface per submesh on some node | v12: v11's layout plus the surfaces pointer |
 //! | an emissive strength or a metal on some draw | v13: v12's layout |
+//! | a decal, a clamped or a scrolling texture on some draw | v14: v12's layout |
 //!
 //! Rung 1 is pinned by `no_props_golden.rs` (bytes from `main`). Rung 2 is
 //! pinned here against bytes written by the physics 2.2 writer
@@ -20,7 +21,7 @@ use trino_core::physics::BakedPhysics;
 use trino_core::scene::SceneError;
 use trino_core::scene::{
     TSCN_BASE_VERSION, TSCN_ENV_BYTES, TSCN_HEADER, TSCN_MATERIAL_VERSION, TSCN_PROPS_VERSION,
-    TSCN_SURFACES_VERSION, TSCN_VERSION, TscnView,
+    TSCN_SURFACES_VERSION, TSCN_TEXTURE_VERSION, TSCN_VERSION, TscnView,
 };
 use trino_scene::{
     ColliderComponent, Entity, Library, ModelComponent, PropValue, PropsComponent, Scene, ShapeDef,
@@ -89,9 +90,23 @@ fn metal(mut s: Scene) -> Scene {
 }
 
 fn bake_metal(s: &Scene) -> Vec<u8> {
+    bake_steel(s, false)
+}
+
+/// The metal clamps its texture too.
+fn bake_poster(s: &Scene) -> Vec<u8> {
+    bake_steel(s, true)
+}
+
+fn bake_steel(s: &Scene, clamp: bool) -> Vec<u8> {
     let mut lib = Library::default();
     let steel = trino_scene::MaterialDef {
         metal: 0x5A,
+        wrap: if clamp {
+            trino_scene::WrapDef::Clamp
+        } else {
+            trino_scene::WrapDef::Repeat
+        },
         ..Default::default()
     };
     lib.materials.insert("materials/steel".into(), steel);
@@ -118,7 +133,7 @@ fn data_table_len(blob: &[u8]) -> usize {
     let env = TSCN_ENV_BYTES
         + match version(blob) {
             TSCN_PROPS_VERSION => 8,
-            TSCN_SURFACES_VERSION | TSCN_MATERIAL_VERSION => 16,
+            TSCN_SURFACES_VERSION..=TSCN_TEXTURE_VERSION => 16,
             _ => 0,
         };
     let nodes = u32::from_le_bytes(blob[8..12].try_into().unwrap()) as usize;
@@ -215,13 +230,14 @@ fn each_version_loads_and_the_next_is_refused() {
         (bake(&with_props(turned())), TSCN_PROPS_VERSION),
         (bake(&with_materials(turned())), TSCN_SURFACES_VERSION),
         (bake_metal(&metal(turned())), TSCN_MATERIAL_VERSION),
+        (bake_poster(&metal(turned())), TSCN_TEXTURE_VERSION),
     ] {
         assert_eq!(version(&blob), v);
         let mut other = blob.clone();
-        other[4..6].copy_from_slice(&(TSCN_MATERIAL_VERSION + 1).to_le_bytes());
+        other[4..6].copy_from_slice(&(TSCN_TEXTURE_VERSION + 1).to_le_bytes());
         assert_eq!(
             BakedScene::parse(Box::leak(other.into_boxed_slice())).unwrap_err(),
-            SceneError::UnsupportedVersion(TSCN_MATERIAL_VERSION + 1)
+            SceneError::UnsupportedVersion(TSCN_TEXTURE_VERSION + 1)
         );
         assert!(BakedScene::parse(Box::leak(blob.into_boxed_slice())).is_ok());
     }

@@ -19,6 +19,9 @@
 //! - `micro-tris`: the same grid with every triangle listed twice (same
 //!   vertices, 900 triangles): the per-triangle cost, and a 900-triangle
 //!   batch for sort + submit;
+//! - `micro-quads` / `micro-decals`: 16 textured quads, plain and as decals
+//!   (`DrawFlags::DECAL`, ADR 0066 §3): what a mark costs the CPU, since its
+//!   depth keeps it off the RSP;
 //! - `micro-palette`: a crowd of 16 small slotted figures (6×6 vertices,
 //!   50 triangles each), each recolored by its own palette (GitHub #122):
 //!   the CPU T&L against the RSP's palette command in the same ROM.
@@ -29,7 +32,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT, Fog, Light, TMDL_MAGIC};
 use trino_core::{
-    Color, Mat34, Material, ModelId, ModelParams, Renderer, Shading, Transform3, Vec3,
+    Color, DrawFlags, Mat34, Material, ModelId, ModelParams, Renderer, Shading, SpriteId,
+    Transform3, Vec3,
 };
 use trino_platform_n64::{N64Renderer, runtime};
 
@@ -59,6 +63,8 @@ const CARD: ModelId = ModelId::from_path("models/selftest_card");
 /// One figure of the `micro-palette` crowd: 6×6 vertices, 50 triangles,
 /// slots `(x + y) % 5` (several per face).
 const FIGURE: ModelId = ModelId::from_path("micro/figure");
+/// A quad with one repeat of a texture ([`Set::Quads`]).
+const QUAD: ModelId = ModelId::from_path("micro/quad");
 /// Figures in the `micro-palette` crowd (a 4×4 block).
 const CROWD: usize = 16;
 /// Figure side in vertices.
@@ -285,19 +291,37 @@ fn register_meshes(r: &mut N64Renderer, palette: bool) -> bool {
             && r.register_mesh(FIGURE.0, figure)
             && card.is_some_and(|b| r.register_mesh(CARD_SLOTS.0, b));
     }
-    r.register_mesh(TRI.0, tri.unwrap_or_default())
+    let corner = |x: f32, y: f32| Vec3::new(x * 0.15, y * 0.15, 0.0);
+    let corners = [
+        corner(-1.0, -1.0),
+        corner(1.0, -1.0),
+        corner(-1.0, 1.0),
+        corner(1.0, 1.0),
+    ];
+    let mut quad = tmdl(&corners, &[0, 2, 1, 1, 2, 3], Vec3::ZERO, 0.22);
+    quad.extend_from_slice(b"TXUV");
+    quad.extend_from_slice(&32u32.to_le_bytes());
+    for c in [0.0f32, 1.0, 1.0, 1.0, 0.0, 0.0, 1.0, 0.0] {
+        quad.extend_from_slice(&c.to_le_bytes());
+    }
+    r.register_mesh(QUAD.0, quad)
+        && r.register_mesh(TRI.0, tri.unwrap_or_default())
         && r.register_mesh(GRID.0, tmdl(&pos, &idx, Vec3::ZERO, r_grid))
         && r.register_mesh(GRID2.0, tmdl(&pos, &idx2, Vec3::ZERO, r_grid))
         && r.register_mesh(BUMPY.0, tmdl(&bumpy, &bidx, Vec3::ZERO, r_grid))
         && r.register_mesh(RIGID.0, rigid_grid(&pos, n_grid_half(), r_grid, false))
 }
 
-/// Give back what `register_meshes(r, true)` took: the meshes and their RSP
+/// The meshes [`register_meshes`] makes, without and with color slots.
+const PLAIN_MESHES: [ModelId; 6] = [TRI, GRID, GRID2, BUMPY, RIGID, QUAD];
+const PALETTE_MESHES: [ModelId; 5] = [GRID_SLOTS, BUMPY_SLOTS, RIGID_SLOTS, FIGURE, CARD_SLOTS];
+
+/// Give back what `register_meshes` took: the meshes and their RSP
 /// and flat copies. The renderer frees a copy four frames after its last
 /// possible use (its grave): a few empty frames hand the blocks back before
 /// the next step allocates (the base N64's water step needs 43 KB).
-fn forget_palette_meshes(r: &mut N64Renderer) {
-    for m in [GRID_SLOTS, BUMPY_SLOTS, RIGID_SLOTS, FIGURE, CARD_SLOTS] {
+fn forget_meshes(r: &mut N64Renderer, meshes: &[ModelId]) {
+    for m in meshes {
         r.unregister_mesh(m.0);
     }
     for _ in 0..6 {
@@ -313,6 +337,7 @@ enum Set {
     Trs,
     Yaw,
     Grid(ModelId, Shading),
+    Quads(DrawFlags),
     Crowd,
 }
 
@@ -325,6 +350,8 @@ const SCENES: &[(&str, Set)] = &[
     ("micro-unlit", Set::Grid(GRID, Shading::Unlit)),
     ("micro-flat", Set::Grid(GRID, Shading::Flat)),
     ("micro-tris", Set::Grid(GRID2, Shading::Gouraud)),
+    ("micro-quads", Set::Quads(DrawFlags::NONE)),
+    ("micro-decals", Set::Quads(DrawFlags::DECAL)),
 ];
 
 /// Position of small draw `k` (8×8 block at z = 6, or behind the camera).
@@ -370,6 +397,17 @@ fn render(r: &mut N64Renderer, set: Set) {
                 ..ModelParams::DEFAULT
             };
             r.draw_model_matrix(model, &m, Material::VertexLit, &p);
+        }
+        Set::Quads(flags) => {
+            let p = ModelParams {
+                flags,
+                texture: Some(SpriteId::from_path("sprites/selftest_quadrants")),
+                ..ModelParams::DEFAULT
+            };
+            for k in 0..CROWD {
+                let at = translation(slot(k, 4.0));
+                r.draw_model_matrix(QUAD, &at, Material::VertexLit, &p);
+            }
         }
         Set::Crowd => {
             for k in 0..CROWD {
@@ -420,8 +458,9 @@ pub fn run(r: &mut N64Renderer, frames: u32, prewarmed: bool) {
     let heap = |when: &str| {
         let (used, total) = runtime::heap();
         runtime::log(&alloc::format!(
-            "TRINO_HEAP:{used}/{total} top={} {when} the palette meshes\n",
-            runtime::heap_top_free()
+            "TRINO_HEAP:{used}/{total} top={} low={} {when} the palette meshes\n",
+            runtime::heap_top_free(),
+            runtime::heap_low()
         ));
     };
     rsp_checks(r);
@@ -437,6 +476,10 @@ pub fn run(r: &mut N64Renderer, frames: u32, prewarmed: bool) {
     // scenes above have grown the batch buffers to their size, and
     // forgotten after, so the base N64's free block is whole again for the
     // water step (registered first, they split it: 81 → 38 KB).
+    // The scenes above were the plain meshes' last use: their blobs and
+    // copies make the room (GitHub #186).
+    heap("before giving back the plain meshes and");
+    forget_meshes(r, &PLAIN_MESHES);
     heap("before");
     match register_meshes(r, true) {
         true => {
@@ -451,7 +494,7 @@ pub fn run(r: &mut N64Renderer, frames: u32, prewarmed: bool) {
         }
         false => runtime::log("TRINO_TEST_FAIL:rsp palette: the slotted meshes were rejected\n"),
     }
-    forget_palette_meshes(r);
+    forget_meshes(r, &PALETTE_MESHES);
     heap("after forgetting");
     r.set_rsp(true);
 }

@@ -10,11 +10,12 @@ use core::ffi::c_void;
 
 use trino_core::render3d::{
     Camera3, DEFAULT_LIGHT, GpuReject, GpuWater, Light, Mesh, MeshLayout, ScreenTri, TexBind,
-    TnlContext, TnlScratch, TnlStats, gpu_check_mv, gpu_mesh_check, gpu_screen_matrix, gpu_water,
-    painter_index, painter_key,
+    TexWrap, TnlContext, TnlScratch, TnlStats, gpu_check_mv, gpu_mesh_check, gpu_screen_matrix,
+    gpu_water, painter_index, painter_key,
 };
 use trino_core::shadow::{self as sh, BLOB_TEXTURE_SIZE, PlanarDraw, SHADOW_Z_STEPS, ShadowPlan};
 use trino_core::stereo::{Eye, LayerDepth, StereoCmd, StereoFrame, StereoMono, StereoSettings};
+use trino_core::surface::place;
 use trino_core::text::{BitmapFont, GlyphIndex};
 use trino_core::{
     BillboardParams, Blend, Caps, Color, FontId, FrameStats, LightList, LocalLight, Mat34,
@@ -786,7 +787,14 @@ impl N3dsRenderer {
                 let dptr = detail.map_or(core::ptr::null_mut(), |(p, _)| p);
                 let [u, v] = t.water.unwrap_or([0, 0]);
                 unsafe { ffi::trino_3d_material(dptr, flags, (u as u32) << 16 | v as u32) };
-                (entry.ptr, t.clamp as u32)
+                (
+                    entry.ptr,
+                    match t.wrap {
+                        TexWrap::Repeat => 0,
+                        TexWrap::Cutout => 1,
+                        TexWrap::Clamp => 2,
+                    },
+                )
             }
             None => {
                 unsafe { ffi::trino_3d_material(core::ptr::null_mut(), water_bit, 0) };
@@ -1572,6 +1580,10 @@ impl Renderer for N3dsRenderer {
             params,
             &mut |tri| pending.push(tri),
         );
+        if !params.uv_scroll.is_none() || params.flags.decal() {
+            let offset = params.uv_scroll.offset(self.water_state.time);
+            place(&self.caps, params, offset, &mut self.pending_tris[before..]);
+        }
         self.frame_stats.tnl.add(&tnl);
         let added = self.pending_tris.len() - before;
         let filter = self.tex_filter;

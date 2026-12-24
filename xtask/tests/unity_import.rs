@@ -710,3 +710,42 @@ fn an_import_with_an_error_writes_nothing_and_a_folder_without_trino_toml_is_ref
     assert!(out(&o).contains("not a Trino project"), "{}", out(&o));
     assert_eq!(std::fs::read_dir(&bare).unwrap().count(), 0);
 }
+
+#[test]
+fn a_texture_clamped_both_ways_clamps_its_materials() {
+    let clamped = |name: &str, wrap_v: &str| {
+        let e = export_copy(name);
+        for f in std::fs::read_dir(e.join("textures")).unwrap() {
+            let f = f.unwrap().path();
+            if f.extension().is_none_or(|x| x != "json") {
+                continue;
+            }
+            let was = std::fs::read_to_string(&f).unwrap();
+            let now = was
+                .replace("\"wrap_u\": \"repeat\"", "\"wrap_u\": \"clamp\"")
+                .replace(
+                    "\"wrap_v\": \"repeat\"",
+                    &format!("\"wrap_v\": \"{wrap_v}\""),
+                );
+            std::fs::write(&f, now).unwrap();
+        }
+        let p = project(name);
+        let o = import(&e, &p, &[]);
+        assert!(o.status.success(), "{}", out(&o));
+        let dir = p.join("assets/materials");
+        let defs = std::fs::read_dir(dir).unwrap().map(|f| {
+            let t = std::fs::read_to_string(f.unwrap().path()).unwrap();
+            trino_scene::MaterialDef::from_ron(&t).unwrap()
+        });
+        let textured: Vec<_> = defs.filter(|d| d.texture.is_some()).collect();
+        assert!(!textured.is_empty());
+        let n = textured
+            .iter()
+            .filter(|d| d.wrap == trino_scene::WrapDef::Clamp);
+        (n.count(), textured.len())
+    };
+    let (n, all) = clamped("wrap-both", "clamp");
+    assert_eq!(n, all, "every textured material");
+    // The engine has one mode for the two axes: one alone tiles.
+    assert_eq!(clamped("wrap-one", "repeat").0, 0);
+}

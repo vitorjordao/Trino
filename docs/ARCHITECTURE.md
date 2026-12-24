@@ -65,8 +65,8 @@ If a feature cannot work on the N64, the engine does not expose it. Two things f
 
 - **No free shaders.** The pipeline is chosen by `Material::{Sprite, VertexLit}`, and a 3D
   surface is plain data, `ModelParams`: tint, emissive, `Shading::{Gouraud, Flat, Unlit}`,
-  double-sided, texture, filter, detail layer, gloss, animation pose, a palette for color
-  slots. The engine evaluates it the same way on every target. A few fields refine the
+  double-sided, texture (scrolling, clamped), filter, detail layer, gloss, decal, animation
+  pose, a palette for color slots. The engine evaluates it the same way on every target. A few fields refine the
   picture only where there is the hardware for it (surface layers, emissive strength, metal)
   and leave the consoles' frame as it is.
 - **Budgets are explicit.** `Caps` in `crates/core/src/caps.rs` holds each console's limits

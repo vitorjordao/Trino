@@ -190,7 +190,7 @@ The baked forms carry it two ways, byte for byte the same:
   and every golden bake are unchanged; the exported Rust text of a scene gains `submesh: 0` in each
   node's params and `surfaces: None` on each node (`no_props_golden.rs` strips them to compare
   with the text `main` wrote).
-- **`ModelParams` is 140 bytes (was 136)**: the selection is one byte and the struct was exactly
+- **`ModelParams` went from 136 to 140 bytes** (144 today, with ADR 0066's scroll and flags): the selection is one byte and the struct was exactly
   full, so three bytes of padding come with it. **`SceneNode` is 400 bytes on a 64-bit host (was
   384)**: the thin `surfaces` pointer (a console's 4) and the params' extra word. The size
   pin (`tests/props.rs::scene_node_and_entity_have_the_sizes_the_adrs_list`) moved with them, and an

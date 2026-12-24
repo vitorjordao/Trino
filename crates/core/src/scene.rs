@@ -323,7 +323,8 @@ pub const fn node_surfaces(surfaces: &[SubmeshSurface]) -> [u8; NODE_SURFACES_BY
             | (s.double_sided as u8) << 2
             | (s.texture.is_some() as u8) << 3
             | (s.detail.is_some() as u8) << 4
-            | (matches!(s.blend, crate::render::Blend::Add) as u8) << 5;
+            | (matches!(s.blend, crate::render::Blend::Add) as u8) << 5
+            | (s.flags.0 & 3) << 6;
         b[at + 1] = s.gloss;
         b[at + 2] = match s.filter {
             crate::render::TexFilter::Default => 0,
@@ -406,6 +407,7 @@ impl SubmeshSurfaces {
                 },
                 emissive_strength: strength_of(255 - block[at + 11]),
                 metal: (block[at + 2] & 0xF0) | block[at + 3] >> 4,
+                flags: crate::DrawFlags(flags >> 6),
                 shading: match flags & 3 {
                     1 => Shading::Flat,
                     2 => Shading::Unlit,
@@ -675,7 +677,8 @@ impl SceneNode {
 ///   flags u32: bit0 model, bit1 anim, bit2 double_sided, bit3 texture,
 ///     bit4 sound, bit5 detail layer, bit6 water,
 ///     bits 8..10 shading
-///     (0 gouraud, 1 flat, 2 unlit), bits 12..14 collider shape (0 none,
+///     (0 gouraud, 1 flat, 2 unlit), bit10 decal, bit11 clamped texture,
+///     bit19 texture scroll (all three v14, issue #186), bits 12..14 collider shape (0 none,
 ///     1 box, 2 sphere, 3 capsule), bit15 collider trigger
 ///   model u32, tint rgba, emissive rgba, clip u32, speed f32
 ///   collider a f32 b f32 c f32 (box half xyz / sphere r / capsule r,h)
@@ -690,7 +693,9 @@ impl SceneNode {
 ///   u8 detail scale_log2, u8 blend (0 alpha, 1 add: ADR 0043 §2, was
 ///   reserved, so older files read alpha), u32 detail sprite (flag bit5)
 ///   water (v4, flag bit6): f32 flow_speed x y, f32 detail_flow x y,
-///   f32 wave_amplitude, f32 wave_frequency, f32 ripple_responsiveness
+///   f32 wave_amplitude, f32 wave_frequency, f32 ripple_responsiveness;
+///   without water and with flag bit19 the first word is the texture
+///   scroll instead: i16 u, i16 v (`UvScroll`)
 ///   shadow (v5): u8 cast (0 none, 1 blob, 2 mesh, 3 auto), u8 receiver,
 ///   u8 emissive strength ([`strength_code`]) and u8 metal (v13, issue #186;
 ///   both were reserved, so older files read 1 and 0), f32 blob radius, receiver top f32*3 center and f32*2
@@ -748,6 +753,7 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// | props (with or without turned boxes) | v11 ([`TSCN_PROPS_VERSION`]) |
 /// | nodes with a surface per submesh (with or without the rest) | v12 ([`TSCN_SURFACES_VERSION`]) |
 /// | an emissive strength or a metal on some draw (with or without the rest) | v13 ([`TSCN_MATERIAL_VERSION`]) |
+/// | a decal, a clamped or a scrolling texture on some draw (with or without the rest) | v14 ([`TSCN_TEXTURE_VERSION`]) |
 ///
 /// A v11 file with no turned box has a v9-shaped physics section (reserved
 /// field 0, no turn table): v11 is v10's layout, not a promise of turns.
@@ -768,7 +774,12 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// fields share with older ones hold them: a v12 reader would take a
 /// surface's metal for its filter and detail scale.
 ///
-/// Readers take v8 to v13; an older reader refuses what is above its version.
+/// v14 (issue #186, ADR 0066): some draw is a decal, clamps its texture or
+/// scrolls it. v13's layout; what is new is flag bits 10, 11 and 19 of a node
+/// (a v13 reader takes bit 10 for shading), bits 6 and 7 of a surface's flags
+/// and the scroll in a node's first water word.
+///
+/// Readers take v8 to v14; an older reader refuses what is above its version.
 pub const TSCN_VERSION: u16 = 10;
 /// The version of a scene with no turned box and no props (see
 /// [`TSCN_VERSION`]).
@@ -781,6 +792,9 @@ pub const TSCN_SURFACES_VERSION: u16 = 12;
 /// The version of a scene where some draw has an emissive strength or a metal
 /// (see [`TSCN_VERSION`]).
 pub const TSCN_MATERIAL_VERSION: u16 = 13;
+/// The version of a scene where some draw is a decal, clamps its texture or
+/// scrolls it (see [`TSCN_VERSION`]).
+pub const TSCN_TEXTURE_VERSION: u16 = 14;
 pub const TSCN_HEADER: usize = 12;
 pub const TSCN_ENV_BYTES: usize = TSCN_ENV_V8_BYTES + TSCN_ENV_PHYSICS_BYTES;
 /// The environment of a v11 blob: a v10 one and the props section's pointer.
@@ -941,9 +955,9 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
     // boxes (its section's reserved field is 0), a v8 blob is a v9 one
     // without the physics section's pointer, a v10 one is a v11 without
     // the props section's, a v11 one is a v12 without the surfaces
-    // section's, and a v12 one is a v13 whose materials are the defaults.
+    // section's, and a v12 one is a v13 or a v14 whose materials are the defaults.
     let env = match version {
-        TSCN_SURFACES_VERSION | TSCN_MATERIAL_VERSION => TSCN_ENV_V12_BYTES,
+        TSCN_SURFACES_VERSION..=TSCN_TEXTURE_VERSION => TSCN_ENV_V12_BYTES,
         TSCN_PROPS_VERSION => TSCN_ENV_V11_BYTES,
         TSCN_VERSION | TSCN_BASE_VERSION => TSCN_ENV_BYTES,
         8 => TSCN_ENV_V8_BYTES,
@@ -1228,7 +1242,7 @@ impl BakedScene {
         }
     }
 
-    /// The blob's format version (8 to 13: the writer picks the lowest that
+    /// The blob's format version (8 to 14: the writer picks the lowest that
     /// holds the scene, see [`TSCN_VERSION`]).
     pub fn version(&self) -> u16 {
         u16::from_le_bytes([self.bytes[4], self.bytes[5]])
@@ -1384,7 +1398,7 @@ impl BakedScene {
         let matrix = node_matrix(d, at);
         let b = at + 64;
         let flags = rd_u32(d, b);
-        let shading = match (flags >> 8) & 7 {
+        let shading = match (flags >> 8) & 3 {
             1 => Shading::Flat,
             2 => Shading::Unlit,
             _ => Shading::Gouraud,
@@ -1425,6 +1439,13 @@ impl BakedScene {
             }),
             emissive_strength: strength_of(d[at + SHADOW_AT + 2]),
             metal: d[at + SHADOW_AT + 3],
+            flags: crate::DrawFlags((flags >> 10) as u8 & 3),
+            uv_scroll: if flags & (1 << 19 | 64) == 1 << 19 {
+                let s = |k: usize| i16::from_le_bytes([d[surf + 8 + k], d[surf + 9 + k]]);
+                crate::UvScroll([s(0), s(2)])
+            } else {
+                crate::UvScroll::NONE
+            },
             shadow: {
                 let s = at + SHADOW_AT;
                 let radius = rd_f32(d, s + 4);

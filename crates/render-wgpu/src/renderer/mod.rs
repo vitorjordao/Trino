@@ -39,6 +39,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use web_time::Instant;
 
+use trino_core::render3d::TexWrap;
 use trino_core::render3d::{
     Camera3, DEFAULT_LIGHT, Light, Mesh, MeshLayout, PcGpuReject, ScreenTri, SurfaceScratch,
     SurfaceVert, TnlContext, TnlScratch,
@@ -480,6 +481,11 @@ pub struct PcRenderer {
     /// Sprite textures as 3D textures (base + detail layer, their samplers),
     /// by texture state.
     tex3d: HashMap<TexKey, wgpu::BindGroup>,
+    /// The layers' uniform of each bind group whose draws scroll, and the
+    /// repeats it was last written for (`layers::LayerUniform::scrolled`).
+    scrolled3d: HashMap<TexKey, (wgpu::Buffer, layers::LayerUniform, [i64; 2])>,
+    /// This frame's scrolled layers: what `TexKey::phase` names.
+    layer_phases: layers::LayerPhases,
     /// The surface layers handed out ([`Renderer::surface_layers`], ADR
     /// 0047): a `LayersId` (and a `TexKey`) holds the slot (index + 1) in
     /// this table, not the set. Interned by value, grows by distinct set and
@@ -1479,10 +1485,11 @@ enum Mode {
 
 /// Whether a batch triangle blends with what is behind it: a vertex alpha
 /// below 255, or a tiled (model) texture with texels below full alpha.
-/// Billboards' clamped textures are cut out at half alpha (`fs_tri_clamp`)
+/// Billboards' textures are cut out at half alpha (`fs_tri_clamp`)
 /// and stay opaque unless their tint blends.
 fn blends(tri: &ScreenTri, tex: Option<TexKey>, alpha_texture: impl Fn(u32) -> bool) -> bool {
-    tri.colors.iter().any(|c| c.a < 255) || tex.is_some_and(|t| !t.clamp && alpha_texture(t.id))
+    tri.colors.iter().any(|c| c.a < 255)
+        || tex.is_some_and(|t| t.wrap != TexWrap::Cutout && alpha_texture(t.id))
 }
 
 /// A stretch of [`merge_back_to_front`]'s stream.
@@ -1550,7 +1557,7 @@ fn batch_keys(
         .map(|(i, tri)| {
             let t = tex.get(i).copied().flatten();
             let group = match t {
-                Some(t) => (((t.id as u64) << 1) | t.clamp as u64) + 1,
+                Some(t) => (((t.id as u64) << 2) | t.wrap as u64) + 1,
                 None => 0,
             };
             // Per-pixel lit triangles group apart too (another pipeline):
@@ -2800,6 +2807,8 @@ impl PcRenderer {
             sprites: HashMap::new(),
             texture_formats: HashMap::new(),
             tex3d: HashMap::new(),
+            scrolled3d: HashMap::new(),
+            layer_phases: layers::LayerPhases::default(),
             layer_sets: Vec::new(),
             layer_slots: HashMap::new(),
             tex3d_bgl,
@@ -5235,6 +5244,7 @@ impl PcRenderer {
         let t0 = Instant::now();
         let jobs = std::mem::take(&mut self.cpu_jobs);
         let chunks = cpu_tnl::run(
+            &self.caps,
             &self.meshes,
             &self.job_ctxs,
             &self.poses,
@@ -5450,7 +5460,8 @@ impl PcRenderer {
                     set: 0.0,
                     tex: match tex {
                         Some(t) => [
-                            (t.filter == TexFilter::Point) as u16,
+                            (t.filter == TexFilter::Point) as u16
+                                | ((t.wrap == TexWrap::Clamp) as u16) << 1,
                             t.detail
                                 .filter(|d| self.sprites.contains_key(&d.sprite.0))
                                 .map_or(0, |d| d.scale() as u16),
@@ -5845,7 +5856,7 @@ impl PcRenderer {
                 }
             }
             let chained = mips && entry.mip_view.is_some();
-            let sampler = match (key.clamp, linear) {
+            let sampler = match (key.wrap != TexWrap::Repeat, linear) {
                 (true, false) => &self.clamp_nearest,
                 (true, true) if chained => &self.clamp_linear_mip,
                 (true, true) => &self.clamp_linear,
@@ -5890,7 +5901,13 @@ impl PcRenderer {
             let params = match &surface {
                 Some(l) => {
                     let loaded = |s: SpriteId| self.sprites.contains_key(&s.0);
-                    uniform = layers::LayerUniform::of(l, loaded).buffer(&self.device, &self.queue);
+                    let base = layers::LayerUniform::of(l, loaded);
+                    let repeats = self.layer_phases.repeats(key.phase);
+                    uniform = base.scrolled(repeats).buffer(&self.device, &self.queue);
+                    if key.phase != 0 {
+                        let kept = (uniform.clone(), base, repeats);
+                        self.scrolled3d.insert(key, kept);
+                    }
                     &uniform
                 }
                 None => &self.no_layers,
@@ -5918,6 +5935,16 @@ impl PcRenderer {
                 &lbind,
             );
             self.tex3d.insert(key, bg);
+        } else if key.phase != 0
+            && let Some((buf, base, at)) = self.scrolled3d.get_mut(&key)
+        {
+            // Another repeat since this group last drew.
+            let repeats = self.layer_phases.repeats(key.phase);
+            if *at != repeats {
+                *at = repeats;
+                let u = base.scrolled(repeats);
+                self.queue.write_buffer(buf, 0, bytemuck::bytes_of(&u));
+            }
         }
         self.tex3d.get(&key)
     }
@@ -7043,11 +7070,19 @@ impl PcRenderer {
                                 _ => (&p.tri[2], 18),
                             }
                         }
-                        TriKind::PlainAdd if texture.is_some_and(|t| t.clamp) => (pipes[8], 13),
+                        TriKind::PlainAdd if texture.is_some_and(|t| t.wrap == TexWrap::Cutout) => {
+                            (pipes[8], 13)
+                        }
                         TriKind::PlainAdd => (pipes[7], 12),
-                        TriKind::Plain if texture.is_some_and(|t| t.clamp) => (pipes[2], 2),
+                        TriKind::Plain if texture.is_some_and(|t| t.wrap == TexWrap::Cutout) => {
+                            (pipes[2], 2)
+                        }
                         TriKind::Plain => (pipes[1], 1),
-                        TriKind::PlainBlend if texture.is_some_and(|t| t.clamp) => (pipes[5], 10),
+                        TriKind::PlainBlend
+                            if texture.is_some_and(|t| t.wrap == TexWrap::Cutout) =>
+                        {
+                            (pipes[5], 10)
+                        }
                         TriKind::PlainBlend => (pipes[4], 9),
                         TriKind::Shadow | TriKind::ShadowMark | TriKind::ShadowApply => {
                             // Built by `ensure_shadow_pipes` before the
@@ -7105,7 +7140,9 @@ impl PcRenderer {
     /// Whether a linear draw looks up the sun's map: opaque, on the screen,
     /// and not taken out by the game.
     fn receives(&self, pass: gpu_tnl::MeshPass, params: &ModelParams) -> bool {
-        pass == gpu_tnl::MeshPass::Opaque && !params.no_shadow_receive && self.target.is_none()
+        pass == gpu_tnl::MeshPass::Opaque
+            && !params.flags.no_shadow_receive()
+            && self.target.is_none()
     }
 
     /// One instanced GPU T&L draw of `model` (`draw_model_instances` on
@@ -7504,6 +7541,7 @@ impl Renderer for PcRenderer {
         self.linear_sets.clear();
         self.base_lit = 0;
         self.water_state = WaterState::NONE;
+        self.layer_phases.begin_frame();
         self.water_sets.clear();
         self.shadows.clear();
         self.shadow_game = None;
@@ -8065,7 +8103,8 @@ impl Renderer for PcRenderer {
         // threads, `cpu_tnl`) and sends what `pc_gpu_check` accepts to the
         // GPU; the console profiles tessellate here, as the consoles do.
         let native = self.profile.is_native();
-        let texkey = texture.map(|t| TexKey::model(t.0, params, self.tex_filter));
+        let phase = self.layer_phases.slot(params, self.water_state.time);
+        let texkey = texture.map(|t| TexKey::model(t.0, params, self.tex_filter).scrolled(phase));
         if let Some(w) = params.water {
             // Water (ADR 0015): displaced and shaded by the core's water
             // T&L; the per-pixel tier also takes each vertex's surface.
@@ -8175,6 +8214,7 @@ impl Renderer for PcRenderer {
                     texture: texkey,
                     tris: (mesh.index_count / 3) as u32,
                     painted: false,
+                    offset: [0, 0],
                 });
                 return;
             }
@@ -8230,6 +8270,7 @@ impl Renderer for PcRenderer {
         }
         let before = self.pending_tris.len();
         let per_pixel = self.caps.light_tier == LightTier::PerPixel;
+        let offset = params.uv_scroll.offset(self.water_state.time);
         let eye = self.eye_view();
         let ctx = tnl_context(
             &mut self.tnl_ctx,
@@ -8322,6 +8363,7 @@ impl Renderer for PcRenderer {
                     lit_draw,
                 );
                 let inst = gpu_tnl::painted_instance(inst, painted);
+                let inst = gpu_tnl::scrolled_instance(inst, offset);
                 let _pipes = pipes::scope(&self.pipe_entry);
                 let gpu = self.gpu.get_or_insert_with(|| {
                     gpu_tnl::GpuTnl::new(
@@ -8409,6 +8451,7 @@ impl Renderer for PcRenderer {
                 texture: texkey,
                 tris: (mesh.index_count / 3) as u32,
                 painted,
+                offset,
             });
             return;
         }
@@ -8454,6 +8497,8 @@ impl Renderer for PcRenderer {
                 &mut |tri| pending.push(tri),
             )
         };
+        let added = &mut self.pending_tris[before..];
+        trino_core::surface::place(&self.caps, params, offset, added);
         self.times.tnl_us += micros(t0);
         self.frame_stats.tnl.add(&tnl);
         if self.profile == SimProfile::N64 {
@@ -8663,9 +8708,13 @@ impl Renderer for PcRenderer {
                     self.times.lit_draws += lit as u32;
                     let inst =
                         gpu_tnl::instance(&ctx, &mesh, &i.matrix, &p, affine, detail, lit_draw);
+                    let phase = self.layer_phases.slot(&p, self.water_state.time);
                     accepted.push((
-                        gpu_tnl::painted_instance(inst, painted),
-                        texture.map(|t| TexKey::model(t.0, &p, self.tex_filter)),
+                        gpu_tnl::scrolled_instance(
+                            gpu_tnl::painted_instance(inst, painted),
+                            p.uv_scroll.offset(self.water_state.time),
+                        ),
+                        texture.map(|t| TexKey::model(t.0, &p, self.tex_filter).scrolled(phase)),
                         lit,
                         gpu_tnl::MeshPass::of(&mesh, &p),
                     ));
@@ -8762,6 +8811,7 @@ impl Renderer for PcRenderer {
                 texture,
                 tris: 2,
                 painted: false,
+                offset: [0, 0],
             });
             return;
         }

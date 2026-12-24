@@ -1058,6 +1058,7 @@ fn a_hand_written_material_keeps_its_detail_scale_and_gloss() {
         }),
         emissive_strength: 2.3,
         metal: 99,
+        uv_scroll: (0.1, -7.77),
         ..MaterialDef::default()
     };
     let mut h = Harness::new_ui_state(
@@ -1075,6 +1076,34 @@ fn a_hand_written_material_keeps_its_detail_scale_and_gloss() {
     frames(&mut h, 3);
     assert_eq!(h.state().def, def);
     assert_eq!(h.state().changes, 0);
+}
+
+#[test]
+fn the_material_editor_sets_a_decal_and_a_clamped_texture() {
+    let mut h = Harness::new_ui_state(
+        |ui, s: &mut MatState| {
+            if material_editor(ui, &mut s.def, &[]) {
+                s.changes += 1;
+            }
+        },
+        MatState {
+            def: MaterialDef::default(),
+            changes: 0,
+        },
+    );
+    h.run();
+    h.get_by_label("Lies on a surface").click();
+    h.run();
+    h.get_by_label("Clamp").click();
+    h.run();
+    let want = MaterialDef {
+        decal: true,
+        wrap: trino_scene::WrapDef::Clamp,
+        ..MaterialDef::default()
+    };
+    assert_eq!((&h.state().def, h.state().changes), (&want, 2));
+    // What the Inspector writes is what the file reads back.
+    assert_eq!(MaterialDef::from_ron(&want.to_ron()).unwrap(), want);
 }
 
 #[test]

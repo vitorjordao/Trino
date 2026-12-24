@@ -232,27 +232,31 @@ fn vs_tri(in: TriIn) -> TriOut {
     return out;
 }
 
-fn wrap_texel(p: vec2<i32>, dims: vec2<i32>) -> vec2<i32> {
+// `edge`: the texture stops at its edges (`DrawFlags::CLAMP`).
+fn wrap_texel(p: vec2<i32>, dims: vec2<i32>, edge: bool) -> vec2<i32> {
+    if edge {
+        return clamp(p, vec2<i32>(0), dims - vec2<i32>(1));
+    }
     return ((p % dims) + dims) % dims;
 }
 
 // 3-point sampling for wrapping (tiled) 3D textures.
 fn sample_3point_wrap(uv: vec2<f32>) -> vec4<f32> {
-    return sample_3point_wrap_in(t_sprite, uv);
+    return sample_3point_wrap_in(t_sprite, uv, false);
 }
 
 // The RDP's point sampling of a wrapping texture (`FILTER_POINT`).
-fn sample_point_wrap(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
+fn sample_point_wrap(t: texture_2d<f32>, uv: vec2<f32>, edge: bool) -> vec4<f32> {
     let dims = vec2<i32>(textureDimensions(t));
-    return textureLoad(t, wrap_texel(vec2<i32>(floor(uv * vec2<f32>(dims))), dims), 0);
+    return textureLoad(t, wrap_texel(vec2<i32>(floor(uv * vec2<f32>(dims))), dims, edge), 0);
 }
 
 // The N64 look's texel: point or 3-point, by the draw's filter.
-fn sample_n64(t: texture_2d<f32>, uv: vec2<f32>, point: bool) -> vec4<f32> {
+fn sample_n64(t: texture_2d<f32>, uv: vec2<f32>, point: bool, edge: bool) -> vec4<f32> {
     if point {
-        return sample_point_wrap(t, uv);
+        return sample_point_wrap(t, uv, edge);
     }
-    return sample_3point_wrap_in(t, uv);
+    return sample_3point_wrap_in(t, uv, edge);
 }
 
 // The detail layer's factor (white without one).
@@ -264,16 +268,16 @@ fn detail_texel(uv: vec2<f32>, tex: vec2<f32>) -> vec4<f32> {
     return vec4<f32>(1.0);
 }
 
-fn sample_3point_wrap_in(t: texture_2d<f32>, uv: vec2<f32>) -> vec4<f32> {
+fn sample_3point_wrap_in(t: texture_2d<f32>, uv: vec2<f32>, edge: bool) -> vec4<f32> {
     let dims = vec2<i32>(textureDimensions(t));
     let st = uv * vec2<f32>(dims) - vec2<f32>(0.5, 0.5);
     let base = floor(st);
     let f = st - base;
     let b = vec2<i32>(base);
-    let t00 = textureLoad(t, wrap_texel(b, dims), 0);
-    let t10 = textureLoad(t, wrap_texel(b + vec2<i32>(1, 0), dims), 0);
-    let t01 = textureLoad(t, wrap_texel(b + vec2<i32>(0, 1), dims), 0);
-    let t11 = textureLoad(t, wrap_texel(b + vec2<i32>(1, 1), dims), 0);
+    let t00 = textureLoad(t, wrap_texel(b, dims, edge), 0);
+    let t10 = textureLoad(t, wrap_texel(b + vec2<i32>(1, 0), dims, edge), 0);
+    let t01 = textureLoad(t, wrap_texel(b + vec2<i32>(0, 1), dims, edge), 0);
+    let t11 = textureLoad(t, wrap_texel(b + vec2<i32>(1, 1), dims, edge), 0);
     if f.x + f.y < 1.0 {
         return t00 + f.x * (t10 - t00) + f.y * (t01 - t00);
     }
@@ -311,12 +315,13 @@ fn tri_color(in: TriOut) -> vec4<f32> {
     let surf = layered(in.uv, base, in.weights);
     let plain = vec4<f32>(surf.rgb, base.a) * in.color * detail;
     if globals.look == 1u {
-        let point = in.tex.x > 0.5;
+        let mode = u32(in.tex.x + 0.5);
+        let point = (mode & 1u) != 0u;
         var d = vec4<f32>(1.0);
         if in.tex.y > 0.0 {
-            d = vec4<f32>(sample_n64(t_detail, in.uv * in.tex.y, point).rgb, 1.0);
+            d = vec4<f32>(sample_n64(t_detail, in.uv * in.tex.y, point, false).rgb, 1.0);
         }
-        return sample_n64(t_sprite, in.uv, point) * in.color * d;
+        return sample_n64(t_sprite, in.uv, point, (mode & 2u) != 0u) * in.color * d;
     }
     return plain;
 }
@@ -576,8 +581,8 @@ fn fs_water_vertex(in: LitOut) -> @location(0) vec4<f32> {
     var t1 = textureSample(t_detail, s_detail, duv);
     if globals.look == 1u {
         let point = in.tex.x > 0.5;
-        t0 = sample_n64(t_sprite, in.uv, point);
-        t1 = sample_n64(t_detail, duv, point);
+        t0 = sample_n64(t_sprite, in.uv, point, false);
+        t1 = sample_n64(t_detail, duv, point, false);
     }
     var texel = t0.rgb;
     if scale > 0.0 {

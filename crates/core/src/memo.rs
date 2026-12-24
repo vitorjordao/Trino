@@ -43,7 +43,11 @@ impl MemoKey {
     /// ([`crate::Caps::surface_layers`] is false there, ADR 0047).
     /// `emissive_strength` and `metal` are excluded for the reason `gloss`
     /// is: the consoles draw neither (ADR 0065).
-    /// `no_shadow_receive` is excluded: only the linear-light tier (PC, Web)
+    /// A clamped texture is keyed by its bit (the Unity importer clamps every
+    /// texture that asks for it: they are common). A scrolling draw's command
+    /// changes every frame and a decal has none (the CPU T&L draws it): those
+    /// are never memoized (ADR 0066).
+    /// `DrawFlags::NO_SHADOW_RECEIVE` is excluded: only the linear-light tier (PC, Web)
     /// reads it.
     /// `submesh` is keyed (a model's submeshes are different commands).
     /// Additive draws ([`crate::Blend::Add`]) are never memoized: the RSP
@@ -55,6 +59,8 @@ impl MemoKey {
             || params.palette.is_some()
             || params.water.is_some()
             || params.blend != crate::render::Blend::Alpha
+            || !params.uv_scroll.is_none()
+            || params.flags.material().with(crate::DrawFlags::CLAMP) != crate::DrawFlags::CLAMP
         {
             return None;
         }
@@ -66,6 +72,7 @@ impl MemoKey {
         // The submesh rides in the word's top nibble (1..=MAX_SUBMESHES draw
         // one; a selection past 15 draws nothing, so its key never lands).
         k[3] = params.shading as u32
+            | (params.flags.clamp() as u32) << 4
             | (params.double_sided as u32) << 8
             | (params.filter as u32) << 16
             | params.detail.map_or(0, |d| 1 + d.scale_log2 as u32) << 24

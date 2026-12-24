@@ -16,10 +16,10 @@ use trino_core::lit::{
 use trino_core::math3d;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
-    Blend, Color, DEFAULT_LIGHT, DetailTexture, DynVertex, DynamicMesh, EmissiveStrength, Fog,
-    Instance, LayerBlend, LocalLight, Mat34, Material, ModelId, ModelParams, PostSettings,
-    RenderTarget, Renderer, Shading, ShadowCast, ShadowSettings, SpriteId, SurfaceLayer,
-    SurfaceLayers, TexFilter, Tonemap, Transform3, Vec2, Vec3,
+    Blend, Color, DEFAULT_LIGHT, DetailTexture, DrawFlags, DynVertex, DynamicMesh,
+    EmissiveStrength, Fog, Instance, LayerBlend, LocalLight, Mat34, Material, ModelId, ModelParams,
+    PostSettings, RenderTarget, Renderer, Shading, ShadowCast, ShadowSettings, SpriteId,
+    SurfaceLayer, SurfaceLayers, TexFilter, Tonemap, Transform3, UvScroll, Vec2, Vec3,
 };
 use trino_platform_pc::renderer::ShadowView;
 use trino_platform_pc::{PcRenderer, SimProfile};
@@ -846,7 +846,7 @@ fn the_shadow_touches_only_what_receives_the_sun() {
             (
                 "a draw told not to receive",
                 ModelParams {
-                    no_shadow_receive: true,
+                    flags: DrawFlags::NO_SHADOW_RECEIVE,
                     ..plain
                 },
                 CASTS,
@@ -951,7 +951,7 @@ fn instances_match_separate_draws() {
     setup(&mut r);
     let floor = obj(FLOOR, [0.0; 3], 0.0, [1.0; 3], ModelParams::DEFAULT);
     let shielded = ModelParams {
-        no_shadow_receive: true,
+        flags: DrawFlags::NO_SHADOW_RECEIVE,
         ..CASTS
     };
     for hw in [true, false] {
@@ -1476,6 +1476,104 @@ fn a_masked_texture_is_cut() {
     }
 }
 
+/// Scroll, clamp and decal (ADR 0066) under the linear tier: a scrolled wall
+/// is the wall whose coordinates were moved, a clamped one holds its last
+/// column, and a mark lying on the wall covers it whatever the order.
+#[test]
+fn a_scroll_a_clamp_and_a_decal_work_in_linear_light() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    const MOVED: ModelId = ModelId(0x6506);
+    const PINNED: ModelId = ModelId(0x6507);
+    let with_uv = |f: &dyn Fn(Vec2) -> Vec2| {
+        let quads: Vec<Quad> = wall_quads()
+            .into_iter()
+            .map(|(p, uv)| (p, uv.map(f)))
+            .collect();
+        quad_mesh(&quads, Color::WHITE)
+    };
+    // Three texels along u, two along v.
+    let (du, dv) = (3.0 / TEX as f32, 2.0 / TEX as f32);
+    r.upload_mesh(MOVED, with_uv(&|uv| Vec2::new(uv.x + du, uv.y + dv)));
+    // Every point of the last column.
+    r.upload_mesh(
+        PINNED,
+        with_uv(&|uv| Vec2::new(1.0 - 0.5 / TEX as f32, uv.y)),
+    );
+    let base = ModelParams {
+        texture: Some(BRICKS),
+        filter: TexFilter::Point,
+        ..ModelParams::DEFAULT
+    };
+    let wall = |model, params| obj(model, [0.0, 0.0, 0.0], 0.0, [1.0; 3], params);
+    let mut draw = |hw: bool, extra: &[Obj]| {
+        r.set_hw_tnl(hw);
+        r.begin_frame(Color::rgb(0, 0, 0));
+        r.set_camera(&CAMERA);
+        r.set_light(&sun());
+        r.set_water(2.0, &[]);
+        r.set_linear_light(Some(&LIN));
+        draw_objects(&mut r, extra);
+        r.end_frame();
+        let img = r.read_offscreen();
+        // The middle of each of the wall's 16 x 8 texels.
+        let at = |i: usize| {
+            let (x, y) = ((i % 16) as f32 + 0.5, (i / 16) as f32 + 0.5);
+            Vec3::new(x / 4.0 - 2.0, y / 4.0, 0.0)
+        };
+        (0..128)
+            .map(|i| px(&r, &img, at(i)))
+            .collect::<Vec<[i32; 3]>>()
+    };
+    let close = |a: &[[i32; 3]], b: &[[i32; 3]]| {
+        a.iter()
+            .flatten()
+            .zip(b.iter().flatten())
+            .all(|(a, b)| (a - b).abs() <= 1)
+    };
+    for hw in [true, false] {
+        let still = draw(hw, &[wall(WALL, base)]);
+        let scrolled = ModelParams {
+            uv_scroll: UvScroll::new(du * 0.5, dv * 0.5),
+            ..base
+        };
+        let moving = draw(hw, &[wall(WALL, scrolled)]);
+        assert!(!close(&moving, &still), "nothing moved (gpu {hw})");
+        let moved = draw(hw, &[wall(MOVED, base)]);
+        assert!(close(&moving, &moved), "the scroll (gpu {hw})");
+
+        let clamped = ModelParams {
+            flags: DrawFlags::CLAMP,
+            ..base
+        };
+        let clamped = draw(hw, &[wall(WALL, clamped)]);
+        let pinned = draw(hw, &[wall(PINNED, base)]);
+        for (i, got) in clamped.iter().enumerate() {
+            let want = if i % 16 < 8 { still[i] } else { pinned[i] };
+            assert!(close(&[*got], &[want]), "texel {i}: {got:?}, {want:?}");
+        }
+
+        let mark = wall(
+            WALL,
+            ModelParams {
+                tint: Color::rgb(255, 30, 30),
+                flags: DrawFlags::DECAL,
+                ..ModelParams::DEFAULT
+            },
+        );
+        let alone = draw(hw, std::slice::from_ref(&mark));
+        for order in [
+            [wall(WALL, base), mark.clone()],
+            [mark.clone(), wall(WALL, base)],
+        ] {
+            assert!(close(&draw(hw, &order), &alone), "the mark (gpu {hw})");
+        }
+    }
+}
+
 /// The map's size changes while the game runs: each frame reads its own
 /// map, not the one an earlier size left bound.
 #[test]
@@ -1690,7 +1788,7 @@ fn the_shadow_views_work_in_linear_light() {
     };
     setup(&mut r);
     let shielded = ModelParams {
-        no_shadow_receive: true,
+        flags: DrawFlags::NO_SHADOW_RECEIVE,
         ..ModelParams::DEFAULT
     };
     let soft = LinearLight {

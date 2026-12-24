@@ -329,7 +329,7 @@ const MHZ: f64 = 93.75;
 /// from another T&L path (clipping, splits, back faces, a missing mesh).
 /// `(name, verts, tris_in, emitted, culled, draws)`; clipped, splits and
 /// backfaced must be 0.
-const MICRO_WORK: [(&str, u64, u64, u64, u64, u64); 9] = [
+const MICRO_WORK: [(&str, u64, u64, u64, u64, u64); 11] = [
     ("micro-draws", 192, 64, 64, 0, 64),
     ("micro-culled", 0, 0, 0, 64, 64),
     ("micro-trs", 192, 64, 64, 0, 64),
@@ -338,13 +338,16 @@ const MICRO_WORK: [(&str, u64, u64, u64, u64, u64); 9] = [
     ("micro-unlit", 256, 450, 450, 0, 1),
     ("micro-flat", 256, 450, 450, 0, 1),
     ("micro-tris", 256, 900, 900, 0, 1),
+    ("micro-quads", 64, 32, 32, 0, 16),
+    ("micro-decals", 64, 32, 32, 0, 16),
     ("micro-palette", 576, 800, 800, 0, 16),
 ];
 
 /// RSP commands the `-rsp` micro scenes must show per frame (GitHub #122:
 /// every recolored figure of `micro-palette` on the overlay's palette
 /// command, none left on the CPU T&L).
-const MICRO_RSP: [(&str, u64); 1] = [("micro-palette-rsp", 16)];
+/// The plain quads are the overlay's too: what `micro-decals` compares with.
+const MICRO_RSP: [(&str, u64); 2] = [("micro-palette-rsp", 16), ("micro-quads-rsp", 16)];
 
 /// Check the micro scenes' work and derive the fixed costs (µs and VR4300
 /// cycles): per draw (culled floor, visible, `draw_model` matrix), per
@@ -445,6 +448,16 @@ pub fn micro_report(scenes: &[SceneLine]) -> Result<String, String> {
             &format!("submit per emitted, batch of {n}"),
             f(name, "submit") / n,
         );
+    }
+    // A decal is the CPU's with the RSP on or off (ADR 0066): its whole cost,
+    // and what it adds to the same quad on the RSP.
+    let frame = |name: &str| {
+        let s = scenes.iter().find(|s| s.name == name)?;
+        Some(s.timings()[0].1 as f64 / 16.0)
+    };
+    if let (Some(decal), Some(quad)) = (frame("micro-decals-rsp"), frame("micro-quads-rsp")) {
+        row("decal quad, frame (16 of them)", decal);
+        row("the same quad on the RSP, frame", quad);
     }
     // The same micro scenes through the N64's RSP T&L overlay (same ROM,
     // `-rsp` suffix): frame = update + render - begin, where the measured

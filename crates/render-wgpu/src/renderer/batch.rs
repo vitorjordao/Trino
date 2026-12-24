@@ -134,6 +134,9 @@ use trino_core::render3d::TexBind;
 pub struct TexKey {
     pub bind: TexBind,
     pub layers: u16,
+    /// The slot of what a scrolling draw's layers add to their coordinates
+    /// (`layers::LayerPhases`; 0 = nothing).
+    pub phase: u16,
 }
 
 impl core::ops::Deref for TexKey {
@@ -154,7 +157,13 @@ impl TexKey {
         TexKey {
             bind: TexBind::model(id, params, default),
             layers: params.layers.0,
+            phase: 0,
         }
+    }
+
+    /// This key with its layers' `phase`.
+    pub fn scrolled(self, phase: u16) -> TexKey {
+        TexKey { phase, ..self }
     }
 
     /// [`TexBind::billboard`].
@@ -162,13 +171,14 @@ impl TexKey {
         TexKey {
             bind: TexBind::billboard(id, default),
             layers: 0,
+            phase: 0,
         }
     }
 
-    /// [`TexBind::group`] with the layers' slot folded in (non-zero; equal
+    /// [`TexBind::group`] with the layers' slots folded in (non-zero; equal
     /// keys share it, unequal ones may collide).
     pub fn group(&self) -> u64 {
-        (self.bind.group() ^ (self.layers as u64) << 16).max(1)
+        (self.bind.group() ^ (self.layers as u64) << 16 ^ (self.phase as u64) << 48).max(1)
     }
 }
 
@@ -262,8 +272,8 @@ pub struct TriVertex {
     pub base: [f32; 4],
     pub gloss: f32,
     pub set: f32,
-    /// Texture sampling: 1 = point filter (the N64 look's 3-point
-    /// otherwise), and the detail layer's UV scale (0 = no detail, else a
+    /// Texture sampling: bit 0 = point filter (the N64 look's 3-point
+    /// otherwise), bit 1 = clamped at the edges in that look; and the detail layer's UV scale (0 = no detail, else a
     /// power of two up to 16). Two bytes each: with `weights` they take the
     /// eight bytes of two floats, so the weights cost no draw any upload.
     pub tex: [u16; 2],

@@ -128,6 +128,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0063](adr/0063-multi-touch.md) | Multi-touch: up to five fingers in `InputState` with ids that never repeat, the pointer's source, a press taken away without a click, focus in `Platform`, and one field in `TREC`; the N64 refuses a recording with fingers |
 | [0064](adr/0064-bake-record.md) | The bake record: a development run bakes only the assets something changed for, by content hash; `--full` / `TRINO_BAKE=full` |
 | [0065](adr/0065-emissive-strength-and-metal.md) | Emissive strength and metal: an emissive past white for the bloom and highlights of the surface's color, two bytes a draw, PC and Web; the consoles draw what they drew |
+| [0066](adr/0066-texture-scroll-decals-and-wrap.md) | Scrolling textures, decals and clamped textures on every target: one integer offset for all paths, a decal moved by the target's depth steps and the triangle's slope, wrap as a property of the draw |
 
 ## Plans and history
 

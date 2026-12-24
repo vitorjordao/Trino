@@ -619,16 +619,28 @@ since #122.
   uses them. Pitfalls: a draw site that builds a `Mesh` from a layout must call
   `.with_submesh(params.submesh)`; resident per-mesh tables are keyed `(model, slot)` with
   `MeshLayout::submesh_slot`; an N64 ranged model has per-range RSP copies and no whole, rigid or
-  water copy; `ModelParams` is 140 bytes and `SceneNode` 400 (pinned in `tests/props.rs`).
+  water copy; `ModelParams` is 144 bytes and `SceneNode` 400 (pinned in `tests/props.rs`).
 - **Emissive strength and metal (2026-12-24, ADR 0065, issue #186, first part):**
   `ModelParams::{emissive_strength, metal}`, also in `SubmeshSurface` and material files.
   `EmissiveStrength` is sixteenths in a byte (0..=15.9375, `ONE` = 16): the emissive times it
   passes white in the post stack's float target, so bloom sees it. `metal` (0..=255) takes
   the lights' diffuse away and tints the highlights by the albedo (it needs `gloss`). PC native
   and Web, both T&L paths, held to `trino_core::surface`; the consoles and the PC's console
-  profiles ignore them. `ModelParams` stays 140 bytes; a scene that uses either bakes as TSCN
-  v13 (older readers refuse it), the others keep their bytes. A new draw path in the renderer must carry both. Tests:
+  profiles ignore them. It cost `ModelParams` no byte; a scene that uses either bakes as TSCN
+  v13 (older readers refuse it), the others keep their bytes. A new draw path in the renderer
+  must carry both. Tests:
   `crates/platform-pc/tests/material_surface.rs`, `crates/{core,scene}/tests/material_surface.rs`.
+- **Texture scroll, decals, clamped textures (2026-12-24, ADR 0066, issue #186, second part):**
+  on every target. `ModelParams::uv_scroll` (`UvScroll`, 1/1024 repeats per second) on the clock
+  of `set_water(time, ..)`: without the call nothing moves. `ModelParams::flags`
+  (`DrawFlags::{DECAL, CLAMP}`); material files say `uv_scroll`, `decal`, `wrap: Clamp`. Every
+  path adds the same integer `UvScroll::offset(time)`; a decal moves toward the camera by the
+  target's depth steps plus its slope (`surface::decal_z`), and leaves the RSP and the PICA200.
+  A new CPU draw path calls `surface::place`; a new texture path honours `TexBind::wrap`. The
+  scroll is the whole draw's (not in `SubmeshSurface`); water ignores all three. A scene
+  with any of them bakes as TSCN v14. What samples the same coordinates at another scale or turned
+  (surface layers) also needs its share of `UvScroll::repeats(time)`, or it jumps every repeat.
+  Tests: `crates/{core,scene,platform-pc}/tests/scroll_decal_wrap.rs`.
 - **Headless test mode (2026-12-09, ADR 0050, skill `test-all`):** a game with no window or
   display, deterministic, its picture and mix on disk (Unity's batch mode).
   `trino_runner_pc::headless::Headless<G>` drives it over `PcRenderer::new_headless`,
@@ -776,7 +788,7 @@ since #122.
     shadow_strength }))` every frame (cleared at `begin_frame`; `LinearLight::from_light`
     starts from a `Light`). `trino_core::lit`: `Ambient::{Flat, Trilight, Sh}`,
     `AmbientSh`, `LocalFalloff::{Smooth, InverseSquare}`, `shade_linear` (the reference).
-    `ModelParams::no_shadow_receive`. `Caps::linear_light`; consoles and console profiles
+    `DrawFlags::NO_SHADOW_RECEIVE`. `Caps::linear_light`; consoles and console profiles
     keep `Light`.
   - **Shadow:** the map is drawn before the scene and scales each fragment's sun; the
     composite doesn't run, so ambient, lamps, unlit and translucent draws keep their light.

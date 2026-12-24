@@ -82,7 +82,7 @@ scale its own sun term and highlight (`ShadowLookup::visibility`: same fit, offs
 and fades as the composite), and the composite does not run. So:
 
 - ambient, lamps, emissive, unlit and translucent draws keep their light;
-- `ModelParams::no_shadow_receive` takes one draw out of receiving; `ShadowCast::None` out of
+- `DrawFlags::NO_SHADOW_RECEIVE` (`ModelParams::flags`) takes one draw out of receiving; `ShadowCast::None` out of
   casting. Casters outside the view still count: the map gathers them before culling;
 - `LinearLight::shadow_strength` is how much of the sun is lost. `ShadowSettings::color`,
   `soft_growth` and `fade_distance` belong to the composite and are not read.

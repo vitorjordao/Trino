@@ -49,7 +49,7 @@ pub mod steam;
 pub mod ui;
 
 pub use library::{Library, ModelBounds};
-pub use material::{BlendDef, DetailDef, FilterDef, MaterialDef, ShadingDef, WaterDef};
+pub use material::{BlendDef, DetailDef, FilterDef, MaterialDef, ShadingDef, WaterDef, WrapDef};
 pub use platform::{PlatformVariants, Target, Variant};
 pub use prefab::{Override, Prefab, PrefabInstance};
 pub use props::{NodeProps, PropField, PropType, PropValue, PropsComponent};
@@ -819,7 +819,7 @@ pub struct ShadowComponent {
     #[serde(default, skip_serializing_if = "is_false")]
     pub receive: bool,
     /// Under the linear-light tier the sun's shadow does not darken this
-    /// model (`trino_core::ModelParams::no_shadow_receive`). The other
+    /// model (`trino_core::DrawFlags::NO_SHADOW_RECEIVE`). The other
     /// tiers ignore it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub unshadowed: bool,

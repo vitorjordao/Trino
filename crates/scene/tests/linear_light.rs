@@ -113,5 +113,5 @@ fn the_exported_code_carries_it() {
     assert!(code.contains("sun: Vec3::new(2.0, "), "{code}");
     assert!(code.contains("ambient: Ambient::Flat(Vec3::new(0.25, 0.25, 0.25))"));
     assert!(code.contains("falloff: LocalFalloff::InverseSquare"));
-    assert!(code.contains("no_shadow_receive: true"));
+    assert!(code.contains("flags: DrawFlags(4)"));
 }

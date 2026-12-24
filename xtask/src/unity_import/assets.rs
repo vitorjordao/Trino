@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use trino_scene::{BlendDef, FilterDef, MaterialDef, ShadingDef};
+use trino_scene::{BlendDef, FilterDef, MaterialDef, ShadingDef, WrapDef};
 use trino_unity::json::Value;
 use trino_unity::{Document, Export, Resolved};
 
@@ -442,6 +442,7 @@ impl<'a> Assets<'a> {
             {
                 def.filter = FilterDef::Point;
             }
+            def.wrap = self.wrap(doc, tex.as_ref());
             (def, tex, uv)
         } else {
             // Another shader: a placeholder with the properties it can find.
@@ -473,7 +474,24 @@ impl<'a> Assets<'a> {
                     listed.join(", ")
                 ),
             );
+            def.wrap = self.wrap(doc, texture.as_ref());
             (def, texture, UvTransform::NONE)
+        }
+    }
+
+    /// How a material's texture repeats, by its import settings: clamped only
+    /// when it is so both ways (the engine has one mode for the two axes).
+    fn wrap(&self, doc: &Document, texture: Option<&Value>) -> WrapDef {
+        let Some(Resolved::Entry { doc: tdoc, .. }) =
+            texture.and_then(|t| self.export.resolve(doc, t))
+        else {
+            return WrapDef::Repeat;
+        };
+        let import = tdoc.json.at("texture_import");
+        if ["wrap_u", "wrap_v"].map(|k| import.str(k)) == [Some("clamp"); 2] {
+            WrapDef::Clamp
+        } else {
+            WrapDef::Repeat
         }
     }
 

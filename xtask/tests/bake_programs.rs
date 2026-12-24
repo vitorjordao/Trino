@@ -215,12 +215,18 @@ fn a_library_edited_bakes_again(by_environment: bool) {
 /// Where cargo keeps the source of a library the engine uses.
 fn published(name: &str) -> PathBuf {
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    // This machine's libraries: the other targets' may not be downloaded.
+    let rustc = Command::new("rustc").arg("-vV").output().unwrap().stdout;
+    let host = String::from_utf8(rustc).unwrap();
+    let host = host.lines().find_map(|l| l.strip_prefix("host: "));
     let out = Command::new(cargo)
         .args(["metadata", "--format-version", "1", "--offline"])
+        .args(["--filter-platform", host.unwrap()])
         .current_dir(root())
         .output()
         .unwrap();
-    assert!(out.status.success());
+    let errors = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{errors}");
     let meta: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     let packages = meta["packages"].as_array().unwrap();
     let package = packages.iter().find(|p| p["name"] == name).unwrap();

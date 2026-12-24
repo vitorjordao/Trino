@@ -645,7 +645,8 @@ fn setups() -> Vec<(&'static str, Setup)> {
                     ..LinearLight::DEFAULT
                 },
                 locals: lamps(0.5),
-                wetness: 0.4,
+                // Past the material's own gloss.
+                wetness: 0.95,
                 gloss: 170,
                 metal: 128,
                 strength: EmissiveStrength::ONE,

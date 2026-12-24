@@ -378,6 +378,8 @@ impl WebHost {
             applied: (0, 0),
             texture_target,
             _observer: observer,
+            closing: None,
+            hidden: crate::closing::HideCalls::default(),
             frames: 0,
             last_audio: None,
             last_input: String::new(),

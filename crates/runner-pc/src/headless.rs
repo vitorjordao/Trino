@@ -401,7 +401,7 @@ impl<G: Game> Headless<G> {
             trino_core::Renderer::second_screen(&renderer).map(|s| (s.x as u16, s.y as u16)),
         );
         if let AssetSource::Bake { assets, out } = &cfg.assets {
-            trino_asset_pipeline::bake_all(assets, trino_asset_pipeline::Platform::Pc, out)
+            trino_asset_pipeline::bake_for_run(assets, trino_asset_pipeline::Platform::Pc, out)
                 .map_err(|e| HeadlessError::Assets(format!("bake {}: {e}", assets.display())))?;
         }
         let groups = match cfg.assets.baked_dir() {

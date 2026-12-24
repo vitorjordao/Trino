@@ -41,6 +41,7 @@ use std::path::Path;
 use trino_core::asset_id;
 
 use crate::manifest::{Manifest, Platform};
+use crate::record::{BakeMode, Session, UnitBake, chain, grading_lut, model_inputs};
 use crate::resolve::resolve_source;
 
 #[derive(Debug)]
@@ -90,6 +91,10 @@ pub struct BakedEntry {
 #[derive(Debug, Default)]
 pub struct BakeReport {
     pub entries: Vec<BakedEntry>,
+    /// A recorded bake ([`bake_recorded`]): the units that baked because
+    /// something they depend on changed (`sprites/x`, `anim/x`,
+    /// `groups/x`), sorted. The others were kept.
+    pub rebaked: Vec<String>,
 }
 
 impl BakeReport {
@@ -100,6 +105,23 @@ impl BakeReport {
             .map(|e| e.id)
             .collect()
     }
+}
+
+/// The bake of a development run (the PC hosts, before the first frame):
+/// what changed since the last one, or everything with `TRINO_BAKE=full`.
+pub fn bake_for_run(
+    assets_root: &Path,
+    platform: Platform,
+    out_dir: &Path,
+) -> Result<BakeReport, BakeError> {
+    let threads = crate::par::default_threads();
+    bake_recorded(
+        assets_root,
+        platform,
+        out_dir,
+        threads,
+        BakeMode::from_env(),
+    )
 }
 
 /// Bake every asset in `<assets_root>/manifest.toml` for `platform` into
@@ -121,6 +143,37 @@ pub fn bake_all(
 /// models bake in parallel; the files, the report and the errors are the
 /// same, in the same order, for any count.
 pub fn bake_all_with(
+    assets_root: &Path,
+    platform: Platform,
+    out_dir: &Path,
+    threads: u32,
+) -> Result<BakeReport, BakeError> {
+    let session = Session::off(assets_root, platform, out_dir);
+    bake_in(&session, assets_root, platform, out_dir, threads)
+}
+
+/// [`bake_all_with`] over the bake record (issue #224, [`crate::record`]):
+/// with [`BakeMode::Changed`] only the assets something changed for bake,
+/// and the folder ends byte for byte what a clean bake writes;
+/// [`BakeMode::Full`] bakes them all. Both leave the record of it.
+pub fn bake_recorded(
+    assets_root: &Path,
+    platform: Platform,
+    out_dir: &Path,
+    threads: u32,
+    mode: BakeMode,
+) -> Result<BakeReport, BakeError> {
+    let session = Session::open(assets_root, platform, out_dir, mode);
+    let result = bake_in(&session, assets_root, platform, out_dir, threads);
+    if result.is_ok() {
+        session.sweep();
+    }
+    session.finish(result.is_ok());
+    result
+}
+
+fn bake_in(
+    session: &Session,
     assets_root: &Path,
     platform: Platform,
     out_dir: &Path,
@@ -154,7 +207,15 @@ pub fn bake_all_with(
     }
     let baked = crate::par::map_ordered(threads, &sprites, |(logical, id, decl)| {
         let (logical, id) = (logical.clone(), *id);
-        (|| -> Result<BakedEntry, String> {
+        let inputs = || {
+            let mut files = chain(assets_root, platform, &decl.file)?;
+            // The PC's bake decides the N64's format from the N64's master.
+            if platform == Platform::Pc {
+                files.extend(chain(assets_root, Platform::N64, &decl.file)?);
+            }
+            Some(files)
+        };
+        one_entry(session, &logical.clone(), decl, inputs, || {
             let source = resolve_source(assets_root, platform, &decl.file)?;
             let (w, h, rgba) = decode_png(&source)?;
             if decl.mipmaps && !trino_core::mip::chainable(w, h) {
@@ -170,7 +231,7 @@ pub fn bake_all_with(
             // `xtask/src/{n64,n3ds}.rs`).
             let file = format!("{id:08x}.sprite");
             let master = tspr_mipmapped(w, h, &rgba, decl.mipmaps);
-            let changed = write_if_changed(&out_dir.join(&file), &master)?;
+            let changed = session.write(&file, &master)?;
             // The N64's own master when it overrides this one (its format is
             // chosen from what the N64 build stages).
             let n64 = match platform {
@@ -185,7 +246,7 @@ pub fn bake_all_with(
                 _ => None,
             };
             let t = bake_texture(
-                out_dir,
+                session,
                 id,
                 &logical,
                 platform,
@@ -212,7 +273,7 @@ pub fn bake_all_with(
                 changed: changed || t.changed,
                 groups: Vec::new(),
             })
-        })()
+        })
     });
     for result in baked {
         match result {
@@ -243,7 +304,8 @@ pub fn bake_all_with(
     }
     let baked = crate::par::map_ordered(threads, &sounds, |(logical, id, kind, music, decl)| {
         let (logical, id, kind, music) = (logical.clone(), *id, *kind, *music);
-        (|| -> Result<BakedEntry, String> {
+        let inputs = || chain(assets_root, platform, &decl.file);
+        one_entry(session, &logical.clone(), decl, inputs, || {
             let source = resolve_source(assets_root, platform, &decl.file)?;
             let settings = decl
                 .audio_settings(music, platform)
@@ -275,7 +337,7 @@ pub fn bake_all_with(
                 }
             };
             let file = format!("{id:08x}.sound");
-            let changed = write_if_changed(&out_dir.join(&file), &blob)?;
+            let changed = session.write(&file, &blob)?;
             Ok(BakedEntry {
                 logical: logical.clone(),
                 id,
@@ -290,7 +352,7 @@ pub fn bake_all_with(
                 changed,
                 groups: Vec::new(),
             })
-        })()
+        })
     });
     for result in baked {
         match result {
@@ -314,7 +376,7 @@ pub fn bake_all_with(
                 .and_then(|m| m.bake())
                 .map_err(|e| format!("{}: {e}", mix_path.display()))?;
             let file = format!("{id:08x}.mixer");
-            let changed = write_if_changed(&out_dir.join(&file), &blob)?;
+            let changed = session.write(&file, &blob)?;
             Ok(BakedEntry {
                 logical: logical.clone(),
                 id,
@@ -352,7 +414,7 @@ pub fn bake_all_with(
             }
             let blob = q.bake(root)?;
             let file = format!("{id:08x}.blob");
-            let changed = write_if_changed(&out_dir.join(&file), &blob)?;
+            let changed = session.write(&file, &blob)?;
             Ok(Some(BakedEntry {
                 logical,
                 id,
@@ -390,7 +452,7 @@ pub fn bake_all_with(
                 return Err(format!("hash collision between `{other}` and `{logical}`"));
             }
             let file = format!("{id:08x}.blob");
-            let changed = write_if_changed(&out_dir.join(&file), &n.bake())?;
+            let changed = session.write(&file, &n.bake())?;
             Ok(Some(BakedEntry {
                 logical,
                 id,
@@ -418,7 +480,7 @@ pub fn bake_all_with(
     // target (issue #58).
     {
         let root = assets_root.parent().unwrap_or(assets_root);
-        match crate::ui::bake(root, &manifest, platform) {
+        match crate::ui::bake_through(root, &manifest, platform, Some(session)) {
             Ok(blobs) => {
                 for b in blobs {
                     let id = asset_id(&b.logical);
@@ -431,7 +493,7 @@ pub fn bake_all_with(
                     }
                     let file = format!("{id:08x}.blob");
                     let format = String::from_utf8_lossy(&b.bytes[..4]).into_owned();
-                    match write_if_changed(&out_dir.join(&file), &b.bytes) {
+                    match session.write(&file, &b.bytes) {
                         Ok(changed) => report.entries.push(BakedEntry {
                             logical: b.logical,
                             id,
@@ -472,8 +534,16 @@ pub fn bake_all_with(
     }
     let baked = crate::par::map_ordered(threads, &models, |(logical, id, decl)| {
         let (logical, id) = (logical.clone(), *id);
-        let mut bounds = None;
-        let result = (|| -> Result<BakedEntry, String> {
+        let lut = grading_lut(&manifest, platform, decl.grading.as_deref());
+        let inputs = || {
+            let mut files = model_inputs(assets_root, platform, &decl.file)?;
+            if let Some((by, file)) = lut {
+                files.extend(chain(assets_root, by, file)?);
+            }
+            Some(files)
+        };
+        let key = logical.clone();
+        session.unit(&key, &(decl, lut), inputs, || {
             let source = resolve_source(assets_root, platform, &decl.file)?;
             // A console's bake here (tools) grades like the console's own,
             // and holds the console's skeleton budget (issue #178).
@@ -482,9 +552,9 @@ pub fn bake_all_with(
             opts.grading =
                 manifest.console_grading(assets_root, platform, decl.grading.as_deref())?;
             let blob = crate::model::bake_model(&source, &opts)?;
-            bounds = crate::model::tmdl_bounds(&blob).map(|b| (logical.clone(), b));
+            let bounds = crate::model::tmdl_bounds(&blob);
             let file = format!("{id:08x}.model");
-            let mut changed = write_if_changed(&out_dir.join(&file), &blob)?;
+            let mut changed = session.write(&file, &blob)?;
             // The consoles' graded colors, for the PC's console profiles
             // (issue #64); the PC itself grades the frame.
             let graded = match (&decl.grading, platform) {
@@ -493,12 +563,12 @@ pub fn bake_all_with(
                     opts.grading = Some(manifest.lut_blob(assets_root, Platform::N64, g)?);
                     let twin = crate::model::bake_model(&source, &opts)?;
                     let file = format!("{id:08x}.graded.model");
-                    changed |= write_if_changed(&out_dir.join(&file), &twin)?;
+                    changed |= session.write(&file, &twin)?;
                     Some(file)
                 }
                 _ => None,
             };
-            Ok(BakedEntry {
+            let entry = BakedEntry {
                 logical: logical.clone(),
                 id,
                 kind: "model",
@@ -511,16 +581,21 @@ pub fn bake_all_with(
                 graded,
                 changed,
                 groups: Vec::new(),
+            };
+            Ok(UnitBake {
+                entries: vec![entry],
+                bounds,
             })
-        })();
-        (result, bounds)
+        })
     });
-    for (result, bounds) in baked {
-        if let Some((logical, b)) = bounds {
-            model_bounds.insert(logical, b);
-        }
+    for ((logical, ..), result) in models.iter().zip(baked) {
         match result {
-            Ok(entry) => report.entries.push(entry),
+            Ok(made) => {
+                if let Some(b) = made.bounds {
+                    model_bounds.insert(logical.clone(), b);
+                }
+                report.entries.extend(made.entries);
+            }
             Err(e) => errors.push(e),
         }
     }
@@ -540,7 +615,8 @@ pub fn bake_all_with(
     }
     let baked = crate::par::map_ordered(threads, &fonts, |(logical, id, decl)| {
         let (logical, id) = (logical.clone(), *id);
-        (|| -> Result<Vec<BakedEntry>, String> {
+        let inputs = || chain(assets_root, platform, &decl.file);
+        session.unit(&logical.clone(), decl, inputs, || {
             let source = resolve_source(assets_root, platform, &decl.file)?;
             let font = crate::font::bake_font(&source, decl)
                 .map_err(|e| format!("font `{logical}`: {e}"))?;
@@ -549,10 +625,10 @@ pub fn bake_all_with(
             // (`text::atlas_of`); the table is the `font` entry.
             let sprite_file = format!("{id:08x}.sprite");
             let table_file = format!("{id:08x}.font");
-            let sprite_changed = write_if_changed(&out_dir.join(&sprite_file), &atlas)?;
-            let table_changed = write_if_changed(&out_dir.join(&table_file), &font.table)?;
+            let sprite_changed = session.write(&sprite_file, &atlas)?;
+            let table_changed = session.write(&table_file, &font.table)?;
             let t = bake_texture(
-                out_dir,
+                session,
                 id,
                 &logical,
                 platform,
@@ -560,7 +636,7 @@ pub fn bake_all_with(
                 &|p| decl.settings(p),
                 (font.width, font.height, &font.rgba, None),
             )?;
-            Ok(vec![
+            let entries = vec![
                 BakedEntry {
                     logical: logical.clone(),
                     id,
@@ -589,12 +665,16 @@ pub fn bake_all_with(
                     changed: table_changed,
                     groups: Vec::new(),
                 },
-            ])
-        })()
+            ];
+            Ok(UnitBake {
+                entries,
+                bounds: None,
+            })
+        })
     });
     for result in baked {
         match result {
-            Ok(entries) => report.entries.extend(entries),
+            Ok(made) => report.entries.extend(made.entries),
             Err(e) => errors.push(e),
         }
     }
@@ -606,11 +686,12 @@ pub fn bake_all_with(
             errors.push(format!("hash collision between `{other}` and `{logical}`"));
             continue;
         }
-        let result = (|| -> Result<BakedEntry, String> {
+        let inputs = || chain(assets_root, platform, &decl.file);
+        let result = one_entry(session, &logical, decl, inputs, || {
             let source = resolve_source(assets_root, platform, &decl.file)?;
             let bytes = std::fs::read(&source).map_err(|e| format!("{}: {e}", source.display()))?;
             let file = format!("{id:08x}.blob");
-            let changed = write_if_changed(&out_dir.join(&file), &bytes)?;
+            let changed = session.write(&file, &bytes)?;
             Ok(BakedEntry {
                 logical: logical.clone(),
                 id,
@@ -625,7 +706,7 @@ pub fn bake_all_with(
                 changed,
                 groups: Vec::new(),
             })
-        })();
+        });
         match result {
             Ok(entry) => report.entries.push(entry),
             Err(e) => errors.push(e),
@@ -643,7 +724,7 @@ pub fn bake_all_with(
             let source = resolve_source(assets_root, platform, &decl.file)?;
             let blob = crate::particles::bake(&source, platform)?;
             let file = format!("{id:08x}.blob");
-            let changed = write_if_changed(&out_dir.join(&file), &blob)?;
+            let changed = session.write(&file, &blob)?;
             // An effect is a blob to every loader (`Platform::blob`).
             Ok(BakedEntry {
                 logical: logical.clone(),
@@ -679,7 +760,7 @@ pub fn bake_all_with(
             let result = (|| -> Result<BakedEntry, String> {
                 let blob = manifest.lut_blob(assets_root, platform, &logical)?;
                 let file = format!("{id:08x}.blob");
-                let changed = write_if_changed(&out_dir.join(&file), &blob)?;
+                let changed = session.write(&file, &blob)?;
                 // A LUT is a blob to every loader; hosts upload it to the
                 // renderer by its magic (`PcRenderer::take_lut_blob`).
                 Ok(BakedEntry {
@@ -704,6 +785,8 @@ pub fn bake_all_with(
         }
     }
 
+    // Scenes on the workers: each reads the project's whole library.
+    let mut scenes = Vec::new();
     for (name, decl) in &manifest.scenes {
         let logical = format!("scenes/{name}");
         let id = asset_id(&logical);
@@ -711,7 +794,11 @@ pub fn bake_all_with(
             errors.push(format!("hash collision between `{other}` and `{logical}`"));
             continue;
         }
-        let result = (|| -> Result<BakedEntry, String> {
+        scenes.push((logical, id, decl));
+    }
+    let baked = crate::par::map_ordered(threads, &scenes, |(logical, id, decl)| {
+        let (logical, id) = (logical.clone(), *id);
+        (|| -> Result<BakedEntry, String> {
             let blob = crate::model::bake_scene_with_bounds(
                 assets_root,
                 &decl.file,
@@ -719,7 +806,7 @@ pub fn bake_all_with(
                 platform,
             )?;
             let file = format!("{id:08x}.blob");
-            let changed = write_if_changed(&out_dir.join(&file), &blob)?;
+            let changed = session.write(&file, &blob)?;
             // A baked scene is a blob to every loader (`Platform::blob`).
             Ok(BakedEntry {
                 logical: logical.clone(),
@@ -735,7 +822,9 @@ pub fn bake_all_with(
                 changed,
                 groups: Vec::new(),
             })
-        })();
+        })()
+    });
+    for result in baked {
         match result {
             Ok(entry) => report.entries.push(entry),
             Err(e) => errors.push(e),
@@ -749,7 +838,8 @@ pub fn bake_all_with(
     for e in &mut report.entries {
         e.groups = manifest.bundles_of(&e.logical);
     }
-    write_bundles(&manifest, platform, out_dir, &report).map_err(|e| BakeError(vec![e]))?;
+    write_bundles(&manifest, platform, out_dir, &report, session)
+        .map_err(|e| BakeError(vec![e]))?;
 
     // A sprite whose N64 format changed with no new byte (a manifest edit)
     // still counts as changed: a running PC host re-uploads it and learns
@@ -788,10 +878,32 @@ pub fn bake_all_with(
             index.push_str(&format!("n64_format = \"{f}\"\n"));
         }
     }
-    write_if_changed(&out_dir.join("index.toml"), index.as_bytes())
+    session
+        .write("index.toml", index.as_bytes())
         .map_err(|e| BakeError(vec![e]))?;
 
+    report.rebaked = session.ran();
     Ok(report)
+}
+
+/// [`Session::unit`] for an asset with one entry.
+fn one_entry(
+    session: &Session,
+    logical: &str,
+    settings: &dyn std::fmt::Debug,
+    inputs: impl Fn() -> Option<Vec<String>>,
+    bake: impl FnOnce() -> Result<BakedEntry, String>,
+) -> Result<BakedEntry, String> {
+    let made = session.unit(logical, settings, inputs, || {
+        Ok(UnitBake {
+            entries: vec![bake()?],
+            bounds: None,
+        })
+    })?;
+    made.entries
+        .into_iter()
+        .next()
+        .ok_or_else(|| format!("`{logical}`: the bake record has no entry for it"))
 }
 
 /// The `n64_format` an earlier `index.toml` gave the sprite `logical`.
@@ -815,36 +927,52 @@ fn write_bundles(
     platform: Platform,
     out_dir: &Path,
     report: &BakeReport,
+    session: &Session,
 ) -> Result<(), String> {
     use trino_core::bundle::EntryKind as K;
     let dir = out_dir.join("groups");
     let mut keep = Vec::new();
     for group in manifest.group_names().into_iter().skip(1) {
-        let mut b =
-            crate::groups::BundleBuilder::new(&group, manifest.compression(&group, platform)?);
+        let compression = manifest.compression(&group, platform)?;
+        let mut parts = Vec::new();
         for e in report.entries.iter().filter(|e| e.groups.contains(&group)) {
-            let read = |file: &str| {
-                let p = out_dir.join(file);
-                std::fs::read(&p).map_err(|err| format!("{}: {err}", p.display()))
-            };
             let kind =
                 K::parse(e.kind).ok_or_else(|| format!("`{}`: kind {}", e.logical, e.kind))?;
-            b.add_inline(kind, e.id, None, &read(&e.file)?);
             let variants = [
-                (K::SpritePreview3ds, &e.preview_3ds),
-                (K::SpriteBc, &e.compressed),
-                (K::SpriteKtx2, &e.ktx2),
-                (K::ModelGraded, &e.graded),
+                (kind, Some(&e.file)),
+                (K::SpritePreview3ds, e.preview_3ds.as_ref()),
+                (K::SpriteBc, e.compressed.as_ref()),
+                (K::SpriteKtx2, e.ktx2.as_ref()),
+                (K::ModelGraded, e.graded.as_ref()),
             ];
             for (kind, file) in variants {
                 if let Some(f) = file {
-                    b.add_inline(kind, e.id, None, &read(f)?);
+                    parts.push((kind, e.id, f, session.output_hash(f)));
                 }
             }
         }
-        let file = format!("{group}.tbnd");
         std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        write_if_changed(&dir.join(&file), &b.finish())?;
+        let file = format!("{group}.tbnd");
+        let rel = format!("groups/{file}");
+        let settings = (&group, &compression, &parts);
+        let bytes = session.file_unit(
+            &format!("groups/{group}"),
+            &rel,
+            &settings,
+            || Some(Vec::new()),
+            || {
+                let mut b = crate::groups::BundleBuilder::new(&group, compression);
+                for (kind, id, file, _) in &parts {
+                    let p = out_dir.join(file);
+                    let bytes = std::fs::read(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+                    b.add_inline(*kind, *id, None, &bytes);
+                }
+                Ok(Some(b.finish()))
+            },
+        )?;
+        if let Some(bytes) = bytes {
+            session.write(&rel, &bytes)?;
+        }
         keep.push(file);
     }
     if let Ok(read) = std::fs::read_dir(&dir) {
@@ -889,7 +1017,7 @@ struct BakedTexture {
 type Pixels<'a> = (u32, u32, &'a [u8]);
 
 fn bake_texture(
-    out_dir: &Path,
+    session: &Session,
     id: u32,
     logical: &str,
     platform: Platform,
@@ -920,7 +1048,7 @@ fn bake_texture(
             } else {
                 crate::texture::ktx2::encode_cached(mode, w, h, rgba)?
             };
-            t.changed |= write_if_changed(&out_dir.join(&file), &e.ktx2)?;
+            t.changed |= session.write(&file, &e.ktx2)?;
             t.ktx2 = Some(file);
         }
         return Ok(t);
@@ -954,7 +1082,7 @@ fn bake_texture(
         } else {
             blob.extend_from_slice(&bc.encode(w, h, rgba));
         }
-        t.changed |= write_if_changed(&out_dir.join(&file), &blob)?;
+        t.changed |= session.write(&file, &blob)?;
         t.compressed = Some(file);
     }
     // The 3DS format is decided on the PC too, so a bad one fails here
@@ -963,8 +1091,7 @@ fn bake_texture(
         crate::texture::N3dsFormat::parse(&choose(Platform::N3ds)?.format).expect("a 3DS format");
     if n3ds != crate::texture::N3dsFormat::Rgba8 {
         let file = format!("{id:08x}.3ds.sprite");
-        t.changed |=
-            write_if_changed(&out_dir.join(&file), &tspr(w, h, &n3ds.preview(w, h, rgba)))?;
+        t.changed |= session.write(&file, &tspr(w, h, &n3ds.preview(w, h, rgba)))?;
         t.preview_3ds = Some(file);
     }
     Ok(t)
@@ -1069,7 +1196,7 @@ fn decode_wav(path: &Path) -> Result<(u32, Vec<f32>), String> {
 }
 
 /// Returns Ok(true) if the file was (re)written, Ok(false) if identical.
-fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<bool, String> {
+pub(crate) fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<bool, String> {
     if let Ok(existing) = std::fs::read(path)
         && existing == bytes
     {

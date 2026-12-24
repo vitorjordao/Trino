@@ -11,8 +11,10 @@
 //!
 //! The rule is "skip only when sure": a manifest that doesn't load, a path
 //! that leaves the project, a file that can't be read or a missing stamp
-//! all mean a bake. [`bake_and_stamp`] always bakes and records the stamp
-//! (the watcher's rebakes, a Re-bake button).
+//! all mean a bake, of the assets the bake record ([`crate::record`]) says
+//! something changed for. [`bake_and_stamp`] bakes everything and records the
+//! stamp (a Re-bake button), [`bake_changed_and_stamp`] what changed (the
+//! watcher's rebakes).
 //!
 //! Two things the listing can't see, both answered by a forced bake (the
 //! editor's Assets › Reimport All): a `.gltf` whose own `uri` points outside
@@ -22,8 +24,9 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::bake::{BakeError, BakeReport, bake_all};
+use crate::bake::{BakeError, BakeReport, bake_recorded};
 use crate::manifest::{Manifest, Platform};
+use crate::record::BakeMode;
 
 /// What [`bake_if_stale`] did.
 #[derive(Debug)]
@@ -46,8 +49,8 @@ pub fn stamp_path(out_dir: &Path) -> PathBuf {
     out_dir.with_file_name(name)
 }
 
-/// [`bake_all`], unless the stamp says the baked folder is already what it
-/// would write.
+/// A bake of what changed ([`crate::record`]), unless the stamp says the
+/// baked folder is already what it would write.
 pub fn bake_if_stale(
     assets_root: &Path,
     platform: Platform,
@@ -64,16 +67,28 @@ pub fn bake_if_stale(
             files: outputs.count,
         });
     }
-    stamped(assets_root, platform, out_dir, before).map(Baked::Rebuilt)
+    stamped(assets_root, platform, out_dir, before, BakeMode::Changed).map(Baked::Rebuilt)
 }
 
-/// [`bake_all`], recording the stamp when it succeeds.
+/// A full bake, recording the stamp when it succeeds.
 pub fn bake_and_stamp(
     assets_root: &Path,
     platform: Platform,
     out_dir: &Path,
 ) -> Result<BakeReport, BakeError> {
-    stamped(assets_root, platform, out_dir, inputs(assets_root))
+    let before = inputs(assets_root);
+    stamped(assets_root, platform, out_dir, before, BakeMode::Full)
+}
+
+/// [`bake_and_stamp`] for what changed only (the watcher's rebakes): the
+/// bake record decides, never the stamp.
+pub fn bake_changed_and_stamp(
+    assets_root: &Path,
+    platform: Platform,
+    out_dir: &Path,
+) -> Result<BakeReport, BakeError> {
+    let before = inputs(assets_root);
+    stamped(assets_root, platform, out_dir, before, BakeMode::Changed)
 }
 
 /// The bake, between an input listing taken before it and an output listing
@@ -84,11 +99,13 @@ fn stamped(
     platform: Platform,
     out_dir: &Path,
     before: Option<Listing>,
+    mode: BakeMode,
 ) -> Result<BakeReport, BakeError> {
     let stamp = stamp_path(out_dir);
     // A failed or interrupted bake leaves no stamp behind.
     let _ = std::fs::remove_file(&stamp);
-    let report = bake_all(assets_root, platform, out_dir)?;
+    let threads = crate::par::default_threads();
+    let report = bake_recorded(assets_root, platform, out_dir, threads, mode)?;
     if let Some(inputs) = before
         && let Some(outputs) = Listing::of_dir(out_dir)
     {
@@ -114,7 +131,7 @@ fn text(platform: Platform, inputs: &Listing, outputs: &Listing) -> String {
 
 /// The running program's size and modification time: a rebuilt or updated
 /// tool may bake other bytes from the same masters.
-fn tool() -> (u64, u128) {
+pub(crate) fn tool() -> (u64, u128) {
     std::env::current_exe()
         .ok()
         .and_then(|p| std::fs::metadata(p).ok())

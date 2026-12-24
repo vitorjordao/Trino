@@ -236,8 +236,8 @@ impl App {
             platform.set_heap(h);
         }
 
-        // Bake + load. Dev-time convenience: the app always starts fresh.
-        trino_asset_pipeline::bake_all(
+        // Bake what changed since the last run (issue #224) + load.
+        trino_asset_pipeline::bake_for_run(
             &assets_root(),
             trino_asset_pipeline::Platform::Pc,
             &baked_dir(),

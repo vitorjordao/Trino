@@ -66,10 +66,10 @@ fn mixed(src: &str) -> Option<(usize, String)> {
                 let bit = |o: &&str| matches!(*o, "&" | "|" | "^");
                 let shift = |o: &&str| matches!(*o, "<<" | ">>");
                 let sum = |o: &&str| matches!(*o, "+" | "-" | "*" | "/" | "%");
-                let bits = group.iter().any(|o| bit(o)) && group.iter().any(|p| *p != group[0]);
+                let bits = group.iter().any(bit) && group.iter().any(|p| *p != group[0]);
                 // Relations split what a shift stands beside.
                 let term = group.rsplit(|o| !shift(o) && !sum(o) && !bit(o)).next()?;
-                if bits || term.iter().any(|o| shift(o)) && term.len() > 1 {
+                if bits || term.iter().any(shift) && term.len() > 1 {
                     let text = src.lines().nth(line - 1).unwrap_or("").trim().to_string();
                     return Some((line, text));
                 }

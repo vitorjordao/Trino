@@ -438,16 +438,11 @@ impl<'a> Assets<'a> {
             // The filter of the texture's own import settings.
             if let Some(t) = &tex
                 && let Some(Resolved::Entry { doc: tdoc, .. }) = self.export.resolve(doc, t)
+                && tdoc.json.at("texture_import").str("filter") == Some("point")
             {
-                let import = tdoc.json.at("texture_import");
-                if import.str("filter") == Some("point") {
-                    def.filter = FilterDef::Point;
-                }
-                // Clamped both ways: the engine has one mode for the two.
-                if import.str("wrap_u") == Some("clamp") && import.str("wrap_v") == Some("clamp") {
-                    def.wrap = WrapDef::Clamp;
-                }
+                def.filter = FilterDef::Point;
             }
+            def.wrap = self.wrap(doc, tex.as_ref());
             (def, tex, uv)
         } else {
             // Another shader: a placeholder with the properties it can find.
@@ -479,7 +474,24 @@ impl<'a> Assets<'a> {
                     listed.join(", ")
                 ),
             );
+            def.wrap = self.wrap(doc, texture.as_ref());
             (def, texture, UvTransform::NONE)
+        }
+    }
+
+    /// How a material's texture repeats, by its import settings: clamped only
+    /// when it is so both ways (the engine has one mode for the two axes).
+    fn wrap(&self, doc: &Document, texture: Option<&Value>) -> WrapDef {
+        let Some(Resolved::Entry { doc: tdoc, .. }) =
+            texture.and_then(|t| self.export.resolve(doc, t))
+        else {
+            return WrapDef::Repeat;
+        };
+        let import = tdoc.json.at("texture_import");
+        if ["wrap_u", "wrap_v"].map(|k| import.str(k)) == [Some("clamp"); 2] {
+            WrapDef::Clamp
+        } else {
+            WrapDef::Repeat
         }
     }
 

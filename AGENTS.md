@@ -665,7 +665,10 @@ since #122.
   transcoded level by level in `glue.js`). `PcRenderer::upload_sprite_mipmapped` /
   `upload_sprite_compressed_levels`; bilinear 3D draws sample the chain where
   `Caps::mipmaps` (PC native, Web), 2D draws and the console profiles keep level 0
-  (`set_mipmaps`, `TRINO_MIPS=0`). Tests: `crates/platform-pc/tests/mipmaps.rs` (far-floor
+  (`set_mipmaps`, `TRINO_MIPS=0`). `mip_alpha = "data"` (#239): the plain mean, for a layer
+  texture with a height in its alpha (master `TSPD`; the KTX2 entry `TrinoMipAlpha`); set it by
+  hand, the bake can't see the game's `SurfaceLayers`. Tests: `mip_alpha.rs` and
+  `crates/platform-pc/tests/mipmaps.rs` (far-floor
   moiré per quality preset), `crates/asset-pipeline/tests/mipmaps.rs`, the `mipmaps` step.
 - **Additive blending (2026-11-23, ADR 0043 §2, Bongo-Kart #179):** `ModelParams::blend`
   (`Blend::Alpha` default, `Blend::Add` = `dst + src·a`, depth tested, never written;

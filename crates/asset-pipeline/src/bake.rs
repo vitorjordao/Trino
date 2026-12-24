@@ -2,7 +2,8 @@
 //!
 //! PC blob formats (little-endian):
 //! - `<hash>.sprite`: magic `TSPR`, u32 width, u32 height, RGBA8 pixels.
-//!   `TSPM` is the same layout for a sprite with `mipmaps = true`
+//!   `TSPM` (or `TSPD`: `mip_alpha = "data"`) is the same layout for a
+//!   sprite with `mipmaps = true`
 //!   (Bongo-Kart #178): the PC's native profile and the Web make its
 //!   mipmap chain from these pixels at upload (`trino_core::mip`).
 //! - `<hash>.3ds.sprite`: the same, holding what the 3DS samples from the
@@ -39,6 +40,7 @@ use std::fmt;
 use std::path::Path;
 
 use trino_core::asset_id;
+use trino_core::mip::MipAlpha;
 
 use crate::manifest::{Manifest, Platform};
 use crate::record::{BakeMode, Session, UnitBake, chain, grading_lut, model_inputs};
@@ -230,7 +232,7 @@ fn bake_in(
             // only decides the format (their bakers convert:
             // `xtask/src/{n64,n3ds}.rs`).
             let file = format!("{id:08x}.sprite");
-            let master = tspr_mipmapped(w, h, &rgba, decl.mipmaps);
+            let master = tspr_chain(w, h, &rgba, decl.chain());
             let changed = session.write(&file, &master)?;
             // The N64's own master when it overrides this one (its format is
             // chosen from what the N64 build stages).
@@ -250,7 +252,7 @@ fn bake_in(
                 id,
                 &logical,
                 platform,
-                (crate::texture::Source::Sprite, decl.mipmaps),
+                (crate::texture::Source::Sprite, decl.chain()),
                 &|p| decl.settings(p),
                 (
                     w,
@@ -632,7 +634,7 @@ fn bake_in(
                 id,
                 &logical,
                 platform,
-                (crate::texture::Source::FontAtlas, false),
+                (crate::texture::Source::FontAtlas, None),
                 &|p| decl.settings(p),
                 (font.width, font.height, &font.rgba, None),
             )?;
@@ -988,14 +990,15 @@ fn write_bundles(
 
 /// A `TSPR` blob: magic, u32 width, u32 height, RGBA8.
 fn tspr(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
-    tspr_mipmapped(w, h, rgba, false)
+    tspr_chain(w, h, rgba, None)
 }
 
-/// [`tspr`], or with `mipmaps` the `TSPM` magic: the same layout, asking
-/// the PC and the Web for a mipmap chain (Bongo-Kart #178).
-fn tspr_mipmapped(w: u32, h: u32, rgba: &[u8], mipmaps: bool) -> Vec<u8> {
+/// [`tspr`], or the same layout asking the PC and the Web for a mipmap
+/// chain (Bongo-Kart #178) by its first four bytes
+/// ([`trino_core::mip::sprite_tag`]).
+fn tspr_chain(w: u32, h: u32, rgba: &[u8], chain: Option<MipAlpha>) -> Vec<u8> {
     let mut blob = Vec::with_capacity(12 + rgba.len());
-    blob.extend_from_slice(if mipmaps { b"TSPM" } else { b"TSPR" });
+    blob.extend_from_slice(trino_core::mip::sprite_tag(chain));
     blob.extend_from_slice(&w.to_le_bytes());
     blob.extend_from_slice(&h.to_le_bytes());
     blob.extend_from_slice(rgba);
@@ -1021,9 +1024,9 @@ fn bake_texture(
     id: u32,
     logical: &str,
     platform: Platform,
-    // What the texture is, and its `mipmaps = true` (Bongo-Kart #178): the
+    // What the texture is, and its mipmap chain (Bongo-Kart #178): the
     // BCn file and the KTX2 then carry the chain (the consoles ignore it).
-    (source, mipmaps): (crate::texture::Source, bool),
+    (source, chain): (crate::texture::Source, Option<MipAlpha>),
     settings: &dyn Fn(Platform) -> crate::texture::TextureSettings,
     // The master, and the N64's own master when it overrides it.
     (w, h, rgba, n64): (u32, u32, &[u8], Option<Pixels<'_>>),
@@ -1043,10 +1046,9 @@ fn bake_texture(
         // two: `xtask/src/web.rs` packs the KTX2 when there is one).
         if let Some(mode) = crate::texture::Ktx2Mode::parse(&t.format) {
             let file = format!("{id:08x}.ktx2");
-            let e = if mipmaps {
-                crate::texture::ktx2::encode_mipmapped(mode, w, h, rgba)?
-            } else {
-                crate::texture::ktx2::encode_cached(mode, w, h, rgba)?
+            let e = match chain {
+                Some(a) => crate::texture::ktx2::encode_mipmapped(mode, w, h, rgba, a)?,
+                None => crate::texture::ktx2::encode_cached(mode, w, h, rgba)?,
             };
             t.changed |= session.write(&file, &e.ktx2)?;
             t.ktx2 = Some(file);
@@ -1077,11 +1079,10 @@ fn bake_texture(
         for v in [w, h, bc.code()] {
             blob.extend_from_slice(&v.to_le_bytes());
         }
-        if mipmaps {
-            blob.extend_from_slice(&bc.encode_chain(w, h, rgba));
-        } else {
-            blob.extend_from_slice(&bc.encode(w, h, rgba));
-        }
+        blob.extend_from_slice(&match chain {
+            Some(a) => bc.encode_chain(w, h, rgba, a),
+            None => bc.encode(w, h, rgba),
+        });
         t.changed |= session.write(&file, &blob)?;
         t.compressed = Some(file);
     }

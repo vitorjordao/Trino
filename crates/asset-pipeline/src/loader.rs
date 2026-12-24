@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use serde::Deserialize;
+use trino_core::mip::MipAlpha;
 
 #[derive(Debug, Deserialize)]
 struct IndexFile {
@@ -56,9 +57,12 @@ pub struct LoadedSprite {
     /// KTX2): what a browser loads instead of the master.
     pub ktx2: Option<Vec<u8>>,
     /// The manifest asked for a mipmap chain (`mipmaps = true`, Bongo-Kart
-    /// #178; the master's `TSPM` magic): the PC's native profile uploads
-    /// the BC chain, or makes one from the pixels.
+    /// #178; the master's `TSPM` or `TSPD` magic): the PC's native profile
+    /// uploads the BC chain, or makes one from the pixels.
     pub mipmaps: bool,
+    /// What that chain's alpha means (`mip_alpha`): how its smaller levels
+    /// are averaged.
+    pub mip_alpha: MipAlpha,
 }
 
 impl LoadedSprite {
@@ -327,11 +331,12 @@ fn push_entry(
     match kind {
         "sprite" => {
             // A truncated file must be an error, not a `split_at` panic.
-            // `TSPM`: the same layout, mipmaps asked for (Bongo-Kart #178).
-            let mipmaps = bytes.starts_with(b"TSPM");
-            if bytes.len() < 12 || !(bytes.starts_with(b"TSPR") || mipmaps) {
+            // The first bytes say which mipmap chain it asks for
+            // (Bongo-Kart #178).
+            let Some(chain) = trino_core::mip::sprite_chain(&bytes).filter(|_| bytes.len() >= 12)
+            else {
                 return Err(format!("{}: bad sprite blob", what()));
-            }
+            };
             let rest = &bytes[4..];
             let width = u32::from_le_bytes(rest[0..4].try_into().unwrap());
             let height = u32::from_le_bytes(rest[4..8].try_into().unwrap());
@@ -390,7 +395,8 @@ fn push_entry(
                 preview_3ds,
                 compressed,
                 ktx2,
-                mipmaps,
+                mipmaps: chain.is_some(),
+                mip_alpha: chain.unwrap_or_default(),
             });
         }
         "sound" | "music" => {

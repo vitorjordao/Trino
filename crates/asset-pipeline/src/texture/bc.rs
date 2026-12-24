@@ -89,13 +89,19 @@ impl BcFormat {
     /// Encode `rgba` and its mipmap chain (Bongo-Kart #178): the chain
     /// `trino_core::mip` makes, each level's blocks after the one before.
     /// One level when the size can't carry a chain.
-    pub fn encode_chain(self, width: u32, height: u32, rgba: &[u8]) -> Vec<u8> {
+    pub fn encode_chain(
+        self,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+        alpha: trino_core::mip::MipAlpha,
+    ) -> Vec<u8> {
         if !trino_core::mip::chainable(width, height) {
             return self.encode(width, height, rgba);
         }
         let mut chain = vec![0u8; trino_core::mip::rgba8_chain_bytes(width, height)];
         chain[..rgba.len()].copy_from_slice(rgba);
-        trino_core::mip::fill_rgba8_chain(&mut chain, width, height);
+        trino_core::mip::fill_rgba8_chain_with(&mut chain, width, height, alpha);
         let mut out = Vec::with_capacity(self.chain_bytes(width, height) as usize);
         for l in 0..trino_core::mip::levels(width, height) {
             let (lw, lh) = trino_core::mip::level_size(width, height, l);

@@ -48,6 +48,8 @@ pub struct Inspection {
     pub settings: TextureSettings,
     /// The manifest's own `quality` (`None`: the default, normal).
     pub quality: Option<String>,
+    /// A sprite's mipmap chain (`None`: a font, which takes none).
+    pub mipmaps: Option<Option<trino_core::mip::MipAlpha>>,
     pub columns: Vec<Column>,
 }
 
@@ -240,6 +242,10 @@ pub fn measure(assets: &Path, logical: &str) -> Inspection {
             m.sprites.get(name).and_then(|d| d.quality.clone())
         }
     });
+    let mipmaps = manifest.as_ref().ok().and_then(|m| {
+        let name = logical.strip_prefix("sprites/")?;
+        Some(m.sprites.get(name)?.chain())
+    });
     let columns = Platform::ALL
         .into_iter()
         .map(|platform| {
@@ -302,6 +308,7 @@ pub fn measure(assets: &Path, logical: &str) -> Inspection {
         logical: logical.to_string(),
         settings,
         quality,
+        mipmaps,
         columns,
     }
 }

@@ -16,7 +16,8 @@ use trino_core::text::atlas_of;
 use trino_core::{
     BillboardParams, Blend, Camera3, Color, DynRes, DynVertex, DynamicMesh, GlyphPose, Mat34,
     Material, ModelId, ModelParams, PostSettings, QualitySettings, Rect, RenderTarget, Renderer,
-    Shading, SpriteId, SpriteParams, TextFx, TextOutline, TextParams, Vec2, Vec3, Vertex2d, Water,
+    Shading, ShadowCast, ShadowPlane, ShadowSettings, ShadowTier, SpriteId, SpriteParams, TextFx,
+    TextOutline, TextParams, Vec2, Vec3, Vertex2d, Water,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -653,6 +654,60 @@ fn opaque_pixels_edges_and_depth_do_not_move() {
         // The post stack's scene goes through half floats and back: a
         // pixel can round the other way.
         assert!(worst <= w.post as u8, "{w:?}: {worst}");
+    }
+}
+
+/// A blob, a planar shadow and a shadow map: the engine's own darkening was
+/// tuned on encoded values and stays there, whatever is asked.
+#[test]
+fn shadows_keep_their_curve() {
+    let _g = gpu();
+    let Some(mut f) = fixture("shadows") else {
+        return;
+    };
+    for tier in [ShadowTier::Blob, ShadowTier::Planar, ShadowTier::Map] {
+        for w in ways().into_iter().filter(|w| !w.post) {
+            set_way(&mut f.r, w);
+            let draw = |cast: ShadowCast| {
+                move |r: &mut PcRenderer| {
+                    r.set_camera(&Camera3 {
+                        eye: Vec3::new(0.0, 3.0, -4.0),
+                        target: Vec3::ZERO,
+                        ..Camera3::DEFAULT
+                    });
+                    r.set_shadows(Some(&ShadowSettings {
+                        tier_max: tier,
+                        ..ShadowSettings::default()
+                    }));
+                    r.set_shadow_receivers(&[ShadowPlane::ground(0.0)]);
+                    let floor = Mat34::from_rotation_scale_translation(
+                        Vec3::new(std::f32::consts::FRAC_PI_2, 0.0, 0.0),
+                        Vec3::new(6.0, 6.0, 6.0),
+                        Vec3::ZERO,
+                    );
+                    r.draw_model_matrix(BLOCK, &floor, Material::VertexLit, &UNLIT);
+                    let caster = ModelParams {
+                        shadow: cast,
+                        ..UNLIT
+                    };
+                    let up = Mat34::from_rotation_scale_translation(
+                        Vec3::new(std::f32::consts::FRAC_PI_2, 0.0, 0.0),
+                        Vec3::ONE,
+                        Vec3::new(0.0, 0.8, 0.0),
+                    );
+                    r.draw_model_matrix(BLOCK, &up, Material::VertexLit, &caster);
+                }
+            };
+            let cast = match tier {
+                ShadowTier::Blob => ShadowCast::Blob { radius: 0.8 },
+                _ => ShadowCast::Mesh,
+            };
+            let old = frame(&mut f, None, draw(cast));
+            let bare = frame(&mut f, None, draw(ShadowCast::None));
+            assert!(far(&old, &bare, 8) > 200, "{tier:?} {w:?}: a shadow shows");
+            let new = frame(&mut f, Some(LinearBlend::ALL), draw(cast));
+            assert_eq!(far(&old, &new, 0), 0, "{tier:?} {w:?}");
+        }
     }
 }
 

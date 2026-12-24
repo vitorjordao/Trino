@@ -644,13 +644,13 @@ impl Run {
                         && let Some(px) = host.renderer.poll_read(r)
                     {
                         let (w, h) = r.size();
-                        let read = |x: u32, y: u32| {
+                        let pixel = |x: u32, y: u32| {
                             let at = ((y * w + x) * 4) as usize;
                             px.get(at..at + 4)
                                 .map(|p| Color::rgba(p[0], p[1], p[2], p[3]))
                         };
                         if *name == LINEAR_BLEND {
-                            match castle64::selftest::check_linear_blend(read) {
+                            match castle64::selftest::check_linear_blend(pixel) {
                                 Ok(true) => {
                                     js::log("TRINO_STEP:linear blend probed on a read back")
                                 }
@@ -659,7 +659,7 @@ impl Run {
                             }
                         } else if *name == DRAW_2D {
                             let caps = host.renderer.caps();
-                            match castle64::selftest::check_draw_2d(caps, (w, h), read) {
+                            match castle64::selftest::check_draw_2d(caps, (w, h), pixel) {
                                 Ok(true) => js::log("TRINO_STEP:draw 2d probed on a read back"),
                                 Ok(false) => self.failed = Some("draw 2d: no pixels".into()),
                                 Err(e) => self.failed = Some(e.into()),

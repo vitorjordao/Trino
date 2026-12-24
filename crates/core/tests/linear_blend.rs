@@ -65,5 +65,7 @@ fn off_by_default_and_refused_on_the_consoles() {
     for c in [Caps::N64, Caps::N64_EXPANDED, Caps::N3DS, Caps::N3DS_NEW] {
         assert!(!c.linear_blend);
     }
-    assert!(Caps::PC.linear_blend && Caps::WEB.linear_blend);
+    for c in [Caps::PC, Caps::WEB] {
+        assert!(c.linear_blend);
+    }
 }

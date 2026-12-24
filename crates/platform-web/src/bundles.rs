@@ -467,6 +467,23 @@ mod tests {
         assert_eq!(p.sent.len(), 1);
     }
 
+    /// Cancelled with some of its assets decoded: those are freed, so the
+    /// next load starts over.
+    #[test]
+    fn a_group_cancelled_while_it_decodes_loads_whole() {
+        let mut p = Page::new(vec![Ok(bundle_of(LEVEL))]);
+        p.load(LEVEL);
+        p.arrive();
+        let first = p.b.next(HwTier::Base);
+        assert!(matches!(first, Some(Step::Asset { asset, .. }) if asset.id == 7));
+        p.b.unload(LEVEL);
+        p.load(LEVEL);
+        p.frame();
+        assert_eq!(p.b.table.state(LEVEL), LoadState::Ready);
+        assert_eq!(p.loaded, [7, 9]);
+        assert_eq!(p.sent.len(), 1, "the bytes were here");
+    }
+
     /// Cancelled, then its download fails with nobody waiting for it.
     #[test]
     fn a_failure_nobody_saw_does_not_fail_the_next_load() {

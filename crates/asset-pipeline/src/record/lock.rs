@@ -8,7 +8,7 @@
 //! build writes into `<workspace>/target` unless it is told otherwise, so
 //! that lock is found from the build's own output folder.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 /// The crates whose sources `build.rs` hashes itself.
@@ -142,6 +142,17 @@ pub fn libraries(lock: &str, required: &[String]) -> Option<String> {
     let mut lines: Vec<String> = seen.into_values().collect();
     lines.sort();
     Some(lines.concat())
+}
+
+/// Every package a lock names, and whether one of that name is a folder:
+/// cargo writes no source for a member, a path dependency or a `[patch]`
+/// with a folder.
+pub fn in_folders(lock: &str) -> HashMap<String, bool> {
+    let mut out = HashMap::new();
+    for p in parse(lock) {
+        *out.entry(p.name).or_insert(false) |= p.source.is_empty();
+    }
+    out
 }
 
 /// The lock of the workspace whose build writes into `out_dir` (cargo's
@@ -323,6 +334,19 @@ name = "not a package"
         let mut more = wanted();
         more.push("hound".into());
         assert_eq!(libraries(LOCK, &more), None);
+    }
+
+    #[test]
+    fn a_lock_tells_the_packages_in_folders() {
+        let p = in_folders(LOCK);
+        assert_eq!(p.get("game"), Some(&true));
+        assert_eq!(p.get("gltf"), Some(&false));
+        assert_eq!(p.get("ron"), Some(&false), "a git source");
+        assert_eq!(p.get("not a package"), None);
+        // Two of one name, one of them a folder.
+        let two = LOCK.replacen("version = \"0.17.0\"\nsource", "version = \"0.17.0\"\n#", 1);
+        assert_ne!(two, LOCK);
+        assert_eq!(in_folders(&two).get("png"), Some(&true));
     }
 
     #[test]

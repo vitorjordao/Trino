@@ -33,7 +33,8 @@ ADR 0019 is the design; `docs/PLATFORMS.md` › Web the user guide.
   first time the game loads the group and kept (`src/groups.rs`; which request to send and
   what a failed or damaged one leaves is `src/bundles.rs`, tested off the browser, #236:
   a failure is forgotten, so unload + load asks again). The self-test's `asset groups` step
-  first loads a group from an address that isn't there, then for real, and later
+  first loads a group from an address that isn't there, then for real (`run.mjs` keeps every
+  `fetch` in `__fetches` and checks the second one's `cache: "reload"`), and later
   soaks load/unload over animation frames: WebGL2 frees GPU objects
   only once the event loop turns.
 - Input, clock, rumble, images (ADR 0045): the keyboard's bindings are

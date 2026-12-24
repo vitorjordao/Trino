@@ -1461,7 +1461,8 @@ since #122.
   - **One thread budget:** `ThreadSetting`, `auto` = all CPUs − 1, at least 1, set by
     `--threads`, `TRINO_THREADS` or `trino.toml [threads] build|runtime`. It drives the
     parallel bakes (`bake_all_with`, byte-identical), bundle decoding
-    (`BundleLoad::step_many`), `CARGO_BUILD_JOBS`, and the N64/3DS shader assembly.
+    (`BundleLoad::step_many`), the PC start's sound decoding (`trino_runner_pc::decode_sounds`
+    over `PcAudio::decoder`, GitHub #225), `CARGO_BUILD_JOBS`, and the N64/3DS shader assembly.
   - **Bench:** `cargo test --release -p trino-platform-pc --test precompile_bench --
     --ignored --nocapture`.
 - **Stereoscopic 3D on the 3DS (2026-10-24, ADR 0032, GitHub #63):** the top screen

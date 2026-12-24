@@ -780,6 +780,50 @@ impl Clip {
     }
 }
 
+/// Decodes baked sounds away from the mixer ([`PcAudio::decoder`]): it holds
+/// the device's rate alone, so any thread can use a copy.
+#[derive(Clone, Copy, Debug)]
+pub struct ClipDecoder {
+    sample_rate: u32,
+}
+
+/// A clip ready to play ([`ClipDecoder::decode`]).
+pub struct DecodedClip(Clip);
+
+impl DecodedClip {
+    /// Its mono samples at the device's rate; `None` for one that streams.
+    pub fn samples(&self) -> Option<&[f32]> {
+        match &self.0.data {
+            ClipData::Pcm(d) => Some(d),
+            ClipData::Stream(_) => None,
+        }
+    }
+}
+
+impl ClipDecoder {
+    /// Parse a `TSN2` blob; decode it and resample it to the device's rate
+    /// unless it streams.
+    pub fn decode(&self, blob: &[u8]) -> Result<DecodedClip, String> {
+        let b = SoundBlob::parse(blob).map_err(String::from)?;
+        let data = match (b.codec, b.stream) {
+            (SoundCodec::Vorbis, true) => ClipData::Stream(StreamSource::Vorbis {
+                bytes: b.payload.into(),
+                frames: b.frames as usize,
+            }),
+            (SoundCodec::Pcm16, true) => ClipData::Stream(StreamSource::Pcm {
+                rate: b.sample_rate,
+                data: Arc::new(pcm16(b.payload)),
+            }),
+            (codec, false) => {
+                let (rate, mut samples) = decode_blob(codec, b.sample_rate, b.payload)?;
+                samples.truncate(b.frames as usize);
+                ClipData::Pcm(Arc::new(resample(&samples, rate, self.sample_rate)))
+            }
+        };
+        Ok(DecodedClip(Clip { data, bus: b.bus }))
+    }
+}
+
 pub struct PcAudio {
     shared: Arc<Mutex<Shared>>,
     sounds: HashMap<u32, Clip>,
@@ -912,16 +956,32 @@ impl PcAudio {
     /// A baked `TSN2` sound: decoded now (and resampled to the device) unless
     /// it streams; it plays on its baked bus unless the call names one.
     pub fn upload_sound_blob(&mut self, id: SoundId, blob: &[u8]) -> Result<(), String> {
-        let clip = self.clip(blob)?;
-        self.sounds.insert(id.0, clip);
+        self.insert_sound(id, self.decoder().decode(blob)?);
         Ok(())
     }
 
     /// A baked `TSN2` track (music or a stinger).
     pub fn upload_music_blob(&mut self, id: MusicId, blob: &[u8]) -> Result<(), String> {
-        let clip = self.clip(blob)?;
-        self.music.insert(id.0, clip);
+        self.insert_music(id, self.decoder().decode(blob)?);
         Ok(())
+    }
+
+    /// What turns baked blobs into clips for this device, on any thread
+    /// (a start decodes its sounds in parallel, issue #225).
+    pub fn decoder(&self) -> ClipDecoder {
+        ClipDecoder {
+            sample_rate: self.sample_rate,
+        }
+    }
+
+    /// A sound its [`PcAudio::decoder`] made ready.
+    pub fn insert_sound(&mut self, id: SoundId, clip: DecodedClip) {
+        self.sounds.insert(id.0, clip.0);
+    }
+
+    /// A track its [`PcAudio::decoder`] made ready.
+    pub fn insert_music(&mut self, id: MusicId, clip: DecodedClip) {
+        self.music.insert(id.0, clip.0);
     }
 
     /// Free a sound (its asset group unloaded, issue #56); returns the
@@ -940,26 +1000,6 @@ impl PcAudio {
     pub fn clip_bytes(&self, id: u32, music: bool) -> usize {
         let map = if music { &self.music } else { &self.sounds };
         map.get(&id).map_or(0, Clip::bytes)
-    }
-
-    fn clip(&self, blob: &[u8]) -> Result<Clip, String> {
-        let b = SoundBlob::parse(blob).map_err(String::from)?;
-        let data = match (b.codec, b.stream) {
-            (SoundCodec::Vorbis, true) => ClipData::Stream(StreamSource::Vorbis {
-                bytes: b.payload.into(),
-                frames: b.frames as usize,
-            }),
-            (SoundCodec::Pcm16, true) => ClipData::Stream(StreamSource::Pcm {
-                rate: b.sample_rate,
-                data: Arc::new(pcm16(b.payload)),
-            }),
-            (codec, false) => {
-                let (rate, mut samples) = decode_blob(codec, b.sample_rate, b.payload)?;
-                samples.truncate(b.frames as usize);
-                ClipData::Pcm(Arc::new(resample(&samples, rate, self.sample_rate)))
-            }
-        };
-        Ok(Clip { data, bus: b.bus })
     }
 
     /// A playable source for `clip`, and its length in output samples:

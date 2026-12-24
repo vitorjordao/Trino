@@ -42,8 +42,8 @@ use serde::{Deserialize, Serialize};
 use crate::bake::BakedEntry;
 use crate::manifest::{Manifest, Platform};
 
-/// `build.rs`'s; here only for its tests.
-#[cfg(test)]
+/// `build.rs`'s; `program` reads a lock file with it too.
+#[allow(dead_code)] // `build.rs` uses the rest of it.
 mod lock;
 mod probe;
 mod program;
@@ -104,13 +104,18 @@ const CHECKPOINT: Duration = Duration::from_secs(5);
 /// Two programs of one workspace (xtask, the game, the editor) that bake
 /// the same bytes have the same version, whatever else they link.
 ///
-/// When the libraries can't be told (a `[patch]` with a folder, a target
-/// folder moved away from its lock file, another project's lock file), it is
-/// the program's own identity: rebuilt, it bakes everything once.
+/// When the libraries can't be told (a `[patch]` with a folder, `paths` in a
+/// cargo configuration, a target folder moved away from its lock file,
+/// another project's lock file), it is the program's own identity: rebuilt,
+/// it bakes everything once.
 fn tool_version(platform: Platform) -> String {
     static KNOWN: OnceLock<bool> = OnceLock::new();
     let known = *KNOWN.get_or_init(|| {
-        !env!("TRINO_PIPELINE_SOURCES").is_empty() && program::goes_by(env!("TRINO_PIPELINE_LOCK"))
+        !env!("TRINO_PIPELINE_SOURCES").is_empty()
+            && program::goes_by(
+                env!("TRINO_PIPELINE_LOCK"),
+                env!("TRINO_PIPELINE_LIBRARY_NAMES"),
+            )
     });
     let made_of = if known {
         concat!(

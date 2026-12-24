@@ -61,7 +61,7 @@ folder ends byte for byte a clean bake's. To bake everything: `cargo xtask asset
 `TRINO_BAKE=full` for a run of the game or of `cargo xtask assets`, or the editor's Assets ›
 Reimport All (the editor doesn't read the variable). A rebuilt program also bakes everything once
 when the project's cargo target folder is not the one beside its `Cargo.lock`, or a library of the
-bake is a `[patch]` with a folder.
+bake is a folder (`[patch]`, or `paths` in a cargo configuration).
 
 ## Texture formats
 

@@ -9,6 +9,7 @@
 //!   itself.
 //! - `TRINO_PIPELINE_LIBRARIES`: a hash of the libraries this build links,
 //!   by the `Cargo.lock` of the workspace being built (`src/record/lock.rs`).
+//! - `TRINO_PIPELINE_LIBRARY_NAMES`: their names, a space between two.
 //! - `TRINO_PIPELINE_LOCK`: that file, for the program to check that it is
 //!   its own workspace's (`src/record/program.rs`).
 //! - `TRINO_PIPELINE_COMPILER`: the compiler, the target and the
@@ -17,6 +18,7 @@
 use std::path::{Path, PathBuf};
 
 #[path = "src/record/lock.rs"]
+#[allow(dead_code)] // The crate uses the rest of it.
 mod lock;
 
 fn main() {
@@ -67,6 +69,13 @@ fn main() {
     // go by, or one that can't name a library's content, nothing is known.
     whole &= libraries.is_some();
     emit("SOURCES", whole.then(|| h.text()));
+    emit(
+        "LIBRARY_NAMES",
+        libraries.as_ref().map(|l| {
+            let names: Vec<&str> = l.lines().filter_map(|l| l.split(' ').next()).collect();
+            names.join(" ")
+        }),
+    );
     emit(
         "LIBRARIES",
         libraries.map(|l| {

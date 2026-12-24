@@ -43,7 +43,8 @@ sprite brought all of it back.
   Two programs that bake the same bytes keep each other's record. The program's own identity (what
   the stamp uses) would drop it on every rebuild of the game, the case this is for. It is the
   fallback wherever something the bytes come from can't be named: the sources are not beside the
-  crate, a library is a `[patch]` with a folder, or the lock file is not known (next). A program
+  crate, a library is a folder (a `[patch]`, or `paths` in a cargo configuration), or the lock file
+  is not known (next). A program
   known only by itself bakes everything once after each rebuild, and never keeps an old asset.
 - **The lock file is the built workspace's**, found from the build's output folder
   (`<workspace>/target`). With the engine as a submodule the game's build goes by the game's
@@ -57,9 +58,28 @@ sprite brought all of it back.
   - a project's own configuration, or `--target-dir`, can name the target folder of *another*
     project, whose lock file is then the one beside it, and cargo doesn't tell a build script
     whose build it runs in. So the program looks when it bakes (`record/program.rs`): cargo writes
-    the files a program was built from beside it (`<program>.d`), and each must have that lock file
-    as the nearest one above it, or be the engine's. A program without that list (a test, a
-    program copied elsewhere) goes by itself too.
+    beside a program the files of every package in a folder it was built from (`<program>.d`).
+    A package that lies elsewhere must be in that lock file as one in a folder: a path dependency
+    in another repository, with its own lock file or with none, is the project's, and rebuilding
+    the game keeps its bake. A file with that lock file as the nearest one above it must be in the
+    list, and no other lock file above one may name all these packages too (two copies of a project that
+    share a target folder). The engine's own files are left out. A program without that list (a
+    test, a program copied elsewhere) goes by itself too, and so does one that includes a file of a
+    package that isn't its dependency.
+- **A library replaced without a trace in the lock file.** Checked with cargo 1.100:
+  - `paths = [..]` builds a folder while the lock file keeps the published checksum. Set in the
+    project's configuration, in one it takes in with `include`, in `CARGO_HOME`'s or with
+    `--config`, the folder's files are in `<program>.d` every time, so one check finds them all: a
+    library of the bake that the lock file has only as a published one must not be there. No
+    configuration is read for it. A library the bake doesn't use changes nothing.
+  - A `[patch]` in a configuration or in `--config` takes the source out of the lock file, like one
+    in `Cargo.toml`.
+  - A `[source]` replaced by a registry or a mirror must give the lock file's checksum. One
+    replaced by a folder (`cargo vendor`) is not in `<program>.d`, but cargo refuses to compile a
+    vendored file that was edited. **Not seen:** an edit made with the package's list of checksums
+    (`.cargo-checksum.json`) changed to allow it, or inside cargo's own unpacked copies
+    (`CARGO_HOME/registry/src`). Cargo itself doesn't notice those in a built project. After one,
+    bake with `--full`; for an edited library, use `[patch]`.
 
   Before, the type ids of the libraries stood in for the lock file. They missed an edit inside a
   patched folder, and the other project's lock file was believed.

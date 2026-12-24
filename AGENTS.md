@@ -439,8 +439,9 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   same for xtask, the game and the editor. A long bake saves it every 5 s.
   `bake_for_run` (the PC hosts), `cargo xtask assets pc|web`, the watcher and the editor use it;
   `--full`, `TRINO_BAKE=full` (CI) and Reimport All bake everything; `bake_all` never reads it.
-  With the lock file not known for sure (a moved target folder, a `[patch]` with a folder, #234)
-  the program itself is the version: each rebuild bakes everything once.
+  With the lock file not known for sure (a moved target folder, #234) or a library of the bake in a
+  folder (`[patch]`, `paths` in a cargo configuration), the program itself is the version: each
+  rebuild bakes everything once. A path dependency in another repository changes nothing.
 
 Ranked next steps: `docs/BACKLOG.md`. N64 throughput is no longer the top risk for
 castle64. Next for the RSP path: clipping on the RSP, smooth skins on the overlay, and a

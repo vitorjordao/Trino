@@ -86,6 +86,7 @@ impl Project {
         Told {
             sources: told("SOURCES"),
             libraries: told("LIBRARIES"),
+            names: told("LIBRARY_NAMES"),
             lock: told("LOCK"),
         }
     }
@@ -95,6 +96,7 @@ impl Project {
 struct Told {
     sources: String,
     libraries: String,
+    names: String,
     lock: String,
 }
 
@@ -135,6 +137,10 @@ fn a_build_beside_its_lock_file_goes_by_it() {
     let told = p.build(&[]);
     assert!(!told.unknown() && !told.libraries.is_empty(), "{told:?}");
     assert_eq!(Path::new(&told.lock), p.0.path().join("Cargo.lock"));
+    // The libraries of the bake, and those below them.
+    let names: Vec<&str> = told.names.split(' ').collect();
+    assert!(names.contains(&"hound") && names.contains(&"flate2"));
+    assert!(!names.contains(&"cpal"), "{names:?}");
     // Another version of a library the bake uses.
     let lock = engines_lock();
     let at = lock.find("name = \"hound\"\nversion = \"").unwrap();

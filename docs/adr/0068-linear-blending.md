@@ -196,10 +196,30 @@ AMD Renoir (Vulkan, RADV), of the first version, which copied under the post sta
 
 ### A discrete GPU, with the linear scene
 
-Radeon RX 7800 XT: being measured again with the linear scene.
+Radeon RX 7800 XT (Vulkan, RADV) on a busy machine, `TRINO_BENCH_SCALE=4`: 7680 × 4320, the GPU's
+part divided by 16 and the CPU's whole, as a frame pays it. (An earlier table here divided both.)
 
-- **First use:** the first frame that blends in linear light builds its pipelines, about 40 ms.
-  Draw one while the game loads.
+| MSAA | Post | Panels | Encoded frame, ms | View adds, ms | Copy adds, ms | Extra memory, view / copy | Copies a frame, view / copy |
+|---|---|---|---|---|---|---|---|
+| off | off | 1 | 0.557 | −0.019 | +0.034 | 0 / 8.3 MB | 0 / 2 |
+| off | off | 8 | 1.073 | +0.059 | +0.035 | 0 / 8.3 MB | 0 / 2 |
+| 4× | off | 1 | 0.607 | +0.135 | +0.643 | 0 / 33.2 MB | 0 / 2 |
+| 4× | off | 8 | 1.147 | +0.249 | +0.484 | 0 / 33.2 MB | 0 / 2 |
+| off | on | 1 | 0.818 | +0.005 | +0.128 | 0 / 0 | 0 / 0 |
+| off | on | 8 | 1.384 | +0.021 | −0.145 | 0 / 0 | 0 / 0 |
+| 4× | on | 1 | 0.820 | −0.005 | +0.079 | 0 / 0 | 0 / 0 |
+| 4× | on | 8 | 1.111 | −0.019 | −0.021 | 0 / 0 | 0 / 0 |
+| 4× | on, with a shadow map, occlusion and an atmosphere | 1 | 1.319 | +0.141 | +0.196 | 16.6 / 16.6 MB | 0 / 0 |
+| 4× | on, with the same | 8 | 1.804 | +0.134 | +0.030 | 16.6 / 16.6 MB | 0 / 0 |
+
+- **Under the post stack the two columns are one design**, with no copy and no memory: their
+  differences, −0.15 to +0.13 ms, are the noise of this table. The CPU's share of any row is under
+  0.09 ms.
+- **The three effects over a linear scene** cost about 0.14 ms more than their fixed-function
+  blends, and the second target.
+
+- **First use:** the first frame that blends in linear light builds its pipelines: 40 ms on a
+  quiet machine, 95 to 330 on a loaded one. Draw one while the game loads.
 - **Numbers:** every kind of draw of §1 within 1/255 of the sums of §2 over 34 combinations of
   route, T&L path, MSAA, post, render scale and dynamic resolution, and
   `linear_blend_copies` 0 in every post frame that asks for `scene` alone, or has views.

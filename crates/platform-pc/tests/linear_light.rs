@@ -17,7 +17,7 @@ use trino_core::lit::{
 use trino_core::math3d;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
-    Blend, Color, DEFAULT_LIGHT, DetailTexture, DrawFlags, DynVertex, DynamicMesh,
+    Blend, Bloom, Color, DEFAULT_LIGHT, DetailTexture, DrawFlags, DynVertex, DynamicMesh,
     EmissiveStrength, Fog, Instance, LayerBlend, LocalLight, Mat34, Material, ModelId, ModelParams,
     PostSettings, RenderTarget, Renderer, Shading, ShadowCast, ShadowSettings, SpriteId,
     SurfaceLayer, SurfaceLayers, TexFilter, Tonemap, Transform3, UvScroll, Vec2, Vec3,
@@ -1004,6 +1004,278 @@ fn a_reflection_of_no_strength_draws_nothing() {
     }
     r.end_frame();
     assert_eq!(r.frame_times().linear_states, 1);
+}
+
+/// Surroundings whose three colors tell up, across and down apart, some of
+/// them past white at `k` over 1.
+fn surroundings(k: f32, strength: f32) -> Reflection {
+    Reflection {
+        sky: Vec3::new(0.2, 0.5, 1.0) * k,
+        horizon: Vec3::new(0.9, 0.7, 0.5) * k,
+        ground: Vec3::new(0.1, 0.05, 0.02) * k,
+        strength,
+    }
+}
+
+/// The light the core gives a point seen from [`CAMERA`],
+/// before the tonemap.
+fn core_light(linear: &LinearLight, light: &Light, surface: LinearSurface) -> Vec3 {
+    let scene = LinearScene {
+        linear,
+        sun_dir: light.dir,
+        locals: &[],
+        wetness: 0.0,
+        eye: CAMERA.eye,
+    };
+    let z = CAMERA.view().transform_point(surface.pos).z;
+    lit::fog_linear(lit::shade_linear(&surface, &scene, 1.0), &light.fog, z)
+}
+
+/// A point of a surface facing up, polished by `p`.
+fn facing_up(pos: Vec3, color: Color, p: &ModelParams) -> LinearSurface {
+    LinearSurface {
+        pos,
+        normal: Vec3::new(0.0, 1.0, 0.0),
+        albedo: lit::linear(color),
+        emissive: Vec3::ZERO,
+        gloss: p.gloss as f32 / 255.0,
+        metal: p.metal as f32 / 255.0,
+    }
+}
+
+#[track_caller]
+fn close(got: [i32; 3], want: Color, tolerance: i32, what: &str) {
+    let off = [want.r, want.g, want.b]
+        .iter()
+        .zip(got)
+        .map(|(a, b)| (*a as i32 - b).abs())
+        .max();
+    assert!(off <= Some(tolerance), "{what}: {got:?}, not {want:?}");
+}
+
+/// Lighting states that differ in nothing but what they mirror, in one
+/// frame: each draw keeps its own, and one that mirrors nothing doesn't
+/// turn the others' off, first or last.
+#[test]
+fn every_draw_mirrors_its_own_surroundings() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    let states = [
+        Reflection::OFF,
+        surroundings(1.0, 1.0),
+        surroundings(1.0, 0.5),
+        surroundings(0.4, 1.0),
+    ]
+    .map(|reflection| LinearLight { reflection, ..LIN });
+    let p = ModelParams {
+        gloss: 200,
+        metal: 180,
+        ..ModelParams::DEFAULT
+    };
+    let x = |i: usize| i as f32 - 1.5;
+    for (hw, msaa) in [(true, false), (true, true), (false, false), (false, true)] {
+        r.set_hw_tnl(hw);
+        r.set_msaa(msaa);
+        for order in [[0, 1, 2, 3], [3, 2, 1, 0]] {
+            r.begin_frame(Color::BLACK);
+            r.set_camera(&CAMERA);
+            r.set_light(&slab_light());
+            for i in order {
+                r.set_linear_light(Some(&states[i]));
+                let slab = obj(BOX, [x(i), 0.0, 0.0], 0.0, [0.8, 0.2, 0.8], p);
+                draw_objects(&mut r, &[slab]);
+            }
+            r.end_frame();
+            assert_eq!(r.frame_times().linear_states, 4);
+            let img = r.read_offscreen();
+            for (i, linear) in states.iter().enumerate() {
+                let top = facing_up(Vec3::new(x(i), 0.2, 0.0), BOX_COLOR, &p);
+                let want = lit::display(core_light(linear, &slab_light(), top));
+                let what = format!("state {i} of {order:?}, gpu {hw}, msaa {msaa}");
+                close(px(&r, &img, top.pos), want, 2, &what);
+            }
+        }
+    }
+}
+
+/// Under the post stack (the HDR target's own pipelines) a reflection past
+/// white reaches the tonemap whole.
+#[test]
+fn a_reflection_past_white_reaches_the_tonemap() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    let post = PostSettings {
+        tonemap: Tonemap::Reinhard,
+        ..PostSettings::DEFAULT
+    };
+    let linear = LinearLight {
+        reflection: surroundings(8.0, 1.0),
+        ..LIN
+    };
+    let p = ModelParams {
+        gloss: 220,
+        metal: 255,
+        ..ModelParams::DEFAULT
+    };
+    let point = facing_up(Vec3::ZERO, FLOOR_COLOR, &p);
+    let light = core_light(&linear, &sun(), point);
+    assert!(light.x > 1.0, "{light:?}");
+    let want = trino_core::post::tonemap(Tonemap::Reinhard, [light.x, light.y, light.z]);
+    let want = lit::display(Vec3::new(want[0], want[1], want[2]));
+    for (hw, msaa) in [(true, false), (true, true), (false, false), (false, true)] {
+        r.set_hw_tnl(hw);
+        r.set_msaa(msaa);
+        r.begin_frame(Color::BLACK);
+        r.set_camera(&CAMERA);
+        r.set_light(&sun());
+        r.set_post(Some(&post));
+        r.set_linear_light(Some(&linear));
+        draw_objects(&mut r, &[obj(FLOOR, [0.0; 3], 0.0, [1.0; 3], p)]);
+        r.end_frame();
+        let img = r.read_offscreen();
+        close(
+            px(&r, &img, Vec3::ZERO),
+            want,
+            2,
+            &format!("gpu {hw}, msaa {msaa}"),
+        );
+    }
+}
+
+/// The surface layers' relief tilts what is mirrored: a wall whose heights
+/// rise downward leans up and shows more of the sky, by the angle the
+/// heights give.
+#[test]
+fn a_layers_relief_tilts_the_reflection() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    // A step of 32/255 a texel, down the picture; the wall shows its 8
+    // texels over 2 units.
+    let heights = SpriteId(0x6512);
+    let ramp: Vec<u8> = (0..TEX * TEX)
+        .flat_map(|i| [240, 240, 240, (i / TEX * 32) as u8])
+        .collect();
+    r.upload_sprite(heights, TEX, TEX, &ramp);
+    let layer = SurfaceLayer::new(heights, 1.0, LayerBlend::Height { sharpness: 255 });
+    let bare = SurfaceLayers::painted().with(0, layer);
+    let relief = bare.with_relief(250);
+    let slope = 0.25 * (32.0 / 255.0) / (2.0 / TEX as f32);
+    let linear = LinearLight {
+        sun: Vec3::ZERO,
+        ambient: Ambient::Flat(Vec3::ONE * 0.1),
+        reflection: surroundings(1.0, 1.0),
+        ..LinearLight::DEFAULT
+    };
+    // Between the centers of two rows, away from the ramp's wrap.
+    let pos = Vec3::new(0.3, 1.0, 0.0);
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let mut shot = |set: &SurfaceLayers, shading| {
+            let params = ModelParams {
+                texture: Some(BRICKS),
+                filter: TexFilter::Bilinear,
+                layers: r.surface_layers(set),
+                gloss: 160,
+                metal: 255,
+                shading,
+                ..ModelParams::DEFAULT
+            };
+            let img = small(
+                &mut r,
+                &linear,
+                &[obj(WALL, [0.0; 3], 0.0, [1.0; 3], params)],
+            );
+            px(&r, &img, pos)
+        };
+        // The layers' color, as an unlit draw shows it.
+        let c = shot(&bare, Shading::Unlit);
+        let albedo = lit::linear(Color::rgb(c[0] as u8, c[1] as u8, c[2] as u8));
+        let want = |tilt: f32| {
+            let surface = LinearSurface {
+                pos,
+                normal: Vec3::new(0.0, tilt, -1.0).normalized(),
+                albedo,
+                emissive: Vec3::ZERO,
+                gloss: 160.0 / 255.0,
+                metal: 1.0,
+            };
+            lit::display(core_light(&linear, &sun(), surface))
+        };
+        let (flat, tilted) = (want(0.0), want(slope));
+        assert!(
+            flat.r.abs_diff(tilted.r) > 8,
+            "the tilt shows: {flat:?} {tilted:?}"
+        );
+        close(
+            shot(&bare, Shading::Gouraud),
+            flat,
+            3,
+            &format!("flat, gpu {hw}"),
+        );
+        close(
+            shot(&relief, Shading::Gouraud),
+            tilted,
+            3,
+            &format!("tilted, gpu {hw}"),
+        );
+    }
+}
+
+/// Colors and strengths whose product no float holds mirror white, not
+/// black, with the post stack and without.
+#[test]
+fn absurd_surroundings_are_white() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    let post = PostSettings {
+        tonemap: Tonemap::Aces,
+        bloom: Some(Bloom::DEFAULT),
+        ..PostSettings::DEFAULT
+    };
+    let p = ModelParams {
+        gloss: 200,
+        metal: 255,
+        ..ModelParams::DEFAULT
+    };
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        for (color, strength) in [(100.0, 1e38), (3e38, 2.0), (0.5, f32::MAX), (1e30, 1.0)] {
+            let all = Vec3::ONE * color;
+            let linear = LinearLight {
+                reflection: Reflection {
+                    sky: all,
+                    horizon: all,
+                    ground: all,
+                    strength,
+                },
+                ..LIN
+            };
+            for post in [None, Some(&post)] {
+                r.begin_frame(Color::BLACK);
+                r.set_camera(&CAMERA);
+                r.set_light(&sun());
+                r.set_post(post);
+                r.set_linear_light(Some(&linear));
+                draw_objects(&mut r, &[obj(FLOOR, [0.0; 3], 0.0, [1.0; 3], p)]);
+                r.end_frame();
+                let img = r.read_offscreen();
+                let what = format!("{color} x {strength}, gpu {hw}, post {}", post.is_some());
+                close(px(&r, &img, Vec3::ZERO), Color::WHITE, 2, &what);
+            }
+        }
+    }
 }
 
 /// The console profiles have no such tier and ignore the call.

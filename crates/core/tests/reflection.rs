@@ -5,7 +5,7 @@
 use trino_core::lit::{
     Ambient, AmbientSh, LinearLight, LinearScene, LinearSurface, Reflection, shade_linear,
 };
-use trino_core::reflection::{Lobe, head_on};
+use trino_core::reflection::{BRIGHTEST, Lobe, head_on};
 use trino_core::{Color, LocalLight, Vec3};
 
 const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
@@ -156,6 +156,81 @@ fn a_strength_of_zero_is_the_light_without_it() {
                 v(0.15)
             );
         }
+    }
+}
+
+/// Numbers whose product leaves `f32` stay bright, and none is touched
+/// below [`BRIGHTEST`].
+#[test]
+fn a_color_times_its_strength_never_overflows() {
+    let all = |c: f32, strength| Reflection {
+        sky: v(c),
+        horizon: v(c),
+        ground: v(c),
+        strength,
+    };
+    let eye = Vec3::new(0.0, 0.0, -9.0);
+    let metal = surface(Vec3::new(0.0, 0.6, -0.8), v(1.0), 0.8, 1.0);
+    for (c, strength) in [
+        (100.0, 1e38),
+        (3e38, 2.0),
+        (0.5, f32::MAX),
+        (f32::MAX, f32::MAX),
+        (f32::MAX, 1.0),
+    ] {
+        let r = all(c, strength).finite();
+        assert!(
+            (r.sky.x * r.strength / BRIGHTEST - 1.0).abs() < 1e-5,
+            "{r:?}"
+        );
+        let light = shade(&metal, &lit_by(r), eye).x;
+        assert!(
+            light > 1000.0 && light < 65504.0,
+            "{c} x {strength}: {light}"
+        );
+    }
+    // Opposite colors under a tiny strength: their difference is a number.
+    let r = Reflection {
+        ground: v(-f32::MAX),
+        ..all(f32::MAX, 1e-30)
+    }
+    .finite();
+    assert!(shade(&metal, &lit_by(r), eye).x.is_finite());
+    for r in [SKY, all(-3.0, 0.5), all(BRIGHTEST, 1.0), all(16.0, 2048.0)] {
+        assert_eq!(r.finite(), r);
+    }
+}
+
+/// What ADR 0069 §5 says of the energy: everything white under white
+/// surroundings. A metal gives back what it gets; anything else gives its
+/// whole diffuse and the reflection on top, unless `diffuse` leaves room.
+#[test]
+fn how_much_light_a_white_surface_gives_back() {
+    let white = Reflection {
+        sky: v(1.0),
+        horizon: v(1.0),
+        ground: v(1.0),
+        strength: 1.0,
+    };
+    let back = |nv: f32, gloss: f32, metal: f32, diffuse: f32| {
+        let linear = LinearLight {
+            ambient: Ambient::Flat(v(1.0)),
+            diffuse,
+            ..lit_by(white)
+        };
+        let eye = Vec3::new((1.0 - nv * nv).sqrt(), nv, 0.0) * 8.0;
+        shade(&surface(UP, v(1.0), gloss, metal), &linear, eye).x
+    };
+    let mut most = 0.0f32;
+    for i in 0..=100 {
+        for j in 0..=100 {
+            most = most.max(back(i as f32 / 100.0, j as f32 / 100.0, 1.0, 1.0));
+        }
+    }
+    assert!((1.0..1.0185).contains(&most), "a metal: {most}");
+    for (nv, diffuse, want) in [(1.0, 1.0, 1.04), (0.1, 1.0, 1.64), (1.0, 0.96, 1.0)] {
+        let got = back(nv, 1.0, 0.0, diffuse);
+        assert!((got - want).abs() < 0.01, "{nv}, {diffuse}: {got}");
     }
 }
 

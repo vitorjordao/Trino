@@ -3307,5 +3307,9 @@ cargo test --workspace
   `over_wgsl` entry, and add it to `the_effects_over_a_linear_scene_keep_their_picture`.
 - **Each change of blend space is a render pass**, and on WebGL2 two full-screen copies: draw a
   HUD's linear panels together, not panel, encoded text, panel.
+- **A new field of a per-draw state is tested by states that differ in it alone, in one frame**
+  (ADR 0069): a reflection dropped from the state's comparison, from the choice of pipelines, from
+  the HDR frame or from the layers' relief passed every test while each drew one state a frame.
+  Draw several, the one with the field off first and last, then under the post stack.
 - A `Renderer` that wraps another must forward every defaulted method: a missing
   `set_scissor`/`scissor`/`draw_text_fx` draws unclipped plain text with no error.

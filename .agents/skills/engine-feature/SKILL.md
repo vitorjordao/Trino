@@ -150,6 +150,13 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   per vertex on the CPU path. Prove it byte for byte
   against a screen of the same size on both T&L paths, with a mutation that drops its
   commands (`crates/platform-pc/tests/render_target.rs`).
+- **A field added to a per-frame state (a light, a reflection: ADR 0069) needs four frames
+  of its own:** several states that differ in it alone, the off one first and last (the
+  state's comparison, the choice of pipelines); the post stack on (the HDR twins are other
+  pipelines), with and without MSAA; surface layers with relief (the normal it reads); and
+  an export whose value is not the default. Compare pixels with the core's reference, on
+  both T&L paths (`crates/platform-pc/tests/linear_light.rs`). Break each path once: a scene
+  with one state a frame lets all four through.
 - **A tiered surface (water, ADR 0015) keeps the geometry in the core** and lets each
   tier add what its hardware can: the PC per pixel, the 3DS a vertex program
   (`gpu_water` builds its uniforms and `crates/core/tests/gpu_water.rs` emulates the

@@ -229,7 +229,8 @@ See `scenes/interior.scene.ron` for a working portal example.
   color, the rest at grazing angles, sharper with `gloss`. They mirror the ambient's colors, or
   `surroundings: Gradient(sky: .., horizon: .., ground: .., intensity: 1.0)`. A metal then gives
   its ambient up: a scene of metals under a dark `surroundings` turns dark. Nothing hides the
-  sky from a metal indoors: give such scenes darker colors.
+  sky from a metal indoors: give such scenes darker colors. With it on, set
+  `diffuse: 0.96`, or pale surfaces that are no metal give back more light than they get.
 - Codegen writes `LINEAR_LIGHT`; TSCN carries none.
 
 ### Post-processing and glow (issue #64, ADR 0033)

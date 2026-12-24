@@ -83,6 +83,18 @@ the strength leaves 0. An importer folds its source's intensity into the colors 
 strength at 1. A dielectric's ambient is not touched: `LinearLight::diffuse` already is the share
 it scatters.
 
+**Energy.** With everything white (albedo, ambient and surroundings of 1), a metal gives back at
+most 1.018 times the light it gets: the fit's error, over every angle and gloss. What is no metal
+can pass 1, because the reflection comes on top of the whole diffuse (glTF takes the Fresnel share
+off it): with `diffuse` at its default of 1 a polished white one gives 1.04 head-on and 1.64 at
+n·v 0.1. Only pale surfaces show it. With a reflection on, set `diffuse: 0.96`: head-on that
+closes the sum at 1, and the edge still passes it (1.60). `how_much_light_a_white_surface_gives_back`
+(`crates/core/tests/reflection.rs`) holds these numbers.
+
+**Absurd numbers.** `finite` also holds each color times the strength to 32768
+(`reflection::BRIGHTEST`): a product past `f32` drew black, and past 65504 it leaves the post
+stack's 16-bit floats. It mirrors white instead. Numbers below that are not touched.
+
 The reflection is added after the light: shadows, `diffuse` and the wet darkening do not scale
 it. Wetness raises the gloss it reads. Fog covers it. A mesh without normals mirrors nothing and
 keeps its ambient. Screen-space ambient occlusion darkens it with the rest of the frame.
@@ -125,8 +137,11 @@ and without the reflection, taken in turns:
 | 1920 × 1080 | 0.58 ms | 0.64 ms | +0.06 ms (quartiles −0.003 to 0.30: noise) |
 
 That is every pixel of the screen paying for it; a scene pays for the pixels its lit surfaces cover.
-The machine was busy with other work while it ran. An integrated GPU and a phone were not measured:
-there was none to measure on. The bench is `reflection_cost_at_1080p`
+The machine was busy with other work while it ran.
+
+On an integrated GPU (AMD Radeon Graphics, Renoir, RADV; 2026-12-24, a release build, nothing else
+running), the same full screen at 1920 × 1080, in two runs: **+0.38 ms** and **+0.59 ms** a frame.
+A phone was not measured. The bench is `reflection_cost_at_1080p`
 (`crates/platform-pc/tests/linear_light.rs`).
 
 - **Against the core:** in the "mirrored" scene (metals, a wet floor glossier than its material,

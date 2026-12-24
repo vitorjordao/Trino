@@ -643,7 +643,8 @@ since #122.
   water ignores it), `blend: Add` in materials, TSCN's reserved surface byte. Additive
   draws leave the RSP, the PICA200 and the N64 memo; the PC/Web GPU T&L takes them
   (`MeshPass::Add`, #226, ADR 0016 §14): one pass per copy, sorted back to front with the
-  translucent copies and the blended CPU triangles. CPU triangles take each target's mode:
+  translucent copies and the blended CPU triangles (a deep mesh crossing a pane is wholly
+  behind or in front: split it). CPU triangles take each target's mode:
   PC/Web three scene pipelines sorted among the blended triangles, N64 a bucket with `RDPQ_BLENDER_ADDITIVE`
   (`trino_3d_additive`; the RDP wraps a sum past white: keep it dim), 3DS a bucket with
   `GPU_BLEND_ADD`. Tests: `crates/platform-pc/tests/additive.rs`, `crates/core/tests/

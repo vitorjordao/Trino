@@ -575,6 +575,13 @@ pub enum Blend {
     /// the batch's translucent draws by the view depth of its bounding
     /// sphere's center, as a translucent copy is. Between themselves
     /// additive draws give the same sum in any order.
+    ///
+    /// So on the PC and the Web a copy is wholly behind a translucent
+    /// surface or wholly in front of it, even where it crosses it: a deep
+    /// additive mesh (a cone of light through a window) is not dimmed only
+    /// where it is behind the glass, as it was when each triangle had its
+    /// own place. Split the mesh where it crosses, into two models or two
+    /// submeshes drawn apart, to give each part its own (ADR 0016 §14).
     Add,
 }
 

@@ -156,4 +156,4 @@ each platform's baked sprite. The **2D** draws always clamped. The detail layer 
   scenes adds 0.3 KB for the reader. The engine's own ROM, which carries the self-test, grows by
   9.1 KB: the `scroll clamp decal` step, the two micro scenes and the check below are the rest.
 - **The self-test gives back what it no longer needs**, and prints how near the edge it was
-  (`TRINO_HEAP:slack=`: 53 KB at the tightest in ares without the Pak; under 32 KB it fails).
+  (`TRINO_HEAP:slack=`: 45 to 53 KB at the tightest in ares without the Pak, by the build; under 32 KB it fails).

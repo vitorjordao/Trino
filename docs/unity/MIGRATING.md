@@ -284,7 +284,9 @@ evaluates. Start with the built-in shaders, which are most of a project:
 | Emission above 1 (HDR, feeding bloom) | `emissive` and `emissive_strength` (up to 15.9; PC and Web, the consoles draw the color alone) | **Today** |
 | Metallic | `metal` (0 to 255, PC and Web); its highlights need `gloss` | **Today** |
 | Tiling and offset | In the mesh's UVs | Bake into the mesh |
-| Scrolling UVs from a script | Water only | **Not yet** on other materials ([#186](https://github.com/vitorjordao/Trino/issues/186)) |
+| Scrolling UVs from a script | `uv_scroll` (repeats per second, the whole draw), on the clock of `set_water` | **Today** |
+| Texture wrap mode Clamp | `wrap: Clamp` | **Today** (both axes at once) |
+| Decal, or an offset that avoids z-fighting | `decal: true` on a quad in the surface's plane | **Today**; projecting one over any geometry is not planned |
 | Normal map | — | Not planned; bake the detail into the texture or use `detail` |
 | Transparent, additive | Tint alpha below 255, `blend: Add` | **Today** |
 | Two sided | `double_sided` | **Today** |

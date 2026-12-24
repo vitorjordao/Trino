@@ -88,10 +88,12 @@ pub struct GpuInstance {
     /// `view · model`, multiplied on the CPU like the CPU path does.
     pub model_view: [[f32; 4]; 3],
     /// Tint, emissive (RGB8, its strength in the fourth byte), flags, the
-    /// detail layer's UV scale (f32 bits).
+    /// detail layer's UV scale (f32 bits, a power of two or 0) with the
+    /// texture scroll's u in the low 16 bits ([`scrolled_instance`]).
     pub misc: [u32; 4],
     /// The palette's colors (white without one). Their alpha is unused by
-    /// the palette: the first one's is the draw's metal.
+    /// the palette: the first one's is the draw's metal, the next two hold
+    /// the scroll's v (high byte, low byte).
     pub palette: [u32; 4],
 }
 
@@ -137,6 +139,8 @@ const FLAG_LIT: u32 = 16;
 /// The vertex colors weigh the draw's surface layers and tint nothing
 /// ([`painted_instance`]).
 const FLAG_PAINTED: u32 = 64;
+/// The draw is a decal (`trino_core::surface::decal_z`).
+const FLAG_DECAL: u32 = 128;
 
 /// What a per-pixel lit draw adds to its instance: the light set it reads
 /// (`lights::LightSets::index`, 0..8), the lights that reach it (one bit
@@ -242,6 +246,11 @@ pub fn instance(
         } else {
             0
         }
+        | if params.flags.decal() && params.water.is_none() {
+            FLAG_DECAL
+        } else {
+            0
+        }
         | lit.map_or(0, LitDraw::flags);
     let mut palette = match params.palette {
         Some(p) if mesh.has_slots() => p.map(pack),
@@ -262,6 +271,16 @@ pub fn instance(
         ],
         palette,
     }
+}
+
+/// The copy of a draw whose texture has scrolled by `offset`
+/// (`trino_core::UvScroll::offset`, 1/65536 of a repeat).
+pub fn scrolled_instance(mut inst: GpuInstance, offset: [u16; 2]) -> GpuInstance {
+    let [u, v] = offset.map(u32::from);
+    inst.misc[3] = inst.misc[3] & !0xFFFF | u;
+    inst.palette[1] = inst.palette[1] & 0x00FF_FFFF | (v >> 8) << 24;
+    inst.palette[2] = inst.palette[2] & 0x00FF_FFFF | (v & 0xFF) << 24;
+    inst
 }
 
 /// A water draw's copy: [`instance`] naming its water set (`water.rs`,
@@ -294,7 +313,7 @@ fn mesh_ctx(ctx: &TnlContext) -> MeshCtx {
             2.0 * focal / screen.x,
             2.0 * focal / screen.y,
             ctx.near(),
-            0.0,
+            focal,
         ],
         sun: [ldir.x, ldir.y, ldir.z, light.ambient],
         sun_color: [lc[0], lc[1], lc[2], white as u32 as f32],

@@ -30,7 +30,8 @@ struct Globals {
 
 // What `TnlContext` derives from the camera, the light and the screen.
 struct MeshCtx {
-    // x: 2 * focal / width, y: 2 * focal / height, z: the near plane.
+    // x: 2 * focal / width, y: 2 * focal / height, z: the near plane,
+    // w: focal, in pixels.
     proj: vec4<f32>,
     // xyz: the normalized direction the light travels; w: ambient.
     sun: vec4<f32>,
@@ -91,10 +92,11 @@ struct InstIn {
     @location(12) mv2: vec4<f32>,
     // x: tint (RGBA8 packed), y: emissive (RGB8, its strength in 1/16 in
     // the top byte), z: flags, w: the detail layer's UV scale (f32 bits,
-    // 0 = none).
+    // 0 = none; a power of two) and the texture scroll's u in the low 16
+    // bits, in 1/65536 of a repeat.
     @location(13) misc: vec4<u32>,
     // The palette's four colors (RGB8 packed; white = unchanged). The top
-    // byte of x is the draw's metal.
+    // byte of x is the draw's metal, those of y and z the scroll's v.
     @location(14) palette: vec4<u32>,
 };
 
@@ -111,6 +113,10 @@ const STRENGTH_ONE: u32 = 16u;
 // The vertex colors weigh the draw's surface layers
 // (`SurfaceLayers::vertex_weights`) and tint nothing.
 const FLAG_PAINTED: u32 = 64u;
+// The draw lies on another surface: `surface::decal_z` for this target.
+const FLAG_DECAL: u32 = 128u;
+// `Caps::depth_step` of the PC and the Web.
+const DEPTH_STEP: f32 = 1.0 / 4194304.0;
 // A weight byte's step (`Mesh::influences`' `1 / 255`).
 const WEIGHT_STEP: f32 = 1.0 / 255.0;
 
@@ -311,13 +317,38 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
 
     var out: MeshOut;
     out.clip = vec4<f32>(p.x * ctx.proj.x, p.y * ctx.proj.y, p.z - ctx.proj.z, p.z);
+    if (flags & FLAG_DECAL) != 0u && out.clip.z > 0.0 {
+        // Four steps, and what the depth changes over the rasterizer's
+        // rounding of the two surfaces' corners (`surface::snap_depth`: 2 x
+        // 1/128 of a pixel, 64 steps at most): for the plane n.p = c the
+        // depth 1 - near / z has the screen gradient near n.xy / (focal c).
+        // A skeleton's face is in its joint's space: the steps alone.
+        var slope = 0.0;
+        if (flags & FLAG_SKINNED) == 0u {
+            let c0 = vec3<f32>(inst.mv0.x, inst.mv1.x, inst.mv2.x);
+            let c1 = vec3<f32>(inst.mv0.y, inst.mv1.y, inst.mv2.y);
+            let c2 = vec3<f32>(inst.mv0.z, inst.mv1.z, inst.mv2.z);
+            let f = cross(c1, c2) * v.face.x + cross(c2, c0) * v.face.y
+                + cross(c0, c1) * v.face.z;
+            let c = max(abs(dot(f, p)), 1e-20);
+            slope = min(
+                ctx.proj.z * (abs(f.x) + abs(f.y)) / (64.0 * ctx.proj.w * c),
+                64.0 * DEPTH_STEP,
+            );
+        }
+        out.clip.z = max(out.clip.z - (4.0 * DEPTH_STEP + slope) * p.z, 0.0);
+    }
     out.color = color;
     out.color_w = color * p.z;
-    out.uv = v.uv;
+    let scroll = vec2<u32>(
+        inst.misc.w & 0xFFFFu,
+        (inst.palette.y >> 24u) << 8u | inst.palette.z >> 24u,
+    );
+    out.uv = v.uv + vec2<f32>(scroll) / 65536.0;
     out.view_z = p.z;
     out.params = vec2<f32>(
         select(0.0, 1.0, (flags & FLAG_AFFINE) != 0u),
-        bitcast<f32>(inst.misc.w),
+        bitcast<f32>(inst.misc.w & 0xFFFF0000u),
     );
     out.weights = weights;
     var mv: MeshVert;

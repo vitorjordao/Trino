@@ -49,7 +49,7 @@ pub mod steam;
 pub mod ui;
 
 pub use library::{Library, ModelBounds};
-pub use material::{BlendDef, DetailDef, FilterDef, MaterialDef, ShadingDef, WaterDef};
+pub use material::{BlendDef, DetailDef, FilterDef, MaterialDef, ShadingDef, WaterDef, WrapDef};
 pub use platform::{PlatformVariants, Target, Variant};
 pub use prefab::{Override, Prefab, PrefabInstance};
 pub use props::{NodeProps, PropField, PropType, PropValue, PropsComponent};

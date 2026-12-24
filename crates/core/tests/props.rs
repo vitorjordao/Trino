@@ -528,7 +528,9 @@ fn scene_node_and_entity_have_the_sizes_the_adrs_list() {
         // `ModelParams::submesh` (136 to 140 bytes: one byte, three of padding)
         // and `SceneNode::surfaces` (a thin pointer), so a node is 400 and an
         // entity, which holds one `ModelParams`, 352.
-        assert_eq!(size_of::<trino_core::ModelParams>(), 140);
+        // Issue #186 (ADR 0066): `uv_scroll` and `flags`, four bytes more
+        // (one of them was padding).
+        assert_eq!(size_of::<trino_core::ModelParams>(), 144);
         assert_eq!(size_of::<trino_core::SceneNode>(), 400);
         assert_eq!(size_of::<trino_core::Entity>(), 352);
     }

@@ -18,7 +18,11 @@
 //! surroundings of one brightness everywhere, which is what the ambient term
 //! stands for, sends back that light times its color, as the diffuse did.
 
+use crate::caps::{Caps, Family};
 use crate::math::Color;
+use crate::render::ModelParams;
+use crate::render3d::ScreenTri;
+use crate::shadow::shadow_z;
 
 /// How many times its color a draw's emissive shines
 /// ([`crate::ModelParams::emissive_strength`]): sixteenths in one byte, 0 to
@@ -88,6 +92,183 @@ pub fn diffuse(metal: u8) -> f32 {
 pub fn highlight(albedo: [f32; 3], metal: u8) -> [f32; 3] {
     let m = metal as f32 / 255.0;
     albedo.map(|a| 1.0 + (a - 1.0) * m)
+}
+
+// ------------------------------------------- scroll, decals and wrap ----
+
+/// How fast a draw's texture coordinates move
+/// ([`crate::ModelParams::uv_scroll`]): repeats per second along u and v, in
+/// steps of 1/1024, up to ±32. The clock is the one the water runs on, the
+/// `time` of [`crate::Renderer::set_water`]: without that call the texture
+/// stands still. The picture moves toward −u and −v as the coordinates grow.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct UvScroll(pub [i16; 2]);
+
+impl UvScroll {
+    /// Standing still.
+    pub const NONE: UvScroll = UvScroll([0, 0]);
+    /// The fastest, repeats per second.
+    pub const MAX: f32 = i16::MAX as f32 / 1024.0;
+
+    /// The nearest steps to `u` and `v` repeats per second (clamped to
+    /// ±[`MAX`](Self::MAX); NaN is 0).
+    pub const fn new(u: f32, v: f32) -> Self {
+        const fn q(r: f32) -> i16 {
+            let s = r * 1024.0;
+            // The cast truncates, saturates and maps NaN to 0.
+            let c = (if s < 0.0 { s - 0.5 } else { s + 0.5 }) as i16;
+            if c == i16::MIN { -i16::MAX } else { c }
+        }
+        UvScroll([q(u), q(v)])
+    }
+
+    /// Repeats per second along u and v.
+    pub const fn get(self) -> [f32; 2] {
+        [self.0[0] as f32 / 1024.0, self.0[1] as f32 / 1024.0]
+    }
+
+    pub const fn is_none(self) -> bool {
+        self.0[0] == 0 && self.0[1] == 0
+    }
+
+    /// What the scroll has added to the coordinates at `time` seconds, in
+    /// 1/65536 of a repeat, whole repeats dropped: the one place it is
+    /// computed, so that every path and backend shifts by the same amount.
+    /// Exact for a time in whole 1/65536 s; integers, so it does not drift
+    /// or lose steps as the clock grows.
+    pub fn offset(self, time: f32) -> [u16; 2] {
+        if self.is_none() || !time.is_finite() {
+            return [0, 0];
+        }
+        // Seconds and the rest apart: 32768 repeats a step keep 64 bits far
+        // from full for any clock a game reaches.
+        let ticks = (time as f64 * 65536.0) as i64;
+        self.0
+            .map(|s| ((s as i64).wrapping_mul(ticks) >> 10) as u16)
+    }
+}
+
+/// [`UvScroll::offset`] in repeats, as a vertex adds it.
+pub fn uv_shift(offset: [u16; 2]) -> [f32; 2] {
+    offset.map(|o| o as f32 / 65536.0)
+}
+
+/// Marks of a draw that are a yes or no ([`crate::ModelParams::flags`]).
+/// One byte for them all: every draw and entity carries it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct DrawFlags(pub u8);
+
+impl DrawFlags {
+    pub const NONE: DrawFlags = DrawFlags(0);
+    /// The draw lies on another surface (a skid mark, a poster, a painted
+    /// line), in its very plane: it is moved a few steps of the target's
+    /// depth buffer toward the camera ([`decal_z`]), so that it covers the
+    /// surface instead of fighting it. What is really in front still hides
+    /// it.
+    pub const DECAL: DrawFlags = DrawFlags(1);
+    /// The draw's texture stops at its edges: past 0..1 the edge texel goes
+    /// on, instead of the texture repeating. No line of the opposite edge
+    /// shows on a picture that fills its quad. The detail layer still tiles.
+    pub const CLAMP: DrawFlags = DrawFlags(2);
+
+    pub const fn with(self, other: DrawFlags) -> DrawFlags {
+        DrawFlags(self.0 | other.0)
+    }
+
+    /// `other`, when `on`.
+    pub const fn when(self, on: bool, other: DrawFlags) -> DrawFlags {
+        if on { self.with(other) } else { self }
+    }
+
+    pub const fn has(self, other: DrawFlags) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    pub const fn decal(self) -> bool {
+        self.has(Self::DECAL)
+    }
+
+    pub const fn clamp(self) -> bool {
+        self.has(Self::CLAMP)
+    }
+}
+
+/// How far from a pixel's true position a rasterizer may put a vertex, in
+/// pixels: the RDP rounds a triangle's edges to quarters of a line, the
+/// PICA200 to a 1/16, the PC's GPUs to the 1/256 the graphics APIs ask for
+/// (twice that here: a render scale below 1 draws bigger pixels than the
+/// ones the T&L projects to).
+const fn vertex_snap(caps: &Caps) -> f32 {
+    match caps.family {
+        Family::N64 => 0.25,
+        Family::N3ds => 1.0 / 16.0,
+        _ => 1.0 / 128.0,
+    }
+}
+
+/// How coarse the depth of a vertex is before it is interpolated: the RDP
+/// takes it in 1/32767 (eight steps of its buffer), so a surface and the mark
+/// on it may be a unit apart, and one more is margin. The others take floats.
+const fn vertex_depth(caps: &Caps) -> f32 {
+    match caps.family {
+        Family::N64 => 2.0 / 32767.0,
+        _ => 0.0,
+    }
+}
+
+/// `z` (a [`ScreenTri::z`]) of a decal's corner: [`shadow_z`]'s steps toward
+/// the camera, what the target rounds a vertex's depth by, and `slope` more
+/// (what the depth changes within the rasterizer's rounding of a vertex).
+pub fn decal_z(caps: &Caps, z: f32, slope: f32) -> f32 {
+    (shadow_z(caps, z) - vertex_depth(caps) - slope).max(0.0)
+}
+
+/// The most a triangle's slope moves it, in steps of the depth buffer: a
+/// triangle seen on edge has no slope worth following.
+const MAX_SLOPE_STEPS: f32 = 64.0;
+
+/// The depth `t` changes over the rasterizer's rounding of a vertex.
+fn snap_depth(caps: &Caps, t: &ScreenTri) -> f32 {
+    let snap = vertex_snap(caps);
+    let ([a, b, c], z) = (t.pts, t.z);
+    let (e, f) = (b - a, c - a);
+    let area = e.x * f.y - e.y * f.x;
+    let abs = |v: f32| if v < 0.0 { -v } else { v };
+    let most = MAX_SLOPE_STEPS * caps.depth_step(z[0].min(z[1]).min(z[2]));
+    if abs(area) < 1e-3 {
+        return most;
+    }
+    let (dz1, dz2) = (z[1] - z[0], z[2] - z[0]);
+    let dx = (dz1 * f.y - dz2 * e.y) / area;
+    let dy = (dz2 * e.x - dz1 * f.x) / area;
+    // Both surfaces are rounded.
+    (2.0 * snap * (abs(dx) + abs(dy))).min(most)
+}
+
+/// What a backend does to the triangles the software T&L gave it for one
+/// draw: moves their coordinates by the scroll (`offset`) and a decal's
+/// depth toward the camera. Nothing for a draw with neither, or for water,
+/// which flows by itself.
+#[inline(never)]
+pub fn place(caps: &Caps, params: &ModelParams, offset: [u16; 2], tris: &mut [ScreenTri]) {
+    if params.water.is_some() {
+        return;
+    }
+    if offset != [0, 0] {
+        let [u, v] = uv_shift(offset);
+        for t in tris.iter_mut() {
+            for uv in &mut t.uv {
+                uv.x += u;
+                uv.y += v;
+            }
+        }
+    }
+    if params.flags.decal() {
+        for t in tris.iter_mut() {
+            let slope = snap_depth(caps, t);
+            t.z = t.z.map(|z| decal_z(caps, z, slope));
+        }
+    }
 }
 
 #[cfg(test)]

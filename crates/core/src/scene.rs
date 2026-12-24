@@ -321,7 +321,8 @@ pub const fn node_surfaces(surfaces: &[SubmeshSurface]) -> [u8; NODE_SURFACES_BY
             | (s.double_sided as u8) << 2
             | (s.texture.is_some() as u8) << 3
             | (s.detail.is_some() as u8) << 4
-            | (matches!(s.blend, crate::render::Blend::Add) as u8) << 5;
+            | (matches!(s.blend, crate::render::Blend::Add) as u8) << 5
+            | (s.flags.0 & 3) << 6;
         b[at + 1] = s.gloss;
         b[at + 2] = match s.filter {
             crate::render::TexFilter::Default => 0,
@@ -398,6 +399,7 @@ impl SubmeshSurfaces {
                 },
                 emissive_strength: strength_of(255 - block[at + 11]),
                 metal: (block[at + 2] & 0xF0) | block[at + 3] >> 4,
+                flags: crate::DrawFlags(flags >> 6),
                 shading: match flags & 3 {
                     1 => Shading::Flat,
                     2 => Shading::Unlit,
@@ -667,7 +669,8 @@ impl SceneNode {
 ///   flags u32: bit0 model, bit1 anim, bit2 double_sided, bit3 texture,
 ///     bit4 sound, bit5 detail layer, bit6 water,
 ///     bits 8..10 shading
-///     (0 gouraud, 1 flat, 2 unlit), bits 12..14 collider shape (0 none,
+///     (0 gouraud, 1 flat, 2 unlit), bit10 decal, bit11 clamped texture,
+///     bit19 texture scroll (issue #186, reserved before), bits 12..14 collider shape (0 none,
 ///     1 box, 2 sphere, 3 capsule), bit15 collider trigger
 ///   model u32, tint rgba, emissive rgba, clip u32, speed f32
 ///   collider a f32 b f32 c f32 (box half xyz / sphere r / capsule r,h)
@@ -682,7 +685,9 @@ impl SceneNode {
 ///   u8 detail scale_log2, u8 blend (0 alpha, 1 add: ADR 0043 §2, was
 ///   reserved, so older files read alpha), u32 detail sprite (flag bit5)
 ///   water (v4, flag bit6): f32 flow_speed x y, f32 detail_flow x y,
-///   f32 wave_amplitude, f32 wave_frequency, f32 ripple_responsiveness
+///   f32 wave_amplitude, f32 wave_frequency, f32 ripple_responsiveness;
+///   without water and with flag bit19 the first word is the texture
+///   scroll instead: i16 u, i16 v (`UvScroll`)
 ///   shadow (v5): u8 cast (0 none, 1 blob, 2 mesh, 3 auto), u8 receiver,
 ///   u8 emissive strength ([`strength_code`]) and u8 metal (issue #186;
 ///   both were reserved, so older files read 1 and 0), f32 blob radius, receiver top f32*3 center and f32*2
@@ -1366,7 +1371,7 @@ impl BakedScene {
         let matrix = node_matrix(d, at);
         let b = at + 64;
         let flags = rd_u32(d, b);
-        let shading = match (flags >> 8) & 7 {
+        let shading = match (flags >> 8) & 3 {
             1 => Shading::Flat,
             2 => Shading::Unlit,
             _ => Shading::Gouraud,
@@ -1407,6 +1412,13 @@ impl BakedScene {
             }),
             emissive_strength: strength_of(d[at + SHADOW_AT + 2]),
             metal: d[at + SHADOW_AT + 3],
+            flags: crate::DrawFlags((flags >> 10) as u8 & 3),
+            uv_scroll: if flags & (1 << 19 | 64) == 1 << 19 {
+                let s = |k: usize| i16::from_le_bytes([d[surf + 8 + k], d[surf + 9 + k]]);
+                crate::UvScroll([s(0), s(2)])
+            } else {
+                crate::UvScroll::NONE
+            },
             shadow: {
                 let s = at + SHADOW_AT;
                 let radius = rd_f32(d, s + 4);

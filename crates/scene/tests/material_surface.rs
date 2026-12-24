@@ -137,6 +137,10 @@ fn the_exported_code_writes_both() {
     assert!(code.contains(
         "            emissive_strength: EmissiveStrength(64),\n            metal: 165,\n"
     ));
-    assert!(code.contains("emissive_strength: EmissiveStrength(64), metal: 165 }"));
-    assert!(code.contains("emissive_strength: EmissiveStrength(16), metal: 0 }"));
+    assert!(
+        code.contains("emissive_strength: EmissiveStrength(64), metal: 165, flags: DrawFlags(0) }")
+    );
+    assert!(
+        code.contains("emissive_strength: EmissiveStrength(16), metal: 0, flags: DrawFlags(0) }")
+    );
 }

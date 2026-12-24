@@ -70,7 +70,9 @@ fn a_scene_without_props_bakes_as_it_did_before() {
         // Issue #186: two fields past the end of `ModelParams`, one import.
         .replace("            emissive_strength: EmissiveStrength(16),\n", "")
         .replace("            metal: 0,\n", "")
-        .replace("    EmissiveStrength,\n", "");
+        .replace("            flags: DrawFlags(0),\n", "")
+        .replace("            uv_scroll: UvScroll([0, 0]),\n", "")
+        .replace("    EmissiveStrength, DrawFlags, UvScroll,\n", "");
     assert!(
         code_before == format!("{want}{EMPTY_PROPS}"),
         "the exported code of a scene without props changed"

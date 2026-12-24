@@ -1501,6 +1501,44 @@ pub fn material_editor(ui: &mut egui::Ui, def: &mut MaterialDef, textures: &[Str
             )
             .changed();
     });
+    theme::prop(ui, "Decal", |ui| {
+        changed |= ui
+            .checkbox(&mut def.decal, "Lies on a surface")
+            .on_hover_text(
+                "A mark in the plane of another surface (a skid mark, a poster): \
+                 drawn over it without z-fighting. On the consoles the CPU draws it.",
+            )
+            .changed();
+    });
+    theme::prop(ui, "Wrap", |ui| {
+        for w in trino_scene::WrapDef::ALL {
+            if ui
+                .selectable_label(def.wrap == w, w.label())
+                .on_hover_text(match w {
+                    trino_scene::WrapDef::Repeat => "The texture tiles",
+                    trino_scene::WrapDef::Clamp => {
+                        "The texture stops at its edges: no line of the opposite edge"
+                    }
+                })
+                .clicked()
+            {
+                def.wrap = w;
+                changed = true;
+            }
+        }
+    });
+    theme::prop(ui, "Scroll", |ui| {
+        let max = trino_scene::MaterialDef::SCROLL_MAX;
+        for v in [&mut def.uv_scroll.0, &mut def.uv_scroll.1] {
+            changed |= ui
+                .add(egui::DragValue::new(v).speed(0.01).range(-max..=max))
+                .on_hover_text(
+                    "Repeats of the texture per second along u and v (belts, \
+                     waterfalls). The game's clock for it is set_water's.",
+                )
+                .changed();
+        }
+    });
     theme::prop(ui, "Texture", |ui| {
         let current = def.texture.clone().unwrap_or_else(|| "None".into());
         egui::ComboBox::from_id_salt("mat-texture")

@@ -184,6 +184,12 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
         if p.palette.is_some() {
             flags |= 1 << 18;
         }
+        // The texture's marks and scroll (issue #186): water has neither.
+        flags |= (p.flags.0 as u32 & 3) << 10;
+        let scroll = (p.water.is_none() && !p.uv_scroll.is_none()).then_some(p.uv_scroll.0);
+        if scroll.is_some() {
+            flags |= 1 << 19;
+        }
         out.extend_from_slice(&flags.to_le_bytes());
         out.extend_from_slice(&item.model.as_ref().map_or(0, |(id, _)| id.0).to_le_bytes());
         rgba(&mut out, p.tint);
@@ -239,8 +245,14 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
         out.extend_from_slice(&[p.gloss, filter, p.detail.map_or(0, |d| d.scale_log2), blend]);
         out.extend_from_slice(&p.detail.map_or(0, |d| d.sprite.0).to_le_bytes());
         let w = p.water.unwrap_or(trino_core::Water::DEFAULT);
+        match scroll {
+            Some([u, v]) => {
+                out.extend_from_slice(&u.to_le_bytes());
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+            None => out.extend_from_slice(&w.flow_speed.x.to_le_bytes()),
+        }
         for v in [
-            w.flow_speed.x,
             w.flow_speed.y,
             w.detail_flow.x,
             w.detail_flow.y,

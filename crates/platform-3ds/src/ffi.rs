@@ -76,8 +76,8 @@ unsafe extern "C" {
     /// per-vertex depth. 10 floats per vertex: x, y (screen px), depth
     /// (citro2d z, larger = nearer), w (view depth for perspective-correct
     /// UVs, 1 = screen-linear), u, v (0..1 in the image), r, g, b, a (0..1).
-    /// `sheet`: texture (image 0; `clamp` != 0 = billboard addressing with
-    /// a half-alpha cutout), null = vertex colors only.
+    /// `sheet`: texture (image 0; `clamp` 1 = billboard addressing with a
+    /// half-alpha cutout, 2 = clamped without it), null = vertex colors only.
     pub fn trino_3d_draw(verts: *const f32, count: u32, sheet: *mut c_void, clamp: u32);
     /// Sampling of the next `trino_3d_draw` calls: `flags` bit 1 point
     /// filter, bits 4..8 the detail layer's repeats per base repeat (log2),

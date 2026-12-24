@@ -43,6 +43,9 @@ impl MemoKey {
     /// ([`crate::Caps::surface_layers`] is false there, ADR 0047).
     /// `emissive_strength` and `metal` are excluded for the reason `gloss`
     /// is: the consoles draw neither (ADR 0065).
+    /// A scrolling draw's command changes every frame, and a decal's or a
+    /// clamped texture's is rare: `uv_scroll` and `flags` are never
+    /// memoized (ADR 0066).
     /// `submesh` is keyed (a model's submeshes are different commands).
     /// Additive draws ([`crate::Blend::Add`]) are never memoized: the RSP
     /// leaves them to the CPU.
@@ -53,6 +56,8 @@ impl MemoKey {
             || params.palette.is_some()
             || params.water.is_some()
             || params.blend != crate::render::Blend::Alpha
+            || !params.uv_scroll.is_none()
+            || params.flags != crate::DrawFlags::NONE
         {
             return None;
         }

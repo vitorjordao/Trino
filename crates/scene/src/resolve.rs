@@ -622,6 +622,12 @@ fn visit(
                      model's, it is ignored on a submesh"
                 ));
             }
+            if def.uv_scroll != (0.0, 0.0) {
+                ctx.out.warnings.push(format!(
+                    "{name}: material `{path}` scrolls its texture — a scroll is a whole \
+                     model's, it is ignored on a submesh"
+                ));
+            }
             surfaces.push(trino_core::SubmeshSurface::of(&def.params(m.tint)));
         }
         // One entry per submesh: a range with none is not drawn. Checked

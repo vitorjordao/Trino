@@ -143,6 +143,9 @@ fields the engine evaluates the same way on every target:
 | Smoothness | `gloss` (highlights from local lights) |
 | Metallic | `metal` (PC and Web) |
 | Detail map | `detail` |
+| Offset animated by a script | `uv_scroll` |
+| Wrap Mode: Clamp | `wrap: Clamp` |
+| Decal | `decal: true` on a quad in the surface's plane |
 | Water shader | `water:` (flow, swell, ripples; a tier per platform) |
 
 Select an entity, open **Material** in the Inspector and edit it in place, or press the

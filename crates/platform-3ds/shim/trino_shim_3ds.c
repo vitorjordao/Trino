@@ -836,8 +836,8 @@ void trino_3d_material(void* detail, uint32_t flags, uint32_t scroll)
 // Draw `count` vertices (count / 3 triangles), TRI3D_FLOATS each, in
 // order: x, y (screen px), depth (citro2d z, larger = nearer), w (view
 // depth: perspective-correct UVs; 1 = screen-linear), u, v (0..1 in the
-// image), r, g, b, a (0..1). `sheet` = texture (image 0, tiled; clamp != 0:
-// billboard addressing + half-alpha cutout), NULL = vertex colors only.
+// image), r, g, b, a (0..1). `sheet` = texture (image 0; clamp 0: tiled, 1:
+// clamped + half-alpha cutout (billboards), 2: clamped), NULL = vertex colors only.
 void trino_3d_draw(const float* v, uint32_t count, void* sheet, uint32_t clamp)
 {
     if (!s_vbuf) return;
@@ -902,7 +902,7 @@ void trino_3d_draw(const float* v, uint32_t count, void* sheet, uint32_t clamp)
         C3D_TexSetFilter(img.tex, filter, filter);
         if (clamp) {
             C3D_TexSetWrap(img.tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
-            C3D_AlphaTest(true, GPU_GREATER, 127);
+            C3D_AlphaTest(true, GPU_GREATER, clamp == 1 ? 127 : 0);
         } else {
             C3D_TexSetWrap(img.tex, GPU_REPEAT, GPU_REPEAT);
             C3D_AlphaTest(true, GPU_GREATER, 0);

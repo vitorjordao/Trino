@@ -159,8 +159,10 @@ shipping a 3D game first**, then by cost:
      needed 10 cm.
    - Workaround that works today: draw the world at a smaller scale (1/128 gives about 1 cm per depth step at 40–60 m). A per-camera depth near would
      make it unnecessary.
-   - Either raise the near plane per scene, or add a material `decal` flag mapping to
-     `Z_MODE_DECAL` on N64 (and a depth bias on PC/3DS).
+   - ~~A material `decal` flag~~: **done** (issue #186, ADR 0066) on every target, by moving
+     the mark a few depth steps and its slope on the CPU T&L.
+   - Open: a nearer precision for the rest of the scene (a near plane per scene), and
+     `Z_MODE_DECAL` on the RSP path, for marks with many triangles.
 6. **RDP antialiasing + the VI AA/divot stage** (M).
    - With rdpq AA enabled, partial coverage reaches the VI. The `AA_DEDITHER` filter
      already set in the shim would then antialias edges and run the divot filter.

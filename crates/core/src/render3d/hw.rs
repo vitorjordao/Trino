@@ -63,10 +63,13 @@ pub enum GpuReject {
     /// The backend found no memory for the GPU copy of the mesh (the 3DS's
     /// linear heap): reported by the renderer, never by [`gpu_check`].
     NoGpuMemory,
+    /// A decal ([`crate::DrawFlags::DECAL`]): the CPU T&L moves its depth
+    /// toward the camera.
+    Decal,
 }
 
 // `ALL` ends with the last variant: a new reason must join it.
-const _: () = assert!(GpuReject::NoGpuMemory as usize + 1 == GpuReject::COUNT);
+const _: () = assert!(GpuReject::Decal as usize + 1 == GpuReject::COUNT);
 
 impl GpuReject {
     /// Every reason, in [`GpuReject::index`] order.
@@ -87,10 +90,11 @@ impl GpuReject {
         GpuReject::LightTerms,
         GpuReject::Water,
         GpuReject::NoGpuMemory,
+        GpuReject::Decal,
     ];
 
     /// Reasons in all ([`GpuReject::ALL`]'s length).
-    pub const COUNT: usize = 16;
+    pub const COUNT: usize = 17;
 
     /// The reason's slot in a per-reason histogram (`[u32; COUNT]`).
     pub const fn index(self) -> usize {
@@ -116,6 +120,7 @@ impl GpuReject {
             GpuReject::LightTerms => "sky/ground or rim light",
             GpuReject::Water => "water surface",
             GpuReject::NoGpuMemory => "no GPU memory",
+            GpuReject::Decal => "decal",
         }
     }
 }
@@ -195,6 +200,9 @@ pub fn gpu_check_mv(
     }
     if params.tint.a < 255 || params.blend != crate::render::Blend::Alpha {
         return Err(GpuReject::Translucent);
+    }
+    if params.flags.decal() {
+        return Err(GpuReject::Decal);
     }
     if params.palette.is_some() && mesh.has_slots() {
         return Err(GpuReject::Palette);

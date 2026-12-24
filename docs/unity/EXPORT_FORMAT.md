@@ -1078,7 +1078,7 @@ generated folders, and are RON.
 | Avatar (`human`, `skeleton`) | The `ik` joint names of `[models.*]`; the rest in `<model>.rig.ron` | today for `ik` |
 | Clip `samples` | Animations in the model's `.glb`, one key per frame; `anim_fps` = `frame_rate`, `once`, `root_motion`, `anim_compression` (TMDL `ANMC`) | today up to 32 joints; needs #178 |
 | Clip `events` | `events.<clip>` of `[models.*]` | today |
-| Clip `curves` | `<model>.curves.ron` | needs [#186](https://github.com/vitorjordao/Trino/issues/186) for scrolling UVs; the rest is game code |
+| Clip `curves` | `<model>.curves.ron` | by hand: a constant scroll is the material's `uv_scroll`; the rest is game code |
 | Controller | `assets/anim/<name>.anim.ron`: states, parameters, transitions, 1D and 2D blends, layers. Sub-state machines are flattened, `int` parameters become floats, both reported | today |
 | `box_collider`, `sphere_collider`, `capsule_collider` (direction Y) | `collider: Some((shape: Box(size) / Sphere / Capsule, offset: center, trigger))` | today |
 | A box collider under a rotation that is not a multiple of 90° | A turn about Y only stays a `Box` (an exact Yaw box, [#181](https://github.com/vitorjordao/Trino/issues/181)); a tilted one is a 12-triangle mesh collider | today |
@@ -1098,7 +1098,7 @@ generated folders, and are RON.
 | ScriptableObjects | `assets/shared/data/<name>.ron` and a `[blobs.*]` entry | today as a blob; typed tables need [#184](https://github.com/vitorjordao/Trino/issues/184) |
 | Material with `urp` | `assets/materials/<name>.material.ron`: `tint` (base color), `texture`, `shading` (`Unlit` for Unlit), `emissive` and `emissive_strength` (HDR emission), `metal` (metallic), `double_sided`, `gloss` (smoothness), `blend`, `filter`. Tiling and offset are baked into the model's UVs | today |
 | Material with another shader | A placeholder `material.ron`, and the properties in the report | by hand ([MIGRATING.md §3.5](MIGRATING.md#35-materials-and-shaders)) |
-| Texture image and settings | A PNG under `assets/shared/sprites/` and a `[sprites.*]` entry (`mipmaps`; resized to a power of two when mipmapped, and to `max_size`) | today; `wrap` needs #186 |
+| Texture image and settings | A PNG under `assets/shared/sprites/` and a `[sprites.*]` entry (`mipmaps`; resized to a power of two when mipmapped, and to `max_size`); `wrap` clamped on both axes is `wrap: Clamp` of the materials that use it | today |
 | Sprites | `[sprites.*]` entries per rect | today |
 | Audio file and settings | A WAV master and a `[sounds.*]` or `[music.*]` entry; an Ogg source is decoded once | today, mono; needs [#197](https://github.com/vitorjordao/Trino/issues/197), [#198](https://github.com/vitorjordao/Trino/issues/198) |
 | `lighting` | Nothing | not planned |

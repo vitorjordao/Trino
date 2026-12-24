@@ -15,6 +15,9 @@
 //!     metal: 0,
 //!     double_sided: false,
 //!     texture: Some("sprites/brick"),
+//!     uv_scroll: (0.0, 0.5),
+//!     wrap: Repeat,
+//!     decal: false,
 //! )
 //! ```
 //!
@@ -104,6 +107,50 @@ pub struct MaterialDef {
     /// §2); `Alpha` (the default) blends by alpha where it isn't opaque.
     #[serde(default, skip_serializing_if = "BlendDef::is_default")]
     pub blend: BlendDef,
+    /// How fast the texture moves, in repeats per second along u and v
+    /// (belts, waterfalls): within ±31.99, in steps of 1/1024. The game's
+    /// clock for it is `Renderer::set_water`'s. A whole model's: ignored
+    /// on a submesh, and on water, which has its own flow.
+    #[serde(default, skip_serializing_if = "is_still")]
+    pub uv_scroll: (f32, f32),
+    /// What the texture does past its edges.
+    #[serde(default, skip_serializing_if = "WrapDef::is_default")]
+    pub wrap: WrapDef,
+    /// A mark lying on another surface, in its plane (a skid mark, a
+    /// poster): drawn over it, never fighting it for the depth buffer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub decal: bool,
+}
+
+fn is_still(v: &(f32, f32)) -> bool {
+    *v == (0.0, 0.0)
+}
+
+/// What a material's texture does past its edges
+/// (`trino_core::DrawFlags::CLAMP`).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum WrapDef {
+    /// Tiles.
+    #[default]
+    Repeat,
+    /// The edge texel goes on: no line of the opposite edge on a picture
+    /// that fills its quad.
+    Clamp,
+}
+
+impl WrapDef {
+    pub const ALL: [WrapDef; 2] = [WrapDef::Repeat, WrapDef::Clamp];
+
+    fn is_default(&self) -> bool {
+        *self == WrapDef::Repeat
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            WrapDef::Repeat => "Repeat",
+            WrapDef::Clamp => "Clamp",
+        }
+    }
 }
 
 fn one() -> f32 {
@@ -292,6 +339,9 @@ impl Default for MaterialDef {
             detail: None,
             water: None,
             blend: BlendDef::Alpha,
+            uv_scroll: (0.0, 0.0),
+            wrap: WrapDef::Repeat,
+            decal: false,
         }
     }
 }
@@ -312,6 +362,8 @@ impl MaterialDef {
 
     /// The strongest `emissive_strength`.
     pub const STRENGTH_MAX: f32 = trino_core::EmissiveStrength::MAX.get();
+    /// The fastest `uv_scroll`, repeats per second.
+    pub const SCROLL_MAX: f32 = trino_core::UvScroll::MAX;
 
     /// What's out of range, if anything (`scene check`).
     pub fn problems(&self) -> Vec<String> {
@@ -323,6 +375,19 @@ impl MaterialDef {
                 "emissive_strength {s} is outside 0..={}",
                 Self::STRENGTH_MAX
             ));
+        }
+        for (axis, v) in [("u", self.uv_scroll.0), ("v", self.uv_scroll.1)] {
+            if !(-Self::SCROLL_MAX..=Self::SCROLL_MAX).contains(&v) {
+                out.push(format!(
+                    "uv_scroll {axis} {v} is outside ±{} repeats per second",
+                    Self::SCROLL_MAX
+                ));
+            }
+        }
+        if self.water.is_some()
+            && (!is_still(&self.uv_scroll) || self.decal || !self.wrap.is_default())
+        {
+            out.push("uv_scroll, wrap and decal do nothing on a water surface".into());
         }
         out
     }
@@ -367,6 +432,10 @@ impl MaterialDef {
             }),
             water: self.water.map(|w| w.core()),
             blend: self.blend.core(),
+            flags: trino_core::DrawFlags::NONE
+                .when(self.decal, trino_core::DrawFlags::DECAL)
+                .when(self.wrap == WrapDef::Clamp, trino_core::DrawFlags::CLAMP),
+            uv_scroll: trino_core::UvScroll::new(self.uv_scroll.0, self.uv_scroll.1),
             ..ModelParams::DEFAULT
         }
     }

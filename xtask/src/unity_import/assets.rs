@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use trino_scene::{BlendDef, FilterDef, MaterialDef, ShadingDef};
+use trino_scene::{BlendDef, FilterDef, MaterialDef, ShadingDef, WrapDef};
 use trino_unity::json::Value;
 use trino_unity::{Document, Export, Resolved};
 
@@ -438,9 +438,15 @@ impl<'a> Assets<'a> {
             // The filter of the texture's own import settings.
             if let Some(t) = &tex
                 && let Some(Resolved::Entry { doc: tdoc, .. }) = self.export.resolve(doc, t)
-                && tdoc.json.at("texture_import").str("filter") == Some("point")
             {
-                def.filter = FilterDef::Point;
+                let import = tdoc.json.at("texture_import");
+                if import.str("filter") == Some("point") {
+                    def.filter = FilterDef::Point;
+                }
+                // Clamped both ways: the engine has one mode for the two.
+                if import.str("wrap_u") == Some("clamp") && import.str("wrap_v") == Some("clamp") {
+                    def.wrap = WrapDef::Clamp;
+                }
             }
             (def, tex, uv)
         } else {

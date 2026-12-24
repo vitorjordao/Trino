@@ -191,7 +191,7 @@ pub use stereo::{
     Eye, LayerDepth, StereoFrame, StereoGovernor, StereoMono, StereoPolicy, StereoSettings,
     StereoStats,
 };
-pub use surface::EmissiveStrength;
+pub use surface::{DrawFlags, EmissiveStrength, UvScroll};
 pub use target::RenderTarget;
 pub use text::{BitmapFont, GlyphIndex, PlacedGlyph, TextBuf};
 pub use threads::ThreadSetting;

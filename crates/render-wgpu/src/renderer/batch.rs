@@ -256,8 +256,8 @@ pub struct TriVertex {
     pub base: [f32; 4],
     pub gloss: f32,
     pub set: f32,
-    /// Texture sampling: 1 = point filter (the N64 look's 3-point
-    /// otherwise), and the detail layer's UV scale (0 = no detail, else a
+    /// Texture sampling: bit 0 = point filter (the N64 look's 3-point
+    /// otherwise), bit 1 = clamped at the edges in that look; and the detail layer's UV scale (0 = no detail, else a
     /// power of two up to 16). Two bytes each: with `weights` they take the
     /// eight bytes of two floats, so the weights cost no draw any upload.
     pub tex: [u16; 2],

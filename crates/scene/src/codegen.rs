@@ -72,7 +72,7 @@ pub fn to_rust_graded(
     );
     let _ = writeln!(
         out,
-        "#[allow(unused_imports)]\nuse trino_core::{{\n    AmbientOcclusion, AoQuality, Blend, Camera3, ClipId, Collider, Color, DetailTexture, Fog, Impostor,\n    LayersId, Light, LodLevel, Lods, Mat34, ModelId, ModelParams, NO_CELL, SceneNode, ShadowCast,\n    ShadowPlane, ShadowSettings, ShadowTier, Shading, Shape, SoundId, SoundSource, SpriteId,\n    StereoPolicy, StereoSettings, Tags, TexFilter, Vec2, Vec3, VisVolume, Water, Glow, GlowMode,\n    PostSettings, Tonemap, Bloom, LutId, NodeOutline, Rim, node_access, SubmeshSurface, node_surfaces,\n    EmissiveStrength,\n}};\n#[allow(unused_imports)]\nuse trino_core::physics::{{Character, RampDir}};\n"
+        "#[allow(unused_imports)]\nuse trino_core::{{\n    AmbientOcclusion, AoQuality, Blend, Camera3, ClipId, Collider, Color, DetailTexture, Fog, Impostor,\n    LayersId, Light, LodLevel, Lods, Mat34, ModelId, ModelParams, NO_CELL, SceneNode, ShadowCast,\n    ShadowPlane, ShadowSettings, ShadowTier, Shading, Shape, SoundId, SoundSource, SpriteId,\n    StereoPolicy, StereoSettings, Tags, TexFilter, Vec2, Vec3, VisVolume, Water, Glow, GlowMode,\n    PostSettings, Tonemap, Bloom, LutId, NodeOutline, Rim, node_access, SubmeshSurface, node_surfaces,\n    EmissiveStrength, DrawFlags, UvScroll,\n}};\n#[allow(unused_imports)]\nuse trino_core::physics::{{Character, RampDir}};\n"
     );
     let env = &scene.environment;
     let cam = env.core_camera();
@@ -344,7 +344,7 @@ pub fn to_rust_graded(
             .collect();
         let _ = writeln!(
             out,
-            "    SceneNode {{\n        name: \"{}\",\n        tags: Tags::List(&[{}]),\n        matrix: Mat34 {{\n            m: [{}],\n        }},\n        model: {},\n        params: ModelParams {{\n            tint: {},\n            emissive: {},\n            shading: Shading::{},\n            double_sided: {},\n            anim: None,\n            texture: {},\n            palette: {},\n            gloss: {},\n            filter: TexFilter::{:?},\n            detail: {},\n            water: {},\n            shadow: {},\n            blend: Blend::{:?},\n            layers: LayersId::NONE,\n            submesh: 0,\n            emissive_strength: EmissiveStrength({}),\n            metal: {},\n        }},\n        anim: {},\n        collider: {},\n        lod: {},\n        sound: {},\n        cell: {},\n        vis: {},\n        glow: {},\n        character: {},\n        access: {},\n        surfaces: {},\n    }},",
+            "    SceneNode {{\n        name: \"{}\",\n        tags: Tags::List(&[{}]),\n        matrix: Mat34 {{\n            m: [{}],\n        }},\n        model: {},\n        params: ModelParams {{\n            tint: {},\n            emissive: {},\n            shading: Shading::{},\n            double_sided: {},\n            anim: None,\n            texture: {},\n            palette: {},\n            gloss: {},\n            filter: TexFilter::{:?},\n            detail: {},\n            water: {},\n            shadow: {},\n            blend: Blend::{:?},\n            layers: LayersId::NONE,\n            submesh: 0,\n            emissive_strength: EmissiveStrength({}),\n            metal: {},\n            flags: DrawFlags({}),\n            uv_scroll: UvScroll([{}, {}]),\n        }},\n        anim: {},\n        collider: {},\n        lod: {},\n        sound: {},\n        cell: {},\n        vis: {},\n        glow: {},\n        character: {},\n        access: {},\n        surfaces: {},\n    }},",
             esc(&item.name),
             tags.join(", "),
             rows.join(", "),
@@ -390,6 +390,9 @@ pub fn to_rust_graded(
             p.blend,
             p.emissive_strength.0,
             p.metal,
+            p.flags.0,
+            p.uv_scroll.0[0],
+            p.uv_scroll.0[1],
             anim,
             collider,
             lod,
@@ -588,7 +591,7 @@ fn node_surfaces(item: &crate::DrawItem) -> String {
             format!(
                 "SubmeshSurface {{ tint: {}, emissive: {}, shading: Shading::{:?}, double_sided: {}, \
                  texture: {}, gloss: {}, filter: TexFilter::{:?}, detail: {}, blend: Blend::{:?}, \
-                 emissive_strength: EmissiveStrength({}), metal: {} }}",
+                 emissive_strength: EmissiveStrength({}), metal: {}, flags: DrawFlags({}) }}",
                 color(s.tint),
                 color(s.emissive),
                 s.shading,
@@ -608,7 +611,8 @@ fn node_surfaces(item: &crate::DrawItem) -> String {
                 },
                 s.blend,
                 s.emissive_strength.0,
-                s.metal
+                s.metal,
+                s.flags.0
             )
         })
         .collect();

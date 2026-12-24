@@ -1,0 +1,146 @@
+//! `uv_scroll`, `decal` and `wrap` (issue #186, ADR 0066) from a material
+//! file to the draw: RON, the library's check, the exported code, the TSCN
+//! of a node's own params and of its submesh surfaces.
+
+use trino_core::{BakedScene, DrawFlags, UvScroll};
+use trino_scene::{
+    Entity, Library, MaterialDef, ModelComponent, Scene, WaterDef, WrapDef, bake, codegen, resolve,
+};
+
+fn belt() -> MaterialDef {
+    MaterialDef {
+        texture: Some("sprites/belt".into()),
+        uv_scroll: (0.5, -1.25),
+        wrap: WrapDef::Clamp,
+        decal: true,
+        ..MaterialDef::default()
+    }
+}
+
+/// An entity with `material` as its own, and one with it on a submesh.
+fn scene(material: MaterialDef) -> (Scene, Library) {
+    let mut lib = Library::default();
+    lib.materials.insert("materials/belt".into(), material);
+    let mut s = Scene::new("s");
+    s.entities.push(Entity::new("a").with_model(ModelComponent {
+        material: Some("materials/belt".into()),
+        ..ModelComponent::new("models/a")
+    }));
+    s.entities.push(Entity::new("b").with_model(ModelComponent {
+        materials: vec!["materials/belt".into(), "".into()],
+        ..ModelComponent::new("models/b")
+    }));
+    (s, lib)
+}
+
+#[test]
+fn ron_round_trips_and_the_defaults_write_nothing() {
+    let ron = belt().to_ron();
+    for line in ["uv_scroll: (0.5, -1.25)", "wrap: Clamp", "decal: true"] {
+        assert!(ron.contains(line), "{line}: {ron}");
+    }
+    assert_eq!(MaterialDef::from_ron(&ron).unwrap(), belt());
+    let plain = MaterialDef::default().to_ron();
+    for word in ["scroll", "wrap", "decal"] {
+        assert!(!plain.contains(word), "{word}: {plain}");
+    }
+    let p = MaterialDef::from_ron("(version: 1)").unwrap().params(None);
+    assert_eq!((p.flags, p.uv_scroll), (DrawFlags::NONE, UvScroll::NONE));
+    let p = belt().params(None);
+    assert_eq!(p.flags, DrawFlags::DECAL.with(DrawFlags::CLAMP));
+    assert_eq!(p.uv_scroll.get(), [0.5, -1.25]);
+}
+
+#[test]
+fn what_the_engine_cannot_do_is_a_problem_of_the_file() {
+    for bad in [(32.5, 0.0), (0.0, -40.0), (f32::NAN, 0.0)] {
+        let def = MaterialDef {
+            uv_scroll: bad,
+            ..MaterialDef::default()
+        };
+        let p = def.problems();
+        assert!(p.iter().any(|p| p.contains("uv_scroll")), "{bad:?}: {p:?}");
+    }
+    assert!(belt().problems().is_empty());
+    let river = MaterialDef {
+        water: Some(WaterDef::default()),
+        ..belt()
+    };
+    assert!(river.problems().iter().any(|p| p.contains("water")));
+}
+
+#[test]
+fn a_scroll_on_a_submesh_is_said_and_the_flags_are_kept() {
+    let (s, lib) = scene(belt());
+    let r = resolve(&s, &lib, 0.0);
+    let said = r.warnings.iter().filter(|w| w.contains("scrolls")).count();
+    assert_eq!(said, 1, "{:?}", r.warnings);
+    assert_eq!(
+        r.items[1].surfaces[0].flags,
+        DrawFlags::DECAL.with(DrawFlags::CLAMP)
+    );
+}
+
+#[test]
+fn the_baked_scene_hands_them_to_the_node_and_its_surfaces() {
+    for (scroll, wrap, decal) in [
+        ((0.5, -1.25), WrapDef::Clamp, true),
+        ((-31.999, 31.999), WrapDef::Repeat, false),
+        ((0.0, 0.001), WrapDef::Repeat, true),
+        ((0.0, 0.0), WrapDef::Clamp, false),
+    ] {
+        let (s, lib) = scene(MaterialDef {
+            uv_scroll: scroll,
+            wrap,
+            decal,
+            ..belt()
+        });
+        let want = resolve(&s, &lib, 0.0);
+        let (blob, _) = bake::to_tscn(&s, &lib);
+        let baked = BakedScene::parse(Box::leak(blob.into_boxed_slice())).unwrap();
+        assert_eq!(baked.node(0).params, want.items[0].params, "{scroll:?}");
+        let set = baked.node(1).submesh_surfaces().unwrap();
+        assert_eq!(set.as_slice(), want.items[1].surfaces.as_slice());
+    }
+    // Water keeps its own block whatever the material says beside it.
+    let (s, lib) = scene(MaterialDef {
+        water: Some(WaterDef::default()),
+        ..belt()
+    });
+    let (blob, _) = bake::to_tscn(&s, &lib);
+    let baked = BakedScene::parse(Box::leak(blob.into_boxed_slice())).unwrap();
+    let p = baked.node(0).params;
+    assert_eq!(p.water, Some(WaterDef::default().core()));
+    assert_eq!(p.uv_scroll, UvScroll::NONE);
+}
+
+#[test]
+fn a_scene_without_them_bakes_the_bytes_and_version_it_did() {
+    let off = MaterialDef {
+        uv_scroll: (0.0, 0.0),
+        wrap: WrapDef::Repeat,
+        decal: false,
+        ..belt()
+    };
+    let bake = |m| {
+        let (s, lib) = scene(m);
+        bake::to_tscn(&s, &lib).0
+    };
+    let (a, b) = (bake(off), bake(belt()));
+    assert_eq!((a.len(), &a[..8]), (b.len(), &b[..8]), "version and size");
+    // Two bytes of the node's flags, its water block's first word, and one
+    // byte of its surface.
+    let moved = a.iter().zip(&b).filter(|(x, y)| x != y).count();
+    assert!((4..=7).contains(&moved), "{moved}");
+}
+
+#[test]
+fn the_exported_code_writes_them() {
+    let (s, lib) = scene(belt());
+    let (code, _) = codegen::to_rust(&s, &lib);
+    assert!(code.contains(
+        "            flags: DrawFlags(3),\n            uv_scroll: UvScroll([512, -1280]),\n"
+    ));
+    assert!(code.contains("metal: 0, flags: DrawFlags(3) }"));
+    assert!(code.contains("metal: 0, flags: DrawFlags(0) }"));
+}

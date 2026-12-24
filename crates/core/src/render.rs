@@ -503,6 +503,17 @@ pub struct ModelParams {
     /// (PC native and Web); per-vertex targets, unlit draws and water ignore
     /// it. One byte, in the padding.
     pub metal: u8,
+    /// Marks of the draw (issue #186, ADR 0066):
+    /// [`DrawFlags::DECAL`](crate::DrawFlags::DECAL) for a mark lying on
+    /// another surface, [`DrawFlags::CLAMP`](crate::DrawFlags::CLAMP) for a
+    /// texture that stops at its edges. Every target. Ignored by water.
+    pub flags: crate::surface::DrawFlags,
+    /// How fast the texture moves over the draw, in repeats per second
+    /// (issue #186, ADR 0066): conveyor belts, waterfalls, energy fields.
+    /// Its clock is [`Renderer::set_water`]'s `time`. Every target. The
+    /// whole draw's: a [`SubmeshSurface`] has none. Ignored by untextured
+    /// draws and by water, which flows by itself.
+    pub uv_scroll: crate::surface::UvScroll,
 }
 
 /// The surface of one submesh (issue #177, ADR 0059): the fields of a
@@ -527,6 +538,8 @@ pub struct SubmeshSurface {
     /// Replaces [`ModelParams::emissive_strength`].
     pub emissive_strength: crate::surface::EmissiveStrength,
     pub metal: u8,
+    /// Replaces [`ModelParams::flags`].
+    pub flags: crate::surface::DrawFlags,
 }
 
 impl SubmeshSurface {
@@ -544,6 +557,7 @@ impl SubmeshSurface {
             blend: p.blend,
             emissive_strength: p.emissive_strength,
             metal: p.metal,
+            flags: p.flags,
         }
     }
 
@@ -563,6 +577,7 @@ impl SubmeshSurface {
             blend: self.blend,
             emissive_strength: self.emissive_strength,
             metal: self.metal,
+            flags: self.flags,
             ..*base
         }
     }
@@ -687,6 +702,8 @@ impl ModelParams {
         submesh: 0,
         emissive_strength: crate::surface::EmissiveStrength::ONE,
         metal: 0,
+        flags: crate::surface::DrawFlags::NONE,
+        uv_scroll: crate::surface::UvScroll::NONE,
     };
 
     /// These parameters for submesh `i` (0-based) alone: what a backend

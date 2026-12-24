@@ -58,7 +58,7 @@ pub struct WebPlatform {
     pub(crate) density: f32,
     /// The frame's uncut time ([`Platform::frame_seconds`]); `None` in a
     /// replay.
-    pub(crate) frame_seconds: Option<f32>,
+    pub frame_seconds: Option<f32>,
     /// [`Platform::focused`], as the page last was.
     pub(crate) focused: bool,
     /// [`Platform::has_touch_screen`]: the browser counts touch points, or a

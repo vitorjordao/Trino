@@ -570,7 +570,7 @@ Physics is core code: every target runs the same bits.
   memo has 768 slots instead of 1 024 (−78 KB), which leaves the self-test's peak
   213 KB under the RAM (gate: 128 KB). `TRINO_HEAP … top=` shows the top free block. The self-test also
   prints the least room its heap had at any allocation (`TRINO_HEAP:slack=`, `runtime::heap_low`)
-  and fails under 32 KB: 45 to 53 KB in December 2026, by the build. What a feature adds to every image, used or not,
+  and fails under 32 KB (32,768 bytes): CI's ROM had 40,960 bytes in December 2026, 8 KB to spare. What a feature adds to every image, used or not,
   is written in its ADR: scroll, decals and clamp are 2.1 KB of a game's ROM (ADR 0066).
 
 ## Traces on each platform (ADR 0030)

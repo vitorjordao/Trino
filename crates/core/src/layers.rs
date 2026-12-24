@@ -625,7 +625,7 @@ mod tests {
     }
 
     /// A draw pays two bytes for its layers (they fit `ModelParams`'s
-    /// padding, 140 bytes in all, pinned in `tests/props.rs`; games keep a
+    /// padding, 144 bytes in all, pinned in `tests/props.rs`; games keep a
     /// `ModelParams` per entity), and the core's texture binding nothing
     /// (the consoles keep one per batch triangle): ADR 0047, "the data". The
     /// builders are `const`: a set fits a `static`.

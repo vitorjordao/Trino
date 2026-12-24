@@ -5,7 +5,8 @@
 use trino_core::scene::{TSCN_SURFACES_VERSION, TSCN_TEXTURE_VERSION};
 use trino_core::{BakedScene, DrawFlags, UvScroll};
 use trino_scene::{
-    Entity, Library, MaterialDef, ModelComponent, Scene, WaterDef, WrapDef, bake, codegen, resolve,
+    Entity, Library, MaterialDef, ModelComponent, Scene, ShadowComponent, WaterDef, WrapDef, bake,
+    codegen, resolve,
 };
 
 fn belt() -> MaterialDef {
@@ -94,6 +95,25 @@ fn a_scroll_on_a_submesh_is_said_and_the_flags_are_kept() {
         r.items[1].surfaces[0].flags,
         DrawFlags::DECAL.with(DrawFlags::CLAMP)
     );
+}
+
+/// The entity's `unshadowed` and its material's marks share one byte: each
+/// keeps the others.
+#[test]
+fn an_unshadowed_entity_keeps_its_materials_marks() {
+    let (mut s, lib) = scene(belt());
+    let marks = DrawFlags::DECAL.with(DrawFlags::CLAMP);
+    for (unshadowed, want) in [
+        (true, marks.with(DrawFlags::NO_SHADOW_RECEIVE)),
+        (false, marks),
+    ] {
+        s.entities[0].shadow = Some(ShadowComponent {
+            unshadowed,
+            ..ShadowComponent::default()
+        });
+        let r = resolve(&s, &lib, 0.0);
+        assert_eq!(r.items[0].params.flags, want, "unshadowed: {unshadowed}");
+    }
 }
 
 #[test]

@@ -52,8 +52,8 @@ let params = ModelParams { layers: renderer.surface_layers(&GROUND), ..ModelPara
   `Renderer::surface_layers(&set)`. The PC renderer interns the set by value (the same set,
   the same id; never freed, so ids stay valid while it lives); the default method, which the
   consoles and the PC's console profiles keep, returns `NONE`. Two bytes that fit
-  `ModelParams`'s padding: they added nothing to it (it is 140 bytes today, pinned in
-  `crates/core/tests/props.rs`; 136 before ADR 0059's submesh).
+  `ModelParams`'s padding: they added nothing to it (it is 144 bytes today, pinned in
+  `crates/core/tests/props.rs`; 136 before ADR 0059's submesh, 140 before ADR 0066's scroll and flags).
 - **Why not the set or a pointer.** The consoles pay for whatever `ModelParams` and the core's
   `TexBind` carry, without drawing layers. The set by value (+44 bytes): the base N64 (no
   Expansion Pak) ran out of heap in the self-test (it keeps a `TexBind` per batch triangle),

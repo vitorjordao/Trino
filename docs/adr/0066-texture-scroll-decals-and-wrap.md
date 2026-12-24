@@ -149,7 +149,9 @@ each platform's baked sprite. The **2D** draws always clamped. The detail layer 
 
 A draw lit by [ADR 0067](0067-linear-light-tier.md) scrolls, clamps and marks like any other: both
 T&L paths place it before they light it. `a_scroll_a_clamp_and_a_decal_work_in_linear_light`
-(`crates/platform-pc/tests/linear_light.rs`) holds it on both.
+(`crates/platform-pc/tests/linear_light.rs`) holds it on both. A decal whose `tint` is translucent
+(alpha under 255) receives no mapped shadow there, like every translucent draw: in a shadow it stays
+as bright as in the sun.
 
 ## Consequences
 
@@ -164,4 +166,5 @@ T&L paths place it before they light it. `a_scroll_a_clamp_and_a_decal_work_in_l
   scenes adds 0.3 KB for the reader. The engine's own ROM, which carries the self-test, grows by
   9.1 KB: the `scroll clamp decal` step, the two micro scenes and the check below are the rest.
 - **The self-test gives back what it no longer needs**, and prints how near the edge it was
-  (`TRINO_HEAP:slack=`: 45 to 53 KB at the tightest in ares without the Pak, by the build; under 32 KB it fails).
+  (`TRINO_HEAP:slack=`: 40,960 bytes at the tightest in CI's ROM, in ares without the Pak; under 32 KB,
+  32,768 bytes, it fails).

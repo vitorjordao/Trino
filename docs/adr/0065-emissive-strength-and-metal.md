@@ -21,7 +21,8 @@ steel needs a highlight of the surface's color over less diffuse.
   1, and `EmissiveStrength::split` finds the pair for an HDR color within one of them.
 - `metal: u8`, 0 (none, the default) to 255.
 
-`ModelParams` stays 140 bytes and `SceneNode` 400: the fields sit in padding. The consoles
+`ModelParams` stayed at 140 bytes (144 since [ADR 0066](0066-texture-scroll-decals-and-wrap.md)) and
+`SceneNode` at 400: the fields sit in padding. The consoles
 have no heap to give for a feature they ignore, which rules out an `f32` or an HDR color.
 
 ### 2. What they mean

@@ -16,6 +16,10 @@
 //!   scale: its R, G and B weigh layers 1, 2 and 3; its A says where the base
 //!   is drawn a second time, rotated and scaled ([`SurfaceLayers::untile`]),
 //!   which hides the base's repetition.
+//! - **The mesh's vertex colors** can weigh the layers too
+//!   ([`SurfaceLayers::vertex_weighted`]): each vertex's R, G and B multiply
+//!   the control's, so an artist paints where the sand meets the rock in the
+//!   modeling tool. [`SurfaceLayers::painted`] needs no control at all.
 //! - **Up to three layers** ([`SurfaceLayer`]), each a texture with its own
 //!   UV scale and rotation and a [`LayerBlend`]: by height (the layer's alpha
 //!   is its height), overlay (128 = unchanged) or multiply.
@@ -35,7 +39,7 @@
 //!
 //! **A draw names its layers by a [`LayersId`]** that the renderer hands
 //! out ([`crate::Renderer::surface_layers`], interned by value): the set is
-//! 44 bytes, and every draw carries `ModelParams` (an entity store holds one
+//! 48 bytes, and every draw carries `ModelParams` (an entity store holds one
 //! per entity, the consoles' batches a texture binding per triangle), so a
 //! draw pays two bytes that fit `ModelParams`'s padding, and nothing on the
 //! targets that don't blend layers (they hand out [`LayersId::NONE`]). The
@@ -194,8 +198,17 @@ pub struct SurfaceLayers {
     pub relief_mm: u8,
     /// Draw the base a second time where the control's alpha is high:
     /// turned by 0.37 of a turn and scaled by 0.62, so neighbouring tiles of
-    /// a floor stop matching.
+    /// a floor stop matching. Needs a control ([`has_mask`](Self::has_mask)).
     pub untile: bool,
+    /// The mesh's vertex colors are weights: a vertex's R, G and B multiply
+    /// the control's R, G and B (white = the control alone, black = the
+    /// base alone), interpolated over the triangle. They stop being a
+    /// color: the draw shows as if its vertices were white, and a palette
+    /// recolors nothing. The vertex alpha stays the surface's opacity.
+    /// Where layers aren't drawn ([`crate::Caps::surface_layers`]) the
+    /// vertex colors tint the base as ever: give those targets a mesh with
+    /// its own colors (a platform variant).
+    pub vertex_weights: bool,
 }
 
 /// The untiled base sample's scale and turn ([`SurfaceLayers::untile`]).
@@ -219,7 +232,32 @@ impl SurfaceLayers {
             layers: [None; MAX_LAYERS],
             relief_mm: 0,
             untile: false,
+            vertex_weights: false,
         }
+    }
+
+    /// Weighed by the mesh's vertex colors alone, with no control texture:
+    /// no layers yet, no relief. (No control, no untiling.)
+    pub const fn painted() -> SurfaceLayers {
+        SurfaceLayers::new(SurfaceLayers::NO_MASK, 1.0).vertex_weighted()
+    }
+
+    /// With the mesh's vertex colors weighing the layers
+    /// ([`vertex_weights`](Self::vertex_weights)), times the control.
+    pub const fn vertex_weighted(self) -> SurfaceLayers {
+        SurfaceLayers {
+            vertex_weights: true,
+            ..self
+        }
+    }
+
+    /// [`mask`](Self::mask) of a set without a control texture: every
+    /// weight reads 1.
+    pub const NO_MASK: SpriteId = SpriteId(0);
+
+    /// The set has a control texture.
+    pub const fn has_mask(&self) -> bool {
+        self.mask.0 != SurfaceLayers::NO_MASK.0
     }
 
     /// These layers with `layer` in slot `i` (0..3: the control's R, G, B).
@@ -265,7 +303,9 @@ impl SurfaceLayers {
 
     /// Every sprite these layers sample (control first).
     pub fn sprites(&self) -> impl Iterator<Item = SpriteId> + '_ {
-        core::iter::once(self.mask).chain(self.layers.iter().flatten().map(|l| l.sprite))
+        let mask = self.has_mask().then_some(self.mask);
+        mask.into_iter()
+            .chain(self.layers.iter().flatten().map(|l| l.sprite))
     }
 
     /// How many slots hold a layer.
@@ -335,7 +375,8 @@ pub fn layer_over(under: Blended, layer: Texel, w: f32, blend: LayerBlend) -> Bl
 /// The shader's blend of a texel: the base (and its untiled second sample,
 /// mixed by the control's alpha), then each layer in slot order by the
 /// control's R, G, B. `layer_texels[i]` is slot `i`'s sample (ignored for
-/// an empty slot). The CPU reference the renderer's tests compare against.
+/// an empty slot). The CPU reference the renderer's tests compare against;
+/// [`shade_weighted`] with white vertices.
 pub fn shade(
     layers: &SurfaceLayers,
     base: Texel,
@@ -343,8 +384,39 @@ pub fn shade(
     control: Texel,
     layer_texels: [Texel; MAX_LAYERS],
 ) -> Blended {
+    shade_weighted(
+        layers,
+        base,
+        untiled_base,
+        control,
+        [1.0; MAX_LAYERS],
+        layer_texels,
+    )
+}
+
+/// [`shade`] at a point whose interpolated vertex color is `vertex` (R, G,
+/// B, 0..=1): where the set reads it ([`SurfaceLayers::vertex_weights`])
+/// slot `i` weighs `control.rgb[i] * vertex[i]`. A set without a control
+/// ([`SurfaceLayers::has_mask`]) ignores `control`: the vertices weigh
+/// alone and nothing is untiled.
+pub fn shade_weighted(
+    layers: &SurfaceLayers,
+    base: Texel,
+    untiled_base: Texel,
+    control: Texel,
+    vertex: [f32; MAX_LAYERS],
+    layer_texels: [Texel; MAX_LAYERS],
+) -> Blended {
+    let mut weights = if layers.has_mask() {
+        control.rgb
+    } else {
+        [1.0; MAX_LAYERS]
+    };
+    if layers.vertex_weights {
+        weights = core::array::from_fn(|i| weights[i] * vertex[i]);
+    }
     let mut rgb = base.rgb;
-    if layers.untile {
+    if layers.untile && layers.has_mask() {
         let t = smoothstep(0.35, 0.65, control.a);
         rgb = core::array::from_fn(|i| rgb[i] + (untiled_base.rgb[i] - rgb[i]) * t);
     }
@@ -354,7 +426,7 @@ pub fn shade(
     };
     for (i, slot) in layers.layers.iter().enumerate() {
         if let Some(l) = slot {
-            out = layer_over(out, layer_texels[i], control.rgb[i], l.blend);
+            out = layer_over(out, layer_texels[i], weights[i], l.blend);
         }
     }
     out
@@ -508,6 +580,46 @@ mod tests {
         assert_eq!(out.height, 0.7);
         assert_eq!(layers.count(), 2);
         assert_eq!(layers.sprites().count(), 3);
+    }
+
+    #[test]
+    fn vertex_colors_multiply_the_controls_weights() {
+        let t = |v: f32| Texel::new(v, v, v, 0.5);
+        let multiply = |i| SurfaceLayer::new(SpriteId(i), 1.0, LayerBlend::Multiply);
+        let masked = SurfaceLayers::new(SpriteId(9), 8.0)
+            .with(0, multiply(1))
+            .with(1, multiply(2));
+        let (base, control) = (t(1.0), Texel::new(0.5, 1.0, 0.0, 1.0));
+        let texels = [t(0.0), t(0.5), GREY];
+        let at = |l: &SurfaceLayers, v| shade_weighted(l, base, t(0.0), control, v, texels);
+        // Off: the vertices weigh nothing, whatever their color.
+        assert_eq!(
+            at(&masked, [0.0; 3]),
+            shade(&masked, base, t(0.0), control, texels)
+        );
+        // On: white leaves the control alone, black the base alone.
+        let on = masked.vertex_weighted();
+        assert_eq!(at(&on, [1.0; 3]), at(&masked, [1.0; 3]));
+        assert_eq!(at(&on, [0.0; 3]).rgb, base.rgb);
+        // Channel by channel: half of the control's half, then its whole.
+        assert_eq!(at(&on, [0.5, 0.0, 1.0]).rgb, [0.75; 3]);
+        assert_eq!(at(&on, [0.5, 1.0, 1.0]).rgb, [0.375; 3]);
+    }
+
+    #[test]
+    fn a_painted_set_needs_no_control() {
+        let set = SurfaceLayers::painted()
+            .with(1, SurfaceLayer::new(SpriteId(4), 1.0, LayerBlend::Multiply))
+            .untiled();
+        assert!(set.vertex_weights && !set.has_mask());
+        assert!(set.sprites().eq([SpriteId(4)]), "no control to sample");
+        let white = Texel::new(1.0, 1.0, 1.0, 1.0);
+        let black = Texel::new(0.0, 0.0, 0.0, 0.0);
+        // The control given is ignored (black here) and nothing is untiled.
+        let at = |v| shade_weighted(&set, white, black, black, v, [black; 3]).rgb;
+        assert_eq!(at([0.0, 0.0, 0.0]), [1.0; 3]);
+        assert_eq!(at([1.0, 0.25, 1.0]), [0.75; 3]);
+        assert_eq!(at([0.0, 1.0, 0.0]), [0.0; 3]);
     }
 
     /// A draw pays two bytes for its layers (`ModelParams` measured 136

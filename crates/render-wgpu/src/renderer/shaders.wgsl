@@ -136,6 +136,8 @@ struct TriIn {
     // x: 1 = point filter (else the N64 look's 3-point); y: the detail
     // layer's UV scale (0 = none).
     @location(10) tex: vec2<f32>,
+    // The weights a vertex gives its draw's layers (white: the control's).
+    @location(11) weights: vec4<f32>,
 };
 
 struct TriOut {
@@ -143,6 +145,7 @@ struct TriOut {
     @location(0) color: vec4<f32>,
     @location(1) uv: vec2<f32>,
     @location(2) @interpolate(flat) tex: vec2<f32>,
+    @location(3) weights: vec3<f32>,
 };
 
 // The detail layer of a 3D draw (group 1 with the texture; white when the
@@ -164,6 +167,7 @@ fn vs_tri(in: TriIn) -> TriOut {
     out.color = in.color;
     out.uv = in.uv;
     out.tex = in.tex;
+    out.weights = in.weights.rgb;
     return out;
 }
 
@@ -243,7 +247,7 @@ fn tri_color(in: TriOut) -> vec4<f32> {
     // The draw's surface layers over its texture (layers.wgsl; the base
     // alone without them, and always on the console looks).
     let base = textureSample(t_sprite, s_sprite, in.uv);
-    let surf = layered(in.uv, base);
+    let surf = layered(in.uv, base, in.weights);
     let plain = vec4<f32>(surf.rgb, base.a) * in.color * detail;
     if globals.look == 1u {
         let point = in.tex.x > 0.5;
@@ -359,6 +363,7 @@ struct LitIn {
     @location(8) gloss: f32,
     @location(9) light_set: f32,
     @location(10) tex: vec2<f32>,
+    @location(11) weights: vec4<f32>,
 };
 
 struct LitOut {
@@ -370,6 +375,7 @@ struct LitOut {
     @location(4) base: vec4<f32>,
     @location(5) @interpolate(flat) params: vec2<f32>,
     @location(6) @interpolate(flat) tex: vec2<f32>,
+    @location(7) weights: vec3<f32>,
 };
 
 @vertex
@@ -389,6 +395,7 @@ fn vs_tri_lit(in: LitIn) -> LitOut {
     out.base = in.base;
     out.params = vec2<f32>(in.gloss, in.light_set);
     out.tex = in.tex;
+    out.weights = in.weights.rgb;
     return out;
 }
 
@@ -462,7 +469,7 @@ fn shade_lit(in: LitOut, texel: vec4<f32>, nr: vec3<f32>, gain: f32) -> vec4<f32
 fn fs_tri_lit(in: LitOut) -> @location(0) vec4<f32> {
     // Sampled unconditionally: textureSample requires uniform control flow.
     let base = textureSample(t_sprite, s_sprite, in.uv);
-    let surf = layered(in.uv, base);
+    let surf = layered(in.uv, base, in.weights);
     let texel = vec4<f32>(surf.rgb, base.a) * detail_texel(in.uv, in.tex);
     // The relief (derivatives: uniform control flow too).
     let nr = layer_relief(in.normal, in.world, surf.w);

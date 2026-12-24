@@ -765,8 +765,12 @@ since #122.
     stack overflows (the emulator self-tests; ADR 0047 §1).
   - **Key:** the PC renderer's own `batch::TexKey` = the core's `TexBind` + the `LayersId`
     slot in its interned `layer_sets`; the bind group is cached by it.
+  - **Vertex weights (#188 item 1, ADR 0047 §7):** `.vertex_weighted()` multiplies the control
+    by the mesh's vertex R, G, B; `SurfaceLayers::painted()` needs no control. The color then
+    weighs and doesn't tint (alpha stays opacity). Reference: `layers::shade_weighted`.
   - **Where:** PC native and Web (`Caps::surface_layers`); the N64, the 3DS and the PC's
-    console profiles draw the base alone. `MemoKey` excludes it.
+    console profiles draw the base alone, tinted by the vertex colors (give a mesh painted with
+    weights a platform variant there). `MemoKey` excludes it.
   - **PC/Web:** group 1 bindings 4–9 (`layers.wgsl`, `renderer/layers.rs`); a draw without
     layers binds white views and a zero uniform (`head.x = 0`: the base). Relief makes the
     draw lit (like `gloss`). Call `layered()`/`layer_relief()` at the top of a fragment

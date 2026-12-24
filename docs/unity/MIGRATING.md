@@ -294,7 +294,8 @@ Then take each custom shader and ask, in this order:
 1. **Does an existing feature draw it?** A sky gradient is an `Unlit` dome with the
    gradient in vertex colors. A flag in the wind is a dynamic mesh your game moves. A
    light shaft is an additive cone. A bubble whose look does not depend on the view angle
-   is a billboard. Water is `water:`. Blended ground is surface layers. Fog bands are the
+   is a billboard. Water is `water:`. Blended ground is surface
+   layers, weighed by a mask or by the mesh's vertex colors. Fog bands are the
    atmosphere.
 2. **Is it a material feature other games would want?** Then it is a named field with a
    tier per platform, and an issue. The study produced these: flat-toned water

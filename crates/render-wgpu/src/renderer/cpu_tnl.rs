@@ -19,7 +19,7 @@ use trino_core::render3d::{
     MeshLayout, ScreenTri, SurfaceScratch, TnlContext, TnlScratch, TnlStats, tessellate_surface,
     tessellate_with,
 };
-use trino_core::{Mat34, Mesh, ModelParams, trace};
+use trino_core::{Color, Mat34, Mesh, ModelParams, trace};
 
 use super::batch::TexKey;
 use super::{NO_SURFACE, SurfTri};
@@ -57,12 +57,23 @@ pub struct CpuJob {
     pub texture: Option<TexKey>,
     /// Source triangles (load balancing).
     pub tris: u32,
+    /// The vertex colors weigh the draw's surface layers
+    /// (`SurfaceLayers::vertex_weights`): the mesh is drawn white and its
+    /// colors come out in [`ChunkOut::paint`].
+    pub painted: bool,
 }
+
+/// The weights a triangle's corners give its draw's surface layers.
+pub type TriPaint = [[u8; 4]; 3];
+/// A triangle of a draw whose vertices weigh nothing.
+pub const NO_PAINT: TriPaint = [[255; 4]; 3];
 
 /// One worker's memory, kept across frames.
 pub struct Scratch {
     tnl: Box<TnlScratch>,
     surf: Box<SurfaceScratch>,
+    /// A painted job's vertices, white with their own alpha.
+    white: Vec<[u8; 4]>,
 }
 
 impl Scratch {
@@ -70,6 +81,7 @@ impl Scratch {
         Scratch {
             tnl: Box::new(TnlScratch::new()),
             surf: Box::new(SurfaceScratch::new()),
+            white: Vec::new(),
         }
     }
 }
@@ -81,6 +93,9 @@ impl Scratch {
 pub struct ChunkOut {
     pub tris: Vec<ScreenTri>,
     pub surf: Vec<Option<SurfTri>>,
+    /// Per triangle, the layer weights at its corners (RGB; parallel to
+    /// `tris`, only as long as the last painted job needs).
+    pub paint: Vec<TriPaint>,
     pub per_job: Vec<(u32, TnlStats)>,
     /// Each job's T&L time, ns (the draw report's `cpu_us`; a clock read
     /// per job, tens of nanoseconds).
@@ -196,6 +211,36 @@ fn run_job(
         .with_poses(poses)
         .with_pose_cache(cache);
     let ctx = &ctxs[job.ctx as usize];
+    // A painted job: its colors as weights first (the unlit color of each
+    // vertex of the stream, under a white tint), then the same stream drawn
+    // from a white mesh. The colors decide neither culling nor splitting
+    // (the alpha does, and it is kept), so the two passes give the same
+    // triangles; `tessellate_with` and `tessellate_surface` do too.
+    let mut params = job.params;
+    let mesh = if job.painted {
+        params.palette = None;
+        out.paint.resize(out.tris.len(), NO_PAINT);
+        let weights = ModelParams {
+            tint: Color::rgba(255, 255, 255, params.tint.a),
+            ..params
+        };
+        let paint = &mut out.paint;
+        tessellate_surface(
+            ctx,
+            &mut scratch.surf,
+            &mesh,
+            &job.matrix,
+            &weights,
+            &mut |_, v| paint.push(v.map(|v| [v.base.r, v.base.g, v.base.b, 255])),
+        );
+        scratch.white.clear();
+        scratch
+            .white
+            .extend((0..mesh.vertex_count).map(|i| [255, 255, 255, mesh.color(i).a]));
+        mesh.with_colors(&scratch.white).unwrap_or(mesh)
+    } else {
+        mesh
+    };
     let ChunkOut { tris, surf, .. } = out;
     let mut surface = |tri: ScreenTri, v: &[trino_core::render3d::SurfaceVert; 3], s: SurfTri| {
         tris.push(tri);
@@ -207,7 +252,7 @@ fn run_job(
             &mut scratch.tnl,
             &mesh,
             &job.matrix,
-            &job.params,
+            &params,
             &mut |tri| {
                 tris.push(tri);
                 surf.push(None);
@@ -226,7 +271,7 @@ fn run_job(
                 &mut scratch.surf,
                 &mesh,
                 &job.matrix,
-                &job.params,
+                &params,
                 &mut |tri, v| surface(tri, v, s),
             )
         }
@@ -248,7 +293,7 @@ fn run_job(
                     &mut scratch.surf,
                     &mesh,
                     &job.matrix,
-                    &job.params,
+                    &params,
                     &mut |tri, v| surface(tri, v, s),
                 )
             } else {
@@ -257,7 +302,7 @@ fn run_job(
                     &mut scratch.tnl,
                     &mesh,
                     &job.matrix,
-                    &job.params,
+                    &params,
                     &mut |tri| surface(tri, &[NO_SURFACE; 3], s),
                 )
             }
@@ -270,7 +315,7 @@ fn run_job(
 mod tests {
     use super::*;
     use trino_core::render3d::{Camera3, DEFAULT_LIGHT};
-    use trino_core::{Color, Transform3, Vec2, Vec3};
+    use trino_core::{Transform3, Vec2, Vec3};
 
     /// A `n`×`n` grid of quads (two triangles each) with per-vertex colors.
     fn grid_tmdl(n: u16) -> Vec<u8> {
@@ -357,6 +402,7 @@ mod tests {
                     ctx: 0,
                     texture: None,
                     tris,
+                    painted: false,
                 }
             })
             .collect();
@@ -392,6 +438,7 @@ mod tests {
             ctx: 0,
             texture: None,
             tris,
+            painted: false,
         };
         let jobs: Vec<CpuJob> = [900, 10, 10, 10, 500, 500, 2000, 1, 1]
             .into_iter()

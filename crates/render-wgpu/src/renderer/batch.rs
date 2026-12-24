@@ -161,6 +161,9 @@ pub struct TriVertex {
     /// Texture sampling: 1 = point filter (the N64 look's 3-point
     /// otherwise), and the detail layer's UV scale (0 = no detail).
     pub tex: [f32; 2],
+    /// What the vertex weighs its draw's surface layers with
+    /// (`SurfaceLayers::vertex_weights`; white elsewhere).
+    pub weights: [u8; 4],
 }
 
 pub const TRI_VERTEX_STRIDE: u64 = core::mem::size_of::<TriVertex>() as u64;
@@ -517,9 +520,10 @@ mod tests {
     fn tri_vertex_layout_matches_the_pipelines() {
         // shaders.wgsl TriIn/LitIn locations: pos@0, color@8, depth@24,
         // w@28, uv@32, world@40, normal@52, base@64, gloss@80, set@84,
-        // tex@88.
-        assert_eq!(TRI_VERTEX_STRIDE, 96);
+        // tex@88, weights@96.
+        assert_eq!(TRI_VERTEX_STRIDE, 100);
         assert_eq!(core::mem::offset_of!(TriVertex, tex), 88);
+        assert_eq!(core::mem::offset_of!(TriVertex, weights), 96);
         assert_eq!(core::mem::offset_of!(TriVertex, world), 40);
         assert_eq!(core::mem::offset_of!(TriVertex, normal), 52);
         assert_eq!(core::mem::offset_of!(TriVertex, base), 64);

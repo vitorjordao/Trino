@@ -234,6 +234,15 @@ jobs:
           find target/test-projects/ci-ship/dist/steam/scripts target/test-projects/ci-ship/dist/itch -maxdepth 2 | sort
           test -f target/test-projects/ci-ship/dist/steam/scripts/app_build_480.vdf
           test -f target/test-projects/ci-ship/dist/itch/*/.itch.toml
+      # The same game with a content profile (issue #201): boot alone.
+      - name: Package with a content profile
+        if: runner.os == 'Linux'
+        run: |
+          printf '\n[package.demo]\ngroups = []\n' >> target/test-projects/ci-ship/trino.toml
+          xvfb-run -a cargo xtask package pc --project target/test-projects/ci-ship --profile demo --smoke --json > target/package-demo.json
+          jq -e '.profile.name == "demo" and .profile.groups == ["boot"] and (.artifacts | all(test("ci-ship-demo-")))' target/package-demo.json
+        env:
+          TRINO_REQUIRE_GPU: "1"
       # The browser game (issue #201): zipped once, then unpacked elsewhere and
       # run from there in Chromium, as a host would serve it.
       - uses: actions/setup-node@v4

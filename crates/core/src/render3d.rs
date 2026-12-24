@@ -3760,6 +3760,22 @@ impl TnlContext {
         self
     }
 
+    /// This context with the global light's diffuse at `share` of itself,
+    /// the ambient as it was: how the PC's CPU path lights a metal
+    /// ([`crate::surface::diffuse`]).
+    pub fn with_diffuse(mut self, share: f32) -> TnlContext {
+        self.lc = self.lc.map(|c| c * share);
+        self.white = false;
+        self
+    }
+
+    /// This context with its fog, if it has any, fading to black: what is
+    /// left of a light shining through it.
+    pub fn with_black_fog(mut self) -> TnlContext {
+        self.light.fog.color = Color::BLACK;
+        self
+    }
+
     /// The water state of [`TnlContext::with_water`].
     pub fn water(&self) -> &crate::water::WaterState {
         &self.water

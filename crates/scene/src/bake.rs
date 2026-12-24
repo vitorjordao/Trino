@@ -256,7 +256,12 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
             trino_core::ShadowCast::Mesh => (2, 0.0),
             trino_core::ShadowCast::Auto { blob_radius } => (3, blob_radius),
         };
-        out.extend_from_slice(&[cast, item.receiver.is_some() as u8, 0, 0]);
+        out.extend_from_slice(&[
+            cast,
+            item.receiver.is_some() as u8,
+            trino_core::scene::strength_code(p.emissive_strength),
+            p.metal,
+        ]);
         let r = item.receiver.unwrap_or(trino_core::ShadowPlane::horizontal(
             trino_core::Vec3::ZERO,
             0.0,

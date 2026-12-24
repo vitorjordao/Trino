@@ -22,7 +22,7 @@ struct WaterSet {
     eye: vec4<f32>,
     fwd: vec4<f32>,        // the view's forward axis
     scroll: vec4<f32>,     // xy: the texture's scroll (the GPU path adds it)
-    emissive: vec4<f32>,   // rgb: the draw's emissive, 0..1
+    emissive: vec4<f32>,   // rgb: the draw's emissive x strength; w: the output's cut
 };
 
 struct WaterSets {
@@ -175,7 +175,7 @@ fn water_shade(si: u32, p: vec3<f32>, uv: vec2<f32>, base: vec4<f32>, scale: f32
         let ff = clamp((zw - fog.x) / (fog.y - fog.x), 0.0, 1.0);
         rgb = mix(rgb, (*ws).sky.rgb, ff);
     }
-    return vec4<f32>(min(rgb, vec3<f32>(1.0)), clamp(a, 0.0, 1.0));
+    return vec4<f32>(min(rgb, vec3<f32>((*ws).emissive.w)), clamp(a, 0.0, 1.0));
 }
 
 // `trino_core::water::sin_turns`: sin(2π t) by a parabola and a quartic

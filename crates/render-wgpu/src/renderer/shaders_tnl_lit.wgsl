@@ -36,7 +36,8 @@ struct MeshLitOut {
     @location(2) world: vec3<f32>,
     @location(3) normal: vec3<f32>,
     @location(4) base: vec4<f32>,
-    // x: gloss 0..1, y: the light set | mask << 3, z: the detail scale.
+    // x: gloss 0..1, y: the light set | mask << 3 | metal << 11, z: the
+    // detail scale.
     @location(5) @interpolate(flat) params: vec3<f32>,
 };
 
@@ -54,7 +55,7 @@ fn vs_mesh_lit(v: MeshIn, inst: InstIn) -> MeshLitOut {
     out.base = m.base;
     out.params = vec3<f32>(
         f32((flags >> 8u) & 255u) / 255.0,
-        f32((flags >> 16u) & 2047u),
+        f32(((flags >> 16u) & 2047u) | (inst.palette.x >> 24u) << 11u),
         m.out.params.y,
     );
     return out;
@@ -83,7 +84,13 @@ fn mesh_lit_color(in: MeshLitOut) -> vec4<f32> {
     let nr = layer_relief(in.normal, in.world, surf.w);
     let packed = u32(in.params.y + 0.5);
     let lset = &light_sets.sets[packed & 7u];
-    let gain = layer_relief_gain(in.normal, nr, -normalize((*lset).sun_dir.xyz), (*lset).sun_dir.w);
+    let metal = f32(packed >> 11u) / 255.0;
+    let gain = layer_relief_gain(
+        in.normal,
+        nr,
+        -normalize((*lset).sun_dir.xyz),
+        metal_ambient((*lset).sun_dir.w, metal),
+    );
     var c = in.color * texel;
     if dot(in.normal, in.normal) < 1e-8 {
         return c;
@@ -96,10 +103,13 @@ fn mesh_lit_color(in: MeshLitOut) -> vec4<f32> {
     let wet = (*lset).sun_color.w * smoothstep(0.55, 0.9, n.y);
     let gloss = max(in.params.x, wet * 0.9);
     var rgb = c.rgb * (1.0 - 0.4 * wet);
-    let alb = albedo * (1.0 - 0.4 * wet);
+    // A metal's highlights take its color, and the lights' diffuse fades
+    // (`trino_core::surface`; both factors are exactly 1 without metal).
+    let alb = albedo * (1.0 - 0.4 * wet) * (1.0 - metal);
+    let shine = vec3<f32>(1.0) + (albedo - vec3<f32>(1.0)) * metal;
     let ls = -normalize((*lset).sun_dir.xyz);
     if gloss > 0.0 && dot(n, ls) > 0.0 {
-        rgb += (*lset).sun_color.rgb * specular(n, ls, v, gloss) * (1.0 - (*lset).sun_dir.w);
+        rgb += (*lset).sun_color.rgb * specular(n, ls, v, gloss) * (1.0 - (*lset).sun_dir.w) * shine;
     }
     let count = u32((*lset).eye.w + 0.5);
     for (var i = 0u; i < count; i++) {
@@ -126,7 +136,7 @@ fn mesh_lit_color(in: MeshLitOut) -> vec4<f32> {
         let ndl = max(dot(n, l), 0.0);
         rgb += alb * cs.rgb * att * ndl;
         if gloss > 0.0 && ndl > 0.0 {
-            rgb += cs.rgb * att * specular(n, l, v, gloss);
+            rgb += cs.rgb * att * specular(n, l, v, gloss) * shine;
         }
     }
     return vec4<f32>(rgb, c.a);

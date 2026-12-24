@@ -374,19 +374,30 @@ impl<'a> Assets<'a> {
             if urp.at("emission").as_bool() == Some(true)
                 && let Some(c) = color(urp.at("emission_color"))
             {
-                if c[..3].iter().any(|v| *v > 1.0) {
+                let linear = self.export.project.str("color_space") == Some("linear");
+                let (emissive, strength) = hdr_emission([c[0], c[1], c[2]], linear);
+                def.emissive = [emissive.r, emissive.g, emissive.b];
+                def.emissive_strength = strength.get();
+                if strength == trino_core::EmissiveStrength::MAX {
                     report.info(
                         "hdr_emission",
                         &scope,
-                        "the emission is above 1 (HDR); it is clamped to 255",
+                        format!(
+                            "the emission is past the strongest the engine has; it is cut to {}",
+                            strength.get()
+                        ),
                     );
                 }
-                def.emissive = [to_byte(c[0]), to_byte(c[1]), to_byte(c[2])];
             }
             if def.shading != ShadingDef::Unlit
                 && let Some(s) = urp.at("smoothness").as_f64()
             {
                 def.gloss = to_byte(s);
+            }
+            if def.shading != ShadingDef::Unlit
+                && let Some(m) = urp.at("metallic").as_f64()
+            {
+                def.metal = to_byte(m);
             }
             if urp.str("surface") == Some("transparent") {
                 match urp.str("blend") {
@@ -417,13 +428,6 @@ impl<'a> Assets<'a> {
                         format!("the {what} is not used (the engine lights per vertex)"),
                     );
                 }
-            }
-            if urp.at("metallic").as_f64().unwrap_or(0.0) > 0.0 {
-                report.info(
-                    "unused_metallic",
-                    &scope,
-                    "metallic has no equivalent: ignored",
-                );
             }
             let base = urp.at("base_map");
             let uv = UvTransform {
@@ -573,6 +577,22 @@ impl<'a> Assets<'a> {
             }
         }
     }
+}
+
+/// An emission color as the engine's emissive and its strength. The export
+/// keeps the color as authored; in a linear project an HDR color is linear
+/// light, and the engine's colors are display encoded
+/// (`docs/unity/IMPORT.md`), so it is encoded first. A gamma project's is
+/// encoded already.
+fn hdr_emission(c: [f64; 3], linear: bool) -> (trino_core::Color, trino_core::EmissiveStrength) {
+    trino_core::EmissiveStrength::split(c.map(|v| {
+        let v = v.max(0.0) as f32;
+        if linear {
+            trino_core::post::encode(v)
+        } else {
+            v
+        }
+    }))
 }
 
 fn pair(v: &Value, default: [f32; 2]) -> [f32; 2] {

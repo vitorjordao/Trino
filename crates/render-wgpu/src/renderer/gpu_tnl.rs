@@ -87,10 +87,11 @@ pub struct GpuInstance {
     pub model: [[f32; 4]; 3],
     /// `view · model`, multiplied on the CPU like the CPU path does.
     pub model_view: [[f32; 4]; 3],
-    /// Tint, emissive (RGBA8), flags, the detail layer's UV scale (f32
-    /// bits).
+    /// Tint, emissive (RGB8, its strength in the fourth byte), flags, the
+    /// detail layer's UV scale (f32 bits).
     pub misc: [u32; 4],
-    /// The palette's colors (white without one).
+    /// The palette's colors (white without one). Their alpha is unused by
+    /// the palette: the first one's is the draw's metal.
     pub palette: [u32; 4],
 }
 
@@ -239,16 +240,20 @@ pub fn instance(
             0
         }
         | lit.map_or(0, LitDraw::flags);
-    let palette = match params.palette {
+    let mut palette = match params.palette {
         Some(p) if mesh.has_slots() => p.map(pack),
         _ => [pack(Color::WHITE); 4],
     };
+    palette[0] = palette[0] & 0x00FF_FFFF | (params.metal as u32) << 24;
     GpuInstance {
         model: model.m,
         model_view: mv.m,
         misc: [
             pack(params.tint),
-            pack(params.emissive),
+            pack(Color {
+                a: params.emissive_strength.0,
+                ..params.emissive
+            }),
             flags,
             detail_scale.to_bits(),
         ],

@@ -1445,6 +1445,21 @@ pub fn material_editor(ui: &mut egui::Ui, def: &mut MaterialDef, textures: &[Str
     theme::prop(ui, "Emissive", |ui| {
         changed |= theme::color_rgb(ui, &mut def.emissive)
     });
+    theme::prop(ui, "Strength", |ui| {
+        changed |= ui
+            .add(
+                theme::slider(
+                    &mut def.emissive_strength,
+                    0.0..=trino_scene::MaterialDef::STRENGTH_MAX,
+                )
+                .step_by(1.0 / 16.0),
+            )
+            .on_hover_text(
+                "How many times the emissive shines: past 1 it feeds the bloom. \
+                 PC and Web; the consoles draw the color alone.",
+            )
+            .changed();
+    });
     theme::prop(ui, "Sides", |ui| {
         changed |= ui.checkbox(&mut def.double_sided, "Double-sided").changed();
     });
@@ -1474,6 +1489,15 @@ pub fn material_editor(ui: &mut egui::Ui, def: &mut MaterialDef, textures: &[Str
             .on_hover_text(
                 "Specular highlights (0 = matte). PC per-pixel lighting only; \
                  consoles ignore it.",
+            )
+            .changed();
+    });
+    theme::prop(ui, "Metal", |ui| {
+        changed |= ui
+            .add(theme::slider(&mut def.metal, 0..=255))
+            .on_hover_text(
+                "Highlights in the surface's own color and less diffuse light; \
+                 give it some Gloss. PC and Web; the consoles ignore it.",
             )
             .changed();
     });

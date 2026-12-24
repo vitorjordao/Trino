@@ -89,10 +89,12 @@ struct InstIn {
     @location(10) mv0: vec4<f32>,
     @location(11) mv1: vec4<f32>,
     @location(12) mv2: vec4<f32>,
-    // x: tint, y: emissive (RGBA8 packed), z: flags, w: the detail
-    // layer's UV scale (f32 bits, 0 = none).
+    // x: tint (RGBA8 packed), y: emissive (RGB8, its strength in 1/16 in
+    // the top byte), z: flags, w: the detail layer's UV scale (f32 bits,
+    // 0 = none).
     @location(13) misc: vec4<u32>,
-    // The palette's four colors (RGBA8 packed; white = unchanged).
+    // The palette's four colors (RGB8 packed; white = unchanged). The top
+    // byte of x is the draw's metal.
     @location(14) palette: vec4<u32>,
 };
 
@@ -104,6 +106,8 @@ const FLAG_AFFINE: u32 = 4u;
 const FLAG_SKINNED: u32 = 8u;
 // Four weights per vertex (`SKW4`).
 const FLAG_WEIGHTS4: u32 = 32u;
+// The emissive's strength 1 (`EmissiveStrength::ONE`).
+const STRENGTH_ONE: u32 = 16u;
 // A weight byte's step (`Mesh::influences`' `1 / 255`).
 const WEIGHT_STEP: f32 = 1.0 / 255.0;
 
@@ -231,7 +235,10 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
     var k = vec3<f32>(1.0);
     if shading != SHADING_UNLIT {
         let diffuse = -dot(normalize(n), ctx.sun.xyz);
-        let d = (1.0 - ctx.sun.w) * select(0.0, diffuse, diffuse > 0.0);
+        // A metal keeps less of the diffuse (`surface::diffuse`; a factor of
+        // exactly 1 without metal).
+        let d = (1.0 - ctx.sun.w) * select(0.0, diffuse, diffuse > 0.0)
+            * (1.0 - f32(inst.palette.x >> 24u) / 255.0);
         if ctx.ground.w > 0.5 {
             // The two-color ambient and the rim (`Terms::light` in
             // render3d/lit.rs): the ambient from the ground to the sky by
@@ -273,8 +280,13 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
     }
     let tint = vec4<f32>(unpack(inst.misc.x)) / 255.0;
     let lit = min(floor(vec3<f32>(c.rgb) * tint.rgb * k), vec3<f32>(255.0));
-    let glow = vec3<f32>(unpack(inst.misc.y).rgb);
-    let rgb = min(lit + glow, vec3<f32>(255.0));
+    let glow = unpack(inst.misc.y);
+    var rgb = min(lit + vec3<f32>(glow.rgb), vec3<f32>(255.0));
+    if glow.a != STRENGTH_ONE {
+        // `surface::glow`: past white, for the texture and then the target
+        // to cut.
+        rgb = lit + vec3<f32>(glow.rgb) * (f32(glow.a) / f32(STRENGTH_ONE));
+    }
     let alpha = floor(f32(c.a) * tint.a);
     // Fog per vertex by view depth (`Setup::fog`, truncated like
     // `lerp_color`), interpolated like the CPU path's vertex colors: the

@@ -196,7 +196,7 @@ mod tests {
 
     #[test]
     fn the_butler_line_names_the_html5_channel() {
-        let text = "[project]\nname = \"g\"\nplatforms = [\"web\"]\n[itch]\ntarget = \"me/g\"\n";
+        let text = "[project]\nname = \"g\"\ntitle = \"G\"\nplatforms = [\"web\"]\n[itch]\ntarget = \"me/g\"\n";
         let p = Project::parse(text, "/g".into(), "/e".into()).unwrap();
         assert_eq!(
             push_line(&p, Path::new("dist/g.zip"), "1.2.0"),

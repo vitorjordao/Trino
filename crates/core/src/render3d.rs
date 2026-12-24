@@ -1155,6 +1155,20 @@ impl<'a> Mesh<'a> {
         Color::rgba(r, g, b, a)
     }
 
+    /// This mesh with `colors` (RGBA, one per vertex) in place of its own.
+    /// `None` when there are fewer than [`vertex_count`](Self::vertex_count)
+    /// or their alphas aren't the mesh's own (its opacity was read from
+    /// them). The PC's CPU T&L whitens a mesh whose colors are the weights
+    /// of its surface layers ([`crate::SurfaceLayers::vertex_weights`]).
+    pub fn with_colors<'b>(self, colors: &'b [[u8; 4]]) -> Option<Mesh<'b>>
+    where
+        'a: 'b,
+    {
+        let same = colors.len() == self.colors.len()
+            && colors.iter().zip(self.colors).all(|(a, b)| a[3] == b[3]);
+        same.then_some(Mesh { colors, ..self })
+    }
+
     /// Color slot of vertex `i` (`SLOT`, 0..=[`MAX_SLOT`]); 0 when the mesh
     /// has no slots.
     #[inline]

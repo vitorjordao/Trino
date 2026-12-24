@@ -104,6 +104,9 @@ const FLAG_AFFINE: u32 = 4u;
 const FLAG_SKINNED: u32 = 8u;
 // Four weights per vertex (`SKW4`).
 const FLAG_WEIGHTS4: u32 = 32u;
+// The vertex colors weigh the draw's surface layers
+// (`SurfaceLayers::vertex_weights`) and tint nothing.
+const FLAG_PAINTED: u32 = 64u;
 // A weight byte's step (`Mesh::influences`' `1 / 255`).
 const WEIGHT_STEP: f32 = 1.0 / 255.0;
 
@@ -120,6 +123,8 @@ struct MeshOut {
     @location(3) view_z: f32,
     // x: 1 = affine color, y: the detail layer's UV scale.
     @location(4) @interpolate(flat) params: vec2<f32>,
+    // What the vertex weighs the draw's layers with (white: nothing).
+    @location(5) weights: vec3<f32>,
 };
 
 fn unpack(c: u32) -> vec4<u32> {
@@ -274,6 +279,11 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
         let e = unpack(entry);
         c = vec4<u32>((c.rgb * e.rgb + vec3<u32>(127u)) / 255u, c.a);
     }
+    var weights = vec3<f32>(1.0);
+    if (flags & FLAG_PAINTED) != 0u {
+        weights = vec3<f32>(v.color.rgb) / 255.0;
+        c = vec4<u32>(255u, 255u, 255u, v.color.a);
+    }
     let tint = vec4<f32>(unpack(inst.misc.x)) / 255.0;
     let lit = min(floor(vec3<f32>(c.rgb) * tint.rgb * k), vec3<f32>(255.0));
     let glow = vec3<f32>(unpack(inst.misc.y).rgb);
@@ -300,6 +310,7 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
         select(0.0, 1.0, (flags & FLAG_AFFINE) != 0u),
         bitcast<f32>(inst.misc.w),
     );
+    out.weights = weights;
     var mv: MeshVert;
     mv.out = out;
     mv.view = p;
@@ -332,7 +343,7 @@ fn mesh_color(in: MeshOut) -> vec4<f32> {
     let detail = detail_factor(in.uv, in.params.y);
     // The draw's surface layers over its texture (layers.wgsl).
     let base = textureSample(t_sprite, s_sprite, in.uv);
-    let texel = vec4<f32>(layered(in.uv, base).rgb, base.a);
+    let texel = vec4<f32>(layered(in.uv, base, in.weights).rgb, base.a);
     var c = in.color;
     if in.params.x > 0.5 {
         c = in.color_w / in.view_z;

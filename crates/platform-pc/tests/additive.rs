@@ -4,7 +4,8 @@
 //! either depth order; an additive draw writes no depth; the GPU T&L takes
 //! it and the frame is the CPU path's (plain, textured, lit, fogged,
 //! instanced); its place among translucent draws is its depth's on both
-//! paths, whatever the submission order; its CPU cost doesn't grow with its
+//! paths, whatever the submission order (level with a CPU triangle it goes
+//! after it); a double-sided one shows from behind; its CPU cost doesn't grow with its
 //! vertices (issue #226); the console profiles add too. Evidence PNGs (sparks with and without additive, per
 //! profile) in `target/evidence/additive`. GPU-gated like the goldens.
 
@@ -570,6 +571,181 @@ fn a_spark_keeps_its_place_among_translucent_draws() {
                 let got = frame(&mut r, -0.5, first, billboard);
                 assert!(near(got, before, 2), "hw {hw}: {got:?} vs {before:?}");
             }
+        }
+    }
+}
+
+/// The pane's color, and what a surface shows through it (the pane is
+/// [`BLOCK`], whose own color multiplies the tint).
+const PANE: Color = Color::rgba(0, 0, 200, 128);
+
+fn through_pane(under: [u8; 3]) -> [u8; 3] {
+    let c = [PANE.r, PANE.g, PANE.b];
+    std::array::from_fn(|i| {
+        let s = c[i] as f32 * BLOCK_RGB[i] as f32 / 255.0;
+        ((s * 128.0 + under[i] as f32 * 127.0) / 255.0) as u8
+    })
+}
+
+fn draw_pane(r: &mut PcRenderer, z: f32) {
+    let glass = ModelParams {
+        tint: PANE,
+        ..params(Blend::Alpha)
+    };
+    let m = scaled(0.0, 0.0, z, 3.0);
+    r.draw_model_matrix(BLOCK, &m, Material::VertexLit, &glass);
+}
+
+fn draw_spark(r: &mut PcRenderer, z: f32) {
+    let m = at(0.0, 0.0, z);
+    r.draw_model_matrix(SPARK, &m, Material::VertexLit, &params(Blend::Add));
+}
+
+/// A spark between two panes is dimmed by the near one alone: neither
+/// "every glow first" nor "every glow last" gives this picture.
+#[test]
+fn a_spark_between_two_panes_is_dimmed_by_the_near_one_alone() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let want = through_pane(add(through_pane(WALL_RGB), SPARK_RGB));
+    let first = through_pane(through_pane(add(WALL_RGB, SPARK_RGB)));
+    let last = add(through_pane(through_pane(WALL_RGB)), SPARK_RGB);
+    assert!(!near(want, first, 20) && !near(want, last, 20));
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        for spark_at in 0..3 {
+            for far_first in [true, false] {
+                begin(&mut r);
+                let mut panes = if far_first { [0.6, -0.6] } else { [-0.6, 0.6] }.into_iter();
+                for k in 0..3 {
+                    if k == spark_at {
+                        draw_spark(&mut r, 0.0);
+                    } else {
+                        draw_pane(&mut r, panes.next().unwrap());
+                    }
+                }
+                let got = px(&finish(&mut r), MIDDLE.0, MIDDLE.1);
+                assert!(
+                    near(got, want, 2),
+                    "hw {hw}, spark sent {spark_at}, far first {far_first}: {got:?} vs {want:?}"
+                );
+            }
+        }
+    }
+}
+
+/// As far from the camera as a blended triangle of the CPU path, a copy of
+/// the GPU path goes after it, whichever was sent first (ADR 0016 §14).
+#[test]
+fn a_spark_level_with_a_cpu_pane_adds_over_it() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    // The billboard's own color is its tint: a white sprite.
+    r.upload_sprite(PUFF, 4, 4, &[255; 64]);
+    let c = [PANE.r, PANE.g, PANE.b];
+    let pane: [u8; 3] =
+        std::array::from_fn(|i| ((c[i] as f32 * 128.0 + WALL_RGB[i] as f32 * 127.0) / 255.0) as u8);
+    let want = add(pane, SPARK_RGB);
+    for spark_first in [true, false] {
+        begin(&mut r);
+        if spark_first {
+            draw_spark(&mut r, 0.0);
+        }
+        let puff = BillboardParams {
+            size: Vec2::new(2.0, 2.0),
+            tint: PANE,
+            ..BillboardParams::DEFAULT
+        };
+        r.draw_billboard(PUFF, Vec3::ZERO, &puff);
+        if !spark_first {
+            draw_spark(&mut r, 0.0);
+        }
+        let got = px(&finish(&mut r), MIDDLE.0, MIDDLE.1);
+        assert!(
+            near(got, want, 2),
+            "spark first {spark_first}: {got:?} vs {want:?}"
+        );
+    }
+}
+
+/// A glow and a pane of the same mesh and texture, one right after the other
+/// in depth, are two calls: each keeps its own blend.
+#[test]
+fn a_glow_and_a_pane_of_one_mesh_keep_their_own_blend() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    upload_more(&mut r);
+    for model in [SPARK, TILE] {
+        for double_sided in [false, true] {
+            for glow_z in [0.3, -0.3] {
+                let mut frame = |r: &mut PcRenderer| {
+                    begin(r);
+                    let glow = ModelParams {
+                        double_sided,
+                        ..params(Blend::Add)
+                    };
+                    let pane = ModelParams {
+                        tint: Color::rgba(90, 120, 255, 128),
+                        double_sided,
+                        ..params(Blend::Alpha)
+                    };
+                    let v = Material::VertexLit;
+                    r.draw_model_matrix(model, &at(0.0, 0.0, glow_z), v, &glow);
+                    r.draw_model_matrix(model, &at(0.0, 0.0, 0.0), v, &pane);
+                    finish(r).0
+                };
+                let name = format!("{model:?}, two sides {double_sided}, glow at {glow_z}");
+                let d = tnl_oracle::compare(&mut r, &mut frame).unwrap();
+                d.assert_within(&name);
+                assert_eq!(d.gpu_draws, 3, "{name}: the wall, the glow, the pane");
+                let far = d
+                    .gpu
+                    .iter()
+                    .zip(&d.cpu)
+                    .filter(|(a, b)| a.abs_diff(**b) > 8);
+                // (Edge pixels aside: the checker's texels, the outline.)
+                assert!(far.count() < 200, "{name}: the same frame on both paths");
+            }
+        }
+    }
+}
+
+/// Seen from behind, a double-sided glow adds as it does from the front, and
+/// a single-sided one adds nothing.
+#[test]
+fn a_double_sided_glow_shows_from_behind() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let half_turn = Vec3::new(0.0, std::f32::consts::PI, 0.0);
+    let turned = Mat34::from_rotation_scale_translation(half_turn, Vec3::ONE, Vec3::ZERO);
+    let lit = add(WALL_RGB, SPARK_RGB);
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        for (m, double_sided, want) in [
+            (at(0.0, 0.0, 0.0), true, lit),
+            (at(0.0, 0.0, 0.0), false, lit),
+            (turned, true, lit),
+            (turned, false, WALL_RGB),
+        ] {
+            begin(&mut r);
+            let glow = ModelParams {
+                double_sided,
+                ..params(Blend::Add)
+            };
+            r.draw_model_matrix(SPARK, &m, Material::VertexLit, &glow);
+            let got = px(&finish(&mut r), MIDDLE.0, MIDDLE.1);
+            assert!(
+                near(got, want, 2),
+                "hw {hw}, two sides {double_sided}: {got:?} vs {want:?}"
+            );
         }
     }
 }

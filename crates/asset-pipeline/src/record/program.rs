@@ -8,10 +8,12 @@
 //! file. Cargo doesn't tell a build script which workspace it is building,
 //! but it writes, beside every program, the files the program was built
 //! from (`<program>.d`), and those tell. They are the files of the packages
-//! in folders: the lock file must name each of these packages, as one in a
-//! folder. A library of the bake that the lock file says is a published one
-//! was replaced by a folder behind its back (`paths` in a cargo
-//! configuration, wherever that lies).
+//! in folders that it reaches through other packages in folders: the lock
+//! file must name each of these packages, as one in a folder. A library of
+//! the bake that the lock file says is a published one was replaced by a
+//! folder behind its back (`paths` in a cargo configuration, wherever that
+//! lies). One replaced below a published library, or below an engine that
+//! is a git dependency, is not in the list and is not seen (#250).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};

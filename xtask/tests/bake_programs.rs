@@ -153,9 +153,9 @@ fn a_library_edited_bakes_again(by_environment: bool) {
 
 /// The target folder where cargo puts it. A path dependency in another
 /// repository, with its own lock file, is the project's: the game built again
-/// keeps its bake. A library that `paths` in the cargo
-/// configuration replaces by a folder, with the published one still in the
-/// lock file, bakes again when it changes.
+/// keeps its bake. A direct dependency of the pipeline that `paths` in the
+/// cargo configuration replaces by a folder, with the published one still in
+/// the lock file, bakes again when it changes.
 #[test]
 #[ignore = "builds a project with the asset pipeline"]
 fn a_project_keeps_its_bake_until_a_library_is_replaced() {

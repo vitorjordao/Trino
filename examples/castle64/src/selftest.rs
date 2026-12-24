@@ -3573,12 +3573,13 @@ pub fn linear_blend(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
     if !renderer.caps().linear_blend {
         return Ok(DynamicProbe::NoneHere);
     }
-    linear_blend_frame(renderer);
-    Ok(if check_linear_blend(|x, y| renderer.read_pixel(x, y))? {
-        DynamicProbe::Probed
-    } else {
-        DynamicProbe::Skipped
-    })
+    for post in [false, true] {
+        linear_blend_frame(renderer, post);
+        if !check_linear_blend(|x, y| renderer.read_pixel(x, y))? {
+            return Ok(DynamicProbe::Skipped);
+        }
+    }
+    Ok(DynamicProbe::Probed)
 }
 
 /// [`linear_blend_frame`]'s pixels against [`LINEAR_BLEND_PROBES`], within
@@ -3631,8 +3632,10 @@ pub const LINEAR_BLEND_PROBES: [(u32, u32, Color, &str); 4] = [
 
 /// The frame the step and the browsers' harness read. Two panes of 3D
 /// fill 80-pixel columns of the top 80 lines, the panels sit beside them.
+/// `post`: through a post stack that changes nothing, whose scene then holds
+/// linear light; the numbers are the same.
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-pub fn linear_blend_frame(renderer: &mut dyn Renderer) {
+pub fn linear_blend_frame(renderer: &mut dyn Renderer, post: bool) {
     use trino_core::lit::LinearBlend;
     use trino_core::{Blend, DynVertex, DynamicMesh};
     let caps = *renderer.caps();
@@ -3644,6 +3647,7 @@ pub fn linear_blend_frame(renderer: &mut dyn Renderer) {
         ..Camera3::DEFAULT
     };
     renderer.begin_frame(Color::rgb(22, 22, 46));
+    renderer.set_post(post.then_some(&trino_core::PostSettings::DEFAULT));
     renderer.set_camera(&camera);
     renderer.set_linear_blend(Some(&LinearBlend::ALL));
     // Screen pixels to the plane 2 m ahead, by the engine's own projection.

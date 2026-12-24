@@ -166,4 +166,43 @@ none, as with `linear_light`.
 
 ## Measured
 
-MEASURED
+Per 1080p frame, medians of 15 alternating pairs of 20 frames of `linear_blend_cost_at_1080p`;
+each panel is a full-screen translucent rectangle.
+
+### An integrated GPU, and the design it changed
+
+AMD Renoir (Vulkan, RADV), of the first version, which copied under the post stack too:
+
+| MSAA | Post | Panels | Encoded frame, ms | View adds, ms | Copy adds, ms | Extra memory, view / copy |
+|---|---|---|---|---|---|---|
+| off | off | 1 | 0.669 | +0.081 | +1.132 | 0 / 8.3 MB |
+| off | off | 8 | 2.503 | +0.412 | +1.478 | 0 / 8.3 MB |
+| 4× | off | 1 | 2.241 | −0.011 | +12.775 | 0 / 41.5 MB |
+| 4× | off | 8 | 3.536 | +0.091 | +25.122 | 0 / 41.5 MB |
+| 4× | on, copied | 1 | 4.719 | +25.507 | +25.284 | 66.4 / 107.8 MB |
+| 4× | on, copied | 8 | 7.321 | +55.854 | +54.886 | 66.4 / 107.8 MB |
+
+- **The view is what the feature costs**: at most 0.41 ms, with eight full-screen panels.
+- **A multisampled copy can't be paid for**: 13 to 25 ms on 8-bit targets, 25 to 56 on float ones,
+  where a discrete GPU showed 0.2 to 0.4. The last two rows are why §4 exists; they no longer
+  happen.
+- **What is left to the copy with MSAA** (rows 3 and 4, copy column) is a desktop renderer that
+  can't view a texture as sRGB and draws without the post stack. No backend the engine runs on is
+  one: WebGL2 has no MSAA here and pays rows 1 and 2, 1.1 to 1.5 ms. If one appears, turn MSAA
+  off, or draw under `set_post`.
+- **Off** costs nothing: the frame on targets that can be viewed as sRGB and on ones that can't is
+  within −0.16 to +0.14 ms, both signs.
+- **The linear scene of §4 has not been measured on this GPU yet.**
+
+### A discrete GPU, with the linear scene
+
+Radeon RX 7800 XT: being measured again with the linear scene.
+
+- **First use:** the first frame that blends in linear light builds its pipelines, about 40 ms.
+  Draw one while the game loads.
+- **Numbers:** every kind of draw of §1 within 1/255 of the sums of §2 over 34 combinations of
+  route, T&L path, MSAA, post, render scale and dynamic resolution, and
+  `linear_blend_copies` 0 in every post frame that asks for `scene` alone, or has views.
+- **Browsers:** Chromium (WebGL2 and WebGPU), Firefox and WebKit read the numbers back in CI, with
+  the post stack and without, on their own route each.
+- **Not measured:** a phone.

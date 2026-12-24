@@ -42,14 +42,17 @@ sprite brought all of it back.
 
   Two programs that bake the same bytes keep each other's record. The program's own identity (what
   the stamp uses) would drop it on every rebuild of the game, the case this is for. It is the
-  fallback where the sources are not beside the crate.
+  fallback where the sources are not beside the crate, or where a library is a `[patch]` with a
+  folder, whose content the lock file does not name.
 - **The lock file is the built workspace's**, found from the build's output folder
   (`<workspace>/target`). With the engine as a submodule the game's build goes by the game's
   `Cargo.lock`, not by `engine/Cargo.lock`, which lies nearer to the crate; the editor and
   `cargo trino` are built in the engine's workspace and go by the engine's. When the target folder
-  is moved (`CARGO_TARGET_DIR`, `target-dir`, `build-dir`) or a library is a `[patch]` with a
-  folder, the lock can't tell, and the type ids of those libraries stand in: just as sure, but
-  they change with options that don't matter, so programs may drop each other's record.
+  is moved (`CARGO_TARGET_DIR`, `target-dir`, `build-dir`) that lock can't be found for sure, and
+  the type ids of those libraries stand in. They change with a library's version, and with options
+  that don't matter, so programs may drop each other's record; they miss an edit inside a patched
+  folder, and a target folder moved into another workspace by `--target-dir` is not noticed. Use
+  `--full` there.
 - **Files no entry has any more are removed** after a recorded bake (names a bake gives:
   `<hash>.<kind>`), so the folder equals a clean bake's after an asset leaves the manifest or a
   texture stops needing its `.bc`.
@@ -80,6 +83,9 @@ The consoles' own bakers in xtask (`n64.rs`, `n3ds.rs`) are not part of this.
   once. So do a game and the editor of its engine submodule when their two lock files name
   different versions of a library the bake uses. `cargo xtask new` starts the game's lock file
   from a copy of the engine's, which keeps them equal until one is updated.
-- Off Unix a start reads every listed master and baked file.
+- Off Unix a start reads every listed master and baked file. Measured on Linux with the shortcut
+  off, files in the system's cache: 0.13 to 0.16 s became 0.15 to 0.19 s for 1,942 small entries
+  (39 MB), and 0.02 s became 0.23 s for 300 files of 2 MB (1.2 GB with their baked copies). Not
+  measured on Windows.
 - A library the bake starts using must be tried in `record/probe.rs` if its options can change what
   it gives.

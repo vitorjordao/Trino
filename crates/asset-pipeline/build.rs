@@ -3,7 +3,8 @@
 //!   from (this crate, the core and the scene formats). An engine with one
 //!   line changed there never reuses an older engine's bake. Empty when a
 //!   source folder is not where the engine's repository has it (a vendored
-//!   copy): the record then goes by the running program itself.
+//!   copy) or a library is a folder (a `[patch]`): the record then goes by
+//!   the running program itself.
 //! - `TRINO_PIPELINE_LIBRARIES`: a hash of the libraries this build links,
 //!   by the `Cargo.lock` of the workspace being built (`src/record/lock.rs`).
 //!   Empty when that lock can't be told for sure.
@@ -44,8 +45,6 @@ fn main() {
             Err(_) => whole = false,
         }
     }
-    emit("SOURCES", whole.then(|| h.text()));
-
     let mut redirected = false;
     for key in [
         "CARGO_TARGET_DIR",
@@ -55,11 +54,15 @@ fn main() {
         println!("cargo:rerun-if-env-changed={key}");
         redirected |= std::env::var_os(key).is_some();
     }
-    let libraries = lock::of_build(Path::new(&var("OUT_DIR")), redirected).and_then(|path| {
+    let lock = lock::of_build(Path::new(&var("OUT_DIR")), redirected);
+    let libraries = lock.as_ref().and_then(|path| {
         println!("cargo:rerun-if-changed={}", path.display());
         let text = std::fs::read_to_string(path).ok()?;
         lock::libraries(&text, &required)
     });
+    // A library whose content the lock can't name is a source too.
+    whole &= lock.is_none() || libraries.is_some();
+    emit("SOURCES", whole.then(|| h.text()));
     emit(
         "LIBRARIES",
         libraries.map(|l| {

@@ -179,7 +179,7 @@ pub(crate) fn load(
             Kind::Group => {
                 let name = std::str::from_utf8(e.bytes)
                     .map_err(|_| format!("group {:08x}: its name is not UTF-8", e.id))?;
-                platform.groups.add(e.id, name, None);
+                platform.groups.bundles.add(e.id, name, None);
                 r.groups += 1;
             }
         }
@@ -187,18 +187,17 @@ pub(crate) fn load(
     Ok(r)
 }
 
-/// Upload a `TSPR`/`TSPM` sprite: a `TSPM` with its mipmap chain
-/// (Bongo-Kart #178).
+/// Upload a `TSPR`/`TSPM`/`TSPD` sprite: the last two with their mipmap
+/// chain (Bongo-Kart #178).
 pub(crate) fn upload_tspr(
     renderer: &mut PcRenderer,
     id: SpriteId,
     blob: &[u8],
 ) -> Result<(), String> {
-    let (w, h, px, mips) = pack::read_sprite_mips(blob)?;
-    if mips {
-        renderer.upload_sprite_mipmapped(id, w, h, px);
-    } else {
-        renderer.upload_sprite(id, w, h, px);
+    let (w, h, px, chain) = pack::read_sprite_mips(blob)?;
+    match chain {
+        Some(alpha) => renderer.upload_sprite_mipmapped_with(id, w, h, px, alpha),
+        None => renderer.upload_sprite(id, w, h, px),
     }
     Ok(())
 }
@@ -254,7 +253,8 @@ pub(crate) fn upload_ktx2(
         data
     };
     if chained {
-        renderer.upload_sprite_mipmapped(id, w, h, &rgba);
+        let mean = trino_core::mip::ktx2_mip_alpha(ktx2);
+        renderer.upload_sprite_mipmapped_with(id, w, h, &rgba, mean);
     } else {
         renderer.upload_sprite(id, w, h, &rgba);
     }

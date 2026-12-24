@@ -8,8 +8,9 @@
 //! asset a u8 [`Kind`], u32 id, u32 length and the bytes:
 //!
 //! - [`Kind::Sprite`]: a `TSPR` blob (u32 width, u32 height, RGBA8), or
-//!   `TSPM` for a sprite with `mipmaps = true` (Bongo-Kart #178): its
-//!   chain is made at upload ([`read_sprite_mips`]).
+//!   `TSPM` or `TSPD` for a sprite with `mipmaps = true` (Bongo-Kart
+//!   #178; `TSPD`: `mip_alpha = "data"`): its chain is made at upload
+//!   ([`read_sprite_mips`]).
 //! - [`Kind::SpriteKtx2`]: a `.ktx2` file (Basis Universal), transcoded at
 //!   load to what the GPU samples.
 //! - [`Kind::Sound`] / [`Kind::Music`]: a `TSN2` blob
@@ -29,6 +30,8 @@
 //!   game loads the group.
 
 use std::borrow::Cow;
+
+use trino_core::mip::MipAlpha;
 
 /// The pack's magic and version (2: `TSN2` sounds and the mixer, #53; 3:
 /// asset groups, #56).
@@ -217,13 +220,14 @@ pub fn read_sprite(blob: &[u8]) -> Result<(u32, u32, &[u8]), String> {
     read_sprite_mips(blob).map(|(w, h, px, _)| (w, h, px))
 }
 
-/// [`read_sprite`], and whether the blob asks for a mipmap chain (`TSPM`,
-/// Bongo-Kart #178).
-pub fn read_sprite_mips(blob: &[u8]) -> Result<(u32, u32, &[u8], bool), String> {
-    let mips = blob.get(..4) == Some(b"TSPM");
-    if blob.len() < 12 || !(mips || &blob[..4] == b"TSPR") {
+/// [`read_sprite`], and the mipmap chain the blob asks for
+/// (Bongo-Kart #178, [`trino_core::mip::sprite_chain`]).
+#[allow(clippy::type_complexity)]
+pub fn read_sprite_mips(blob: &[u8]) -> Result<(u32, u32, &[u8], Option<MipAlpha>), String> {
+    let chain = trino_core::mip::sprite_chain(blob).filter(|_| blob.len() >= 12);
+    let Some(chain) = chain else {
         return Err("bad sprite blob".into());
-    }
+    };
     let w = u32::from_le_bytes(blob[4..8].try_into().unwrap());
     let h = u32::from_le_bytes(blob[8..12].try_into().unwrap());
     let px = &blob[12..];
@@ -235,7 +239,7 @@ pub fn read_sprite_mips(blob: &[u8]) -> Result<(u32, u32, &[u8], bool), String> 
     {
         return Err("truncated sprite blob".into());
     }
-    Ok((w, h, px, mips))
+    Ok((w, h, px, chain))
 }
 
 #[cfg(test)]
@@ -263,6 +267,19 @@ mod tests {
         let mut v4 = pack;
         v4[4] = 4;
         assert!(parse(&v4).unwrap_err().contains("version"));
+    }
+
+    #[test]
+    fn a_sprite_blob_says_which_mipmap_chain_it_wants() {
+        for chain in [None, Some(MipAlpha::Opacity), Some(MipAlpha::Data)] {
+            let mut blob = trino_core::mip::sprite_tag(chain).to_vec();
+            blob.extend_from_slice(&1u32.to_le_bytes());
+            blob.extend_from_slice(&1u32.to_le_bytes());
+            blob.extend_from_slice(&[9; 4]);
+            assert_eq!(read_sprite_mips(&blob), Ok((1, 1, &[9u8; 4][..], chain)));
+            assert!(read_sprite_mips(&blob[..11]).is_err());
+        }
+        assert!(read_sprite_mips(b"TSPXxxxxxxxxxxxx").is_err());
     }
 
     #[test]

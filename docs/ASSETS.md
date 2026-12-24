@@ -203,6 +203,14 @@ mipmaps = true               # +33 % of its memory on the PC and the Web
 - **One generator** (`trino_core::mip`): each level is the 2×2 mean of the one above in
   linear light, weighted by alpha, down to 4 texels on the smaller side. A one-texel
   black and white checker settles to sRGB 188 (half the light), not 128.
+- **Alpha that is not opacity:** the weight keeps a transparent texel's color out of its
+  neighbors. On an opaque surface whose alpha holds data (a height for `SurfaceLayers`, a gloss, a
+  mask) every texel shows, and the weight drops the low ones from the smaller levels: a brick wall
+  loses its mortar and turns lighter and flatter from afar. `mip_alpha = "data"` beside
+  `mipmaps = true` takes the plain mean; `"opacity"` is the default. The bake can't tell by itself:
+  a `SurfaceLayers` set is the game's code, so **set it on every layer texture that has a height in
+  its alpha** (the editor: Assets › Texture › Mipmaps). Code that uploads its own pixels passes
+  `MipAlpha::Data` to `PcRenderer::upload_sprite_mipmapped_with`.
 - **PC:** the BC file carries every level (`<id>.bc` level after level); without BC, or
   with `TRINO_BC=0`, the chain is made at upload from the pixels. **Web:** the KTX2 file
   carries every level (Basis user mipmaps); the browser transcodes each one.
@@ -349,6 +357,19 @@ game = "256K"                        # the game's own heap
 
 - **Bundles:** each group but `boot` bakes to `groups/<name>.tbnd` per platform (Web:
   `trino.<name>.tbnd` beside the pack, downloaded the first time the game loads it).
+- **A group that failed** (`LoadState::Failed`: on the Web a dropped connection, an HTTP error or a
+  bundle that arrived damaged) stays failed, and asking for it again changes nothing. To try again,
+  unload it and load it, in the same frame if you like, when the player asks or after a pause:
+
+  ```rust
+  if platform.group_state(LEVEL) == LoadState::Failed && retry {
+      platform.unload_group(LEVEL);
+      platform.load_group(LEVEL); // on the Web: a new download, past the browser's cache
+  }
+  ```
+
+  A group that loaded well is not downloaded again in the same page: its bundle's bytes stay in
+  memory after `unload_group`.
 - **Compression:** N64 levels are libdragon's `mkasset` levels (0 none, 1 LZ4, 2 aPLib,
   3 Shrinkler); sprites are compressed by `mksprite` itself and `wav64` files stream as they
   are. The 3DS, the PC and the Web take `"lz4"` or `"none"`; the 3DS decodes on its worker
@@ -608,6 +629,11 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
     `ambient` is `Light` (the light's own), `Trilight` or `Sh([(r, g, b); 9])`, linear and
     already convolved with the cosine lobe, in `AmbientSh::basis`'s order; `falloff` is
     `Smooth` or `InverseSquare`.
+  - **Reflection** ([ADR 0069](adr/0069-linear-environment-reflection.md)): `reflection: 1.0`
+    makes surfaces mirror their surroundings by their material's `gloss` and `metal` (0, the
+    default: off). `surroundings` is `Ambient` (the ambient's colors, the default) or
+    `Gradient(sky: (120, 170, 255), horizon: (230, 235, 240), ground: (70, 60, 50),
+    intensity: 1.0)`.
   - **Code and bakes:** `scene export` writes `LINEAR_LIGHT` for
     `Renderer::set_linear_light`; TSCN carries none, like `ao` and `post`.
 - **Stereo 3D** ([ADR 0032](adr/0032-stereoscopic-3d.md)):

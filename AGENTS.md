@@ -668,7 +668,10 @@ since #122.
   transcoded level by level in `glue.js`). `PcRenderer::upload_sprite_mipmapped` /
   `upload_sprite_compressed_levels`; bilinear 3D draws sample the chain where
   `Caps::mipmaps` (PC native, Web), 2D draws and the console profiles keep level 0
-  (`set_mipmaps`, `TRINO_MIPS=0`). Tests: `crates/platform-pc/tests/mipmaps.rs` (far-floor
+  (`set_mipmaps`, `TRINO_MIPS=0`). `mip_alpha = "data"` (#239): the plain mean, for a layer
+  texture with a height in its alpha (master `TSPD`; the KTX2 entry `TrinoMipAlpha`); set it by
+  hand, the bake can't see the game's `SurfaceLayers`. Tests: `mip_alpha.rs` and
+  `crates/platform-pc/tests/mipmaps.rs` (far-floor
   moiré per quality preset), `crates/asset-pipeline/tests/mipmaps.rs`, the `mipmaps` step.
 - **Additive blending (2026-11-23, ADR 0043 §2, Bongo-Kart #179):** `ModelParams::blend`
   (`Blend::Alpha` default, `Blend::Add` = `dst + src·a`, depth tested, never written;
@@ -804,6 +807,12 @@ since #122.
     `linear_tri.wgsl` (the two T&L paths' vertex stages); pipelines built on first use.
   - **Scenes:** `environment.linear_light`, `shadow(unshadowed: true)`, codegen
     `LINEAR_LIGHT`; not in TSCN. Editor: scene settings › Linear Light.
+  - **Reflection (ADR 0069, #237):** `LinearLight::reflection` (`trino_core::reflection`:
+    `Reflection { sky, horizon, ground, strength }`, strength 0 = off, the default): surfaces
+    mirror three colors by height, blurred by `gloss`, in a metal's color or by Fresnel. A metal
+    gives up `metal · min(strength, 1)` of its ambient. `Lobe`'s fits live twice, in the core and
+    in `linear.wgsl` (`lin_mirror`): change both. Scenes: `reflection`, `surroundings`. It rides
+    in the `w`s of the set's harmonics; those are full now.
   - **`Tonemap::Neutral`** is Khronos PBR Neutral, from its published equations.
   - **Tests:** `crates/{core,scene,platform-pc}/tests/linear_light.rs`.
 - **Surface layers (2026-12-05, ADR 0047, Bongo-Kart #82):** up to three textures over a
@@ -3275,5 +3284,9 @@ cargo test --workspace
 - **A full table of per-draw states must refuse, never hand out its last entry** (ADR 0067
   §7): the ninth sun of a frame lit its object with the eighth's light *and camera*, and no
   test had more than two. Test a table at its size, one past it, and past its last block.
+- **A new field of a per-draw state is tested by states that differ in it alone, in one frame**
+  (ADR 0069): a reflection dropped from the state's comparison, from the choice of pipelines, from
+  the HDR frame or from the layers' relief passed every test while each drew one state a frame.
+  Draw several, the one with the field off first and last, then under the post stack.
 - A `Renderer` that wraps another must forward every defaulted method: a missing
   `set_scissor`/`scissor`/`draw_text_fx` draws unclipped plain text with no error.

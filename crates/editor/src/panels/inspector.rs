@@ -2689,8 +2689,77 @@ pub(crate) fn linear_light(
         crate::panels::audio::name_slider(&r, "Linear shadow strength");
         r.on_hover_text("How much of the sun its shadow takes (needs Shadows on)");
     });
+    theme::prop(ui, "Reflection", |ui| {
+        let r = ui.add(theme::slider(&mut l.reflection, 0.0..=2.0));
+        crate::panels::audio::name_slider(&r, "Linear reflection");
+        r.on_hover_text(
+            "How strongly surfaces mirror their surroundings: metals in their color, \
+             the rest at grazing angles, by each material's gloss. 0: off",
+        );
+    });
+    if l.reflection > 0.0 {
+        linear_surroundings(ui, l, light);
+    }
     if ui.small_button("Reset to defaults").clicked() {
         *l = trino_scene::LinearLightDef::default();
+    }
+}
+
+/// What the linear-light tier's surfaces mirror (ADR 0069).
+fn linear_surroundings(
+    ui: &mut egui::Ui,
+    l: &mut trino_scene::LinearLightDef,
+    light: &trino_scene::LightDef,
+) {
+    use trino_scene::{LinearAmbientDef, LinearSurroundingsDef};
+    let own = matches!(l.surroundings, LinearSurroundingsDef::Gradient { .. });
+    theme::prop(ui, "Mirrors", |ui| {
+        let kind = |own| if own { "Its own colors" } else { "The ambient" };
+        egui::ComboBox::from_id_salt("linear-surroundings")
+            .selected_text(kind(own))
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(!own, kind(false)).clicked() {
+                    l.surroundings = LinearSurroundingsDef::Ambient;
+                }
+                if ui.selectable_label(own, kind(true)).clicked() && !own {
+                    // From the ambient's three colors, or the light's one.
+                    let c = light.ambient_color;
+                    let (sky, horizon, ground, intensity) = match l.ambient {
+                        LinearAmbientDef::Trilight {
+                            sky,
+                            equator,
+                            ground,
+                            intensity,
+                        } => (sky, equator, ground, intensity),
+                        _ => (c, c, light.ground_color.unwrap_or(c), light.ambient),
+                    };
+                    l.surroundings = LinearSurroundingsDef::Gradient {
+                        sky,
+                        horizon,
+                        ground,
+                        intensity,
+                    };
+                }
+            })
+            .response
+            .widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Linear surroundings")
+            });
+    });
+    if let LinearSurroundingsDef::Gradient {
+        sky,
+        horizon,
+        ground,
+        intensity,
+    } = &mut l.surroundings
+    {
+        theme::prop(ui, "Above", |ui| theme::color_rgb(ui, sky));
+        theme::prop(ui, "Horizon", |ui| theme::color_rgb(ui, horizon));
+        theme::prop(ui, "Below", |ui| theme::color_rgb(ui, ground));
+        theme::prop(ui, "Brightness", |ui| {
+            let r = ui.add(theme::slider(intensity, 0.0..=4.0));
+            crate::panels::audio::name_slider(&r, "Linear surroundings brightness");
+        });
     }
 }
 

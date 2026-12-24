@@ -220,6 +220,12 @@ See `scenes/interior.scene.ron` for a working portal example.
   ambient's average.
 - The sun's shadow then takes only the sun's part, and `ShadowsDef::color` is not read. An
   entity's `shadow: Some((cast: None, unshadowed: true))` keeps it out.
+- `reflection: 1.0` makes surfaces mirror their surroundings (ADR 0069): metals in their own
+  color, the rest at grazing angles, sharper with `gloss`. They mirror the ambient's colors, or
+  `surroundings: Gradient(sky: .., horizon: .., ground: .., intensity: 1.0)`. A metal then gives
+  its ambient up: a scene of metals under a dark `surroundings` turns dark. Nothing hides the
+  sky from a metal indoors: give such scenes darker colors. With it on, set
+  `diffuse: 0.96`, or pale surfaces that are no metal give back more light than they get.
 - Codegen writes `LINEAR_LIGHT`; TSCN carries none.
 
 ### Post-processing and glow (issue #64, ADR 0033)

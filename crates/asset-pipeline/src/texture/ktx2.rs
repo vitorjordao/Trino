@@ -23,6 +23,7 @@ use basis_universal::{
     BasisTextureFormat, ColorSpace, Compressor, CompressorParams, TranscodeParameters, Transcoder,
     TranscoderTextureFormat,
 };
+use trino_core::mip::MipAlpha;
 
 /// The two Basis Universal modes a Web texture can take.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -77,7 +78,7 @@ static TRANSCODER: Once = Once::new();
 /// decode. Deterministic (one encoder thread, fixed settings), so bakes
 /// write the same bytes every time.
 pub fn encode(mode: Ktx2Mode, width: u32, height: u32, rgba: &[u8]) -> Result<Encoded, String> {
-    encode_levels(mode, width, height, rgba, false)
+    encode_levels(mode, width, height, rgba, None)
 }
 
 /// [`encode`] with a mipmap chain (Bongo-Kart #178): the levels
@@ -89,8 +90,9 @@ pub fn encode_mipmapped(
     width: u32,
     height: u32,
     rgba: &[u8],
+    alpha: MipAlpha,
 ) -> Result<Encoded, String> {
-    cached(mode, width, height, rgba, true)
+    cached(mode, width, height, rgba, Some(alpha))
 }
 
 fn encode_levels(
@@ -98,7 +100,7 @@ fn encode_levels(
     width: u32,
     height: u32,
     rgba: &[u8],
-    mipmaps: bool,
+    chain_alpha: Option<MipAlpha>,
 ) -> Result<Encoded, String> {
     assert_eq!(rgba.len(), (width * height * 4) as usize);
     let mut params = CompressorParams::new();
@@ -114,10 +116,12 @@ fn encode_levels(
     params.set_generate_mipmaps(false);
     params.set_print_status_to_stdout(false);
     params.source_image_mut(0).init(rgba, width, height, 4);
-    if mipmaps && trino_core::mip::chainable(width, height) {
+    if let Some(mean) = chain_alpha
+        && trino_core::mip::chainable(width, height)
+    {
         let mut chain = vec![0u8; trino_core::mip::rgba8_chain_bytes(width, height)];
         chain[..rgba.len()].copy_from_slice(rgba);
-        trino_core::mip::fill_rgba8_chain(&mut chain, width, height);
+        trino_core::mip::fill_rgba8_chain_with(&mut chain, width, height, mean);
         // The encoder's user mipmaps are levels 1.. (level 0 is the source
         // image).
         for l in 1..trino_core::mip::levels(width, height) {
@@ -147,7 +151,7 @@ fn encode_levels(
     }
     let basis = compressor.basis_file().to_vec();
     let alpha = rgba.as_chunks::<4>().0.iter().any(|p| p[3] < 255);
-    let ktx2 = basis_to_ktx2(&basis, mode, alpha)?;
+    let ktx2 = to_ktx2(&basis, mode, alpha, chain_alpha.unwrap_or_default())?;
     let decoded = decode_basis(&basis, width, height)?;
     Ok(Encoded {
         ktx2,
@@ -166,7 +170,7 @@ pub fn encode_cached(
     height: u32,
     rgba: &[u8],
 ) -> Result<Encoded, String> {
-    cached(mode, width, height, rgba, false)
+    cached(mode, width, height, rgba, None)
 }
 
 fn cached(
@@ -174,22 +178,22 @@ fn cached(
     width: u32,
     height: u32,
     rgba: &[u8],
-    mipmaps: bool,
+    chain: Option<MipAlpha>,
 ) -> Result<Encoded, String> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
-    type Key = (Ktx2Mode, u32, u32, u64, bool);
+    type Key = (Ktx2Mode, u32, u32, u64, Option<MipAlpha>);
     static CACHE: OnceLock<Mutex<HashMap<Key, Encoded>>> = OnceLock::new();
     // FNV-1a over the pixels (and their length through the size).
     let hash = rgba.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &b| {
         (h ^ b as u64).wrapping_mul(0x0000_0100_0000_01b3)
     });
-    let key = (mode, width, height, hash, mipmaps);
+    let key = (mode, width, height, hash, chain);
     let cache = CACHE.get_or_init(Default::default);
     if let Some(e) = cache.lock().unwrap().get(&key) {
         return Ok(e.clone());
     }
-    let e = encode_levels(mode, width, height, rgba, mipmaps)?;
+    let e = encode_levels(mode, width, height, rgba, chain)?;
     let mut map = cache.lock().unwrap();
     if map.len() > 512 {
         map.clear();
@@ -274,6 +278,17 @@ const UASTC_RGBA: u32 = 3;
 /// KTX2 container (`basis_compressor::create_ktx2_file`, without its
 /// optional key/value data).
 pub fn basis_to_ktx2(basis: &[u8], mode: Ktx2Mode, alpha: bool) -> Result<Vec<u8>, String> {
+    to_ktx2(basis, mode, alpha, MipAlpha::Opacity)
+}
+
+/// [`basis_to_ktx2`], a chain whose alpha is data saying so in the file's
+/// key/value data (a browser that decodes to RGBA8 makes the chain again).
+fn to_ktx2(
+    basis: &[u8],
+    mode: Ktx2Mode,
+    alpha: bool,
+    chain_alpha: MipAlpha,
+) -> Result<Vec<u8>, String> {
     // basis_file_header (basisu_file_headers.h), packed little-endian.
     if le(basis, 0, 2)? != u64::from(u16::from_le_bytes(*b"sB")) {
         return Err("not a .basis file".into());
@@ -383,6 +398,15 @@ pub fn basis_to_ktx2(basis: &[u8], mode: Ktx2Mode, alpha: bool) -> Result<Vec<u8
     let mut out = vec![0u8; 80 + index_len];
     let dfd_at = out.len();
     out.extend_from_slice(&dfd);
+    // The DFD is whole words, so the key/value data is 4-aligned.
+    let (kvd_at, kvd_len) = match chain_alpha {
+        MipAlpha::Opacity => (0, 0),
+        MipAlpha::Data => {
+            let at = out.len();
+            out.extend_from_slice(trino_core::mip::KTX2_DATA_ALPHA);
+            (at, trino_core::mip::KTX2_DATA_ALPHA.len())
+        }
+    };
     let sgd_at = if sgd.is_empty() {
         0
     } else {
@@ -419,8 +443,8 @@ pub fn basis_to_ktx2(basis: &[u8], mode: Ktx2Mode, alpha: bool) -> Result<Vec<u8
         scheme,
         dfd_at as u32,
         dfd.len() as u32,
-        0,
-        0,
+        kvd_at as u32,
+        kvd_len as u32,
     ] {
         header.extend_from_slice(&v.to_le_bytes());
     }
@@ -699,7 +723,7 @@ mod tests {
         for mode in Ktx2Mode::ALL {
             for alpha in [false, true] {
                 let rgba = image(64, 32, alpha);
-                let m = encode_mipmapped(mode, 64, 32, &rgba).unwrap();
+                let m = encode_mipmapped(mode, 64, 32, &rgba, MipAlpha::Opacity).unwrap();
                 let info = parse(&m.ktx2).unwrap();
                 assert_eq!(info.levels, trino_core::mip::levels(64, 32), "{mode:?}");
                 assert_eq!(info.levels, 4, "64x32 .. 8x4");

@@ -436,6 +436,10 @@ groups = ["level1"]              # default ["boot"]: loaded at boot, always resi
 - The anisotropic presets (Medium and up) keep a sharper level along the view: a texture
   with detail at the texel scale (a one-texel checker) keeps some moiré there. Soften the
   master's finest detail if a surface still shimmers.
+- `mip_alpha = "data"` when the alpha is a height, a gloss or a mask of an opaque surface
+  (every `SurfaceLayers` texture with a height): the default weighs colors by alpha, and the
+  low texels (a wall's mortar) fade out with distance. Not chosen for you: the bake can't
+  see which draws read the alpha (#239).
 
 ## Accessibility data (issue #60, ADR 0027)
 

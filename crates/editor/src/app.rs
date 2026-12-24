@@ -178,6 +178,8 @@ pub enum Cmd {
     SetTextureFormat(String, pipeline::Platform, Option<String>),
     /// A texture's `quality` or `min_psnr` (`None` removes it).
     SetTextureKey(String, &'static str, Option<String>),
+    /// A sprite's mipmap chain (`mipmaps`, `mip_alpha`; `None`: none).
+    SetSpriteMipmaps(String, Option<trino_core::mip::MipAlpha>),
     /// A sprite's color-vision icon (`cvd_icon`, issue #96).
     SetSpriteIcon(String, Option<String>),
     /// A sound's `quality`, `stream`, `loop` or `bus` (`None` removes it).
@@ -2507,6 +2509,13 @@ impl App {
                 self.log.info(format!(
                     "{logical}: cvd_icon {}",
                     icon.as_deref().unwrap_or("none")
+                ));
+            }
+            Cmd::SetSpriteMipmaps(logical, chain) => {
+                self.project.set_sprite_mipmaps(&logical, chain)?;
+                self.log.info(format!(
+                    "{logical}: {}",
+                    crate::panels::texture::mipmaps_text(chain)
                 ));
             }
             Cmd::SetTextureKey(logical, key, value) => {

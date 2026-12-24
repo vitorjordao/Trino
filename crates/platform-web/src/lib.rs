@@ -43,10 +43,12 @@
 //!   a no-op, a page can't close its tab.
 //!
 //! Off wasm32 only the browser-free parts build ([`keys`], [`pack`],
-//! [`b64`], [`sound`], [`device`], [`gesture`]): the host tests run them, and
-//! `cargo xtask build web` writes packs with [`pack::write`].
+//! [`bundles`], [`b64`], [`sound`], [`device`], [`gesture`]): the host
+//! tests run them, and `cargo xtask build web` writes packs with
+//! [`pack::write`].
 
 pub mod b64;
+pub mod bundles;
 pub mod device;
 pub mod gesture;
 pub mod keys;

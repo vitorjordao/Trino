@@ -339,6 +339,8 @@ the lamps with either falloff. `trino_core::lit::shade_linear` is the reference 
 (`renderer/linear*.wgsl`) are held to. The shadow map is then drawn before the scene and
 scales each fragment's own sun term, so the composite that darkens the finished frame does
 not run. The consoles keep `set_light`. Details in [ADR 0067](adr/0067-linear-light-tier.md).
+`LinearLight::reflection` adds what surfaces mirror of a three-color surroundings
+(`trino_core::reflection`, [ADR 0069](adr/0069-linear-environment-reflection.md)).
 
 ### Post-processing per tier (issue #64)
 

@@ -11,12 +11,13 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use trino_core::lit::{
-    self, Ambient, AmbientSh, LinearLight, LinearScene, LinearSurface, LocalFalloff, ShadowLookup,
+    self, Ambient, AmbientSh, LinearLight, LinearScene, LinearSurface, LocalFalloff, Reflection,
+    ShadowLookup,
 };
 use trino_core::math3d;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
-    Blend, Color, DEFAULT_LIGHT, DetailTexture, DrawFlags, DynVertex, DynamicMesh,
+    Blend, Bloom, Color, DEFAULT_LIGHT, DetailTexture, DrawFlags, DynVertex, DynamicMesh,
     EmissiveStrength, Fog, Instance, LayerBlend, LocalLight, Mat34, Material, ModelId, ModelParams,
     PostSettings, RenderTarget, Renderer, Shading, ShadowCast, ShadowSettings, SpriteId,
     SurfaceLayer, SurfaceLayers, TexFilter, Tonemap, Transform3, UvScroll, Vec2, Vec3,
@@ -625,6 +626,32 @@ fn setups() -> Vec<(&'static str, Setup)> {
                 strength: EmissiveStrength::new(1.625),
             },
         ),
+        // Issue #237: everything mirrors its surroundings, a half metal and
+        // the wet parts more.
+        (
+            "mirrored",
+            Setup {
+                light: sun(),
+                linear: LinearLight {
+                    sun: v(0.8, 0.7, 0.6),
+                    ambient: Ambient::Flat(v(0.1, 0.12, 0.15)),
+                    diffuse: 0.96,
+                    reflection: Reflection {
+                        sky: v(0.3, 0.5, 1.1),
+                        horizon: v(0.9, 0.8, 0.7),
+                        ground: v(0.12, 0.08, 0.05),
+                        strength: 0.8,
+                    },
+                    ..LinearLight::DEFAULT
+                },
+                locals: lamps(0.5),
+                // Past the material's own gloss.
+                wetness: 0.95,
+                gloss: 170,
+                metal: 128,
+                strength: EmissiveStrength::ONE,
+            },
+        ),
         (
             "physical",
             Setup {
@@ -642,6 +669,7 @@ fn setups() -> Vec<(&'static str, Setup)> {
                     falloff: LocalFalloff::InverseSquare,
                     diffuse: 0.96,
                     shadow_strength: 0.7,
+                    ..LinearLight::DEFAULT
                 },
                 locals: lamps(1.2),
                 wetness: 0.5,
@@ -744,6 +772,509 @@ fn a_frame_without_the_tier_is_the_old_frame() {
         let linear = frame(&mut r, &s, true);
         assert!(before != linear, "{name}: the tier drew nothing new");
         assert!(before == frame(&mut r, &s, false), "{name}: the tier stays");
+    }
+}
+
+/// Looks at a ball of radius 1 at the origin from far along −z, so every
+/// point of it is seen from very nearly −z.
+const FAR: Camera3 = Camera3 {
+    eye: Vec3::new(0.0, 0.0, -60.0),
+    target: Vec3::ZERO,
+    fov_y: 0.045,
+    ..Camera3::DEFAULT
+};
+
+/// A white ball in the shade (a sun of 0), and the linear light of its
+/// pixels at the given unit normals.
+fn ball(r: &mut PcRenderer, linear: &LinearLight, params: ModelParams, at: &[Vec3]) -> Vec<Vec3> {
+    let id = ModelId(0x6505);
+    let shape = trino_asset_pipeline::Primitive {
+        shape: trino_asset_pipeline::Shape::Sphere { radius: 1.0 },
+        color: [255; 4],
+        segments: 48,
+        ..Default::default()
+    };
+    r.upload_mesh(id, shape.build().encode().unwrap());
+    r.begin_frame(Color::BLACK);
+    r.set_camera(&FAR);
+    r.set_light(&sun());
+    r.set_linear_light(Some(linear));
+    r.draw_model_matrix(id, &Mat34::IDENTITY, Material::VertexLit, &params);
+    r.end_frame();
+    let img = r.read_offscreen();
+    at.iter()
+        .map(|n| {
+            let c = px_from(&FAR, r.internal_size(), &img, *n);
+            lit::linear(Color::rgb(c[0] as u8, c[1] as u8, c[2] as u8))
+        })
+        .collect()
+}
+
+/// Issue #237's acceptance: a white metal ball in the shade shows the sky it
+/// is given, at three gloss values, on both paths. The sky is red above,
+/// green across and blue below, so a channel is the share that came from
+/// each. Polished, the share is worked out by hand: a normal tilted by t
+/// mirrors the height sin 2t, 2 · 0.6 · 0.8 = 0.96 here. At the other two
+/// glosses it is the glTF specification's microfacet integral, summed over a
+/// million directions outside the engine.
+#[test]
+fn a_white_metal_ball_in_the_shade_shows_the_sky() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let sky = Reflection {
+        sky: Vec3::new(1.0, 0.0, 0.0),
+        horizon: Vec3::new(0.0, 1.0, 0.0),
+        ground: Vec3::new(0.0, 0.0, 1.0),
+        strength: 1.0,
+    };
+    let linear = LinearLight {
+        sun: Vec3::ZERO,
+        ambient: Ambient::Flat(Vec3::new(0.3, 0.3, 0.3)),
+        reflection: sky,
+        ..LinearLight::DEFAULT
+    };
+    let v = Vec3::new;
+    let normals = [v(0.0, 0.6, -0.8), v(0.0, -0.6, -0.8), v(0.0, 0.0, -1.0)];
+    for (gloss, close, want) in [
+        // A mirror doubles what the mesh's packed normals are off by.
+        (
+            255,
+            0.02,
+            [v(0.96, 0.04, 0.0), v(0.0, 0.04, 0.96), v(0.0, 1.0, 0.0)],
+        ),
+        (
+            128,
+            0.04,
+            [
+                v(0.712, 0.180, 0.007),
+                v(0.007, 0.180, 0.712),
+                v(0.136, 0.645, 0.136),
+            ],
+        ),
+        (
+            0,
+            0.04,
+            [
+                v(0.150, 0.170, 0.021),
+                v(0.021, 0.170, 0.150),
+                v(0.068, 0.170, 0.068),
+            ],
+        ),
+    ] {
+        let metal = ModelParams {
+            gloss,
+            metal: 255,
+            ..ModelParams::DEFAULT
+        };
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            let got = ball(&mut r, &linear, metal, &normals);
+            save_ball(
+                &r,
+                &format!("metal_ball_{gloss}_{}", if hw { "gpu" } else { "cpu" }),
+            );
+            for (got, want) in got.iter().zip(want) {
+                let d = *got - want;
+                let worst = d.x.abs().max(d.y.abs()).max(d.z.abs());
+                println!("gloss {gloss}, GPU {hw}: {got:?} for {want:?}");
+                assert!(
+                    worst <= close,
+                    "gloss {gloss}, GPU {hw}: {got:?} vs {want:?}"
+                );
+            }
+        }
+    }
+    // Without it the same ball is the ambient alone, gray all over.
+    let bare = LinearLight {
+        reflection: Reflection::OFF,
+        ..linear
+    };
+    let metal = ModelParams {
+        gloss: 255,
+        metal: 255,
+        ..ModelParams::DEFAULT
+    };
+    for c in ball(&mut r, &bare, metal, &normals) {
+        assert!((c.x - 0.3).abs() < 0.01 && c.x == c.z, "{c:?}");
+    }
+}
+
+fn save_ball(r: &PcRenderer, name: &str) {
+    save(r, name, &r.read_offscreen());
+}
+
+/// The other half of the acceptance: what is no metal gains the reflection
+/// at grazing angles and almost nothing facing the camera.
+#[test]
+fn a_ball_that_is_no_metal_mirrors_at_its_edge() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let one = Vec3::ONE;
+    let on = LinearLight {
+        sun: Vec3::ZERO,
+        ambient: Ambient::Flat(one * 0.1),
+        reflection: Reflection {
+            sky: one,
+            horizon: one,
+            ground: one,
+            strength: 1.0,
+        },
+        ..LinearLight::DEFAULT
+    };
+    let off = LinearLight {
+        reflection: Reflection::OFF,
+        ..on
+    };
+    // Facing the camera, at 60 degrees, and at a cosine of 0.3.
+    let edge = (1.0f32 - 0.09).sqrt();
+    let normals = [
+        Vec3::new(0.0, 0.0, -1.0),
+        Vec3::new(0.75f32.sqrt(), 0.0, -0.5),
+        Vec3::new(edge, 0.0, -0.3),
+    ];
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let mut gain = |gloss| {
+            let p = ModelParams {
+                gloss,
+                ..ModelParams::DEFAULT
+            };
+            let a = ball(&mut r, &on, p, &normals);
+            let b = ball(&mut r, &off, p, &normals);
+            [0, 1, 2].map(|i| a[i].x - b[i].x)
+        };
+        // Schlick by hand: 0.04 + 0.96 · (1 − c)⁵ = 0.04, 0.07, 0.201.
+        let polished = gain(255);
+        for (got, want) in polished.iter().zip([0.04, 0.07, 0.201]) {
+            assert!((got - want).abs() < 0.03, "GPU {hw}: {polished:?}");
+        }
+        assert!(polished[0] < 0.05, "GPU {hw}: {polished:?}");
+        // Matte: 1 to 5 % everywhere.
+        let matte = gain(0);
+        assert!(
+            matte.iter().all(|g| (0.005..0.05).contains(g)),
+            "GPU {hw}: {matte:?}"
+        );
+    }
+}
+
+/// A strength of 0 is the frame without the field, byte for byte, whatever
+/// its colors, and shares its lighting state.
+#[test]
+fn a_reflection_of_no_strength_draws_nothing() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    for (name, mut s) in setups() {
+        let on = s.linear.reflection;
+        s.linear.reflection = Reflection::OFF;
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            let plain = frame(&mut r, &s, true);
+            s.linear.reflection = Reflection {
+                sky: Vec3::ONE,
+                strength: 0.0,
+                ..on
+            };
+            assert!(plain == frame(&mut r, &s, true), "{name}, GPU {hw}");
+            s.linear.reflection.strength = 0.5;
+            assert!(plain != frame(&mut r, &s, true), "{name}, GPU {hw}");
+            s.linear.reflection = Reflection::OFF;
+        }
+    }
+    r.begin_frame(Color::BLACK);
+    r.set_camera(&CAMERA);
+    r.set_light(&sun());
+    let floor = obj(FLOOR, [0.0; 3], 0.0, [1.0; 3], ModelParams::DEFAULT);
+    for sky in [0.0, 1.0, f32::NAN] {
+        r.set_linear_light(Some(&LinearLight {
+            reflection: Reflection {
+                sky: Vec3::ONE * sky,
+                ..Reflection::OFF
+            },
+            ..LIN
+        }));
+        draw_objects(&mut r, std::slice::from_ref(&floor));
+    }
+    r.end_frame();
+    assert_eq!(r.frame_times().linear_states, 1);
+}
+
+/// Surroundings whose three colors tell up, across and down apart, some of
+/// them past white at `k` over 1.
+fn surroundings(k: f32, strength: f32) -> Reflection {
+    Reflection {
+        sky: Vec3::new(0.2, 0.5, 1.0) * k,
+        horizon: Vec3::new(0.9, 0.7, 0.5) * k,
+        ground: Vec3::new(0.1, 0.05, 0.02) * k,
+        strength,
+    }
+}
+
+/// The light the core gives a point seen from [`CAMERA`],
+/// before the tonemap.
+fn core_light(linear: &LinearLight, light: &Light, surface: LinearSurface) -> Vec3 {
+    let scene = LinearScene {
+        linear,
+        sun_dir: light.dir,
+        locals: &[],
+        wetness: 0.0,
+        eye: CAMERA.eye,
+    };
+    let z = CAMERA.view().transform_point(surface.pos).z;
+    lit::fog_linear(lit::shade_linear(&surface, &scene, 1.0), &light.fog, z)
+}
+
+/// A point of a surface facing up, polished by `p`.
+fn facing_up(pos: Vec3, color: Color, p: &ModelParams) -> LinearSurface {
+    LinearSurface {
+        pos,
+        normal: Vec3::new(0.0, 1.0, 0.0),
+        albedo: lit::linear(color),
+        emissive: Vec3::ZERO,
+        gloss: p.gloss as f32 / 255.0,
+        metal: p.metal as f32 / 255.0,
+    }
+}
+
+#[track_caller]
+fn close(got: [i32; 3], want: Color, tolerance: i32, what: &str) {
+    let off = [want.r, want.g, want.b]
+        .iter()
+        .zip(got)
+        .map(|(a, b)| (*a as i32 - b).abs())
+        .max();
+    assert!(off <= Some(tolerance), "{what}: {got:?}, not {want:?}");
+}
+
+/// Lighting states that differ in nothing but what they mirror, in one
+/// frame: each draw keeps its own, and one that mirrors nothing doesn't
+/// turn the others' off, first or last.
+#[test]
+fn every_draw_mirrors_its_own_surroundings() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    let states = [
+        Reflection::OFF,
+        surroundings(1.0, 1.0),
+        surroundings(1.0, 0.5),
+        surroundings(0.4, 1.0),
+    ]
+    .map(|reflection| LinearLight { reflection, ..LIN });
+    let p = ModelParams {
+        gloss: 200,
+        metal: 180,
+        ..ModelParams::DEFAULT
+    };
+    let x = |i: usize| i as f32 - 1.5;
+    for (hw, msaa) in [(true, false), (true, true), (false, false), (false, true)] {
+        r.set_hw_tnl(hw);
+        r.set_msaa(msaa);
+        for order in [[0, 1, 2, 3], [3, 2, 1, 0]] {
+            r.begin_frame(Color::BLACK);
+            r.set_camera(&CAMERA);
+            r.set_light(&slab_light());
+            for i in order {
+                r.set_linear_light(Some(&states[i]));
+                let slab = obj(BOX, [x(i), 0.0, 0.0], 0.0, [0.8, 0.2, 0.8], p);
+                draw_objects(&mut r, &[slab]);
+            }
+            r.end_frame();
+            assert_eq!(r.frame_times().linear_states, 4);
+            let img = r.read_offscreen();
+            for (i, linear) in states.iter().enumerate() {
+                let top = facing_up(Vec3::new(x(i), 0.2, 0.0), BOX_COLOR, &p);
+                let want = lit::display(core_light(linear, &slab_light(), top));
+                let what = format!("state {i} of {order:?}, gpu {hw}, msaa {msaa}");
+                close(px(&r, &img, top.pos), want, 2, &what);
+            }
+        }
+    }
+}
+
+/// Under the post stack (the HDR target's own pipelines) a reflection past
+/// white reaches the tonemap whole.
+#[test]
+fn a_reflection_past_white_reaches_the_tonemap() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    let post = PostSettings {
+        tonemap: Tonemap::Reinhard,
+        ..PostSettings::DEFAULT
+    };
+    let linear = LinearLight {
+        reflection: surroundings(8.0, 1.0),
+        ..LIN
+    };
+    let p = ModelParams {
+        gloss: 220,
+        metal: 255,
+        ..ModelParams::DEFAULT
+    };
+    let point = facing_up(Vec3::ZERO, FLOOR_COLOR, &p);
+    let light = core_light(&linear, &sun(), point);
+    assert!(light.x > 1.0, "{light:?}");
+    let want = trino_core::post::tonemap(Tonemap::Reinhard, [light.x, light.y, light.z]);
+    let want = lit::display(Vec3::new(want[0], want[1], want[2]));
+    for (hw, msaa) in [(true, false), (true, true), (false, false), (false, true)] {
+        r.set_hw_tnl(hw);
+        r.set_msaa(msaa);
+        r.begin_frame(Color::BLACK);
+        r.set_camera(&CAMERA);
+        r.set_light(&sun());
+        r.set_post(Some(&post));
+        r.set_linear_light(Some(&linear));
+        draw_objects(&mut r, &[obj(FLOOR, [0.0; 3], 0.0, [1.0; 3], p)]);
+        r.end_frame();
+        let img = r.read_offscreen();
+        close(
+            px(&r, &img, Vec3::ZERO),
+            want,
+            2,
+            &format!("gpu {hw}, msaa {msaa}"),
+        );
+    }
+}
+
+/// The surface layers' relief tilts what is mirrored: a wall whose heights
+/// rise downward leans up and shows more of the sky, by the angle the
+/// heights give.
+#[test]
+fn a_layers_relief_tilts_the_reflection() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    // A step of 32/255 a texel, down the picture; the wall shows its 8
+    // texels over 2 units.
+    let heights = SpriteId(0x6512);
+    let ramp: Vec<u8> = (0..TEX * TEX)
+        .flat_map(|i| [240, 240, 240, (i / TEX * 32) as u8])
+        .collect();
+    r.upload_sprite(heights, TEX, TEX, &ramp);
+    let layer = SurfaceLayer::new(heights, 1.0, LayerBlend::Height { sharpness: 255 });
+    let bare = SurfaceLayers::painted().with(0, layer);
+    let relief = bare.with_relief(250);
+    let slope = 0.25 * (32.0 / 255.0) / (2.0 / TEX as f32);
+    let linear = LinearLight {
+        sun: Vec3::ZERO,
+        ambient: Ambient::Flat(Vec3::ONE * 0.1),
+        reflection: surroundings(1.0, 1.0),
+        ..LinearLight::DEFAULT
+    };
+    // Between the centers of two rows, away from the ramp's wrap.
+    let pos = Vec3::new(0.3, 1.0, 0.0);
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let mut shot = |set: &SurfaceLayers, shading| {
+            let params = ModelParams {
+                texture: Some(BRICKS),
+                filter: TexFilter::Bilinear,
+                layers: r.surface_layers(set),
+                gloss: 160,
+                metal: 255,
+                shading,
+                ..ModelParams::DEFAULT
+            };
+            let img = small(
+                &mut r,
+                &linear,
+                &[obj(WALL, [0.0; 3], 0.0, [1.0; 3], params)],
+            );
+            px(&r, &img, pos)
+        };
+        // The layers' color, as an unlit draw shows it.
+        let c = shot(&bare, Shading::Unlit);
+        let albedo = lit::linear(Color::rgb(c[0] as u8, c[1] as u8, c[2] as u8));
+        let want = |tilt: f32| {
+            let surface = LinearSurface {
+                pos,
+                normal: Vec3::new(0.0, tilt, -1.0).normalized(),
+                albedo,
+                emissive: Vec3::ZERO,
+                gloss: 160.0 / 255.0,
+                metal: 1.0,
+            };
+            lit::display(core_light(&linear, &sun(), surface))
+        };
+        let (flat, tilted) = (want(0.0), want(slope));
+        assert!(
+            flat.r.abs_diff(tilted.r) > 8,
+            "the tilt shows: {flat:?} {tilted:?}"
+        );
+        close(
+            shot(&bare, Shading::Gouraud),
+            flat,
+            3,
+            &format!("flat, gpu {hw}"),
+        );
+        close(
+            shot(&relief, Shading::Gouraud),
+            tilted,
+            3,
+            &format!("tilted, gpu {hw}"),
+        );
+    }
+}
+
+/// Colors and strengths whose product no float holds mirror white, not
+/// black, with the post stack and without.
+#[test]
+fn absurd_surroundings_are_white() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    let post = PostSettings {
+        tonemap: Tonemap::Aces,
+        bloom: Some(Bloom::DEFAULT),
+        ..PostSettings::DEFAULT
+    };
+    let p = ModelParams {
+        gloss: 200,
+        metal: 255,
+        ..ModelParams::DEFAULT
+    };
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        for (color, strength) in [(100.0, 1e38), (3e38, 2.0), (0.5, f32::MAX), (1e30, 1.0)] {
+            let all = Vec3::ONE * color;
+            let linear = LinearLight {
+                reflection: Reflection {
+                    sky: all,
+                    horizon: all,
+                    ground: all,
+                    strength,
+                },
+                ..LIN
+            };
+            for post in [None, Some(&post)] {
+                r.begin_frame(Color::BLACK);
+                r.set_camera(&CAMERA);
+                r.set_light(&sun());
+                r.set_post(post);
+                r.set_linear_light(Some(&linear));
+                draw_objects(&mut r, &[obj(FLOOR, [0.0; 3], 0.0, [1.0; 3], p)]);
+                r.end_frame();
+                let img = r.read_offscreen();
+                let what = format!("{color} x {strength}, gpu {hw}, post {}", post.is_some());
+                close(px(&r, &img, Vec3::ZERO), Color::WHITE, 2, &what);
+            }
+        }
     }
 }
 
@@ -1897,4 +2428,81 @@ fn linear_light_cost_at_1080p() {
             }
         }
     }
+}
+
+/// What the reflection costs per 1080p frame (ADR 0069): a floor filling the
+/// picture, without and with it, in alternating pairs. In release:
+/// `TRINO_BENCH_SCALE=4 cargo test --release -p trino-platform-pc --test linear_light reflection_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement"]
+fn reflection_cost_at_1080p() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    // As in `linear_light_cost_at_1080p`: more pixels on a fast GPU.
+    let scale: u32 = std::env::var("TRINO_BENCH_SCALE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1);
+    r.set_internal_size(1920 * scale, 1080 * scale);
+    setup(&mut r);
+    println!("adapter: {}, {:?}", r.adapter_info(), r.internal_size());
+    let on = LinearLight {
+        reflection: Reflection {
+            sky: Vec3::new(0.3, 0.5, 1.0),
+            horizon: Vec3::ONE,
+            ground: Vec3::ONE * 0.1,
+            strength: 1.0,
+        },
+        ..LIN
+    };
+    // Straight down on the floor: every pixel is shaded once.
+    let camera = Camera3 {
+        eye: Vec3::new(0.0, 2.0, -0.01),
+        target: Vec3::ZERO,
+        ..Camera3::DEFAULT
+    };
+    let floor = obj(
+        FLOOR,
+        [0.0; 3],
+        0.0,
+        [1.0; 3],
+        ModelParams {
+            gloss: 128,
+            metal: 128,
+            ..ModelParams::DEFAULT
+        },
+    );
+    let mut block = |linear: &LinearLight| {
+        let mut ms: Vec<f64> = (0..60)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                r.begin_frame(Color::BLACK);
+                r.set_camera(&camera);
+                r.set_light(&sun());
+                r.set_linear_light(Some(linear));
+                draw_objects(&mut r, std::slice::from_ref(&floor));
+                r.end_frame();
+                r.wait_gpu();
+                t.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        ms.sort_by(f64::total_cmp);
+        ms[ms.len() / 4]
+    };
+    block(&LIN);
+    block(&on);
+    let mut pairs: Vec<(f64, f64)> = (0..15).map(|_| (block(&LIN), block(&on))).collect();
+    pairs.sort_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)));
+    let per_1080p = |ms: f64| ms / (scale * scale) as f64;
+    let (off, with) = pairs[pairs.len() / 2];
+    let d = |i: usize| per_1080p(pairs[i].1 - pairs[i].0);
+    println!(
+        "a frame of {scale}x{scale} 1080p: {off:.3} -> {with:.3} ms; per 1080p frame {:+.4} ms \
+         (quartiles {:+.4}..{:+.4})",
+        d(7),
+        d(3),
+        d(11)
+    );
 }

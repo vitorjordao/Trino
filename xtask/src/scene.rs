@@ -151,7 +151,18 @@ fn platform_message(path: &Path, target: Target, w: &str) -> String {
 fn check(root: &Path, files: &[&str]) -> ExitCode {
     let lib = load_library(root);
     let mut problems = lib.errors.clone();
-    let manifest = trino_asset_pipeline::Manifest::load(&root.join("assets/manifest.toml")).ok();
+    // A project may have no manifest yet; one that doesn't load is an error
+    // (every check below that needs it would pass unseen).
+    let path = root.join("assets/manifest.toml");
+    let manifest = match trino_asset_pipeline::Manifest::load(&path) {
+        Ok(m) => Some(m),
+        Err(e) => {
+            if path.is_file() {
+                problems.push(e);
+            }
+            None
+        }
+    };
     // (kind, key) -> (type, scene, entity): a kind's keys have one type in
     // the whole project, not only in one scene (the reader's `get_f32` would
     // see `None` in the other scene). The schema moves to the kind with #175.
@@ -699,6 +710,24 @@ fn n64_tmem(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn check_reports_a_manifest_that_does_not_load() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("assets")).unwrap();
+        let passes = |extra: &str| {
+            let text = format!("version = 1\n[sprites.wall]\nfile = \"wall.png\"\n{extra}");
+            std::fs::write(tmp.path().join("assets/manifest.toml"), text).unwrap();
+            format!("{:?}", check(tmp.path(), &[])) == format!("{:?}", ExitCode::SUCCESS)
+        };
+        assert!(passes("mipmaps = true\nmip_alpha = \"data\"\n"));
+        assert!(!passes("mipmaps = true\nmip_alpha = \"height\"\n"));
+        assert!(!passes("mip_alpha = \"data\"\n"), "no chain to average");
+        // A project without a manifest still checks its scenes.
+        std::fs::remove_file(tmp.path().join("assets/manifest.toml")).unwrap();
+        let code = check(tmp.path(), &[]);
+        assert_eq!(format!("{code:?}"), format!("{:?}", ExitCode::SUCCESS));
+    }
 
     #[test]
     fn check_flags_models_a_platform_does_not_bake() {

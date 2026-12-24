@@ -141,7 +141,8 @@ pictures differ.
 
 ## What it does not do
 
-- No PBR specular (GGX, Fresnel, metalness) and no image-based light or reflection probes.
+- No PBR specular from the sun and the lamps, no cube maps and no reflection probes. A three-color
+  surroundings to mirror came later ([ADR 0069](0069-linear-environment-reflection.md)).
 - Unlit draws, water, billboards and particles keep the old path and encoded colors.
 - Translucent draws are lit in linear light but blended on encoded colors, as before.
 - No shadows from lamps, no cascades, no baked light maps.

@@ -4481,6 +4481,20 @@ impl PcRenderer {
     /// can't carry a chain (not powers of two, or under 4 texels) uploads
     /// level 0 alone, as [`PcRenderer::upload_sprite`].
     pub fn upload_sprite_mipmapped(&mut self, id: SpriteId, width: u32, height: u32, rgba: &[u8]) {
+        self.upload_sprite_mipmapped_with(id, width, height, rgba, Default::default());
+    }
+
+    /// [`PcRenderer::upload_sprite_mipmapped`] with what the texture's
+    /// alpha means ([`trino_core::mip::MipAlpha`]): a height, a gloss or a
+    /// mask doesn't weigh the colors.
+    pub fn upload_sprite_mipmapped_with(
+        &mut self,
+        id: SpriteId,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+        mean: trino_core::mip::MipAlpha,
+    ) {
         if !trino_core::mip::chainable(width, height)
             || rgba.len() as u64 != u64::from(width) * u64::from(height) * 4
         {
@@ -4492,7 +4506,7 @@ impl PcRenderer {
         }
         let mut chain = vec![0u8; trino_core::mip::rgba8_chain_bytes(width, height)];
         chain[..rgba.len()].copy_from_slice(rgba);
-        trino_core::mip::fill_rgba8_chain(&mut chain, width, height);
+        trino_core::mip::fill_rgba8_chain_with(&mut chain, width, height, mean);
         let levels: Vec<&[u8]> = (0..trino_core::mip::levels(width, height))
             .map(|l| {
                 let at = trino_core::mip::rgba8_level_offset(width, height, l);
@@ -6383,6 +6397,7 @@ impl PcRenderer {
                 },
                 if ms { self.msaa } else { 1 },
                 hdr,
+                self.linear_sets.mirrors(),
             );
             self.times.upload_bytes += gpu.encode(
                 &self.device,
@@ -6906,10 +6921,11 @@ impl PcRenderer {
                 &self.fade_pipelines[1],
             ],
         };
+        let mirrors = self.linear_sets.mirrors();
         let linear = self
             .linear_gpu
             .as_ref()
-            .and_then(|g| Some((g.pipes(hdr, ms.is_some())?, &g.bg)));
+            .and_then(|g| Some((g.pipes(mirrors, hdr, ms.is_some())?, &g.bg)));
         let mut draws = 0;
         // Pipeline changes: the kind each segment binds (sprites, plain,
         // clamped, lit, water, GPU T&L), counted when it differs.

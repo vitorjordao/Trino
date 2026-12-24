@@ -524,14 +524,21 @@ pub fn upload_sprite(
         });
         let px = sprite.pc_pixels();
         if sprite.mipmaps {
-            renderer.upload_sprite_mipmapped(id, sprite.width, sprite.height, &px);
+            renderer.upload_sprite_mipmapped_with(
+                id,
+                sprite.width,
+                sprite.height,
+                &px,
+                sprite.mip_alpha,
+            );
         } else {
             renderer.upload_sprite(id, sprite.width, sprite.height, &px);
         }
         return;
     }
     if sprite.mipmaps && target == trino_asset_pipeline::Platform::Pc {
-        renderer.upload_sprite_mipmapped(id, sprite.width, sprite.height, &sprite.rgba);
+        let (w, h) = (sprite.width, sprite.height);
+        renderer.upload_sprite_mipmapped_with(id, w, h, &sprite.rgba, sprite.mip_alpha);
         return;
     }
     renderer.upload_sprite(id, sprite.width, sprite.height, sprite.pixels_for(target));

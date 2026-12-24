@@ -3,47 +3,32 @@
 //! bundle beside the pack ([`crate::pack::bundle_url`]).
 //!
 //! `Platform::load_group` starts the bundle's download (once: the page
-//! keeps the downloaded bytes, so a level loaded again needs no network);
-//! [`pump`], once per frame before the game's update, decodes its entries
-//! (LZ4, `trino_core::bundle`) and uploads them for `Caps::load_budget_us`,
-//! the progress counting the bundle's bytes. An asset two groups hold
+//! keeps the downloaded bytes, so a level loaded again needs no network;
+//! after a failure the next load asks again, [`crate::bundles`]); [`pump`],
+//! once per frame before the game's update, decodes its entries (LZ4,
+//! `trino_core::bundle`) and uploads them for `Caps::load_budget_us`, the
+//! progress counting the bundle's bytes. An asset two groups hold
 //! loads once and goes with the last of them; what each takes is what its
 //! backend holds (`PcRenderer::sprite_bytes`, `WebAudio::clip_bytes`, …),
 //! counted in `Platform::memory`.
 
-use std::cell::RefCell;
 use std::collections::HashMap;
-use std::rc::Rc;
 
-use trino_core::bundle::{Bundle, EntryKind as K};
+use trino_core::bundle::EntryKind as K;
 use trino_core::group::HeapMeter;
 use trino_core::mem::HeapStats;
 use trino_core::{
-    FontId, GroupId, GroupTable, HwTier, MemoryReport, ModelId, MusicId, Renderer, SoundId,
-    SpriteId,
+    FontId, GroupId, LoadState, MemoryReport, ModelId, MusicId, Renderer, SoundId, SpriteId,
 };
 use trino_render_wgpu::PcRenderer;
 
 use crate::assets::TextureTarget;
+use crate::bundles::{Asset, Bundles, Step};
 use crate::{WebAudio, WebPlatform};
-
-/// A download in flight: its bytes (or error) once the browser has them.
-type Slot = Rc<RefCell<Option<Result<Vec<u8>, String>>>>;
-
-enum Download {
-    Pending(Slot),
-    Ready(Rc<[u8]>),
-    Failed(String),
-}
 
 /// The groups' state, kept by [`WebPlatform`].
 pub(crate) struct Groups {
-    pub(crate) table: GroupTable,
-    names: HashMap<u32, String>,
-    /// The pack the groups came with: their bundles sit beside it.
-    pack_url: Option<String>,
-    downloads: HashMap<u32, Download>,
-    current: Option<Cursor>,
+    pub(crate) bundles: Bundles,
     /// What each loaded or loading group holds, and every held asset's
     /// (references, bytes).
     held_by: HashMap<u32, Vec<(K, u32)>>,
@@ -56,31 +41,10 @@ pub(crate) struct Groups {
     meter: HeapMeter,
 }
 
-/// A group being decoded: its bundle and the next entry.
-struct Cursor {
-    group: GroupId,
-    bytes: Rc<[u8]>,
-    next: usize,
-    done: u64,
-    total: u64,
-}
-
-/// One decoded asset, a sprite with its KTX2 file when the bake made one.
-struct Asset {
-    kind: K,
-    id: u32,
-    bytes: Vec<u8>,
-    ktx2: Option<Vec<u8>>,
-}
-
 impl Groups {
     pub(crate) fn new(ram_bytes: u32) -> Self {
         Groups {
-            table: GroupTable::new(),
-            names: HashMap::new(),
-            pack_url: None,
-            downloads: HashMap::new(),
-            current: None,
+            bundles: Bundles::default(),
             held_by: HashMap::new(),
             held: HashMap::new(),
             blobs: HashMap::new(),
@@ -93,55 +57,14 @@ impl Groups {
         }
     }
 
-    /// A group the pack at `pack_url` names (its `Kind::Group` entry).
-    pub(crate) fn add(&mut self, id: u32, name: &str, pack_url: Option<&str>) {
-        if self.table.add(GroupId(id)) {
-            self.names.insert(id, name.to_string());
-        }
-        if let Some(url) = pack_url {
-            self.pack_url = Some(url.to_string());
-        }
-    }
-
-    pub(crate) fn set_pack_url(&mut self, url: &str) {
-        self.pack_url = Some(url.to_string());
-    }
-
-    /// Start `g`'s download unless it has one.
-    pub(crate) fn fetch(&mut self, g: GroupId) {
-        if self.downloads.contains_key(&g.0) {
-            return;
-        }
-        let (Some(name), Some(pack)) = (self.names.get(&g.0), self.pack_url.as_deref()) else {
-            self.downloads
-                .insert(g.0, Download::Failed("no pack URL for its bundle".into()));
-            return;
-        };
-        let url = crate::pack::bundle_url(pack, name);
-        let slot: Slot = Rc::new(RefCell::new(None));
-        let fill = slot.clone();
-        wasm_bindgen_futures::spawn_local(async move {
-            let r = crate::runtime::fetch(&url).await;
-            *fill.borrow_mut() = Some(r);
-        });
-        self.downloads.insert(g.0, Download::Pending(slot));
-    }
-
-    /// `g`'s bundle once downloaded (`None`: still on its way).
-    fn download(&mut self, g: GroupId) -> Option<Result<Rc<[u8]>, String>> {
-        let d = self.downloads.get_mut(&g.0)?;
-        if let Download::Pending(slot) = d {
-            let done = slot.borrow_mut().take()?;
-            *d = match done {
-                Ok(bytes) => Download::Ready(bytes.into()),
-                Err(e) => Download::Failed(e),
-            };
-        }
-        match d {
-            Download::Ready(b) => Some(Ok(b.clone())),
-            Download::Failed(e) => Some(Err(e.clone())),
-            Download::Pending(_) => None,
-        }
+    /// `Platform::load_group`: fetches the bundle when it must.
+    pub(crate) fn load(&mut self, g: GroupId) -> LoadState {
+        self.bundles.load(g, |r| {
+            wasm_bindgen_futures::spawn_local(async move {
+                let answer = crate::runtime::fetch_with(&r.url, r.fresh).await;
+                *r.slot.borrow_mut() = Some(answer);
+            });
+        })
     }
 
     /// What `Platform::memory` reports: the heap (when counted), the
@@ -151,8 +74,8 @@ impl Groups {
         MemoryReport {
             heap_used: used as u32,
             heap_peak: (peak as u32).max(self.meter.peak()),
-            groups_resident: self.table.resident(),
-            groups_loading: self.table.loading(),
+            groups_resident: self.bundles.table.resident(),
+            groups_loading: self.bundles.table.loading(),
             ..self.memory
         }
     }
@@ -179,69 +102,33 @@ pub(crate) fn pump(
             .map_or(0.0, |p| p.now() * 1000.0)
     };
     let groups = &mut platform.groups;
-    while let Some(g) = groups.table.take_free() {
-        if groups.current.as_ref().is_some_and(|c| c.group == g) {
-            groups.current = None;
-        }
-        release(g, renderer, audio, groups);
-    }
-    if groups.table.loading() == 0 {
+    free(renderer, audio, groups);
+    if groups.bundles.table.loading() == 0 {
         return;
     }
     let budget = renderer.caps().load_budget_us as f64;
     let start = now();
-    loop {
-        if groups.current.is_none() {
-            let Some(g) = groups.table.current_load() else {
-                break;
-            };
-            let opened = match groups.download(g) {
-                None => break,
-                Some(r) => r.and_then(|bytes| {
-                    let b = Bundle::parse(&bytes).map_err(|e| e.label().to_string())?;
-                    if b.group() != g.0 {
-                        return Err("the bundle is another group's".into());
-                    }
-                    let total = b.read_total(tier);
-                    Ok(Cursor {
-                        group: g,
-                        bytes,
-                        next: 0,
-                        done: 0,
-                        total,
-                    })
-                }),
-            };
-            match opened {
-                Ok(c) => groups.current = Some(c),
-                Err(e) => {
-                    crate::js::log(&format!("TRINO_ASSETS: group {:08x}: {e}", g.0));
-                    groups.table.finish(g, false);
+    while let Some(step) = groups.bundles.next(tier) {
+        match step {
+            Step::Asset {
+                group,
+                asset,
+                done,
+                total,
+            } => {
+                if let Err(e) = hold(group, asset, renderer, audio, groups, target) {
+                    failed(group, &e);
+                    groups.bundles.fail(group);
+                    free(renderer, audio, groups);
                     continue;
                 }
-            }
-        }
-        let Some(cur) = groups.current.as_mut() else {
-            break;
-        };
-        let g = cur.group;
-        match step(cur, tier) {
-            Ok(Some(asset)) => {
-                let (done, total) = (cur.done, cur.total);
-                if let Err(e) = hold(g, asset, renderer, audio, groups, target) {
-                    fail(g, &e, renderer, audio, groups);
-                    continue;
-                }
-                groups.table.set_progress(g, done, total);
+                groups.bundles.table.set_progress(group, done, total);
                 groups.sample();
             }
-            Ok(None) => {
-                groups.table.finish(g, true);
-                groups.current = None;
-                continue;
-            }
-            Err(e) => {
-                fail(g, &e, renderer, audio, groups);
+            Step::Ready(_) => continue,
+            Step::Failed(group, why) => {
+                failed(group, &why);
+                free(renderer, audio, groups);
                 continue;
             }
         }
@@ -251,69 +138,15 @@ pub(crate) fn pump(
     }
 }
 
-/// `g` failed: it frees what it had loaded.
-fn fail(
-    g: GroupId,
-    why: &str,
-    renderer: &mut PcRenderer,
-    audio: &mut WebAudio,
-    groups: &mut Groups,
-) {
+fn failed(g: GroupId, why: &str) {
     crate::js::log(&format!("TRINO_ASSETS: group {:08x}: {why}", g.0));
-    groups.current = None;
-    groups.table.finish(g, false);
-    let _ = groups.table.take_free();
-    release(g, renderer, audio, groups);
 }
 
-/// Decode the cursor's next asset (a sprite with its variant entries);
-/// `None` when the bundle is through.
-fn step(cur: &mut Cursor, tier: HwTier) -> Result<Option<Asset>, String> {
-    let b = Bundle::parse(&cur.bytes).map_err(|e| e.label().to_string())?;
-    let decode = |e: &trino_core::bundle::Entry| -> Result<Vec<u8>, String> {
-        let stored = b.stored(e).ok_or("an external entry")?;
-        let mut raw = vec![0u8; e.raw as usize];
-        trino_core::bundle::decode(e, stored, &mut raw)
-            .map_err(|err| format!("entry {:08x}: {}", e.id, err.label()))?;
-        if trino_core::bundle::hash(&raw) != e.hash {
-            return Err(format!("entry {:08x}: hash mismatch", e.id));
-        }
-        Ok(raw)
-    };
-    while cur.next < b.len() {
-        let first = b.entry(cur.next);
-        cur.next += 1;
-        if !first.loads_on(tier) {
-            continue;
-        }
-        let bytes = decode(&first)?;
-        cur.done += first.read_bytes() as u64;
-        let mut ktx2 = None;
-        while cur.next < b.len() {
-            let e = b.entry(cur.next);
-            if !matches!(
-                e.kind,
-                K::SpritePreview3ds | K::SpriteBc | K::SpriteKtx2 | K::ModelGraded
-            ) {
-                break;
-            }
-            cur.next += 1;
-            if e.id != first.id || !e.loads_on(tier) {
-                continue;
-            }
-            cur.done += e.read_bytes() as u64;
-            if e.kind == K::SpriteKtx2 {
-                ktx2 = Some(decode(&e)?);
-            }
-        }
-        return Ok(Some(Asset {
-            kind: first.kind,
-            id: first.id,
-            bytes,
-            ktx2,
-        }));
+/// Free what the groups unloaded, cancelled or failed since had loaded.
+fn free(renderer: &mut PcRenderer, audio: &mut WebAudio, groups: &mut Groups) {
+    while let Some(g) = groups.bundles.take_free() {
+        release(g, renderer, audio, groups);
     }
-    Ok(None)
 }
 
 /// `g` holds `asset`: uploaded now, or one more reference to what another

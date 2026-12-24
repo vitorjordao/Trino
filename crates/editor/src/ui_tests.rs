@@ -3230,6 +3230,30 @@ fn linear_light_panel_lights_the_view_and_saves() {
     h.run_steps(4);
     let back = h.state().doc.scene.environment.linear_light.unwrap();
     assert!(back.enabled, "undo");
+    // Surfaces mirror a red sky once the scene has one.
+    let plain = h.state().scene_view.pixels();
+    let env = &mut h.state_mut().doc.scene.environment;
+    let l = env.linear_light.as_mut().unwrap();
+    l.reflection = 1.0;
+    h.run_steps(4);
+    pick(&mut h, "Linear surroundings", "Its own colors");
+    let l = h.state().doc.scene.environment.linear_light.unwrap();
+    assert!(matches!(
+        l.surroundings,
+        trino_scene::LinearSurroundingsDef::Gradient { .. }
+    ));
+    let env = &mut h.state_mut().doc.scene.environment;
+    env.linear_light.as_mut().unwrap().surroundings =
+        trino_scene::LinearSurroundingsDef::Gradient {
+            sky: [255, 0, 0],
+            horizon: [255, 0, 0],
+            ground: [255, 0, 0],
+            intensity: 4.0,
+        };
+    h.run_steps(4);
+    let red = |p: &[u8]| p.iter().step_by(4).map(|v| *v as u64).sum::<u64>();
+    let mirrored = h.state().scene_view.pixels();
+    assert!(red(&mirrored) > red(&plain), "the view mirrors it");
 }
 
 /// Ambient occlusion from the editor: the scene's screen-space AO panel
@@ -3781,6 +3805,22 @@ fn texture_inspector_formats_quality_and_errors() {
     let pc = report(h.state(), Platform::Pc).unwrap().unwrap();
     assert!(pc.psnr.unwrap() >= 40.0, "{pc:?}");
     assert_eq!(pc.threshold, Some(40.0));
+
+    // The mipmap chain, from its combo: both keys at once, read back, and
+    // the default leaves the manifest.
+    let chain = |a: &App| a.textures.current.as_ref()?.1.mipmaps?;
+    use trino_core::mip::MipAlpha;
+    for (item, want) in [
+        ("mipmaps, alpha is data", Some(MipAlpha::Data)),
+        ("mipmaps, alpha is opacity", Some(MipAlpha::Opacity)),
+        ("no mipmaps", None),
+    ] {
+        pick(&mut h, "Texture mipmaps", item);
+        let m = trino_asset_pipeline::Manifest::load("assets/manifest.toml".as_ref()).unwrap();
+        assert_eq!(m.sprites["selftest_photo"].chain(), want, "{item}");
+        wait_for(&mut h, "the chain to apply", |a| chain(a) == want);
+        h.run_steps(2);
+    }
 
     // A min_psnr the declared ETC1 misses: the bake's error, in the panel
     // and the Console.

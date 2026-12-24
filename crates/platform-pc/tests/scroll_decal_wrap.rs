@@ -27,6 +27,9 @@ const WIDE: ModelId = ModelId(0x1875);
 const TILES: SpriteId = SpriteId(0x1876);
 const GLASS: SpriteId = SpriteId(0x1877);
 const EDGES: SpriteId = SpriteId(0x1878);
+/// All white. Its id is past [`GLASS`]'s: a batch draws its opaque triangles
+/// by texture, so a glass taken for opaque goes before a wall of this one.
+const PLAIN: SpriteId = SpriteId(0x1879);
 const W: u32 = 320;
 const H: u32 = 180;
 
@@ -128,6 +131,7 @@ fn upload(r: &mut PcRenderer) {
         })
         .collect();
     r.upload_sprite(EDGES, 16, 16, &edges);
+    r.upload_sprite(PLAIN, 8, 8, &[255; 256]);
 }
 
 const SUN: Light = Light {
@@ -346,6 +350,270 @@ fn a_scrolled_draw_is_the_frame_of_coordinates_baked_that_far() {
     }
 }
 
+/// Every texture of a material goes on where it was when the base's repeat
+/// starts again: layers at a broken scale, turned, a control wider than a
+/// repeat, the untiled second sample. A step of 1/4096 of a repeat may not
+/// move a color more across the turn than in the middle, on either path,
+/// seconds or hours in.
+#[test]
+fn no_material_jumps_where_a_repeat_ends() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    // A soft texture that repeats without a seam: what moves is the scroll.
+    let soft: Vec<u8> = (0..4096u32)
+        .flat_map(|i| {
+            let turn = |v: u32| v as f32 / 64.0 * core::f32::consts::TAU;
+            let (x, y) = (turn(i % 64), turn(i / 64));
+            [x.sin(), y.cos(), (x + y).sin(), (x - y).cos()].map(|v| (128.0 + 120.0 * v) as u8)
+        })
+        .collect();
+    const SOFT: SpriteId = SpriteId(0x1879);
+    const WAVES: SpriteId = SpriteId(0x187A);
+    let opaque: Vec<u8> = soft
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|c| [c[0], c[1], c[2], 255])
+        .collect();
+    r.upload_sprite(SOFT, 64, 64, &opaque);
+    r.upload_sprite(WAVES, 64, 64, &soft);
+    let layer = |scale| SurfaceLayer::new(WAVES, scale, LayerBlend::Overlay);
+    let bare = SurfaceLayers::new(SurfaceLayers::NO_MASK, 1.0);
+    let height = LayerBlend::Height { sharpness: 60 };
+    let sets = [
+        ("layer x3", bare.with(0, layer(3.0))),
+        ("layer x2.5", bare.with(0, layer(2.5))),
+        ("turned layer", bare.with(0, layer(1.0).turned(0.13))),
+        (
+            "control over 4",
+            SurfaceLayers::new(WAVES, 4.0).with(1, SurfaceLayer::new(WAVES, 1.0, height)),
+        ),
+        ("untiled", SurfaceLayers::new(WAVES, 7.0).untiled()),
+        (
+            "all of it",
+            SurfaceLayers::new(WAVES, 5.5)
+                .with(0, SurfaceLayer::new(WAVES, 0.37, height).turned(0.4))
+                .with(1, layer(1.7))
+                .with(2, SurfaceLayer::new(WAVES, 2.2, LayerBlend::Multiply))
+                .untiled()
+                .with_relief(15),
+        ),
+    ];
+    let base = ModelParams {
+        texture: Some(SOFT),
+        filter: TexFilter::Bilinear,
+        ..ModelParams::DEFAULT
+    };
+    let mut materials = vec![
+        ("plain", base),
+        (
+            "detail",
+            ModelParams {
+                detail: Some(DetailTexture::new(SOFT, 2)),
+                ..base
+            },
+        ),
+    ];
+    for (name, set) in &sets {
+        let layers = r.surface_layers(set);
+        materials.push((name, ModelParams { layers, ..base }));
+    }
+    println!("material, path: the most a color moves mid-repeat / where it ends");
+    for (name, p) in &materials {
+        for (hw, path) in [(true, "gpu"), (false, "cpu")] {
+            r.set_hw_tnl(hw);
+            let mut frame = |model, scroll, t: Option<f32>| {
+                begin(&mut r, &SUN);
+                if let Some(t) = t {
+                    r.set_water(t, &[]);
+                }
+                let uv_scroll = scroll;
+                let p = ModelParams { uv_scroll, ..*p };
+                r.draw_model_matrix(model, &at(0.0, 0.0), Material::VertexLit, &p);
+                finish(&mut r)
+            };
+            // (Rate, a step of 1/4096 repeat, the seconds of a repeat's end.)
+            // An `f32` clock steps by 1/1024 s three hours in: a quarter of
+            // a repeat a second takes that step to 1/4096 there too.
+            for (rate, step, end) in [
+                ([256, 0], 1.0 / 1024.0, 4.0f32),
+                ([0, -256], 1.0 / 1024.0, 12.0),
+                ([256, 256], 1.0 / 1024.0, 10800.0),
+                ([8192, -4096], 1.0 / 32768.0, 101.0),
+            ] {
+                let scroll = UvScroll(rate);
+                let mut step_at = |t: f32| {
+                    assert!(t - step < t);
+                    let (a, b) = (
+                        frame(CARD, scroll, Some(t - step)),
+                        frame(CARD, scroll, Some(t)),
+                    );
+                    worst(&a, &b).0
+                };
+                assert_eq!(scroll.offset(end), [0, 0], "a repeat ends at {end} s");
+                let half = 512.0 / rate[0].max(-rate[1]) as f32;
+                let mid = [0.5, 1.0, 1.5].map(|k| step_at(end + half * k * 0.9));
+                let mid = mid.into_iter().max().unwrap();
+                let turn = step_at(end);
+                println!("{name}, {path}, {rate:?} at {end} s: {mid} / {turn}");
+                assert!(turn <= mid.max(3) + 1, "{name}, {path}: {turn}, {mid} mid");
+                assert!(mid < 12, "{name}, {path}: {mid}: the step is a small one");
+            }
+            // And it is the picture of coordinates baked that far, whole
+            // repeats and all (what the scroll means), not only a smooth one.
+            r.upload_mesh(
+                MARK,
+                sheet(Vec3::ZERO, [X, Y], 1.0, 4, Vec2::new(3.375, -2.75), 2.0),
+            );
+            let mut frame = |model, scroll, t| {
+                begin(&mut r, &SUN);
+                r.set_water(t, &[]);
+                let uv_scroll = scroll;
+                let p = ModelParams { uv_scroll, ..*p };
+                r.draw_model_matrix(model, &at(0.0, 0.0), Material::VertexLit, &p);
+                finish(&mut r)
+            };
+            let far = frame(MARK, UvScroll::NONE, 0.0);
+            let moved = frame(CARD, UvScroll([3456, -2816]), 1.0);
+            let d = worst(&far, &moved).0;
+            assert!(d <= 2, "{name}, {path}: {d} from the baked coordinates");
+        }
+    }
+}
+
+/// Two clocks in one frame, copies, and the frame after: each draw's layers
+/// follow its own clock.
+#[test]
+fn draws_of_one_material_keep_their_own_clocks() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    static SET: SurfaceLayers = SurfaceLayers::new(SurfaceLayers::NO_MASK, 1.0)
+        .with(0, SurfaceLayer::new(GLASS, 2.5, LayerBlend::Multiply));
+    let p = ModelParams {
+        texture: Some(TILES),
+        filter: TexFilter::Bilinear,
+        uv_scroll: UvScroll::new(1.0, 0.0),
+        layers: r.surface_layers(&SET),
+        ..ModelParams::DEFAULT
+    };
+    let (a, b) = (at(-0.8, 0.0), at(0.8, 0.0));
+    let half = |img: &[u8], right: bool| -> Vec<u8> {
+        let rows = img.as_chunks::<{ W as usize * 4 }>().0.iter();
+        rows.flat_map(|row| {
+            let (l, r) = row.split_at(W as usize * 2);
+            if right { r } else { l }.to_vec()
+        })
+        .collect()
+    };
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let mut frame = |draws: &[(f32, &Mat34)], copies: bool| {
+            begin(&mut r, &SUN);
+            for (t, m) in draws {
+                r.set_water(*t, &[]);
+                if copies {
+                    r.draw_model_instances(CARD, &[Instance::new(**m)], &p);
+                } else {
+                    r.draw_model_matrix(CARD, m, Material::VertexLit, &p);
+                }
+            }
+            finish(&mut r)
+        };
+        let left = half(&frame(&[(1.25, &a)], false), false);
+        let right = half(&frame(&[(2.25, &b)], false), true);
+        assert_ne!(
+            left,
+            half(&frame(&[(2.25, &a)], false), false),
+            "a layer ×2.5"
+        );
+        for copies in [false, true] {
+            for _ in 0..2 {
+                let both = frame(&[(1.25, &a), (2.25, &b)], copies);
+                assert!(half(&both, false) == left, "hw {hw}, copies {copies}");
+                assert!(half(&both, true) == right, "hw {hw}, copies {copies}");
+            }
+        }
+    }
+}
+
+/// A texture with alpha blends whether it repeats or stops at its edges:
+/// inside its edges the two are one picture, what is behind it shows, and it
+/// hides nothing drawn after it.
+#[test]
+fn clamped_glass_blends_like_repeating_glass() {
+    let _g = gpu();
+    for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
+        let Some(mut r) = headless(profile) else {
+            return;
+        };
+        // Coordinates two texels inside: the wrap decides nothing.
+        r.upload_mesh(
+            MARK,
+            sheet(Vec3::ZERO, [X, Y], 1.0, 4, Vec2::new(0.125, 0.125), 0.75),
+        );
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            for filter in [TexFilter::Point, TexFilter::Bilinear] {
+                let mut frame = |flags, behind: Option<Color>| {
+                    begin(&mut r, &SUN);
+                    let glass = ModelParams {
+                        shading: Shading::Unlit,
+                        texture: Some(GLASS),
+                        filter,
+                        flags,
+                        ..ModelParams::DEFAULT
+                    };
+                    // The glass first: drawn as opaque it would write its
+                    // depth over what comes next.
+                    r.draw_model_matrix(MARK, &at(0.0, 0.0), Material::VertexLit, &glass);
+                    if let Some(tint) = behind {
+                        let wall = ModelParams {
+                            tint,
+                            shading: Shading::Unlit,
+                            texture: Some(PLAIN),
+                            ..ModelParams::DEFAULT
+                        };
+                        let back = Mat34::from_rotation_scale_translation(
+                            Vec3::ZERO,
+                            Vec3::new(4.0, 4.0, 1.0),
+                            Vec3::new(0.0, 0.0, 1.0),
+                        );
+                        r.draw_model_matrix(CARD, &back, Material::VertexLit, &wall);
+                    }
+                    finish(&mut r)
+                };
+                let what = format!("{profile:?} {filter:?} hw {hw}");
+                let red = Some(Color::rgb(255, 0, 0));
+                let clamped = frame(DrawFlags::CLAMP, red);
+                assert_eq!(
+                    worst(&clamped, &frame(DrawFlags::NONE, red)),
+                    (0, 0),
+                    "{what}"
+                );
+                // The N64 look keeps one bit of a texture's alpha: a texel
+                // covers or it doesn't.
+                let (w, h) = match profile {
+                    SimProfile::Native => (W, H),
+                    SimProfile::N64 => continue,
+                    _ => (400, 240),
+                };
+                let other = frame(DrawFlags::CLAMP, Some(Color::rgb(0, 0, 255)));
+                let i = ((h / 2 * w + w / 2) * 4) as usize;
+                assert!(
+                    clamped[i] > other[i] + 30 && other[i + 2] > clamped[i + 2] + 30,
+                    "{what}: the wall shows through: {:?} {:?}",
+                    &clamped[i..i + 3],
+                    &other[i..i + 3]
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn a_clock_with_nothing_scrolling_changes_no_byte() {
     let _g = gpu();
@@ -527,6 +795,73 @@ fn a_coplanar_decal_keeps_every_pixel_at_1_10_and_50_m() {
         println!("{profile:?} {size:?}: {fought} pixels lost without the flag");
         assert!(fought > 1000, "{profile:?}: the scene does fight");
     }
+}
+
+/// A wall a hair off facing the camera: its slope moves a decal by less than
+/// a step of the depth buffer, so the fixed steps alone hold the mark over
+/// what the two meshes' corners round apart.
+#[test]
+fn a_decal_on_a_wall_that_nearly_faces_the_camera_keeps_every_pixel() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let unlit = |tint, flags| ModelParams {
+        shading: Shading::Unlit,
+        texture: Some(PLAIN),
+        double_sided: true,
+        tint,
+        flags,
+        ..ModelParams::DEFAULT
+    };
+    r.upload_mesh(SURFACE, sheet(Vec3::ZERO, [X, Y], 7.0, 3, Vec2::ZERO, 1.0));
+    let (s, c) = 0.41f32.sin_cos();
+    let turned = [X * c + Y * s, Y * c - X * s];
+    r.upload_mesh(MARK, sheet(Vec3::ZERO, turned, 1.0, 1, Vec2::ZERO, 1.0));
+    let mut fought = 0;
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        for d in [3.0f32, 10.0, 30.0] {
+            for tilt in [0.0005f32, 0.002, 0.005, 0.01] {
+                let m = Mat34::from_rotation_scale_translation(
+                    Vec3::new(tilt, tilt * 0.7, 0.0),
+                    Vec3::ONE * (d * 0.3),
+                    Vec3::new(0.013, 0.021, d),
+                );
+                let mut frame = |under: bool, flags| {
+                    r.begin_frame(Color::BLACK);
+                    r.set_camera(&Camera3 {
+                        eye: Vec3::ZERO,
+                        target: Z,
+                        fov_y: 60f32.to_radians(),
+                        ..Camera3::DEFAULT
+                    });
+                    let mark = unlit(Color::rgb(255, 30, 30), flags);
+                    r.draw_model_matrix(MARK, &m, Material::VertexLit, &mark);
+                    if under {
+                        let white = unlit(Color::WHITE, DrawFlags::NONE);
+                        r.draw_model_matrix(SURFACE, &m, Material::VertexLit, &white);
+                    }
+                    finish(&mut r)
+                };
+                let alone = frame(false, DrawFlags::DECAL);
+                let (over, plain) = (frame(true, DrawFlags::DECAL), frame(true, DrawFlags::NONE));
+                let lost = |img: &[u8]| {
+                    let r = red(img);
+                    alone
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .zip(&r)
+                        .filter(|(c, r)| c[0] > 210 && !**r)
+                        .count()
+                };
+                assert_eq!(lost(&over), 0, "hw {hw} {d} m, tilt {tilt}");
+                fought += lost(&plain);
+            }
+        }
+    }
+    assert!(fought > 1000, "the scene does fight: {fought}");
 }
 
 #[test]

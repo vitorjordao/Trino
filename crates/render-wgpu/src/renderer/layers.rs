@@ -18,9 +18,16 @@ pub(super) struct LayerUniform {
     /// Per slot: UV scale, the turn's cosine and sine, the blend's code
     /// (0 = empty).
     a: [[f32; 4]; MAX_LAYERS],
-    /// Per slot: the height blend's sharpness.
+    /// Per slot: the height blend's sharpness, then what the slot adds to
+    /// its coordinates ([`scrolled`](Self::scrolled)).
     b: [[f32; 4]; MAX_LAYERS],
+    /// The same for the control (x, y) and the untiled base sample (z, w).
+    shift: [f32; 4],
 }
+
+/// `layered`'s turn of the untiled base sample (cosine, sine), as
+/// `layers.wgsl` writes it.
+const UNTILE_COS_SIN: [f32; 2] = [-0.6895405, 0.7242471];
 
 impl LayerUniform {
     /// Bytes of the uniform (the bind group layout's minimum size).
@@ -31,6 +38,7 @@ impl LayerUniform {
         head: [0.0; 4],
         a: [[0.0; 4]; MAX_LAYERS],
         b: [[0.0; 4]; MAX_LAYERS],
+        shift: [0.0; 4],
     };
 
     /// The uniform of `layers`; a slot whose sprite isn't `loaded` is
@@ -60,6 +68,33 @@ impl LayerUniform {
         u
     }
 
+    /// The uniform of a draw whose texture has scrolled by `repeats` whole
+    /// repeats more than its coordinates say (`UvScroll::repeats`: the
+    /// coordinates carry the fraction alone, to keep their precision). A
+    /// whole repeat of the base is no whole repeat of a texture at another
+    /// scale or turned, so each one gets what that is in its own
+    /// coordinates, whole repeats of its own dropped: it goes on where it
+    /// was when the base's fraction starts again.
+    pub(super) fn scrolled(mut self, repeats: [i64; 2]) -> LayerUniform {
+        // In f64, by the very factors the shader multiplies by: good to a
+        // millionth of a repeat after days at the fastest scroll.
+        let shift = |scale: f32, cos: f32, sin: f32| -> [f32; 2] {
+            let [u, v] = repeats.map(|n| n as f64 * scale as f64);
+            let (c, s) = (cos as f64, sin as f64);
+            [c * u - s * v, s * u + c * v].map(|x| (x - x.floor()) as f32)
+        };
+        for (a, b) in self.a.iter().zip(&mut self.b) {
+            [b[1], b[2]] = shift(a[0], a[1], a[2]);
+        }
+        let [c, s] = UNTILE_COS_SIN;
+        let (mask, base) = (
+            shift(self.head[1], 1.0, 0.0),
+            shift(trino_core::layers::UNTILE_SCALE, c, s),
+        );
+        self.shift = [mask[0], mask[1], base[0], base[1]];
+        self
+    }
+
     /// A uniform buffer holding it.
     pub(super) fn buffer(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> wgpu::Buffer {
         let buf = device.create_buffer(&wgpu::BufferDescriptor {
@@ -73,6 +108,70 @@ impl LayerUniform {
     }
 }
 
+/// The whole repeats scrolling draws with layers have moved by this frame
+/// ([`LayerUniform::scrolled`]): a `batch::TexKey` holds a slot (index + 1)
+/// here. A slot no draw of this frame took serves the next that needs one,
+/// so the table is as long as the most kinds of them in one frame.
+#[derive(Default)]
+pub(super) struct LayerPhases(Vec<Phase>);
+
+struct Phase {
+    layers: u16,
+    repeats: [i64; 2],
+    used: bool,
+}
+
+impl LayerPhases {
+    pub(super) fn begin_frame(&mut self) {
+        for p in &mut self.0 {
+            p.used = false;
+        }
+    }
+
+    /// The slot of a draw of the layers `params` name at `time` (0: its
+    /// layers need no shift).
+    pub(super) fn slot(&mut self, params: &trino_core::ModelParams, time: f32) -> u16 {
+        if params.layers.is_none() || params.uv_scroll.is_none() || params.water.is_some() {
+            return 0;
+        }
+        let (layers, repeats) = (params.layers.0, params.uv_scroll.repeats(time));
+        if repeats == [0, 0] {
+            return 0;
+        }
+        // The one that has it, else a free one of the same layers (its bind
+        // groups are theirs), else a new one.
+        let same = |p: &Phase| p.layers == layers && p.repeats == repeats;
+        let at = match self.0.iter().position(same) {
+            Some(i) => i,
+            None => {
+                let free = |p: &Phase| p.layers == layers && !p.used;
+                self.0.iter().position(free).unwrap_or(self.0.len())
+            }
+        };
+        if at >= u16::MAX as usize {
+            return 0;
+        }
+        let phase = Phase {
+            layers,
+            repeats,
+            used: true,
+        };
+        match self.0.get_mut(at) {
+            Some(p) => *p = phase,
+            None => self.0.push(phase),
+        }
+        at as u16 + 1
+    }
+
+    /// The repeats slot `slot` stands for.
+    pub(super) fn repeats(&self, slot: u16) -> [i64; 2] {
+        (slot as usize)
+            .checked_sub(1)
+            .and_then(|i| self.0.get(i))
+            .map_or([0, 0], |p| p.repeats)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -80,9 +179,9 @@ mod tests {
 
     #[test]
     fn the_uniform_matches_the_shader_layout() {
-        // head + three `a` rows + three `b` rows, 16 bytes each (WGSL's
-        // uniform arrays of vec4 have a 16-byte stride).
-        assert_eq!(LayerUniform::SIZE, 7 * 16);
+        // head + three `a` rows + three `b` rows + the shifts, 16 bytes each
+        // (WGSL's uniform arrays of vec4 have a 16-byte stride).
+        assert_eq!(LayerUniform::SIZE, 8 * 16);
         let l = SurfaceLayers::new(SpriteId(1), 8.0)
             .with(
                 1,
@@ -109,5 +208,71 @@ mod tests {
         assert_eq!(on.head, [2.0, 0.125, 0.02, 1.0]);
         let painted = LayerUniform::of(&SurfaceLayers::painted().untiled(), |_| true);
         assert_eq!(painted.head, [2.0, 1.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn every_layer_goes_on_where_the_base_starts_again() {
+        let l = SurfaceLayers::new(SpriteId(1), 4.0)
+            .with(0, SurfaceLayer::new(SpriteId(2), 2.5, LayerBlend::Overlay))
+            .with(
+                1,
+                SurfaceLayer::new(SpriteId(3), 1.7, LayerBlend::Multiply).turned(0.13),
+            )
+            .untiled();
+        let u = LayerUniform::of(&l, |_| true);
+        assert_eq!(u.scrolled([0, 0]), u, "nothing scrolled, nothing added");
+        // The shader's untiled sample is the core's.
+        let uv = trino_core::Vec2::new(0.3, 0.8);
+        let want = SurfaceLayers::untile_uv(uv);
+        let ([c, s], k) = (UNTILE_COS_SIN, trino_core::layers::UNTILE_SCALE);
+        let got = [
+            k * (c * uv.x - s * uv.y) + 0.5,
+            k * (s * uv.x + c * uv.y) + 0.25,
+        ];
+        assert!((got[0] - want.x).abs() < 1e-3 && (got[1] - want.y).abs() < 1e-3);
+        // Near a repeat's end and just past it, after a while and after
+        // days of the fastest scroll: the same place in every texture.
+        for n in [1i64, 7, 1_000, 40_000_000] {
+            let at = |repeats: i64, uv: f32| {
+                let u = u.scrolled([repeats, -repeats]);
+                let turn = |scale: f32, c: f32, s: f32, add: [f32; 2]| {
+                    let (x, y) = (uv * scale, (0.25 - uv) * scale);
+                    [c * x - s * y + add[0], s * x + c * y + add[1]]
+                };
+                [
+                    turn(u.a[0][0], u.a[0][1], u.a[0][2], [u.b[0][1], u.b[0][2]]),
+                    turn(u.a[1][0], u.a[1][1], u.a[1][2], [u.b[1][1], u.b[1][2]]),
+                    turn(u.head[1], 1.0, 0.0, [u.shift[0], u.shift[1]]),
+                    turn(k, c, s, [u.shift[2], u.shift[3]]),
+                ]
+            };
+            for (i, (a, b)) in at(n - 1, 1.0).iter().zip(at(n, 0.0)).enumerate() {
+                for (a, b) in a.iter().zip(b) {
+                    let d = a - b - (a - b).round();
+                    assert!(d.abs() < 2e-5, "texture {i} jumps {d} at repeat {n}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_slot_is_one_frames_and_serves_the_next() {
+        let draw = |rate: f32| trino_core::ModelParams {
+            layers: trino_core::LayersId(3),
+            uv_scroll: trino_core::UvScroll::new(rate, 0.0),
+            ..trino_core::ModelParams::DEFAULT
+        };
+        let mut p = LayerPhases::default();
+        assert_eq!(p.slot(&trino_core::ModelParams::DEFAULT, 9.0), 0);
+        assert_eq!(p.slot(&draw(1.0), 0.5), 0, "not a whole repeat yet");
+        assert_eq!((p.slot(&draw(1.0), 9.5), p.slot(&draw(2.0), 9.5)), (1, 2));
+        assert_eq!(p.slot(&draw(1.0), 9.75), 1, "the same repeat");
+        assert_eq!(p.slot(&draw(1.0), 20.0), 3, "another clock, same frame");
+        assert_eq!((p.repeats(1), p.repeats(3)), ([9, 0], [20, 0]));
+        for f in 0..100 {
+            p.begin_frame();
+            assert!(p.slot(&draw(1.0), 30.0 + f as f32) <= 3);
+        }
+        assert_eq!(p.repeats(0), [0, 0]);
     }
 }

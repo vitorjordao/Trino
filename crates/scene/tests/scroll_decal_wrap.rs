@@ -2,6 +2,7 @@
 //! file to the draw: RON, the library's check, the exported code, the TSCN
 //! of a node's own params and of its submesh surfaces.
 
+use trino_core::scene::{TSCN_SURFACES_VERSION, TSCN_TEXTURE_VERSION};
 use trino_core::{BakedScene, DrawFlags, UvScroll};
 use trino_scene::{
     Entity, Library, MaterialDef, ModelComponent, Scene, WaterDef, WrapDef, bake, codegen, resolve,
@@ -61,7 +62,21 @@ fn what_the_engine_cannot_do_is_a_problem_of_the_file() {
         let p = def.problems();
         assert!(p.iter().any(|p| p.contains("uv_scroll")), "{bad:?}: {p:?}");
     }
-    assert!(belt().problems().is_empty());
+    // A picture that stops at its edges and moves runs off its quad.
+    let p = belt().problems();
+    assert!(p.len() == 1 && p[0].contains("Clamp"), "{p:?}");
+    for fine in [
+        MaterialDef {
+            uv_scroll: (0.0, 0.0),
+            ..belt()
+        },
+        MaterialDef {
+            wrap: WrapDef::Repeat,
+            ..belt()
+        },
+    ] {
+        assert!(fine.problems().is_empty(), "{:?}", fine.problems());
+    }
     let river = MaterialDef {
         water: Some(WaterDef::default()),
         ..belt()
@@ -115,23 +130,59 @@ fn the_baked_scene_hands_them_to_the_node_and_its_surfaces() {
 }
 
 #[test]
-fn a_scene_without_them_bakes_the_bytes_and_version_it_did() {
+fn a_scene_with_any_is_one_an_older_reader_refuses() {
     let off = MaterialDef {
         uv_scroll: (0.0, 0.0),
         wrap: WrapDef::Repeat,
         decal: false,
         ..belt()
     };
-    let bake = |m| {
-        let (s, lib) = scene(m);
-        bake::to_tscn(&s, &lib).0
+    let version = |b: &[u8]| u16::from_le_bytes([b[4], b[5]]);
+    // What it was without them: `tscn_ladder.rs` and the goldens hold the
+    // bytes of each lower version.
+    let (s, lib) = scene(off.clone());
+    let before = bake::to_tscn(&s, &lib).0;
+    assert_eq!(version(&before), TSCN_SURFACES_VERSION);
+    let decal = MaterialDef {
+        decal: true,
+        ..off.clone()
     };
-    let (a, b) = (bake(off), bake(belt()));
-    assert_eq!((a.len(), &a[..8]), (b.len(), &b[..8]), "version and size");
-    // Two bytes of the node's flags, its water block's first word, and one
-    // byte of its surface.
-    let moved = a.iter().zip(&b).filter(|(x, y)| x != y).count();
-    assert!((4..=7).contains(&moved), "{moved}");
+    let clamp = MaterialDef {
+        wrap: WrapDef::Clamp,
+        ..off.clone()
+    };
+    let scroll = MaterialDef {
+        uv_scroll: (0.0, 0.25),
+        ..off
+    };
+    // On a node alone, and on a submesh's surface alone, which cannot scroll.
+    for (material, surface) in [(decal, true), (clamp, true), (scroll, false)] {
+        let (both, lib) = scene(material);
+        assert_eq!(bake::to_tscn(&both, &lib).0.len(), before.len());
+        for (kept, new) in [(0, true), (1, surface)] {
+            let mut s = both.clone();
+            s.entities.remove(1 - kept);
+            let v = version(&bake::to_tscn(&s, &lib).0);
+            assert_eq!(v == TSCN_TEXTURE_VERSION, new, "entity {kept}: v{v}");
+        }
+    }
+}
+
+/// `TRINO_WRITE_SEED=<dir>` writes the fuzz seed `tscn` starts from for v14:
+/// `fuzz/seeds/tscn/texture_v14`.
+#[test]
+fn the_fuzz_seed_is_a_v14_scene() {
+    let (s, lib) = scene(belt());
+    let blob = bake::to_tscn(&s, &lib).0;
+    if let Ok(dir) = std::env::var("TRINO_WRITE_SEED") {
+        std::fs::write(std::path::Path::new(&dir).join("texture_v14"), &blob).unwrap();
+        return;
+    }
+    let seed = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fuzz/seeds/tscn/texture_v14"
+    );
+    assert!(std::fs::read(seed).unwrap() == blob, "{seed} is stale");
 }
 
 #[test]

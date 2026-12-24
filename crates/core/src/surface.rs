@@ -135,22 +135,36 @@ impl UvScroll {
     /// 1/65536 of a repeat, whole repeats dropped: the one place it is
     /// computed, so that every path and backend shifts by the same amount.
     /// Exact for a time in whole 1/65536 s; integers, so it does not drift
-    /// or lose steps as the clock grows.
+    /// as the clock grows. What the clock itself loses is the game's: an
+    /// `f32` of seconds steps by 1 ms past 2.3 hours and by 2 ms past 4.6.
+    ///
+    /// Dropping whole repeats is invisible in a texture that repeats once a
+    /// repeat. What samples the same coordinates at another scale or turned
+    /// (the surface layers) adds its share of [`repeats`](Self::repeats).
+    #[inline(never)]
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn offset(self, time: f32) -> [u16; 2] {
-        if self.is_none() || !time.is_finite() {
-            return [0, 0];
-        }
-        // Seconds and the rest apart: 32768 repeats a step keep 64 bits far
-        // from full for any clock a game reaches.
+        // The low 26 bits of rate × time hold it, and those are the product
+        // of the low bits: no 64-bit arithmetic, which the N64 calls out
+        // for. (Whole seconds and the rest are exact in an `f32`.)
+        let whole = time as i32;
+        let rest = ((time - whole as f32) * 65536.0) as i32;
+        let ticks = (whole << 16).wrapping_add(rest);
+        let on = |s: i16| ((s as i32).wrapping_mul(ticks) as u32 >> 10) as u16;
+        [on(self.0[0]), on(self.0[1])]
+    }
+
+    /// The whole repeats [`offset`](Self::offset) dropped at `time`: the
+    /// two together are all the scroll has added.
+    pub fn repeats(self, time: f32) -> [i64; 2] {
         let ticks = (time as f64 * 65536.0) as i64;
-        self.0
-            .map(|s| ((s as i64).wrapping_mul(ticks) >> 10) as u16)
+        self.0.map(|s| (s as i64).wrapping_mul(ticks) >> 26)
     }
 }
 
 /// [`UvScroll::offset`] in repeats, as a vertex adds it.
 pub fn uv_shift(offset: [u16; 2]) -> [f32; 2] {
-    offset.map(|o| o as f32 / 65536.0)
+    [offset[0] as f32 / 65536.0, offset[1] as f32 / 65536.0]
 }
 
 /// Marks of a draw that are a yes or no ([`crate::ModelParams::flags`]).
@@ -250,6 +264,7 @@ fn snap_depth(caps: &Caps, t: &ScreenTri) -> f32 {
 /// depth toward the camera. Nothing for a draw with neither, or for water,
 /// which flows by itself.
 #[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn place(caps: &Caps, params: &ModelParams, offset: [u16; 2], tris: &mut [ScreenTri]) {
     if params.water.is_some() {
         return;
@@ -266,7 +281,10 @@ pub fn place(caps: &Caps, params: &ModelParams, offset: [u16; 2], tris: &mut [Sc
     if params.flags.decal() {
         for t in tris.iter_mut() {
             let slope = snap_depth(caps, t);
-            t.z = t.z.map(|z| decal_z(caps, z, slope));
+            // A loop, not `map`: that is another function in the image.
+            for z in &mut t.z {
+                *z = decal_z(caps, *z, slope);
+            }
         }
     }
 }

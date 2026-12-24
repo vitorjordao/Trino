@@ -67,6 +67,12 @@ pub fn heap_top_free() -> u32 {
     unsafe { ffi::trino_heap_top_free() }
 }
 
+/// The least the heap ever had left at its end since boot, in the middle of
+/// a step included: how much more code or data the image could have held.
+pub fn heap_low() -> u32 {
+    unsafe { ffi::trino_heap_low() }
+}
+
 /// Monotonic microseconds (wraps every ~71 minutes; diff arithmetic only).
 /// The FPU's control word (FCR31): how this CPU treats subnormals and
 /// NaNs (issue #67, logged by the `replay` self-test step).

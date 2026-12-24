@@ -376,8 +376,10 @@ A metal without `gloss` is only darker.
   even with no water in it. It moves the whole draw: a submesh's material cannot scroll alone.
 - **A decal is two triangles in the surface's own plane**, not lifted. It hides whatever is
   thinner than its shift in front of it (5 cm at 1 m and 80 cm at 10 m on the N64, 2 cm on the
-  PC), and it leaves the RSP and the PICA200 for the CPU T&L: keep it small.
-- **Clamp** a picture that fills its quad; UVs past 0..1 then smear its edge texel.
+  PC), and it leaves the RSP and the PICA200 for the CPU T&L: about 0.47 ms each on the N64, so
+  keep to 8 in view at 60 fps, 16 at 30; marks that share a texture go in one mesh (ADR 0066 §3).
+- **Clamp** a picture that fills its quad; UVs past 0..1 then smear its edge texel. Not with
+  `uv_scroll` (`scene check` says so).
 
 **Water** (ADR 0015): add `water: Some((flow_speed: (0.0, -0.3), detail_flow: (0.04, -0.55),
 wave_amplitude: 0.04, wave_frequency: 0.55, ripple_responsiveness: 1.0))` (every field

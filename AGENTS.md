@@ -629,8 +629,10 @@ since #122.
   path adds the same integer `UvScroll::offset(time)`; a decal moves toward the camera by the
   target's depth steps plus its slope (`surface::decal_z`), and leaves the RSP and the PICA200.
   A new CPU draw path calls `surface::place`; a new texture path honours `TexBind::wrap`. The
-  scroll is the whole draw's (not in `SubmeshSurface`); water ignores all three. TSCN keeps its
-  versions. Tests: `crates/{core,scene,platform-pc}/tests/scroll_decal_wrap.rs`.
+  scroll is the whole draw's (not in `SubmeshSurface`); water ignores all three. A scene
+  with any of them bakes as TSCN v14. What samples the same coordinates at another scale or turned
+  (surface layers) also needs its share of `UvScroll::repeats(time)`, or it jumps every repeat.
+  Tests: `crates/{core,scene,platform-pc}/tests/scroll_decal_wrap.rs`.
 - **Headless test mode (2026-12-09, ADR 0050, skill `test-all`):** a game with no window or
   display, deterministic, its picture and mix on disk (Unity's batch mode).
   `trino_runner_pc::headless::Headless<G>` drives it over `PcRenderer::new_headless`,

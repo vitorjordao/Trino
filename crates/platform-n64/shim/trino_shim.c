@@ -555,6 +555,25 @@ uint32_t trino_heap_trim(void)
     return (uint32_t)malloc_trim(0);
 }
 
+// The least the heap ever had left past its end (what sbrk still could hand
+// out), noted at every allocation of Rust's: `top` between two steps says
+// nothing of what a step held at once, and this is what an image that grew
+// takes away.
+static uint32_t trino_heap_least = UINT32_MAX;
+
+static void trino_heap_note_room(void)
+{
+    extern char *__heap_end;
+    extern char *__heap_top;
+    uint32_t room = (uint32_t)(__heap_top - __heap_end);
+    if (room < trino_heap_least) trino_heap_least = room;
+}
+
+uint32_t trino_heap_low(void)
+{
+    return trino_heap_least;
+}
+
 // The global allocator's memalign, with one retry after giving the free top
 // chunk back (see trino_heap_trim): a block bigger than either the top chunk
 // or the sbrk room, but not their sum, then fits. Out of line here, so each
@@ -562,8 +581,11 @@ uint32_t trino_heap_trim(void)
 void *trino_memalign(size_t align, size_t size)
 {
     void *p = memalign(align, size);
-    if (!p && malloc_trim(0))
+    trino_heap_note_room();
+    if (!p && malloc_trim(0)) {
         p = memalign(align, size);
+        trino_heap_note_room();
+    }
     return p;
 }
 

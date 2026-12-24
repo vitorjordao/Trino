@@ -3,10 +3,12 @@
 //! a level baked as data and the same level exported as code draw and
 //! collide identically (tested in `xtask/tests/showcase_render.rs`).
 
+use trino_core::DrawFlags;
 use trino_core::scene::{
     NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_ENV_BYTES, TSCN_ENV_PROPS_BYTES,
     TSCN_ENV_SURFACES_BYTES, TSCN_HEADER, TSCN_MAGIC, TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES,
-    TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_VERSION, has_material, node_surfaces,
+    TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_TEXTURE_VERSION, TSCN_VERSION, has_material,
+    node_surfaces,
 };
 use trino_core::{Color, Shading, Shape};
 
@@ -66,6 +68,14 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
                 .iter()
                 .any(|s| has_material(s.emissive_strength, s.metal))
     });
+    // So does a decal, a clamped or a scrolling texture (v14, ADR 0066).
+    let texture = items.iter().any(|it| {
+        it.params.flags != DrawFlags::NONE
+            || scroll_of(&it.params).is_some()
+            || it.surfaces.iter().any(|s| s.flags != DrawFlags::NONE)
+    });
+    // Both sit in v12's layout.
+    let v12 = surfaces.is_some() || material || texture;
 
     let mut out = Vec::new();
     out.extend_from_slice(TSCN_MAGIC);
@@ -112,12 +122,12 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     debug_assert_eq!(out.len(), TSCN_HEADER + TSCN_ENV_BYTES);
     // The props section's (offset, length), patched at the end (v11).
     let props_at = out.len();
-    if props.is_some() || surfaces.is_some() || material {
+    if props.is_some() || v12 {
         out.extend_from_slice(&[0; TSCN_ENV_PROPS_BYTES]);
     }
     // The surfaces section's (v12); from v12 on a blob has both pointers.
     let surfaces_at = out.len();
-    if surfaces.is_some() || material {
+    if v12 {
         out.extend_from_slice(&[0; TSCN_ENV_SURFACES_BYTES]);
     }
 
@@ -197,7 +207,7 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
         }
         // The texture's marks and scroll (issue #186): water has neither.
         flags |= (p.flags.0 as u32 & 3) << 10;
-        let scroll = (p.water.is_none() && !p.uv_scroll.is_none()).then_some(p.uv_scroll.0);
+        let scroll = scroll_of(p);
         if scroll.is_some() {
             flags |= 1 << 19;
         }
@@ -388,9 +398,18 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     if material {
         version = TSCN_MATERIAL_VERSION;
     }
+    if texture {
+        version = TSCN_TEXTURE_VERSION;
+    }
     out[4..6].copy_from_slice(&version.to_le_bytes());
     out.extend_from_slice(&strings);
     (out, warnings)
+}
+
+/// The texture scroll a node stores (water has its own flow, in the same
+/// bytes).
+fn scroll_of(p: &trino_core::ModelParams) -> Option<[i16; 2]> {
+    (p.water.is_none() && !p.uv_scroll.is_none()).then_some(p.uv_scroll.0)
 }
 
 /// The surfaces section of the exported `items` (`u32 count`, the nodes'

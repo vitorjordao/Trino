@@ -279,6 +279,22 @@ fn the_offset_is_exact_wraps_and_never_drifts() {
         assert_eq!(b[0].wrapping_sub(a[0]), 512, "{hours} h");
         assert_eq!(b[1].wrapping_sub(a[1]), 65536u32.wrapping_sub(256) as u16);
     }
+    // The same number 64-bit integers give, and the whole repeats beside it,
+    // for any clock a game reaches (the consoles' code has only 32).
+    let mut t = 1.0f32 / 65536.0;
+    while t < 1e6 {
+        for s in [s, UvScroll([i16::MAX, -i16::MAX]), UvScroll([1, -1])] {
+            for t in [t, -t] {
+                let (offset, whole) = (s.offset(t), s.repeats(t));
+                for k in 0..2 {
+                    let all = s.0[k] as i64 * (t as f64 * 65536.0) as i64;
+                    assert_eq!(offset[k], (all >> 10) as u16, "{s:?} at {t}");
+                    assert_eq!(whole[k], all >> 26, "{s:?} at {t}");
+                }
+            }
+        }
+        t *= 1.37;
+    }
     for t in [f32::NAN, f32::INFINITY, f32::MAX, -1e30, -3.5] {
         s.offset(t);
     }
@@ -365,7 +381,7 @@ fn the_consoles_send_each_draw_down_the_path_that_can_draw_it() {
             render3d::rsp_check(&ctx, &mesh, &at, &plain)
         );
         // Their command is never remembered under the plain draw's key.
-        assert_eq!(MemoKey::new(1, 0, &at, &p), None);
+        assert_ne!(MemoKey::new(1, 0, &at, &p), MemoKey::new(1, 0, &at, &plain));
     }
     assert_eq!(MemoKey::new(1, 0, &at, &decal), None);
     assert!(MemoKey::new(1, 0, &at, &plain).is_some());

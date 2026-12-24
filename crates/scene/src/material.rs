@@ -113,7 +113,8 @@ pub struct MaterialDef {
     /// on a submesh, and on water, which has its own flow.
     #[serde(default, skip_serializing_if = "is_still")]
     pub uv_scroll: (f32, f32),
-    /// What the texture does past its edges.
+    /// What the texture does past its edges. `Clamp` with a `uv_scroll`
+    /// jumps every repeat (`scene check` says so).
     #[serde(default, skip_serializing_if = "WrapDef::is_default")]
     pub wrap: WrapDef,
     /// A mark lying on another surface, in its plane (a skid mark, a
@@ -388,6 +389,12 @@ impl MaterialDef {
             && (!is_still(&self.uv_scroll) || self.decal || !self.wrap.is_default())
         {
             out.push("uv_scroll, wrap and decal do nothing on a water surface".into());
+        } else if !is_still(&self.uv_scroll) && self.wrap == WrapDef::Clamp {
+            out.push(
+                "uv_scroll with wrap Clamp: the picture runs off its edge and jumps back \
+                 every repeat (wrap Repeat goes round without a seam)"
+                    .into(),
+            );
         }
         out
     }

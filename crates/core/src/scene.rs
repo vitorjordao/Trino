@@ -678,7 +678,7 @@ impl SceneNode {
 ///     bit4 sound, bit5 detail layer, bit6 water,
 ///     bits 8..10 shading
 ///     (0 gouraud, 1 flat, 2 unlit), bit10 decal, bit11 clamped texture,
-///     bit19 texture scroll (issue #186, reserved before), bits 12..14 collider shape (0 none,
+///     bit19 texture scroll (all three v14, issue #186), bits 12..14 collider shape (0 none,
 ///     1 box, 2 sphere, 3 capsule), bit15 collider trigger
 ///   model u32, tint rgba, emissive rgba, clip u32, speed f32
 ///   collider a f32 b f32 c f32 (box half xyz / sphere r / capsule r,h)
@@ -753,6 +753,7 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// | props (with or without turned boxes) | v11 ([`TSCN_PROPS_VERSION`]) |
 /// | nodes with a surface per submesh (with or without the rest) | v12 ([`TSCN_SURFACES_VERSION`]) |
 /// | an emissive strength or a metal on some draw (with or without the rest) | v13 ([`TSCN_MATERIAL_VERSION`]) |
+/// | a decal, a clamped or a scrolling texture on some draw (with or without the rest) | v14 ([`TSCN_TEXTURE_VERSION`]) |
 ///
 /// A v11 file with no turned box has a v9-shaped physics section (reserved
 /// field 0, no turn table): v11 is v10's layout, not a promise of turns.
@@ -773,7 +774,12 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// fields share with older ones hold them: a v12 reader would take a
 /// surface's metal for its filter and detail scale.
 ///
-/// Readers take v8 to v13; an older reader refuses what is above its version.
+/// v14 (issue #186, ADR 0066): some draw is a decal, clamps its texture or
+/// scrolls it. v13's layout; what is new is flag bits 10, 11 and 19 of a node
+/// (a v13 reader takes bit 10 for shading), bits 6 and 7 of a surface's flags
+/// and the scroll in a node's first water word.
+///
+/// Readers take v8 to v14; an older reader refuses what is above its version.
 pub const TSCN_VERSION: u16 = 10;
 /// The version of a scene with no turned box and no props (see
 /// [`TSCN_VERSION`]).
@@ -786,6 +792,9 @@ pub const TSCN_SURFACES_VERSION: u16 = 12;
 /// The version of a scene where some draw has an emissive strength or a metal
 /// (see [`TSCN_VERSION`]).
 pub const TSCN_MATERIAL_VERSION: u16 = 13;
+/// The version of a scene where some draw is a decal, clamps its texture or
+/// scrolls it (see [`TSCN_VERSION`]).
+pub const TSCN_TEXTURE_VERSION: u16 = 14;
 pub const TSCN_HEADER: usize = 12;
 pub const TSCN_ENV_BYTES: usize = TSCN_ENV_V8_BYTES + TSCN_ENV_PHYSICS_BYTES;
 /// The environment of a v11 blob: a v10 one and the props section's pointer.
@@ -946,9 +955,9 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
     // boxes (its section's reserved field is 0), a v8 blob is a v9 one
     // without the physics section's pointer, a v10 one is a v11 without
     // the props section's, a v11 one is a v12 without the surfaces
-    // section's, and a v12 one is a v13 whose materials are the defaults.
+    // section's, and a v12 one is a v13 or a v14 whose materials are the defaults.
     let env = match version {
-        TSCN_SURFACES_VERSION | TSCN_MATERIAL_VERSION => TSCN_ENV_V12_BYTES,
+        TSCN_SURFACES_VERSION..=TSCN_TEXTURE_VERSION => TSCN_ENV_V12_BYTES,
         TSCN_PROPS_VERSION => TSCN_ENV_V11_BYTES,
         TSCN_VERSION | TSCN_BASE_VERSION => TSCN_ENV_BYTES,
         8 => TSCN_ENV_V8_BYTES,
@@ -1233,7 +1242,7 @@ impl BakedScene {
         }
     }
 
-    /// The blob's format version (8 to 13: the writer picks the lowest that
+    /// The blob's format version (8 to 14: the writer picks the lowest that
     /// holds the scene, see [`TSCN_VERSION`]).
     pub fn version(&self) -> u16 {
         u16::from_le_bytes([self.bytes[4], self.bytes[5]])

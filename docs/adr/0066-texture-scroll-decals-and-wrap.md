@@ -2,8 +2,8 @@
 
 Status: accepted (December 2026). Issue #186, second part (the first is
 [ADR 0065](0065-emissive-strength-and-metal.md)). Adds `uv_scroll` and `flags` to
-`ModelParams` and `uv_scroll`, `decal` and `wrap` to `*.material.ron`. No format version
-changes.
+`ModelParams` and `uv_scroll`, `decal` and `wrap` to `*.material.ron`. A baked scene that
+uses one is TSCN v14.
 
 ## Context
 
@@ -41,6 +41,19 @@ same frame; a game with no water passes `set_water(time, &[])`.
   1/32 of a texel. S and T hold ±1024 texels, so a mesh whose UVs already use nearly all of them
   has less than one repeat of room: keep a scrolling texture's UVs small.
 - **3DS:** every textured mesh is the CPU T&L's there, scrolling or not.
+
+- **PC and Web, what samples at another scale.** Dropping whole repeats is invisible only where
+  the texture repeats once a repeat. A surface layer at 2.5 or turned, a control texture
+  over 4 repeats and the untiled sample do not land where they were: the first version jumped
+  every repeat (up to 208/255 in a pixel). `UvScroll::repeats(time)` gives the whole repeats the
+  offset dropped, in 64 bits, and the renderer adds each layer's share of them, through that
+  layer's own scale and turn and with *its* whole repeats dropped in `f64`, in the set's uniform
+  (`LayerUniform::scrolled`). Nothing has to be refused, and nothing loses precision with the
+  hours. `no_material_jumps_where_a_repeat_ends` measures it: at 4 s, 12 s, 101 s and 3 hours the
+  picture moves as much over the turn as in the middle of a repeat, on both paths.
+
+What the clock itself loses is the game's: an `f32` of seconds steps by 1 ms past 2.3 hours and by
+2 ms past 4.6. A game that runs for days wraps its own.
 
 This is not the literal "tile shift on the N64, texture matrix on the 3DS" of the issue: the
 same picture, through terms the two backends already had.
@@ -90,6 +103,19 @@ covered by it. The tests hold an object in front visible from these distances:
 The N64's column is its 16-bit z: with a near plane of 5 cm, two depth steps at 50 m are meters.
 A world drawn at a smaller scale (BACKLOG P1 #5) helps there as it always did.
 
+**What it costs on the N64.** A decal is a CPU draw, and each is a draw of its own. In ares, 16
+textured quads in one frame (`micro-decals` against `micro-quads`, the same ROM, printed by
+`cargo xtask test n64`): 7.6 ms of frame as decals, **about 0.47 ms each**, against
+3.5 ms (0.22 ms each) on the RSP. Of the 0.47, half is the T&L (0.24), the rest is the draw call
+(0.13) and the submit (0.08); the RDP's fill is not in it, ares does not time it. Fifty separate
+marks would be about 24 ms, more than a frame.
+
+**The ceiling to plan for: 8 decals in view at 60 fps, 16 at 30** (3.8 and 7.6 ms, about a quarter
+of the frame). It is a recommendation, nothing enforces it. Most of the cost is per draw, not per
+triangle: skid marks or bullet holes that share a texture belong in **one mesh drawn once** as a
+decal, and a mark that never moves is cheapest painted into the surface's own texture. The 3DS was
+not measured.
+
 ### 4. Wrap: a property of the draw
 
 `wrap: Clamp` in a material, `DrawFlags::CLAMP` in code. The issue names it per sprite; it is per
@@ -99,6 +125,9 @@ each platform's baked sprite. The **2D** draws always clamped. The detail layer 
 
 - **PC and Web:** a clamping sampler, or the texel fetch of the console looks.
 - **N64:** the tile clamps instead of repeating, as a billboard's does, without its cut-out. **3DS:** `GPU_CLAMP_TO_EDGE`.
+- **With a scroll** the picture slides off its edge once, its last texel smeared behind it, and
+  jumps back when the repeat ends: the two together are a mistake. The file still loads; `scene
+  check` says so.
 - Billboards and glyphs already clamped with a cut-out; `TexWrap` names the three cases, and
   `TexBind` keeps its size.
 
@@ -107,8 +136,10 @@ each platform's baked sprite. The **2D** draws always clamped. The detail layer 
 - **Material file:** `uv_scroll: (0.0, 0.5)`, `decal: true`, `wrap: Clamp`, not written at the
   defaults. A rate past ±32 or not finite, and any of them on water, are problems of the file.
 - **TSCN:** three free bits of the node's flags; the rates take the first word of the water block,
-  which a node without water leaves at zero. A submesh surface has two free flag bits. A scene
-  without the fields bakes the same bytes.
+  which a node without water leaves at zero. A submesh surface has two free flag bits. These bits
+  meant something else, or nothing, to an older reader (a v13 one takes the decal's for a shading),
+  so a scene with any of the three is **v14** (`TSCN_TEXTURE_VERSION`) and an older reader refuses
+  it. A scene without them keeps its version and its bytes.
 - **Unity import:** a texture clamped on both axes gives `wrap: Clamp`. One clamped on a single
   axis stays repeating.
 
@@ -116,4 +147,13 @@ each platform's baked sprite. The **2D** draws always clamped. The detail layer 
 
 - A new draw path must do three things: add `UvScroll::offset`, move a decal (`surface::place` does
   both for a CPU path) and honour `TexBind::wrap`.
-- A scrolled or flagged draw is never memoized on the N64 (`MemoKey`).
+- A scrolled draw (its command changes every frame) and a decal (it has none) are never memoized on
+  the N64. A clamped one is, keyed by its bit: the Unity importer clamps every texture that asks for
+  it, so they are common (`MemoKey`).
+- The code is in every N64 image, used or not: a material is data, so the linker cannot know. On the 4 MB console the image is
+  taken from the heap. A game's ROM (the football template) grows by **2.1 KB**: 1.1 KB is
+  `surface::place`, a quarter of a KB each the offset and the textured RSP draw; a game with baked
+  scenes adds 0.3 KB for the reader. The engine's own ROM, which carries the self-test, grows by
+  9.1 KB: the `scroll clamp decal` step, the two micro scenes and the check below are the rest.
+- **The self-test gives back what it no longer needs**, and prints how near the edge it was
+  (`TRINO_HEAP:slack=`: 53 KB at the tightest in ares without the Pak; under 32 KB it fails).

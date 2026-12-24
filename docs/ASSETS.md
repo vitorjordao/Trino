@@ -511,7 +511,9 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   the consoles ([ADR 0065](adr/0065-emissive-strength-and-metal.md)). On every target:
   `uv_scroll: (0.0, 0.5)` moves the texture, in repeats per second on the clock of
   `Renderer::set_water`; `decal: true` marks what lies in the plane of another surface, so it
-  covers it without z-fighting; `wrap: Clamp` stops the texture at its edges
+  covers it without z-fighting (on the N64 each one is a CPU draw: keep to 8 in view at 60 fps,
+  16 at 30); `wrap: Clamp` stops the texture at its edges, and not together with `uv_scroll`: the picture
+  would leave its quad and jump back
   ([ADR 0066](adr/0066-texture-scroll-decals-and-wrap.md)).
 - **Impostors:** the engine renders a model from N angles into an atlas (its own T&L and
   a CPU rasterizer, so the bytes are deterministic) for a far LOD level drawn as one
@@ -556,7 +558,9 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
 - **Emissive strength and metal** (`emissive_strength`, `metal` in a material, TSCN v13,
   [ADR 0065](adr/0065-emissive-strength-and-metal.md)): a scene where some draw has either bakes
   **TSCN v13**, v12's layout, so an engine from before them refuses it instead of misreading a
-  surface. Other scenes keep their version and bytes.
+  surface. Other scenes keep their version and bytes. A decal, a clamped or a scrolling texture on
+  some draw ([ADR 0066](adr/0066-texture-scroll-decals-and-wrap.md)) makes it **v14** for the same
+  reason.
 - **Collision** (TSCN v7, [ADR 0035](adr/0035-physics-2.md)):
   - **Colliders.** An entity's `collider: Some((shape: Box(size: (1, 1, 1)), offset: (0,
     0.5, 0), trigger: false, layer: "world", one_way: false))`.

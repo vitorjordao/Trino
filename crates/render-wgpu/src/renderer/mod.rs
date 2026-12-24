@@ -471,6 +471,11 @@ pub struct PcRenderer {
     /// Sprite textures as 3D textures (base + detail layer, their samplers),
     /// by texture state.
     tex3d: HashMap<TexKey, wgpu::BindGroup>,
+    /// The layers' uniform of each bind group whose draws scroll, and the
+    /// repeats it was last written for (`layers::LayerUniform::scrolled`).
+    scrolled3d: HashMap<TexKey, (wgpu::Buffer, layers::LayerUniform, [i64; 2])>,
+    /// This frame's scrolled layers: what `TexKey::phase` names.
+    layer_phases: layers::LayerPhases,
     /// The surface layers handed out ([`Renderer::surface_layers`], ADR
     /// 0047): a `LayersId` (and a `TexKey`) holds the slot (index + 1) in
     /// this table, not the set. Interned by value, grows by distinct set and
@@ -2745,6 +2750,8 @@ impl PcRenderer {
             sprites: HashMap::new(),
             texture_formats: HashMap::new(),
             tex3d: HashMap::new(),
+            scrolled3d: HashMap::new(),
+            layer_phases: layers::LayerPhases::default(),
             layer_sets: Vec::new(),
             layer_slots: HashMap::new(),
             tex3d_bgl,
@@ -5809,7 +5816,13 @@ impl PcRenderer {
             let params = match &surface {
                 Some(l) => {
                     let loaded = |s: SpriteId| self.sprites.contains_key(&s.0);
-                    uniform = layers::LayerUniform::of(l, loaded).buffer(&self.device, &self.queue);
+                    let base = layers::LayerUniform::of(l, loaded);
+                    let repeats = self.layer_phases.repeats(key.phase);
+                    uniform = base.scrolled(repeats).buffer(&self.device, &self.queue);
+                    if key.phase != 0 {
+                        let kept = (uniform.clone(), base, repeats);
+                        self.scrolled3d.insert(key, kept);
+                    }
                     &uniform
                 }
                 None => &self.no_layers,
@@ -5837,6 +5850,16 @@ impl PcRenderer {
                 &lbind,
             );
             self.tex3d.insert(key, bg);
+        } else if key.phase != 0
+            && let Some((buf, base, at)) = self.scrolled3d.get_mut(&key)
+        {
+            // Another repeat since this group last drew.
+            let repeats = self.layer_phases.repeats(key.phase);
+            if *at != repeats {
+                *at = repeats;
+                let u = base.scrolled(repeats);
+                self.queue.write_buffer(buf, 0, bytemuck::bytes_of(&u));
+            }
         }
         self.tex3d.get(&key)
     }
@@ -7347,6 +7370,7 @@ impl Renderer for PcRenderer {
         self.speed_blur = None;
         self.light_sets.clear();
         self.water_state = WaterState::NONE;
+        self.layer_phases.begin_frame();
         self.water_sets.clear();
         self.shadows.clear();
         self.shadow_game = None;
@@ -7902,7 +7926,8 @@ impl Renderer for PcRenderer {
         // threads, `cpu_tnl`) and sends what `pc_gpu_check` accepts to the
         // GPU; the console profiles tessellate here, as the consoles do.
         let native = self.profile.is_native();
-        let texkey = texture.map(|t| TexKey::model(t.0, params, self.tex_filter));
+        let phase = self.layer_phases.slot(params, self.water_state.time);
+        let texkey = texture.map(|t| TexKey::model(t.0, params, self.tex_filter).scrolled(phase));
         if let Some(w) = params.water {
             // Water (ADR 0015): displaced and shaded by the core's water
             // T&L; the per-pixel tier also takes each vertex's surface.
@@ -8435,12 +8460,13 @@ impl Renderer for PcRenderer {
                     self.times.lit_draws += lit as u32;
                     let inst =
                         gpu_tnl::instance(&ctx, &mesh, &i.matrix, &p, affine, detail, lit_draw);
+                    let phase = self.layer_phases.slot(&p, self.water_state.time);
                     accepted.push((
                         gpu_tnl::scrolled_instance(
                             gpu_tnl::painted_instance(inst, painted),
                             p.uv_scroll.offset(self.water_state.time),
                         ),
-                        texture.map(|t| TexKey::model(t.0, &p, self.tex_filter)),
+                        texture.map(|t| TexKey::model(t.0, &p, self.tex_filter).scrolled(phase)),
                         lit,
                         gpu_tnl::MeshPass::of(&mesh, &p),
                     ));

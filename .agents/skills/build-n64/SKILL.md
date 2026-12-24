@@ -97,6 +97,15 @@ in matching pairs and keep the restriction. Never call libdragon directly from R
     and forgotten after (`N64Renderer::unregister_mesh`, then a few empty frames: the
     renderer frees a copy four frames after its last use), `top=` is the same before
     and after (`TRINO_HEAP … the palette meshes`).
+  - **give back each step's meshes and batch before the next one** (#186): the plain micro
+    meshes go before the palette's register (`micro::forget_meshes`), the 100 KB micro batch
+    before the river's 47 KB copy (`trim_buffers`): `top=` 57 → 136 KB there. `low=` and the
+    last line's `slack=` (`runtime::heap_low`, noted at every allocation) say what the run had
+    at its tightest, inside a step too; `check_slack` fails under 32 KB;
+  - to see what a branch adds, build both ROMs and compare `target/n64/*.syms` by name
+    (strip the crate hashes); `cargo xtask new x --standalone d --template football` and
+    `build n64 --project d` give a game's cost without the self-test's. An array's `.map`
+    is a function of its own in the image, a loop is not;
   - the RSP mesh copies can have their own region of uncached RDRAM, reserved before
     any mesh registers: `N64Renderer::reserve_rsp_arena(bytes)` before
     `N64Renderer::new`, or `trino.toml` `[n64] rsp_arena_kb = N` (xtask writes

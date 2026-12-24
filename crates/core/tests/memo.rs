@@ -142,6 +142,30 @@ fn textured_draws_are_keyed_by_texture_filter_and_detail() {
 }
 
 #[test]
+fn a_clamped_texture_is_remembered_and_a_scroll_or_a_decal_is_not() {
+    use trino_core::{DrawFlags, UvScroll};
+    let key = |flags, uv_scroll| {
+        let p = ModelParams {
+            texture: Some(SpriteId(3)),
+            flags,
+            uv_scroll,
+            ..ModelParams::DEFAULT
+        };
+        MemoKey::new(1, 0, &at(0.0), &p)
+    };
+    let (none, clamp) = (DrawFlags::NONE, DrawFlags::CLAMP);
+    let still = UvScroll::NONE;
+    assert!(key(clamp, still).is_some());
+    assert_eq!(key(clamp, still), key(clamp, still));
+    // The two commands address the texture differently.
+    assert_ne!(key(clamp, still), key(none, still));
+    for flags in [none, clamp] {
+        assert_eq!(key(flags, UvScroll::new(0.5, 0.0)), None);
+        assert_eq!(key(flags.with(DrawFlags::DECAL), still), None);
+    }
+}
+
+#[test]
 fn a_full_memo_replaces_and_an_empty_one_never_hits() {
     let mut none: Vec<MemoSlot<2>> = Vec::new();
     let k = MemoKey::new(1, 0, &at(0.0), &ModelParams::DEFAULT).unwrap();

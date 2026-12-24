@@ -21,8 +21,12 @@ struct LayerParams {
     // Per slot: x: UV scale, y: cos, z: sin of its turn, w: the blend
     // (0 empty, 1 height, 2 overlay, 3 multiply).
     a: array<vec4<f32>, 3>,
-    // Per slot: x: the height blend's sharpness 0..1.
+    // Per slot: x: the height blend's sharpness 0..1, yz: what a scrolling
+    // draw adds to the slot's UV for the whole repeats its own UV dropped
+    // (`LayerUniform::scrolled`; 0 without scroll).
     b: array<vec4<f32>, 3>,
+    // The same: xy: the control's, zw: the untiled base sample's.
+    shift: vec4<f32>,
 };
 
 @group(1) @binding(4) var t_layer0: texture_2d<f32>;
@@ -74,17 +78,17 @@ fn layered(uv: vec2<f32>, base: vec4<f32>, vertex: vec3<f32>) -> vec4<f32> {
     if layer_params.head.x < 0.5 {
         return vec4<f32>(base.rgb, layer_luma(base.rgb));
     }
-    let m = textureSample(t_layer_mask, s_layer, uv * layer_params.head.y);
+    let m = textureSample(t_layer_mask, s_layer, uv * layer_params.head.y + layer_params.shift.xy);
     // The untiled second sample: turned 95/256 of a turn, scaled, shifted
     // (`SurfaceLayers::untile_uv`).
     let su = uv * UNTILE_SCALE;
     let cu = -0.6895405;
     let sn = 0.7242471;
     let uv2 = vec2<f32>(cu * su.x - sn * su.y + 0.5, sn * su.x + cu * su.y + 0.25);
-    let b2 = textureSample(t_sprite, s_sprite, uv2);
-    let t0 = textureSample(t_layer0, s_layer, layer_uv(uv, layer_params.a[0]));
-    let t1 = textureSample(t_layer1, s_layer, layer_uv(uv, layer_params.a[1]));
-    let t2 = textureSample(t_layer2, s_layer, layer_uv(uv, layer_params.a[2]));
+    let b2 = textureSample(t_sprite, s_sprite, uv2 + layer_params.shift.zw);
+    let t0 = textureSample(t_layer0, s_layer, layer_uv(uv, layer_params.a[0]) + layer_params.b[0].yz);
+    let t1 = textureSample(t_layer1, s_layer, layer_uv(uv, layer_params.a[1]) + layer_params.b[1].yz);
+    let t2 = textureSample(t_layer2, s_layer, layer_uv(uv, layer_params.a[2]) + layer_params.b[2].yz);
     var rgb = base.rgb;
     if layer_params.head.w > 0.5 {
         rgb = mix(rgb, b2.rgb, smoothstep(0.35, 0.65, m.a));

@@ -134,6 +134,9 @@ use trino_core::render3d::TexBind;
 pub struct TexKey {
     pub bind: TexBind,
     pub layers: u16,
+    /// The slot of what a scrolling draw's layers add to their coordinates
+    /// (`layers::LayerPhases`; 0 = nothing).
+    pub phase: u16,
 }
 
 impl core::ops::Deref for TexKey {
@@ -154,7 +157,13 @@ impl TexKey {
         TexKey {
             bind: TexBind::model(id, params, default),
             layers: params.layers.0,
+            phase: 0,
         }
+    }
+
+    /// This key with its layers' `phase`.
+    pub fn scrolled(self, phase: u16) -> TexKey {
+        TexKey { phase, ..self }
     }
 
     /// [`TexBind::billboard`].
@@ -162,13 +171,14 @@ impl TexKey {
         TexKey {
             bind: TexBind::billboard(id, default),
             layers: 0,
+            phase: 0,
         }
     }
 
-    /// [`TexBind::group`] with the layers' slot folded in (non-zero; equal
+    /// [`TexBind::group`] with the layers' slots folded in (non-zero; equal
     /// keys share it, unequal ones may collide).
     pub fn group(&self) -> u64 {
-        (self.bind.group() ^ (self.layers as u64) << 16).max(1)
+        (self.bind.group() ^ (self.layers as u64) << 16 ^ (self.phase as u64) << 48).max(1)
     }
 }
 

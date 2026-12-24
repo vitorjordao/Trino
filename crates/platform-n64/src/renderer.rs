@@ -1659,11 +1659,17 @@ fn emit_tri_tex(tri: &ScreenTri) {
 /// `trino_3d_texture_ex`'s addressing bits: bit 0 clamps and cuts at half
 /// alpha (billboards), bit 2 only clamps.
 fn wrap_flags(w: TexWrap) -> u32 {
-    match w {
-        TexWrap::Repeat => 0,
-        TexWrap::Cutout => 1,
-        TexWrap::Clamp => 4,
-    }
+    (w == TexWrap::Cutout) as u32 | ((w == TexWrap::Clamp) as u32) << 2
+}
+
+/// The texels a draw's scroll has moved its texture at `time`. Out of line
+/// and small: every textured draw's code passes here, few of them scroll,
+/// and what the image grows by is the heap's (GitHub #186).
+#[inline(never)]
+#[cfg_attr(target_os = "none", optimize(size))]
+fn scroll_texels(params: &ModelParams, time: f32, size: [f32; 2]) -> [f32; 2] {
+    let [u, v] = uv_shift(params.uv_scroll.offset(time));
+    [u * size[0], v * size[1]]
 }
 
 impl N64Renderer {
@@ -1828,8 +1834,8 @@ impl N64Renderer {
                     | detail.map_or(0, |d| (d.scale_log2 as u32) << 4);
                 let bind = [id, detail.map_or(0, |d| d.sprite.0), flags];
                 let c = rsp_color_terms(&self.tnl_ctx, params);
-                let [u, v] = uv_shift(params.uv_scroll.offset(self.water_state.time));
-                let entry = rsp::tex_entry(&c, &mv, size, [u * size[0], v * size[1]], bind);
+                let shift = scroll_texels(params, self.water_state.time, size);
+                let entry = rsp::tex_entry(&c, &mv, size, shift, bind);
                 let mut words = words;
                 words[0] |= rsp::TEXTURED;
                 // Recolored slots (never remembered: `MemoKey` refuses a

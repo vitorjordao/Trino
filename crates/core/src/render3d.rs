@@ -5218,6 +5218,17 @@ pub(crate) mod tests {
                 cull_back: true,
             },
         }; MAX_JOINTS];
+        // A decal's parts need the CPU's depth shift: none on the RSP, by the
+        // draw's own rule and by the plan.
+        let decal = ModelParams {
+            flags: crate::DrawFlags::DECAL,
+            ..slid
+        };
+        assert_eq!(
+            rsp_rigid_draws(&ctx, &rigid, &id, &decal, &joints, &bounds, &mut out),
+            Err(RspReject::Decal)
+        );
+        assert_eq!(rsp_plan(&ctx, &rigid, &id, &decal), Err(RspReject::Decal));
         let n = rsp_rigid_draws(&ctx, &rigid, &id, &slid, &joints, &bounds, &mut out).unwrap();
         assert_eq!(n, 2);
         assert!(

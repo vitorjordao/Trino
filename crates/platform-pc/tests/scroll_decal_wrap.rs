@@ -420,7 +420,7 @@ fn no_material_jumps_where_a_repeat_ends() {
         let layers = r.surface_layers(set);
         materials.push((name, ModelParams { layers, ..base }));
     }
-    println!("material, path: the most a color moves mid-repeat / where it ends");
+    println!("material, path: (most, mean) a color moves mid-repeat / where it ends");
     for (name, p) in &materials {
         for (hw, path) in [(true, "gpu"), (false, "cpu")] {
             r.set_hw_tnl(hw);
@@ -450,16 +450,27 @@ fn no_material_jumps_where_a_repeat_ends() {
                         frame(CARD, scroll, Some(t - step)),
                         frame(CARD, scroll, Some(t)),
                     );
-                    worst(&a, &b).0
+                    let moved = a.iter().zip(&b).map(|(a, b)| a.abs_diff(*b) as f32);
+                    (worst(&a, &b).0, moved.sum::<f32>() / a.len() as f32)
                 };
                 assert_eq!(scroll.offset(end), [0, 0], "a repeat ends at {end} s");
                 let half = 512.0 / rate[0].max(-rate[1]) as f32;
-                let mid = [0.5, 1.0, 1.5].map(|k| step_at(end + half * k * 0.9));
-                let mid = mid.into_iter().max().unwrap();
+                // The most over sixteen places of a repeat, none its end:
+                // how far one step moves a color changes along the picture.
+                let mid = (1..=16).map(|k| step_at(end + half * k as f32 * 2.0 / 17.0));
+                let mid = mid.fold((0, 0.0f32), |m, s| (m.0.max(s.0), m.1.max(s.1)));
                 let turn = step_at(end);
-                println!("{name}, {path}, {rate:?} at {end} s: {mid} / {turn}");
-                assert!(turn <= mid.max(3) + 1, "{name}, {path}: {turn}, {mid} mid");
-                assert!(mid < 12, "{name}, {path}: {mid}: the step is a small one");
+                println!("{name}, {path}, {rate:?} at {end} s: {mid:.3?} / {turn:.3?}");
+                // One pixel may differ by a software sampler's rounding (9
+                // against 7 on lavapipe); a jump moves the whole picture.
+                assert!(
+                    turn.0 <= mid.0.max(3) * 2 && turn.1 <= mid.1 * 1.25 + 0.002,
+                    "{name}, {path}: {turn:?}, {mid:?} mid"
+                );
+                assert!(
+                    mid.0 < 12,
+                    "{name}, {path}: {mid:?}: the step is a small one"
+                );
             }
             // And it is the picture of coordinates baked that far, whole
             // repeats and all (what the scroll means), not only a smooth one.

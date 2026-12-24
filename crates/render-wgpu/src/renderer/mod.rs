@@ -1397,13 +1397,13 @@ fn tri_attributes() -> [wgpu::VertexAttribute; 7] {
             shader_location: 4,
         },
         wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x2,
+            format: wgpu::VertexFormat::Uint16x2,
             offset: 88,
             shader_location: 10,
         },
         wgpu::VertexAttribute {
             format: wgpu::VertexFormat::Unorm8x4,
-            offset: 96,
+            offset: 92,
             shader_location: 11,
         },
     ]
@@ -5371,12 +5371,12 @@ impl PcRenderer {
                     set: 0.0,
                     tex: match tex {
                         Some(t) => [
-                            (t.filter == TexFilter::Point) as u32 as f32,
+                            (t.filter == TexFilter::Point) as u16,
                             t.detail
                                 .filter(|d| self.sprites.contains_key(&d.sprite.0))
-                                .map_or(0.0, |d| d.scale()),
+                                .map_or(0, |d| d.scale() as u16),
                         ],
-                        None => [0.0; 2],
+                        None => [0; 2],
                     },
                     weights: paint[i],
                 };
@@ -5440,7 +5440,7 @@ impl PcRenderer {
                         base: [0.0; 4],
                         gloss: 0.0,
                         set: 0.0,
-                        tex: [0.0; 2],
+                        tex: [0; 2],
                         weights: [255; 4],
                     });
                 }

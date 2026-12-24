@@ -52,8 +52,8 @@ let params = ModelParams { layers: renderer.surface_layers(&GROUND), ..ModelPara
   `Renderer::surface_layers(&set)`. The PC renderer interns the set by value (the same set,
   the same id; never freed, so ids stay valid while it lives); the default method, which the
   consoles and the PC's console profiles keep, returns `NONE`. Two bytes that fit
-  `ModelParams`'s padding: it measures 136 bytes with and without them, on a 64-bit host and
-  on wasm32 (laid out like the N64's MIPS).
+  `ModelParams`'s padding: they added nothing to it (it is 140 bytes today, pinned in
+  `crates/core/tests/props.rs`; 136 before ADR 0059's submesh).
 - **Why not the set or a pointer.** The consoles pay for whatever `ModelParams` and the core's
   `TexBind` carry, without drawing layers. The set by value (+44 bytes): the base N64 (no
   Expansion Pak) ran out of heap in the self-test (it keeps a `TexBind` per batch triangle),
@@ -166,6 +166,14 @@ static BANK: SurfaceLayers = SurfaceLayers::new(MASK, 12.0).vertex_weighted()  /
   untouched; only a weighted draw on the fallback path pays: 100 lit floors of 128 triangles went
   from 1.39 to 2.25 ms of T&L, and on the GPU path both read 0.00 (`vertex_weights_cost`, medians
   of 75 frames, one shared Linux machine).
+- **The CPU path's vertex stays at 96 bytes.** The weights are four bytes more in a vertex
+  every triangle of that path uploads, and at 100 bytes a frame with no weights at all paid
+  for them: 4% more bytes, and 7.35 to 7.84 ms measured in review (72 000 triangles, release).
+  The room came from the texture inputs, a flag and a power of two up to 16,
+  which were two floats and are now two `u16` (`TriVertex::tex`, `Uint16x2`). What is left
+  for a draw without weights is writing four constant bytes a vertex: 1.4% more instructions
+  over that frame than before the weights, its cycles inside the noise (user mode, nine
+  alternating runs).
 - **The uniform's** `head.x` is 2 for such a set (1 = the control alone, 0 = no layers). A draw
   that doesn't ask multiplies nothing: its pixels don't change.
 - **Where layers aren't drawn** (the consoles and their profiles) nothing changes, so the vertex

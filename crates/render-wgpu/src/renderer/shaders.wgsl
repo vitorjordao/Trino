@@ -196,7 +196,7 @@ struct TriIn {
     @location(4) uv: vec2<f32>,
     // x: 1 = point filter (else the N64 look's 3-point); y: the detail
     // layer's UV scale (0 = none).
-    @location(10) tex: vec2<f32>,
+    @location(10) tex: vec2<u32>,
     // The weights a vertex gives its draw's layers (white: the control's).
     @location(11) weights: vec4<f32>,
 };
@@ -227,7 +227,7 @@ fn vs_tri(in: TriIn) -> TriOut {
     out.clip = vec4<f32>(ndc, in.depth, 1.0) * in.w;
     out.color = in.color;
     out.uv = in.uv;
-    out.tex = in.tex;
+    out.tex = vec2<f32>(in.tex);
     out.weights = in.weights.rgb;
     return out;
 }
@@ -423,7 +423,7 @@ struct LitIn {
     @location(7) base: vec4<f32>,
     @location(8) gloss: f32,
     @location(9) light_set: f32,
-    @location(10) tex: vec2<f32>,
+    @location(10) tex: vec2<u32>,
     @location(11) weights: vec4<f32>,
 };
 
@@ -455,7 +455,7 @@ fn vs_tri_lit(in: LitIn) -> LitOut {
     out.normal = in.normal;
     out.base = in.base;
     out.params = vec2<f32>(in.gloss, in.light_set);
-    out.tex = in.tex;
+    out.tex = vec2<f32>(in.tex);
     out.weights = in.weights.rgb;
     return out;
 }

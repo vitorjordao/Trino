@@ -3191,5 +3191,8 @@ cargo test --workspace
 - `JointMask.0` is `u32` on a console and `u128` elsewhere (`JointBits`): read it with
   `word(w)` / `has(j)` and build it with `from_words`, or a game that names `.0` stops compiling
   on one of the targets.
+- The PC's CPU T&L uploads a `TriVertex` (96 bytes) for every triangle corner of that path: a
+  field for one kind of draw is paid by all of them. Pack it into the bytes that are there
+  (ADR 0047 §7 did, for the layers' weights).
 - A `Renderer` that wraps another must forward every defaulted method: a missing
   `set_scissor`/`scissor`/`draw_text_fx` draws unclipped plain text with no error.

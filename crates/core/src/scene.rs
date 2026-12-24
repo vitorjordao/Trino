@@ -273,7 +273,7 @@ pub struct SceneNode {
 /// `u8` gloss, `u8` filter (0 default, 1 point, 2 bilinear), `u8` detail
 /// scale, tint `rgba`, emissive `rgba`, `u32` texture, `u32` detail sprite.
 ///
-/// The surface's metal and emissive strength (issue #186, ADR 0064) sit in
+/// The surface's metal and emissive strength (issue #186, ADR 0065) sit in
 /// bits that were always the same: the metal's high four bits over the
 /// filter's, its low four over the detail scale's, and the emissive's unused
 /// alpha is 255 less the strength's [`strength_code`]. A block without them

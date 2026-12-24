@@ -42,7 +42,7 @@ impl MemoKey {
     /// `layers` is excluded: the consoles draw the base texture alone
     /// ([`crate::Caps::surface_layers`] is false there, ADR 0047).
     /// `emissive_strength` and `metal` are excluded for the reason `gloss`
-    /// is: the consoles draw neither (ADR 0064).
+    /// is: the consoles draw neither (ADR 0065).
     /// `submesh` is keyed (a model's submeshes are different commands).
     /// Additive draws ([`crate::Blend::Add`]) are never memoized: the RSP
     /// leaves them to the CPU.

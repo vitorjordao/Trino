@@ -1,4 +1,4 @@
-//! Emissive strength and metal (issue #186, ADR 0064) on the PC renderer.
+//! Emissive strength and metal (issue #186, ADR 0065) on the PC renderer.
 //! A card's pixel is held to the core's reference (`trino_core::surface`)
 //! read past white through a dark exposure: the emissive times its strength
 //! after the texture and before the fog, the metal's diffuse and highlight

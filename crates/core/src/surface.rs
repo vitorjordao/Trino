@@ -1,5 +1,5 @@
 //! Two fields of the surface material past what a vertex color holds (issue
-//! #186, ADR 0064): an emissive brighter than white and a metal value. This
+//! #186, ADR 0065): an emissive brighter than white and a metal value. This
 //! is their arithmetic, the reference the PC's shaders are held to
 //! (`crates/platform-pc/tests/material_surface.rs`).
 //!

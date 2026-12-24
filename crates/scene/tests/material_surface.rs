@@ -1,4 +1,4 @@
-//! `emissive_strength` and `metal` (issue #186, ADR 0064) from a material
+//! `emissive_strength` and `metal` (issue #186, ADR 0065) from a material
 //! file to the draw: RON, the library's check, the exported code, and the
 //! TSCN of a node's own params and of its submesh surfaces.
 

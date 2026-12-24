@@ -1,5 +1,5 @@
 //! The consoles draw an emissive strength and a metal as if they were not
-//! there (issue #186, ADR 0064): the software T&L, the memo and the rules
+//! there (issue #186, ADR 0065): the software T&L, the memo and the rules
 //! that pick the RSP and the PICA200 answer the same with and without them.
 
 mod common;

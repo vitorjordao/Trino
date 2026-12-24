@@ -33,7 +33,7 @@ have no heap to give for a feature they ignore, which rules out an `f32` or an H
   of the engine is in, before the fog. The lit part still stops at white, as it did; the sum
   does not. The texture multiplies the sum, so a texture masks what glows. Only the target cuts
   it: at white in the 8-bit target, nowhere in the float one. Strength 4 of white is then
-  `decode(4) ≈ 21` in linear light.
+  `decode(4) ≈ 25` in linear light.
 - **Metal:** light that enters a metal is absorbed, so a metal has no diffuse of its own, and
   its reflection takes its color. The global light's and the local lights' diffuse is multiplied
   by `1 − metal`; their highlights by `mix(white, albedo, metal)`. The **ambient stays**: it
@@ -97,9 +97,15 @@ emission past the range is cut and reported (`hdr_emission`).
 
 ### With the linear-light tier
 
-A frame lit by [ADR 0067](0067-linear-light-tier.md) carries both the same way, in linear units:
-`lit::LinearSurface::{emissive, metal}` is the reference, and the "metal" scene of
-`crates/platform-pc/tests/linear_light.rs` holds both T&L paths to it within 2/255. They cost no
+A frame lit by [ADR 0067](0067-linear-light-tier.md) carries both. The strength still multiplies
+the *encoded* emissive and the product is decoded (`lit::emission` = `decode(emissive ·
+strength)`), so one material gives the same light in both tiers and an importer splits an HDR
+color once (`EmissiveStrength::split` of the encoded color). Decoding first would make white at
+strength 4 shine 4 here and 25 under the base light, and an imported emission of 16 reach the
+screen as 3.3. What differs is what multiplies or mixes *after* the emission: the texture and the
+fog work on decoded values here and on encoded ones there. `lit::LinearSurface::{emissive, metal}`
+is the reference, the "metal" scene of `crates/platform-pc/tests/linear_light.rs` holds both T&L
+paths to it within 2/255, and `material_surface.rs` holds both tiers to light worked out by hand. They cost no
 vertex, instance or varying byte: the metal sits above the packed light set, the strength where the
 base color's alpha was free.
 

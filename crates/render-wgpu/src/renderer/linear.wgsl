@@ -73,7 +73,7 @@ struct LinOut {
     @location(3) base: vec4<f32>,
     // rgb: the tint, encoded; w: gloss 0..1.
     @location(4) @interpolate(flat) tint: vec4<f32>,
-    // rgb: the emissive times its strength, linear (may pass 1); w: the set |
+    // rgb: the emissive times its strength, then decoded (may pass 1); w: the set |
     // light mask << 5 | receives << 13 | metal << 14 (exact in f32 up to 24
     // bits).
     @location(5) @interpolate(flat) glow: vec4<f32>,

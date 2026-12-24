@@ -19,8 +19,11 @@ fn vs_tri_linear(in: LitIn) -> LinOut {
     out.base = vec4<f32>(in.base.rgb, in.color.a);
     out.tint = vec4<f32>(in.color.rgb, in.gloss);
     out.glow = vec4<f32>(
-        lin_decode(vec3<f32>(vec3<u32>(in.tex.x & 255u, in.tex.x >> 8u, in.tex.y >> 8u)) / 255.0)
-            * in.base.w,
+        // Strength first, then the decode (`trino_core::lit::emission`).
+        lin_decode(
+            vec3<f32>(vec3<u32>(in.tex.x & 255u, in.tex.x >> 8u, in.tex.y >> 8u)) / 255.0
+                * in.base.w,
+        ),
         in.light_set,
     );
     out.weights = in.weights.rgb;

@@ -12,6 +12,7 @@
 use std::path::{Path, PathBuf};
 
 use trino_core::layers::{LayerBlend, SurfaceLayer, SurfaceLayers};
+use trino_core::lit::{Ambient, LinearLight};
 use trino_core::post::{Bloom, tone};
 use trino_core::render3d::{Camera3, Light};
 use trino_core::water::Water;
@@ -277,6 +278,166 @@ fn the_emissive_reaches_the_target_times_its_strength_after_the_texture() {
         // Without the float target the frame cuts at white, like any color.
         let img = card(r, &SUN, &[], None, &glowing(4.0));
         assert_eq!(center(&img)[0], 255, "{path}");
+    });
+}
+
+/// Emissions of 1, 2, 4 and 16 times white in linear light, as the byte and
+/// the strength that stand for them: `1.055 · light^(1/2.4) − 0.055`, over
+/// the next sixteenth up. Worked out by hand, not by the engine.
+const EMISSIONS: [(f32, u8, f32); 4] = [
+    (1.0, 255, 1.0),
+    (2.0, 251, 1.375),
+    (4.0, 248, 1.875),
+    (16.0, 254, 3.3125),
+];
+
+/// Linear light without a sun, an ambient or a lamp.
+const NO_LIGHT: LinearLight = LinearLight {
+    sun: Vec3::ZERO,
+    ambient: Ambient::Flat(Vec3::ZERO),
+    ..LinearLight::DEFAULT
+};
+
+/// The black card with nothing but an emission, under the base light or the
+/// linear one.
+fn emitter(
+    r: &mut PcRenderer,
+    linear: bool,
+    fog: Fog,
+    post: Option<&PostSettings>,
+    p: ModelParams,
+) -> Vec<u8> {
+    begin(r, &Light { fog, ..SUN }, post);
+    if linear {
+        r.set_linear_light(Some(&NO_LIGHT));
+    }
+    let p = ModelParams {
+        tint: Color::BLACK,
+        ..p
+    };
+    r.draw_model_matrix(CARD, &at(0.0, 0.0, 0.0), Material::VertexLit, &p);
+    let img = finish(r);
+    let states = r.frame_times().linear_states;
+    let lit = linear && p.shading != Shading::Unlit;
+    assert_eq!(states, lit as u32, "the draw took the tier it was meant to");
+    img
+}
+
+/// One emission gives one light under the base light and the linear one. The
+/// exposure brings each to half of white, whose encoded byte is 188.
+#[test]
+fn an_emission_gives_the_same_light_in_both_tiers() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    if !r.post_hdr() {
+        return;
+    }
+    let half = |light: f32| PostSettings {
+        exposure: 0.5 / light,
+        ..PostSettings::DEFAULT
+    };
+    both_paths(&mut r, |r, path| {
+        for linear in [false, true] {
+            for (light, byte, strength) in EMISSIONS {
+                for (shading, metal) in [
+                    (Shading::Gouraud, 0),
+                    (Shading::Gouraud, 255),
+                    (Shading::Unlit, 0),
+                ] {
+                    let p = ModelParams {
+                        shading,
+                        metal,
+                        emissive: Color::rgb(byte, byte, byte),
+                        emissive_strength: EmissiveStrength::new(strength),
+                        ..ModelParams::DEFAULT
+                    };
+                    let what =
+                        format!("{path}, linear {linear}, light {light}, {shading:?}, {metal}");
+                    let img = emitter(r, linear, Fog::NONE, Some(&half(light)), p);
+                    assert_near(center(&img), [188; 3], 2, &what);
+                }
+            }
+            // White at the strengths themselves, by hand: 4.954 and 25.29.
+            for (strength, light) in [(1.0, 1.0), (2.0, 4.954), (4.0, 25.29)] {
+                let p = ModelParams {
+                    emissive: Color::WHITE,
+                    emissive_strength: EmissiveStrength::new(strength),
+                    ..ModelParams::DEFAULT
+                };
+                let img = emitter(r, linear, Fog::NONE, Some(&half(light)), p);
+                let what = format!("{path}, linear {linear}, white at {strength}");
+                assert_near(center(&img), [188; 3], 2, &what);
+            }
+        }
+    });
+}
+
+/// Nothing after the emission cuts it before its turn: the fog takes its
+/// share of the whole, the 8-bit target cuts channel by channel, and the
+/// bloom gets as much from the linear tier as from the base light.
+#[test]
+fn a_strong_emission_stays_whole_until_the_target() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    if !r.post_hdr() {
+        return;
+    }
+    let bloom = PostSettings {
+        bloom: Some(Bloom {
+            threshold: 1.0,
+            intensity: 1.0,
+            radius: 0.8,
+        }),
+        exposure: 0.1,
+        ..PostSettings::DEFAULT
+    };
+    // The card is 3 m away: half way through a black fog.
+    let fog = Fog {
+        color: Color::BLACK,
+        near: 1.0,
+        far: 5.0,
+    };
+    let gray = |byte: u8, strength| ModelParams {
+        emissive: Color::rgb(byte, byte, byte),
+        emissive_strength: EmissiveStrength::new(strength),
+        ..ModelParams::DEFAULT
+    };
+    both_paths(&mut r, |r, path| {
+        for (light, byte, strength) in EMISSIONS {
+            // Half of the light is left (the linear tier mixes the fog in
+            // linear light), and the exposure brings it to half of white.
+            let post = PostSettings {
+                exposure: 1.0 / light,
+                ..PostSettings::DEFAULT
+            };
+            let img = emitter(r, true, fog, Some(&post), gray(byte, strength));
+            assert_near(center(&img), [188; 3], 2, &format!("{path}, fog, {light}"));
+        }
+        // 4, 0.5 and 0 of light: the strength is the red's, and the green
+        // still reads the byte of its half.
+        let warm = ModelParams {
+            emissive: Color::rgb(248, 100, 0),
+            emissive_strength: EmissiveStrength::new(1.875),
+            ..ModelParams::DEFAULT
+        };
+        for linear in [false, true] {
+            let img = emitter(r, linear, Fog::NONE, None, warm);
+            let what = format!("{path}, linear {linear}, 8 bits");
+            assert_near(center(&img), [255, 188, 0], 2, &what);
+        }
+        let (byte, strength) = (EMISSIONS[3].1, EMISSIONS[3].2);
+        let [base, lit] =
+            [false, true].map(|l| emitter(r, l, Fog::NONE, Some(&bloom), gray(byte, strength)));
+        evidence(&format!("bloom_base_{path}"), W, H, &base);
+        evidence(&format!("bloom_linear_{path}"), W, H, &lit);
+        let beside = ((H / 2 * W + W / 2 + 62) * 4) as usize;
+        assert!(base[beside] > 60, "{path}: no halo: {}", base[beside]);
+        let worst = base.iter().zip(&lit).map(|(a, b)| a.abs_diff(*b)).max();
+        assert!(worst <= Some(2), "{path}: the halos differ by {worst:?}");
     });
 }
 

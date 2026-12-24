@@ -3200,6 +3200,10 @@ cargo test --workspace
 - **The editor's center tab strip is full at 960 px.** A new tab that only some work
   needs (Net) opens on demand (`Cmd::FocusTab` pushes a missing tab into the focused
   leaf) instead of joining the default dock, or the layout audit finds overlaps.
+- **A test's reference must not repeat the shader's formula** (ADR 0065): the linear tier decoded
+  an emissive and then multiplied its strength, the test did the same, and a strong emission lost
+  most of its light unseen (16 came out as 3.3). Take the reference from the core and hold one
+  case to numbers worked out by hand; a field that exists in two tiers gets a test comparing them.
 - Do not add dependencies to `trino-core` — the dep-graph test will fail, and the crate
   must compile for MIPS bare metal.
 - Screen space is X-right, **Y-down**, origin top-left; stick input is Y-up.

@@ -3253,7 +3253,6 @@ fn linear_light_panel_lights_the_view_and_saves() {
             ground: [255, 0, 0],
             intensity: 4.0,
         };
-    h.state_mut().doc.touch();
     h.run_steps(4);
     let red = |p: &[u8]| p.iter().step_by(4).map(|v| *v as u64).sum::<u64>();
     let mirrored = h.state().scene_view.pixels();

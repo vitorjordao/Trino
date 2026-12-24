@@ -343,6 +343,19 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — the linear-light tier mirrors its surroundings (2026-12-24, branch `feat/linear-environment-reflection`, GitHub #237, ADR 0069)
+
+| Item | Evidence |
+|---|---|
+| `LinearLight::reflection`, `trino_core::reflection` (three colors by height, a fit to the GGX lobe) | `core/tests/reflection.rs`: by hand, and against the integral |
+| Both T&L paths; strength 0 is the old frame byte for byte | `platform-pc/tests/linear_light.rs` |
+| Scenes `reflection` and `surroundings`, codegen, scene settings › Linear Light | `scene/tests/linear_light.rs`, `editor/src/ui_tests.rs` |
+
+Not done: cube maps and reflection probes, occlusion of the reflection, the source's sky colors
+in the Unity export.
+
+---
+
 ## Done — a linear-light tier on the PC and the Web (2026-12-24, branch `feat/linear-light-tier`, GitHub #185 and the rest of #187, ADR 0067)
 
 | Item | Evidence |
@@ -352,7 +365,7 @@ shipping a 3D game first**, then by cost:
 | `Tonemap::Neutral` (Khronos PBR Neutral) | `core/src/post.rs`'s table; `platform-pc/tests/post.rs` holds the shader to the core |
 | Scenes `linear_light` and `unshadowed`, codegen, scene settings › Linear Light | `scene/tests/linear_light.rs`, `editor/src/ui_tests.rs` |
 
-Not done: more than eight lamps (designed in ADR 0067), PBR specular and reflection probes,
+Not done: more than eight lamps (designed in ADR 0067), PBR specular, reflection probes,
 a bake of the difference for the consoles, the frame cost on an integrated GPU and on a phone.
 
 ---

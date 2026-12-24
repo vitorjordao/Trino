@@ -606,6 +606,11 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
     `ambient` is `Light` (the light's own), `Trilight` or `Sh([(r, g, b); 9])`, linear and
     already convolved with the cosine lobe, in `AmbientSh::basis`'s order; `falloff` is
     `Smooth` or `InverseSquare`.
+  - **Reflection** ([ADR 0069](adr/0069-linear-environment-reflection.md)): `reflection: 1.0`
+    makes surfaces mirror their surroundings by their material's `gloss` and `metal` (0, the
+    default: off). `surroundings` is `Ambient` (the ambient's colors, the default) or
+    `Gradient(sky: (120, 170, 255), horizon: (230, 235, 240), ground: (70, 60, 50),
+    intensity: 1.0)`.
   - **Code and bakes:** `scene export` writes `LINEAR_LIGHT` for
     `Renderer::set_linear_light`; TSCN carries none, like `ao` and `post`.
 - **Stereo 3D** ([ADR 0032](adr/0032-stereoscopic-3d.md)):

@@ -7,7 +7,12 @@
 use std::path::Path;
 
 use trino_asset_pipeline::{BcFormat, LoadedSprite, Platform, bake_all, load_dir};
-use trino_core::{Color, Renderer, SpriteId, SpriteParams, Vec2};
+use trino_core::mip::MipAlpha;
+use trino_core::render3d::Camera3;
+use trino_core::{
+    Color, DynVertex, DynamicMesh, Mat34, ModelParams, Renderer, Shading, SpriteId, SpriteParams,
+    TexFilter, Vec2, Vec3,
+};
 use trino_platform_pc::{PcRenderer, SimProfile};
 
 const SIDE: u32 = 32;
@@ -137,4 +142,108 @@ fn bc_uploads_draw_like_their_decoded_fallback() {
     gpu.set_bc(true);
     cpu.set_bc(true);
     assert_eq!(cpu.supports_bc(), gpu.supports_bc());
+}
+
+/// Light stones with a dark, low mortar: the height is the alpha.
+fn stones() -> Vec<u8> {
+    (0..SIDE * SIDE)
+        .flat_map(|i| {
+            let (x, y) = (i % SIDE, i / SIDE);
+            if x % 8 < 3 || y % 8 < 3 {
+                [60, 40, 30, 32]
+            } else {
+                [220, 200, 180, 255]
+            }
+        })
+        .collect()
+}
+
+/// A wall over the whole view, 8 texels to a pixel: only the small levels
+/// of the texture's chain show.
+fn far_wall(r: &mut PcRenderer, texture: SpriteId) -> Vec<u8> {
+    let corner = |x: f32, y: f32| DynVertex {
+        uv: Vec2::new(x, y),
+        ..DynVertex::new(
+            Vec3::new(x, y, 0.0),
+            Vec3::new(0.0, 0.0, -1.0),
+            Color::WHITE,
+        )
+    };
+    let v = [
+        corner(-16.0, -16.0),
+        corner(16.0, -16.0),
+        corner(16.0, 16.0),
+        corner(-16.0, 16.0),
+    ];
+    let mesh = DynamicMesh::new(&v, &[0, 1, 2, 0, 2, 3]).textured(texture);
+    r.begin_frame(Color::BLACK);
+    r.set_camera(&Camera3 {
+        eye: Vec3::new(0.0, 0.0, -16.0),
+        target: Vec3::new(0.0, 0.0, 0.0),
+        fov_y: 90f32.to_radians(),
+        ..Camera3::DEFAULT
+    });
+    let params = ModelParams {
+        shading: Shading::Unlit,
+        texture: Some(texture),
+        filter: TexFilter::Bilinear,
+        double_sided: true,
+        ..ModelParams::DEFAULT
+    };
+    r.draw_mesh(&mesh, &Mat34::IDENTITY, &params);
+    r.end_frame();
+    r.read_offscreen()
+}
+
+/// `mip_alpha = "data"` where the chain is made at upload: blocks decoded
+/// for a GPU without BC, and a sprite baked as RGBA8.
+#[test]
+fn a_chain_made_at_upload_is_the_one_the_sprite_asks_for() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("assets");
+    write_png(&root.join("shared/sprites/stones.png"), &stones());
+    let sprite = |name: &str, format: &str, alpha: &str| {
+        format!(
+            "[sprites.{name}]\nfile = \"sprites/stones.png\"\nmipmaps = true\n\
+             mip_alpha = \"{alpha}\"\nformats = {{ n64 = \"RGBA5551\", pc = \"{format}\" }}\n"
+        )
+    };
+    let manifest = [
+        "version = 1\n".to_string(),
+        sprite("a", "BC7", "data"),
+        sprite("b", "BC7", "opacity"),
+        sprite("c", "RGBA8", "data"),
+        sprite("d", "RGBA8", "opacity"),
+    ];
+    std::fs::write(root.join("manifest.toml"), manifest.concat()).unwrap();
+    let out = dir.path().join("baked");
+    bake_all(&root, Platform::Pc, &out).unwrap_or_else(|e| panic!("{e}"));
+    let mut sprites = load_dir(&out, None).unwrap().sprites;
+    sprites.sort_by_key(|s| s.logical.clone());
+    let blocks: Vec<bool> = sprites.iter().map(|s| s.compressed.is_some()).collect();
+    assert_eq!(blocks, [true, true, false, false]);
+
+    let Some(mut r) = renderer() else {
+        return;
+    };
+    r.set_internal_size(32, 32);
+    r.set_bc(false);
+    let made = SpriteId(1);
+    for (s, asked, other) in [
+        (&sprites[0], MipAlpha::Data, MipAlpha::Opacity),
+        (&sprites[1], MipAlpha::Opacity, MipAlpha::Data),
+        (&sprites[2], MipAlpha::Data, MipAlpha::Opacity),
+        (&sprites[3], MipAlpha::Opacity, MipAlpha::Data),
+    ] {
+        trino_runner_pc::upload_sprite(&mut r, s, Platform::Pc);
+        let got = far_wall(&mut r, SpriteId(s.id));
+        let px = s.pc_pixels();
+        r.upload_sprite_mipmapped_with(made, SIDE, SIDE, &px, asked);
+        assert_eq!(got, far_wall(&mut r, made), "{}", s.logical);
+        // And the wall tells one chain from the other.
+        r.upload_sprite_mipmapped_with(made, SIDE, SIDE, &px, other);
+        let wrong = far_wall(&mut r, made);
+        let apart = got.iter().zip(&wrong).map(|(a, b)| a.abs_diff(*b)).max();
+        assert!(apart > Some(8), "{}: {apart:?} apart", s.logical);
+    }
 }

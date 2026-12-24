@@ -366,6 +366,10 @@ game = "256K"                        # the game's own heap
   }
   ```
 
+  The engine sets no limit of its own: without the pause (`retry` true on every frame), a game
+  sends up to 60 requests a second while the server fails, and downloads the whole bundle each
+  time if the server's copy is the damaged one. Wait a second or more, longer after each failure.
+
   A group that loaded well is not downloaded again in the same page: its bundle's bytes stay in
   memory after `unload_group`.
 - **Compression:** N64 levels are libdragon's `mkasset` levels (0 none, 1 LZ4, 2 aPLib,

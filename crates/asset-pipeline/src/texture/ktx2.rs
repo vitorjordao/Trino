@@ -749,6 +749,23 @@ mod tests {
         }
     }
 
+    /// One after the other, so that the second finds the first remembered
+    /// (a bake encodes its textures at once, and none finds another).
+    #[test]
+    fn a_remembered_texture_is_the_one_asked_for() {
+        let rgba = image(32, 32, true);
+        for mode in Ktx2Mode::ALL {
+            for alpha in [MipAlpha::Opacity, MipAlpha::Data, MipAlpha::Opacity] {
+                let file = encode_mipmapped(mode, 32, 32, &rgba, alpha).unwrap();
+                let anew = encode_levels(mode, 32, 32, &rgba, Some(alpha)).unwrap();
+                assert!(file == anew, "{mode:?} {alpha:?}: another chain's file");
+                assert_eq!(trino_core::mip::ktx2_mip_alpha(&file.ktx2), alpha);
+            }
+            let plain = encode_cached(mode, 32, 32, &rgba).unwrap();
+            assert_eq!(parse(&plain.ktx2).unwrap().levels, 1, "{mode:?}");
+        }
+    }
+
     #[test]
     fn encoding_is_deterministic_and_etc1s_is_the_smaller_download() {
         let rgba = image(64, 64, false);

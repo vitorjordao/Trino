@@ -928,12 +928,12 @@ fn a_ball_that_is_no_metal_mirrors_at_its_edge() {
         reflection: Reflection::OFF,
         ..on
     };
-    // Facing the camera, at 60 degrees, and at a cosine of 0.2.
-    let edge = (1.0f32 - 0.04).sqrt();
+    // Facing the camera, at 60 degrees, and at a cosine of 0.3.
+    let edge = (1.0f32 - 0.09).sqrt();
     let normals = [
         Vec3::new(0.0, 0.0, -1.0),
         Vec3::new(0.75f32.sqrt(), 0.0, -0.5),
-        Vec3::new(edge, 0.0, -0.2),
+        Vec3::new(edge, 0.0, -0.3),
     ];
     for hw in [true, false] {
         r.set_hw_tnl(hw);
@@ -946,9 +946,9 @@ fn a_ball_that_is_no_metal_mirrors_at_its_edge() {
             let b = ball(&mut r, &off, p, &normals);
             [0, 1, 2].map(|i| a[i].x - b[i].x)
         };
-        // Schlick by hand: 0.04 + 0.96 · (1 − c)⁵ = 0.04, 0.07, 0.355.
+        // Schlick by hand: 0.04 + 0.96 · (1 − c)⁵ = 0.04, 0.07, 0.201.
         let polished = gain(255);
-        for (got, want) in polished.iter().zip([0.04, 0.07, 0.355]) {
+        for (got, want) in polished.iter().zip([0.04, 0.07, 0.201]) {
             assert!((got - want).abs() < 0.03, "GPU {hw}: {polished:?}");
         }
         assert!(polished[0] < 0.05, "GPU {hw}: {polished:?}");
@@ -2155,4 +2155,81 @@ fn linear_light_cost_at_1080p() {
             }
         }
     }
+}
+
+/// What the reflection costs per 1080p frame (ADR 0069): a floor filling the
+/// picture, without and with it, in alternating pairs. In release:
+/// `TRINO_BENCH_SCALE=4 cargo test --release -p trino-platform-pc --test linear_light reflection_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement"]
+fn reflection_cost_at_1080p() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    // As in `linear_light_cost_at_1080p`: more pixels on a fast GPU.
+    let scale: u32 = std::env::var("TRINO_BENCH_SCALE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1);
+    r.set_internal_size(1920 * scale, 1080 * scale);
+    setup(&mut r);
+    println!("adapter: {}, {:?}", r.adapter_info(), r.internal_size());
+    let on = LinearLight {
+        reflection: Reflection {
+            sky: Vec3::new(0.3, 0.5, 1.0),
+            horizon: Vec3::ONE,
+            ground: Vec3::ONE * 0.1,
+            strength: 1.0,
+        },
+        ..LIN
+    };
+    // Straight down on the floor: every pixel is shaded once.
+    let camera = Camera3 {
+        eye: Vec3::new(0.0, 2.0, -0.01),
+        target: Vec3::ZERO,
+        ..Camera3::DEFAULT
+    };
+    let floor = obj(
+        FLOOR,
+        [0.0; 3],
+        0.0,
+        [1.0; 3],
+        ModelParams {
+            gloss: 128,
+            metal: 128,
+            ..ModelParams::DEFAULT
+        },
+    );
+    let mut block = |linear: &LinearLight| {
+        let mut ms: Vec<f64> = (0..60)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                r.begin_frame(Color::BLACK);
+                r.set_camera(&camera);
+                r.set_light(&sun());
+                r.set_linear_light(Some(linear));
+                draw_objects(&mut r, std::slice::from_ref(&floor));
+                r.end_frame();
+                r.wait_gpu();
+                t.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        ms.sort_by(f64::total_cmp);
+        ms[ms.len() / 4]
+    };
+    block(&LIN);
+    block(&on);
+    let mut pairs: Vec<(f64, f64)> = (0..15).map(|_| (block(&LIN), block(&on))).collect();
+    pairs.sort_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)));
+    let per_1080p = |ms: f64| ms / (scale * scale) as f64;
+    let (off, with) = pairs[pairs.len() / 2];
+    let d = |i: usize| per_1080p(pairs[i].1 - pairs[i].0);
+    println!(
+        "a frame of {scale}x{scale} 1080p: {off:.3} -> {with:.3} ms; per 1080p frame {:+.4} ms \
+         (quartiles {:+.4}..{:+.4})",
+        d(7),
+        d(3),
+        d(11)
+    );
 }

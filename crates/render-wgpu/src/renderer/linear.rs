@@ -510,7 +510,7 @@ impl LinearGpu {
 mod tests {
     use super::*;
     use trino_core::LocalLight;
-    use trino_core::lit::Ambient;
+    use trino_core::lit::{Ambient, Reflection};
     use trino_core::render3d::DEFAULT_LIGHT;
 
     fn key(linear: LinearLight) -> LinearKey {
@@ -538,6 +538,12 @@ mod tests {
                 equator: Vec3::ONE * 0.25,
                 ground: Vec3::ZERO,
             },
+            reflection: Reflection {
+                sky: Vec3::new(0.5, 1.0, 1.5),
+                horizon: Vec3::ONE,
+                ground: Vec3::ZERO,
+                strength: 2.0,
+            },
         })
         .gpu();
         assert_eq!(s.sun, [3.0, 2.0, 1.0, 0.25]);
@@ -545,6 +551,15 @@ mod tests {
         assert_eq!(s.misc[2..], [0.96, 1.0]);
         assert_eq!(s.sh[0][0], 0.25);
         assert_eq!((s.up[0], s.down[0]), (0.75, -0.25));
+        // The surroundings in the harmonics' fourth numbers, by strength.
+        assert_eq!(s.up[3], 1.0);
+        assert_eq!(
+            s.sh.map(|c| c[3]),
+            [2.0, 2.0, 2.0, -1.0, 0.0, 1.0, -2.0, -2.0, -2.0]
+        );
+        // Without them those are zeros, as they always were.
+        let off = key(LinearLight::DEFAULT).gpu();
+        assert_eq!((off.sh.map(|c| c[3]), off.up[3]), ([0.0; 9], 0.0));
         // sRGB 188 is half of white's light, four times over; it isn't the
         // encoded 0.74 the base tier's set holds.
         assert!((s.lights[0].color_spot[0] - 2.0115).abs() < 1e-3);

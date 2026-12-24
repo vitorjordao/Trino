@@ -9,6 +9,7 @@ use std::path::Path;
 use trino_scene::anim::{self, AnimGraphDef, ClipFacts};
 
 use crate::manifest::{Manifest, Platform};
+use crate::record::{Session, model_inputs};
 
 /// The model's clip facts on `platform` (`None`: not baked there, or not
 /// in the manifest).
@@ -146,11 +147,55 @@ pub fn bake_all_models(
     manifest: &Manifest,
     platform: Platform,
 ) -> Result<Vec<(String, Vec<u8>, String)>, String> {
+    bake_through(root, manifest, platform, None)
+}
+
+/// [`bake_all_models`], keeping the graphs the bake record vouches for: a
+/// graph is checked against its models as they bake, so baking one costs a
+/// bake of each.
+pub(crate) fn bake_through(
+    root: &Path,
+    manifest: &Manifest,
+    platform: Platform,
+    session: Option<&Session>,
+) -> Result<Vec<(String, Vec<u8>, String)>, String> {
+    let assets = root.join("assets");
+    // Events name sounds by the manifest's keys.
+    let sounds: Vec<&String> = manifest
+        .sounds
+        .keys()
+        .chain(manifest.music.keys())
+        .collect();
     let mut out = Vec::new();
     let mut errors = Vec::new();
     for (name, path) in anim::graph_files(root) {
         let r = AnimGraphDef::load(&path).and_then(|def| {
-            Ok(bake(root, manifest, platform, &def)?.map(|b| (b, def.model_path())))
+            let make = || bake(root, manifest, platform, &def);
+            let blob = match session {
+                None => make()?,
+                Some(s) => {
+                    let models: Vec<_> = std::iter::once(def.model_path())
+                        .chain(def.model_paths())
+                        .map(|m| {
+                            let short = m.strip_prefix("models/").unwrap_or(&m).to_string();
+                            (manifest.models.get(&short), short)
+                        })
+                        .collect();
+                    let inputs = || {
+                        let mut files = vec![format!("anim/{name}.anim.ron")];
+                        for d in models.iter().filter_map(|(d, _)| *d) {
+                            if d.bakes_for(platform) {
+                                files.extend(model_inputs(&assets, platform, &d.file)?);
+                            }
+                        }
+                        Some(files)
+                    };
+                    let logical = anim::blob_path(&name);
+                    let file = format!("{:08x}.blob", trino_core::asset_id(&logical));
+                    s.file_unit(&logical, &file, &(&sounds, &models), inputs, make)?
+                }
+            };
+            Ok(blob.map(|b| (b, def.model_path())))
         });
         match r {
             Ok(Some((bytes, model))) => out.push((anim::blob_path(&name), bytes, model)),

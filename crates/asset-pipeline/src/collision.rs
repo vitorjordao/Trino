@@ -20,6 +20,7 @@ use trino_core::Vec3;
 use trino_core::physics::{MeshCollider, tcol_bytes, write_tcol};
 
 use crate::manifest::{Manifest, ModelDecl, Platform};
+use crate::record::{Session, model_inputs};
 use crate::resolve::resolve_source;
 
 /// Where a model's collision comes from.
@@ -317,10 +318,46 @@ pub fn blobs(
     manifest: &Manifest,
     platform: Platform,
 ) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let mut out: Vec<(String, Vec<u8>)> = bake_all(&root.join("assets"), manifest, platform)?
-        .into_iter()
-        .map(|m| (m.logical, m.bytes))
-        .collect();
+    blobs_through(root, manifest, platform, None)
+}
+
+/// [`blobs`], keeping the meshes the bake record vouches for.
+pub(crate) fn blobs_through(
+    root: &Path,
+    manifest: &Manifest,
+    platform: Platform,
+    session: Option<&Session>,
+) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let assets = root.join("assets");
+    let mut out: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut errors = Vec::new();
+    for (name, decl) in &manifest.models {
+        let Some(key) = &decl.collision else {
+            continue;
+        };
+        let make = || Ok(bake_model(&assets, platform, name, decl)?.map(|m| m.bytes));
+        let logical = trino_scene::collision_blob_path(&format!("models/{name}"));
+        let blob = match session {
+            None => make(),
+            Some(s) => {
+                let source = match CollisionSource::parse(key) {
+                    CollisionSource::File(f) => f,
+                    _ => decl.file.clone(),
+                };
+                let file = format!("{:08x}.blob", trino_core::asset_id(&logical));
+                let inputs = || model_inputs(&assets, platform, &source);
+                s.file_unit(&logical, &file, decl, inputs, make)
+            }
+        };
+        match blob {
+            Ok(Some(bytes)) => out.push((logical, bytes)),
+            Ok(None) => {}
+            Err(e) => errors.push(e),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors.join("\n"));
+    }
     if root.join(trino_scene::physics::PHYSICS_FILE).is_file() {
         let s = trino_scene::physics::PhysicsSettings::load(root)?;
         out.push((

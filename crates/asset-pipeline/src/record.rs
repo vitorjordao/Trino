@@ -1,0 +1,841 @@
+//! The bake record (issue #224): what each baked entry was made from, so a
+//! development run bakes again only the entries something changed for.
+//!
+//! The record is a text file beside the baked folder
+//! (`<out>.trino-record`, next to the stamp of [`crate::stamp`]), so the
+//! folder itself holds what a clean bake writes and nothing else. Per unit
+//! (a sprite, a sound, a model, a font, a raw blob, an animation graph, a
+//! collision mesh, a group's bundle) it has:
+//! - a hash of its settings: its manifest entry and those it reads (a LUT's,
+//!   a graph's models');
+//! - every file it read, by content hash, and every place looked at before
+//!   the one that was found, as missing: an override that appears or goes
+//!   away is a change like any other;
+//! - the files it wrote, by content hash;
+//! - what the bake reports for it (`index.toml`'s fields).
+//!
+//! A unit is reused when all of that still holds. Anything else, a record
+//! that is missing, damaged or another pipeline's ([`tool_version`]), means
+//! a bake: the rule is "skip only when sure".
+//!
+//! Hashes decide. A file's size and times only save reading it again: they
+//! are kept for files that had been still for two seconds when they were
+//! hashed ([`SETTLED`]), so a file rewritten inside one tick of the clock
+//! is never taken for the old one.
+//!
+//! What costs next to nothing (the mix, the presets, UI screens, string
+//! tables, particles, LUTs, scenes) has no unit: it bakes every time.
+
+use std::any::{Any, TypeId};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::bake::BakedEntry;
+use crate::manifest::{Manifest, Platform};
+
+/// How a recorded bake ([`crate::bake_recorded`]) treats the record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum BakeMode {
+    /// Bake what changed since the record was written.
+    #[default]
+    Changed,
+    /// Bake everything, and write the record anew.
+    Full,
+}
+
+impl BakeMode {
+    /// `$TRINO_BAKE`: `full` bakes everything (CI sets it); anything else,
+    /// or nothing, only what changed.
+    pub fn from_env() -> BakeMode {
+        match std::env::var("TRINO_BAKE") {
+            Ok(v) if v.eq_ignore_ascii_case("full") => BakeMode::Full,
+            _ => BakeMode::Changed,
+        }
+    }
+}
+
+/// The record of a baked folder (`target/assets/pc` →
+/// `target/assets/pc.trino-record`).
+pub fn record_path(out_dir: &Path) -> PathBuf {
+    let mut name = out_dir
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
+    name.push(".trino-record");
+    out_dir.with_file_name(name)
+}
+
+const HEADER: &str = "trino bake record v1";
+
+/// How long a file must have been still before its size and times are
+/// trusted to stand for its content: past the tick of the coarsest clock
+/// (2 s on FAT).
+const SETTLED: Duration = Duration::from_secs(2);
+
+/// What bakes: the pipeline's sources (`build.rs`) and the external crates
+/// that decode and encode. A type's id changes with its crate's version,
+/// features, profile and compiler, and with those of the crates below it.
+fn tool_version() -> String {
+    let mut h = DefaultHasher::new();
+    fn id<T: Any>(_: &T, h: &mut DefaultHasher) {
+        TypeId::of::<T>().hash(h);
+    }
+    TypeId::of::<png::ColorType>().hash(&mut h);
+    TypeId::of::<gltf::Gltf>().hash(&mut h);
+    TypeId::of::<hound::WavSpec>().hash(&mut h);
+    TypeId::of::<ab_glyph::FontVec>().hash(&mut h);
+    TypeId::of::<texpresso::Params>().hash(&mut h);
+    TypeId::of::<basis_universal::BasisTextureFormat>().hash(&mut h);
+    TypeId::of::<lewton::VorbisError>().hash(&mut h);
+    TypeId::of::<vorbis_rs::VorbisError>().hash(&mut h);
+    TypeId::of::<ron::Value>().hash(&mut h);
+    TypeId::of::<toml::Value>().hash(&mut h);
+    id(&bcdec_rs::bc1, &mut h);
+    let mut sources = env!("TRINO_PIPELINE_SOURCES").to_string();
+    if sources.is_empty() {
+        let (len, time) = crate::stamp::tool();
+        sources = format!("program-{len}-{time}");
+    }
+    format!("{sources}-{:016x}", h.finish())
+}
+
+/// One unit of a bake, as the record keeps it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Unit {
+    /// Hash of the settings.
+    settings: String,
+    /// (path under `assets/`, content hash or `MISSING`).
+    inputs: Vec<(String, String)>,
+    /// (path under the baked folder, content hash).
+    outputs: Vec<(String, String)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    entries: Vec<SavedEntry>,
+    /// A model's bind-pose box, as bits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bounds: Option<[u32; 6]>,
+}
+
+const MISSING: &str = "missing";
+
+/// [`BakedEntry`] on disk.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct SavedEntry {
+    logical: String,
+    id: u32,
+    kind: String,
+    file: String,
+    format: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preview_3ds: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    n64_format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    compressed: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ktx2: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    graded: Option<String>,
+}
+
+impl SavedEntry {
+    fn of(e: &BakedEntry) -> SavedEntry {
+        SavedEntry {
+            logical: e.logical.clone(),
+            id: e.id,
+            kind: e.kind.to_string(),
+            file: e.file.clone(),
+            format: e.format.clone(),
+            preview_3ds: e.preview_3ds.clone(),
+            n64_format: e.n64_format.clone(),
+            compressed: e.compressed.clone(),
+            ktx2: e.ktx2.clone(),
+            graded: e.graded.clone(),
+        }
+    }
+
+    /// The entry, unchanged by this bake.
+    fn entry(&self) -> Option<BakedEntry> {
+        let kind = ["sprite", "sound", "music", "model", "font", "blob"]
+            .into_iter()
+            .find(|k| *k == self.kind)?;
+        Some(BakedEntry {
+            logical: self.logical.clone(),
+            id: self.id,
+            kind,
+            file: self.file.clone(),
+            format: self.format.clone(),
+            preview_3ds: self.preview_3ds.clone(),
+            n64_format: self.n64_format.clone(),
+            compressed: self.compressed.clone(),
+            ktx2: self.ktx2.clone(),
+            graded: self.graded.clone(),
+            changed: false,
+            groups: Vec::new(),
+        })
+    }
+}
+
+/// A file's size and times: a shortcut past hashing it, never the answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Stat {
+    len: i64,
+    /// Nanoseconds since 1970.
+    modified: i64,
+    /// The inode's change time (Unix): a file moved over another keeps its
+    /// own modification time, not this.
+    changed: i64,
+}
+
+impl Stat {
+    fn of(m: &std::fs::Metadata) -> Option<Stat> {
+        let modified = m.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+        #[cfg(unix)]
+        let changed = {
+            use std::os::unix::fs::MetadataExt;
+            m.ctime()
+                .checked_mul(1_000_000_000)?
+                .checked_add(m.ctime_nsec())?
+        };
+        #[cfg(not(unix))]
+        let changed = 0;
+        Some(Stat {
+            len: i64::try_from(m.len()).ok()?,
+            modified: i64::try_from(modified.as_nanos()).ok()?,
+            changed,
+        })
+    }
+
+    /// Whether the file had been still for [`SETTLED`] at `now`.
+    fn settled(&self, now: SystemTime) -> bool {
+        now.duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|d| i64::try_from(d.as_nanos()).ok())
+            .is_some_and(|now| {
+                now.saturating_sub(self.modified.max(self.changed)) > SETTLED.as_nanos() as i64
+            })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct KnownFile {
+    #[serde(flatten)]
+    stat: Stat,
+    hash: String,
+}
+
+#[derive(Default, Debug, PartialEq, Serialize, Deserialize)]
+struct Record {
+    tool: String,
+    platform: String,
+    #[serde(default)]
+    units: BTreeMap<String, Unit>,
+    /// Settled files, `in/<path under assets>` and `out/<path under the
+    /// baked folder>`.
+    #[serde(default)]
+    files: BTreeMap<String, KnownFile>,
+}
+
+impl Record {
+    fn parse(text: &str) -> Option<Record> {
+        let (head, body) = text.split_once('\n')?;
+        let sum = head.strip_prefix(HEADER)?.trim();
+        (sum == hash_bytes(body.as_bytes())).then_some(())?;
+        toml::from_str(body).ok()
+    }
+
+    fn text(&self) -> Option<String> {
+        let body = toml::to_string(self).ok()?;
+        Some(format!("{HEADER} {}\n{body}", hash_bytes(body.as_bytes())))
+    }
+}
+
+/// SipHash with fixed keys: a change detector, not a signature. The
+/// standard library may change it with the compiler, and so does
+/// [`tool_version`].
+fn hash_bytes(bytes: &[u8]) -> String {
+    let mut h = DefaultHasher::new();
+    h.write(bytes);
+    h.write_usize(bytes.len());
+    format!("{:016x}", h.finish())
+}
+
+/// What a path holds now.
+#[derive(Clone, Debug, PartialEq)]
+enum Content {
+    Missing,
+    /// It can't be read, or it changed while it was: nothing is sure.
+    Unsure,
+    File {
+        stat: Option<Stat>,
+        settled: bool,
+        hash: String,
+    },
+}
+
+impl Content {
+    fn hash(&self) -> Option<&str> {
+        match self {
+            Content::Missing => Some(MISSING),
+            Content::Unsure => None,
+            Content::File { hash, .. } => Some(hash),
+        }
+    }
+}
+
+/// What a unit baked: its report entries and, for a model, its box.
+#[derive(Default)]
+pub(crate) struct UnitBake {
+    pub entries: Vec<BakedEntry>,
+    pub bounds: Option<Bounds>,
+}
+
+pub(crate) type Bounds = ([f32; 3], [f32; 3]);
+
+/// One bake's view of the record. [`Session::off`] is a plain bake: no
+/// record is read, kept or written.
+pub(crate) struct Session<'a> {
+    assets: &'a Path,
+    out: &'a Path,
+    platform: Platform,
+    on: bool,
+    old: Record,
+    old_text: String,
+    /// Paths hashed in this bake, by their key in [`Record::files`].
+    seen: Mutex<HashMap<String, Content>>,
+    /// The content hash of every baked file this bake wrote or kept.
+    outputs: Mutex<BTreeMap<String, String>>,
+    units: Mutex<BTreeMap<String, Unit>>,
+    ran: Mutex<BTreeSet<String>>,
+}
+
+impl<'a> Session<'a> {
+    pub fn off(assets: &'a Path, platform: Platform, out: &'a Path) -> Session<'a> {
+        Session {
+            assets,
+            out,
+            platform,
+            on: false,
+            old: Record::default(),
+            old_text: String::new(),
+            seen: Mutex::default(),
+            outputs: Mutex::default(),
+            units: Mutex::default(),
+            ran: Mutex::default(),
+        }
+    }
+
+    pub fn open(
+        assets: &'a Path,
+        platform: Platform,
+        out: &'a Path,
+        mode: BakeMode,
+    ) -> Session<'a> {
+        let mut s = Session::off(assets, platform, out);
+        s.on = true;
+        let tool = tool_version();
+        if mode == BakeMode::Changed
+            && let Ok(text) = std::fs::read_to_string(record_path(out))
+            && let Some(old) = Record::parse(&text)
+            && old.tool == tool
+            && old.platform == platform.key()
+        {
+            s.old = old;
+            s.old_text = text;
+        }
+        s.old.tool = tool;
+        s.old.platform = platform.key().to_string();
+        s
+    }
+
+    /// The content at `path`, hashed at most once a bake.
+    fn content(&self, key: &str, path: &Path) -> Content {
+        if let Some(c) = self.seen.lock().unwrap().get(key) {
+            return c.clone();
+        }
+        let c = self.read_content(key, path);
+        self.seen
+            .lock()
+            .unwrap()
+            .entry(key.to_string())
+            .or_insert(c)
+            .clone()
+    }
+
+    fn read_content(&self, key: &str, path: &Path) -> Content {
+        let stat = || match std::fs::metadata(path) {
+            Ok(m) if m.is_file() => Some(Stat::of(&m)),
+            _ => None,
+        };
+        let Some(before) = stat() else {
+            return Content::Missing;
+        };
+        if let Some(known) = self.old.files.get(key)
+            && Some(known.stat) == before
+        {
+            return Content::File {
+                stat: before,
+                settled: true,
+                hash: known.hash.clone(),
+            };
+        }
+        let now = SystemTime::now();
+        let Ok(bytes) = std::fs::read(path) else {
+            return Content::Unsure;
+        };
+        if stat() != Some(before) {
+            return Content::Unsure;
+        }
+        Content::File {
+            stat: before,
+            settled: before.is_some_and(|s| s.settled(now)),
+            hash: hash_bytes(&bytes),
+        }
+    }
+
+    fn input(&self, rel: &str) -> Content {
+        self.content(&format!("in/{rel}"), &self.assets.join(rel))
+    }
+
+    /// Whether `unit` still describes the project and the baked folder.
+    fn holds(&self, unit: &Unit, settings: &str) -> bool {
+        unit.settings == settings
+            && unit
+                .inputs
+                .iter()
+                .all(|(p, h)| self.input(p).hash() == Some(h))
+            && unit.outputs.iter().all(|(p, h)| {
+                self.content(&format!("out/{p}"), &self.out.join(p)).hash() == Some(h)
+            })
+    }
+
+    /// The recorded unit `key`, kept for this bake when it still holds.
+    fn reuse(&self, key: &str, settings: &str) -> Option<Unit> {
+        let unit = self.old.units.get(key)?;
+        if !self.holds(unit, settings) {
+            return None;
+        }
+        self.outputs
+            .lock()
+            .unwrap()
+            .extend(unit.outputs.iter().cloned());
+        self.units
+            .lock()
+            .unwrap()
+            .insert(key.to_string(), unit.clone());
+        Some(unit.clone())
+    }
+
+    /// The hashes of `inputs` before the bake reads them; `None` when one
+    /// can't be told.
+    fn fingerprint(&self, inputs: Option<Vec<String>>) -> Option<Vec<(String, String)>> {
+        let mut inputs = inputs?;
+        inputs.sort();
+        inputs.dedup();
+        inputs
+            .into_iter()
+            .map(|p| {
+                let h = self.input(&p).hash()?.to_string();
+                Some((p, h))
+            })
+            .collect()
+    }
+
+    /// Bake the unit `key`, or keep what the record says it baked.
+    /// `settings` is everything it depends on that is not a file; `inputs`
+    /// lists the files (under `assets/`), `None` when they can't be told.
+    pub fn unit(
+        &self,
+        key: &str,
+        settings: &dyn std::fmt::Debug,
+        inputs: impl FnOnce() -> Option<Vec<String>>,
+        bake: impl FnOnce() -> Result<UnitBake, String>,
+    ) -> Result<UnitBake, String> {
+        if !self.on {
+            return bake();
+        }
+        let settings = hash_bytes(format!("{settings:?}").as_bytes());
+        if let Some(unit) = self.reuse(key, &settings)
+            && let Some(entries) = unit.entries.iter().map(SavedEntry::entry).collect()
+        {
+            return Ok(UnitBake {
+                entries,
+                bounds: unit.bounds.map(|b| {
+                    let f = b.map(f32::from_bits);
+                    ([f[0], f[1], f[2]], [f[3], f[4], f[5]])
+                }),
+            });
+        }
+        self.ran.lock().unwrap().insert(key.to_string());
+        let inputs = self.fingerprint(inputs());
+        let made = bake()?;
+        if let Some(inputs) = inputs {
+            let files = made.entries.iter().flat_map(|e| {
+                [
+                    Some(&e.file),
+                    e.preview_3ds.as_ref(),
+                    e.compressed.as_ref(),
+                    e.ktx2.as_ref(),
+                    e.graded.as_ref(),
+                ]
+                .into_iter()
+                .flatten()
+            });
+            let known = self.outputs.lock().unwrap();
+            let outputs: Option<Vec<_>> = files
+                .map(|f| Some((f.clone(), known.get(f)?.clone())))
+                .collect();
+            drop(known);
+            if let Some(outputs) = outputs {
+                self.keep(
+                    key,
+                    Unit {
+                        settings,
+                        inputs,
+                        outputs,
+                        entries: made.entries.iter().map(SavedEntry::of).collect(),
+                        bounds: made
+                            .bounds
+                            .map(|(a, b)| [a[0], a[1], a[2], b[0], b[1], b[2]].map(f32::to_bits)),
+                    },
+                );
+            }
+        }
+        Ok(made)
+    }
+
+    /// [`Session::unit`] for one generated file whose bytes the caller
+    /// writes ([`Session::write`]) and reports: `file` under the baked
+    /// folder. `Ok(None)`: there is nothing to bake for this platform.
+    pub fn file_unit(
+        &self,
+        key: &str,
+        file: &str,
+        settings: &dyn std::fmt::Debug,
+        inputs: impl FnOnce() -> Option<Vec<String>>,
+        bake: impl FnOnce() -> Result<Option<Vec<u8>>, String>,
+    ) -> Result<Option<Vec<u8>>, String> {
+        if !self.on {
+            return bake();
+        }
+        let settings = hash_bytes(format!("{settings:?}").as_bytes());
+        if let Some(unit) = self.reuse(key, &settings) {
+            if unit.outputs.is_empty() {
+                return Ok(None);
+            }
+            if let Ok(bytes) = std::fs::read(self.out.join(file)) {
+                return Ok(Some(bytes));
+            }
+        }
+        self.ran.lock().unwrap().insert(key.to_string());
+        let inputs = self.fingerprint(inputs());
+        let made = bake()?;
+        if let Some(inputs) = inputs {
+            self.keep(
+                key,
+                Unit {
+                    settings,
+                    inputs,
+                    outputs: made
+                        .iter()
+                        .map(|b| (file.to_string(), hash_bytes(b)))
+                        .collect(),
+                    entries: Vec::new(),
+                    bounds: None,
+                },
+            );
+        }
+        Ok(made)
+    }
+
+    fn keep(&self, key: &str, unit: Unit) {
+        self.units.lock().unwrap().insert(key.to_string(), unit);
+    }
+
+    /// The content hash of a file this bake wrote or kept (`None` for a
+    /// plain bake).
+    pub fn output_hash(&self, file: &str) -> Option<String> {
+        self.outputs.lock().unwrap().get(file).cloned()
+    }
+
+    /// Write a baked file; whether its bytes changed.
+    pub fn write(&self, file: &str, bytes: &[u8]) -> Result<bool, String> {
+        let changed = crate::bake::write_if_changed(&self.out.join(file), bytes)?;
+        if self.on {
+            self.outputs
+                .lock()
+                .unwrap()
+                .insert(file.to_string(), hash_bytes(bytes));
+        }
+        Ok(changed)
+    }
+
+    /// The units that baked, sorted (empty for a plain bake).
+    pub fn ran(&self) -> Vec<String> {
+        self.ran.lock().unwrap().iter().cloned().collect()
+    }
+
+    /// Remove the baked files no entry has any more (an asset that left the
+    /// manifest, a texture whose format has no second file now): the folder
+    /// is then a clean bake's.
+    pub fn sweep(&self) {
+        if !self.on {
+            return;
+        }
+        let kept = self.outputs.lock().unwrap();
+        let Ok(dir) = std::fs::read_dir(self.out) else {
+            return;
+        };
+        for f in dir.flatten() {
+            let name = f.file_name().to_string_lossy().into_owned();
+            // `<hash>.<kind>`: the names a bake gives its files.
+            let ours = name.split_once('.').is_some_and(|(id, _)| {
+                id.len() == 8 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+            });
+            if ours && !kept.contains_key(&name) && f.path().is_file() {
+                let _ = std::fs::remove_file(f.path());
+            }
+        }
+    }
+
+    /// Write the record: the units that baked or were kept. Best effort,
+    /// without it the next start bakes everything. Called after a failed
+    /// bake too (`whole` false), so fixing one asset does not bake the
+    /// others again: what the bake never got to stays as it was recorded,
+    /// for the next one to check.
+    pub fn finish(self, whole: bool) {
+        if !self.on {
+            return;
+        }
+        let seen = self.seen.into_inner().unwrap();
+        // An input saved while the bake ran: which bytes were baked is
+        // anybody's guess, so its units are not recorded.
+        let moved: BTreeSet<&str> = seen
+            .iter()
+            .filter_map(|(key, c)| {
+                let rel = key.strip_prefix("in/")?;
+                let now = match std::fs::metadata(self.assets.join(rel)) {
+                    Ok(m) if m.is_file() => Some(Stat::of(&m)),
+                    _ => None,
+                };
+                let then = match c {
+                    Content::File { stat, .. } => Some(*stat),
+                    _ => None,
+                };
+                (now != then).then_some(rel)
+            })
+            .collect();
+        let outputs = self.outputs.into_inner().unwrap();
+        let mut units = self.units.into_inner().unwrap();
+        units.retain(|_, u| {
+            u.inputs.iter().all(|(p, _)| !moved.contains(p.as_str()))
+                && u.outputs.iter().all(|(p, h)| outputs.get(p) == Some(h))
+        });
+        if !whole {
+            let ran = self.ran.into_inner().unwrap();
+            for (key, unit) in self.old.units {
+                if !ran.contains(&key) {
+                    units.entry(key).or_insert(unit);
+                }
+            }
+        }
+        let files = seen
+            .iter()
+            .filter_map(|(key, c)| match c {
+                Content::File {
+                    stat: Some(stat),
+                    settled: true,
+                    hash,
+                } => {
+                    // A baked file this bake wrote over is not what was
+                    // hashed.
+                    if let Some(p) = key.strip_prefix("out/")
+                        && outputs.get(p) != Some(hash)
+                    {
+                        return None;
+                    }
+                    Some((
+                        key.clone(),
+                        KnownFile {
+                            stat: *stat,
+                            hash: hash.clone(),
+                        },
+                    ))
+                }
+                _ => None,
+            })
+            .collect();
+        let record = Record {
+            tool: self.old.tool,
+            platform: self.platform.key().to_string(),
+            units,
+            files,
+        };
+        let path = record_path(self.out);
+        match record.text() {
+            Some(text) if text == self.old_text => {}
+            Some(text) => {
+                // Whole or not at all: two runs may share a baked folder.
+                let mut tmp = path.clone().into_os_string();
+                tmp.push(format!(".{}", std::process::id()));
+                let tmp = PathBuf::from(tmp);
+                if std::fs::write(&tmp, text).is_err() || std::fs::rename(&tmp, &path).is_err() {
+                    let _ = std::fs::remove_file(&tmp);
+                }
+            }
+            None => {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+}
+
+/// The places [`crate::resolve_source`] looks at for `file`, down to the
+/// one it finds, relative to `assets/`.
+pub(crate) fn chain(assets: &Path, platform: Platform, file: &str) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    let keys = std::iter::once(platform)
+        .chain(platform.fallback())
+        .map(|p| p.key())
+        .chain(std::iter::once("shared"));
+    for key in keys {
+        let rel = Path::new(key).join(file);
+        let found = assets.join(&rel).is_file();
+        out.push(rel.to_str()?.to_string());
+        if found {
+            break;
+        }
+    }
+    Some(out)
+}
+
+/// [`chain`] of a model master and the files its glTF names (buffers and
+/// images). `None`: they can't be told, so the model bakes every time.
+pub(crate) fn model_inputs(assets: &Path, platform: Platform, file: &str) -> Option<Vec<String>> {
+    let mut out = chain(assets, platform, file)?;
+    let source = out.last()?.clone();
+    if source.ends_with(".prim.ron") {
+        return Some(out);
+    }
+    let doc = gltf::Gltf::open(assets.join(&source)).ok()?;
+    let buffers = doc.buffers().filter_map(|b| match b.source() {
+        gltf::buffer::Source::Uri(uri) => Some(uri),
+        gltf::buffer::Source::Bin => None,
+    });
+    let images = doc.images().filter_map(|i| match i.source() {
+        gltf::image::Source::Uri { uri, .. } => Some(uri),
+        gltf::image::Source::View { .. } => None,
+    });
+    for uri in buffers.chain(images).filter(|u| !u.starts_with("data:")) {
+        // An escaped name or another scheme: the importer's to read.
+        if uri.contains(['%', ':']) {
+            return None;
+        }
+        let rel = Path::new(&source).parent()?.join(uri);
+        out.push(rel.to_str()?.to_string());
+    }
+    Some(out)
+}
+
+/// The LUT a model bake on `platform` grades through (the PC's makes the
+/// consoles' twin, with the N64's): its platform and its master.
+pub(crate) fn grading_lut<'m>(
+    manifest: &'m Manifest,
+    platform: Platform,
+    grading: Option<&str>,
+) -> Option<(Platform, &'m str)> {
+    let by = match platform {
+        Platform::Pc => Platform::N64,
+        Platform::N64 | Platform::N3ds => platform,
+        Platform::Web => return None,
+    };
+    let decl = manifest.luts.get(grading?.strip_prefix("luts/")?)?;
+    Some((by, &decl.file))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record() -> Record {
+        Record {
+            tool: "t".into(),
+            platform: "pc".into(),
+            units: BTreeMap::from([(
+                "sprites/a \"b\"\n".to_string(),
+                Unit {
+                    settings: "s".into(),
+                    inputs: vec![("pc/a.png".into(), MISSING.into())],
+                    outputs: vec![("0.sprite".into(), "1".into())],
+                    entries: Vec::new(),
+                    bounds: Some([f32::NAN.to_bits(), 1, 2, 3, 4, u32::MAX]),
+                },
+            )]),
+            files: BTreeMap::from([(
+                "in/shared/a.png".to_string(),
+                KnownFile {
+                    stat: Stat {
+                        len: 1,
+                        modified: i64::MAX,
+                        changed: -1,
+                    },
+                    hash: "2".into(),
+                },
+            )]),
+        }
+    }
+
+    #[test]
+    fn a_record_reads_back_and_any_damage_drops_it() {
+        let text = record().text().unwrap();
+        assert_eq!(Record::parse(&text).unwrap(), record());
+        for cut in (0..text.len()).filter(|i| text.is_char_boundary(*i)) {
+            assert!(Record::parse(&text[..cut]).is_none(), "cut at {cut}");
+        }
+        for at in 0..text.len() {
+            let mut bytes = text.clone().into_bytes();
+            bytes[at] ^= 1;
+            if let Ok(t) = String::from_utf8(bytes) {
+                assert!(Record::parse(&t).is_none(), "byte {at} flipped");
+            }
+        }
+        assert!(Record::parse("").is_none());
+    }
+
+    #[test]
+    fn times_are_trusted_only_for_a_settled_file() {
+        let at = |s: u64| UNIX_EPOCH + Duration::from_secs(s);
+        let ns = |s: i64| s * 1_000_000_000;
+        let stat = |modified, changed| Stat {
+            len: 1,
+            modified: ns(modified),
+            changed: ns(changed),
+        };
+        assert!(stat(100, 100).settled(at(103)));
+        assert!(!stat(100, 100).settled(at(102)), "two seconds is a tick");
+        assert!(!stat(50, 100).settled(at(101)), "just moved here");
+        assert!(!stat(200, 0).settled(at(100)), "from the future");
+    }
+
+    #[test]
+    fn the_record_sits_beside_the_baked_folder() {
+        assert_eq!(
+            record_path(Path::new("target/assets/pc")),
+            Path::new("target/assets/pc.trino-record")
+        );
+    }
+
+    #[test]
+    fn the_tool_version_holds_the_sources_hash_and_is_stable() {
+        let v = tool_version();
+        assert_eq!(v, tool_version());
+        assert!(
+            v.starts_with(env!("TRINO_PIPELINE_SOURCES")) && !v.starts_with("program-"),
+            "{v}"
+        );
+    }
+}

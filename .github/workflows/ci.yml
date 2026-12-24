@@ -7,6 +7,9 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
+  # Every bake a job runs is a full one: the cargo cache may restore
+  # `target/` with an older run's baked folder and bake record (issue #224).
+  TRINO_BAKE: full
 
 jobs:
   lint:
@@ -126,6 +129,13 @@ jobs:
       - name: Exported-scene game smoke (Linux, headless)
         if: runner.os == 'Linux'
         run: TRINO_GAME=showcase TRINO_SMOKE_FRAMES=60 xvfb-run -a cargo run -p trino-app-pc
+      # A full bake from the command line, then one with nothing to do.
+      - name: Bake (full, then nothing changed)
+        if: runner.os == 'Linux'
+        run: |
+          cargo xtask assets pc --full
+          TRINO_BAKE=changed cargo xtask assets pc | tee target/bake.log
+          grep -F "(0 rebaked," target/bake.log
       # A project argument opens the editor (no argument: the launcher).
       - name: Editor smoke (Linux, headless)
         if: runner.os == 'Linux'

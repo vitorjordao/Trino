@@ -170,7 +170,8 @@ commands:
                        run the test suite (default: the workspace's host
                        tests); --bless regenerates golden images
   test all             the host suite, then each targeted console's
-  assets <pc|n64|3ds|web> bake assets into target/assets/<platform>
+  assets <pc|n64|3ds|web> [--full] bake assets into target/assets/<platform>
+                       (pc, web: what changed; --full or TRINO_BAKE=full: all)
   assets [all]         bake for every platform the project targets
   assets report [--platform n64|3ds|pc|web] [--tier base|expanded] [--json]
                        RAM per console tier: what is left for assets
@@ -358,6 +359,11 @@ fn main() -> ExitCode {
     // boot it elsewhere (`test 3ds --no-build`).
     let selftest = args.iter().any(|a| a == "--selftest");
     args.retain(|a| a != "--selftest");
+    // `assets pc|web --full`: every asset, whatever the bake record says.
+    let full_bake = args.iter().any(|a| a == "assets") && args.iter().any(|a| a == "--full");
+    if full_bake {
+        args.retain(|a| a != "--full");
+    }
     let no_build = args.iter().any(|a| a == "--no-build");
     args.retain(|a| a != "--no-build");
     // `--trace` (issue #62): an instrumented build whose run is collected
@@ -580,7 +586,7 @@ fn main() -> ExitCode {
         (Some("build"), Some("web")) => web::build(&project, &web_build),
         (Some("run"), Some("web")) => web::run(&project, &web_build, web_port, &web_query),
         (Some("test"), Some("web")) => web::test(&project, &web_test),
-        (Some("assets"), Some("web")) => assets_for(&project, Target::Web),
+        (Some("assets"), Some("web")) => assets_for(&project, Target::Web, full_bake),
         (Some("run"), Some("pc")) => {
             let mut extra: Vec<&str> = it.collect();
             let mut envs: Vec<(&str, &str)> = pc_quality
@@ -612,7 +618,7 @@ fn main() -> ExitCode {
             Target::Web => web::build(&project, &web_build),
         }),
         (Some("assets"), None | Some("all")) => {
-            batch(&project, "assets", |t| assets_for(&project, t))
+            batch(&project, "assets", |t| assets_for(&project, t, full_bake))
         }
         (Some("test"), Some("all")) => batch(&project, "test", |t| match t {
             Target::Pc => test_pc(&project, bless),
@@ -624,11 +630,11 @@ fn main() -> ExitCode {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
             assets_cmd::run(&project.root, &rest)
         }
-        (Some("assets"), Some("n64")) => assets_for(&project, Target::N64),
-        (Some("assets"), Some("3ds" | "n3ds")) => assets_for(&project, Target::N3ds),
+        (Some("assets"), Some("n64")) => assets_for(&project, Target::N64, full_bake),
+        (Some("assets"), Some("3ds" | "n3ds")) => assets_for(&project, Target::N3ds, full_bake),
         (Some("assets"), Some(platform)) => match Platform::parse(platform) {
-            Some(Platform::Pc) => assets_for(&project, Target::Pc),
-            Some(p) => assets(&project.root, p),
+            Some(Platform::Pc) => assets_for(&project, Target::Pc, full_bake),
+            Some(p) => assets(&project.root, p, full_bake),
             None => {
                 eprintln!("xtask: unknown platform `{platform}`");
                 ExitCode::FAILURE
@@ -962,13 +968,14 @@ fn batch(
 }
 
 /// `assets <platform>` for the selected project (the engine's own
-/// `assets/` when none is).
-fn assets_for(project: &project::Project, t: Target) -> ExitCode {
+/// `assets/` when none is). `full`: every asset, not only what changed (the
+/// consoles' own bakers always make them all).
+fn assets_for(project: &project::Project, t: Target, full: bool) -> ExitCode {
     let (tag, made) = match t {
-        Target::Pc => return assets(&project.root, Platform::Pc),
+        Target::Pc => return assets(&project.root, Platform::Pc, full),
         Target::N64 => ("n64", n64::bake_assets(project, false)),
         Target::N3ds => ("3ds", n3ds::bake_assets(project, false)),
-        Target::Web => return assets(&project.root, Platform::Web),
+        Target::Web => return assets(&project.root, Platform::Web, full),
     };
     match made {
         Ok(()) => ExitCode::SUCCESS,
@@ -1044,20 +1051,32 @@ fn editor(project: &project::Project, dir: Option<&str>) -> ExitCode {
     cargo(&cmd, &[])
 }
 
-fn assets(root: &Path, platform: Platform) -> ExitCode {
+/// Bake what changed since the last bake (issue #224); `full`, or
+/// `TRINO_BAKE=full` as CI sets it: everything.
+fn assets(root: &Path, platform: Platform, full: bool) -> ExitCode {
+    use trino_asset_pipeline::BakeMode;
     let out = root.join("target/assets").join(platform.key());
-    match trino_asset_pipeline::bake_all_with(
+    let mode = if full {
+        BakeMode::Full
+    } else {
+        BakeMode::from_env()
+    };
+    let start = std::time::Instant::now();
+    match trino_asset_pipeline::bake_recorded(
         &root.join("assets"),
         platform,
         &out,
         threads::build(),
+        mode,
     ) {
         Ok(report) => {
             println!(
-                "baked {} asset(s) for {} into {}",
+                "baked {} asset(s) for {} into {} ({} rebaked, {} ms)",
                 report.entries.len(),
                 platform.key(),
-                out.display()
+                out.display(),
+                report.rebaked.len(),
+                start.elapsed().as_millis()
             );
             ExitCode::SUCCESS
         }

@@ -179,7 +179,7 @@ pub(crate) fn load(
             Kind::Group => {
                 let name = std::str::from_utf8(e.bytes)
                     .map_err(|_| format!("group {:08x}: its name is not UTF-8", e.id))?;
-                platform.groups.add(e.id, name, None);
+                platform.groups.bundles.add(e.id, name, None);
                 r.groups += 1;
             }
         }

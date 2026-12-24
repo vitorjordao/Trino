@@ -355,6 +355,19 @@ game = "256K"                        # the game's own heap
 
 - **Bundles:** each group but `boot` bakes to `groups/<name>.tbnd` per platform (Web:
   `trino.<name>.tbnd` beside the pack, downloaded the first time the game loads it).
+- **A group that failed** (`LoadState::Failed`: on the Web a dropped connection, an HTTP error or a
+  bundle that arrived damaged) stays failed, and asking for it again changes nothing. To try again,
+  unload it and load it, in the same frame if you like, when the player asks or after a pause:
+
+  ```rust
+  if platform.group_state(LEVEL) == LoadState::Failed && retry {
+      platform.unload_group(LEVEL);
+      platform.load_group(LEVEL); // on the Web: a new download, past the browser's cache
+  }
+  ```
+
+  A group that loaded well is not downloaded again in the same page: its bundle's bytes stay in
+  memory after `unload_group`.
 - **Compression:** N64 levels are libdragon's `mkasset` levels (0 none, 1 LZ4, 2 aPLib,
   3 Shrinkler); sprites are compressed by `mksprite` itself and `wav64` files stream as they
   are. The 3DS, the PC and the Web take `"lz4"` or `"none"`; the 3DS decodes on its worker

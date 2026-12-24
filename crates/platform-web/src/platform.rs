@@ -332,7 +332,7 @@ impl Platform for WebPlatform {
             return Some(pin.read(self.now_micros()));
         }
         let ms = js_sys::Date::now();
-        (ms.is_finite() && ms > 0.0).then(|| (ms / 1000.0) as u64)
+        (ms.is_finite() && ms > 0.0).then_some((ms / 1000.0) as u64)
     }
 
     fn rumble(&mut self, player: u8, low: f32, high: f32, ms: u32) {

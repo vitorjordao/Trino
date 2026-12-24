@@ -680,7 +680,7 @@ fn diff_table(app: &mut App, ui: &mut egui::Ui) {
     };
     theme::section_title(ui, icon::ARROWS_LEFT_RIGHT, "Diff (B − A)");
     let fd = d.b.frames.mean_us - d.a.frames.mean_us;
-    let fpct = (d.a.frames.mean_us > 0.0).then(|| fd / d.a.frames.mean_us * 100.0);
+    let fpct = (d.a.frames.mean_us > 0.0).then_some(fd / d.a.frames.mean_us * 100.0);
     ui.add(
         egui::Label::new(
             RichText::new(format!(

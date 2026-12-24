@@ -1984,6 +1984,8 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **WGSL: parenthesize a shift beside `|` or `&`, and a mask beside `!=`.** naga accepts the
+  mix, Chrome's WebGPU rejects the module (`crates/render-wgpu/tests/wgsl_grammar.rs`).
 - **A ribbon is built in the space it is drawn in.** `Alignment::View { eye }` takes the
   eye in the mesh's own space: build in world space and draw with `Mat34::IDENTITY`, or
   bring the eye into the model's space. A corner sharper than `miter_limit` folds its quad

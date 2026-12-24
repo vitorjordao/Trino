@@ -3236,10 +3236,7 @@ fn linear_light_panel_lights_the_view_and_saves() {
     let l = env.linear_light.as_mut().unwrap();
     l.reflection = 1.0;
     h.run_steps(4);
-    click(&mut h, "The ambient");
-    h.run_steps(2);
-    click(&mut h, "Its own colors");
-    h.run_steps(2);
+    pick(&mut h, "Linear surroundings", "Its own colors");
     let l = h.state().doc.scene.environment.linear_light.unwrap();
     assert!(matches!(
         l.surroundings,

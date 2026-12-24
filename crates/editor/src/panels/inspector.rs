@@ -2740,6 +2740,10 @@ fn linear_surroundings(
                         intensity,
                     };
                 }
+            })
+            .response
+            .widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Linear surroundings")
             });
     });
     if let LinearSurroundingsDef::Gradient {

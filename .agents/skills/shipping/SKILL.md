@@ -1,6 +1,6 @@
 ---
 name: shipping
-description: Ship a Trino game to players — achievements, stats, rich presence and cloud saves through `Platform` on every target (`assets/achievements.ron`, `cargo xtask services check|lock|list|export steam`), PC packages per OS (`cargo xtask package pc`: AppImage, zip with the .exe's icon and version, .app/.dmg, SteamPipe and butler layouts, signing; `package web`: a zip for itch.io), the Steam backend (`steam` feature), crash reports with consent, the version stamp (`build_info!`), `deck check`, and the 3DS `.cia`. Use for "achievements", "Steam", "itch.io", "package/release/distribute the game", "installer", "AppImage", "sign/notarize", "crash report", "version number", "Steam Deck", "Steam Cloud", ".cia".
+description: Ship a Trino game to players — achievements, stats, rich presence and cloud saves through `Platform` on every target (`assets/achievements.ron`, `cargo xtask services check|lock|list|export steam`), PC packages per OS (`cargo xtask package pc`: AppImage, zip with the .exe's icon and version, .app/.dmg, SteamPipe and butler layouts, signing; `package web`: a zip for itch.io; `--profile`: a demo with some asset groups), the Steam backend (`steam` feature), crash reports with consent, the version stamp (`build_info!`), `deck check`, and the 3DS `.cia`. Use for "achievements", "Steam", "itch.io", "package/release/distribute the game", "installer", "AppImage", "sign/notarize", "crash report", "version number", "Steam Deck", "Steam Cloud", ".cia".
 ---
 
 # shipping: from a project to players
@@ -100,3 +100,11 @@ cargo xtask package 3ds --cia [--selftest] --project <dir>
 - Cargo 1.100+ stores build-script outputs under `build/<pkg>/<hash>/out/` instead of
   `build/<pkg>-<hash>/out/`; `find_steam_lib` checks both layouts when copying
   `libsteam_api` / `steam_api64.dll`.
+
+## A demo: content profiles (issue #201)
+
+`[package.demo] groups = ["level1"]` in `trino.toml`, then `cargo xtask package pc|web|3ds --cia
+--profile demo`. `boot` is always in, so move a level's assets to a group first (`cargo xtask
+assets group`). Read the report's left-out list, then play the package with `TRINO_STRICT=1`
+(`?strict` on the Web): a load of a group that isn't there panics with its name instead of
+reading `Failed`. `docs/SHIPPING.md` › Content profiles.

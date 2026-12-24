@@ -41,6 +41,7 @@ pub mod net;
 pub mod par;
 pub mod particles;
 pub mod primitive;
+pub mod profile;
 pub mod quality;
 pub mod record;
 pub mod resolve;

@@ -206,6 +206,34 @@ static host take. The page is the project's own when `[web] template` names one
   `cargo xtask test web --dir <folder> --project <project>`; the browsers then get the very
   files a player does.
 
+## Content profiles: a demo
+
+A demo ships some of the game. Its content is asset groups ([`ASSETS.md`](ASSETS.md)), so a
+profile in `trino.toml` lists the groups to take:
+
+```toml
+[package.demo]
+groups = ["level1"]      # besides `boot`, which is always in
+features = ["demo"]      # optional: Cargo features of the packaged host crate
+```
+
+```
+cargo xtask package web --profile demo      # also: package pc, package 3ds --cia
+```
+
+- An asset whose groups are all outside the list isn't baked, nor is their bundle. The report
+  names every group and asset left out (`profile` in `--json`), and the files are called
+  `<name>-demo-…`.
+- An asset that stays and needs one that goes (a model's texture, a baked scene's
+  `requires`) stops the package with both names.
+- The packaged files are read back: a group, or an asset, from outside the profile is an error.
+- The game still runs the same code: `Platform::load_group` answers `Failed` for a group that
+  isn't there, and the PC and the Web log its name. With `TRINO_STRICT=1` (`?strict` on the
+  Web) it panics instead, so a demo that reaches a level it doesn't have is found in a test. On
+  the consoles it reads `Failed`.
+- What sits in `boot` ships in every profile. Put a level's content in its group first
+  (`cargo xtask assets group`); a language's fonts (`i18n-<lang>`) are groups too.
+
 ## Crash reports
 
 `trino-runner-pc` installs a panic hook. A panic writes

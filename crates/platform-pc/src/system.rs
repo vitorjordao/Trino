@@ -68,6 +68,8 @@ pub struct PcPlatform {
     /// the game asks here, the host's loader (`trino_runner_pc::GroupLoader`)
     /// serves it every frame.
     groups: GroupTable,
+    /// Asking for a group the package left out panics.
+    strict_groups: bool,
     /// Blobs of loaded non-boot groups, freed with their group
     /// ([`Platform::group_blob`]).
     group_blobs: HashMap<u32, Vec<u8>>,
@@ -140,6 +142,7 @@ impl PcPlatform {
             hw_tier: caps.hw_tier,
             quality: HostedQuality::new(caps),
             groups: GroupTable::new(),
+            strict_groups: matches!(std::env::var("TRINO_STRICT").as_deref(), Ok("1" | "true")),
             group_blobs: HashMap::new(),
             memory: MemoryReport {
                 ram_bytes: caps.ram_bytes,
@@ -169,6 +172,12 @@ impl PcPlatform {
             url_opener: Some(Box::new(CommandOpener::system())),
             opened_urls: Vec::new(),
         }
+    }
+
+    /// Whether loading a group that the package's content profile left out
+    /// panics (`TRINO_STRICT=1` at the start) instead of reading `Failed`.
+    pub fn set_strict_groups(&mut self, on: bool) {
+        self.strict_groups = on;
     }
 
     /// The host publishes the window's scale factor (winit's
@@ -516,6 +525,16 @@ impl Platform for PcPlatform {
     }
 
     fn load_group(&mut self, group: GroupId) -> LoadState {
+        if !self.groups.knows(group)
+            && let Some(blob) = self.blob(BlobId::from_path(trino_core::group::LEFT_OUT))
+            && let Some((profile, name)) = trino_core::group::left_out(blob, group)
+        {
+            let text = format!("asset group `{name}` is not in this package (profile `{profile}`)");
+            if self.strict_groups {
+                panic!("strict mode: {text}");
+            }
+            eprintln!("[trino] {text}");
+        }
         self.groups.request_load(group)
     }
 

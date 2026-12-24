@@ -238,6 +238,17 @@ impl Platform for WebPlatform {
     }
 
     fn load_group(&mut self, group: GroupId) -> LoadState {
+        if !self.groups.bundles.table.knows(group)
+            && let Some(blob) = self.blob(BlobId::from_path(trino_core::group::LEFT_OUT))
+            && let Some((profile, name)) = trino_core::group::left_out(blob, group)
+        {
+            let text = format!("asset group `{name}` is not in this package (profile `{profile}`)");
+            // `?strict`: the page's `TRINO_STRICT=1`.
+            if crate::runtime::Query::from_location().has("strict") {
+                panic!("strict mode: {text}");
+            }
+            crate::js::log(&format!("[trino] {text}"));
+        }
         self.groups.load(group)
     }
 

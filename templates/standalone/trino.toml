@@ -51,6 +51,10 @@ template = "web/index.html"
 # app_id = 480                            # 480 = Spacewar, Valve's test app
 # depots = { windows = 481, linux = 482, macos = 483 }
 
+# A demo (`cargo trino package web --profile demo`): boot and these asset groups only.
+# [package.demo]
+# groups = ["level1"]
+
 # itch.io (`cargo trino package pc --itch`, `package web --itch`): butler's channels.
 # [itch]
 # target = "user/{{name}}"

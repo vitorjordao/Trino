@@ -40,7 +40,7 @@ pub fn web(
         .unwrap_or_else(|| krate.version.clone());
     let (commit, date) = (commit(&project.root), build_date());
     let out = out.unwrap_or_else(|| project.root.join("dist"));
-    let stem = format!("{}-{version}-web", project.name);
+    let stem = format!("{}{}-{version}-web", project.name, project.profile_suffix());
     say(
         json,
         &format!(
@@ -72,6 +72,7 @@ pub fn web(
     )?;
     say(json, &format!("[package] wasm-opt: {}", wasm_opt.line()));
 
+    project.audit(&built)?;
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let archive = out.join(format!("{stem}.zip"));
     zip::zip_dir(&built, "", &archive)?;
@@ -112,6 +113,7 @@ pub fn web(
             .iter()
             .map(|f| json!({ "path": f.path, "bytes": f.bytes, "zipped": f.zipped }))
             .collect::<Vec<_>>(),
+        "profile": project.active.as_ref().map(|a| a.json()),
         "itch": push.map(|p| json!({ "push": p })),
     }))
 }

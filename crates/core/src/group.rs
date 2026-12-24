@@ -20,6 +20,19 @@
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub struct GroupId(pub u32);
 
+/// The blob (PC and Web) of a package made with a content profile
+/// (`cargo xtask package --profile`): the profile's name, then a line per
+/// asset group it left out.
+pub const LEFT_OUT: &str = "package/left_out";
+
+/// The profile's and the group's names when a [`LEFT_OUT`] blob lists `id`.
+pub fn left_out(blob: &[u8], id: GroupId) -> Option<(&str, &str)> {
+    let mut lines = core::str::from_utf8(blob).ok()?.lines();
+    let profile = lines.next()?;
+    let group = lines.find(|g| GroupId::from_name(g) == id)?;
+    Some((profile, group))
+}
+
 impl GroupId {
     /// The group every asset is in unless the manifest says otherwise: loaded
     /// at boot, never unloaded.

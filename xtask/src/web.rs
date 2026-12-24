@@ -378,6 +378,7 @@ pub fn build_with(
         cmd.arg("--release");
     }
     cmd.args(project.trace_features())
+        .args(project.profile_features(&project.web_package))
         .envs(opts.env.iter().map(|(k, v)| (k, v)));
     let ok = cmd.status().is_ok_and(|s| s.success());
     if !ok {

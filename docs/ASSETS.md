@@ -279,6 +279,10 @@ Web the Ogg bytes and about 1 s of decoded chunks, the 3DS three 8 KB wave buffe
 ~1 KB per open `wav64` and the mixer's sample buffer per playing channel (48 KB for a
 44.1 kHz track).
 
+**What doesn't stream** is decoded and resampled to the device's rate when it loads. The PC
+decodes the boot group's sounds on the thread budget's workers (`TRINO_THREADS`), then hands
+them to the mixer in the baked order; the clips are the same on any thread count.
+
 **Buses and the mix.** Every sound plays on a bus (`Bus::Master`, `Music`, `Sfx`, `Voice`,
 `Ambience`, `Ui`): its manifest `bus`, or `SoundParams::on(bus)` per call. Gain is master ×
 bus × ducking; each bus has a mute. `assets/audio.toml` sets each bus's starting volume and the

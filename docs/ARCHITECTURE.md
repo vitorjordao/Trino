@@ -523,7 +523,7 @@ assembled by the build. On the PC and the Web, `Renderer::precompile` builds the
 renderer's lazily created passes ahead of need (on worker threads, or one pass a frame in
 the browser) behind a loading bar, through a persistent pipeline cache. One thread budget
 (`auto` = all CPUs but one; `--threads`, `TRINO_THREADS`, `trino.toml [threads]`) drives
-the parallel bakes, bundle decoding and the console builds.
+the parallel bakes, bundle decoding, the PC start's sound decoding and the console builds.
 
 ## Physics (issue #66, ADR 0035)
 

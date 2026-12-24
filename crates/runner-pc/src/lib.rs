@@ -411,15 +411,19 @@ pub fn upload_assets(
         upload_sprite(renderer, &sprite, target);
         count(platform, C::Textures, before, renderer.sprite_bytes(id));
     }
+    // Decoding is most of a start's sound time: on worker threads (issue
+    // #225), then to the mixer in the baked order.
+    let threads = renderer.precompile_threads();
     for (list, music) in [(assets.sounds, false), (assets.music, true)] {
-        for sound in list {
+        let clips = decode_sounds(audio.decoder(), &list, threads);
+        for (sound, clip) in list.iter().zip(clips) {
+            let clip = clip?;
             let before = audio.clip_bytes(sound.id, music) as u64;
-            let up = if music {
-                audio.upload_music_blob(trino_core::MusicId(sound.id), &sound.blob)
+            if music {
+                audio.insert_music(trino_core::MusicId(sound.id), clip);
             } else {
-                audio.upload_sound_blob(trino_core::SoundId(sound.id), &sound.blob)
-            };
-            up.map_err(|e| format!("`{}`: {e}", sound.logical))?;
+                audio.insert_sound(trino_core::SoundId(sound.id), clip);
+            }
             let after = audio.clip_bytes(sound.id, music) as u64;
             count(platform, C::Audio, before, after);
         }
@@ -453,6 +457,27 @@ pub fn upload_assets(
         count(platform, C::Data, before, after);
     }
     Ok(())
+}
+
+/// Decode baked sounds for `decoder`'s device on up to `threads` threads;
+/// `out[i]` is `sounds[i]`'s clip, or the error naming it. The clips are
+/// the same on any thread count.
+pub fn decode_sounds(
+    decoder: trino_platform_pc::audio::ClipDecoder,
+    sounds: &[trino_asset_pipeline::LoadedSound],
+    threads: u32,
+) -> Vec<Result<trino_platform_pc::audio::DecodedClip, String>> {
+    // The biggest first, so a long clip doesn't start last and alone.
+    let mut order: Vec<usize> = (0..sounds.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(sounds[i].blob.len()));
+    let clips = trino_asset_pipeline::par::map_ordered(threads, &order, |&i| {
+        decoder
+            .decode(&sounds[i].blob)
+            .map_err(|e| format!("`{}`: {e}", sounds[i].logical))
+    });
+    let mut out: Vec<_> = order.into_iter().zip(clips).collect();
+    out.sort_unstable_by_key(|(i, _)| *i);
+    out.into_iter().map(|(_, clip)| clip).collect()
 }
 
 /// Upload one baked sprite the way `target` shows it: the 3DS preview on

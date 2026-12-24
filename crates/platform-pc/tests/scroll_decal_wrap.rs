@@ -432,7 +432,9 @@ fn copies_carry_the_scroll_and_submeshes_the_calls() {
 
 /// Pixels of `rgba` that are the mark's (red over white).
 fn red(rgba: &[u8]) -> Vec<bool> {
-    rgba.chunks_exact(4)
+    rgba.as_chunks::<4>()
+        .0
+        .iter()
         .map(|c| c[0] > 150 && c[1] < 90)
         .collect()
 }
@@ -508,7 +510,7 @@ fn a_coplanar_decal_keeps_every_pixel_at_1_10_and_50_m() {
                             evidence(&format!("decal_{profile:?}_{w}_{name}_on"), w, h, &over);
                             evidence(&format!("decal_{profile:?}_{w}_{name}_off"), w, h, &plain);
                         }
-                        let full = alone.chunks_exact(4).map(|c| c[0] > 210);
+                        let full = alone.as_chunks::<4>().0.iter().map(|c| c[0] > 210);
                         let full: Vec<bool> = full.collect();
                         let n = full.iter().filter(|f| **f).count();
                         let lost = |img: &[u8]| {

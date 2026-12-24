@@ -342,7 +342,7 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
     out.color_w = color * p.z;
     let scroll = vec2<u32>(
         inst.misc.w & 0xFFFFu,
-        (inst.palette.y >> 24u) << 8u | inst.palette.z >> 24u,
+        ((inst.palette.y >> 24u) << 8u) | (inst.palette.z >> 24u),
     );
     out.uv = v.uv + vec2<f32>(scroll) / 65536.0;
     out.view_z = p.z;

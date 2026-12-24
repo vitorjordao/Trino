@@ -530,6 +530,7 @@ pub fn shot(
         r.set_camera(&camera);
         r.set_light(&env.core_light());
         r.set_ambient_occlusion(env.core_ao().as_ref());
+        r.set_linear_light(env.core_linear_light().as_ref());
         r.set_shadows(resolved.shadows.as_ref());
         r.set_shadow_receivers(&resolved.receivers());
         r.set_post(resolved.post.as_ref());

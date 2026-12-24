@@ -15,7 +15,7 @@
 //!
 //! The exported code is main's text plus the empty `PROPS` every module now
 //! ends with, plus what submeshes added to every node (issue #177, ADR 0059:
-//! `submesh: 0` in the params, `surfaces: None` on the node, and the import
+//! `submesh: 0` in the params, issue #185: `no_shadow_receive: false` beside it, `surfaces: None` on the node, and the import
 //! of `node_surfaces`). The golden file stays main's: the test appends the
 //! first and strips the others.
 
@@ -37,6 +37,11 @@ fn golden_path(name: &str) -> std::path::PathBuf {
         .join("tests/golden")
         .join(name)
 }
+
+/// What every module gained with the linear-light tier (ADR 0067).
+const LINEAR_LIGHT_USE: &str = "#[allow(unused_imports)]
+use trino_core::lit::{Ambient, AmbientSh, LinearLight, LocalFalloff};
+";
 
 #[test]
 fn a_scene_without_props_bakes_as_it_did_before() {
@@ -61,7 +66,13 @@ fn a_scene_without_props_bakes_as_it_did_before() {
     // module ends with (a game names `scene::PROPS` whatever the scene).
     let want = std::fs::read_to_string(golden_path(RUST)).unwrap();
     let code_before = code
+        .replace(LINEAR_LIGHT_USE, "")
+        .replace(
+            "pub const LINEAR_LIGHT: Option<LinearLight> = None;\n\n",
+            "",
+        )
         .replace("            submesh: 0,\n", "")
+        .replace("            no_shadow_receive: false,\n", "")
         .replace("        surfaces: None,\n", "")
         .replace(
             "node_access, SubmeshSurface, node_surfaces,",

@@ -238,6 +238,18 @@ fn tonemap(l0: vec3<f32>) -> vec3<f32> {
         case 2u: {
             return clamp((l * (2.51 * l + 0.03)) / (l * (2.43 * l + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
         }
+        // Khronos PBR Neutral (`neutral` in trino_core::post).
+        case 4u: {
+            let low = min(l.r, min(l.g, l.b));
+            let c = l - select(0.04, low - low * low / 0.16, low <= 0.08);
+            let p = max(c.r, max(c.g, c.b));
+            if p <= 0.76 {
+                return c;
+            }
+            let pn = 1.0 - 0.0576 / (p + 1.0 - 1.52);
+            let g = 1.0 / (0.15 * (p - pn) + 1.0);
+            return c * (pn / p * g) + vec3<f32>(pn * (1.0 - g));
+        }
         case 3u: {
             let i = rows(
                 vec3<f32>(0.84247906, 0.0784336, 0.079223745),

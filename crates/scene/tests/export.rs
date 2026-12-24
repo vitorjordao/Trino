@@ -308,6 +308,7 @@ fn shadows_reach_the_tscn_and_the_generated_code() {
             cast,
             radius: 0.4,
             receive,
+            unshadowed: false,
         });
     };
     set(&mut scene, "ground", ShadowCastDef::None, true); // its collider

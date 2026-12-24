@@ -586,6 +586,20 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   surface blob and planar shadows land on. Older files load with no shadows. The bake
   writes them into the TSCN (`BakedScene::shadows`, `receivers`), and `scene export` into
   `SHADOWS` and `RECEIVERS`; a game hands both to the renderer each frame.
+  `unshadowed: true` keeps the sun's shadow off the model under the linear-light tier.
+- **Linear light** ([ADR 0067](adr/0067-linear-light-tier.md)), the PC's and the Web's:
+  - **The block:** `environment.linear_light: Some((sun: 1.6, ambient: Trilight(sky: (200,
+    210, 255), equator: (120, 120, 120), ground: (60, 45, 30), intensity: 1.0), falloff:
+    InverseSquare, diffuse: 0.96, shadow_strength: 0.8))`. Every field defaults
+    (`linear_light: Some(())` lights with `environment.light`) and `enabled: false` keeps
+    the tuning. A file without the block draws what it always drew. The emissive of a
+    material shows through its texture, as without the block.
+  - **Fields:** `sun` multiplies `light.color` in linear light (missing: `1 − light.ambient`);
+    `ambient` is `Light` (the light's own), `Trilight` or `Sh([(r, g, b); 9])`, linear and
+    already convolved with the cosine lobe, in `AmbientSh::basis`'s order; `falloff` is
+    `Smooth` or `InverseSquare`.
+  - **Code and bakes:** `scene export` writes `LINEAR_LIGHT` for
+    `Renderer::set_linear_light`; TSCN carries none, like `ao` and `post`.
 - **Stereo 3D** ([ADR 0032](adr/0032-stereoscopic-3d.md)):
   - **The block:** `environment.stereo: Some((enabled: true, max_separation: 0.06,
     convergence: 4.0, policy: Auto, budget_us: 16667))`. Every field defaults, and
@@ -599,7 +613,8 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
 - **Post-processing** ([ADR 0033](adr/0033-post-processing-stack.md)):
   - **The block:** `environment.post: Some((exposure: 1.0, tonemap: AgX, bloom:
     Some((threshold: 0.8, intensity: 0.6, radius: 0.6)), grading: Some("luts/dusk"),
-    vignette: 0.2, grain: 0.0))`. Every field defaults (`post: Some(())` is the
+    vignette: 0.2, grain: 0.0))`. `tonemap` is `None`, `Reinhard`, `Aces`, `AgX` or
+    `Neutral` (Khronos PBR Neutral). Every field defaults (`post: Some(())` is the
     neutral stack) and `enabled: false` keeps the tuning.
   - **Code and bakes:** `scene export` writes `POST` for `Renderer::set_post`; TSCN
     carries none. `scene export --platform n64 --bake-grading` grades the scene's

@@ -48,7 +48,7 @@ code translates, and how far the result is from the original.
 | Animator Controllers | `assets/anim/*.anim.ron` graphs | **By hand** |
 | Humanoid clips | Clips of the model's own skeleton | The Unity export samples every bone (step 3.2); into the model's clips is **not yet** in `unity import` (clips and skinned meshes come in a second part of [#173](https://github.com/vitorjordao/Trino/issues/173)) |
 | Bones moved from code, arm IK | Foot IK only | **Not yet** ([#179](https://github.com/vitorjordao/Trino/issues/179)) |
-| URP Lit / Unlit materials | `*.material.ron` | **Today**, lit per vertex; per-pixel linear light is **not yet** ([#185](https://github.com/vitorjordao/Trino/issues/185)) |
+| URP Lit / Unlit materials | `*.material.ron` | **Today**, lit per vertex; per pixel in linear light on the PC and the Web with `linear_light` (ADR 0067), diffuse only |
 | Custom shaders, Shader Graph | Material fields, or baked textures | **By hand**, case by case (step 3.5) |
 | Baked lighting, light probes | None | Redo with vertex colors, or keep the look real time |
 | Point and spot lights in scenes | `set_local_lights` from code | Scene component and spots are **not yet** ([#176](https://github.com/vitorjordao/Trino/issues/176)) |
@@ -313,13 +313,19 @@ In the study 8 of 16 shaders fell in the first group, 6 in the second and 2 in t
 
 This is where a URP game differs most, so measure it first.
 
-- **The model.** Trino computes the sun and the ambient per vertex, into 8-bit colors.
-  URP computes them per pixel in linear light, in HDR. A flat-shaded, vertex-colored
-  game looks the same; a game of large lit surfaces and bright emissives does not. A
-  per-pixel linear tier for the PC and the Web is [#185](https://github.com/vitorjordao/Trino/issues/185).
-  Until it lands, aim for "the same to a trained eye" and say so in step 0.
-- **Ambient.** Unity's gradient ambient has three colors; the scene's light has two (sky
-  and ground). A third is in [#187](https://github.com/vitorjordao/Trino/issues/187).
+- **The model.** Trino's base light computes the sun and the ambient per vertex, into
+  8-bit colors. URP computes them per pixel in linear light, in HDR. On the PC and the Web
+  turn on the scene's `linear_light` (`Renderer::set_linear_light`, ADR 0067): sun, ambient,
+  lamps and the shadow's share, per pixel, in linear light, with an HDR sun. It has no PBR
+  specular and no reflection probes, so shiny and metallic surfaces still differ. The
+  consoles ignore it: keep `light` tuned for them.
+- **Ambient.** Unity's gradient ambient has three colors; `linear_light`'s
+  `ambient: Trilight(..)` takes them (the base `light` has two, sky and ground). Unity
+  turns the three colors into harmonics first, with a projection of its own: measure it
+  (light a white sphere with the ambient alone and read a few normals) and pass the
+  coefficients as `Sh` when `Trilight`'s gradient isn't close enough.
+- **Lamps.** `falloff: InverseSquare` under `linear_light` is a windowed `1/d²`; the
+  default is the engine's `(1 − d²/r²)²`.
 - **Local lights** are set by the game each frame (8 on the PC and the Web), not placed
   in the scene. Keep your lamps in a table, pick the nearest each frame, and add
   hysteresis so none flickers at the edge of the budget. A scene component, spot lights
@@ -327,8 +333,8 @@ This is where a URP game differs most, so measure it first.
 - **Baked lightmaps and probes** do not exist. Bake the light into vertex colors in
   Blender, or keep the scene real time.
 - **Post-processing** lives in the scene's settings: bloom, vignette, color grading by
-  LUT, SSAO and a tonemap (`Reinhard`, `Aces` or `AgX`). Unity's Neutral curve is in
-  [#187](https://github.com/vitorjordao/Trino/issues/187).
+  LUT, SSAO and a tonemap (`Reinhard`, `Aces`, `AgX` or `Neutral`). `Neutral` is Khronos's
+  published PBR Neutral, not Unity's curve of the same name: compare before you pick it.
 
 ### 3.7 Colliders
 

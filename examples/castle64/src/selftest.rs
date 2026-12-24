@@ -112,6 +112,13 @@ pub fn engine_checks(
         DynamicProbe::Skipped => platform.log("TRINO_STEP:dynamic mesh skipped (no read_pixel)\n"),
         DynamicProbe::NoneHere => platform.log("TRINO_STEP:dynamic mesh none on this target\n"),
     }
+    match linear_light(renderer)? {
+        DynamicProbe::Probed => {
+            platform.log("TRINO_STEP:linear light ok (the core's color on a lit quad)\n")
+        }
+        DynamicProbe::Skipped => platform.log("TRINO_STEP:linear light skipped (no read_pixel)\n"),
+        DynamicProbe::NoneHere => platform.log("TRINO_STEP:linear light none on this target\n"),
+    }
     platform.log("TRINO_STEP:render target\n");
     platform.log(match render_target(renderer)? {
         TargetProbe::Probed => {
@@ -3390,6 +3397,131 @@ pub fn dynamic_mesh(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
     }
     if lit(seen[1][1]) {
         return Err("dynamic mesh: last frame's quad still shows");
+    }
+    Ok(DynamicProbe::Probed)
+}
+
+/// The linear-light tier ([`Renderer::set_linear_light`], ADR 0067): a gray
+/// quad under a slanted sun, a three-color ambient and a lamp, one frame
+/// with each falloff, shows what `trino_core::lit::shade_linear` works out
+/// at its center; then 21 small quads of 21 suns, one more than a uniform
+/// block holds, the last one in its own light. The consoles have no such tier and compile none of it.
+#[cfg(any(target_os = "none", target_os = "horizon"))]
+pub fn linear_light(_: &mut dyn Renderer) -> Result<DynamicProbe, &'static str> {
+    Ok(DynamicProbe::NoneHere)
+}
+
+/// See above.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn linear_light(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'static str> {
+    use trino_core::lit::{self, Ambient, LinearLight, LinearScene, LinearSurface, LocalFalloff};
+    use trino_core::{DynVertex, DynamicMesh, LocalLight};
+    let caps = *renderer.caps();
+    if !caps.linear_light {
+        return Ok(DynamicProbe::NoneHere);
+    }
+    let camera = Camera3 {
+        eye: Vec3::new(0.0, 0.0, -2.0),
+        target: Vec3::ZERO,
+        ..Camera3::DEFAULT
+    };
+    let gray = Color::rgb(180, 170, 150);
+    let n = Vec3::new(0.0, 0.0, -1.0);
+    let quad = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]
+        .map(|(x, y)| DynVertex::new(Vec3::new(x, y, 0.0), n, gray));
+    let sun = Light {
+        dir: Vec3::new(0.0, -0.6, 0.8),
+        ..DEFAULT_LIGHT
+    };
+    let lamps = [
+        LocalLight::point(Vec3::new(0.0, 0.0, -0.8), Color::rgb(255, 160, 80), 2.0)
+            .with_intensity(0.2),
+    ];
+    // Drawn first, so a target that reads no pixel back draws it too.
+    let suns = |i: u32| LinearLight {
+        sun: Vec3::new(0.1 + 0.04 * i as f32, 0.5, 0.9 - 0.04 * i as f32),
+        ..LinearLight::DEFAULT
+    };
+    renderer.begin_frame(Color::BLACK);
+    renderer.set_camera(&camera);
+    renderer.set_light(&sun);
+    for i in 0..21 {
+        renderer.set_linear_light(Some(&suns(i)));
+        // A row across the middle; the last one at the center.
+        let x = if i == 20 { 0.0 } else { -1.0 + 0.04 * i as f32 };
+        let mut at = trino_core::Mat34::IDENTITY;
+        at.m[0] = [0.03, 0.0, 0.0, x];
+        at.m[1] = [0.0, 0.1, 0.0, 0.0];
+        renderer.draw_mesh(
+            &DynamicMesh::new(&quad, &[0, 2, 1, 0, 3, 2]),
+            &at,
+            &ModelParams {
+                double_sided: true,
+                ..ModelParams::DEFAULT
+            },
+        );
+    }
+    renderer.end_frame();
+    let (x, y) = (caps.screen_width as u32 / 2, caps.screen_height as u32 / 2);
+    if let Some(got) = renderer.read_pixel(x, y) {
+        let want = lit::linear(gray);
+        let s = suns(20).sun * 0.8;
+        let want = lit::display(Vec3::new(want.x * s.x, want.y * s.y, want.z * s.z));
+        if got.r.abs_diff(want.r) > 3 || got.b.abs_diff(want.b) > 3 {
+            return Err("linear light: the 21st sun of a frame lights with another's light");
+        }
+    }
+    for falloff in [LocalFalloff::Smooth, LocalFalloff::InverseSquare] {
+        let light = LinearLight {
+            sun: Vec3::new(0.5, 0.45, 0.4),
+            ambient: Ambient::Trilight {
+                sky: Vec3::new(0.2, 0.3, 0.5),
+                equator: Vec3::new(0.1, 0.12, 0.14),
+                ground: Vec3::new(0.05, 0.04, 0.03),
+            },
+            falloff,
+            ..LinearLight::DEFAULT
+        };
+        renderer.begin_frame(Color::BLACK);
+        renderer.set_camera(&camera);
+        renderer.set_light(&sun);
+        renderer.set_local_lights(&lamps);
+        renderer.set_linear_light(Some(&light));
+        renderer.draw_mesh(
+            &DynamicMesh::new(&quad, &[0, 2, 1, 0, 3, 2]),
+            &trino_core::Mat34::IDENTITY,
+            &ModelParams {
+                double_sided: true,
+                ..ModelParams::DEFAULT
+            },
+        );
+        renderer.end_frame();
+        let (x, y) = (caps.screen_width as u32 / 2, caps.screen_height as u32 / 2);
+        let Some(got) = renderer.read_pixel(x, y) else {
+            return Ok(DynamicProbe::Skipped);
+        };
+        let want = lit::display(lit::shade_linear(
+            &LinearSurface {
+                pos: Vec3::ZERO,
+                normal: n,
+                albedo: lit::linear(gray),
+                emissive: Vec3::ZERO,
+                gloss: 0.0,
+                metal: 0.0,
+            },
+            &LinearScene {
+                linear: &light,
+                sun_dir: sun.dir,
+                locals: &lamps,
+                wetness: 0.0,
+                eye: camera.eye,
+            },
+            1.0,
+        ));
+        let off = |a: u8, b: u8| a.abs_diff(b) > 3;
+        if off(got.r, want.r) || off(got.g, want.g) || off(got.b, want.b) {
+            return Err("linear light: the quad is not the color the core works out");
+        }
     }
     Ok(DynamicProbe::Probed)
 }

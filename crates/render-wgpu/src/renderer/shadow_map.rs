@@ -158,20 +158,14 @@ impl MapUniform {
 
 /// The depth map, its light pass and the composite.
 pub(super) struct MapPass {
-    light_params: wgpu::Buffer,
-    light_group: wgpu::BindGroup,
-    light: wgpu::RenderPipeline,
+    light: LightPass,
     params: wgpu::Buffer,
     bgl: wgpu::BindGroupLayout,
     composite: wgpu::RenderPipeline,
     compare: wgpu::Sampler,
     nearest: Option<wgpu::Sampler>,
-    /// The map (its size) and the composite's bind group over it and the
-    /// scene's depth.
-    map: Option<(u32, wgpu::TextureView)>,
+    /// The composite's bind group over the map and the scene's depth.
     group: Option<wgpu::BindGroup>,
-    verts: wgpu::Buffer,
-    vert_capacity: u64,
 }
 
 const LIGHT_WGSL: &str = "
@@ -184,29 +178,64 @@ fn vs_light(@location(0) p: vec3<f32>) -> @builtin(position) vec4<f32> {
 }
 ";
 
-impl MapPass {
-    /// `multisampled`: the scene depth it reads is the MSAA target's
-    /// (each pixel's first sample).
-    pub(super) fn new(
-        device: &wgpu::Device,
-        color_format: wgpu::TextureFormat,
-        multisampled: bool,
-        webgl2: bool,
-    ) -> MapPass {
-        let uniform = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
+/// A `size`² depth map.
+pub(super) fn map_texture(device: &wgpu::Device, size: u32) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("trino-shadow-map"),
+            size: wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: 1,
             },
-            count: None,
-        };
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: MAP_FORMAT,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        })
+        .create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// The sampler that compares against a map, bilinear.
+pub(super) fn compare_sampler(device: &wgpu::Device) -> wgpu::Sampler {
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("trino-shadow-compare"),
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        compare: Some(wgpu::CompareFunction::LessEqual),
+        ..Default::default()
+    })
+}
+
+/// The casters drawn from the light into a depth map: the composite's
+/// ([`MapPass`]) and the linear tier's (`linear.rs`).
+pub(super) struct LightPass {
+    params: wgpu::Buffer,
+    group: wgpu::BindGroup,
+    pipeline: wgpu::RenderPipeline,
+    /// The map and its size.
+    map: Option<(u32, wgpu::TextureView)>,
+    verts: wgpu::Buffer,
+    vert_capacity: u64,
+}
+
+impl LightPass {
+    pub(super) fn new(device: &wgpu::Device) -> LightPass {
         // The light pass: world triangles, depth only.
         let light_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("trino-shadow-light-bgl"),
-            entries: &[uniform(0)],
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
         });
         let light_params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("trino-shadow-light"),
@@ -266,7 +295,107 @@ impl MapPass {
                 cache: None,
             },
         );
+        LightPass {
+            params: light_params,
+            group: light_group,
+            pipeline: light,
+            map: None,
+            verts: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("trino-shadow-casters"),
+                size: 4096,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            vert_capacity: 4096,
+        }
+    }
 
+    /// The last map drawn.
+    pub(super) fn view(&self) -> Option<&wgpu::TextureView> {
+        self.map.as_ref().map(|(_, v)| v)
+    }
+
+    /// Record the light pass over `verts` (world positions, three per
+    /// triangle) into a map of `size` texels a side fitted by `matrix`.
+    /// Returns the bytes uploaded and whether the map is a new texture.
+    pub(super) fn encode(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        verts: &[[f32; 3]],
+        matrix: &Mat34,
+        size: u32,
+    ) -> (u32, bool) {
+        let fresh = self.map.as_ref().is_none_or(|(s, _)| *s != size);
+        if fresh {
+            self.map = Some((size, map_texture(device, size)));
+        }
+        let (_, map) = self.map.as_ref().expect("made above");
+        let bytes: &[u8] = bytemuck::cast_slice(verts);
+        if bytes.len() as u64 > self.vert_capacity {
+            self.vert_capacity = (bytes.len() as u64).next_power_of_two();
+            self.verts = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("trino-shadow-casters"),
+                size: self.vert_capacity,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+        }
+        if !bytes.is_empty() {
+            queue.write_buffer(&self.verts, 0, bytes);
+        }
+        let mut rows = [0u8; 48];
+        for (i, v) in matrix.m.iter().flatten().enumerate() {
+            rows[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+        }
+        queue.write_buffer(&self.params, 0, &rows);
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("trino-shadow-light-pass"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: map,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            if !verts.is_empty() {
+                pass.set_pipeline(&self.pipeline);
+                pass.set_bind_group(0, &self.group, &[]);
+                pass.set_vertex_buffer(0, self.verts.slice(..bytes.len() as u64));
+                pass.draw(0..verts.len() as u32, 0..1);
+            }
+        }
+        ((bytes.len() + rows.len()) as u32, fresh)
+    }
+}
+
+impl MapPass {
+    /// `multisampled`: the scene depth it reads is the MSAA target's
+    /// (each pixel's first sample).
+    pub(super) fn new(
+        device: &wgpu::Device,
+        color_format: wgpu::TextureFormat,
+        multisampled: bool,
+        webgl2: bool,
+    ) -> MapPass {
+        let uniform = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        };
         // The composite: the scene depth's type per variant (ao.rs), then
         // the map's.
         let source = include_str!("shadow_map.wgsl");
@@ -382,9 +511,7 @@ impl MapPass {
             },
         );
         MapPass {
-            light_params,
-            light_group,
-            light,
+            light: LightPass::new(device),
             params: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("trino-shadow-map-params"),
                 size: 192,
@@ -393,23 +520,9 @@ impl MapPass {
             }),
             bgl,
             composite,
-            compare: device.create_sampler(&wgpu::SamplerDescriptor {
-                label: Some("trino-shadow-compare"),
-                mag_filter: wgpu::FilterMode::Linear,
-                min_filter: wgpu::FilterMode::Linear,
-                compare: Some(wgpu::CompareFunction::LessEqual),
-                ..Default::default()
-            }),
+            compare: compare_sampler(device),
             nearest: webgl2.then(|| super::nearest_sampler(device)),
-            map: None,
             group: None,
-            verts: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("trino-shadow-casters"),
-                size: 4096,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
-            vert_capacity: 4096,
         }
     }
 
@@ -433,29 +546,18 @@ impl MapPass {
         color: &wgpu::TextureView,
         params: &MapUniform,
     ) -> u32 {
-        let size = params.map_size;
-        if self.map.as_ref().is_none_or(|(s, _)| *s != size) {
-            let view = device
-                .create_texture(&wgpu::TextureDescriptor {
-                    label: Some("trino-shadow-map"),
-                    size: wgpu::Extent3d {
-                        width: size,
-                        height: size,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: wgpu::TextureDimension::D2,
-                    format: MAP_FORMAT,
-                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                        | wgpu::TextureUsages::TEXTURE_BINDING,
-                    view_formats: &[],
-                })
-                .create_view(&wgpu::TextureViewDescriptor::default());
-            self.map = Some((size, view));
+        let (mut uploaded, fresh) = self.light.encode(
+            device,
+            queue,
+            encoder,
+            verts,
+            &params.fit.matrix,
+            params.map_size,
+        );
+        if fresh {
             self.group = None;
         }
-        let (_, map) = self.map.as_ref().expect("made above");
+        let map = self.light.view().expect("just drawn");
         if self.group.is_none() {
             let mut entries = vec![
                 wgpu::BindGroupEntry {
@@ -495,52 +597,9 @@ impl MapPass {
                 entries: &entries,
             }));
         }
-        let mut uploaded = 0u32;
-        let bytes: &[u8] = bytemuck::cast_slice(verts);
-        if bytes.len() as u64 > self.vert_capacity {
-            self.vert_capacity = (bytes.len() as u64).next_power_of_two();
-            self.verts = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("trino-shadow-casters"),
-                size: self.vert_capacity,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-        }
-        if !bytes.is_empty() {
-            queue.write_buffer(&self.verts, 0, bytes);
-            uploaded += bytes.len() as u32;
-        }
-        let mut rows = [0u8; 48];
-        for (i, v) in params.fit.matrix.m.iter().flatten().enumerate() {
-            rows[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
-        }
-        queue.write_buffer(&self.light_params, 0, &rows);
         let p = params.bytes();
         queue.write_buffer(&self.params, 0, &p);
-        uploaded += (rows.len() + p.len()) as u32;
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("trino-shadow-light-pass"),
-                color_attachments: &[],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: map,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            if !verts.is_empty() {
-                pass.set_pipeline(&self.light);
-                pass.set_bind_group(0, &self.light_group, &[]);
-                pass.set_vertex_buffer(0, self.verts.slice(..bytes.len() as u64));
-                pass.draw(0..verts.len() as u32, 0..1);
-            }
-        }
+        uploaded += p.len() as u32;
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("trino-shadow-map-pass"),

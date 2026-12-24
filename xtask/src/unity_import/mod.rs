@@ -513,7 +513,7 @@ fn environment(
             report.info(
                 "ambient_equator",
                 &scope,
-                "the ambient equator color has no place yet: sky and ground are kept",
+                "sky and ground are kept; the equator color fits environment.linear_light's Trilight (PC and Web)",
             );
         }
         Some(other) => report.info(

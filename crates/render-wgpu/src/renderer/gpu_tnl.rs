@@ -43,6 +43,7 @@ use trino_core::{Color, Mat34, ModelParams, Shading};
 
 use super::OFFSCREEN_FORMAT;
 use super::batch::TexKey;
+use super::linear;
 
 /// The opaque, cutout, lit and translucent pipelines' module.
 pub(crate) const MESH_WGSL: &str = concat!(
@@ -132,25 +133,34 @@ const FLAG_SKINNED: u32 = 8;
 /// Four weights per vertex (`SKW4`): the vertex stage sums four joints.
 const FLAG_WEIGHTS4: u32 = 32;
 /// Shaded per pixel (the lit pipelines); bits 8..16 the gloss, 16..19 the
-/// light set, 19..27 the light mask.
+/// light set, 19..27 the light mask; the linear tier's 27 receives the sun's
+/// map, 28..30 the set's two high bits.
 const FLAG_LIT: u32 = 16;
 /// The vertex colors weigh the draw's surface layers and tint nothing
 /// ([`painted_instance`]).
 const FLAG_PAINTED: u32 = 64;
 
 /// What a per-pixel lit draw adds to its instance: the light set it reads
-/// (`lights::LightSets::index`, 0..8), the lights that reach it (one bit
+/// (`lights::LightSets::index`, 0..8, or the linear tier's `Slot::set`,
+/// 0..20), the lights that reach it (one bit
 /// per local light) and its gloss (0..=255, `ModelParams::gloss`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LitDraw {
     pub set: u32,
     pub mask: u32,
     pub gloss: u8,
+    /// Under the sun's map (the linear tier, `linear.wgsl`).
+    pub receives: bool,
 }
 
 impl LitDraw {
     fn flags(self) -> u32 {
-        FLAG_LIT | (self.gloss as u32) << 8 | (self.set & 7) << 16 | (self.mask & 255) << 19
+        FLAG_LIT
+            | (self.gloss as u32) << 8
+            | (self.set & 7) << 16
+            | (self.mask & 255) << 19
+            | (self.receives as u32) << 27
+            | (self.set >> 3 & 3) << 28
     }
 }
 
@@ -382,6 +392,7 @@ struct GpuDraw {
     texture: Option<TexKey>,
     double_sided: bool,
     lit: bool,
+    linear: Option<u8>,
     cutout: bool,
     pass: MeshPass,
     depth: f32,
@@ -399,6 +410,7 @@ impl GpuDraw {
             && self.texture == o.texture
             && self.double_sided == o.double_sided
             && self.lit == o.lit
+            && self.linear == o.linear
             && self.cutout == o.cutout
             && self.pass == o.pass
     }
@@ -415,6 +427,9 @@ pub struct GpuBatch {
     pipe: u8,
     /// The lit pipelines (the light sets bound).
     pub lit: bool,
+    /// The linear tier's pipelines instead, and this block of its sets
+    /// (`linear.rs`).
+    pub linear: Option<u8>,
     /// The cutout pipelines.
     pub cutout: bool,
     pub pass: MeshPass,
@@ -431,6 +446,8 @@ pub struct DrawKey<'a> {
     pub texture: Option<TexKey>,
     /// Shaded per pixel: every instance carries a [`LitDraw`].
     pub lit: bool,
+    /// Shaded by the linear tier (`lit` too: its set is one of this block).
+    pub linear: Option<u8>,
     /// The texture's alpha is a mask: cut at half alpha.
     pub cutout: bool,
     /// Opaque, translucent or additive (every copy sorted on its own) or
@@ -586,6 +603,26 @@ pub struct MeshSource {
     pub webgl2: bool,
 }
 
+/// Group 2's layout: the draw's context and joints, at dynamic offsets.
+pub(super) fn tnl_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let dynamic = |binding: u32, size: u64| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: true,
+            min_binding_size: wgpu::BufferSize::new(size),
+        },
+        count: None,
+    };
+    let ctx_size = core::mem::size_of::<MeshCtx>() as u64;
+    let joint_size = core::mem::size_of::<JointBlock>() as u64;
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("trino-tnl-bgl"),
+        entries: &[dynamic(0, ctx_size), dynamic(1, joint_size)],
+    })
+}
+
 impl GpuTnl {
     /// `groups`: the globals and the 3D texture layouts (groups 0 and 1,
     /// shared with the screen-space triangle pipelines) and the light sets'
@@ -593,22 +630,9 @@ impl GpuTnl {
     /// `webgl2`: the water pipelines read the depth copy as a float texture
     /// (`depth_as_float`).
     pub fn new(device: &wgpu::Device, groups: [&wgpu::BindGroupLayout; 3], webgl2: bool) -> GpuTnl {
-        let dynamic = |binding: u32, size: u64| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: true,
-                min_binding_size: wgpu::BufferSize::new(size),
-            },
-            count: None,
-        };
         let ctx_size = core::mem::size_of::<MeshCtx>() as u64;
         let joint_size = core::mem::size_of::<JointBlock>() as u64;
-        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("trino-tnl-bgl"),
-            entries: &[dynamic(0, ctx_size), dynamic(1, joint_size)],
-        });
+        let bgl = tnl_bgl(device);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("trino-tnl-layout"),
             bind_group_layouts: &[Some(groups[0]), Some(groups[1]), Some(&bgl)],
@@ -857,6 +881,7 @@ impl GpuTnl {
             texture: key.texture,
             double_sided: key.params.double_sided,
             lit: key.lit,
+            linear: key.linear,
             cutout: key.cutout && key.pass == MeshPass::Opaque,
             pass: key.pass,
             depth: 0.0,
@@ -914,6 +939,7 @@ impl GpuTnl {
             (
                 d.cutout,
                 d.lit,
+                d.linear,
                 d.double_sided,
                 d.texture.map_or(0, |t| t.group() + 1),
                 d.model,
@@ -1004,6 +1030,7 @@ impl GpuTnl {
                     texture: head.texture,
                     pipe: pipe_index(head.pass, f, head.lit, head.cutout) as u8,
                     lit: head.lit,
+                    linear: head.linear,
                     cutout: head.cutout,
                     pass: head.pass,
                     instances: instances.clone(),
@@ -1063,12 +1090,15 @@ impl GpuTnl {
     /// Whether any draw call of `range` is lit (its pass needs the light
     /// sets written).
     pub fn any_lit(&self, range: Range<u32>) -> bool {
-        self.batches(range).iter().any(|b| b.lit)
+        self.batches(range)
+            .iter()
+            .any(|b| b.lit && b.linear.is_none())
     }
 
     /// Record the draw calls `range` into `pass` (`ms`: the multisampled
     /// pipelines). `texture` gives a draw's group 1, `lights` the lit
-    /// draws' group 3, `water` the water draws'. Returns the calls.
+    /// draws' group 3, `water` the water draws', `linear` the linear tier's
+    /// pipelines and group 3. Returns the calls.
     #[allow(clippy::too_many_arguments)]
     pub fn record<'a>(
         &self,
@@ -1079,6 +1109,7 @@ impl GpuTnl {
         texture: &dyn Fn(Option<TexKey>) -> &'a wgpu::BindGroup,
         lights: &wgpu::BindGroup,
         water: &wgpu::BindGroup,
+        linear: Option<(&[wgpu::RenderPipeline; LINEAR_MESH_PIPES], &wgpu::BindGroup)>,
     ) -> u32 {
         let pipes = match (
             &self.ms_pipelines,
@@ -1096,8 +1127,18 @@ impl GpuTnl {
             let Some(mesh) = self.meshes.get(&b.model) else {
                 continue;
             };
-            pass.set_pipeline(&pipes[b.pipe as usize]);
-            if b.pass == MeshPass::Water {
+            if let Some(block) = b.linear {
+                let Some((pipes, sets)) = linear else {
+                    continue;
+                };
+                pass.set_pipeline(&pipes[linear_slot(b.pipe as usize)]);
+                pass.set_bind_group(3, sets, &[linear::block_offset(block)]);
+            } else {
+                pass.set_pipeline(&pipes[b.pipe as usize]);
+            }
+            if b.linear.is_some() {
+                // Bound above.
+            } else if b.pass == MeshPass::Water {
                 pass.set_bind_group(3, water, &[]);
             } else if b.lit {
                 pass.set_bind_group(3, lights, &[]);
@@ -1274,6 +1315,66 @@ pub(super) fn pipelines(
         bind_group_layouts: &[Some(g0), Some(g1), Some(g2), Some(&water_bgl)],
         immediate_size: 0,
     });
+    let make = |i: usize| {
+        let (pass, _, lit, cut) = pipe_kind(i);
+        let (module, layout, vs, fs) = match (pass, lit, cut) {
+            (MeshPass::Water, _, _) => (
+                &water_shader,
+                &water_layout,
+                "vs_mesh_water",
+                "fs_mesh_water",
+            ),
+            (_, false, false) => (shader, &src.layout, "vs_mesh", "fs_mesh"),
+            (_, true, false) => (shader, &src.lit_layout, "vs_mesh_lit", "fs_mesh_lit"),
+            (_, false, true) => (shader, &src.layout, "vs_mesh", "fs_mesh_cut"),
+            (_, true, true) => (shader, &src.lit_layout, "vs_mesh_lit", "fs_mesh_lit_cut"),
+        };
+        mesh_pipeline(device, i, (module, layout, vs, fs), samples, format)
+    };
+    core::array::from_fn(make)
+}
+
+/// Pipelines of the linear tier: every lit one of [`pipe_index`].
+pub(super) const LINEAR_MESH_PIPES: usize = 8;
+
+const LINEAR_PIPES: [usize; LINEAR_MESH_PIPES] = [2, 3, 6, 7, 10, 11, 16, 17];
+
+/// Where a lit [`pipe_index`] is among the linear tier's.
+pub(super) fn linear_slot(pipe: usize) -> usize {
+    LINEAR_PIPES.iter().position(|p| *p == pipe).unwrap_or(0)
+}
+
+/// The linear tier's pipelines (`linear.rs`), in [`linear_slot`] order.
+pub(super) fn linear_pipelines(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    samples: u32,
+    format: wgpu::TextureFormat,
+) -> [wgpu::RenderPipeline; LINEAR_MESH_PIPES] {
+    LINEAR_PIPES.map(|i| {
+        let cut = pipe_kind(i).3;
+        let fs = if cut { "fs_linear_cut" } else { "fs_linear" };
+        mesh_pipeline(
+            device,
+            i,
+            (shader, layout, "vs_mesh_linear", fs),
+            samples,
+            format,
+        )
+    })
+}
+
+/// The pipeline [`pipe_index`] `i` over the mesh and instance streams with
+/// these shaders.
+fn mesh_pipeline(
+    device: &wgpu::Device,
+    i: usize,
+    (module, layout, vs, fs): (&wgpu::ShaderModule, &wgpu::PipelineLayout, &str, &str),
+    samples: u32,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let (pass, faces, lit, _) = pipe_kind(i);
     let vertex_attrs = wgpu::vertex_attr_array![
         0 => Float32x3,
         1 => Float32x3,
@@ -1293,94 +1394,78 @@ pub(super) fn pipelines(
         13 => Uint32x4,
         14 => Uint32x4,
     ];
-    let make = |i: usize| {
-        let (pass, faces, lit, cut) = pipe_kind(i);
-        let (module, layout, vs, fs) = match (pass, lit, cut) {
-            (MeshPass::Water, _, _) => (
-                &water_shader,
-                &water_layout,
-                "vs_mesh_water",
-                "fs_mesh_water",
-            ),
-            (_, false, false) => (shader, &src.layout, "vs_mesh", "fs_mesh"),
-            (_, true, false) => (shader, &src.lit_layout, "vs_mesh_lit", "fs_mesh_lit"),
-            (_, false, true) => (shader, &src.layout, "vs_mesh", "fs_mesh_cut"),
-            (_, true, true) => (shader, &src.lit_layout, "vs_mesh_lit", "fs_mesh_lit_cut"),
-        };
-        crate::renderer::pipes::render(
-            device,
-            wgpu::RenderPipelineDescriptor {
-                label: Some(match pass {
-                    MeshPass::Opaque if lit => "trino-tnl-lit-pipeline",
-                    MeshPass::Opaque => "trino-tnl-pipeline",
-                    MeshPass::Blend => "trino-tnl-blend-pipeline",
-                    MeshPass::Add => "trino-tnl-add-pipeline",
-                    MeshPass::Water => "trino-tnl-water-pipeline",
-                }),
-                layout: Some(layout),
-                vertex: wgpu::VertexState {
-                    module,
-                    entry_point: Some(vs),
-                    compilation_options: Default::default(),
-                    buffers: &[
-                        wgpu::VertexBufferLayout {
-                            array_stride: MESH_VERTEX_STRIDE,
-                            step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: &vertex_attrs,
-                        },
-                        wgpu::VertexBufferLayout {
-                            array_stride: INSTANCE_STRIDE,
-                            step_mode: wgpu::VertexStepMode::Instance,
-                            attributes: &instance_attrs,
-                        },
-                    ],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module,
-                    entry_point: Some(fs),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: Some(if pass == MeshPass::Add {
-                            super::ADDITIVE
-                        } else {
-                            wgpu::BlendState::ALPHA_BLENDING
-                        }),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                // Front faces are counter-clockwise in the engine's Y-down
-                // screen space (`tessellate_with`'s positive area), which is
-                // clockwise in Y-up clip space.
-                primitive: wgpu::PrimitiveState {
-                    front_face: wgpu::FrontFace::Cw,
-                    cull_mode: match faces {
-                        Faces::Front => Some(wgpu::Face::Back),
-                        Faces::Back => Some(wgpu::Face::Front),
-                        Faces::Both => None,
+    crate::renderer::pipes::render(
+        device,
+        wgpu::RenderPipelineDescriptor {
+            label: Some(match pass {
+                MeshPass::Opaque if lit => "trino-tnl-lit-pipeline",
+                MeshPass::Opaque => "trino-tnl-pipeline",
+                MeshPass::Blend => "trino-tnl-blend-pipeline",
+                MeshPass::Add => "trino-tnl-add-pipeline",
+                MeshPass::Water => "trino-tnl-water-pipeline",
+            }),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module,
+                entry_point: Some(vs),
+                compilation_options: Default::default(),
+                buffers: &[
+                    wgpu::VertexBufferLayout {
+                        array_stride: MESH_VERTEX_STRIDE,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &vertex_attrs,
                     },
-                    ..Default::default()
-                },
-                // What blends (sorted copies, water) is tested
-                // against the depth but never writes it: what is drawn
-                // after it and lies behind it still shows.
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(pass == MeshPass::Opaque),
-                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState {
-                    count: samples,
-                    ..Default::default()
-                },
-                multiview_mask: None,
-                cache: None,
+                    wgpu::VertexBufferLayout {
+                        array_stride: INSTANCE_STRIDE,
+                        step_mode: wgpu::VertexStepMode::Instance,
+                        attributes: &instance_attrs,
+                    },
+                ],
             },
-        )
-    };
-    core::array::from_fn(make)
+            fragment: Some(wgpu::FragmentState {
+                module,
+                entry_point: Some(fs),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(if pass == MeshPass::Add {
+                        super::ADDITIVE
+                    } else {
+                        wgpu::BlendState::ALPHA_BLENDING
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            // Front faces are counter-clockwise in the engine's Y-down
+            // screen space (`tessellate_with`'s positive area), which is
+            // clockwise in Y-up clip space.
+            primitive: wgpu::PrimitiveState {
+                front_face: wgpu::FrontFace::Cw,
+                cull_mode: match faces {
+                    Faces::Front => Some(wgpu::Face::Back),
+                    Faces::Back => Some(wgpu::Face::Front),
+                    Faces::Both => None,
+                },
+                ..Default::default()
+            },
+            // What blends (sorted copies, water) is tested
+            // against the depth but never writes it: what is drawn
+            // after it and lies behind it still shows.
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(pass == MeshPass::Opaque),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: samples,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        },
+    )
 }
 
 #[cfg(test)]

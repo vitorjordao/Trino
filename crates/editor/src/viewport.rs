@@ -328,6 +328,12 @@ pub fn target_of(profile: SimProfile) -> trino_scene::Target {
 type RenderKey = (u64, (u32, u32), u64, [f32; 7], f32, (u8, bool));
 
 impl Viewport {
+    /// The last picture drawn, for tests.
+    #[cfg(test)]
+    pub fn pixels(&self) -> Vec<u8> {
+        self.renderer.read_offscreen()
+    }
+
     pub fn new(render_state: RenderState, kind: ViewKind, profile: SimProfile) -> Self {
         let device = wgpu::Device::clone(&render_state.device);
         let queue = wgpu::Queue::clone(&render_state.queue);
@@ -673,6 +679,7 @@ impl Viewport {
             ViewKind::Game => AoView::Game,
         });
         r.set_ambient_occlusion(env.core_ao().map(|a| rc.ao(a)).as_ref());
+        r.set_linear_light(env.core_linear_light().as_ref());
         // The scene's shadows (ADR 0025) at the previewed profile's tier,
         // onto its receivers; the Scene view's menu turns them off or
         // paints them in the debug color.

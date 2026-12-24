@@ -95,6 +95,14 @@ emission past the range is cut and reported (`hdr_emission`).
 - **Reflecting an environment map.** The engine has none; the ambient argument above is what a
   metal does without one.
 
+### With the linear-light tier
+
+A frame lit by [ADR 0067](0067-linear-light-tier.md) carries both the same way, in linear units:
+`lit::LinearSurface::{emissive, metal}` is the reference, and the "metal" scene of
+`crates/platform-pc/tests/linear_light.rs` holds both T&L paths to it within 2/255. They cost no
+vertex, instance or varying byte: the metal sits above the packed light set, the strength where the
+base color's alpha was free.
+
 ## Consequences
 
 A renderer change that adds a draw path must carry both fields (`gpu_tnl::instance`,

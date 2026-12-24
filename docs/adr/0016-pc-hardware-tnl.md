@@ -357,14 +357,29 @@ itself for a glow, paid the CPU T&L, the sort and the upload of every triangle, 
 - **Its place is its depth's.** Adding commutes with adding, not with blending over: a glow
   behind a window is dimmed by it, one in front is not. So an additive copy joins the stream
   of §13 (keyed by the view depth of its bounding sphere's center, merged back to front with
-  the translucent copies and the CPU path's blended triangles), and submission order never
-  decides. As in §13 the unit is the copy, not the triangle: an additive mesh that crosses a
-  translucent one is wholly before or after it. The alternative, all additive draws after
-  everything else, would have saved sorting and put the glow over the window.
+  the translucent copies and the CPU path's blended triangles). The alternative, all additive
+  draws after everything else, would have saved sorting and put the glow over the window.
+- **Ties.** Submission order decides only between two copies of the GPU path at the same
+  depth. Level with a blended triangle of the CPU path (a billboard, a particle, a
+  `TextureAlpha` draw), that triangle goes first even if it was sent last, so the glow adds
+  over it. On the CPU path such a tie went by submission order.
+- **The unit is the copy, and that changes pictures.** The CPU path gave each triangle of an
+  additive mesh its own place. Now, as in §13, the whole copy has one, its bounding sphere's
+  center: a deep additive mesh (a cone of light) that crosses a pane is wholly behind it or
+  wholly in front, where before the pane dimmed only the part behind it. A game that already
+  used `Blend::Add` this way sees another image, and no parameter asks for the old order.
+  The way out is to split the mesh where it crosses (two models, or two submeshes drawn
+  apart), so that each part has its own center.
 - **One pass a copy.** `MeshPass::Add` has four pipelines (lit or not, culled or not): depth
   tested, never written, `SrcAlpha, One`. A double-sided copy is one call, not §13's back
   then front: its faces commute. There is no cut-out variant, since the cut-out exists to
   write depth.
+- **Four pipelines more a set, 18 instead of 14,** for every game, additive or not: they are
+  built with the rest. One set is built with the path itself (its first draw, or the
+  precompile); the multisampled one and the two HDR ones (single- and multisampled) when
+  first needed or precompiled, so at most 16 more in all. The four took 6 ms of a set's 414
+  with the driver's shader cache off and 1.8 of 58 with it on (release, medians of five, one
+  busy Linux machine; the spread was wide, 2 to 27 ms).
 - **Not done:** an additive draw whose texture blends (`TextureAlpha`) stays on the CPU
   path. Its triangles need no order among themselves, so it could move.
 
@@ -381,8 +396,9 @@ mesh drawn eight times with `Blend::Add`, median of 120 frames, CPU milliseconds
 Before, the frame's CPU time grows with the triangles; now it doesn't.
 
 Tests: `crates/platform-pc/tests/additive.rs` (the oracle over plain, textured, lit, fogged
-and instanced draws; a spark behind, between and in front of translucent draws in either
-submission order), `crates/core/tests/blend.rs`.
+and instanced draws; a spark behind, between and in front of translucent draws in any
+submission order, and level with a CPU triangle; a glow and a pane of one mesh and texture,
+one after the other; a double-sided glow from behind), `crates/core/tests/blend.rs`.
 
 ## Consequences
 

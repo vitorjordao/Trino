@@ -643,7 +643,8 @@ since #122.
   water ignores it), `blend: Add` in materials, TSCN's reserved surface byte. Additive
   draws leave the RSP, the PICA200 and the N64 memo; the PC/Web GPU T&L takes them
   (`MeshPass::Add`, #226, ADR 0016 §14): one pass per copy, sorted back to front with the
-  translucent copies and the blended CPU triangles. CPU triangles take each target's mode:
+  translucent copies and the blended CPU triangles (a deep mesh crossing a pane is wholly
+  behind or in front: split it). CPU triangles take each target's mode:
   PC/Web three scene pipelines sorted among the blended triangles, N64 a bucket with `RDPQ_BLENDER_ADDITIVE`
   (`trino_3d_additive`; the RDP wraps a sum past white: keep it dim), 3DS a bucket with
   `GPU_BLEND_ADD`. Tests: `crates/platform-pc/tests/additive.rs`, `crates/core/tests/
@@ -766,8 +767,12 @@ since #122.
     stack overflows (the emulator self-tests; ADR 0047 §1).
   - **Key:** the PC renderer's own `batch::TexKey` = the core's `TexBind` + the `LayersId`
     slot in its interned `layer_sets`; the bind group is cached by it.
+  - **Vertex weights (#188 item 1, ADR 0047 §7):** `.vertex_weighted()` multiplies the control
+    by the mesh's vertex R, G, B; `SurfaceLayers::painted()` needs no control. The color then
+    weighs and doesn't tint (alpha stays opacity). Reference: `layers::shade_weighted`.
   - **Where:** PC native and Web (`Caps::surface_layers`); the N64, the 3DS and the PC's
-    console profiles draw the base alone. `MemoKey` excludes it.
+    console profiles draw the base alone, tinted by the vertex colors (give a mesh painted with
+    weights a platform variant there). `MemoKey` excludes it.
   - **PC/Web:** group 1 bindings 4–9 (`layers.wgsl`, `renderer/layers.rs`); a draw without
     layers binds white views and a zero uniform (`head.x = 0`: the base). Relief makes the
     draw lit (like `gloss`). Call `layered()`/`layer_relief()` at the top of a fragment
@@ -3187,5 +3192,8 @@ cargo test --workspace
 - `JointMask.0` is `u32` on a console and `u128` elsewhere (`JointBits`): read it with
   `word(w)` / `has(j)` and build it with `from_words`, or a game that names `.0` stops compiling
   on one of the targets.
+- The PC's CPU T&L uploads a `TriVertex` (96 bytes) for every triangle corner of that path: a
+  field for one kind of draw is paid by all of them. Pack it into the bytes that are there
+  (ADR 0047 §7 did, for the layers' weights).
 - A `Renderer` that wraps another must forward every defaulted method: a missing
   `set_scissor`/`scissor`/`draw_text_fx` draws unclipped plain text with no error.

@@ -341,6 +341,18 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — surface layers weighed by the mesh's vertex colors (2026-12-23, branch `feat/layers-vertex-weights`, GitHub #188 item 1, ADR 0047 §7)
+
+| Item | Evidence |
+|---|---|
+| `SurfaceLayers::vertex_weighted()` (vertex R, G, B times the control's) and `SurfaceLayers::painted()` (no control); `layers::shade_weighted`, the CPU reference; `ModelParams` still 140 bytes | `core/src/layers.rs` |
+| The PC and the Web on both T&L paths, every kind of draw | `platform-pc/tests/surface_layers.rs`: the reference within 2/255, the paths against each other, the golden `surface_layers_vertex.png` |
+
+Not done: the other items of #188. The consoles draw no layers, so a mesh painted with weights
+needs a platform variant with its own colors there.
+
+---
+
 ## Done — additive draws on the PC's GPU T&L (2026-12-23, branch `feat/pc-gpu-additive`, GitHub #226, ADR 0016 §14)
 
 | Item | Evidence |

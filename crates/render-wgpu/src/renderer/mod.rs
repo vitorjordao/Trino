@@ -20,6 +20,7 @@ mod gpu_tnl;
 mod gpu_zones;
 mod layers;
 mod lights;
+mod linear;
 pub(crate) mod pipes;
 mod post;
 pub use post::PostView;
@@ -566,6 +567,11 @@ pub struct PcRenderer {
     atmos: Option<trino_core::Atmosphere>,
     atmos_passes: [Option<atmosphere::AtmosPass>; 4],
     light_sets: lights::LightSets,
+    /// The linear-light tier (issue #185, `linear.rs`): what the game set,
+    /// the frame's sets and, once a frame drew under one, the GPU side.
+    linear: Option<trino_core::lit::LinearLight>,
+    linear_sets: linear::LinearSets,
+    linear_gpu: Option<linear::LinearGpu>,
     /// This frame's shadows (`set_shadows`, `set_shadow_receivers`;
     /// cleared at `begin_frame`), what shows of them (`set_shadow_view`,
     /// `TRINO_SHADOWS`), the batch's blob and planar shadow triangles
@@ -799,6 +805,18 @@ struct SurfTri {
     /// A water triangle (`set` is a water set): the water pipelines, after
     /// the batch's other triangles.
     water: bool,
+    /// Shaded by the linear tier: `set` is a linear set.
+    linear: Option<LinearTri>,
+}
+
+/// What a linear draw's triangles carry besides (`linear_tri.wgsl`).
+#[derive(Clone, Copy, Debug)]
+struct LinearTri {
+    /// The draw's tint and emissive, encoded.
+    tint: Color,
+    emissive: Color,
+    /// Under the sun's map.
+    receives: bool,
 }
 
 const NO_SURFACE: SurfaceVert = SurfaceVert {
@@ -1665,48 +1683,15 @@ fn scene_pipelines(
             },
         )
     };
-    let lit_attrs = lit_attributes();
     let make_lit_pipeline = |samples: u32, depth_write: bool, blend| {
-        crate::renderer::pipes::render(
+        lit_tri_pipeline(
             device,
-            wgpu::RenderPipelineDescriptor {
-                label: Some("trino-lit-pipeline"),
-                layout: Some(lit_layout),
-                vertex: wgpu::VertexState {
-                    module: shader,
-                    entry_point: Some("vs_tri_lit"),
-                    compilation_options: Default::default(),
-                    buffers: &[wgpu::VertexBufferLayout {
-                        array_stride: TRI_VERTEX_STRIDE,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &lit_attrs,
-                    }],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: shader,
-                    entry_point: Some("fs_tri_lit"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: Some(blend),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(depth_write),
-                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState {
-                    count: samples,
-                    ..Default::default()
-                },
-                multiview_mask: None,
-                cache: None,
-            },
+            lit_layout,
+            shader,
+            ("vs_tri_lit", "fs_tri_lit"),
+            (format, samples),
+            depth_write,
+            blend,
         )
     };
     [
@@ -1729,6 +1714,61 @@ fn scene_pipelines(
             wgpu::ColorWrites::ALL,
         ),
     ]
+}
+
+/// A pipeline over the lit vertices ([`lit_attributes`]): the lit triangles'
+/// and the linear tier's.
+fn lit_tri_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    (vs, fs): (&str, &str),
+    (format, samples): (wgpu::TextureFormat, u32),
+    depth_write: bool,
+    blend: wgpu::BlendState,
+) -> wgpu::RenderPipeline {
+    let lit_attrs = lit_attributes();
+    crate::renderer::pipes::render(
+        device,
+        wgpu::RenderPipelineDescriptor {
+            label: Some("trino-lit-pipeline"),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some(vs),
+                compilation_options: Default::default(),
+                buffers: &[wgpu::VertexBufferLayout {
+                    array_stride: TRI_VERTEX_STRIDE,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &lit_attrs,
+                }],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some(fs),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: Some(blend),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(depth_write),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: samples,
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        },
+    )
 }
 
 /// How a scene pass treats the multisampled targets.
@@ -2770,6 +2810,9 @@ impl PcRenderer {
             atmos: None,
             atmos_passes: [None, None, None, None],
             light_sets: lights::LightSets::default(),
+            linear: None,
+            linear_sets: linear::LinearSets::default(),
+            linear_gpu: None,
             water_state: WaterState::NONE,
             water_sets: water::WaterSets::default(),
             water,
@@ -4044,6 +4087,7 @@ impl PcRenderer {
         self.pending_add.clear();
         self.pending_surf.clear();
         self.light_sets.clear();
+        self.linear_sets.clear();
         self.water_sets.clear();
         self.pending_shadow.clear();
         self.map_casters.clear();
@@ -5302,6 +5346,9 @@ impl PcRenderer {
             (None, Mode::Opaque) => TriKind::Plain,
             (None, Mode::Blend) => TriKind::PlainBlend,
             (None, Mode::Add) => TriKind::PlainAdd,
+            (Some(s), Mode::Opaque) if s.linear.is_some() => TriKind::Linear,
+            (Some(s), Mode::Blend) if s.linear.is_some() => TriKind::LinearBlend,
+            (Some(s), Mode::Add) if s.linear.is_some() => TriKind::LinearAdd,
             (Some(_), Mode::Opaque) => TriKind::Lit,
             (Some(_), Mode::Blend) => TriKind::LitBlend,
             (Some(_), Mode::Add) => TriKind::LitAdd,
@@ -5357,6 +5404,15 @@ impl PcRenderer {
                     // The set (0..8) and the light mask, packed: exact in f32
                     // (a water set for water triangles).
                     v.set = (s.set + 8 * s.mask) as f32;
+                    if let Some(l) = &s.linear {
+                        // The fields the per-vertex light would fill carry
+                        // the surface (linear_tri.wgsl).
+                        let t = rgba(l.tint);
+                        v.color = [t[0], t[1], t[2], v.color[3]];
+                        v.tex[0] = u32::from_le_bytes([l.emissive.r, l.emissive.g, l.emissive.b, 0])
+                            as f32;
+                        v.set += if l.receives { 2048.0 } else { 0.0 };
+                    }
                 }
                 self.tri_verts.push(v);
             }
@@ -6121,6 +6177,10 @@ impl PcRenderer {
             };
             self.shadow_map_frame(size)
         };
+        // A frame lit in linear light reads the map in its own shaders: the
+        // light pass goes before the scene, and nothing is composited.
+        let linear_map = map.filter(|_| self.linear.is_some() || !self.linear_sets.is_empty());
+        let map = if linear_map.is_some() { None } else { map };
         let split =
             if ao.is_some() || atmos.is_some() || scaled || map.is_some() || post_frame.is_some() {
                 segments
@@ -6191,6 +6251,40 @@ impl PcRenderer {
             && self.msaa_targets.is_some()
             && self.ms_pipelines.is_some()
             && (!scaled || scene_pass);
+        if !self.linear_sets.is_empty() {
+            let hdr = scene_pass
+                && self
+                    .scene
+                    .as_ref()
+                    .is_some_and(|t| t.format == post::HDR_FORMAT);
+            let _pipes = pipes::scope(&self.pipe_entry);
+            let gpu = self.linear_gpu.get_or_insert_with(|| {
+                linear::LinearGpu::new(
+                    &self.device,
+                    &self.globals_bgl,
+                    &self.tex3d_bgl,
+                    self.webgl2,
+                )
+            });
+            gpu.ensure(
+                &self.device,
+                if hdr {
+                    post::HDR_FORMAT
+                } else {
+                    OFFSCREEN_FORMAT
+                },
+                if ms { self.msaa } else { 1 },
+                hdr,
+            );
+            self.times.upload_bytes += gpu.encode(
+                &self.device,
+                &self.queue,
+                &mut encoder,
+                &self.linear_sets,
+                linear_map.as_ref().map(|m| (m, self.map_verts.as_slice())),
+            );
+            self.times.shadow_maps += linear_map.is_some() as u32;
+        }
         let mut load = (wgpu::LoadOp::Clear(clear), wgpu::LoadOp::Clear(1.0));
         let mut first_part = first_part;
         if let Some(at) = depth_copy_at.filter(|&at| at < first_part.len()) {
@@ -6690,6 +6784,10 @@ impl PcRenderer {
                 &self.fade_pipelines[1],
             ],
         };
+        let linear = self
+            .linear_gpu
+            .as_ref()
+            .and_then(|g| Some((g.pipes(hdr, ms.is_some())?, &g.bg)));
         let mut draws = 0;
         // Pipeline changes: the kind each segment binds (sprites, plain,
         // clamped, lit, water, GPU T&L), counted when it differs.
@@ -6836,6 +6934,18 @@ impl PcRenderer {
                             pass.set_bind_group(2, &self.lights_bg, &[]);
                             (pipes[9], 14)
                         }
+                        TriKind::Linear | TriKind::LinearBlend | TriKind::LinearAdd => {
+                            // Built before the frame's passes.
+                            let Some((p, sets)) = linear else {
+                                continue;
+                            };
+                            pass.set_bind_group(2, sets, &[]);
+                            match kind {
+                                TriKind::Linear => (&p.tri[0], 16),
+                                TriKind::LinearBlend => (&p.tri[1], 17),
+                                _ => (&p.tri[2], 18),
+                            }
+                        }
                         TriKind::PlainAdd if texture.is_some_and(|t| t.clamp) => (pipes[8], 13),
                         TriKind::PlainAdd => (pipes[7], 12),
                         TriKind::Plain if texture.is_some_and(|t| t.clamp) => (pipes[2], 2),
@@ -6885,6 +6995,7 @@ impl PcRenderer {
                             &texture,
                             &self.lights_bg,
                             water_bg,
+                            linear.map(|(p, sets)| (&p.mesh, sets)),
                         );
                     }
                 }
@@ -6892,6 +7003,12 @@ impl PcRenderer {
         }
         drop(pass);
         (draws, switches)
+    }
+
+    /// Whether a linear draw looks up the sun's map: opaque, on the screen,
+    /// and not taken out by the game.
+    fn receives(&self, pass: gpu_tnl::MeshPass, params: &ModelParams) -> bool {
+        pass == gpu_tnl::MeshPass::Opaque && !params.no_shadow_receive && self.target.is_none()
     }
 
     /// One instanced GPU T&L draw of `model` (`draw_model_instances` on
@@ -6974,6 +7091,7 @@ impl PcRenderer {
                 params,
                 texture: accepted[0].1,
                 lit: accepted[0].2,
+                linear: accepted[0].2 && self.linear.is_some(),
                 cutout,
                 pass: accepted[0].3,
             },
@@ -7141,6 +7259,27 @@ fn push_ctx(ctxs: &mut Vec<TnlContext>, ctx: TnlContext) -> u32 {
 
 /// A copy the GPU path accepted: its instance, texture, whether it is
 /// shaded per pixel and its pass.
+/// The set a per-pixel lit draw names: a linear one under a linear light,
+/// else the lit pipelines'.
+fn light_set(
+    (sets, linear_sets): (&mut lights::LightSets, &mut linear::LinearSets),
+    linear: Option<&trino_core::lit::LinearLight>,
+    camera: &Camera3,
+    light: &Light,
+    locals: &LightList,
+    wetness: f32,
+) -> u32 {
+    let base = lights::SetKey::new(camera, light, locals, wetness);
+    match linear {
+        None => sets.index(base),
+        Some(l) => linear_sets.index(linear::LinearKey {
+            base,
+            linear: *l,
+            depth: camera.view().m[2],
+        }),
+    }
+}
+
 type GpuInstanceOf = (
     gpu_tnl::GpuInstance,
     Option<TexKey>,
@@ -7273,6 +7412,7 @@ impl Renderer for PcRenderer {
         self.pending_add.clear();
         self.pending_surf.clear();
         self.locals = LightList::EMPTY;
+        self.linear = None;
         self.poses.clear();
         self.pose_cache.begin_frame();
         self.wetness = 0.0;
@@ -7281,6 +7421,7 @@ impl Renderer for PcRenderer {
         self.post = None;
         self.speed_blur = None;
         self.light_sets.clear();
+        self.linear_sets.clear();
         self.water_state = WaterState::NONE;
         self.water_sets.clear();
         self.shadows.clear();
@@ -7561,6 +7702,12 @@ impl Renderer for PcRenderer {
         // Lighting is resolved into vertex colors at tessellation time, so
         // a change needs no batch flush.
         self.light = *light;
+    }
+
+    fn set_linear_light(&mut self, light: Option<&trino_core::lit::LinearLight>) {
+        // Never recorded for a stereo replay: the 3DS profile has no such
+        // tier. No flush: each draw names its set.
+        self.linear = light.filter(|_| self.caps.linear_light).copied();
     }
 
     fn push_pose(&mut self, pose: &trino_core::anim::AnimPose) -> trino_core::AnimRef {
@@ -7914,6 +8061,7 @@ impl Renderer for PcRenderer {
                         params,
                         texture: texkey,
                         lit: false,
+                        linear: false,
                         cutout: false,
                         pass: gpu_tnl::MeshPass::Water,
                     },
@@ -7965,6 +8113,7 @@ impl Renderer for PcRenderer {
                             set,
                             mask: 0,
                             water: true,
+                            linear: None,
                         }));
                     },
                 )
@@ -7983,6 +8132,7 @@ impl Renderer for PcRenderer {
                             set,
                             mask: 0,
                             water: true,
+                            linear: None,
                         }));
                     },
                 )
@@ -8022,6 +8172,11 @@ impl Renderer for PcRenderer {
             && layer_set(&self.layer_sets, params.layers.0).is_some_and(|l| l.relief_mm > 0);
         let lit =
             per_pixel && !unlit && (reach != 0 || self.wetness > 0.0 || params.gloss > 0 || relief);
+        // Under a linear light every lit draw is shaded per pixel by it.
+        let linear = if native && !unlit { self.linear } else { None };
+        let lit = lit || linear.is_some();
+        let receives =
+            linear.is_some() && self.receives(gpu_tnl::MeshPass::of(&mesh, params), params);
         if native && trino_core::render3d::pc_offscreen(&ctx, &mesh, matrix) {
             // Wholly outside the view: nothing to draw on either path (a CPU
             // job would still transform every vertex to cull them).
@@ -8042,14 +8197,17 @@ impl Renderer for PcRenderer {
                 // Shaded per pixel on the GPU too: the lit pipelines read
                 // the same light set and mask the CPU path's lit job would.
                 let lit_draw = lit.then(|| gpu_tnl::LitDraw {
-                    set: self.light_sets.index(lights::SetKey::new(
+                    set: light_set(
+                        (&mut self.light_sets, &mut self.linear_sets),
+                        linear.as_ref(),
                         &self.camera,
                         &self.light,
                         &self.locals,
                         self.wetness,
-                    )),
+                    ),
                     mask: reach,
                     gloss: params.gloss,
+                    receives,
                 });
                 self.times.lit_draws += lit as u32;
                 let inst = gpu_tnl::instance(
@@ -8087,6 +8245,7 @@ impl Renderer for PcRenderer {
                         params,
                         texture: texkey,
                         lit,
+                        linear: linear.is_some(),
                         cutout,
                         pass: gpu_tnl::MeshPass::of(&mesh, params),
                     },
@@ -8106,14 +8265,21 @@ impl Renderer for PcRenderer {
             self.times.lit_draws += lit as u32;
             let kind = if lit {
                 cpu_tnl::JobKind::Lit {
-                    set: self.light_sets.index(lights::SetKey::new(
+                    set: light_set(
+                        (&mut self.light_sets, &mut self.linear_sets),
+                        linear.as_ref(),
                         &self.camera,
                         &self.light,
                         &self.locals,
                         self.wetness,
-                    )),
+                    ),
                     mask: reach,
                     gloss: params.gloss as f32 / 255.0,
+                    linear: linear.map(|_| LinearTri {
+                        tint: params.tint,
+                        emissive: params.emissive,
+                        receives,
+                    }),
                 }
             } else {
                 cpu_tnl::JobKind::Plain
@@ -8123,7 +8289,15 @@ impl Renderer for PcRenderer {
                 kind,
                 model: model.0,
                 matrix: *matrix,
-                params: *params,
+                params: match linear {
+                    // The tint goes whole to the shader, not through the
+                    // vertex colors' 8 bits.
+                    Some(_) => ModelParams {
+                        tint: Color::rgba(255, 255, 255, params.tint.a),
+                        ..*params
+                    },
+                    None => *params,
+                },
                 ctx: job_ctx,
                 texture: texkey,
                 tris: (mesh.index_count / 3) as u32,
@@ -8156,6 +8330,7 @@ impl Renderer for PcRenderer {
                         set,
                         mask: reach,
                         water: false,
+                        linear: None,
                     }));
                 },
             )
@@ -8327,6 +8502,10 @@ impl Renderer for PcRenderer {
                 let lit = per_pixel
                     && !unlit
                     && (reach != 0 || self.wetness > 0.0 || p.gloss > 0 || relief);
+                let linear = if unlit { None } else { self.linear };
+                let lit = lit || linear.is_some();
+                let receives =
+                    linear.is_some() && self.receives(gpu_tnl::MeshPass::of(&mesh, &p), &p);
                 let alpha = texture
                     .and_then(|t| self.sprites.get(&t.0))
                     .is_some_and(|e| e.alpha && !e.cutout);
@@ -8341,14 +8520,17 @@ impl Renderer for PcRenderer {
                     let detail = detail_scale(&self.sprites, texture, &p);
                     let affine = !trino_core::render3d::split_policy(&ctx, &mesh, &p);
                     let lit_draw = lit.then(|| gpu_tnl::LitDraw {
-                        set: self.light_sets.index(lights::SetKey::new(
+                        set: light_set(
+                            (&mut self.light_sets, &mut self.linear_sets),
+                            linear.as_ref(),
                             &self.camera,
                             &self.light,
                             &self.locals,
                             self.wetness,
-                        )),
+                        ),
                         mask: reach,
                         gloss: p.gloss,
+                        receives,
                     });
                     self.times.lit_draws += lit as u32;
                     accepted.push((
@@ -9150,7 +9332,7 @@ mod webgl2_tests {
     /// Every entry point of `source` through naga's GLSL ES 3.00 backend,
     /// the one wgpu's GL backend runs in a browser without WebGPU. `Err`
     /// names the first entry point that doesn't translate.
-    fn glsl_es_300(source: &str) -> Result<usize, String> {
+    pub(super) fn glsl_es_300(source: &str) -> Result<usize, String> {
         use naga::back::glsl;
         let module = naga::front::wgsl::parse_str(source).map_err(|e| e.emit_to_string(source))?;
         let info = naga::valid::Validator::new(

@@ -1,0 +1,219 @@
+// The linear-light tier (issue #185, ADR 0065): the sun, the ambient, the
+// local lights and the sun's shadow per pixel, in linear light, encoded
+// once on the way out. The CPU reference is `trino_core::lit`.
+//
+// Appended to two modules (linear.rs): the GPU T&L's (shaders_tnl.wgsl +
+// layers.wgsl, then linear_mesh.wgsl) and the scene's (SCENE_WGSL, then
+// linear_tri.wgsl). Both already declare the draw's texture, detail layer
+// and surface layers (group 1) and `specular`. LINEAR_GROUP is the light
+// sets' slot in each: 3 and 2. SUNMAP is the map's texture type, set after
+// the WebGL2 rewrite of the scene's depth.
+
+struct LinLight {
+    pos_radius: vec4<f32>,
+    // Linear color x intensity; w: 1 = a spot.
+    color_spot: vec4<f32>,
+    dir_cos: vec4<f32>,
+    cone: vec4<f32>,
+};
+
+struct LinSet {
+    // xyz: toward the sun; w: the shadow's strength.
+    to_sun: vec4<f32>,
+    // rgb: linear, may pass 1; w: wetness.
+    sun: vec4<f32>,
+    // xyz: the camera; w: local light count.
+    eye: vec4<f32>,
+    // The view matrix's third row: view depth of a world point.
+    depth: vec4<f32>,
+    // rgb: linear; w: 1 when fog is on.
+    fog: vec4<f32>,
+    // x: fog near, y: 1 / (far - near), z: the diffuse share,
+    // w: 1 = inverse-square local lights.
+    misc: vec4<f32>,
+    // The ambient's harmonics (`AmbientSh`), then what the normal's height
+    // adds up and down (`Ambient::terms`).
+    sh: array<vec4<f32>, 9>,
+    up: vec4<f32>,
+    down: vec4<f32>,
+    lights: array<LinLight, 8>,
+};
+
+struct LinSets {
+    sets: array<LinSet, 8>,
+};
+
+// The sun's map (`ShadowLookup`).
+struct SunMap {
+    row0: vec4<f32>,
+    row1: vec4<f32>,
+    row2: vec4<f32>,
+    // Offset along the normal (world), depth bias, spacing (uv), distance.
+    look: vec4<f32>,
+    // x: compares per side, y: 1 while the frame has a map.
+    taps: vec4<f32>,
+};
+
+@group(LINEAR_GROUP) @binding(0) var<uniform> lin_sets: LinSets;
+@group(LINEAR_GROUP) @binding(1) var<uniform> sun_map: SunMap;
+@group(LINEAR_GROUP) @binding(2) var t_sun_map: SUNMAP;
+@group(LINEAR_GROUP) @binding(3) var s_sun_map: sampler_comparison;
+
+struct LinOut {
+    @builtin(position) clip: vec4<f32>,
+    // x, y: uv; z: the detail layer's scale (0 = none).
+    @location(0) uv: vec3<f32>,
+    @location(1) world: vec3<f32>,
+    @location(2) normal: vec3<f32>,
+    // The vertex color after the palette, encoded; w: the draw's alpha.
+    @location(3) base: vec4<f32>,
+    // rgb: the tint, encoded; w: gloss 0..1.
+    @location(4) @interpolate(flat) tint: vec4<f32>,
+    // rgb: the emissive, encoded; w: the set | light mask << 3 |
+    // receives << 11.
+    @location(5) @interpolate(flat) glow: vec4<f32>,
+};
+
+const LIN_RECEIVES: u32 = 2048u;
+
+fn lin_decode(v: vec3<f32>) -> vec3<f32> {
+    let c = max(v, vec3<f32>(0.0));
+    return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
+}
+
+fn lin_encode(l: vec3<f32>) -> vec3<f32> {
+    let c = max(l, vec3<f32>(0.0));
+    return select(1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3<f32>(0.0031308));
+}
+
+// `Ambient::eval` over its terms.
+fn lin_ambient(s: u32, n: vec3<f32>) -> vec3<f32> {
+    let l = &lin_sets.sets[s];
+    var a = (*l).sh[0].rgb + (*l).sh[1].rgb * n.x + (*l).sh[2].rgb * n.y + (*l).sh[3].rgb * n.z;
+    a += (*l).sh[4].rgb * (n.x * n.y) + (*l).sh[5].rgb * (n.y * n.z) + (*l).sh[6].rgb * (n.z * n.x);
+    a += (*l).sh[7].rgb * ((3.0 * n.y * n.y - 1.0) * 0.5);
+    a += (*l).sh[8].rgb * ((n.x * n.x - n.z * n.z) * 0.5);
+    a = max(a, vec3<f32>(0.0));
+    a += (*l).up.rgb * max(n.y, 0.0) + (*l).down.rgb * max(-n.y, 0.0);
+    return max(a, vec3<f32>(0.0));
+}
+
+// `ShadowLookup::visibility`: how much of the sun reaches the point.
+fn sun_visible(world: vec3<f32>, n: vec3<f32>, ndl: f32, z: f32, strength: f32) -> f32 {
+    if sun_map.taps.y < 0.5 || ndl <= 0.0 || z >= sun_map.look.w || strength <= 0.0 {
+        return 1.0;
+    }
+    let q = vec4<f32>(world + n * (sun_map.look.x * (2.0 - ndl)), 1.0);
+    let m = vec3<f32>(dot(sun_map.row0, q), dot(sun_map.row1, q), dot(sun_map.row2, q));
+    let edge = max(abs(m.x), abs(m.y));
+    if edge >= 1.0 || m.z >= 1.0 {
+        return 1.0;
+    }
+    let uv = vec2<f32>(m.x * 0.5 + 0.5, 0.5 - m.y * 0.5);
+    let reference = m.z - sun_map.look.y;
+    let side = u32(sun_map.taps.x + 0.5);
+    let k = (f32(side) - 1.0) * 0.5;
+    var lit = 0.0;
+    for (var j = 0u; j < side; j = j + 1u) {
+        for (var i = 0u; i < side; i = i + 1u) {
+            let o = (vec2<f32>(f32(i), f32(j)) - vec2<f32>(k, k)) * sun_map.look.z;
+            lit = lit + textureSampleCompareLevel(t_sun_map, s_sun_map, uv + o, reference);
+        }
+    }
+    let blocked = 1.0 - lit / f32(side * side);
+    let fade = clamp((sun_map.look.w - z) / (0.2 * sun_map.look.w), 0.0, 1.0)
+        * (1.0 - smoothstep(0.9, 1.0, edge));
+    return 1.0 - strength * blocked * fade;
+}
+
+fn linear_color(in: LinOut) -> vec4<f32> {
+    // Sampled unconditionally: textureSample requires uniform control flow.
+    let base = textureSample(t_sprite, s_sprite, in.uv.xy);
+    let detail = textureSample(t_detail, s_detail, in.uv.xy * max(in.uv.z, 1.0));
+    let surf = layered(in.uv.xy, base);
+    let relief = layer_relief(in.normal, in.world, surf.w);
+
+    let bits = u32(in.glow.w + 0.5);
+    let s = bits & 7u;
+    let mask = (bits >> 3u) & 255u;
+    let l = &lin_sets.sets[s];
+    var albedo = lin_decode(in.base.rgb) * lin_decode(in.tint.rgb) * lin_decode(surf.rgb);
+    if in.uv.z > 0.0 {
+        albedo *= lin_decode(detail.rgb);
+    }
+    let n = normalize(relief);
+    let v = normalize((*l).eye.xyz - in.world);
+    let z = dot((*l).depth, vec4<f32>(in.world, 1.0));
+    let wet = (*l).sun.w * smoothstep(0.55, 0.9, n.y);
+    let gloss = max(in.tint.w, wet * 0.9);
+
+    let to_sun = (*l).to_sun.xyz;
+    let ndl = max(dot(n, to_sun), 0.0);
+    var visible = 1.0;
+    if (bits & LIN_RECEIVES) != 0u {
+        // The surface's own normal: the relief is no geometry to push off.
+        let g = normalize(in.normal);
+        visible = sun_visible(in.world, g, dot(g, to_sun), z, (*l).to_sun.w);
+    }
+    let sun = (*l).sun.rgb * visible;
+    var diffuse = lin_ambient(s, n) + sun * ndl;
+    var shine = vec3<f32>(0.0);
+    if gloss > 0.0 && ndl > 0.0 {
+        shine = sun * specular(n, to_sun, v, gloss);
+    }
+    let count = u32((*l).eye.w + 0.5);
+    for (var i = 0u; i < count; i++) {
+        if (mask & (1u << i)) == 0u {
+            continue;
+        }
+        let li = &(*l).lights[i];
+        let pr = (*li).pos_radius;
+        let to = pr.xyz - in.world;
+        let d2 = dot(to, to);
+        let r2 = pr.w * pr.w;
+        if d2 >= r2 || d2 <= 0.0 {
+            continue;
+        }
+        let q = d2 / r2;
+        let square = (*l).misc.w > 0.5;
+        var att = (1.0 - q) * (1.0 - q);
+        if square {
+            let w = 1.0 - q * q;
+            att = w * w / max(d2, 1e-4);
+        }
+        let dir = to * inverseSqrt(d2);
+        let cs = (*li).color_spot;
+        if cs.w > 0.5 {
+            let dc = (*li).dir_cos;
+            let t = clamp((dot(-dir, dc.xyz) - dc.w) * (*li).cone.x, 0.0, 1.0);
+            att *= t * t * select(3.0 - 2.0 * t, 1.0, square);
+        }
+        let c = cs.rgb * att;
+        let nl = max(dot(n, dir), 0.0);
+        diffuse += c * nl;
+        if gloss > 0.0 && nl > 0.0 {
+            shine += c * specular(n, dir, v, gloss);
+        }
+    }
+    var rgb = albedo * diffuse * ((*l).misc.z * (1.0 - 0.4 * wet)) + shine + lin_decode(in.glow.rgb);
+    if (*l).fog.w > 0.5 {
+        let f = clamp((z - (*l).misc.x) * (*l).misc.y, 0.0, 1.0);
+        rgb += ((*l).fog.rgb - rgb) * f;
+    }
+    return vec4<f32>(lin_encode(rgb), in.base.a * base.a);
+}
+
+@fragment
+fn fs_linear(in: LinOut) -> @location(0) vec4<f32> {
+    return linear_color(in);
+}
+
+// A texture whose alpha is a mask (`fs_mesh_cut`).
+@fragment
+fn fs_linear_cut(in: LinOut) -> @location(0) vec4<f32> {
+    let c = linear_color(in);
+    if c.a < 0.5 {
+        discard;
+    }
+    return vec4<f32>(c.rgb, 1.0);
+}

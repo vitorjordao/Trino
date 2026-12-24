@@ -15,7 +15,7 @@
 //!
 //! The exported code is main's text plus the empty `PROPS` every module now
 //! ends with, plus what submeshes added to every node (issue #177, ADR 0059:
-//! `submesh: 0` in the params, `surfaces: None` on the node, and the import
+//! `submesh: 0` in the params, issue #185: `no_shadow_receive: false` beside it, `surfaces: None` on the node, and the import
 //! of `node_surfaces`). The golden file stays main's: the test appends the
 //! first and strips the others.
 
@@ -62,6 +62,7 @@ fn a_scene_without_props_bakes_as_it_did_before() {
     let want = std::fs::read_to_string(golden_path(RUST)).unwrap();
     let code_before_submeshes = code
         .replace("            submesh: 0,\n", "")
+        .replace("            no_shadow_receive: false,\n", "")
         .replace("        surfaces: None,\n", "")
         .replace(
             "node_access, SubmeshSurface, node_surfaces,",

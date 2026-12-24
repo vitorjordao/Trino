@@ -41,6 +41,8 @@ impl MemoKey {
     /// shadow draw beside the command and never changes the command.
     /// `layers` is excluded: the consoles draw the base texture alone
     /// ([`crate::Caps::surface_layers`] is false there, ADR 0047).
+    /// `no_shadow_receive` is excluded: only the linear-light tier (PC, Web)
+    /// reads it.
     /// `submesh` is keyed (a model's submeshes are different commands).
     /// Additive draws ([`crate::Blend::Add`]) are never memoized: the RSP
     /// leaves them to the CPU.

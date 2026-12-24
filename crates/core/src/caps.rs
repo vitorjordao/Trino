@@ -247,6 +247,12 @@ pub struct Caps {
     /// the finished 3D. `false` on the consoles and the PC's console
     /// profiles, whose air is the per-vertex [`crate::render3d::Fog`].
     pub atmosphere: bool,
+    /// Does [`crate::Renderer::set_linear_light`] draw (issue #185, ADR
+    /// 0065)? The PC's native profile and the Web: sun, ambient, local
+    /// lights and the sun's shadow per pixel in linear light
+    /// ([`crate::lit`]). `false` elsewhere, which draws
+    /// [`crate::Light`] as always.
+    pub linear_light: bool,
     /// Most joints one model's skeleton may have (issue #178, ADR 0055):
     /// 32 on the N64 and the 3DS ([`crate::MAX_JOINTS`], the rigid limb
     /// model), 128 on the PC and the Web ([`crate::MAX_JOINTS_WIDE`]: a
@@ -408,6 +414,7 @@ impl Caps {
         max_targets: 0,
         surface_layers: false,
         atmosphere: false,
+        linear_light: false,
         max_joints: 32,
         max_skin_weights: 2,
         text_effects: false,
@@ -477,6 +484,7 @@ impl Caps {
         max_targets: 0,
         surface_layers: false,
         atmosphere: false,
+        linear_light: false,
         max_joints: 32,
         max_skin_weights: 2,
         text_effects: false,
@@ -545,6 +553,7 @@ impl Caps {
         max_targets: 4,
         surface_layers: true,
         atmosphere: true,
+        linear_light: true,
         max_joints: 128,
         max_skin_weights: 4,
         text_effects: true,
@@ -603,6 +612,7 @@ impl Caps {
         max_targets: 4,
         surface_layers: true,
         atmosphere: true,
+        linear_light: true,
         max_joints: 128,
         max_skin_weights: 4,
         text_effects: true,

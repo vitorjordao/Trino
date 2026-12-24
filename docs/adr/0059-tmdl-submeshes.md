@@ -177,7 +177,7 @@ The baked forms carry it two ways, byte for byte the same:
   `count` blocks. The writer picks the lowest version that holds the scene (the ladder of ADR
   0053): without per-submesh materials the blob is the v9, v10 or v11 it was, byte for byte
   (`submesh_materials.rs::no_materials_no_new_bytes`, `no_props_golden.rs`, `tscn_ladder.rs`).
-  Readers take v8 to v12; v13 and above are refused. Like props, `parse` does not look at the
+  Readers of this version take v8 to v12 (v13 came with ADR 0065). Like props, `parse` does not look at the
   section: a damaged pointer or section answers no surfaces and
   `BakedScene::validate_surfaces` / `TscnView::validate_surfaces` (`SceneError::BadSurfaces`)
   say what is wrong, so a console ROM that never calls it links none of the validator; the

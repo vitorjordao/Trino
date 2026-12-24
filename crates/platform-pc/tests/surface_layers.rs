@@ -15,7 +15,7 @@ use trino_core::layers::{self, LayerBlend, SurfaceLayer, SurfaceLayers, Texel};
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT};
 use trino_core::{
     Blend, Color, DynVertex, DynamicMesh, Instance, LayersId, Light, LocalLight, Mat34, Material,
-    ModelId, ModelParams, Renderer, Shading, SpriteId, TexFilter, Vec2, Vec3,
+    Mesh, ModelId, ModelParams, Renderer, Shading, SpriteId, TexFilter, Vec2, Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -496,6 +496,18 @@ fn evidence_a_floor_with_and_without_layers() {
     assert_ne!(plain, rich);
 }
 
+/// `blob` with a color slot (`SLOT`) on every vertex, 0..=4 in turn: what a
+/// palette recolors.
+fn slotted(mut blob: Vec<u8>) -> Vec<u8> {
+    let n = Mesh::from_tmdl(&blob).unwrap().vertex_count;
+    blob.extend_from_slice(b"SLOT");
+    blob.extend_from_slice(&(n as u32).to_le_bytes());
+    blob.extend((0..n).map(|i| (i % 5) as u8));
+    blob.resize(blob.len().next_multiple_of(4), 0);
+    assert!(Mesh::from_tmdl(&blob).unwrap().has_slots());
+    blob
+}
+
 /// The camera of [`frame`].
 fn camera() -> Camera3 {
     Camera3 {
@@ -668,7 +680,7 @@ fn painted_draws_agree_on_both_paths_whatever_else_they_ask() {
         return;
     };
     upload(&mut r, [140, 80, 160, 200]);
-    r.upload_mesh(PAINTED, floor_colored(trail));
+    r.upload_mesh(PAINTED, slotted(floor_colored(trail)));
     let mut foggy = sun(0.8);
     foggy.fog.near = 8.0;
     foggy.fog.far = 30.0;
@@ -681,6 +693,15 @@ fn painted_draws_agree_on_both_paths_whatever_else_they_ask() {
     };
     let glass = ModelParams {
         tint: Color::rgba(255, 220, 180, 130),
+        ..lit
+    };
+    let recolored = ModelParams {
+        palette: Some([
+            Color::rgb(255, 0, 0),
+            Color::rgb(0, 255, 0),
+            Color::rgb(0, 0, 255),
+            Color::rgb(40, 40, 40),
+        ]),
         ..lit
     };
     let cases = [
@@ -707,6 +728,7 @@ fn painted_draws_agree_on_both_paths_whatever_else_they_ask() {
                 ..lit
             },
         ),
+        ("palette", trail_layers(), sun(0.8), recolored),
     ];
     for (name, set, light, params) in cases {
         r.set_hw_tnl(true);
@@ -722,6 +744,12 @@ fn painted_draws_agree_on_both_paths_whatever_else_they_ask() {
         };
         let plain = painted(&mut r, PATTERN, &plain, &light, params);
         assert!(diff(&plain, &cpu_px).0 > 2.0, "{name}: the weights show");
+    }
+    // A palette recolors nothing of a painted draw.
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let mut with = |p| painted(&mut r, PATTERN, &trail_layers(), &sun(0.8), p);
+        assert_eq!(with(recolored), with(lit), "hw {hw}: the palette shows");
     }
 
     // A lamp over it (the lit pipeline), a plain draw before it in the same

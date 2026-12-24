@@ -217,7 +217,9 @@ pub const UNTILE_TURN: f32 = 0.37;
 
 impl SurfaceLayers {
     /// A control texture `mask` spanning `mask_repeats` base repeats, no
-    /// layers yet, no relief, no untiling.
+    /// layers yet, no relief, no untiling. `SpriteId(0)` is
+    /// [`NO_MASK`](Self::NO_MASK): every layer at full weight, not the base
+    /// alone.
     pub const fn new(mask: SpriteId, mask_repeats: f32) -> SurfaceLayers {
         SurfaceLayers {
             mask,
@@ -622,9 +624,8 @@ mod tests {
         assert_eq!(at([0.0, 1.0, 0.0]), [0.0; 3]);
     }
 
-    /// A draw pays two bytes for its layers (`ModelParams` measured 136
-    /// bytes with and without them, on a 64-bit host and on wasm32, laid out
-    /// like the N64's MIPS: they fit its padding; games keep a
+    /// A draw pays two bytes for its layers (they fit `ModelParams`'s
+    /// padding, 140 bytes in all, pinned in `tests/props.rs`; games keep a
     /// `ModelParams` per entity), and the core's texture binding nothing
     /// (the consoles keep one per batch triangle): ADR 0047, "the data". The
     /// builders are `const`: a set fits a `static`.

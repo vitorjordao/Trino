@@ -75,11 +75,15 @@ impl Active {
         assets: &Path,
         features: Vec<String>,
     ) -> Result<Active, String> {
+        // From the whole manifest, not from what the cut leaves of it: the
+        // audit must not learn from what it checks.
+        let mut groups = manifest.group_names();
         let left = profile.apply(manifest, assets)?;
+        groups.retain(|g| !left.groups.contains(g));
         Ok(Active {
             name: profile.name.clone(),
             features,
-            groups: manifest.group_names(),
+            groups,
             ids: left
                 .assets
                 .iter()

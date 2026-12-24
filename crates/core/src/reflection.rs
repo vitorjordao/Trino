@@ -21,6 +21,11 @@ use crate::post::exp2;
 /// head-on (an index of refraction of 1.5).
 pub const DIELECTRIC_F0: f32 = 0.04;
 
+/// The brightest light [`Reflection::finite`] lets a surface mirror: with
+/// the rest of the frame's light on top it still fits the 16-bit floats the
+/// post stack draws into.
+pub const BRIGHTEST: f32 = 32768.0;
+
 /// The surroundings a [`crate::lit::LinearLight`]'s surfaces mirror, in
 /// linear light: `sky` straight up, `horizon`, `ground` straight down, mixed
 /// linearly in the direction's height between them.
@@ -71,14 +76,24 @@ impl Reflection {
         self.strength > 0.0
     }
 
-    /// With every number that is not finite as 0, and [`Reflection::OFF`]
-    /// when it is off, whatever its colors.
+    /// With every number that is not finite as 0, no color past
+    /// [`BRIGHTEST`] once multiplied by the strength (the product could
+    /// leave `f32`, and what does draws black), and [`Reflection::OFF`] when
+    /// it is off, whatever its colors.
     pub fn finite(&self) -> Reflection {
-        let f = |v: f32| if v.is_finite() { v } else { 0.0 };
-        let v3 = |v: Vec3| Vec3::new(f(v.x), f(v.y), f(v.z));
-        if f(self.strength) <= 0.0 {
+        if !self.strength.is_finite() || self.strength <= 0.0 {
             return Reflection::OFF;
         }
+        // Under a tiny strength, still small enough to subtract two colors.
+        let most = (BRIGHTEST / self.strength).min(1e38);
+        let f = |v: f32| {
+            if v.is_finite() {
+                v.clamp(-most, most)
+            } else {
+                0.0
+            }
+        };
+        let v3 = |v: Vec3| Vec3::new(f(v.x), f(v.y), f(v.z));
         Reflection {
             sky: v3(self.sky),
             horizon: v3(self.horizon),

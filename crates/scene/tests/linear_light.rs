@@ -145,6 +145,17 @@ fn a_reflection_is_asked_for_and_survives_a_save() {
         s.environment.core_linear_light().unwrap().reflection,
         ambient
     );
+    // The export writes every number, the strength too.
+    let lib = trino_scene::Library::default();
+    let export = |s: &Scene| trino_scene::codegen::to_rust_for(s, &lib, Target::Pc).0;
+    let code = export(&s);
+    let want = "reflection: trino_core::lit::Reflection {
+        sky: Vec3::new(0.5, 0.0, 0.0),
+        horizon: Vec3::new(0.0, 0.5, 0.0),
+        ground: Vec3::new(0.0, 0.0, 0.5),
+        strength: 0.5,
+    },";
+    assert!(code.contains(want), "{code}");
 
     let s = scene(
         "linear_light: Some((reflection: 1.0, surroundings: Gradient(sky: (0, 0, 255), \
@@ -160,9 +171,7 @@ fn a_reflection_is_asked_for_and_survives_a_save() {
     let again = Scene::from_ron(&s.to_ron()).expect("its own text parses");
     assert_eq!(again.environment.linear_light, s.environment.linear_light);
 
-    let lib = trino_scene::Library::default();
-    let code = trino_scene::codegen::to_rust_for(&s, &lib, Target::Pc).0;
-    assert!(code.contains("reflection: trino_core::lit::Reflection {"));
+    let code = export(&s);
     assert!(code.contains("horizon: Vec3::new(3.0, 3.0, 3.0)"), "{code}");
 
     // A file's bad numbers mirror nothing.

@@ -3279,5 +3279,9 @@ cargo test --workspace
 - **A full table of per-draw states must refuse, never hand out its last entry** (ADR 0067
   §7): the ninth sun of a frame lit its object with the eighth's light *and camera*, and no
   test had more than two. Test a table at its size, one past it, and past its last block.
+- **A new field of a per-draw state is tested by states that differ in it alone, in one frame**
+  (ADR 0069): a reflection dropped from the state's comparison, from the choice of pipelines, from
+  the HDR frame or from the layers' relief passed every test while each drew one state a frame.
+  Draw several, the one with the field off first and last, then under the post stack.
 - A `Renderer` that wraps another must forward every defaulted method: a missing
   `set_scissor`/`scissor`/`draw_text_fx` draws unclipped plain text with no error.

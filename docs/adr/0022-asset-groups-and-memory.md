@@ -111,7 +111,11 @@ loading screen animates:
   after its last draw (the PICA200 may still read it).
 - **PC** (`trino_runner_pc::GroupLoader`) and **Web** (`platform-web/src/groups.rs`):
   the same loop; the Web fetches a bundle once, lazily, when the game first asks (#47),
-  and keeps the bytes so a level loaded again needs no network.
+  and keeps the bytes so a level loaded again needs no network. It doesn't keep a
+  failure (#236): `Failed` stays put on every target until the group is unloaded, and the
+  load after that sends a new request, past the browser's cache, when the last one
+  failed or its bundle didn't parse or hash (`platform-web/src/bundles.rs`, which has no
+  browser in it, so the host tests run it).
 
 ### 5. Scenes name the groups they need; cells stream theirs
 

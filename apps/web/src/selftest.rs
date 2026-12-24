@@ -59,6 +59,9 @@ const BUDGET_MS: u64 = 40;
 enum Stage {
     Engine,
     Bench(Box<BenchRun>),
+    /// `asset groups`: a bundle that isn't there fails its group, and the
+    /// next load asks again (issue #236).
+    GroupRetry(GroupRetry),
     /// `asset groups`: frames spent waiting for the bundles' downloads.
     Groups(u32),
     GroupSoak(Box<GroupSoak>),
@@ -123,6 +126,60 @@ impl AudioRun {
             last: 0,
             max_gap: 0,
         }
+    }
+}
+
+/// A load that fails, then one that must not: the pack's address, and
+/// frames spent waiting.
+struct GroupRetry {
+    pack: String,
+    failed: bool,
+    frames: u32,
+}
+
+impl GroupRetry {
+    /// Ask for `selftest_level` where the server has nothing.
+    fn start(host: &mut WebHost) -> Result<GroupRetry, String> {
+        let pack = host
+            .set_groups_beside("assets/not-here.pak")
+            .ok_or("asset groups: no pack to fetch them beside")?;
+        host.platform.load_group(castle64::selftest::LEVEL);
+        Ok(GroupRetry {
+            pack,
+            failed: false,
+            frames: 0,
+        })
+    }
+
+    /// One frame; `Ok(true)` once the second load is ready.
+    fn frame(&mut self, host: &mut WebHost) -> Result<bool, String> {
+        use trino_core::LoadState;
+        let level = castle64::selftest::LEVEL;
+        host.pump_groups();
+        self.frames += 1;
+        match (host.platform.group_state(level), self.failed) {
+            (LoadState::Failed, false) => {
+                self.failed = true;
+                host.set_groups_beside(&self.pack);
+                host.platform.unload_group(level);
+                host.platform.load_group(level);
+            }
+            (LoadState::Ready, true) => return Ok(true),
+            (LoadState::Ready, false) => {
+                return Err("asset groups: a bundle that isn't there loaded".into());
+            }
+            (LoadState::Failed, true) => {
+                return Err("asset groups: a failed group did not load again".into());
+            }
+            _ if self.frames > GROUP_WAIT_FRAMES => {
+                return Err(format!(
+                    "asset groups: no answer after {} frames (failed once: {})",
+                    self.frames, self.failed
+                ));
+            }
+            _ => {}
+        }
+        Ok(false)
     }
 }
 
@@ -395,6 +452,24 @@ impl Run {
                     return Flow::Continue;
                 }
                 host.platform.log("TRINO_STEP:asset groups\n");
+                match GroupRetry::start(host) {
+                    Ok(r) => self.stage = Stage::GroupRetry(r),
+                    Err(e) => self.fail(e),
+                }
+            }
+            Stage::GroupRetry(retry) => {
+                match retry.frame(host) {
+                    Ok(true) => {}
+                    Ok(false) => return Flow::Continue,
+                    Err(e) => {
+                        self.fail(e);
+                        return Flow::Continue;
+                    }
+                }
+                js::log(&format!(
+                    "TRINO_STEP:asset groups retried a failed download in {} frames",
+                    retry.frames
+                ));
                 // The animation steps' strider too (they run at the end of
                 // the consoles' check, on the downloaded bundles).
                 for g in [

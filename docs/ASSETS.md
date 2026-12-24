@@ -646,8 +646,8 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
 - **Linear blending** ([ADR 0068](adr/0068-linear-blending.md)), the PC's and the Web's:
   `environment.linear_blend: Some((scene: true, ui: true, text: true))` mixes the translucent
   3D, the 2D and the text in linear light, each on its own (a class left out is off). It needs
-  no `linear_light`. With `post`, `scene: true` also covers 2D drawn before the last 3D, and
-  antialiased edges average light. `scene export` writes `LINEAR_BLEND` for `Renderer::set_linear_blend`;
+  no `linear_light`. With `post`, `scene: true` also covers 2D drawn before the last 3D in view
+  (draw a steady HUD after the 3D, or turn the three on together), and antialiased edges average light. `scene export` writes `LINEAR_BLEND` for `Renderer::set_linear_blend`;
   TSCN carries none.
 - **Stereo 3D** ([ADR 0032](adr/0032-stereoscopic-3d.md)):
   - **The block:** `environment.stereo: Some((enabled: true, max_separation: 0.06,

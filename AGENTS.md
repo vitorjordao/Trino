@@ -829,7 +829,9 @@ since #122.
   - **With post, `scene` makes the float scene linear** (`linear_scene`): every draw into it takes
     a twin, opaque ones, 2D and text included, in one pass with no copy; the post stack reads
     linear light. Shadow map, AO and atmosphere read one color and write the other
-    (`SceneTargets::turn`, `blend::over_wgsl`). MSAA edges average light there.
+    (`SceneTargets::turn`, `blend::over_wgsl`). MSAA edges average light there. The request counts
+    (`scene_asked`, set by the call on the screen), not the draws in view under it; "the last 3D
+    draw" is the last one in view, so a steady HUD goes after the 3D or under the three together.
   - **Scenes:** `environment.linear_blend`, codegen `LINEAR_BLEND`; not in TSCN. Editor: scene
     settings › Linear Light.
   - **Tests:** `crates/{core,platform-pc}/tests/linear_blend.rs`; the browsers probe a read back.
@@ -3312,6 +3314,13 @@ cargo test --workspace
 - **A new pass over the post stack's scene must know its space** (`linear_scene`, `PostFrame.linear`):
   a fixed-function blend of encoded values over it is another sum. Write it as an
   `over_wgsl` entry, and add it to `the_effects_over_a_linear_scene_keep_their_picture`.
+- **A whole-frame mode follows the call, never what survived the cull** (ADR 0068 §4): the linear
+  scene was once decided at the batch flush, and a glow leaving the view changed every antialiased
+  edge of the picture.
+- **A pipeline without its twin draws a plausible picture**: 14 of 21 defects planted in the linear
+  scene passed tests that had one kind of draw each. Put every kind of draw in one frame and
+  compare two routes that must agree (`a_neutral_post_stack_draws_the_same_frame`), with MSAA too:
+  its passes and pipelines are other ones.
 - **Each change of blend space is a render pass**, and on WebGL2 two full-screen copies: draw a
   HUD's linear panels together, not panel, encoded text, panel.
 - **A new field of a per-draw state is tested by states that differ in it alone, in one frame**

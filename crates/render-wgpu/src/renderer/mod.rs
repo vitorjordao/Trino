@@ -614,9 +614,10 @@ pub struct PcRenderer {
     in_text: bool,
     cmd_linear: bool,
     blend_gpu: Option<blend::LinearBlendGpu>,
-    /// The screen's 3D of this frame was drawn, some of it at least, under
-    /// `LinearBlend::scene`: with the post stack its scene then holds
-    /// linear light ([`PcRenderer::linear_scene`]).
+    /// The game asked for `LinearBlend::scene` on the screen this frame:
+    /// with the post stack its scene then holds linear light
+    /// ([`PcRenderer::linear_scene`]). The request counts, not the draws
+    /// made under it: one that leaves the view must not change the rest.
     scene_asked: bool,
     /// Textures can be seen in another format, and the tests' and
     /// benches' way to do without
@@ -1868,7 +1869,6 @@ struct MsaaTargets {
     depth_tex: wgpu::Texture,
 }
 
-///
 /// `sampled`: the color can be read (linear blending copies it where it
 /// can't view it as sRGB, `views`).
 fn create_msaa_targets(
@@ -3811,6 +3811,15 @@ impl PcRenderer {
         self.blend_gpu.as_ref().map(|g| g.bytes() + spare)
     }
 
+    /// **Test hook:** draw the post stack's scene in 8 bits, as on an
+    /// adapter without float targets (a WebGL2 browser without
+    /// `EXT_color_buffer_float`). Call it on a new renderer, before a frame
+    /// with a post stack builds its passes.
+    pub fn disable_float_targets(&mut self) {
+        debug_assert!(self.post_pass.is_none(), "a post frame was drawn");
+        self.hdr_ok = false;
+    }
+
     /// **Test hook:** the copy targets linear blending made so far.
     pub fn linear_blend_targets_made(&self) -> u32 {
         self.blend_gpu.as_ref().map_or(0, |g| g.made)
@@ -5308,7 +5317,6 @@ impl PcRenderer {
             return;
         }
         trino_core::zone!("batch");
-        self.scene_asked |= self.linear_blend.scene && self.target.is_none();
         self.run_cpu_jobs();
         let t0 = Instant::now();
         if self.gpu.as_ref().is_some_and(|g| g.has_opaque()) {
@@ -7968,6 +7976,9 @@ impl Renderer for PcRenderer {
         if let Some(g) = &mut self.blend_gpu {
             g.begin_frame();
         }
+        if let Some(t) = &mut self.scene {
+            t.begin_frame();
+        }
         self.poses.clear();
         self.pose_cache.begin_frame();
         self.wetness = 0.0;
@@ -8036,6 +8047,8 @@ impl Renderer for PcRenderer {
         self.main_cmds += cmds;
         self.main_tris += tris;
         self.target = None;
+        // Asked in the target and left on: from here it is the screen's.
+        self.scene_asked |= self.linear_blend.scene;
         self.scissor = None;
         self.frame_stats.targets += 1;
     }
@@ -8286,6 +8299,7 @@ impl Renderer for PcRenderer {
             self.flush_model_batch();
         }
         self.linear_blend = blend;
+        self.scene_asked |= blend.scene && self.target.is_none();
     }
 
     fn push_pose(&mut self, pose: &trino_core::anim::AnimPose) -> trino_core::AnimRef {

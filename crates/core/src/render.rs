@@ -1061,9 +1061,12 @@ pub trait Renderer {
     /// layer and the text, each on its own. It applies from the call on, in
     /// a render target as on the screen, and may change between draws; each
     /// change between the two spaces splits the render pass, so group the
-    /// draws of one (with a post stack, `scene` anywhere in the 3D is the
-    /// whole 3D's: one pass, no split). `None`, or never called: every draw mixes encoded
-    /// values, as always, and the frame is the old one byte for byte.
+    /// draws of one (with a post stack, `scene` asked for anywhere on the
+    /// screen is the whole 3D's: one pass, no split; a render target keeps
+    /// its own if `scene` is turned off before
+    /// [`end_target`](Self::end_target)). `None`, or never called: every
+    /// draw mixes encoded values, as always, and the frame is the old one
+    /// byte for byte.
     /// Independent of [`set_linear_light`](Self::set_linear_light).
     /// **Cleared at [`begin_frame`](Self::begin_frame)**. The consoles and
     /// the PC's console profiles ignore it.

@@ -20,7 +20,7 @@ use trino_core::{
     ShadowSettings, ShadowTier, SpeedBlur, SpriteId, SpriteParams, TextFx, TextOutline, TextParams,
     Tonemap, Vec2, Vec3, Vertex2d, Water,
 };
-use trino_platform_pc::{PcRenderer, SimProfile};
+use trino_platform_pc::{AoView, PcRenderer, SimProfile};
 
 const W: u32 = 480;
 const H: u32 = 270;
@@ -288,6 +288,7 @@ struct Way {
     copies: bool,
     msaa: bool,
     scale: f32,
+    sharpen: f32,
     dynres: bool,
     post: bool,
     hw_tnl: bool,
@@ -297,6 +298,7 @@ const PLAIN: Way = Way {
     copies: false,
     msaa: false,
     scale: 1.0,
+    sharpen: 0.0,
     dynres: false,
     post: false,
     hw_tnl: true,
@@ -311,7 +313,7 @@ fn set_way(r: &mut PcRenderer, w: Way) {
             max_scale: 1.5,
             ..DynRes::DEFAULT
         }),
-        sharpen: 0.0,
+        sharpen: w.sharpen,
         ..QualitySettings::default()
     });
     r.set_linear_blend_copies(w.copies);
@@ -331,7 +333,7 @@ fn ways() -> Vec<Way> {
                             scale,
                             post,
                             hw_tnl,
-                            dynres: false,
+                            ..PLAIN
                         });
                     }
                 }
@@ -761,7 +763,9 @@ fn msaa_edges_average_light_in_a_linear_scene() {
 
 /// The post stack's and the engine's own work over a scene of linear light
 /// is what it was over the encoded one: the same sums on the decoded value.
-/// Opaque content, one sample a pixel; at most 1/255 apart.
+/// Opaque content, one sample a pixel; at most 1/255 apart. Multisampled,
+/// scaled and sharpened, the edges average light (§4) and the insides of the
+/// surfaces are held.
 #[test]
 fn the_effects_over_a_linear_scene_keep_their_picture() {
     let _g = gpu();
@@ -832,33 +836,58 @@ fn the_effects_over_a_linear_scene_keep_their_picture() {
         Vec3::new(8.0, 8.0, 8.0),
         Vec3::ZERO,
     );
+    let place = |r: &mut PcRenderer, floor: &ModelParams, casters: [&ModelParams; 3]| {
+        r.set_camera(&Camera3 {
+            eye: Vec3::new(0.0, 2.2, -5.0),
+            target: Vec3::new(0.0, 0.6, 0.0),
+            ..Camera3::DEFAULT
+        });
+        r.draw_model_matrix(BLOCK, &flat, Material::VertexLit, floor);
+        let at = [(QUAD, -1.2, 0.6), (BLOCK, 0.2, -0.3), (QUAD, 1.5, 1.2)];
+        for ((model, x, yaw), p) in at.into_iter().zip(casters) {
+            let m = Mat34::from_rotation_scale_translation(
+                Vec3::new(0.0, yaw, 0.0),
+                Vec3::new(1.2, 1.2, 1.2),
+                Vec3::new(x, 0.6, 0.4),
+            );
+            r.draw_model_matrix(model, &m, Material::VertexLit, p);
+        }
+    };
     let draw = |post: &PostSettings, effect: fn(&mut PcRenderer)| {
         let post = *post;
         move |r: &mut PcRenderer| {
             r.set_post(Some(&post));
-            r.set_camera(&Camera3 {
-                eye: Vec3::new(0.0, 2.2, -5.0),
-                target: Vec3::new(0.0, 0.6, 0.0),
-                ..Camera3::DEFAULT
-            });
             r.set_light(&fogged);
             effect(r);
-            r.draw_model_matrix(BLOCK, &flat, Material::VertexLit, &ModelParams::DEFAULT);
             let caster = ModelParams {
                 shadow: ShadowCast::Mesh,
                 double_sided: true,
                 ..ModelParams::DEFAULT
             };
-            for (model, x, yaw) in [(QUAD, -1.2, 0.6), (BLOCK, 0.2, -0.3), (QUAD, 1.5, 1.2)] {
-                let m = Mat34::from_rotation_scale_translation(
-                    Vec3::new(0.0, yaw, 0.0),
-                    Vec3::new(1.2, 1.2, 1.2),
-                    Vec3::new(x, 0.6, 0.4),
-                );
-                r.draw_model_matrix(model, &m, Material::VertexLit, &caster);
-            }
+            place(r, &ModelParams::DEFAULT, [&caster; 3]);
         }
     };
+    // Each surface in a flat color of its own: where one is 4 pixels from
+    // any other's edge.
+    let flat_of = |g: u8| ModelParams {
+        tint: Color::rgb(255, g, 255),
+        double_sided: true,
+        ..UNLIT
+    };
+    let ids = frame(&mut f, None, |r| {
+        r.set_light(&trino_core::DEFAULT_LIGHT);
+        let [a, b, c] = [200, 150, 100].map(flat_of);
+        place(r, &flat_of(255), [&a, &b, &c]);
+    });
+    let inside: Vec<bool> = (0..H)
+        .flat_map(|y| (0..W).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            let own = px(&ids, W, x, y);
+            (y.saturating_sub(4)..(y + 5).min(H))
+                .all(|v| (x.saturating_sub(4)..(x + 5).min(W)).all(|u| px(&ids, W, u, v) == own))
+        })
+        .collect();
+    assert!(inside.iter().filter(|i| **i).count() > 90_000);
     let bare = frame(&mut f, None, draw(&PostSettings::DEFAULT, |_| {}));
     for hw_tnl in [true, false] {
         for scale in [1.0, 0.5] {
@@ -892,6 +921,36 @@ fn the_effects_over_a_linear_scene_keep_their_picture() {
                 };
                 assert!(n <= few && worst <= Some(by), "{name}: {n}, {worst:?}");
             }
+        }
+        let way = Way {
+            hw_tnl,
+            msaa: true,
+            scale: 0.75,
+            sharpen: 0.8,
+            ..PLAIN
+        };
+        set_way(&mut f.r, way);
+        for (name, post, effect) in &effects {
+            let old = frame(&mut f, None, draw(post, *effect));
+            let new = frame(&mut f, Some(SCENE), draw(post, *effect));
+            let (mut n, mut worst) = (0, 0);
+            let pixels = old.as_chunks::<4>().0.iter().zip(new.as_chunks::<4>().0);
+            for ((a, b), _) in pixels.zip(&inside).filter(|(_, inside)| **inside) {
+                let by = (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap_or(0);
+                n += (by > 2) as u32;
+                worst = worst.max(by);
+            }
+            println!("{name}, {way:?}: {n} insides past 2, worst {worst}");
+            // The speed blur's streaks cross the edges into the insides.
+            let (few, by) = if *name == "speed blur" {
+                (1500, 10)
+            } else {
+                (0, 2)
+            };
+            assert!(
+                n <= few && worst <= by,
+                "{name}, {way:?}: {n} insides, by {worst}"
+            );
         }
     }
 }
@@ -971,10 +1030,13 @@ fn blob_and_planar_shadows_keep_their_strength_in_a_linear_scene() {
         Color::rgb(245, 245, 245),
     ] {
         f.r.upload_mesh(BLOCK, quad(floor, false));
-        for (tier, shadow) in [
-            (ShadowTier::Blob, ShadowCast::Blob { radius: 0.8 }),
-            (ShadowTier::Planar, ShadowCast::Mesh),
+        for (tier, shadow, msaa) in [
+            (ShadowTier::Blob, ShadowCast::Blob { radius: 0.8 }, false),
+            (ShadowTier::Planar, ShadowCast::Mesh, false),
+            (ShadowTier::Blob, ShadowCast::Blob { radius: 0.8 }, true),
+            (ShadowTier::Planar, ShadowCast::Mesh, true),
         ] {
+            set_way(&mut f.r, Way { msaa, ..PLAIN });
             let draw = |shadow: ShadowCast| {
                 move |r: &mut PcRenderer| {
                     r.set_post(Some(&PostSettings::DEFAULT));
@@ -998,8 +1060,12 @@ fn blob_and_planar_shadows_keep_their_strength_in_a_linear_scene() {
             let new = frame(&mut f, Some(SCENE), draw(shadow));
             assert!(far(&bare, &old, 8) > 200, "{tier:?}: a shadow shows");
             let worst = old.iter().zip(&new).map(|(a, b)| a.abs_diff(*b)).max();
-            println!("{tier:?} over {floor:?}: {worst:?}");
-            assert!(worst <= Some(5), "{tier:?} over {floor:?}: {worst:?}");
+            let n = far(&old, &new, 5);
+            println!("{tier:?} over {floor:?}, msaa {msaa}: {worst:?}, {n} past 5");
+            // Multisampled, the edges of the caster and of the planar
+            // shadow average light.
+            let few = if msaa { 600 } else { 0 };
+            assert!(n <= few, "{tier:?} over {floor:?}, msaa {msaa}: {n}");
         }
     }
 }
@@ -1222,6 +1288,465 @@ fn copy_targets_are_made_once_for_each_size() {
         frame(&mut f, None, draw);
     }
     assert_eq!(f.r.linear_blend_bytes(), Some(0), "given back");
+}
+
+/// Asking for `scene` is what makes the post stack's scene linear, not
+/// what is left in view of the draws made under it: a glow that is culled
+/// must not change every antialiased edge of the picture.
+#[test]
+fn a_glow_out_of_view_leaves_the_edges_alone() {
+    let _g = gpu();
+    let Some(mut f) = fixture("asked") else {
+        return;
+    };
+    f.r.upload_mesh(BLOCK, quad(Color::WHITE, false));
+    let turned = Mat34::from_rotation_scale_translation(
+        Vec3::new(0.0, 0.0, 0.3),
+        Vec3::new(2.0, 2.0, 2.0),
+        Vec3::ZERO,
+    );
+    // The block, then a glow at `x` with `scene` on around it alone.
+    let shot = |f: &mut Fixture, glow: Option<f32>, asked: bool| {
+        frame(f, None, |r| {
+            r.set_post(Some(&PostSettings::DEFAULT));
+            r.set_camera(&camera(H as f32));
+            r.draw_model_matrix(BLOCK, &turned, Material::VertexLit, &UNLIT);
+            if asked {
+                r.set_linear_blend(Some(&SCENE));
+            }
+            if let Some(x) = glow {
+                r.draw_model_matrix(QUAD, &at(x, 0.0, 0.0), Material::VertexLit, &UNLIT);
+            }
+            r.set_linear_blend(None);
+        })
+    };
+    // Around the block, clear of the glow in view (at x = 3).
+    let edges = |b: &[u8]| -> Vec<[u8; 4]> {
+        (0..H)
+            .flat_map(|y| (120..360).map(move |x| (x, y)))
+            .map(|(x, y)| px(b, W, x, y))
+            .collect()
+    };
+    for hw_tnl in [true, false] {
+        set_way(
+            &mut f.r,
+            Way {
+                msaa: true,
+                hw_tnl,
+                ..PLAIN
+            },
+        );
+        let old = edges(&shot(&mut f, None, false));
+        let seen = shot(&mut f, Some(3.0), true);
+        assert_near(px(&seen, W, 432, 135), OVER, 1, "the glow");
+        let seen = edges(&seen);
+        let moved = old.iter().zip(&seen).filter(|(a, b)| a != b).count();
+        assert!(moved > 200, "hw {hw_tnl}: linear edges differ: {moved}");
+        for (what, glow) in [("out of view", Some(50.0)), ("never drawn", None)] {
+            let b = edges(&shot(&mut f, glow, true));
+            assert!(b == seen, "hw {hw_tnl}: a glow {what} moved the edges");
+        }
+    }
+}
+
+/// A HUD that must not depend on what 3D is in view (ADR 0068 §4): drawn
+/// after the 3D, or with the three switches together.
+#[test]
+fn a_steady_panel_does_not_follow_the_last_model_in_view() {
+    let _g = gpu();
+    let Some(mut f) = fixture("steady") else {
+        return;
+    };
+    // The panel, before or after a model at `x`.
+    let shot = |f: &mut Fixture, blend: LinearBlend, x: f32, after: bool| {
+        let buf = frame(f, Some(blend), |r| {
+            r.set_post(Some(&PostSettings::DEFAULT));
+            r.set_camera(&camera(H as f32));
+            let panel = |r: &mut PcRenderer| r.fill_rect(Rect::new(10.0, 10.0, 40.0, 40.0), WARM);
+            if !after {
+                panel(r);
+            }
+            r.draw_model_matrix(BLOCK, &at(x, 0.0, 0.0), Material::VertexLit, &UNLIT);
+            if after {
+                panel(r);
+            }
+        });
+        px(&buf, W, 30, 30)
+    };
+    for hw_tnl in [true, false] {
+        f.r.set_hw_tnl(hw_tnl);
+        for (what, x) in [("in view", 0.0), ("out of view", 50.0)] {
+            let what = format!("{what}, hw {hw_tnl}");
+            assert_near(shot(&mut f, SCENE, x, true), OVER_ENCODED, 1, &what);
+            assert_near(shot(&mut f, LinearBlend::ALL, x, true), OVER, 1, &what);
+            assert_near(shot(&mut f, LinearBlend::ALL, x, false), OVER, 1, &what);
+        }
+    }
+}
+
+/// `scene` asked for in a render target is the target's: the screen's own
+/// scene stays the encoded one, unless the switch is left on.
+#[test]
+fn asking_in_a_render_target_leaves_the_screen_alone() {
+    let _g = gpu();
+    let Some(mut f) = fixture("target-only") else {
+        return;
+    };
+    let target = RenderTarget::new("targets/linear-blend-own", 100, 100);
+    f.r.set_msaa(true);
+    f.r.upload_mesh(BLOCK, quad(Color::WHITE, false));
+    let turned = Mat34::from_rotation_scale_translation(
+        Vec3::new(0.0, 0.0, 0.3),
+        Vec3::new(2.0, 2.0, 2.0),
+        Vec3::ZERO,
+    );
+    let shot = |f: &mut Fixture, asked: bool, left_on: bool| {
+        let buf = frame(f, None, |r| {
+            r.set_post(Some(&PostSettings::DEFAULT));
+            assert!(r.begin_target(&target, BG));
+            r.set_camera(&camera(100.0));
+            r.set_linear_blend(asked.then_some(&SCENE));
+            r.draw_model_matrix(QUAD, &at(0.0, 0.0, 0.0), Material::VertexLit, &UNLIT);
+            if !left_on {
+                r.set_linear_blend(None);
+            }
+            r.end_target();
+            r.set_camera(&camera(H as f32));
+            r.draw_model_matrix(BLOCK, &turned, Material::VertexLit, &UNLIT);
+        });
+        let own = f.r.read_target(&target).unwrap();
+        (buf, px(&own, 100, 50, 50))
+    };
+    let (old, own) = shot(&mut f, false, false);
+    assert_near(own, OVER_ENCODED, 1, "encoded target");
+    let (new, own) = shot(&mut f, true, false);
+    assert_near(own, OVER, 1, "linear target");
+    assert!(new == old, "the screen moved");
+    let (new, _) = shot(&mut f, true, true);
+    assert!(far(&new, &old, 8) > 200, "left on, it is the screen's too");
+}
+
+/// The scene's second color goes as the copy targets do: 30 frames after
+/// the last one that used it, with the post stack still on.
+#[test]
+fn the_second_scene_color_is_given_back() {
+    let _g = gpu();
+    let Some(mut f) = fixture("spare") else {
+        return;
+    };
+    let draw = |r: &mut PcRenderer| {
+        r.set_post(Some(&PostSettings::DEFAULT));
+        r.set_ambient_occlusion(Some(&AmbientOcclusion::DEFAULT));
+        r.set_camera(&camera(H as f32));
+        r.draw_model_matrix(BLOCK, &at(0.0, 0.0, 0.0), Material::VertexLit, &UNLIT);
+    };
+    let one = Some(u64::from(W * H * 8));
+    // Kept while it is used.
+    for k in 0..40 {
+        frame(&mut f, Some(SCENE), draw);
+        assert_eq!(f.r.linear_blend_bytes(), one, "frame {k}");
+    }
+    let linear = frame(&mut f, Some(SCENE), draw);
+    for k in 1..=30 {
+        frame(&mut f, None, draw);
+        assert_eq!(f.r.linear_blend_bytes(), one, "{k} frames after");
+    }
+    frame(&mut f, None, draw);
+    assert_eq!(f.r.linear_blend_bytes(), Some(0), "given back");
+    // And made again when it is asked for.
+    assert!(frame(&mut f, Some(SCENE), draw) == linear);
+    assert_eq!(f.r.linear_blend_bytes(), one);
+}
+
+/// Everything at once: a neutral post stack changes no number, so its
+/// linear scene shows what the 8-bit picture does through its sRGB view.
+/// Every kind of draw is in it, opaque ones included, so a pipeline left
+/// without its twin shows.
+#[test]
+fn a_neutral_post_stack_draws_the_same_frame() {
+    let _g = gpu();
+    let Some(mut f) = fixture("neutral") else {
+        return;
+    };
+    let atlas = atlas_of(common::font());
+    let (aw, ah) = f.atlas;
+    f.r.upload_sprite(atlas, aw, ah, &[255].repeat((aw * ah * 4) as usize));
+    // Opaque and empty halves: a cut-out model.
+    let cut: Vec<u8> = (0..64)
+        .flat_map(|i| [200, 150, 90, if i % 8 < 4 { 0 } else { 255 }])
+        .collect();
+    f.r.upload_sprite(PANEL, 8, 8, &cut);
+    let font = f.font;
+    let linear_light = LinearLight {
+        ambient: Ambient::Flat(Vec3::new(0.3, 0.3, 0.4)),
+        ..LinearLight::from_light(&trino_core::DEFAULT_LIGHT)
+    };
+    let draw = |post: bool, tier: bool| {
+        move |r: &mut PcRenderer| {
+            r.set_post(post.then_some(&PostSettings::DEFAULT));
+            r.set_camera(&Camera3 {
+                eye: Vec3::new(0.0, 1.6, -5.0),
+                target: Vec3::ZERO,
+                ..Camera3::DEFAULT
+            });
+            r.set_light(&trino_core::DEFAULT_LIGHT);
+            r.set_linear_light(tier.then_some(&linear_light));
+            r.set_water(1.5, &[]);
+            // Under the 3D: free triangles and an outlined text that fades.
+            let v = |x: f32, y: f32| Vertex2d {
+                pos: Vec2::new(x, y),
+                uv: Vec2::ZERO,
+                color: Color::rgba(220, 180, 60, 120),
+            };
+            r.draw_triangles_2d(None, &[v(10.0, 10.0), v(110.0, 10.0), v(10.0, 90.0)]);
+            let p = TextParams {
+                scale: 6.0,
+                tint: Color::rgba(255, 240, 200, 110),
+                ..TextParams::DEFAULT
+            };
+            let fx = TextFx {
+                outline: Some(TextOutline {
+                    width: 2.0,
+                    color: Color::rgb(200, 60, 40),
+                }),
+                ..TextFx::default()
+            };
+            r.draw_text_fx(font, Vec2::new(380.0, 20.0), "AB", &p, &fx, &mut |_| {
+                GlyphPose::default()
+            });
+            let turned = |x: f32, z: f32, yaw: f32| {
+                Mat34::from_rotation_scale_translation(
+                    Vec3::new(0.0, yaw, 0.0),
+                    Vec3::new(1.2, 1.2, 1.2),
+                    Vec3::new(x, 0.7, z),
+                )
+            };
+            let gloss = ModelParams {
+                gloss: 150,
+                ..ModelParams::DEFAULT
+            };
+            let cutout = |p| ModelParams {
+                texture: Some(PANEL),
+                ..p
+            };
+            let glass = ModelParams {
+                tint: Color::rgba(255, 255, 255, 180),
+                ..gloss
+            };
+            let glow = ModelParams {
+                blend: Blend::Add,
+                ..glass
+            };
+            for (model, m, p) in [
+                (BLOCK, turned(-2.1, 0.6, 0.4), ModelParams::DEFAULT),
+                (BLOCK, turned(-0.8, 0.6, 0.3), gloss),
+                (TEXTURED, turned(0.6, 0.6, 0.0), cutout(UNLIT)),
+                (TEXTURED, turned(2.0, 0.6, -0.2), cutout(gloss)),
+                (BLOCK, turned(-1.4, -0.4, 0.5), glass),
+                (BLOCK, turned(1.4, -0.4, -0.4), glow),
+            ] {
+                r.draw_model_matrix(model, &m, Material::VertexLit, &p);
+            }
+            let water = ModelParams {
+                water: Some(Water::DEFAULT),
+                ..ModelParams::DEFAULT
+            };
+            let m = Mat34::from_rotation_scale_translation(
+                Vec3::ZERO,
+                Vec3::new(6.0, 1.0, 5.0),
+                Vec3::new(0.0, 0.1, 0.0),
+            );
+            r.draw_model_matrix(POND, &m, Material::VertexLit, &water);
+            r.draw_billboard(
+                WARM_TEX,
+                Vec3::new(0.0, 1.7, -0.5),
+                &BillboardParams::DEFAULT,
+            );
+            // Over it.
+            r.fill_rect(Rect::new(10.0, 230.0, 200.0, 30.0), WARM);
+        }
+    };
+    for hw_tnl in [true, false] {
+        for tier in [false, true] {
+            for msaa in [false, true] {
+                set_way(
+                    &mut f.r,
+                    Way {
+                        hw_tnl,
+                        msaa,
+                        ..PLAIN
+                    },
+                );
+                let what = format!("hw {hw_tnl}, linear light {tier}, msaa {msaa}");
+                let picture = frame(&mut f, Some(LinearBlend::ALL), draw(false, tier));
+                assert_eq!(f.r.frame_times().linear_blend_copies, 0);
+                let scene = frame(&mut f, Some(LinearBlend::ALL), draw(true, tier));
+                if hw_tnl && !msaa {
+                    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../target/evidence/linear-blend");
+                    let name = format!("neutral_{}.png", if tier { "lit" } else { "base" });
+                    write_png(&dir.join(name), W, H, &scene);
+                }
+                let n = far(&picture, &scene, 2);
+                println!("{what}: {n} pixels past 2");
+                // Multisampled, the edges average light (§4): a thin
+                // share of the picture.
+                let few = if msaa { 2000 } else { 8 };
+                assert!(n <= few, "{what}: {n} pixels");
+            }
+        }
+    }
+}
+
+/// Water over a background is a share of its color: drawn encoded over
+/// black and over white it gives both, and the linear scene's sum over a
+/// third background is worked out from them.
+#[test]
+fn water_blends_in_linear_light() {
+    let _g = gpu();
+    let Some(mut f) = fixture("water") else {
+        return;
+    };
+    let shot = |f: &mut Fixture, bg: Color, blend: LinearBlend, post: bool| {
+        f.r.begin_frame(bg);
+        f.r.set_linear_blend(Some(&blend));
+        f.r.set_post(post.then_some(&PostSettings::DEFAULT));
+        f.r.set_camera(&Camera3 {
+            eye: Vec3::new(0.0, 3.0, -3.0),
+            target: Vec3::ZERO,
+            ..Camera3::DEFAULT
+        });
+        f.r.set_light(&trino_core::DEFAULT_LIGHT);
+        f.r.set_water(1.5, &[]);
+        let water = ModelParams {
+            water: Some(Water::DEFAULT),
+            ..ModelParams::DEFAULT
+        };
+        let m = Mat34::from_rotation_scale_translation(
+            Vec3::ZERO,
+            Vec3::new(4.0, 1.0, 4.0),
+            Vec3::ZERO,
+        );
+        f.r.draw_model_matrix(POND, &m, Material::VertexLit, &water);
+        f.r.end_frame();
+        f.r.read_offscreen()
+    };
+    for hw_tnl in [true, false] {
+        for msaa in [false, true] {
+            for post in [false, true] {
+                let what = format!("hw {hw_tnl}, msaa {msaa}, post {post}");
+                set_way(
+                    &mut f.r,
+                    Way {
+                        hw_tnl,
+                        msaa,
+                        ..PLAIN
+                    },
+                );
+                let black = shot(&mut f, Color::BLACK, LinearBlend::OFF, false);
+                let white = shot(&mut f, Color::WHITE, LinearBlend::OFF, false);
+                let old = shot(&mut f, BG, LinearBlend::OFF, post);
+                let new = shot(&mut f, BG, SCENE, post);
+                let (mut held, mut shown) = (0, 0);
+                for y in (100..180).step_by(7) {
+                    for x in (160..320).step_by(7) {
+                        let (k, w) = (px(&black, W, x, y), px(&white, W, x, y));
+                        // Over white less over black is what shows through.
+                        let clear = (0..3).map(|c| (w[c] - k[c]) as f32).sum::<f32>() / 765.0;
+                        let a = 1.0 - clear;
+                        assert!(a > 0.3 && a < 0.95, "{what}: alpha {a}");
+                        let src = |c: usize| (k[c] as f32 / a / 255.0).min(1.0);
+                        let behind = lit::linear(BG);
+                        let front = [0, 1, 2].map(|c| trino_core::post::decode(src(c)));
+                        let want = lit::display(
+                            Vec3::new(front[0], front[1], front[2]) * a + behind * (1.0 - a),
+                        );
+                        let want = [want.r, want.g, want.b];
+                        assert_near(px(&new, W, x, y), want, 3, &format!("{what}: {x}, {y}"));
+                        held += 1;
+                        let o = px(&old, W, x, y);
+                        shown += (0..3).any(|c| o[c].abs_diff(want[c]) > 6) as u32;
+                    }
+                }
+                assert!(held > 200 && shown * 2 > held, "{what}: {shown} of {held}");
+            }
+        }
+    }
+}
+
+/// The occlusion alone (`AoView::Mask`) is the same grey over a linear
+/// scene.
+#[test]
+fn the_occlusion_mask_is_the_same_picture() {
+    let _g = gpu();
+    let Some(mut f) = fixture("mask") else {
+        return;
+    };
+    f.r.set_ao_view(AoView::Mask);
+    let draw = |r: &mut PcRenderer| {
+        r.set_post(Some(&PostSettings::DEFAULT));
+        r.set_ambient_occlusion(Some(&AmbientOcclusion::DEFAULT));
+        corner(r);
+    };
+    for msaa in [false, true] {
+        set_way(&mut f.r, Way { msaa, ..PLAIN });
+        let old = frame(&mut f, None, draw);
+        let new = frame(&mut f, Some(SCENE), draw);
+        assert!(f.r.frame_times().linear_blend_passes > 0);
+        let grey = old.as_chunks::<4>().0.iter();
+        let grey = grey.filter(|p| (40..230).contains(&p[0])).count();
+        assert!(grey > 300, "msaa {msaa}: the mask shows: {grey}");
+        assert_eq!(far(&old, &new, 1), 0, "msaa {msaa}");
+    }
+}
+
+/// A block standing on a floor: a corner for the occlusion.
+fn corner(r: &mut PcRenderer) {
+    r.set_camera(&Camera3 {
+        eye: Vec3::new(0.0, 2.2, -5.0),
+        target: Vec3::new(0.0, 0.6, 0.0),
+        ..Camera3::DEFAULT
+    });
+    let flat = Mat34::from_rotation_scale_translation(
+        Vec3::new(std::f32::consts::FRAC_PI_2, 0.0, 0.0),
+        Vec3::new(8.0, 8.0, 8.0),
+        Vec3::ZERO,
+    );
+    r.draw_model_matrix(BLOCK, &flat, Material::VertexLit, &UNLIT);
+    let wall = Mat34::from_rotation_scale_translation(
+        Vec3::ZERO,
+        Vec3::new(4.0, 2.0, 1.0),
+        Vec3::new(0.0, 1.0, 1.0),
+    );
+    r.draw_model_matrix(BLOCK, &wall, Material::VertexLit, &UNLIT);
+}
+
+/// An adapter without float targets (some WebGL2 browsers) keeps the post
+/// stack's scene in 8 bits: it holds encoded values, and its linear draws
+/// go through the view or the copies, as without the post stack.
+#[test]
+fn an_8_bit_post_scene_blends_in_linear_light_too() {
+    let _g = gpu();
+    let Some(mut f) = fixture("no-float") else {
+        return;
+    };
+    f.r.disable_float_targets();
+    f.r.upload_sprite(SpriteId(FILL), 4, 4, &[255; 64]);
+    let font = f.font;
+    for w in ways().into_iter().filter(|w| w.post) {
+        set_way(&mut f.r, w);
+        for blend in [LinearBlend::ALL, SCENE, LinearBlend::OFF] {
+            let buf = frame(&mut f, Some(blend), |r| {
+                r.set_post(Some(&PostSettings::DEFAULT));
+                card(r, font, H);
+            });
+            // `false`: each class keeps its own switch under the 3D too.
+            check_card(&buf, W, blend, false, &format!("{blend:?}, {w:?}"));
+            let t = f.r.frame_times();
+            assert_eq!(t.post_passes, 1);
+            assert_eq!(t.linear_blend_copies > 0, w.copies && blend.is_on());
+        }
+    }
 }
 
 /// Water, lit and linear-lit translucent draws and cut-out billboards: the

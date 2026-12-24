@@ -299,8 +299,9 @@ impl Between {
     }
 }
 
-/// Frames a copy target outlives its last use.
-const BETWEEN_IDLE: u32 = 30;
+/// Frames a target of linear blending (a copy's, the scene's second color)
+/// outlives its last use.
+pub(super) const TARGET_IDLE: u32 = 30;
 
 /// The pipelines of one target's linear draws (its format and samples).
 pub(super) struct BlendSet {
@@ -399,7 +400,7 @@ impl LinearBlendGpu {
     pub fn begin_frame(&mut self) {
         self.between.retain_mut(|b| {
             b.idle += 1;
-            b.idle <= BETWEEN_IDLE
+            b.idle <= TARGET_IDLE
         });
     }
 

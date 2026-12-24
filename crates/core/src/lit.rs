@@ -50,7 +50,13 @@ pub struct LinearBlend {
     /// whole picture of the 3D in linear light, at no copy: antialiased
     /// edges then average light too, and 2D or text drawn before the
     /// frame's last 3D draw is part of that picture whatever `ui` and
-    /// `text` say. Draw a HUD after the 3D to choose for it.
+    /// `text` say. **The last 3D draw is the last one in view**: one that
+    /// is culled doesn't count, so a panel drawn before it can change
+    /// between frames. For a steady HUD, draw it after all the 3D, or turn
+    /// the three on together.
+    ///
+    /// Asking for it anywhere on the screen, even around draws that turn
+    /// out to be out of view, is asking for the whole frame.
     pub scene: bool,
     /// The 2D layer: sprites, rectangles and free-form triangles.
     pub ui: bool,

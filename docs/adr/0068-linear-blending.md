@@ -80,22 +80,32 @@ The view is the default. The copy is what's left where the view can't exist:
 
 ### 4. With the post stack, `scene` makes the whole scene linear
 
-The post stack's scene is a float target, so it can hold linear light itself. The first version
-kept encoded values in it and copied each run in and out; on an integrated GPU with 4× MSAA that
-cost 25 ms a frame with one panel and 55 with eight (below), in the frames that have the most
-translucent 3D. So where `scene` was asked for by any 3D draw of the screen, the float scene holds
-**linear light from its clear to the composite**: every draw into it, opaque ones too, goes
-through a twin that decodes its result; the blender mixes with no copy and no extra pass; the post
-stack reads linear light and encodes once, at the end. It needs no texture view, so WebGL2 does the
-same. A frame that doesn't ask keeps the encoded scene, byte for byte.
+The post stack's scene is a float target, so it can hold linear light itself. The first version kept
+encoded values in it and copied each run in and out; on an integrated GPU with 4× MSAA that cost 25
+ms a frame with one panel and 55 with eight (below), in the frames that have the most translucent
+3D. So where `scene` was asked for on the screen, the float scene holds **linear light from its
+clear to the composite**: every draw into it, opaque ones too, goes through a twin that decodes its
+result; the blender mixes with no copy and no extra pass; the post stack reads linear light and
+encodes once, at the end. It needs no texture view, so WebGL2 does the same where the browser draws
+into float targets. Without `EXT_color_buffer_float` the scene is an 8-bit one: it stays encoded and
+its linear draws go through the copy, as without the post stack; the numbers are the same, and the
+rules below don't apply. A frame that doesn't ask keeps the encoded scene, byte for byte.
 
 - **`ui` and `text` turned off, drawn under the 3D: they enter the scene's space.** The
   alternative, holding them back until after the tonemap, would take them out of the exposure and
   the bloom and draw them over the 3D that covers them. What is drawn after the frame's last 3D
   draw is not in the scene: it goes on the finished 8-bit picture and each class keeps its own
   switch. That is where a HUD belongs already.
-- **One space a scene.** Turning `scene` on or off between draws of a post frame doesn't split it:
-  asked anywhere, it is the whole 3D's.
+- **The last 3D draw is the last one in view.** A culled draw leaves nothing in the frame, so with
+  `scene` on and `ui` off a panel drawn before a model is in the scene while the model shows,
+  (88, 72, 48), and on the finished picture when it leaves the view, (43, 39, 48). (Exposure and
+  bloom reach such a panel by the same rule, with or without this feature.) A steady HUD is drawn
+  after all the 3D, or under the three switches together.
+- **One space a scene, by request.** Turning `scene` on or off between draws of a post frame doesn't
+  split it: asked for anywhere on the screen, it is the whole 3D's. What counts is the call, not
+  the draws made under it: particles that leave the view must not change every edge of the picture.
+  Asked for inside a render target and turned off before its `end_target`, it is the target's
+  alone.
 - **Antialiased edges average light, the opaque ones too.** The resolve is the hardware's mean of
   four samples, now of linear values. White over black at one, two and three samples of four is
   137, 188 and 225; it was 64, 128 and 191. The inside of every surface is what it was. That is
@@ -105,13 +115,13 @@ same. A frame that doesn't ask keeps the encoded scene, byte for byte.
   the same way. On a field of dark green leaves over a dark blue (480 × 270) 3.7 % of the pixels
   move, by 20/255 on average and 25 at most, always to the lighter side; none is inside a leaf.
 - **The engine's own effects keep their picture.** Fog is in the shading, before the decode. The
-  shadow map's composite, the occlusion and the atmosphere were blends on encoded values; a
-  blender on linear ones can't do that sum, so their shaders read the scene and write the sum,
-  worked out on encoded values and decoded, into a second target of the scene's size (8 bytes
-  a pixel, 16.6 MB at 1080p, only in frames with one of the three). Exposure, tonemap,
-  bloom and the speed blur always worked on linear light: they skip the decode. Where the bloom
-  and the speed blur average neighbors before decoding, they still do, so a bright speck glows as
-  much. Opaque colors through all of them are within 1/255 of the encoded scene's, tested one by
+  shadow map's composite, the occlusion and the atmosphere were blends on encoded values; a blender
+  on linear ones can't do that sum, so their shaders read the scene and write the sum, worked out on
+  encoded values and decoded, into a second target of the scene's size (8 bytes a pixel, 16.6 MB at
+  1080p, made by the first frame with one of the three and given back after 30 without). Exposure,
+  tonemap, bloom and the speed blur always worked on linear light: they skip the decode. Where the
+  bloom and the speed blur average neighbors before decoding, they still do, so a bright speck glows
+  as much. Opaque colors through all of them are within 1/255 of the encoded scene's, tested one by
   one; the speed blur's streaks across an edge, within 4.
 - **Blob and planar shadows are the exception.** They are many small blended draws, and a pass
   each to read the scene would cost more than they do. Their alpha is translated so the darkening
@@ -192,7 +202,23 @@ AMD Renoir (Vulkan, RADV), of the first version, which copied under the post sta
   off, or draw under `set_post`.
 - **Off** costs nothing: the frame on targets that can be viewed as sRGB and on ones that can't is
   within −0.16 to +0.14 ms, both signs.
-- **The linear scene of §4 has not been measured on this GPU yet.**
+
+The linear scene of §4 on the same GPU (one machine, nothing else running):
+
+| MSAA | Post | Panels | Encoded frame, ms | Linear adds, ms | The first version added, ms |
+|---|---|---|---|---|---|
+| off | off | 1 / 8 | 0.63 / 2.19 | +0.09 / +0.25 | +0.08 / +0.41 |
+| 4× | off | 1 / 8 | 2.27 / 3.42 | +0.02 / +0.05 | −0.01 / +0.09 |
+| off | on | 1 / 8 | 1.55 / 3.46 | −0.14 / −0.04 | not measured |
+| 4× | on | 1 / 8 | 4.58 / 6.90 | −0.03 / −0.02 | +25.5 / +55.9 |
+| 4× | on, with a shadow map, occlusion and an atmosphere | 1 / 8 | 6.95 / 8.89 | +1.06 / +1.15 | not measured |
+
+- **The linear scene costs nothing measurable there**, where the first version's copies cost 25 to
+  56 ms. With the three effects it is about 1.1 ms: they read one scene and write the other, where
+  they used to blend in place.
+- **The copy without the post stack under MSAA** is as dear as it was (+12.7 / +25.0 ms), for a
+  renderer without sRGB views alone.
+- The first linear frame took 32 ms: it builds the pipelines.
 
 ### A discrete GPU, with the linear scene
 
@@ -218,7 +244,7 @@ part divided by 16 and the CPU's whole, as a frame pays it. (An earlier table he
 - **The three effects over a linear scene** cost about 0.14 ms more than their fixed-function
   blends, and the second target.
 
-- **First use:** the first frame that blends in linear light builds its pipelines: 40 ms on a
+- **First use:** the first frame that blends in linear light builds its pipelines: 32 to 40 ms on a
   quiet machine, 95 to 330 on a loaded one. Draw one while the game loads.
 - **Numbers:** every kind of draw of §1 within 1/255 of the sums of §2 over 34 combinations of
   route, T&L path, MSAA, post, render scale and dynamic resolution, and

@@ -26,6 +26,8 @@ pub(super) struct SceneTargets {
     /// Under the post stack's linear scene: what the full-screen effects
     /// write while they read `color_view` ([`turn`](Self::turn)).
     pub spare: Option<wgpu::TextureView>,
+    /// Frames since `spare` was used.
+    idle: u32,
     pub depth_tex: wgpu::Texture,
     pub depth_view: wgpu::TextureView,
     /// The upscale's bind group over `color_view` (built on first use).
@@ -69,6 +71,7 @@ impl SceneTargets {
             format,
             color_view,
             spare: None,
+            idle: 0,
             depth_view: view(&depth_tex),
             depth_tex,
             bind_group: None,
@@ -78,7 +81,7 @@ impl SceneTargets {
     /// Swap the color with a second one of its size, for an effect that
     /// computes each pixel from the color it covers: (what it reads, what
     /// it writes and is the color from here on). The second one is made on
-    /// the first call.
+    /// the first call and let go of by [`begin_frame`](Self::begin_frame).
     pub fn turn(&mut self, device: &wgpu::Device) -> (wgpu::TextureView, wgpu::TextureView) {
         let to = self
             .spare
@@ -87,7 +90,17 @@ impl SceneTargets {
         let from = std::mem::replace(&mut self.color_view, to.clone());
         self.spare = Some(from.clone());
         self.bind_group = None;
+        self.idle = 0;
         (from, to)
+    }
+
+    /// A frame begins: let go of the second color no recent one used, as
+    /// linear blending does with its copy targets.
+    pub fn begin_frame(&mut self) {
+        self.idle = self.idle.saturating_add(1);
+        if self.idle > super::blend::TARGET_IDLE {
+            self.spare = None;
+        }
     }
 }
 

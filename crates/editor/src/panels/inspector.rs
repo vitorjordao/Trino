@@ -2569,16 +2569,26 @@ pub(crate) fn linear_blend(ui: &mut egui::Ui, blend: &mut Option<trino_scene::Li
     let mut b = blend.unwrap_or_default();
     let hover = "Mixes with what is behind in linear light, on the PC and the Web: a faint \
                  bright layer over a dark one shows more. The N64 and the 3DS keep their blend.";
+    let scene = "Mixes translucent 3D in linear light, on the PC and the Web. With \
+                 post-processing it is the whole 3D picture's: 2D and text drawn before the last \
+                 3D in view follow it, whatever their boxes say, and antialiased edges change. \
+                 For a steady HUD, draw it after the 3D or turn the three on together.";
     let mut changed = false;
     theme::prop(ui, "Blend linear", |ui| {
-        for (on, label, name) in [
-            (&mut b.scene, "3D", "Blend translucent 3D in linear light"),
+        for (on, label, name, hover) in [
+            (
+                &mut b.scene,
+                "3D",
+                "Blend translucent 3D in linear light",
+                scene,
+            ),
             (
                 &mut b.ui,
                 "2D",
                 "Blend sprites and rectangles in linear light",
+                hover,
             ),
-            (&mut b.text, "Text", "Blend text in linear light"),
+            (&mut b.text, "Text", "Blend text in linear light", hover),
         ] {
             let r = ui.checkbox(on, label).on_hover_text(hover);
             let on = *on;

@@ -184,7 +184,8 @@ fn a_region_shows_none_of_its_neighbors() {
                         Some(0),
                         "msaa {msaa} {region:?} x{scale} turned {turn} flip {flip}"
                     );
-                    if region == DOT && scale > 1.0 {
+                    // (MSAA mixes the outline's pixels with what is behind.)
+                    if region == DOT && scale > 1.0 && !msaa {
                         let seen = f.as_chunks::<4>().0.iter().filter(|p| p[0] > 0);
                         assert!(seen.clone().count() > 0);
                         assert!(
@@ -365,19 +366,20 @@ fn a_replaced_texture_and_a_render_target_are_read_bilinear_too() {
 
     // Half red, half blue, as wide as asked: drawn as a sprite, and with a
     // bilinear sprite drawn into it.
-    for size in [8u32, 16] {
+    for size in [8u16, 16] {
         let t = RenderTarget::new("targets/sprite-filter", size, 8);
-        let half = size as f32 / 2.0;
+        let half = f32::from(size) / 2.0;
         let f = frame(&mut r, |r| {
             assert!(r.begin_target(&t, Color::rgb(0, 0, 255)));
             r.fill_rect(Rect::new(0.0, 0.0, half, 8.0), Color::rgb(255, 0, 0));
             r.end_target();
             r.draw_sprite(t.sprite, at, &p);
         });
-        let seam = 10 + 10 * size / 2;
+        let seam = 10 + 5 * u32::from(size);
+        // Half a pixel past the seam: 0.05 texel, so 45% red, 55% blue.
         let mix = px(&f, w, seam, 40);
         assert!(
-            mix[0].abs_diff(121) < 5 && mix[2].abs_diff(134) < 5,
+            mix[0].abs_diff(115) < 3 && mix[2].abs_diff(140) < 3,
             "{mix:?}"
         );
         assert_eq!(px(&f, w, seam - 8, 40)[2], 0);

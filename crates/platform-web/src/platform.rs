@@ -238,19 +238,15 @@ impl Platform for WebPlatform {
     }
 
     fn load_group(&mut self, group: GroupId) -> LoadState {
-        let state = self.groups.table.request_load(group);
-        if matches!(state, LoadState::Loading { .. }) {
-            self.groups.fetch(group);
-        }
-        state
+        self.groups.load(group)
     }
 
     fn unload_group(&mut self, group: GroupId) {
-        self.groups.table.request_unload(group);
+        self.groups.bundles.unload(group);
     }
 
     fn group_state(&self, group: GroupId) -> LoadState {
-        self.groups.table.state(group)
+        self.groups.bundles.table.state(group)
     }
 
     fn group_blob(&self, id: BlobId) -> Option<&[u8]> {

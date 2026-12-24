@@ -30,8 +30,11 @@ ADR 0019 is the design; `docs/PLATFORMS.md` › Web the user guide.
   `BusMixer` in `poll()`. The player's volumes: `localStorage` `trino-audio:<save>`.
 - Asset groups (#56, ADR 0022): pack TPAK v3 names each non-boot group (`Kind::Group`);
   its bundle is `<pack>.<group>.tbnd` beside the pack (`pack::bundle_url`), fetched the
-  first time the game loads the group and kept (`src/groups.rs`). The self-test's
-  `asset groups` step soaks load/unload over animation frames: WebGL2 frees GPU objects
+  first time the game loads the group and kept (`src/groups.rs`; which request to send and
+  what a failed or damaged one leaves is `src/bundles.rs`, tested off the browser, #236:
+  a failure is forgotten, so unload + load asks again). The self-test's `asset groups` step
+  first loads a group from an address that isn't there, then for real, and later
+  soaks load/unload over animation frames: WebGL2 frees GPU objects
   only once the event loop turns.
 - Input, clock, rumble, images (ADR 0045): the keyboard's bindings are
   `keys::WebBindings` (the PC's key table and labels), rebound by `KeyRequest`s the

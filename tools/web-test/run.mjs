@@ -470,6 +470,11 @@ for (const run of plan) {
       // Chromium: audio waits for a gesture, as on a real page.
       args: run.browser === "chromium" ? [...run.args, "--autoplay-policy=user-gesture-required"] : [],
       channel: run.channel,
+      // TRINO_WEB_FIREFOX=/usr/bin/firefox: the system's own Firefox over
+      // WebDriver BiDi, where Playwright's build of it isn't installed.
+      ...(run.browser === "firefox" && process.env.TRINO_WEB_FIREFOX
+        ? { channel: "moz-firefox", executablePath: process.env.TRINO_WEB_FIREFOX }
+        : {}),
       firefoxUserPrefs:
         run.browser === "firefox"
           ? { "webgl.force-enabled": true, "media.autoplay.default": 1 }

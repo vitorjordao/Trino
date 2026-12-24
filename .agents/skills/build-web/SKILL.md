@@ -109,6 +109,10 @@ says what was picked; WebGPU reports `gpu=unknown` (browsers hide the adapter's 
 - `Content-Length` with `Content-Encoding` counts compressed bytes; `fetch` reads decoded
   ones. itch.io and most hosts compress: never divide one by the other.
 
+- No Playwright browsers and none to install: `TRINO_SKIP_BROWSER_INSTALL=1
+  TRINO_WEB_FIREFOX=/usr/bin/firefox cargo xtask test web --browsers firefox` drives the
+  system's Firefox (WebDriver BiDi, a throwaway profile).
+
 ## Traces (issue #62)
 
 Every browser run's `trace` self-test step prints `TRINO_TRACE:selftest …` on the console;

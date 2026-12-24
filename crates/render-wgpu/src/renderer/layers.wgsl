@@ -14,7 +14,8 @@
 // control flow and the samples inside are allowed.
 
 struct LayerParams {
-    // x: the layers' count (0 = none), y: the control's UV scale,
+    // x: 0 = none, 1 = weighed by the control, 2 = by the control times the
+    // vertex colors (`SurfaceLayers::vertex_weights`), y: the control's UV scale,
     // z: relief (the height's span in world units), w: 1 = untile the base.
     head: vec4<f32>,
     // Per slot: x: UV scale, y: cos, z: sin of its turn, w: the blend
@@ -66,9 +67,10 @@ fn layer_over(under: vec4<f32>, t: vec4<f32>, w0: f32, a: vec4<f32>, b: vec4<f32
 }
 
 // The base texel `base` at `uv` through the draw's layers: rgb, and the
-// blended height in w (the base's luma without layers). Call it where
+// blended height in w (the base's luma without layers). `vertex`: the
+// interpolated vertex color of a draw whose vertices weigh its layers. Call it where
 // control flow is uniform (top of a fragment), as `textureSample` asks.
-fn layered(uv: vec2<f32>, base: vec4<f32>) -> vec4<f32> {
+fn layered(uv: vec2<f32>, base: vec4<f32>, vertex: vec3<f32>) -> vec4<f32> {
     if layer_params.head.x < 0.5 {
         return vec4<f32>(base.rgb, layer_luma(base.rgb));
     }
@@ -87,10 +89,14 @@ fn layered(uv: vec2<f32>, base: vec4<f32>) -> vec4<f32> {
     if layer_params.head.w > 0.5 {
         rgb = mix(rgb, b2.rgb, smoothstep(0.35, 0.65, m.a));
     }
+    var w = m.rgb;
+    if layer_params.head.x > 1.5 {
+        w = w * vertex;
+    }
     var s = vec4<f32>(rgb, layer_luma(rgb));
-    s = layer_over(s, t0, m.r, layer_params.a[0], layer_params.b[0]);
-    s = layer_over(s, t1, m.g, layer_params.a[1], layer_params.b[1]);
-    s = layer_over(s, t2, m.b, layer_params.a[2], layer_params.b[2]);
+    s = layer_over(s, t0, w.r, layer_params.a[0], layer_params.b[0]);
+    s = layer_over(s, t1, w.g, layer_params.a[1], layer_params.b[1]);
+    s = layer_over(s, t2, w.b, layer_params.a[2], layer_params.b[2]);
     return s;
 }
 

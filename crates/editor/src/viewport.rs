@@ -755,7 +755,10 @@ impl Viewport {
             {
                 // Selection flash: a soft accent glow that eases out.
                 let k = (1.0 - age / 0.6).powi(2);
-                let add = |v: u8, a: f32| (v as f32 + a * k).min(255.0) as u8;
+                // (Over the emissive as it shows: its strength is folded in.)
+                let lit = params.emissive_strength.get();
+                params.emissive_strength = trino_core::EmissiveStrength::ONE;
+                let add = |v: u8, a: f32| (v as f32 * lit + a * k).min(255.0) as u8;
                 params.emissive = Color::rgb(
                     add(params.emissive.r, 70.0),
                     add(params.emissive.g, 50.0),

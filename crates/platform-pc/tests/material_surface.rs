@@ -443,6 +443,12 @@ static RELIEF: SurfaceLayers = SurfaceLayers::new(CONTROL, 1.0)
     )
     .with_relief(60);
 
+/// Weighed by the vertex colors.
+static PAINTED: SurfaceLayers = SurfaceLayers::painted().with(
+    0,
+    SurfaceLayer::new(RAMP, 2.0, LayerBlend::Height { sharpness: 64 }),
+);
+
 /// Every kind of draw the two fields reach: a grid of balls.
 fn kinds(r: &mut PcRenderer) -> Vec<(&'static str, ModelParams)> {
     let shiny = ModelParams {
@@ -451,7 +457,8 @@ fn kinds(r: &mut PcRenderer) -> Vec<(&'static str, ModelParams)> {
         ..ModelParams::DEFAULT
     };
     let layers = r.surface_layers(&RELIEF);
-    assert_ne!(layers, trino_core::LayersId::NONE);
+    let painted = r.surface_layers(&PAINTED);
+    assert_ne!(layers, painted);
     vec![
         ("strong", glowing(4.0)),
         ("weak", glowing(0.25)),
@@ -491,6 +498,16 @@ fn kinds(r: &mut PcRenderer) -> Vec<(&'static str, ModelParams)> {
             ModelParams {
                 texture: Some(TINTED),
                 layers,
+                ..shiny
+            },
+        ),
+        (
+            "painted",
+            ModelParams {
+                texture: Some(TINTED),
+                layers: painted,
+                emissive: GLOW,
+                emissive_strength: EmissiveStrength::new(2.0),
                 ..shiny
             },
         ),

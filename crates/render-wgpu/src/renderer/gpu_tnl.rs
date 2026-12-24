@@ -134,6 +134,9 @@ const FLAG_WEIGHTS4: u32 = 32;
 /// Shaded per pixel (the lit pipelines); bits 8..16 the gloss, 16..19 the
 /// light set, 19..27 the light mask.
 const FLAG_LIT: u32 = 16;
+/// The vertex colors weigh the draw's surface layers and tint nothing
+/// ([`painted_instance`]).
+const FLAG_PAINTED: u32 = 64;
 
 /// What a per-pixel lit draw adds to its instance: the light set it reads
 /// (`lights::LightSets::index`, 0..8), the lights that reach it (one bit
@@ -265,6 +268,15 @@ pub fn instance(
 /// 0..8) in the bits a lit draw uses for its light set.
 pub fn water_instance(mut inst: GpuInstance, set: u32) -> GpuInstance {
     inst.misc[2] = (inst.misc[2] & !(7 << 16)) | (set & 7) << 16;
+    inst
+}
+
+/// The copy of a draw whose vertex colors are the weights of its layers
+/// (`SurfaceLayers::vertex_weights`), when `painted`.
+pub fn painted_instance(mut inst: GpuInstance, painted: bool) -> GpuInstance {
+    if painted {
+        inst.misc[2] |= FLAG_PAINTED;
+    }
     inst
 }
 

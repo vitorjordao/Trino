@@ -614,3 +614,32 @@ fn encode_png(img: &image::RgbaImage) -> Result<Vec<u8>, String> {
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trino_core::{Color, EmissiveStrength, post, surface};
+
+    #[test]
+    fn an_hdr_emission_keeps_its_light_past_white() {
+        // A linear project's (4, 1, 0.25): linear light, 1 = white.
+        let (c, s) = hdr_emission([4.0, 1.0, 0.25], true);
+        for (got, want) in surface::glow(c, s).into_iter().zip([4.0, 1.0, 0.25]) {
+            let light = post::decode(got);
+            assert!((light - want).abs() < 0.03 * want, "{light} for {want}");
+        }
+        // A gamma project's is display encoded already.
+        assert_eq!(
+            hdr_emission([2.0, 1.0, 0.0], false),
+            (Color::rgb(255, 128, 0), EmissiveStrength::new(2.0))
+        );
+        // White is white either way, at the plain strength; negatives are 0.
+        for linear in [true, false] {
+            assert_eq!(
+                hdr_emission([1.0, -1.0, 0.0], linear),
+                (Color::rgb(255, 0, 0), EmissiveStrength::ONE)
+            );
+        }
+        assert_eq!(hdr_emission([5000.0; 3], true).1, EmissiveStrength::MAX);
+    }
+}

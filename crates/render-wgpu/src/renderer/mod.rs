@@ -540,6 +540,9 @@ pub struct PcRenderer {
     /// Per pending triangle: the glow its emissive adds past its vertex
     /// colors. Materialized like `pending_tex`, once such a draw joins.
     pending_glow: Vec<cpu_tnl::TriGlow>,
+    /// Per pending triangle: the weights its vertices give its surface
+    /// layers. Materialized like `pending_tex`, once such a draw joins.
+    pending_paint: Vec<cpu_tnl::TriPaint>,
     /// Per-pixel lighting inputs of each pending triangle (parallel; only
     /// allocated into once a lit draw joins the batch).
     pending_surf: Vec<Option<SurfTri>>,
@@ -1363,8 +1366,8 @@ struct SceneSources {
 }
 
 /// The screen-space triangle vertex (`TriVertex`): position, color, depth,
-/// params, UV and the detail layer's UV.
-fn tri_attributes() -> [wgpu::VertexAttribute; 6] {
+/// params, UV, the detail layer's UV and the surface layers' weights.
+fn tri_attributes() -> [wgpu::VertexAttribute; 7] {
     [
         wgpu::VertexAttribute {
             format: wgpu::VertexFormat::Float32x2,
@@ -1392,9 +1395,14 @@ fn tri_attributes() -> [wgpu::VertexAttribute; 6] {
             shader_location: 4,
         },
         wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x2,
+            format: wgpu::VertexFormat::Uint16x2,
             offset: 88,
             shader_location: 10,
+        },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Unorm8x4,
+            offset: 92,
+            shader_location: 11,
         },
     ]
 }
@@ -2767,6 +2775,7 @@ impl PcRenderer {
             pending_tex: Vec::new(),
             pending_add: Vec::new(),
             pending_glow: Vec::new(),
+            pending_paint: Vec::new(),
             pending_surf: Vec::new(),
             locals: LightList::EMPTY,
             poses: Vec::new(),
@@ -4052,6 +4061,7 @@ impl PcRenderer {
         self.pending_tex.clear();
         self.pending_add.clear();
         self.pending_glow.clear();
+        self.pending_paint.clear();
         self.pending_surf.clear();
         self.light_sets.clear();
         self.water_sets.clear();
@@ -5197,6 +5207,12 @@ impl PcRenderer {
                     self.pending_glow.resize(before, [[0.0; 3]; 3]);
                     self.pending_glow.extend_from_slice(glow);
                 }
+                if job.painted {
+                    self.pending_paint.resize(before, cpu_tnl::NO_PAINT);
+                    let paint = chunk.paint.get(at..at + n);
+                    debug_assert!(paint.is_some(), "the weights are the stream's");
+                    self.pending_paint.extend_from_slice(paint.unwrap_or(&[]));
+                }
                 self.frame_stats.tnl.add(&stats);
                 at += n;
             }
@@ -5302,6 +5318,7 @@ impl PcRenderer {
         self.pending_tex.clear();
         self.pending_add.clear();
         self.pending_glow.clear();
+        self.pending_paint.clear();
         self.pending_surf.clear();
     }
 
@@ -5329,6 +5346,10 @@ impl PcRenderer {
         let mut run = order.first().map(|(t, _, s, b, _)| (*t, kind(s, *b)));
         for (tex, tri, surf, blend, index) in order {
             let glow = self.pending_glow.get(*index as usize);
+            let paint = self
+                .pending_paint
+                .get(*index as usize)
+                .unwrap_or(&cpu_tnl::NO_PAINT);
             let lit = surf.is_some();
             let k = kind(surf, *blend);
             if Some((*tex, k)) != run {
@@ -5360,13 +5381,14 @@ impl PcRenderer {
                     set: 0.0,
                     tex: match tex {
                         Some(t) => [
-                            (t.filter == TexFilter::Point) as u32 as f32,
+                            (t.filter == TexFilter::Point) as u16,
                             t.detail
                                 .filter(|d| self.sprites.contains_key(&d.sprite.0))
-                                .map_or(0.0, |d| d.scale()),
+                                .map_or(0, |d| d.scale() as u16),
                         ],
-                        None => [0.0; 2],
+                        None => [0; 2],
                     },
+                    weights: paint[i],
                 };
                 if let Some(g) = glow {
                     for (c, g) in v.color.iter_mut().zip(g[i]) {
@@ -5433,7 +5455,8 @@ impl PcRenderer {
                         base: [0.0; 4],
                         gloss: 0.0,
                         set: 0.0,
-                        tex: [0.0; 2],
+                        tex: [0; 2],
+                        weights: [255; 4],
                     });
                 }
             }
@@ -5769,7 +5792,10 @@ impl PcRenderer {
             // loaded yet draws the base alone, a slot not loaded is empty.
             let surface = layer_set(&self.layer_sets, key.layers)
                 .copied()
-                .filter(|l| self.caps.surface_layers && self.sprites.contains_key(&l.mask.0));
+                .filter(|l| {
+                    self.caps.surface_layers
+                        && (!l.has_mask() || self.sprites.contains_key(&l.mask.0))
+                });
             let chains = self.mipmaps_on && self.caps.mipmaps;
             let layer_view = |id: Option<SpriteId>| {
                 id.and_then(|s| self.sprites.get(&s.0))
@@ -5790,7 +5816,7 @@ impl PcRenderer {
                     layer_view(slot(0)),
                     layer_view(slot(1)),
                     layer_view(slot(2)),
-                    layer_view(surface.map(|l| l.mask)),
+                    layer_view(surface.filter(|l| l.has_mask()).map(|l| l.mask)),
                 ],
                 sampler: match (&self.tex3d_aniso, chains) {
                     (Some(a), _) => a,
@@ -7297,6 +7323,7 @@ impl Renderer for PcRenderer {
         self.pending_tex.clear();
         self.pending_add.clear();
         self.pending_glow.clear();
+        self.pending_paint.clear();
         self.pending_surf.clear();
         self.locals = LightList::EMPTY;
         self.poses.clear();
@@ -7971,6 +7998,7 @@ impl Renderer for PcRenderer {
                     ctx: job_ctx,
                     texture: texkey,
                     tris: (mesh.index_count / 3) as u32,
+                    painted: false,
                 });
                 return;
             }
@@ -8046,9 +8074,11 @@ impl Renderer for PcRenderer {
         } else {
             0
         };
-        let relief = texture.is_some()
-            && self.caps.surface_layers
-            && layer_set(&self.layer_sets, params.layers.0).is_some_and(|l| l.relief_mm > 0);
+        let layers = layer_set(&self.layer_sets, params.layers.0)
+            .filter(|_| texture.is_some() && self.caps.surface_layers);
+        let relief = layers.is_some_and(|l| l.relief_mm > 0);
+        // The mesh's colors weigh the layers instead of tinting.
+        let painted = layers.is_some_and(|l| l.vertex_weights);
         let lit =
             per_pixel && !unlit && (reach != 0 || self.wetness > 0.0 || params.gloss > 0 || relief);
         if native && trino_core::render3d::pc_offscreen(&ctx, &mesh, matrix) {
@@ -8090,6 +8120,7 @@ impl Renderer for PcRenderer {
                     detail,
                     lit_draw,
                 );
+                let inst = gpu_tnl::painted_instance(inst, painted);
                 let _pipes = pipes::scope(&self.pipe_entry);
                 let gpu = self.gpu.get_or_insert_with(|| {
                     gpu_tnl::GpuTnl::new(
@@ -8157,6 +8188,7 @@ impl Renderer for PcRenderer {
                 ctx: job_ctx,
                 texture: texkey,
                 tris: (mesh.index_count / 3) as u32,
+                painted,
             });
             return;
         }
@@ -8352,9 +8384,10 @@ impl Renderer for PcRenderer {
                 let texture = mesh
                     .texture_for(&p)
                     .filter(|t| self.sprites.contains_key(&t.0));
-                let relief = texture.is_some()
-                    && self.caps.surface_layers
-                    && layer_set(&self.layer_sets, p.layers.0).is_some_and(|l| l.relief_mm > 0);
+                let layers = layer_set(&self.layer_sets, p.layers.0)
+                    .filter(|_| texture.is_some() && self.caps.surface_layers);
+                let relief = layers.is_some_and(|l| l.relief_mm > 0);
+                let painted = layers.is_some_and(|l| l.vertex_weights);
                 let lit = per_pixel
                     && !unlit
                     && (reach != 0 || self.wetness > 0.0 || p.gloss > 0 || relief);
@@ -8382,8 +8415,10 @@ impl Renderer for PcRenderer {
                         gloss: p.gloss,
                     });
                     self.times.lit_draws += lit as u32;
+                    let inst =
+                        gpu_tnl::instance(&ctx, &mesh, &i.matrix, &p, affine, detail, lit_draw);
                     accepted.push((
-                        gpu_tnl::instance(&ctx, &mesh, &i.matrix, &p, affine, detail, lit_draw),
+                        gpu_tnl::painted_instance(inst, painted),
                         texture.map(|t| TexKey::model(t.0, &p, self.tex_filter)),
                         lit,
                         gpu_tnl::MeshPass::of(&mesh, &p),
@@ -8475,6 +8510,7 @@ impl Renderer for PcRenderer {
                 ctx: 0,
                 texture,
                 tris: 2,
+                painted: false,
             });
             return;
         }

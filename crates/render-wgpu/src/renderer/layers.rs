@@ -11,7 +11,8 @@ use trino_core::layers::{MAX_LAYERS, SurfaceLayers};
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub(super) struct LayerUniform {
-    /// Layers on (1) or not (0), the control's UV scale, the relief's span
+    /// No layers (0), weighed by the control (1) or by the control times the
+    /// vertex colors (2), the control's UV scale, the relief's span
     /// in world units, untile (1) or not (0).
     head: [f32; 4],
     /// Per slot: UV scale, the turn's cosine and sine, the blend's code
@@ -37,10 +38,15 @@ impl LayerUniform {
     pub(super) fn of(layers: &SurfaceLayers, loaded: impl Fn(SpriteId) -> bool) -> LayerUniform {
         let mut u = LayerUniform {
             head: [
-                1.0,
+                if layers.vertex_weights { 2.0 } else { 1.0 },
                 layers.mask_scale(),
                 layers.relief(),
-                if layers.untile { 1.0 } else { 0.0 },
+                // (No control: its white view would untile everywhere.)
+                if layers.untile && layers.has_mask() {
+                    1.0
+                } else {
+                    0.0
+                },
             ],
             ..LayerUniform::NONE
         };
@@ -98,5 +104,10 @@ mod tests {
             "a slot whose sprite isn't loaded is empty"
         );
         assert_eq!(LayerUniform::NONE.head[0], 0.0);
+        // Weighed by the vertices too; without a control nothing untiles.
+        let on = LayerUniform::of(&l.vertex_weighted(), |_| true);
+        assert_eq!(on.head, [2.0, 0.125, 0.02, 1.0]);
+        let painted = LayerUniform::of(&SurfaceLayers::painted().untiled(), |_| true);
+        assert_eq!(painted.head, [2.0, 1.0, 0.0, 0.0]);
     }
 }

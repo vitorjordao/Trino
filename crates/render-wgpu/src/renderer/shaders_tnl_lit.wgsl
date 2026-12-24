@@ -39,6 +39,7 @@ struct MeshLitOut {
     // x: gloss 0..1, y: the light set | mask << 3 | metal << 11, z: the
     // detail scale.
     @location(5) @interpolate(flat) params: vec3<f32>,
+    @location(6) weights: vec3<f32>,
 };
 
 @vertex
@@ -53,6 +54,7 @@ fn vs_mesh_lit(v: MeshIn, inst: InstIn) -> MeshLitOut {
     out.world = m.world;
     out.normal = m.normal;
     out.base = m.base;
+    out.weights = m.out.weights;
     out.params = vec3<f32>(
         f32((flags >> 8u) & 255u) / 255.0,
         f32(((flags >> 16u) & 2047u) | (inst.palette.x >> 24u) << 11u),
@@ -78,7 +80,7 @@ fn fs_mesh_lit_cut(in: MeshLitOut) -> @location(0) vec4<f32> {
 fn mesh_lit_color(in: MeshLitOut) -> vec4<f32> {
     // Sampled unconditionally: textureSample requires uniform control flow.
     let base = textureSample(t_sprite, s_sprite, in.uv);
-    let surf = layered(in.uv, base);
+    let surf = layered(in.uv, base, in.weights);
     let texel = vec4<f32>(surf.rgb, base.a) * detail_factor(in.uv, in.params.z);
     // The relief (`shade_lit`'s, derivatives in uniform control flow).
     let nr = layer_relief(in.normal, in.world, surf.w);

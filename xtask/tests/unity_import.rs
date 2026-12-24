@@ -434,6 +434,52 @@ fn materials_map_and_an_unknown_shader_gets_a_placeholder() {
 }
 
 #[test]
+fn an_hdr_emission_and_a_metallic_reach_the_material_file() {
+    let e = export_copy("hdr");
+    let file = std::fs::read_dir(e.join("materials"))
+        .unwrap()
+        .map(|f| f.unwrap().path())
+        .find(|f| {
+            let name = f.file_name().unwrap().to_string_lossy().into_owned();
+            name.starts_with("UrpLitGlass.")
+        })
+        .unwrap();
+    let was = std::fs::read_to_string(&file).unwrap();
+    let mut now = String::new();
+    // Only the `urp` block names a bare `emission` and its color.
+    for line in was.lines() {
+        let key = line.trim_start().split(':').next().unwrap();
+        let pad = &line[..line.len() - line.trim_start().len()];
+        let end = if line.ends_with(',') { "," } else { "" };
+        match key {
+            "\"emission\"" => now += &format!("{pad}\"emission\": true{end}\n"),
+            "\"emission_color\"" => now += &format!("{pad}\"emission_color\": [4, 1, 0, 1]{end}\n"),
+            "\"metallic\"" => now += &format!("{pad}\"metallic\": 0.5{end}\n"),
+            _ => now += &format!("{line}\n"),
+        }
+    }
+    std::fs::write(&file, now).unwrap();
+    let p = project("hdr");
+    let o = import(&e, &p, &[]);
+    assert!(o.status.success(), "{}", out(&o));
+    let t = text(&p, "assets/materials/urplitglass.material.ron");
+    let def = trino_scene::MaterialDef::from_ron(&t).unwrap();
+    assert_eq!(def.metal, 128);
+    // The fixture is a linear project: (4, 1, 0) is light, 1 = white.
+    let glow = trino_core::surface::glow(
+        def.params(None).emissive,
+        def.params(None).emissive_strength,
+    );
+    for (got, want) in glow.into_iter().zip([4.0, 1.0, 0.0]) {
+        let light = trino_core::post::decode(got);
+        assert!((light - want).abs() < 0.1, "{light} for {want}: {t}");
+    }
+    let report = text(&p, "assets/unity-import/report.txt");
+    assert!(!report.contains("hdr_emission"), "{report}");
+    assert!(!report.contains("unused_metallic"), "{report}");
+}
+
+#[test]
 fn a_prefab_stays_an_instance_when_its_overrides_fit_and_is_unpacked_when_not() {
     let p = project("prefabs");
     assert!(import(&fixture(), &p, &[]).status.success());

@@ -47,13 +47,13 @@ let params = ModelParams { layers: renderer.surface_layers(&GROUND), ..ModelPara
 - A **slot** is a sprite, a UV scale and a turn (quantized: `scale_256`, `turn_256`, so the
   struct stays `Copy`, small and hashable: it is part of the cached bind group's key), and a
   blend mode.
-- `SurfaceLayers` is 44 bytes and `Copy`, and **a draw names it by an id**:
+- `SurfaceLayers` is 48 bytes (44 until §7) and `Copy`, and **a draw names it by an id**:
   `ModelParams::layers` is a `LayersId(u16)` (`LayersId::NONE` = 0), handed out by
   `Renderer::surface_layers(&set)`. The PC renderer interns the set by value (the same set,
   the same id; never freed, so ids stay valid while it lives); the default method, which the
   consoles and the PC's console profiles keep, returns `NONE`. Two bytes that fit
-  `ModelParams`'s padding: it measures 136 bytes with and without them, on a 64-bit host and
-  on wasm32 (laid out like the N64's MIPS).
+  `ModelParams`'s padding: they added nothing to it (it is 140 bytes today, pinned in
+  `crates/core/tests/props.rs`; 136 before ADR 0059's submesh).
 - **Why not the set or a pointer.** The consoles pay for whatever `ModelParams` and the core's
   `TexBind` carry, without drawing layers. The set by value (+44 bytes): the base N64 (no
   Expansion Pak) ran out of heap in the self-test (it keeps a `TexBind` per batch triangle),
@@ -135,6 +135,51 @@ plus the derivatives when relief is on. A draw without layers pays one uniform r
 branch. The game decides where to spend it (Bongo Kart's quality menu turns the layers off
 per tier) — a mask and three slots on the ground, nothing on the props.
 
+### 7. Weights from the vertices (#188, item 1)
+
+A control texture repeats, and it is one more texture to paint for a ground that needs its sand
+exactly where the river bends. Modeling tools paint vertices: `COLOR_0` already reaches every
+renderer path. So a set can read it as weights:
+
+```rust
+static TRAIL: SurfaceLayers = SurfaceLayers::painted()   // no control: the vertices alone
+    .with(0, SurfaceLayer::new(SAND, 1.5, LayerBlend::Height { sharpness: 200 }));
+static BANK: SurfaceLayers = SurfaceLayers::new(MASK, 12.0).vertex_weighted()  // mask x vertices
+    .with(0, SurfaceLayer::new(SAND, 1.5, LayerBlend::Height { sharpness: 200 }));
+```
+
+- **The vertex's R, G and B multiply the control's.** White is the control alone, black the base
+  alone. The product lets a coarse mesh say *where* and a tiled mask say *how it breaks up*.
+  Replacing the control would have lost the second; adding would have needed a clamp and left no
+  way to say "nothing here".
+- **Then the color is not a color.** A weighted draw shows as if its vertices were white (tint,
+  light, emissive and fog as before) and a palette recolors nothing: a weight that also tinted
+  would paint the sand red. The vertex alpha stays the surface's opacity.
+- **It is the set's choice** (`SurfaceLayers::vertex_weights`), not the draw's: no byte more in
+  `ModelParams` (140, pinned), no vertex format, nothing new in a baked model.
+- **`painted()`** has no control (`NO_MASK`): the weights read 1 before the vertices, no texture
+  is needed, and `untiled()` does nothing, since the control's alpha is what says where.
+- **GPU path:** an instance flag; the vertex stage hands the color on as a varying and shades
+  white. **CPU path:** the job is tessellated twice, once for the weights (the unlit color of the
+  stream's vertices) and once from the mesh whitened (`Mesh::with_colors`). Culling and splitting
+  read positions and alpha, which both passes share, so the streams match. The core's T&L is
+  untouched; only a weighted draw on the fallback path pays: 100 lit floors of 128 triangles went
+  from 1.39 to 2.25 ms of T&L, and on the GPU path both read 0.00 (`vertex_weights_cost`, medians
+  of 75 frames, one shared Linux machine).
+- **The CPU path's vertex stays at 96 bytes.** The weights are four bytes more in a vertex
+  every triangle of that path uploads, and at 100 bytes a frame with no weights at all paid
+  for them: 4% more bytes, and 7.35 to 7.84 ms measured in review (72 000 triangles, release).
+  The room came from the texture inputs, a flag and a power of two up to 16,
+  which were two floats and are now two `u16` (`TriVertex::tex`, `Uint16x2`). What is left
+  for a draw without weights is writing four constant bytes a vertex: 1.4% more instructions
+  over that frame than before the weights, its cycles inside the noise (user mode, nine
+  alternating runs).
+- **The uniform's** `head.x` is 2 for such a set (1 = the control alone, 0 = no layers). A draw
+  that doesn't ask multiplies nothing: its pixels don't change.
+- **Where layers aren't drawn** (the consoles and their profiles) nothing changes, so the vertex
+  colors tint the base there. A model painted with weights needs a variant with its own colors on
+  those targets (`platforms`, ADR 0009).
+
 ## Consequences
 
 - `ModelParams` gains a field: struct literals without `..ModelParams::DEFAULT` need
@@ -163,9 +208,17 @@ per tier) — a mask and three slots on the ground, nothing on the props.
   the base alone, byte for byte; the PC interns by value
   (`the_renderer_interns_layers_by_value`); the relief darkens the floor with the sun on one side and brightens it on the
   other, alike on both paths. Evidence PNGs in `target/evidence/surface-layers/`.
+- Vertex weights (§7): `vertex_colors_multiply_the_controls_weights` and
+  `a_painted_set_needs_no_control` (core); in `surface_layers.rs`, both paths against
+  `layers::shade_weighted` at six points of a floor with a gradient of weights, with and without
+  a control (within 2/255); weights don't tint; lit, fogged, relief, translucent, additive,
+  lamp-lit and instanced draws agree on both paths; the console profiles tint as before; the
+  golden `tests/golden/pc/surface_layers_vertex.png`, held on both paths.
 - `webgl2_shaders_translate_to_glsl_es_300`: the modules with `layers.wgsl` appended.
 
 ## Not done
+
+- **The rest of #188**: only its first item, the vertex weights, is here.
 
 - **Scene files** (`.scene.ron`, TSCN): layers are a runtime `ModelParams` field only; the
   editor and the scene format don't author them yet.

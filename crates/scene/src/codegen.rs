@@ -72,7 +72,7 @@ pub fn to_rust_graded(
     );
     let _ = writeln!(
         out,
-        "#[allow(unused_imports)]\nuse trino_core::{{\n    AmbientOcclusion, AoQuality, Blend, Camera3, ClipId, Collider, Color, DetailTexture, Fog, Impostor,\n    LayersId, Light, LodLevel, Lods, Mat34, ModelId, ModelParams, NO_CELL, SceneNode, ShadowCast,\n    ShadowPlane, ShadowSettings, ShadowTier, Shading, Shape, SoundId, SoundSource, SpriteId,\n    StereoPolicy, StereoSettings, Tags, TexFilter, Vec2, Vec3, VisVolume, Water, Glow, GlowMode,\n    PostSettings, Tonemap, Bloom, LutId, NodeOutline, Rim, node_access, SubmeshSurface, node_surfaces,\n    EmissiveStrength, DrawFlags, UvScroll,\n}};\n#[allow(unused_imports)]\nuse trino_core::physics::{{Character, RampDir}};\n#[allow(unused_imports)]\nuse trino_core::lit::{{Ambient, AmbientSh, LinearLight, LocalFalloff}};\n"
+        "#[allow(unused_imports)]\nuse trino_core::{{\n    AmbientOcclusion, AoQuality, Blend, Camera3, ClipId, Collider, Color, DetailTexture, Fog, Impostor,\n    LayersId, Light, LodLevel, Lods, Mat34, ModelId, ModelParams, NO_CELL, SceneNode, ShadowCast,\n    ShadowPlane, ShadowSettings, ShadowTier, Shading, Shape, SoundId, SoundSource, SpriteId,\n    StereoPolicy, StereoSettings, Tags, TexFilter, Vec2, Vec3, VisVolume, Water, Glow, GlowMode,\n    PostSettings, Tonemap, Bloom, LutId, NodeOutline, Rim, node_access, SubmeshSurface, node_surfaces,\n    EmissiveStrength, DrawFlags, UvScroll,\n}};\n#[allow(unused_imports)]\nuse trino_core::physics::{{Character, RampDir}};\n#[allow(unused_imports)]\nuse trino_core::lit::{{Ambient, AmbientSh, LinearBlend, LinearLight, LocalFalloff}};\n"
     );
     let env = &scene.environment;
     let cam = env.core_camera();
@@ -142,6 +142,19 @@ pub fn to_rust_graded(
     let _ = writeln!(
         out,
         "pub const LINEAR_LIGHT: Option<LinearLight> = {linear};\n"
+    );
+    // Linear blending (ADR 0068):
+    // `Renderer::set_linear_blend(LINEAR_BLEND.as_ref())` every frame.
+    let blend = match env.core_linear_blend() {
+        Some(b) => format!(
+            "Some(LinearBlend {{\n    scene: {},\n    ui: {},\n    text: {},\n}})",
+            b.scene, b.ui, b.text
+        ),
+        None => "None".into(),
+    };
+    let _ = writeln!(
+        out,
+        "pub const LINEAR_BLEND: Option<LinearBlend> = {blend};\n"
     );
     // Shadows (ADR 0025): `Renderer::set_shadows(SHADOWS.as_ref())` and
     // `set_shadow_receivers(RECEIVERS)` every frame.

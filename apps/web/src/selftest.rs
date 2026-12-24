@@ -38,7 +38,7 @@
 //!    castle64 hub — handed to the harness (`trino_frame`), which compares
 //!    them with `tests/golden/web/`. A read back of the `draw 2d` frame is
 //!    probed here, so the scissor and the triangles are checked in a
-//!    browser.
+//!    browser; so is the `linear blend` frame's.
 //!
 //! `TRINO_TEST_PASS` or `TRINO_TEST_FAIL:<why>` ends the run.
 
@@ -50,6 +50,8 @@ use trino_render_wgpu::PendingRead;
 const DT: f32 = 1.0 / 60.0;
 /// The read back that is probed here, not compared with a golden.
 const DRAW_2D: &str = "draw 2d";
+/// Probed here too: the numbers worked out by hand (ADR 0068).
+const LINEAR_BLEND: &str = "linear blend";
 /// The golden frames' size (the Web profile's starting picture).
 pub const GOLDEN: (u32, u32) = (640, 480);
 /// Simulation time per animation frame for the long stages (ms).
@@ -631,6 +633,8 @@ impl Run {
                         self.failed = Some(e.into());
                     }
                     reads.push((DRAW_2D, Some(host.renderer.start_read_offscreen())));
+                    castle64::selftest::linear_blend_frame(&mut host.renderer);
+                    reads.push((LINEAR_BLEND, Some(host.renderer.start_read_offscreen())));
                     host.renderer.set_internal_size(saved.0, saved.1);
                     host.renderer.set_msaa(msaa);
                     return Flow::Continue;
@@ -640,12 +644,20 @@ impl Run {
                         && let Some(px) = host.renderer.poll_read(r)
                     {
                         let (w, h) = r.size();
-                        if *name == DRAW_2D {
-                            let read = |x: u32, y: u32| {
-                                let at = ((y * w + x) * 4) as usize;
-                                px.get(at..at + 4)
-                                    .map(|p| Color::rgba(p[0], p[1], p[2], p[3]))
-                            };
+                        let read = |x: u32, y: u32| {
+                            let at = ((y * w + x) * 4) as usize;
+                            px.get(at..at + 4)
+                                .map(|p| Color::rgba(p[0], p[1], p[2], p[3]))
+                        };
+                        if *name == LINEAR_BLEND {
+                            match castle64::selftest::check_linear_blend(read) {
+                                Ok(true) => {
+                                    js::log("TRINO_STEP:linear blend probed on a read back")
+                                }
+                                Ok(false) => self.failed = Some("linear blend: no pixels".into()),
+                                Err(e) => self.failed = Some(e.into()),
+                            }
+                        } else if *name == DRAW_2D {
                             let caps = host.renderer.caps();
                             match castle64::selftest::check_draw_2d(caps, (w, h), read) {
                                 Ok(true) => js::log("TRINO_STEP:draw 2d probed on a read back"),

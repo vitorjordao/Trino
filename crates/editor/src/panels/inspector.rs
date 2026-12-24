@@ -2295,7 +2295,10 @@ fn scene_settings(app: &mut App, ui: &mut egui::Ui) {
         icon::SUN_DIM,
         c::TEXT_WEAK,
         "Linear Light",
-        |ui| linear_light(ui, &mut env.linear_light, &env.light),
+        |ui| {
+            linear_light(ui, &mut env.linear_light, &env.light);
+            linear_blend(ui, &mut env.linear_blend);
+        },
     );
     if app.inspect_focus.as_deref() == Some("linear-light") {
         ui.scroll_to_rect(
@@ -2556,6 +2559,26 @@ pub(crate) fn light_card(ui: &mut egui::Ui, light: &mut trino_scene::LightDef) {
         theme::prop(ui, "Rim color", |ui| {
             theme::color_rgb(ui, &mut light.rim_color)
         });
+    }
+}
+
+/// Which draws blend in linear light (`Environment::linear_blend`, ADR
+/// 0068), independent of the tier above. A block with every class off
+/// leaves the file.
+pub(crate) fn linear_blend(ui: &mut egui::Ui, blend: &mut Option<trino_scene::LinearBlendDef>) {
+    let mut b = blend.unwrap_or_default();
+    let hover = "Mixes with what is behind in linear light, on the PC and the Web: a faint \
+                 bright layer over a dark one shows more. The N64 and the 3DS keep their blend.";
+    let mut changed = false;
+    for (on, label) in [
+        (&mut b.scene, "Blend translucent 3D in linear (PC, Web)"),
+        (&mut b.ui, "Blend sprites and rectangles in linear"),
+        (&mut b.text, "Blend text in linear"),
+    ] {
+        changed |= ui.checkbox(on, label).on_hover_text(hover).changed();
+    }
+    if changed {
+        *blend = (b != trino_scene::LinearBlendDef::default()).then_some(b);
     }
 }
 

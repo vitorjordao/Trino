@@ -1129,6 +1129,7 @@ impl GpuTnl {
         lights: &wgpu::BindGroup,
         water: &wgpu::BindGroup,
         linear: Option<(&[wgpu::RenderPipeline; LINEAR_MESH_PIPES], &wgpu::BindGroup)>,
+        blend: Option<&BlendPipes>,
     ) -> u32 {
         let pipes = match (
             &self.ms_pipelines,
@@ -1152,6 +1153,13 @@ impl GpuTnl {
                 };
                 pass.set_pipeline(&pipes[linear_slot(b.pipe as usize)]);
                 pass.set_bind_group(3, sets, &[linear::block_offset(block)]);
+            } else if let Some(twins) = blend {
+                // Translucent, additive or water: a linear run holds no
+                // other.
+                let Some(p) = &twins[b.pipe as usize] else {
+                    continue;
+                };
+                pass.set_pipeline(p);
             } else {
                 pass.set_pipeline(&pipes[b.pipe as usize]);
             }
@@ -1311,46 +1319,97 @@ pub(super) fn pipelines(
     samples: u32,
     format: wgpu::TextureFormat,
 ) -> [wgpu::RenderPipeline; MESH_PIPES] {
-    let shader = &src.shader;
-    // The water's module and layout: its group 3 binds the depth copy as
-    // the scene's own (multisampled with MSAA, a float texture on WebGL2).
-    let ms = samples > 1;
-    let webgl2 = src.webgl2 && !ms;
-    let water_source = if ms {
-        MESH_WATER_WGSL.replace("texture_depth_2d", "texture_depth_multisampled_2d")
-    } else if webgl2 {
-        super::depth_as_float(MESH_WATER_WGSL)
-    } else {
-        MESH_WATER_WGSL.to_string()
-    };
-    let water_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("trino-tnl-water"),
-        source: wgpu::ShaderSource::Wgsl(water_source.into()),
+    let water = WaterSource::new(device, src, samples, |s| s);
+    core::array::from_fn(|i| indexed_pipeline(device, i, src, &src.shader, &water, samples, format))
+}
+
+/// The pipelines a linear blend draws with (`blend.rs`), by [`pipe_index`]:
+/// the translucent, additive and water ones, returning linear color. The
+/// opaque ones don't exist: those draws never blend.
+pub(super) type BlendPipes = [Option<wgpu::RenderPipeline>; MESH_PIPES];
+
+pub(super) fn blend_pipelines(
+    device: &wgpu::Device,
+    src: &MeshSource,
+    samples: u32,
+    format: wgpu::TextureFormat,
+) -> BlendPipes {
+    let twin = |s: String| super::blend::twin(&s);
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("trino-tnl (linear blend)"),
+        source: wgpu::ShaderSource::Wgsl(twin(MESH_WGSL.to_string()).into()),
     });
-    let water_bgl = super::water_bgl(device, ms, webgl2);
-    let [g0, g1, g2] = &src.groups;
-    let water_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("trino-tnl-water-layout"),
-        bind_group_layouts: &[Some(g0), Some(g1), Some(g2), Some(&water_bgl)],
-        immediate_size: 0,
-    });
-    let make = |i: usize| {
-        let (pass, _, lit, cut) = pipe_kind(i);
-        let (module, layout, vs, fs) = match (pass, lit, cut) {
-            (MeshPass::Water, _, _) => (
-                &water_shader,
-                &water_layout,
-                "vs_mesh_water",
-                "fs_mesh_water",
-            ),
-            (_, false, false) => (shader, &src.layout, "vs_mesh", "fs_mesh"),
-            (_, true, false) => (shader, &src.lit_layout, "vs_mesh_lit", "fs_mesh_lit"),
-            (_, false, true) => (shader, &src.layout, "vs_mesh", "fs_mesh_cut"),
-            (_, true, true) => (shader, &src.lit_layout, "vs_mesh_lit", "fs_mesh_lit_cut"),
+    let water = WaterSource::new(device, src, samples, twin);
+    core::array::from_fn(|i| {
+        (pipe_kind(i).0 != MeshPass::Opaque)
+            .then(|| indexed_pipeline(device, i, src, &shader, &water, samples, format))
+    })
+}
+
+/// The water's module and layout for a sample count.
+struct WaterSource {
+    shader: wgpu::ShaderModule,
+    layout: wgpu::PipelineLayout,
+}
+
+impl WaterSource {
+    /// Its group 3 binds the depth copy as the scene's own (multisampled
+    /// with MSAA, a float texture on WebGL2). `with`: the source's last
+    /// change.
+    fn new(
+        device: &wgpu::Device,
+        src: &MeshSource,
+        samples: u32,
+        with: impl Fn(String) -> String,
+    ) -> WaterSource {
+        let ms = samples > 1;
+        let webgl2 = src.webgl2 && !ms;
+        let source = if ms {
+            MESH_WATER_WGSL.replace("texture_depth_2d", "texture_depth_multisampled_2d")
+        } else if webgl2 {
+            super::depth_as_float(MESH_WATER_WGSL)
+        } else {
+            MESH_WATER_WGSL.to_string()
         };
-        mesh_pipeline(device, i, (module, layout, vs, fs), samples, format)
+        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("trino-tnl-water"),
+            source: wgpu::ShaderSource::Wgsl(with(source).into()),
+        });
+        let water_bgl = super::water_bgl(device, ms, webgl2);
+        let [g0, g1, g2] = &src.groups;
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("trino-tnl-water-layout"),
+            bind_group_layouts: &[Some(g0), Some(g1), Some(g2), Some(&water_bgl)],
+            immediate_size: 0,
+        });
+        WaterSource { shader, layout }
+    }
+}
+
+/// The pipeline of [`pipe_index`] `i` from these modules.
+fn indexed_pipeline(
+    device: &wgpu::Device,
+    i: usize,
+    src: &MeshSource,
+    shader: &wgpu::ShaderModule,
+    water: &WaterSource,
+    samples: u32,
+    format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let (pass, _, lit, cut) = pipe_kind(i);
+    let (module, layout, vs, fs) = match (pass, lit, cut) {
+        (MeshPass::Water, _, _) => (
+            &water.shader,
+            &water.layout,
+            "vs_mesh_water",
+            "fs_mesh_water",
+        ),
+        (_, false, false) => (shader, &src.layout, "vs_mesh", "fs_mesh"),
+        (_, true, false) => (shader, &src.lit_layout, "vs_mesh_lit", "fs_mesh_lit"),
+        (_, false, true) => (shader, &src.layout, "vs_mesh", "fs_mesh_cut"),
+        (_, true, true) => (shader, &src.lit_layout, "vs_mesh_lit", "fs_mesh_lit_cut"),
     };
-    core::array::from_fn(make)
+    mesh_pipeline(device, i, (module, layout, vs, fs), samples, format)
 }
 
 /// Pipelines of the linear tier: every lit one of [`pipe_index`].

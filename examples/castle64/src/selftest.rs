@@ -119,6 +119,13 @@ pub fn engine_checks(
         DynamicProbe::Skipped => platform.log("TRINO_STEP:linear light skipped (no read_pixel)\n"),
         DynamicProbe::NoneHere => platform.log("TRINO_STEP:linear light none on this target\n"),
     }
+    match linear_blend(renderer)? {
+        DynamicProbe::Probed => {
+            platform.log("TRINO_STEP:linear blend ok (a panel and two panes)\n")
+        }
+        DynamicProbe::Skipped => platform.log("TRINO_STEP:linear blend skipped (no read_pixel)\n"),
+        DynamicProbe::NoneHere => platform.log("TRINO_STEP:linear blend none on this target\n"),
+    }
     platform.log("TRINO_STEP:render target\n");
     platform.log(match render_target(renderer)? {
         TargetProbe::Probed => {
@@ -3530,6 +3537,128 @@ pub fn linear_light(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
         }
     }
     Ok(DynamicProbe::Probed)
+}
+
+/// Linear blending ([`Renderer::set_linear_blend`], ADR 0068): the frame of
+/// [`linear_blend_frame`] shows, class by class, the numbers worked out by
+/// hand: `(1, 0.824, 0.247)` at 9 % over sRGB (22, 22, 46) is (88, 72, 48)
+/// in linear light and (43, 39, 48) in encoded values. The consoles have no
+/// such blend and compile none of it.
+#[cfg(any(target_os = "none", target_os = "horizon"))]
+pub fn linear_blend(_: &mut dyn Renderer) -> Result<DynamicProbe, &'static str> {
+    Ok(DynamicProbe::NoneHere)
+}
+
+/// See above.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn linear_blend(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'static str> {
+    if !renderer.caps().linear_blend {
+        return Ok(DynamicProbe::NoneHere);
+    }
+    linear_blend_frame(renderer);
+    Ok(if check_linear_blend(|x, y| renderer.read_pixel(x, y))? {
+        DynamicProbe::Probed
+    } else {
+        DynamicProbe::Skipped
+    })
+}
+
+/// [`linear_blend_frame`]'s pixels against [`LINEAR_BLEND_PROBES`], within
+/// 1/255; `false` where `read` gives none.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_linear_blend(
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    for (x, y, want, why) in LINEAR_BLEND_PROBES {
+        let Some(got) = read(x, y) else {
+            return Ok(false);
+        };
+        let far = |a: u8, b: u8| a.abs_diff(b) > 1;
+        if far(got.r, want.r) || far(got.g, want.g) || far(got.b, want.b) {
+            return Err(why);
+        }
+    }
+    Ok(true)
+}
+
+/// Where [`linear_blend_frame`] shows what: a panel, an additive pane and a
+/// pane in linear light, and the same panel in encoded values.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub const LINEAR_BLEND_PROBES: [(u32, u32, Color, &str); 4] = [
+    (
+        40,
+        40,
+        Color::rgb(88, 72, 48),
+        "linear blend: the panel is not the linear mix",
+    ),
+    (
+        120,
+        40,
+        Color::rgb(88, 73, 50),
+        "linear blend: the additive pane is not the linear sum",
+    ),
+    (
+        200,
+        40,
+        Color::rgb(88, 72, 48),
+        "linear blend: the pane is not the linear mix",
+    ),
+    (
+        40,
+        120,
+        Color::rgb(43, 39, 48),
+        "linear blend: the panel after the switch is not the encoded mix",
+    ),
+];
+
+/// The frame the step and the browsers' harness read. Two panes of 3D
+/// fill 80-pixel columns of the top 80 lines, the panels sit beside them.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn linear_blend_frame(renderer: &mut dyn Renderer) {
+    use trino_core::lit::LinearBlend;
+    use trino_core::{Blend, DynVertex, DynamicMesh};
+    let caps = *renderer.caps();
+    let (w, h) = (caps.screen_width as f32, caps.screen_height as f32);
+    let warm = Color::rgba(255, 210, 63, 23);
+    let camera = Camera3 {
+        eye: Vec3::new(0.0, 0.0, -2.0),
+        target: Vec3::ZERO,
+        ..Camera3::DEFAULT
+    };
+    renderer.begin_frame(Color::rgb(22, 22, 46));
+    renderer.set_camera(&camera);
+    renderer.set_linear_blend(Some(&LinearBlend::ALL));
+    // Screen pixels to the plane 2 m ahead, by the engine's own projection.
+    let size = Vec2::new(w, h);
+    let at = |x: f32, y: f32| camera.world_to_screen(Vec3::new(x, y, 0.0), size);
+    let (Some(o), Some(e)) = (at(0.0, 0.0), at(0.5, 0.5)) else {
+        return;
+    };
+    let (sx, sy) = ((e.x - o.x) * 2.0, (e.y - o.y) * 2.0);
+    for (i, blend) in [Blend::Add, Blend::Alpha].into_iter().enumerate() {
+        let left = 80.0 * (i + 1) as f32;
+        let quad = [(0.0, 0.0), (80.0, 0.0), (80.0, 80.0), (0.0, 80.0)].map(|(x, y)| {
+            DynVertex::new(
+                Vec3::new((left + x - o.x) / sx, (y - o.y) / sy, 0.0),
+                Vec3::new(0.0, 0.0, -1.0),
+                warm,
+            )
+        });
+        renderer.draw_mesh(
+            &DynamicMesh::new(&quad, &[0, 2, 1, 0, 3, 2]),
+            &trino_core::Mat34::IDENTITY,
+            &ModelParams {
+                double_sided: true,
+                shading: trino_core::Shading::Unlit,
+                blend,
+                ..ModelParams::DEFAULT
+            },
+        );
+    }
+    renderer.fill_rect(Rect::new(0.0, 0.0, 80.0, 80.0), warm);
+    renderer.set_linear_blend(None);
+    renderer.fill_rect(Rect::new(0.0, 80.0, 80.0, 80.0), warm);
+    renderer.end_frame();
 }
 
 /// What the `render target` step saw.

@@ -30,11 +30,14 @@ pub(super) struct SceneTargets {
 }
 
 impl SceneTargets {
+    /// `views`: the backend shows a texture in another format (linear
+    /// blending sees the 8-bit color as sRGB, `blend.rs`).
     pub fn new(
         device: &wgpu::Device,
         extent: (u32, u32),
         size: (u32, u32),
         format: wgpu::TextureFormat,
+        views: bool,
     ) -> SceneTargets {
         let alloc = extent;
         let extent = wgpu::Extent3d {
@@ -50,7 +53,7 @@ impl SceneTargets {
             dimension: wgpu::TextureDimension::D2,
             format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
+            view_formats: super::blend::view_formats(views && format == OFFSCREEN_FORMAT),
         });
         let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("trino-scene-depth"),

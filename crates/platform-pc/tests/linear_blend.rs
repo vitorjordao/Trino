@@ -1,0 +1,939 @@
+//! Blending in linear light on the PC renderer (issue #238, ADR 0068): a
+//! warm color at 9% over a dark blue, against numbers worked out by hand,
+//! for each kind of translucent draw, on the screen and in a render target,
+//! whatever the frame goes through (MSAA, a render scale, the post stack,
+//! both T&L paths, the sRGB view and the copies WebGL2 takes). Then what
+//! linear blending leaves alone, and that a frame without it is byte for
+//! byte the old one and builds nothing.
+
+mod common;
+
+use std::path::PathBuf;
+
+use common::{assert_near, headless, px, write_png};
+use trino_core::lit::{self, Ambient, LinearBlend, LinearLight};
+use trino_core::text::atlas_of;
+use trino_core::{
+    BillboardParams, Blend, Camera3, Color, DynRes, DynVertex, DynamicMesh, GlyphPose, Mat34,
+    Material, ModelId, ModelParams, PostSettings, QualitySettings, Rect, RenderTarget, Renderer,
+    Shading, SpriteId, SpriteParams, TextFx, TextOutline, TextParams, Vec2, Vec3, Vertex2d, Water,
+};
+use trino_platform_pc::{PcRenderer, SimProfile};
+
+const W: u32 = 480;
+const H: u32 = 270;
+
+// --- the sum, by hand -------------------------------------------------------
+//
+// The background (22, 22, 46) is 0.00802, 0.00802, 0.02732 in linear light
+// (sRGB: ((c/255 + 0.055)/1.055)^2.4). The source (255, 210, 63) is 1,
+// 0.64448, 0.04971, and its alpha 23/255 = 0.0902. Over:
+//   0.0902·1       + 0.9098·0.00802 = 0.09749 → 88
+//   0.0902·0.64448 + 0.9098·0.00802 = 0.06543 → 72
+//   0.0902·0.04971 + 0.9098·0.02732 = 0.02934 → 48
+// and added: 0.09821, 0.06615, 0.03180 → 88, 73, 50.
+// On the encoded values: 43, 39, 48 and 45, 41, 52.
+
+const BG: Color = Color::rgb(22, 22, 46);
+const WARM: Color = Color::rgba(255, 210, 63, 23);
+const OVER: [u8; 3] = [88, 72, 48];
+const OVER_ENCODED: [u8; 3] = [43, 39, 48];
+const ADDED: [u8; 3] = [88, 73, 50];
+const ADDED_ENCODED: [u8; 3] = [45, 41, 52];
+
+/// One GPU test at a time in this binary (see `local_lights.rs`).
+fn gpu() -> std::sync::MutexGuard<'static, ()> {
+    static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    GPU.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+const QUAD: ModelId = ModelId(0x2381);
+const TEXTURED: ModelId = ModelId(0x2382);
+const BLOCK: ModelId = ModelId(0x2383);
+const POND: ModelId = ModelId(0x2384);
+/// Every texel the warm color at its alpha.
+const WARM_TEX: SpriteId = SpriteId(0x2391);
+const PANEL: SpriteId = SpriteId(0x2392);
+
+fn blob(v: &[DynVertex], i: &[u16], uvs: bool) -> Vec<u8> {
+    let mesh = DynamicMesh {
+        uvs,
+        ..DynamicMesh::new(v, i)
+    };
+    let mut b = vec![0; mesh.tmdl_len().unwrap()];
+    mesh.write_tmdl(&mut b).unwrap();
+    b
+}
+
+/// A unit square facing the camera (−z).
+fn quad(c: Color, uvs: bool) -> Vec<u8> {
+    let n = Vec3::new(0.0, 0.0, -1.0);
+    let v = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)].map(|(x, y)| DynVertex {
+        uv: Vec2::new(x + 0.5, 0.5 - y),
+        ..DynVertex::new(Vec3::new(x, y, 0.0), n, c)
+    });
+    blob(&v, &[0, 2, 1, 0, 3, 2], uvs)
+}
+
+/// A flat pond, 8 × 8 cells.
+fn pond() -> Vec<u8> {
+    let n = Vec3::new(0.0, 1.0, 0.0);
+    let (mut v, mut i) = (Vec::new(), Vec::new());
+    for z in 0..9u16 {
+        for x in 0..9u16 {
+            let p = Vec3::new(x as f32 / 8.0 - 0.5, 0.0, z as f32 / 8.0 - 0.5);
+            v.push(DynVertex {
+                uv: Vec2::new(p.x, p.z),
+                ..DynVertex::new(p, n, Color::rgba(60, 120, 160, 140))
+            });
+            if x < 8 && z < 8 {
+                let a = z * 9 + x;
+                i.extend([a, a + 9, a + 1, a + 1, a + 9, a + 10]);
+            }
+        }
+    }
+    blob(&v, &i, true)
+}
+
+struct Fixture {
+    r: PcRenderer,
+    font: trino_core::FontId,
+    atlas: (u32, u32),
+}
+
+/// The renderer with its art: the font's atlas is one coverage everywhere,
+/// 23/255, so any pixel of a glyph is what an antialiased edge is.
+fn fixture(name: &str) -> Option<Fixture> {
+    let mut r = headless(SimProfile::Native)?;
+    r.set_internal_size(W, H);
+    r.set_hw_tnl(true);
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/test-projects/linear-blend")
+        .join(name);
+    let assets = common::bake_project(&dir);
+    common::upload(&assets, &mut r, None);
+    let atlas = atlas_of(common::font());
+    let s = assets.sprites.iter().find(|s| s.id == atlas.0).unwrap();
+    let edge = [255, 255, 255, WARM.a].repeat((s.width * s.height) as usize);
+    r.upload_sprite(atlas, s.width, s.height, &edge);
+    r.upload_sprite(WARM_TEX, 4, 4, &[WARM.r, WARM.g, WARM.b, WARM.a].repeat(16));
+    r.upload_mesh(QUAD, quad(WARM, false));
+    r.upload_mesh(TEXTURED, quad(Color::WHITE, true));
+    r.upload_mesh(BLOCK, quad(Color::rgb(90, 140, 70), false));
+    r.upload_mesh(POND, pond());
+    Some(Fixture {
+        r,
+        font: common::font(),
+        atlas: (s.width, s.height),
+    })
+}
+
+/// 64 pixels a world unit at z = 0, the origin in the middle.
+fn camera(h: f32) -> Camera3 {
+    let d = 10.0;
+    Camera3 {
+        eye: Vec3::new(0.0, 0.0, -d),
+        target: Vec3::ZERO,
+        fov_y: 2.0 * (h / 2.0 / 64.0 / d).atan(),
+        ..Camera3::DEFAULT
+    }
+}
+
+fn at(x: f32, y: f32, z: f32) -> Mat34 {
+    Mat34::from_rotation_scale_translation(Vec3::ZERO, Vec3::ONE, Vec3::new(x, y, z))
+}
+
+const UNLIT: ModelParams = ModelParams {
+    shading: Shading::Unlit,
+    ..ModelParams::DEFAULT
+};
+
+/// A patch of the test card: what draws it, where to look, whether it is
+/// the 3D's, the 2D's or the text's, and whether it adds.
+type Patch = (&'static str, (u32, u32), Class, bool);
+
+#[derive(Clone, Copy, PartialEq)]
+enum Class {
+    Scene,
+    Ui,
+    Text,
+}
+
+const CARD: [Patch; 10] = [
+    ("rectangle under the 3D", (30, 30), Class::Ui, false),
+    ("translucent model", (112, 135), Class::Scene, false),
+    ("textured model", (176, 135), Class::Scene, false),
+    ("additive model", (240, 135), Class::Scene, true),
+    ("billboard", (304, 135), Class::Scene, false),
+    ("additive textured model", (368, 135), Class::Scene, true),
+    ("rectangle", (30, 230), Class::Ui, false),
+    ("textured quad", (80, 230), Class::Ui, false),
+    ("2D triangles", (130, 230), Class::Ui, false),
+    ("a glyph's edge", (184, 234), Class::Text, false),
+];
+
+/// The card: each patch once, over the clear color.
+fn card(r: &mut PcRenderer, font: trino_core::FontId, h: u32) {
+    r.set_camera(&camera(h as f32));
+    r.fill_rect(Rect::new(10.0, 10.0, 40.0, 40.0), WARM);
+    let y = (h as f32 / 2.0 - 135.0) / 64.0;
+    let x = |k: f32| k;
+    r.draw_model_matrix(QUAD, &at(x(-2.0), y, 0.0), Material::VertexLit, &UNLIT);
+    let textured = ModelParams {
+        texture: Some(WARM_TEX),
+        ..UNLIT
+    };
+    r.draw_model_matrix(
+        TEXTURED,
+        &at(x(-1.0), y, 0.0),
+        Material::VertexLit,
+        &textured,
+    );
+    let add = |p| ModelParams {
+        blend: Blend::Add,
+        ..p
+    };
+    r.draw_model_matrix(QUAD, &at(x(0.0), y, 0.0), Material::VertexLit, &add(UNLIT));
+    r.draw_billboard(
+        SpriteId(FILL),
+        Vec3::new(x(1.0), y, 0.0),
+        &BillboardParams {
+            size: Vec2::new(0.9, 0.9),
+            tint: WARM,
+            ..BillboardParams::DEFAULT
+        },
+    );
+    r.draw_model_matrix(
+        TEXTURED,
+        &at(x(2.0), y, 0.0),
+        Material::VertexLit,
+        &add(textured),
+    );
+    r.fill_rect(Rect::new(10.0, 210.0, 40.0, 40.0), WARM);
+    r.draw_sprite(
+        WARM_TEX,
+        Vec2::new(60.0, 210.0),
+        &SpriteParams {
+            scale: Vec2::new(10.0, 10.0),
+            ..SpriteParams::DEFAULT
+        },
+    );
+    let v = |x: f32, y: f32| Vertex2d {
+        pos: Vec2::new(x, y),
+        uv: Vec2::ZERO,
+        color: WARM,
+    };
+    r.draw_triangles_2d(
+        None,
+        &[
+            v(110.0, 210.0),
+            v(150.0, 210.0),
+            v(150.0, 250.0),
+            v(110.0, 210.0),
+            v(150.0, 250.0),
+            v(110.0, 250.0),
+        ],
+    );
+    r.draw_text(
+        font,
+        Vec2::new(170.0, 210.0),
+        "A",
+        &TextParams {
+            scale: 5.0,
+            tint: Color::rgb(WARM.r, WARM.g, WARM.b),
+            ..TextParams::DEFAULT
+        },
+    );
+}
+
+/// An opaque white 4×4 sprite for the billboard.
+const FILL: u32 = 0x2393;
+
+fn frame(f: &mut Fixture, blend: Option<LinearBlend>, draw: impl Fn(&mut PcRenderer)) -> Vec<u8> {
+    f.r.begin_frame(BG);
+    f.r.set_linear_blend(blend.as_ref());
+    draw(&mut f.r);
+    f.r.end_frame();
+    f.r.read_offscreen()
+}
+
+/// `blend`'s answer for every patch of the card.
+#[track_caller]
+fn check_card(buf: &[u8], w: u32, blend: LinearBlend, tol: u8, what: &str) {
+    for (name, (x, y), class, adds) in CARD {
+        let linear = match class {
+            Class::Scene => blend.scene,
+            Class::Ui => blend.ui,
+            Class::Text => blend.text,
+        };
+        let want = match (linear, adds) {
+            (true, false) => OVER,
+            (true, true) => ADDED,
+            (false, false) => OVER_ENCODED,
+            (false, true) => ADDED_ENCODED,
+        };
+        assert_near(px(buf, w, x, y), want, tol, &format!("{what}: {name}"));
+    }
+}
+
+/// How a frame gets to the screen.
+#[derive(Clone, Copy, Debug)]
+struct Way {
+    copies: bool,
+    msaa: bool,
+    scale: f32,
+    dynres: bool,
+    post: bool,
+    hw_tnl: bool,
+}
+
+const PLAIN: Way = Way {
+    copies: false,
+    msaa: false,
+    scale: 1.0,
+    dynres: false,
+    post: false,
+    hw_tnl: true,
+};
+
+fn set_way(r: &mut PcRenderer, w: Way) {
+    r.apply_quality(&QualitySettings {
+        msaa: if w.msaa { 4 } else { 1 },
+        render_scale: w.scale,
+        dynamic_resolution: w.dynres.then_some(DynRes {
+            min_scale: 0.5,
+            max_scale: 1.5,
+            ..DynRes::DEFAULT
+        }),
+        sharpen: 0.0,
+        ..QualitySettings::default()
+    });
+    r.set_linear_blend_copies(w.copies);
+    r.set_hw_tnl(w.hw_tnl);
+}
+
+fn ways() -> Vec<Way> {
+    let mut all = Vec::new();
+    for copies in [false, true] {
+        for hw_tnl in [true, false] {
+            for msaa in [false, true] {
+                for post in [false, true] {
+                    for scale in [1.0, 0.5] {
+                        all.push(Way {
+                            copies,
+                            msaa,
+                            scale,
+                            post,
+                            hw_tnl,
+                            dynres: false,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    all.extend([false, true].map(|copies| Way {
+        copies,
+        msaa: true,
+        dynres: true,
+        ..PLAIN
+    }));
+    all
+}
+
+#[test]
+fn every_translucent_draw_gives_the_hand_made_numbers() {
+    let _g = gpu();
+    let Some(mut f) = fixture("card") else { return };
+    f.r.upload_sprite(SpriteId(FILL), 4, 4, &[255; 64]);
+    let font = f.font;
+    for w in ways() {
+        set_way(&mut f.r, w);
+        let draw = |r: &mut PcRenderer| {
+            if w.post {
+                r.set_post(Some(&PostSettings::DEFAULT));
+            }
+            card(r, font, H);
+        };
+        for (name, blend) in [("all", LinearBlend::ALL), ("off", LinearBlend::OFF)] {
+            let buf = frame(&mut f, Some(blend), draw);
+            check_card(&buf, W, blend, 1, &format!("{name}, {w:?}"));
+            let t = f.r.frame_times();
+            assert_eq!(t.linear_blend_passes > 0, blend.is_on(), "{w:?}");
+            // The post stack's float scene has no sRGB view.
+            let copied = blend.is_on() && (w.copies || w.post);
+            assert_eq!(t.linear_blend_copies > 0, copied, "{w:?}");
+            assert_eq!(t.post_passes, u32::from(w.post));
+        }
+        if !w.copies && !w.post && w.hw_tnl && w.scale == 1.0 && !w.msaa {
+            let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../target/evidence/linear-blend");
+            let buf = frame(&mut f, Some(LinearBlend::ALL), draw);
+            write_png(&dir.join("card_linear.png"), W, H, &buf);
+            let buf = frame(&mut f, None, draw);
+            write_png(&dir.join("card_encoded.png"), W, H, &buf);
+        }
+    }
+}
+
+/// Each class is chosen on its own, and a frame may change its mind.
+#[test]
+fn the_scene_the_2d_and_the_text_are_chosen_apart() {
+    let _g = gpu();
+    let Some(mut f) = fixture("classes") else {
+        return;
+    };
+    f.r.upload_sprite(SpriteId(FILL), 4, 4, &[255; 64]);
+    let font = f.font;
+    for bits in 0..8 {
+        let blend = LinearBlend {
+            scene: bits & 1 != 0,
+            ui: bits & 2 != 0,
+            text: bits & 4 != 0,
+        };
+        for copies in [false, true] {
+            f.r.set_linear_blend_copies(copies);
+            let buf = frame(&mut f, Some(blend), |r| card(r, font, H));
+            check_card(&buf, W, blend, 1, &format!("{blend:?}, copies {copies}"));
+        }
+    }
+    f.r.set_linear_blend_copies(false);
+    // Turned on and off between draws: a model drawn before the change
+    // keeps the blend it was drawn under.
+    let buf = frame(&mut f, None, |r| {
+        r.set_camera(&camera(H as f32));
+        r.draw_model_matrix(QUAD, &at(-2.0, 0.0, 0.0), Material::VertexLit, &UNLIT);
+        r.set_linear_blend(Some(&LinearBlend::ALL));
+        r.draw_model_matrix(QUAD, &at(0.0, 0.0, 0.0), Material::VertexLit, &UNLIT);
+        r.set_linear_blend(None);
+        r.draw_model_matrix(QUAD, &at(2.0, 0.0, 0.0), Material::VertexLit, &UNLIT);
+        r.fill_rect(Rect::new(10.0, 10.0, 20.0, 20.0), WARM);
+        r.set_linear_blend(Some(&LinearBlend::ALL));
+        r.set_scissor(Some(Rect::new(40.0, 10.0, 10.0, 20.0)));
+        r.fill_rect(Rect::new(40.0, 10.0, 20.0, 20.0), WARM);
+    });
+    let bg = [BG.r, BG.g, BG.b];
+    for (what, p, want) in [
+        ("before", (112, 135), OVER_ENCODED),
+        ("on", (240, 135), OVER),
+        ("after", (368, 135), OVER_ENCODED),
+        ("encoded rectangle", (20, 20), OVER_ENCODED),
+        ("linear rectangle", (45, 20), OVER),
+        ("past its scissor", (55, 20), bg),
+    ] {
+        assert_near(px(&buf, W, p.0, p.1), want, 1, what);
+    }
+}
+
+/// In a camera's texture, on both routes, and shown on the screen.
+#[test]
+fn a_render_target_blends_as_the_screen_does() {
+    let _g = gpu();
+    let Some(mut f) = fixture("target") else {
+        return;
+    };
+    f.r.upload_sprite(SpriteId(FILL), 4, 4, &[255; 64]);
+    let font = f.font;
+    let target = RenderTarget::new("targets/linear-blend", 416, 270);
+    for w in ways() {
+        set_way(&mut f.r, w);
+        for blend in [LinearBlend::ALL, LinearBlend::OFF] {
+            f.r.begin_frame(Color::BLACK);
+            if w.post {
+                f.r.set_post(Some(&PostSettings::DEFAULT));
+            }
+            f.r.set_linear_blend(Some(&blend));
+            assert!(f.r.begin_target(&target, BG));
+            f.r.set_camera(&camera(270.0));
+            // The card is laid out for the screen's width.
+            let shift = (W as f32 - 416.0) / 2.0;
+            f.r.fill_rect(Rect::new(10.0, 10.0, 40.0, 40.0), WARM);
+            f.r.draw_model_matrix(QUAD, &at(-2.0, 0.0, 0.0), Material::VertexLit, &UNLIT);
+            let add = ModelParams {
+                blend: Blend::Add,
+                ..UNLIT
+            };
+            f.r.draw_model_matrix(QUAD, &at(0.0, 0.0, 0.0), Material::VertexLit, &add);
+            f.r.draw_text(
+                font,
+                Vec2::new(170.0, 210.0),
+                "A",
+                &TextParams {
+                    scale: 5.0,
+                    tint: Color::rgb(WARM.r, WARM.g, WARM.b),
+                    ..TextParams::DEFAULT
+                },
+            );
+            f.r.end_target();
+            f.r.draw_sprite(target.sprite, Vec2::ZERO, &SpriteParams::DEFAULT);
+            f.r.end_frame();
+            let (over, added) = if blend.is_on() {
+                (OVER, ADDED)
+            } else {
+                (OVER_ENCODED, ADDED_ENCODED)
+            };
+            let own = f.r.read_target(&target).unwrap();
+            let screen = f.r.read_offscreen();
+            for (name, buf, bw) in [("target", &own, 416), ("screen", &screen, W)] {
+                let what = |p: &str| format!("{name}: {p}, {blend:?}, {w:?}");
+                let x = |s: f32| (s - shift) as u32;
+                assert_near(px(buf, bw, 30, 30), over, 1, &what("rectangle"));
+                assert_near(px(buf, bw, x(112.0), 135), over, 1, &what("model"));
+                assert_near(px(buf, bw, x(240.0), 135), added, 1, &what("additive"));
+                assert_near(px(buf, bw, 184, 234), over, 1, &what("glyph"));
+            }
+        }
+    }
+}
+
+/// The definition of the premultiplied form: linear light times alpha. A
+/// black draw at the alpha (it takes `dst·(1 − a)`) and the color added at
+/// the same alpha are one straight draw.
+#[test]
+fn a_premultiplied_draw_is_a_black_one_and_an_additive_one() {
+    let _g = gpu();
+    let Some(mut f) = fixture("premultiplied") else {
+        return;
+    };
+    let black = ModelParams {
+        tint: Color::rgb(0, 0, 0),
+        ..UNLIT
+    };
+    let add = ModelParams {
+        blend: Blend::Add,
+        ..UNLIT
+    };
+    for copies in [false, true] {
+        f.r.set_linear_blend_copies(copies);
+        let buf = frame(&mut f, Some(LinearBlend::ALL), |r| {
+            r.set_camera(&camera(H as f32));
+            r.draw_model_matrix(QUAD, &at(-1.0, 0.0, 0.0), Material::VertexLit, &UNLIT);
+            r.draw_model_matrix(QUAD, &at(1.0, 0.0, 0.1), Material::VertexLit, &black);
+            r.draw_model_matrix(QUAD, &at(1.0, 0.0, 0.0), Material::VertexLit, &add);
+        });
+        assert_near(px(&buf, W, 176, 135), OVER, 1, "straight");
+        assert_near(px(&buf, W, 304, 135), OVER, 1, "black, then added");
+    }
+    let a = WARM.a as f32 / 255.0;
+    let p = lit::over_premultiplied(BG, lit::linear(WARM) * a, a);
+    assert_eq!([p.r, p.g, p.b], OVER);
+}
+
+/// Light adds past white in the post stack's scene, and an exposure brings
+/// it back: 0.5 twice is 1, and half of 2.0 is 1 as well.
+#[test]
+fn light_adds_past_white_under_the_post_stack() {
+    let _g = gpu();
+    let Some(mut f) = fixture("past-white") else {
+        return;
+    };
+    f.r.upload_mesh(QUAD, quad(Color::WHITE, false));
+    let add = ModelParams {
+        blend: Blend::Add,
+        ..UNLIT
+    };
+    // White (1.0) four times is 4; an exposure of 1/8 leaves 0.5: 188.
+    let buf = frame(&mut f, Some(LinearBlend::ALL), |r| {
+        r.set_post(Some(&PostSettings {
+            exposure: 0.125,
+            ..PostSettings::DEFAULT
+        }));
+        r.set_camera(&camera(H as f32));
+        for k in 0..4 {
+            r.draw_model_matrix(
+                QUAD,
+                &at(0.0, 0.0, k as f32 * 0.01),
+                Material::VertexLit,
+                &add,
+            );
+        }
+    });
+    let bg = lit::linear(BG);
+    let want = lit::display((bg + Vec3::new(4.0, 4.0, 4.0)) * 0.125);
+    assert_near(px(&buf, W, 240, 135), [want.r, want.g, want.b], 1, "sum");
+}
+
+/// Outlined translucent text blends as one, in linear light too.
+#[test]
+fn a_fading_outlined_text_blends_once() {
+    let _g = gpu();
+    let Some(mut f) = fixture("outline") else {
+        return;
+    };
+    let atlas = atlas_of(common::font());
+    let (w, h) = f.atlas;
+    f.r.upload_sprite(atlas, w, h, &[255].repeat((w * h * 4) as usize));
+    let font = f.font;
+    let fx = TextFx {
+        outline: Some(TextOutline {
+            width: 2.0,
+            color: Color::rgb(WARM.r, WARM.g, WARM.b),
+        }),
+        ..TextFx::default()
+    };
+    for (blend, want) in [
+        (LinearBlend::ALL, OVER),
+        (LinearBlend::OFF, OVER_ENCODED),
+        (
+            LinearBlend {
+                text: false,
+                ..LinearBlend::ALL
+            },
+            OVER_ENCODED,
+        ),
+    ] {
+        for copies in [false, true] {
+            f.r.set_linear_blend_copies(copies);
+            let buf = frame(&mut f, Some(blend), |r| {
+                // A rectangle first: the text changes the space or not.
+                r.fill_rect(Rect::new(10.0, 10.0, 20.0, 20.0), WARM);
+                let p = TextParams {
+                    scale: 5.0,
+                    tint: WARM,
+                    ..TextParams::DEFAULT
+                };
+                r.draw_text_fx(font, Vec2::new(170.0, 210.0), "A", &p, &fx, &mut |_| {
+                    GlyphPose::default()
+                });
+            });
+            assert_near(px(&buf, W, 184, 234), want, 1, &format!("{blend:?}"));
+        }
+    }
+}
+
+/// Opaque work, its multisampled edges included, is the same picture: the
+/// resolve averages encoded values with and without linear blending. And
+/// the depth outlives the passes: what is behind stays hidden.
+#[test]
+fn opaque_pixels_edges_and_depth_do_not_move() {
+    let _g = gpu();
+    let Some(mut f) = fixture("opaque") else {
+        return;
+    };
+    let turned = |x: f32, z: f32| {
+        Mat34::from_rotation_scale_translation(
+            Vec3::new(0.0, 0.0, 0.3),
+            Vec3::new(1.4, 1.4, 1.4),
+            Vec3::new(x, 0.0, z),
+        )
+    };
+    for w in ways() {
+        set_way(&mut f.r, w);
+        let draw = |blended: bool| {
+            move |r: &mut PcRenderer| {
+                if w.post {
+                    r.set_post(Some(&PostSettings::DEFAULT));
+                }
+                r.set_camera(&camera(H as f32));
+                r.draw_model_matrix(BLOCK, &turned(-1.5, 0.0), Material::VertexLit, &UNLIT);
+                r.draw_model_matrix(BLOCK, &turned(1.5, 0.0), Material::VertexLit, &UNLIT);
+                if blended {
+                    // Wholly hidden by the first block, and one far off.
+                    r.draw_model_matrix(QUAD, &at(-1.5, 0.0, 1.0), Material::VertexLit, &UNLIT);
+                    r.draw_model_matrix(QUAD, &at(0.0, 1.5, 0.0), Material::VertexLit, &UNLIT);
+                    // Then opaque again, in the same pass or the next.
+                    r.fill_rect(Rect::new(0.0, 0.0, 4.0, 4.0), WARM);
+                }
+                r.draw_model_matrix(BLOCK, &turned(0.0, 0.5), Material::VertexLit, &UNLIT);
+            }
+        };
+        let plain = frame(&mut f, None, draw(false));
+        let linear = frame(&mut f, Some(LinearBlend::ALL), draw(true));
+        let mut worst = 0;
+        for y in 60..H {
+            for x in 0..W {
+                // The far quad's own pixels (and its scaled edge).
+                if (200..280).contains(&x) && y < 80 {
+                    continue;
+                }
+                let (a, b) = (px(&plain, W, x, y), px(&linear, W, x, y));
+                worst = (0..3).map(|c| a[c].abs_diff(b[c])).fold(worst, u8::max);
+            }
+        }
+        // The post stack's scene goes through half floats and back: a
+        // pixel can round the other way.
+        assert!(worst <= w.post as u8, "{w:?}: {worst}");
+    }
+}
+
+/// Water, lit and linear-lit translucent draws and cut-out billboards: the
+/// view and the copies give one picture, and so do both T&L paths.
+#[test]
+fn both_routes_and_both_tnl_paths_draw_one_picture() {
+    let _g = gpu();
+    let Some(mut f) = fixture("routes") else {
+        return;
+    };
+    let soft: Vec<u8> = (0..256u32)
+        .flat_map(|i| {
+            let (x, y) = ((i % 16) as f32 - 7.5, (i / 16) as f32 - 7.5);
+            let a = (1.2 - (x * x + y * y).sqrt() / 8.0).clamp(0.0, 1.0);
+            [255, 220, 160, (a * 255.0) as u8]
+        })
+        .collect();
+    f.r.upload_sprite(PANEL, 16, 16, &soft);
+    let light = LinearLight {
+        ambient: Ambient::Flat(Vec3::new(0.3, 0.3, 0.4)),
+        ..LinearLight::from_light(&trino_core::DEFAULT_LIGHT)
+    };
+    let draw = |tier: bool| {
+        move |r: &mut PcRenderer| {
+            r.set_camera(&Camera3 {
+                eye: Vec3::new(0.0, 1.6, -5.0),
+                target: Vec3::ZERO,
+                ..Camera3::DEFAULT
+            });
+            r.set_linear_light(tier.then_some(&light));
+            r.set_water(1.5, &[]);
+            let turned = |x: f32, z: f32, yaw: f32| {
+                Mat34::from_rotation_scale_translation(
+                    Vec3::new(0.0, yaw, 0.0),
+                    Vec3::new(1.4, 1.4, 1.4),
+                    Vec3::new(x, 0.6, z),
+                )
+            };
+            r.draw_model_matrix(
+                BLOCK,
+                &turned(0.2, 1.0, 0.4),
+                Material::VertexLit,
+                &ModelParams::DEFAULT,
+            );
+            let glass = ModelParams {
+                tint: Color::rgba(255, 255, 255, 200),
+                gloss: 150,
+                ..ModelParams::DEFAULT
+            };
+            r.draw_model_matrix(BLOCK, &turned(-0.9, 0.0, 0.5), Material::VertexLit, &glass);
+            let glow = ModelParams {
+                blend: Blend::Add,
+                ..glass
+            };
+            r.draw_model_matrix(BLOCK, &turned(0.9, 0.0, -0.4), Material::VertexLit, &glow);
+            r.draw_billboard(PANEL, Vec3::new(0.0, 1.2, -0.5), &BillboardParams::DEFAULT);
+            let water = ModelParams {
+                water: Some(Water::DEFAULT),
+                ..ModelParams::DEFAULT
+            };
+            let m = Mat34::from_rotation_scale_translation(
+                Vec3::ZERO,
+                Vec3::new(5.0, 1.0, 5.0),
+                Vec3::new(0.0, 0.1, 0.0),
+            );
+            r.draw_model_matrix(POND, &m, Material::VertexLit, &water);
+        }
+    };
+    for tier in [false, true] {
+        for msaa in [false, true] {
+            let way = Way { msaa, ..PLAIN };
+            set_way(&mut f.r, way);
+            let view = frame(&mut f, Some(LinearBlend::ALL), draw(tier));
+            assert_eq!(f.r.frame_times().linear_blend_copies, 0);
+            let old = frame(&mut f, None, draw(tier));
+            assert!(far(&view, &old, 4) > 2000, "the blend shows");
+            for (name, other) in [
+                (
+                    "copies",
+                    Way {
+                        copies: true,
+                        ..way
+                    },
+                ),
+                (
+                    "CPU T&L",
+                    Way {
+                        hw_tnl: false,
+                        ..way
+                    },
+                ),
+            ] {
+                set_way(&mut f.r, other);
+                let b = frame(&mut f, Some(LinearBlend::ALL), draw(tier));
+                // The oracle's share (ADR 0016): 0.5% of the pixels.
+                let n = far(&view, &b, if name == "copies" { 1 } else { 8 });
+                assert!(n * 200 <= (W * H) as usize, "{name}, {tier}, {msaa}: {n}");
+            }
+        }
+    }
+}
+
+/// Pixels with a channel more than `by` apart.
+fn far(a: &[u8], b: &[u8], by: u8) -> usize {
+    a.as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.as_chunks::<4>().0)
+        .filter(|(a, b)| (0..3).any(|c| a[c].abs_diff(b[c]) > by))
+        .count()
+}
+
+#[test]
+fn off_is_the_old_frame_and_builds_nothing() {
+    let _g = gpu();
+    let Some(mut f) = fixture("off") else { return };
+    f.r.upload_sprite(SpriteId(FILL), 4, 4, &[255; 64]);
+    let font = f.font;
+    let old = {
+        f.r.begin_frame(BG);
+        card(&mut f.r, font, H);
+        f.r.end_frame();
+        f.r.read_offscreen()
+    };
+    let built = f.r.pipeline_counts().render_thread;
+    let calls = f.r.frame_times().draw_calls;
+    for blend in [None, Some(LinearBlend::OFF)] {
+        assert!(frame(&mut f, blend, |r| card(r, font, H)) == old);
+        let t = f.r.frame_times();
+        assert_eq!((t.linear_blend_passes, t.linear_blend_copies), (0, 0));
+        assert_eq!(t.draw_calls, calls);
+    }
+    assert_eq!(f.r.pipeline_counts().render_thread, built, "no pipeline");
+    assert_eq!(f.r.linear_blend_bytes(), None, "no target");
+    // The view needs no target; the copies need one, of the picture's size.
+    let on = frame(&mut f, Some(LinearBlend::ALL), |r| card(r, font, H));
+    assert!(on != old);
+    assert_eq!(f.r.linear_blend_bytes(), Some(0));
+    f.r.set_linear_blend_copies(true);
+    frame(&mut f, Some(LinearBlend::ALL), |r| card(r, font, H));
+    assert_eq!(f.r.linear_blend_bytes(), Some(u64::from(W * H * 4)));
+    // It is cleared at `begin_frame`.
+    assert!(frame(&mut f, None, |r| card(r, font, H)) == old);
+}
+
+/// The console profiles have no such blender: the call changes nothing.
+#[test]
+fn the_console_profiles_ignore_it() {
+    let _g = gpu();
+    for profile in [SimProfile::N64, SimProfile::N3ds] {
+        let Some(mut r) = headless(profile) else {
+            return;
+        };
+        assert!(!r.caps().linear_blend);
+        let mut shot = |blend: Option<&LinearBlend>| {
+            r.begin_frame(BG);
+            r.set_linear_blend(blend);
+            r.fill_rect(Rect::new(10.0, 10.0, 40.0, 40.0), WARM);
+            r.end_frame();
+            r.read_offscreen()
+        };
+        assert!(shot(None) == shot(Some(&LinearBlend::ALL)), "{profile:?}");
+        assert_eq!(r.linear_blend_bytes(), None);
+    }
+}
+
+/// The core's reference is the same sum.
+#[test]
+fn the_reference_gives_the_hand_made_numbers() {
+    let rgb = |c: Color| [c.r, c.g, c.b];
+    assert_eq!(rgb(lit::over(BG, WARM)), OVER);
+    assert_eq!(rgb(lit::add(BG, WARM)), ADDED);
+}
+
+/// What a full-screen panel costs at 1080p, by route: a measurement for
+/// ADR 0068 §8, not a gate. Blocks of the two frames alternate, so a drift
+/// falls on both; the cost is the median of the paired differences.
+///
+/// ```sh
+/// cargo test --release -p trino-platform-pc --test linear_blend -- \
+///     --ignored --nocapture linear_blend_cost
+/// ```
+#[test]
+#[ignore = "a measurement: run alone in release with --ignored --nocapture"]
+fn linear_blend_cost_at_1080p() {
+    let _g = gpu();
+    const BLOCK_FRAMES: usize = 20;
+    const PAIRS: usize = 15;
+    let median = |v: &mut Vec<f64>| {
+        v.sort_by(|a, b| a.total_cmp(b));
+        v[v.len() / 2]
+    };
+    // Renderers whose targets can and can't be viewed as sRGB. (The
+    // variable is read when a renderer is made; this test runs alone.)
+    let make = |copy: bool| -> Option<PcRenderer> {
+        unsafe { std::env::set_var("TRINO_LINEAR_BLEND", if copy { "copy" } else { "" }) };
+        let mut r = headless(SimProfile::Native)?;
+        r.set_internal_size(1920, 1080);
+        Some(r)
+    };
+    let (Some(mut viewed), Some(mut plain)) = (make(false), make(true)) else {
+        return;
+    };
+    let draw = |r: &mut PcRenderer, blend: bool, panels: u32, post: bool| {
+        r.begin_frame(BG);
+        r.set_camera(&camera(1080.0));
+        if post {
+            r.set_post(Some(&PostSettings {
+                exposure: 0.5,
+                ..PostSettings::DEFAULT
+            }));
+        }
+        r.set_linear_blend(blend.then_some(&LinearBlend::ALL));
+        for _ in 0..panels {
+            r.fill_rect(Rect::new(0.0, 0.0, 1920.0, 1080.0), WARM);
+        }
+        // Under post, a 3D draw after them puts the panels in the HDR scene.
+        r.draw_model_matrix(QUAD, &at(0.0, 0.0, 0.0), Material::VertexLit, &UNLIT);
+        r.end_frame();
+        r.wait_gpu();
+    };
+    let block = |r: &mut PcRenderer, blend, panels, post| {
+        let t = std::time::Instant::now();
+        for _ in 0..BLOCK_FRAMES {
+            draw(r, blend, panels, post);
+        }
+        t.elapsed().as_secs_f64() * 1000.0 / BLOCK_FRAMES as f64
+    };
+    let mut table = format!(
+        "{}\n\n| MSAA | Post | Panels | encoded ms | view: added ms | copy: added ms | \
+         off frame, targets viewable: added ms | extra MB, view / copy |\n\
+         |---|---|---|---|---|---|---|---|\n",
+        viewed.adapter_info()
+    );
+    for r in [&mut viewed, &mut plain] {
+        r.upload_mesh(QUAD, quad(WARM, false));
+        // The first frame under it builds its pipelines.
+        draw(r, false, 1, false);
+        let t = std::time::Instant::now();
+        draw(r, false, 1, false);
+        let settled = t.elapsed();
+        let t = std::time::Instant::now();
+        draw(r, true, 1, false);
+        println!(
+            "first linear frame {:?} (a frame: {settled:?})",
+            t.elapsed()
+        );
+    }
+    for (msaa, post) in [(false, false), (true, false), (true, true)] {
+        for panels in [1, 8] {
+            for r in [&mut viewed, &mut plain] {
+                r.set_msaa(msaa);
+                block(r, false, panels, post);
+                block(r, true, panels, post);
+            }
+            let (mut base, mut view, mut copy, mut off) = (vec![], vec![], vec![], vec![]);
+            for _ in 0..PAIRS {
+                let a = block(&mut viewed, false, panels, post);
+                view.push(block(&mut viewed, true, panels, post) - a);
+                let b = block(&mut plain, false, panels, post);
+                copy.push(block(&mut plain, true, panels, post) - b);
+                base.push(b);
+                off.push(a - b);
+            }
+            let mb = |r: &PcRenderer| r.linear_blend_bytes().unwrap_or(0) as f64 / 1e6;
+            table += &format!(
+                "| {} | {} | {panels} | {:.3} | {:+.3} | {:+.3} | {:+.3} | {:.1} / {:.1} |\n",
+                if msaa { "4×" } else { "off" },
+                if post { "on" } else { "off" },
+                median(&mut base),
+                median(&mut view),
+                median(&mut copy),
+                median(&mut off),
+                mb(&viewed),
+                mb(&plain),
+            );
+        }
+    }
+    println!("{table}");
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/evidence/linear-blend");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("cost.md"), table).unwrap();
+}

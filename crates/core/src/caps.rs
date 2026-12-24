@@ -253,6 +253,11 @@ pub struct Caps {
     /// ([`crate::lit`]). `false` elsewhere, which draws
     /// [`crate::Light`] as always.
     pub linear_light: bool,
+    /// Does [`crate::Renderer::set_linear_blend`] draw (issue #238, ADR
+    /// 0068)? The PC's native profile and the Web, WebGL2 included:
+    /// translucent draws, 2D and text mixed in linear light. `false`
+    /// elsewhere, where every draw mixes encoded values.
+    pub linear_blend: bool,
     /// Most joints one model's skeleton may have (issue #178, ADR 0055):
     /// 32 on the N64 and the 3DS ([`crate::MAX_JOINTS`], the rigid limb
     /// model), 128 on the PC and the Web ([`crate::MAX_JOINTS_WIDE`]: a
@@ -415,6 +420,7 @@ impl Caps {
         surface_layers: false,
         atmosphere: false,
         linear_light: false,
+        linear_blend: false,
         max_joints: 32,
         max_skin_weights: 2,
         text_effects: false,
@@ -485,6 +491,7 @@ impl Caps {
         surface_layers: false,
         atmosphere: false,
         linear_light: false,
+        linear_blend: false,
         max_joints: 32,
         max_skin_weights: 2,
         text_effects: false,
@@ -554,6 +561,7 @@ impl Caps {
         surface_layers: true,
         atmosphere: true,
         linear_light: true,
+        linear_blend: true,
         max_joints: 128,
         max_skin_weights: 4,
         text_effects: true,
@@ -613,6 +621,7 @@ impl Caps {
         surface_layers: true,
         atmosphere: true,
         linear_light: true,
+        linear_blend: true,
         max_joints: 128,
         max_skin_weights: 4,
         text_effects: true,

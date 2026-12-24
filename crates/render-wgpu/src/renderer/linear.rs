@@ -415,15 +415,50 @@ impl LinearGpu {
         samples: u32,
         hdr: bool,
     ) {
-        let slot = &mut self.pipes[hdr as usize][(samples > 1) as usize];
-        if slot.is_some() {
-            return;
+        let slot = &self.pipes[hdr as usize][(samples > 1) as usize];
+        if slot.is_none() {
+            let built = self.build(
+                device,
+                [&self.tri_shader, &self.mesh_shader],
+                format,
+                samples,
+            );
+            self.pipes[hdr as usize][(samples > 1) as usize] = Some(built);
         }
+    }
+
+    /// The same pipelines returning linear color, for a target that blends
+    /// in linear light (`blend.rs`).
+    pub(super) fn blend_pipes(
+        &self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        samples: u32,
+        webgl2: bool,
+    ) -> LinearPipes {
+        let module = |label, source: &str| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(super::blend::twin(source).into()),
+            })
+        };
+        let tri = module("linear_tri.wgsl (linear blend)", &tri_wgsl(webgl2));
+        let mesh = module("linear_mesh.wgsl (linear blend)", &mesh_wgsl());
+        self.build(device, [&tri, &mesh], format, samples)
+    }
+
+    fn build(
+        &self,
+        device: &wgpu::Device,
+        [tri_shader, mesh_shader]: [&wgpu::ShaderModule; 2],
+        format: wgpu::TextureFormat,
+        samples: u32,
+    ) -> LinearPipes {
         let tri = |write, blend| {
             super::lit_tri_pipeline(
                 device,
                 &self.tri_layout,
-                &self.tri_shader,
+                tri_shader,
                 ("vs_tri_linear", "fs_linear"),
                 (format, samples),
                 write,
@@ -431,7 +466,7 @@ impl LinearGpu {
             )
         };
         let alpha = wgpu::BlendState::ALPHA_BLENDING;
-        *slot = Some(LinearPipes {
+        LinearPipes {
             tri: [
                 tri(true, alpha),
                 tri(false, alpha),
@@ -440,11 +475,11 @@ impl LinearGpu {
             mesh: gpu_tnl::linear_pipelines(
                 device,
                 &self.mesh_layout,
-                &self.mesh_shader,
+                mesh_shader,
                 samples,
                 format,
             ),
-        });
+        }
     }
 
     /// Write the frame's sets and, with a map, draw its casters `verts`

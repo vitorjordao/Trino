@@ -52,18 +52,19 @@ fn a_one_level_castle64_is_smaller_runs_and_names_the_missing_group() {
     let whole = bake("profile-whole");
     select(Some(Profile {
         name: "demo".into(),
-        groups: vec!["selftest_level".into()],
+        // The interior: one level, its two rooms' groups.
+        groups: vec!["selftest_level".into(), "selftest_level2".into()],
     }));
     let demo = bake("profile-demo");
     select(None);
     assert!(bytes(&demo) < bytes(&whole), "the demo is not smaller");
     assert!(demo.join("groups/selftest_level.tbnd").exists());
-    for gone in ["selftest_level2", "strider", "replay"] {
+    for gone in ["selftest_physics", "strider", "replay"] {
         assert!(!demo.join(format!("groups/{gone}.tbnd")).exists(), "{gone}");
     }
 
     let level = GroupId::from_name("selftest_level");
-    let missing = GroupId::from_name("selftest_level2");
+    let missing = GroupId::from_name("strider");
     let input = PlayersInput::default();
     let Some(mut h) = castle64(&demo, false) else {
         return;
@@ -83,9 +84,7 @@ fn a_one_level_castle64_is_smaller_runs_and_names_the_missing_group() {
         .expect_err("strict mode let a left-out group pass");
     let text = p.downcast_ref::<String>().cloned().unwrap_or_default();
     assert!(
-        text.contains("strict mode")
-            && text.contains("`selftest_level2`")
-            && text.contains("`demo`"),
+        text.contains("strict mode") && text.contains("`strider`") && text.contains("`demo`"),
         "{text}"
     );
 }

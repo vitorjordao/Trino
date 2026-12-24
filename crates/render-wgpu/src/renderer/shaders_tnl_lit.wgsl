@@ -24,7 +24,7 @@ struct LightSet {
 };
 
 struct LightSets {
-    sets: array<LightSet, 8>,
+    sets: array<LightSet, 29>,
 };
 
 @group(3) @binding(0) var<uniform> light_sets: LightSets;
@@ -36,7 +36,7 @@ struct MeshLitOut {
     @location(2) world: vec3<f32>,
     @location(3) normal: vec3<f32>,
     @location(4) base: vec4<f32>,
-    // x: gloss 0..1, y: the light set | mask << 3 | metal << 11, z: the
+    // x: gloss 0..1, y: the light set | mask << 5 | metal << 13, z: the
     // detail scale.
     @location(5) @interpolate(flat) params: vec3<f32>,
     @location(6) weights: vec3<f32>,
@@ -57,7 +57,10 @@ fn vs_mesh_lit(v: MeshIn, inst: InstIn) -> MeshLitOut {
     out.weights = m.out.weights;
     out.params = vec3<f32>(
         f32((flags >> 8u) & 255u) / 255.0,
-        f32(((flags >> 16u) & 2047u) | ((inst.palette.x >> 24u) << 11u)),
+        // `LitDraw::flags`: the set's low bits at 16 and its high ones at
+        // 28, the light mask at 19.
+        f32(((flags >> 16u) & 7u) | (((flags >> 28u) & 3u) << 3u)
+            | (((flags >> 19u) & 255u) << 5u) | ((inst.palette.x >> 24u) << 13u)),
         m.out.params.y,
     );
     return out;
@@ -85,8 +88,8 @@ fn mesh_lit_color(in: MeshLitOut) -> vec4<f32> {
     // The relief (`shade_lit`'s, derivatives in uniform control flow).
     let nr = layer_relief(in.normal, in.world, surf.w);
     let packed = u32(in.params.y + 0.5);
-    let lset = &light_sets.sets[packed & 7u];
-    let metal = f32(packed >> 11u) / 255.0;
+    let lset = &light_sets.sets[packed & 31u];
+    let metal = f32(packed >> 13u) / 255.0;
     let gain = layer_relief_gain(
         in.normal,
         nr,
@@ -98,7 +101,7 @@ fn mesh_lit_color(in: MeshLitOut) -> vec4<f32> {
         return c;
     }
     c = vec4<f32>(c.rgb * gain, c.a);
-    let mask = packed >> 3u;
+    let mask = (packed >> 5u) & 255u;
     let n = normalize(nr);
     let albedo = in.base.rgb * texel.rgb;
     let v = normalize((*lset).eye.xyz - in.world);

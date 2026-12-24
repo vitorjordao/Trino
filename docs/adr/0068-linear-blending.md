@@ -120,4 +120,33 @@ none, as with `linear_light`.
 
 ## Measured
 
-To be filled in before this leaves draft.
+`linear_blend_cost_at_1080p` with `TRINO_BENCH_SCALE=4`: 7680 × 4320, times divided by 16, so per
+1080p frame. Radeon RX 7800 XT (Vulkan, RADV) on a busy machine; medians of 15 alternating pairs
+of 20 frames; each panel is a full-screen translucent rectangle.
+
+| MSAA | Post | Panels | Encoded frame, ms | View adds, ms | Copy adds, ms | Extra memory, view / copy |
+|---|---|---|---|---|---|---|
+| off | off | 1 | 0.084 | +0.012 | +0.046 | 0 / 8.3 MB |
+| off | off | 8 | 0.329 | +0.002 | +0.028 | 0 / 8.3 MB |
+| 4× | off | 1 | 0.142 | −0.008 | +0.418 | 0 / 41.5 MB |
+| 4× | off | 8 | 0.305 | +0.015 | +0.236 | 0 / 41.5 MB |
+| 4× | on (float scene) | 1 | 0.237 | copies: +0.321 | +0.322 | 66.4 / 107.8 MB |
+| 4× | on (float scene) | 8 | 0.343 | copies: +0.256 | +0.232 | 66.4 / 107.8 MB |
+
+- **View against copy:** the view is free within the noise (0.02 ms); the copy is mostly the
+  multisampled one, sample by sample. That decides §3. WebGL2 has no MSAA here, so it pays the
+  first two rows' copy. (The memory of the last rows' copy column still counts the target of the
+  rows before.)
+- **Off:** the same frame on targets that can be viewed as sRGB and on ones that can't differs by
+  −0.007 to +0.006 ms in five of the six rows and by −0.039 in the other: creating them viewable
+  costs nothing here.
+- **First use:** the first frame that blends in linear light took 38 to 42 ms, building its
+  pipelines (a settled frame of that bench: 0.8 ms). Draw one while the game loads.
+- **Numbers:** every kind of draw of §1 within 1/255 of the row above over 34 combinations of
+  route, T&L path, MSAA, post, render scale and dynamic resolution. Opaque pixels don't move;
+  under the post stack, where they go through half floats and back, by 1/255 at most.
+- **Browsers:** Chromium (WebGL2 and WebGPU), Firefox and WebKit read the same four numbers back
+  in CI, on their own route each.
+- **Not measured:** an integrated GPU, which #238 asks for, and a phone. The machine this was
+  written on has none. `linear_blend_cost_at_1080p` is there to run on one; expect the copy to
+  weigh more, since it is bandwidth.

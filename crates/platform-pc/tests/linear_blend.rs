@@ -897,6 +897,13 @@ fn linear_blend_cost_at_1080p() {
     let _g = gpu();
     const BLOCK_FRAMES: usize = 20;
     const PAIRS: usize = 15;
+    // `TRINO_BENCH_SCALE=4`: 16 times the pixels, the times divided back,
+    // so the GPU's part stands out of a busy machine's noise.
+    let k: u32 = std::env::var("TRINO_BENCH_SCALE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1);
+    let (w, h) = (1920 * k, 1080 * k);
     let median = |v: &mut Vec<f64>| {
         v.sort_by(|a, b| a.total_cmp(b));
         v[v.len() / 2]
@@ -906,7 +913,7 @@ fn linear_blend_cost_at_1080p() {
     let make = |copy: bool| -> Option<PcRenderer> {
         unsafe { std::env::set_var("TRINO_LINEAR_BLEND", if copy { "copy" } else { "" }) };
         let mut r = headless(SimProfile::Native)?;
-        r.set_internal_size(1920, 1080);
+        r.set_internal_size(w, h);
         Some(r)
     };
     let (Some(mut viewed), Some(mut plain)) = (make(false), make(true)) else {
@@ -914,7 +921,7 @@ fn linear_blend_cost_at_1080p() {
     };
     let draw = |r: &mut PcRenderer, blend: bool, panels: u32, post: bool| {
         r.begin_frame(BG);
-        r.set_camera(&camera(1080.0));
+        r.set_camera(&camera(h as f32));
         if post {
             r.set_post(Some(&PostSettings {
                 exposure: 0.5,
@@ -923,7 +930,7 @@ fn linear_blend_cost_at_1080p() {
         }
         r.set_linear_blend(blend.then_some(&LinearBlend::ALL));
         for _ in 0..panels {
-            r.fill_rect(Rect::new(0.0, 0.0, 1920.0, 1080.0), WARM);
+            r.fill_rect(Rect::new(0.0, 0.0, w as f32, h as f32), WARM);
         }
         // Under post, a 3D draw after them puts the panels in the HDR scene.
         r.draw_model_matrix(QUAD, &at(0.0, 0.0, 0.0), Material::VertexLit, &UNLIT);
@@ -935,7 +942,7 @@ fn linear_blend_cost_at_1080p() {
         for _ in 0..BLOCK_FRAMES {
             draw(r, blend, panels, post);
         }
-        t.elapsed().as_secs_f64() * 1000.0 / BLOCK_FRAMES as f64
+        t.elapsed().as_secs_f64() * 1000.0 / (BLOCK_FRAMES as u32 * k * k) as f64
     };
     let mut table = format!(
         "{}\n\n| MSAA | Post | Panels | encoded ms | view: added ms | copy: added ms | \
@@ -973,7 +980,8 @@ fn linear_blend_cost_at_1080p() {
                 base.push(b);
                 off.push(a - b);
             }
-            let mb = |r: &PcRenderer| r.linear_blend_bytes().unwrap_or(0) as f64 / 1e6;
+            let mb =
+                |r: &PcRenderer| r.linear_blend_bytes().unwrap_or(0) as f64 / 1e6 / (k * k) as f64;
             table += &format!(
                 "| {} | {} | {panels} | {:.3} | {:+.3} | {:+.3} | {:+.3} | {:.1} / {:.1} |\n",
                 if msaa { "4×" } else { "off" },

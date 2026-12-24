@@ -6,6 +6,9 @@
 //! only, so a pass on a console proves the backend wiring (shim, asset
 //! bake, loader) end to end.
 
+// Tests sit beside what they check.
+#![allow(clippy::items_after_test_module)]
+
 use trino_core::HwTier;
 use trino_core::PrecompileRequest;
 use trino_core::math3d::{cos, sin};

@@ -382,6 +382,10 @@ both engines and compare the heights. A 5 mm step changes a jump.
   panels) ports better as code: draw it from your game with sprites and text, and keep
   the layout math, which is pure and portable. Shapes Unity generated into textures at
   run time become PNGs a tool bakes with the same math.
+- A sprite imported with the Bilinear filter mode draws that way with
+  `SpriteParams::filter: TexFilter::Bilinear`, on the PC and the Web; the default reads the
+  nearest texel ([ADR 0070](../adr/0070-sprite-filter.md)). Art that is opaque to the edge of
+  its region keeps a stepped outline when it is turned: leave a transparent texel around it.
 - Text bakes at one pixel size and draws crisp at integer scales. For a UI with a
   continuous scale, bake the sizes you use, until scalable fonts
   ([#195](https://github.com/vitorjordao/Trino/issues/195)). Outlines and per-letter

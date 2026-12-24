@@ -77,6 +77,24 @@ pub struct SpriteParams {
     /// size is `region.size * scale`. Every backend maps it natively (rdpq
     /// blit `s0/t0/width/height` on N64, a sub-texture on 3DS, UVs on PC).
     pub region: Option<Rect>,
+    /// How the sprite's texels are read (issue #249, ADR 0070), where
+    /// [`crate::Caps::sprite_filter`] says so (the PC's native profile and
+    /// the Web):
+    ///
+    /// - [`TexFilter::Default`] and [`TexFilter::Point`]: the nearest texel.
+    ///   [`Renderer::set_texture_filter`] is about 3D draws and does not
+    ///   change it.
+    /// - [`TexFilter::Bilinear`]: the four texels around each pixel, never
+    ///   one outside `region` (or outside the texture without one), flipped
+    ///   or not; a region one texel wide is that texel's color. It reads the
+    ///   texture's full size, not its mipmaps. The quad itself is still cut
+    ///   at whole pixels: a shape that should turn smoothly needs a
+    ///   transparent texel around it, inside `region`, with the shape's
+    ///   color under the zero alpha.
+    ///
+    /// The consoles ignore it: the N64 and the 3DS keep the filter they
+    /// always drew 2D with.
+    pub filter: TexFilter,
 }
 
 impl SpriteParams {
@@ -87,6 +105,7 @@ impl SpriteParams {
         flip_x: false,
         flip_y: false,
         region: None,
+        filter: TexFilter::Default,
     };
 }
 
@@ -623,7 +642,8 @@ pub enum Blend {
     Add,
 }
 
-/// How a 3D draw's texture is sampled ([`ModelParams::filter`]).
+/// How a draw's texture is sampled ([`ModelParams::filter`]; for a 2D
+/// sprite, see [`SpriteParams::filter`]).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum TexFilter {
     /// The target's default (see [`Renderer::set_texture_filter`]): the

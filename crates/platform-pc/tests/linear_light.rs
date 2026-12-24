@@ -983,6 +983,32 @@ fn a_render_target_is_lit_without_shadows() {
     assert!(a == b, "the target took a shadow");
 }
 
+/// The pixels two paths draw more than 2/255 apart, a line each: where, both
+/// colors, and whether the pixel is on an outline (the black background
+/// within a pixel of it, in either picture) or inside the surface.
+fn far_apart((w, h): (u32, u32), gpu: &[u8], cpu: &[u8]) -> Vec<String> {
+    let at = |x: u32, y: u32| ((y * w + x) * 4) as usize;
+    let outline = |x: u32, y: u32| {
+        (y.saturating_sub(1)..=(y + 1).min(h - 1)).any(|y| {
+            (x.saturating_sub(1)..=(x + 1).min(w - 1))
+                .any(|x| [gpu, cpu].iter().any(|p| p[at(x, y)..][..3] == [0, 0, 0]))
+        })
+    };
+    let mut out = Vec::new();
+    for y in 0..h {
+        for x in 0..w {
+            let (a, b) = (&gpu[at(x, y)..][..4], &cpu[at(x, y)..][..4]);
+            if a.iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 2) {
+                let place = if outline(x, y) { "outline" } else { "inside" };
+                out.push(format!(
+                    "({x}, {y}) of {w}x{h}, {place}: gpu {a:?}, cpu {b:?}"
+                ));
+            }
+        }
+    }
+    out
+}
+
 /// A mesh painted with surface-layer weights (ADR 0047 §7): the layers are
 /// the lit color on both paths, and an emissive with a byte in each channel
 /// arrives whole beside the layers' data.
@@ -997,6 +1023,7 @@ fn painted_layers_are_lit_on_both_paths() {
     r.upload_mesh(painted, quad_mesh(&wall_quads(), Color::rgb(200, 0, 0)));
     let layer = SurfaceLayer::new(BRICKS, 1.0, LayerBlend::Multiply);
     let layers = SurfaceLayers::painted().with(0, layer);
+    let size = r.internal_size();
     let mut draw = |set: &SurfaceLayers, hw: bool| {
         r.set_hw_tnl(hw);
         let params = ModelParams {
@@ -1009,12 +1036,8 @@ fn painted_layers_are_lit_on_both_paths() {
         small(&mut r, &LIN, &[wall])
     };
     let (gpu_px, cpu_px) = (draw(&layers, true), draw(&layers, false));
-    let far = gpu_px
-        .iter()
-        .zip(&cpu_px)
-        .filter(|(a, b)| a.abs_diff(**b) > 2)
-        .count();
-    assert_eq!(far, 0, "the paths agree");
+    let far = far_apart(size, &gpu_px, &cpu_px);
+    assert!(far.is_empty(), "the paths differ:\n{}", far.join("\n"));
     let unweighted = SurfaceLayers {
         vertex_weights: false,
         ..layers

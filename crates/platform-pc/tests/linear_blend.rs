@@ -11,13 +11,14 @@ mod common;
 use std::path::PathBuf;
 
 use common::{assert_near, headless, px, write_png};
-use trino_core::lit::{self, Ambient, LinearBlend, LinearLight};
+use trino_core::lit::{self, Ambient, LinearBlend, LinearLight, Reflection};
 use trino_core::text::atlas_of;
 use trino_core::{
-    BillboardParams, Blend, Camera3, Color, DynRes, DynVertex, DynamicMesh, GlyphPose, Mat34,
-    Material, ModelId, ModelParams, PostSettings, QualitySettings, Rect, RenderTarget, Renderer,
-    Shading, ShadowCast, ShadowPlane, ShadowSettings, ShadowTier, SpriteId, SpriteParams, TextFx,
-    TextOutline, TextParams, Vec2, Vec3, Vertex2d, Water,
+    AmbientOcclusion, Atmosphere, BillboardParams, Blend, Bloom, Camera3, Color, DynRes, DynVertex,
+    DynamicMesh, Fog, GlyphPose, Light, Mat34, Material, ModelId, ModelParams, PostSettings,
+    QualitySettings, Rect, RenderTarget, Renderer, Shading, ShadowCast, ShadowPlane,
+    ShadowSettings, ShadowTier, SpeedBlur, SpriteId, SpriteParams, TextFx, TextOutline, TextParams,
+    Tonemap, Vec2, Vec3, Vertex2d, Water,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -258,22 +259,26 @@ fn frame(f: &mut Fixture, blend: Option<LinearBlend>, draw: impl Fn(&mut PcRende
     f.r.read_offscreen()
 }
 
-/// `blend`'s answer for every patch of the card.
+/// `blend`'s answer for every patch of the card. Under the post stack
+/// (`post`), `scene` puts all that the 3D's picture holds in linear light:
+/// the rectangle under the 3D too, whatever `ui` says.
 #[track_caller]
-fn check_card(buf: &[u8], w: u32, blend: LinearBlend, tol: u8, what: &str) {
+fn check_card(buf: &[u8], w: u32, blend: LinearBlend, post: bool, what: &str) {
     for (name, (x, y), class, adds) in CARD {
-        let linear = match class {
-            Class::Scene => blend.scene,
-            Class::Ui => blend.ui,
-            Class::Text => blend.text,
-        };
+        let under = post && blend.scene && name == "rectangle under the 3D";
+        let linear = under
+            || match class {
+                Class::Scene => blend.scene,
+                Class::Ui => blend.ui,
+                Class::Text => blend.text,
+            };
         let want = match (linear, adds) {
             (true, false) => OVER,
             (true, true) => ADDED,
             (false, false) => OVER_ENCODED,
             (false, true) => ADDED_ENCODED,
         };
-        assert_near(px(buf, w, x, y), want, tol, &format!("{what}: {name}"));
+        assert_near(px(buf, w, x, y), want, 1, &format!("{what}: {name}"));
     }
 }
 
@@ -342,6 +347,12 @@ fn ways() -> Vec<Way> {
     all
 }
 
+/// The scene alone.
+const SCENE: LinearBlend = LinearBlend {
+    scene: true,
+    ..LinearBlend::OFF
+};
+
 #[test]
 fn every_translucent_draw_gives_the_hand_made_numbers() {
     let _g = gpu();
@@ -356,14 +367,24 @@ fn every_translucent_draw_gives_the_hand_made_numbers() {
             }
             card(r, font, H);
         };
-        for (name, blend) in [("all", LinearBlend::ALL), ("off", LinearBlend::OFF)] {
+        for (name, blend) in [
+            ("all", LinearBlend::ALL),
+            ("scene", SCENE),
+            ("off", LinearBlend::OFF),
+        ] {
             let buf = frame(&mut f, Some(blend), draw);
-            check_card(&buf, W, blend, 1, &format!("{name}, {w:?}"));
+            check_card(&buf, W, blend, w.post, &format!("{name}, {w:?}"));
             let t = f.r.frame_times();
             assert_eq!(t.linear_blend_passes > 0, blend.is_on(), "{w:?}");
-            // The post stack's float scene has no sRGB view.
-            let copied = blend.is_on() && (w.copies || w.post);
-            assert_eq!(t.linear_blend_copies > 0, copied, "{w:?}");
+            // The post stack's scene is linear light and copies nothing,
+            // with or without sRGB views (WebGL2): only 2D and text on the
+            // 8-bit picture, or a scene that is one, can need a copy.
+            let copied = match (w.copies, w.post) {
+                (false, _) => false,
+                (true, true) => blend.ui || blend.text,
+                (true, false) => blend.is_on(),
+            };
+            assert_eq!(t.linear_blend_copies > 0, copied, "{name}, {w:?}");
             assert_eq!(t.post_passes, u32::from(w.post));
         }
         if !w.copies && !w.post && w.hw_tnl && w.scale == 1.0 && !w.msaa {
@@ -392,16 +413,20 @@ fn the_scene_the_2d_and_the_text_are_chosen_apart() {
             ui: bits & 2 != 0,
             text: bits & 4 != 0,
         };
-        for copies in [false, true] {
+        for (copies, post) in [(false, false), (true, false), (false, true), (true, true)] {
             f.r.set_linear_blend_copies(copies);
-            let buf = frame(&mut f, Some(blend), |r| card(r, font, H));
-            check_card(&buf, W, blend, 1, &format!("{blend:?}, copies {copies}"));
+            let buf = frame(&mut f, Some(blend), |r| {
+                r.set_post(post.then_some(&PostSettings::DEFAULT));
+                card(r, font, H);
+            });
+            let what = format!("{blend:?}, copies {copies}, post {post}");
+            check_card(&buf, W, blend, post, &what);
         }
     }
     f.r.set_linear_blend_copies(false);
     // Turned on and off between draws: a model drawn before the change
     // keeps the blend it was drawn under.
-    let buf = frame(&mut f, None, |r| {
+    let mixed = |r: &mut PcRenderer| {
         r.set_camera(&camera(H as f32));
         r.draw_model_matrix(QUAD, &at(-2.0, 0.0, 0.0), Material::VertexLit, &UNLIT);
         r.set_linear_blend(Some(&LinearBlend::ALL));
@@ -412,7 +437,8 @@ fn the_scene_the_2d_and_the_text_are_chosen_apart() {
         r.set_linear_blend(Some(&LinearBlend::ALL));
         r.set_scissor(Some(Rect::new(40.0, 10.0, 10.0, 20.0)));
         r.fill_rect(Rect::new(40.0, 10.0, 20.0, 20.0), WARM);
-    });
+    };
+    let buf = frame(&mut f, None, mixed);
     let bg = [BG.r, BG.g, BG.b];
     for (what, p, want) in [
         ("before", (112, 135), OVER_ENCODED),
@@ -423,6 +449,23 @@ fn the_scene_the_2d_and_the_text_are_chosen_apart() {
         ("past its scissor", (55, 20), bg),
     ] {
         assert_near(px(&buf, W, p.0, p.1), want, 1, what);
+    }
+    // Under the post stack a scene has one space, so asking for `scene`
+    // anywhere in the frame is asking for the whole of it. The 2D after the
+    // last 3D draw still changes its mind.
+    let buf = frame(&mut f, None, |r| {
+        r.set_post(Some(&PostSettings::DEFAULT));
+        mixed(r);
+    });
+    assert_eq!(f.r.frame_times().linear_blend_copies, 0);
+    for (what, p, want) in [
+        ("before", (112, 135), OVER),
+        ("on", (240, 135), OVER),
+        ("after", (368, 135), OVER),
+        ("encoded rectangle", (20, 20), OVER_ENCODED),
+        ("linear rectangle", (45, 20), OVER),
+    ] {
+        assert_near(px(&buf, W, p.0, p.1), want, 1, &format!("post: {what}"));
     }
 }
 
@@ -602,9 +645,11 @@ fn a_fading_outlined_text_blends_once() {
     }
 }
 
-/// Opaque work, its multisampled edges included, is the same picture: the
-/// resolve averages encoded values with and without linear blending. And
-/// the depth outlives the passes: what is behind stays hidden.
+/// Opaque work is the same picture, and without the post stack so are its
+/// multisampled edges: the resolve averages encoded values with and without
+/// linear blending. The post stack's linear scene averages light
+/// (`msaa_edges_average_light_in_a_linear_scene`): there only the insides
+/// are held. And the depth outlives the passes: what is behind stays hidden.
 #[test]
 fn opaque_pixels_edges_and_depth_do_not_move() {
     let _g = gpu();
@@ -640,13 +685,24 @@ fn opaque_pixels_edges_and_depth_do_not_move() {
         };
         let plain = frame(&mut f, None, draw(false));
         let linear = frame(&mut f, Some(LinearBlend::ALL), draw(true));
-        let mut worst = 0;
+        // Averaged neighbors: a multisampled edge, or a scaled picture's.
+        let averaged = w.post && (w.msaa || w.scale != 1.0);
+        let inside = |x: u32, y: u32| {
+            let own = px(&plain, W, x, y);
+            (y - 3..(y + 4).min(H))
+                .all(|v| (x.max(3) - 3..(x + 4).min(W)).all(|u| px(&plain, W, u, v) == own))
+        };
+        let (mut worst, mut held) = (0, 0);
         for y in 60..H {
             for x in 0..W {
                 // The far quad's own pixels (and its scaled edge).
                 if (200..280).contains(&x) && y < 80 {
                     continue;
                 }
+                if averaged && !inside(x, y) {
+                    continue;
+                }
+                held += 1;
                 let (a, b) = (px(&plain, W, x, y), px(&linear, W, x, y));
                 worst = (0..3).map(|c| a[c].abs_diff(b[c])).fold(worst, u8::max);
             }
@@ -654,6 +710,297 @@ fn opaque_pixels_edges_and_depth_do_not_move() {
         // The post stack's scene goes through half floats and back: a
         // pixel can round the other way.
         assert!(worst <= w.post as u8, "{w:?}: {worst}");
+        assert!(held > 80_000, "{w:?}: {held}");
+    }
+}
+
+/// What the post stack's linear scene does to an antialiased edge: the four
+/// samples are averaged as light. White over black is 137, 188 and 225 at
+/// one, two and three samples of four (sRGB of 0.25, 0.5, 0.75), where the
+/// encoded average gave 64, 128 and 191.
+#[test]
+fn msaa_edges_average_light_in_a_linear_scene() {
+    let _g = gpu();
+    let Some(mut f) = fixture("edges") else {
+        return;
+    };
+    f.r.upload_mesh(QUAD, quad(Color::WHITE, false));
+    set_way(
+        &mut f.r,
+        Way {
+            msaa: true,
+            ..PLAIN
+        },
+    );
+    let draw = |r: &mut PcRenderer| {
+        r.set_post(Some(&PostSettings::DEFAULT));
+        r.set_camera(&camera(H as f32));
+        let m = Mat34::from_rotation_scale_translation(
+            Vec3::new(0.0, 0.0, 0.3),
+            Vec3::new(3.0, 3.0, 3.0),
+            Vec3::ZERO,
+        );
+        r.draw_model_matrix(QUAD, &m, Material::VertexLit, &UNLIT);
+    };
+    for (blend, levels) in [
+        (LinearBlend::OFF, [0, 64, 128, 191, 255]),
+        (SCENE, [0, 137, 188, 225, 255]),
+    ] {
+        f.r.begin_frame(Color::BLACK);
+        f.r.set_linear_blend(Some(&blend));
+        draw(&mut f.r);
+        f.r.end_frame();
+        let mut seen = [0; 5];
+        for p in f.r.read_offscreen().as_chunks::<4>().0 {
+            let k = levels.iter().position(|l: &u8| l.abs_diff(p[0]) <= 1);
+            seen[k.unwrap_or_else(|| panic!("{blend:?}: {p:?}"))] += 1;
+        }
+        assert!(seen.iter().all(|&n| n > 10), "{blend:?}: {seen:?}");
+    }
+}
+
+/// The post stack's and the engine's own work over a scene of linear light
+/// is what it was over the encoded one: the same sums on the decoded value.
+/// Opaque content, one sample a pixel; at most 1/255 apart.
+#[test]
+fn the_effects_over_a_linear_scene_keep_their_picture() {
+    let _g = gpu();
+    let Some(mut f) = fixture("effects") else {
+        return;
+    };
+    f.r.upload_mesh(QUAD, quad(Color::rgb(250, 240, 225), false));
+    let fogged = Light {
+        fog: Fog {
+            color: Color::rgb(120, 130, 170),
+            near: 3.0,
+            far: 9.0,
+        },
+        dir: Vec3::new(0.4, -0.8, -0.45),
+        ..trino_core::DEFAULT_LIGHT
+    };
+    let bright = |exposure, tonemap| PostSettings {
+        exposure,
+        tonemap,
+        ..PostSettings::DEFAULT
+    };
+    type Effect = (&'static str, PostSettings, fn(&mut PcRenderer));
+    let effects: [Effect; 9] = [
+        ("nothing", PostSettings::DEFAULT, |_| {}),
+        ("exposure", bright(1.7, Tonemap::Reinhard), |_| {}),
+        ("tonemap", bright(0.8, Tonemap::Neutral), |_| {}),
+        (
+            "vignette",
+            PostSettings {
+                vignette: 0.6,
+                ..PostSettings::DEFAULT
+            },
+            |_| {},
+        ),
+        (
+            "bloom",
+            PostSettings {
+                bloom: Some(Bloom {
+                    threshold: 0.2,
+                    ..Bloom::DEFAULT
+                }),
+                ..PostSettings::DEFAULT
+            },
+            |_| {},
+        ),
+        ("shadow map", PostSettings::DEFAULT, |r| {
+            r.set_shadows(Some(&ShadowSettings::default()));
+        }),
+        ("occlusion", PostSettings::DEFAULT, |r| {
+            r.set_ambient_occlusion(Some(&AmbientOcclusion::DEFAULT));
+        }),
+        ("atmosphere", PostSettings::DEFAULT, |r| {
+            r.set_atmosphere(Some(&Atmosphere {
+                shafts: 0.4,
+                sun: Vec3::new(0.1, 0.2, 1.0),
+                ..Atmosphere::DUSK
+            }));
+        }),
+        ("speed blur", PostSettings::DEFAULT, |r| {
+            r.set_speed_blur(Some(&SpeedBlur {
+                strength: 0.4,
+                ..SpeedBlur::DEFAULT
+            }));
+        }),
+    ];
+    let flat = Mat34::from_rotation_scale_translation(
+        Vec3::new(std::f32::consts::FRAC_PI_2, 0.0, 0.0),
+        Vec3::new(8.0, 8.0, 8.0),
+        Vec3::ZERO,
+    );
+    let draw = |post: &PostSettings, effect: fn(&mut PcRenderer)| {
+        let post = *post;
+        move |r: &mut PcRenderer| {
+            r.set_post(Some(&post));
+            r.set_camera(&Camera3 {
+                eye: Vec3::new(0.0, 2.2, -5.0),
+                target: Vec3::new(0.0, 0.6, 0.0),
+                ..Camera3::DEFAULT
+            });
+            r.set_light(&fogged);
+            effect(r);
+            r.draw_model_matrix(BLOCK, &flat, Material::VertexLit, &ModelParams::DEFAULT);
+            let caster = ModelParams {
+                shadow: ShadowCast::Mesh,
+                double_sided: true,
+                ..ModelParams::DEFAULT
+            };
+            for (model, x, yaw) in [(QUAD, -1.2, 0.6), (BLOCK, 0.2, -0.3), (QUAD, 1.5, 1.2)] {
+                let m = Mat34::from_rotation_scale_translation(
+                    Vec3::new(0.0, yaw, 0.0),
+                    Vec3::new(1.2, 1.2, 1.2),
+                    Vec3::new(x, 0.6, 0.4),
+                );
+                r.draw_model_matrix(model, &m, Material::VertexLit, &caster);
+            }
+        }
+    };
+    let bare = frame(&mut f, None, draw(&PostSettings::DEFAULT, |_| {}));
+    for hw_tnl in [true, false] {
+        for scale in [1.0, 0.5] {
+            set_way(
+                &mut f.r,
+                Way {
+                    hw_tnl,
+                    scale,
+                    ..PLAIN
+                },
+            );
+            for (name, post, effect) in &effects {
+                let old = frame(&mut f, None, draw(post, *effect));
+                let new = frame(&mut f, Some(SCENE), draw(post, *effect));
+                let t = f.r.frame_times();
+                assert!(t.linear_blend_passes > 0 && t.linear_blend_copies == 0);
+                if *name != "nothing" {
+                    assert!(far(&bare, &old, 2) > 1000, "{name} shows");
+                }
+                // The half-size picture's upscale averages light: its
+                // edges move, as the multisampled ones do.
+                let n = far(&old, &new, 1);
+                let worst = old.iter().zip(&new).map(|(a, b)| a.abs_diff(*b)).max();
+                println!("{name}, hw {hw_tnl}, scale {scale}: {n} past 1, worst {worst:?}");
+                let (few, by) = match (scale == 1.0, *name) {
+                    // Its taps fall between the texels of an edge.
+                    (true, "speed blur") => (3000, 5),
+                    // And a few of the bloom's.
+                    (true, _) => (8, 2),
+                    (false, _) => (9000, 32),
+                };
+                assert!(n <= few && worst <= Some(by), "{name}: {n}, {worst:?}");
+            }
+        }
+    }
+}
+
+/// How much of an opaque picture moves with its edges, for ADR 0068 §4:
+/// printed, and held to edges alone.
+#[test]
+fn only_edges_move_in_an_opaque_multisampled_picture() {
+    let _g = gpu();
+    let Some(mut f) = fixture("edge-share") else {
+        return;
+    };
+    set_way(
+        &mut f.r,
+        Way {
+            msaa: true,
+            ..PLAIN
+        },
+    );
+    let draw = |r: &mut PcRenderer| {
+        r.set_post(Some(&PostSettings::DEFAULT));
+        r.set_camera(&camera(H as f32));
+        // A field of turned leaves, dark green over the dark blue.
+        for i in 0..60 {
+            let (x, y) = ((i % 10) as f32 - 4.5, (i / 10) as f32 - 2.5);
+            let m = Mat34::from_rotation_scale_translation(
+                Vec3::new(0.0, 0.0, i as f32),
+                Vec3::new(0.6, 0.3, 1.0),
+                Vec3::new(x * 0.7, y * 0.6, 0.0),
+            );
+            r.draw_model_matrix(BLOCK, &m, Material::VertexLit, &UNLIT);
+        }
+    };
+    let old = frame(&mut f, None, draw);
+    let new = frame(&mut f, Some(SCENE), draw);
+    let (mut moved, mut sum, mut worst) = (0, 0, 0);
+    let (green, bg) = ([90, 140, 70], [BG.r, BG.g, BG.b]);
+    for (a, b) in old.as_chunks::<4>().0.iter().zip(new.as_chunks::<4>().0) {
+        let by = (0..3).map(|c| a[c].abs_diff(b[c])).max().unwrap_or(0);
+        if by > 1 {
+            assert!(a[..3] != green && a[..3] != bg, "an inside moved: {a:?}");
+            moved += 1;
+            sum += u32::from(by);
+            worst = worst.max(by);
+            // Light's average is never the darker one.
+            assert!((0..3).all(|c| b[c] + 1 >= a[c]), "{a:?} {b:?}");
+        }
+    }
+    println!(
+        "{:.2}% of the pixels, by {:.1} on average, {worst} at most",
+        moved as f32 * 100.0 / (W * H) as f32,
+        sum as f32 / moved as f32
+    );
+    assert!(moved > 1000 && worst < 40);
+}
+
+/// Blob and planar shadows are blended by the GPU, whose sum is now one of
+/// light: their strength is translated so the darkening is what it was, to
+/// 5/255 over dark, middling and bright floors.
+#[test]
+fn blob_and_planar_shadows_keep_their_strength_in_a_linear_scene() {
+    let _g = gpu();
+    let Some(mut f) = fixture("linear-shadows") else {
+        return;
+    };
+    let flat = |y: f32, s: f32| {
+        Mat34::from_rotation_scale_translation(
+            Vec3::new(std::f32::consts::FRAC_PI_2, 0.0, 0.0),
+            Vec3::new(s, s, s),
+            Vec3::new(0.0, y, 0.0),
+        )
+    };
+    for floor in [
+        Color::rgb(60, 60, 60),
+        Color::rgb(90, 140, 70),
+        Color::rgb(180, 170, 150),
+        Color::rgb(245, 245, 245),
+    ] {
+        f.r.upload_mesh(BLOCK, quad(floor, false));
+        for (tier, shadow) in [
+            (ShadowTier::Blob, ShadowCast::Blob { radius: 0.8 }),
+            (ShadowTier::Planar, ShadowCast::Mesh),
+        ] {
+            let draw = |shadow: ShadowCast| {
+                move |r: &mut PcRenderer| {
+                    r.set_post(Some(&PostSettings::DEFAULT));
+                    r.set_camera(&Camera3 {
+                        eye: Vec3::new(0.0, 3.0, -4.0),
+                        target: Vec3::ZERO,
+                        ..Camera3::DEFAULT
+                    });
+                    r.set_shadows(Some(&ShadowSettings {
+                        tier_max: tier,
+                        ..ShadowSettings::default()
+                    }));
+                    r.set_shadow_receivers(&[ShadowPlane::ground(0.0)]);
+                    r.draw_model_matrix(BLOCK, &flat(0.0, 6.0), Material::VertexLit, &UNLIT);
+                    let caster = ModelParams { shadow, ..UNLIT };
+                    r.draw_model_matrix(BLOCK, &flat(1.0, 0.6), Material::VertexLit, &caster);
+                }
+            };
+            let bare = frame(&mut f, None, draw(ShadowCast::None));
+            let old = frame(&mut f, None, draw(shadow));
+            let new = frame(&mut f, Some(SCENE), draw(shadow));
+            assert!(far(&bare, &old, 8) > 200, "{tier:?}: a shadow shows");
+            let worst = old.iter().zip(&new).map(|(a, b)| a.abs_diff(*b)).max();
+            println!("{tier:?} over {floor:?}: {worst:?}");
+            assert!(worst <= Some(5), "{tier:?} over {floor:?}: {worst:?}");
+        }
     }
 }
 
@@ -721,6 +1068,160 @@ fn shadows_keep_their_curve() {
             }
         }
     }
+}
+
+/// A textured billboard whose empty texels are cut out blends the others:
+/// alpha 180 of (255, 210, 63) over the background is (219, 180, 59).
+#[test]
+fn a_cut_out_billboard_blends_in_linear_light() {
+    let _g = gpu();
+    let Some(mut f) = fixture("cutout") else {
+        return;
+    };
+    // The left half empty.
+    let texels: Vec<u8> = (0..64)
+        .flat_map(|i| [255, 210, 63, if i % 8 < 4 { 0 } else { 180 }])
+        .collect();
+    f.r.upload_sprite(PANEL, 8, 8, &texels);
+    let want = lit::over(BG, Color::rgba(255, 210, 63, 180));
+    assert_near([want.r, want.g, want.b, 255], [219, 180, 59], 1, "by hand");
+    for w in ways() {
+        set_way(&mut f.r, w);
+        let buf = frame(&mut f, Some(SCENE), |r| {
+            r.set_post(w.post.then_some(&PostSettings::DEFAULT));
+            r.set_camera(&camera(H as f32));
+            r.draw_billboard(
+                PANEL,
+                Vec3::ZERO,
+                &BillboardParams {
+                    size: Vec2::new(1.5, 1.5),
+                    ..BillboardParams::DEFAULT
+                },
+            );
+        });
+        let half = px(&buf, W, 264, 135);
+        assert_near(half, [219, 180, 59], 1, &format!("{w:?}"));
+        let empty = px(&buf, W, 216, 135);
+        assert_near(empty, [BG.r, BG.g, BG.b], 1, &format!("empty, {w:?}"));
+    }
+}
+
+/// A translucent metal mirrors its surroundings (ADR 0069) under linear
+/// blending as it does without: the twins are kept with the reflection's
+/// code and without it.
+#[test]
+fn a_translucent_metal_keeps_its_reflection() {
+    let _g = gpu();
+    let Some(mut f) = fixture("mirror") else {
+        return;
+    };
+    let mirror = LinearLight {
+        ambient: Ambient::Flat(Vec3::new(0.3, 0.3, 0.4)),
+        reflection: Reflection {
+            sky: Vec3::new(0.2, 0.5, 1.0),
+            horizon: Vec3::new(0.9, 0.7, 0.5),
+            ground: Vec3::new(0.1, 0.05, 0.02),
+            strength: 1.0,
+        },
+        ..LinearLight::DEFAULT
+    };
+    let dull = LinearLight {
+        reflection: Reflection::OFF,
+        ..mirror
+    };
+    let metal = ModelParams {
+        gloss: 220,
+        metal: 255,
+        tint: Color::rgba(255, 255, 255, 254),
+        ..ModelParams::DEFAULT
+    };
+    // Leaning back, so it faces the sky.
+    let m = Mat34::from_rotation_scale_translation(
+        Vec3::new(0.5, 0.0, 0.0),
+        Vec3::new(2.0, 2.0, 2.0),
+        Vec3::ZERO,
+    );
+    let eye = camera(H as f32).eye;
+    let surface = lit::LinearSurface {
+        pos: Vec3::ZERO,
+        normal: m.transform_dir(Vec3::new(0.0, 0.0, -1.0)).normalized(),
+        albedo: lit::linear(Color::rgb(90, 140, 70)),
+        emissive: Vec3::ZERO,
+        gloss: 220.0 / 255.0,
+        metal: 1.0,
+    };
+    let shade = |l: &LinearLight| {
+        let scene = lit::LinearScene {
+            linear: l,
+            sun_dir: trino_core::DEFAULT_LIGHT.dir.normalized(),
+            locals: &[],
+            wetness: 0.0,
+            eye,
+        };
+        let c = lit::display(lit::shade_linear(&surface, &scene, 1.0));
+        [c.r, c.g, c.b]
+    };
+    let (shiny, flat) = (shade(&mirror), shade(&dull));
+    assert!(
+        shiny[2].abs_diff(flat[2]) > 20,
+        "{shiny:?} against {flat:?}"
+    );
+    for w in ways() {
+        set_way(&mut f.r, w);
+        for blend in [Some(LinearBlend::ALL), None] {
+            // On, off and on: neither set of twins stands in for the other.
+            for (light, want) in [(&mirror, shiny), (&dull, flat), (&mirror, shiny)] {
+                let buf = frame(&mut f, blend, |r| {
+                    r.set_post(w.post.then_some(&PostSettings::DEFAULT));
+                    r.set_camera(&camera(H as f32));
+                    r.set_light(&trino_core::DEFAULT_LIGHT);
+                    r.set_linear_light(Some(light));
+                    r.draw_model_matrix(BLOCK, &m, Material::VertexLit, &metal);
+                });
+                let what = format!("{blend:?}, {w:?}");
+                assert_near(px(&buf, W, 240, 135), want, 3, &what);
+            }
+        }
+    }
+}
+
+/// The copy route keeps one target per size: a scaled scene, the picture
+/// and a camera's texture in one frame make three, once, and give them
+/// back when no frame needs them.
+#[test]
+fn copy_targets_are_made_once_for_each_size() {
+    let _g = gpu();
+    let Some(mut f) = fixture("copy-targets") else {
+        return;
+    };
+    let target = RenderTarget::new("targets/linear-blend-small", 200, 100);
+    set_way(
+        &mut f.r,
+        Way {
+            copies: true,
+            scale: 0.5,
+            ..PLAIN
+        },
+    );
+    let draw = |r: &mut PcRenderer| {
+        assert!(r.begin_target(&target, BG));
+        r.fill_rect(Rect::new(10.0, 10.0, 40.0, 40.0), WARM);
+        r.end_target();
+        r.set_camera(&camera(H as f32));
+        r.draw_model_matrix(QUAD, &at(0.0, 0.0, 0.0), Material::VertexLit, &UNLIT);
+        r.fill_rect(Rect::new(10.0, 10.0, 40.0, 40.0), WARM);
+    };
+    for k in 0..10 {
+        frame(&mut f, Some(LinearBlend::ALL), draw);
+        assert_eq!(f.r.linear_blend_targets_made(), 3, "frame {k}");
+    }
+    // A scaled size is even.
+    let texels = W * H + (W / 2) * (H / 2 - 1) + 200 * 100;
+    assert_eq!(f.r.linear_blend_bytes(), Some(u64::from(texels * 4)));
+    for _ in 0..40 {
+        frame(&mut f, None, draw);
+    }
+    assert_eq!(f.r.linear_blend_bytes(), Some(0), "given back");
 }
 
 /// Water, lit and linear-lit translucent draws and cut-out billboards: the
@@ -862,8 +1363,36 @@ fn off_is_the_old_frame_and_builds_nothing() {
     f.r.set_linear_blend_copies(true);
     frame(&mut f, Some(LinearBlend::ALL), |r| card(r, font, H));
     assert_eq!(f.r.linear_blend_bytes(), Some(u64::from(W * H * 4)));
-    // It is cleared at `begin_frame`.
     assert!(frame(&mut f, None, |r| card(r, font, H)) == old);
+}
+
+/// `begin_frame` turns it off: a frame that never calls
+/// `set_linear_blend` after one that did is the old frame.
+#[test]
+fn a_new_frame_starts_without_it() {
+    let _g = gpu();
+    let Some(mut f) = fixture("cleared") else {
+        return;
+    };
+    f.r.upload_sprite(SpriteId(FILL), 4, 4, &[255; 64]);
+    let font = f.font;
+    for post in [false, true] {
+        let silent = |r: &mut PcRenderer| {
+            r.begin_frame(BG);
+            r.set_post(post.then_some(&PostSettings::DEFAULT));
+            card(r, font, H);
+            r.end_frame();
+            r.read_offscreen()
+        };
+        let old = silent(&mut f.r);
+        let on = frame(&mut f, Some(LinearBlend::ALL), |r| {
+            r.set_post(post.then_some(&PostSettings::DEFAULT));
+            card(r, font, H);
+        });
+        assert!(on != old);
+        assert!(silent(&mut f.r) == old, "post {post}");
+        assert_eq!(f.r.frame_times().linear_blend_passes, 0);
+    }
 }
 
 /// The console profiles have no such blender: the call changes nothing.
@@ -896,7 +1425,7 @@ fn the_reference_gives_the_hand_made_numbers() {
 }
 
 /// What a full-screen panel costs at 1080p, by route: a measurement for
-/// ADR 0068 §8, not a gate. Blocks of the two frames alternate, so a drift
+/// ADR 0068, not a gate. Blocks of the two frames alternate, so a drift
 /// falls on both; the cost is the median of the paired differences.
 ///
 /// ```sh
@@ -909,8 +1438,10 @@ fn linear_blend_cost_at_1080p() {
     let _g = gpu();
     const BLOCK_FRAMES: usize = 20;
     const PAIRS: usize = 15;
-    // `TRINO_BENCH_SCALE=4`: 16 times the pixels, the times divided back,
-    // so the GPU's part stands out of a busy machine's noise.
+    // `TRINO_BENCH_SCALE=4`: 16 times the pixels, and the GPU's part (what
+    // is waited for after the frame is submitted) divided back, so it
+    // stands out of a busy machine's noise. The CPU's part is per frame at
+    // any scale. An integrated GPU needs no scale (1, the default).
     let k: u32 = std::env::var("TRINO_BENCH_SCALE")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -931,79 +1462,124 @@ fn linear_blend_cost_at_1080p() {
     let (Some(mut viewed), Some(mut plain)) = (make(false), make(true)) else {
         return;
     };
-    let draw = |r: &mut PcRenderer, blend: bool, panels: u32, post: bool| {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Post {
+        Off,
+        On,
+        /// With a shadow map, occlusion and an atmosphere over the scene.
+        Effects,
+    }
+    // Milliseconds: the CPU's, then the GPU's after it.
+    let draw = |r: &mut PcRenderer, blend: bool, panels: u32, post: Post| {
+        let t = std::time::Instant::now();
         r.begin_frame(BG);
         r.set_camera(&camera(h as f32));
-        if post {
+        if post != Post::Off {
             r.set_post(Some(&PostSettings {
                 exposure: 0.5,
                 ..PostSettings::DEFAULT
             }));
+        }
+        if post == Post::Effects {
+            r.set_shadows(Some(&ShadowSettings::default()));
+            r.set_ambient_occlusion(Some(&AmbientOcclusion::DEFAULT));
+            r.set_atmosphere(Some(&Atmosphere::DUSK));
         }
         r.set_linear_blend(blend.then_some(&LinearBlend::ALL));
         for _ in 0..panels {
             r.fill_rect(Rect::new(0.0, 0.0, w as f32, h as f32), WARM);
         }
         // Under post, a 3D draw after them puts the panels in the HDR scene.
-        r.draw_model_matrix(QUAD, &at(0.0, 0.0, 0.0), Material::VertexLit, &UNLIT);
+        let caster = ModelParams {
+            shadow: ShadowCast::Mesh,
+            ..UNLIT
+        };
+        r.draw_model_matrix(QUAD, &at(0.0, 0.0, 0.0), Material::VertexLit, &caster);
         r.end_frame();
+        let cpu = t.elapsed().as_secs_f64() * 1000.0;
         r.wait_gpu();
+        (cpu, t.elapsed().as_secs_f64() * 1000.0 - cpu)
     };
+    // A frame's whole time at 1080p, and the CPU's part of it.
     let block = |r: &mut PcRenderer, blend, panels, post| {
-        let t = std::time::Instant::now();
+        let (mut cpu, mut gpu) = (0.0, 0.0);
         for _ in 0..BLOCK_FRAMES {
-            draw(r, blend, panels, post);
+            let (c, g) = draw(r, blend, panels, post);
+            cpu += c / BLOCK_FRAMES as f64;
+            gpu += g / (BLOCK_FRAMES as u32 * k * k) as f64;
         }
-        t.elapsed().as_secs_f64() * 1000.0 / (BLOCK_FRAMES as u32 * k * k) as f64
+        (cpu + gpu, cpu)
     };
     let mut table = format!(
         "{}\n\n| MSAA | Post | Panels | encoded ms | view: added ms | copy: added ms | \
-         off frame, targets viewable: added ms | extra MB, view / copy |\n\
-         |---|---|---|---|---|---|---|---|\n",
+         of it CPU, view / copy | off frame, targets viewable: added ms | \
+         extra MB, view / copy | copies a frame, view / copy |\n\
+         |---|---|---|---|---|---|---|---|---|---|\n",
         viewed.adapter_info()
     );
     for r in [&mut viewed, &mut plain] {
         r.upload_mesh(QUAD, quad(WARM, false));
         // The first frame under it builds its pipelines.
-        draw(r, false, 1, false);
+        draw(r, false, 1, Post::Off);
         let t = std::time::Instant::now();
-        draw(r, false, 1, false);
+        draw(r, false, 1, Post::Off);
         let settled = t.elapsed();
         let t = std::time::Instant::now();
-        draw(r, true, 1, false);
+        draw(r, true, 1, Post::Off);
         println!(
             "first linear frame {:?} (a frame: {settled:?})",
             t.elapsed()
         );
     }
-    for (msaa, post) in [(false, false), (true, false), (true, true)] {
+    for (msaa, post) in [
+        (false, Post::Off),
+        (true, Post::Off),
+        (false, Post::On),
+        (true, Post::On),
+        (true, Post::Effects),
+    ] {
         for panels in [1, 8] {
             for r in [&mut viewed, &mut plain] {
                 r.set_msaa(msaa);
                 block(r, false, panels, post);
                 block(r, true, panels, post);
             }
+            let copies = [&viewed, &plain].map(|r| r.frame_times().linear_blend_copies);
             let (mut base, mut view, mut copy, mut off) = (vec![], vec![], vec![], vec![]);
+            let (mut view_cpu, mut copy_cpu) = (vec![], vec![]);
             for _ in 0..PAIRS {
                 let a = block(&mut viewed, false, panels, post);
-                view.push(block(&mut viewed, true, panels, post) - a);
+                let v = block(&mut viewed, true, panels, post);
                 let b = block(&mut plain, false, panels, post);
-                copy.push(block(&mut plain, true, panels, post) - b);
-                base.push(b);
-                off.push(a - b);
+                let c = block(&mut plain, true, panels, post);
+                view.push(v.0 - a.0);
+                view_cpu.push(v.1 - a.1);
+                copy.push(c.0 - b.0);
+                copy_cpu.push(c.1 - b.1);
+                base.push(b.0);
+                off.push(a.0 - b.0);
             }
             let mb =
                 |r: &PcRenderer| r.linear_blend_bytes().unwrap_or(0) as f64 / 1e6 / (k * k) as f64;
             table += &format!(
-                "| {} | {} | {panels} | {:.3} | {:+.3} | {:+.3} | {:+.3} | {:.1} / {:.1} |\n",
+                "| {} | {} | {panels} | {:.3} | {:+.3} | {:+.3} | {:+.3} / {:+.3} | {:+.3} | \
+                 {:.1} / {:.1} | {} / {} |\n",
                 if msaa { "4×" } else { "off" },
-                if post { "on" } else { "off" },
+                match post {
+                    Post::Off => "off",
+                    Post::On => "on",
+                    Post::Effects => "on, with effects",
+                },
                 median(&mut base),
                 median(&mut view),
                 median(&mut copy),
+                median(&mut view_cpu),
+                median(&mut copy_cpu),
                 median(&mut off),
                 mb(&viewed),
                 mb(&plain),
+                copies[0],
+                copies[1],
             );
         }
     }

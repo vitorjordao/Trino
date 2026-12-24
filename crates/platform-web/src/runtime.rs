@@ -413,9 +413,19 @@ impl WebHost {
     /// fetched from beside it when loaded.
     pub async fn load_pack(&mut self, url: &str) -> Result<LoadReport, String> {
         let bytes = fetch(url).await?;
-        self.platform.groups.set_pack_url(url);
+        self.set_groups_beside(url);
         self.load_pack_bytes(&bytes)
             .map_err(|e| format!("{url}: {e}"))
+    }
+
+    /// Fetch the groups' bundles from beside the pack at `url` from now on
+    /// ([`WebHost::load_pack`] sets it to the pack's own). Returns the one
+    /// before.
+    pub fn set_groups_beside(&mut self, url: &str) -> Option<String> {
+        let bundles = &mut self.platform.groups.bundles;
+        let before = bundles.pack_url().map(String::from);
+        bundles.set_pack_url(url);
+        before
     }
 
     /// The asset groups' frame (issue #56): free what the game unloaded,
@@ -778,8 +788,18 @@ impl WebHost {
 
 /// Fetch `url`'s bytes.
 pub async fn fetch(url: &str) -> Result<Vec<u8>, String> {
+    fetch_with(url, false).await
+}
+
+/// [`fetch`]; `fresh` asks the server even when the browser kept an answer
+/// (and keeps the new one).
+pub(crate) async fn fetch_with(url: &str, fresh: bool) -> Result<Vec<u8>, String> {
     let window = web_sys::window().ok_or("no window")?;
-    let resp = wasm_bindgen_futures::JsFuture::from(window.fetch_with_str(url))
+    let init = web_sys::RequestInit::new();
+    if fresh {
+        init.set_cache(web_sys::RequestCache::Reload);
+    }
+    let resp = wasm_bindgen_futures::JsFuture::from(window.fetch_with_str_and_init(url, &init))
         .await
         .map_err(|e| format!("{url}: {e:?}"))?;
     let resp: web_sys::Response = resp.dyn_into().map_err(|_| format!("{url}: no response"))?;

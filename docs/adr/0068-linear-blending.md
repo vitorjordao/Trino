@@ -69,42 +69,87 @@ The view is the default. The copy is what's left where the view can't exist:
 
 - **WebGL2** can't view a texture in another format (`DownlevelFlags::VIEW_FORMATS`). A refusal in
   `Caps` was the alternative; the copy gives the same numbers there, so `Caps::linear_blend` is
-  true on every Web backend and a game has one look to tune. The target is an `Rgba8UnormSrgb`.
-- **The post stack's scene** is an `Rgba16Float` of *encoded* values that pass 1, with no sRGB
-  twin. Making it linear for good would change what every post frame's encoded draws give, so it
-  stays and the run goes through a linear `Rgba16Float`.
+  true on every Web backend and a game has one look to tune. The target is an `Rgba8UnormSrgb`,
+  one per size a frame uses (a scaled scene, the picture, a camera's texture), given back after 30
+  frames without use.
+- **2D or text in linear light under the last 3D draw of a post frame whose `scene` is off.** That
+  scene holds encoded values in an `Rgba16Float`, which has no sRGB twin. Turn `scene` on too, or
+  draw the HUD after the 3D: neither copies.
 
 `TRINO_LINEAR_BLEND=copy` makes a desktop renderer behave as WebGL2 does.
 
-### 4. A pass per run
+### 4. With the post stack, `scene` makes the whole scene linear
+
+The post stack's scene is a float target, so it can hold linear light itself. The first version
+kept encoded values in it and copied each run in and out; on an integrated GPU with 4× MSAA that
+cost 25 ms a frame with one panel and 55 with eight (below), in the frames that have the most
+translucent 3D. So where `scene` was asked for by any 3D draw of the screen, the float scene holds
+**linear light from its clear to the composite**: every draw into it, opaque ones too, goes
+through a twin that decodes its result; the blender mixes with no copy and no extra pass; the post
+stack reads linear light and encodes once, at the end. It needs no texture view, so WebGL2 does the
+same. A frame that doesn't ask keeps the encoded scene, byte for byte.
+
+- **`ui` and `text` turned off, drawn under the 3D: they enter the scene's space.** The
+  alternative, holding them back until after the tonemap, would take them out of the exposure and
+  the bloom and draw them over the 3D that covers them. What is drawn after the frame's last 3D
+  draw is not in the scene: it goes on the finished 8-bit picture and each class keeps its own
+  switch. That is where a HUD belongs already.
+- **One space a scene.** Turning `scene` on or off between draws of a post frame doesn't split it:
+  asked anywhere, it is the whole 3D's.
+- **Antialiased edges average light, the opaque ones too.** The resolve is the hardware's mean of
+  four samples, now of linear values. White over black at one, two and three samples of four is
+  137, 188 and 225; it was 64, 128 and 191. The inside of every surface is what it was. That is
+  the coverage a display shows, but thin bright lines over dark ground read bolder and dark lines
+  over bright ones thinner, and an edge against a light far past white keeps its steps, since the
+  mean is taken before the tonemap (it was before, too). A render scale's upscale averages light
+  the same way. On a field of dark green leaves over a dark blue (480 × 270) 3.7 % of the pixels
+  move, by 20/255 on average and 25 at most, always to the lighter side; none is inside a leaf.
+- **The engine's own effects keep their picture.** Fog is in the shading, before the decode. The
+  shadow map's composite, the occlusion and the atmosphere were blends on encoded values; a
+  blender on linear ones can't do that sum, so their shaders read the scene and write the sum,
+  worked out on encoded values and decoded, into a second target of the scene's size (8 bytes
+  a pixel, 16.6 MB at 1080p, only in frames with one of the three). Exposure, tonemap,
+  bloom and the speed blur always worked on linear light: they skip the decode. Where the bloom
+  and the speed blur average neighbors before decoding, they still do, so a bright speck glows as
+  much. Opaque colors through all of them are within 1/255 of the encoded scene's, tested one by
+  one; the speed blur's streaks across an edge, within 4.
+- **Blob and planar shadows are the exception.** They are many small blended draws, and a pass
+  each to read the scene would cost more than they do. Their alpha is translated so the darkening
+  is exact on a middling floor (178); over floors from 60 to 245 it is within 5/255, the most on
+  the darkest.
+
+### 5. A pass per run
 
 A blender's space is the pass's, so consecutive draws in one space are a run, and each change
 splits the pass. Draw order is untouched. Draws that don't blend (opaque models) join the run
 they are in the middle of without being changed by it: opaque texels are written through the same
 curve and come out the same. **Group what blends in one space**: an interface alternating linear
 panels with encoded text pays a pass per change, and on the copy route two full-screen copies.
-`PcFrameTimes::{linear_blend_passes, linear_blend_copies}` count them.
+`PcFrameTimes::{linear_blend_passes, linear_blend_copies}` count them. A linear scene (§4) is one
+run whatever it holds.
 
-### 5. Post, dynamic resolution, MSAA, render targets
+### 6. Post, dynamic resolution, MSAA, render targets
 
 | | What happens |
 |---|---|
 | Post off | the picture itself, by its view |
-| Post on | 3D and what is under it: the float scene, by the copy, before the tonemap. The 2D after the last 3D draw: the finished picture, by the view. A panel on the HUD is the same with and without post |
-| Render scale, dynamic resolution | the scaled 3D target has the same views and holds the sum in its own pixels; the upscale stays on encoded values |
-| MSAA | each sample mixes in linear light. The clear and the resolve stay in encoded passes, so opaque edges are the ones they were |
+| Post on | 3D and what is under it: the float scene, linear for the whole frame (§4), before the tonemap. The 2D after the last 3D draw: the finished picture, by the view. A panel on the HUD is the same with and without post |
+| Render scale, dynamic resolution | the scaled 3D target has the same views and holds the sum in its own pixels; the upscale stays on encoded values, except of a linear scene (§4) |
+| MSAA | each sample mixes in linear light. Without post the clear and the resolve stay in encoded passes, so opaque edges are the ones they were; a linear scene's average light (§4) |
 | Render targets | as the screen: a panel in a mirror's picture has the panel's numbers |
-| Shadows, occlusion, atmosphere, fog, bloom, grading | their own curves, as before |
+| Shadows, occlusion, atmosphere, fog, bloom, grading | their own curves, as before; over a linear scene, §4 |
 
-### 6. The twins are written by a function, not by hand
+### 7. The twins are written by a function, not by hand
 
 Every pipeline that blends has a twin whose fragment decodes its result. `blend::twin` makes the
 WGSL from the original's (each fragment entry point becomes a function, called by an entry point
-that decodes), so a change to the shading can't reach one and miss the other. Pipelines are built
+that decodes), so a change to the shading can't reach one and miss the other. The
+linear-light tier's are kept twice, with its reflection's code and without
+([ADR 0069](0069-linear-environment-reflection.md)), as its own pipelines are. Pipelines are built
 when a frame first needs them and are not in `Renderer::precompile`'s list, like the linear-light
 tier's: draw one frame under it while the game loads.
 
-### 7. Scene files say it, TSCN does not
+### 8. Scene files say it, TSCN does not
 
 `environment.linear_blend: Some((scene: true, ui: true, text: true))` (`LinearBlendDef`): a class
 left out is off, an unknown name is an error, no version moves. `scene export` writes
@@ -113,40 +158,12 @@ none, as with `linear_light`.
 
 ## What it does not do
 
-- Texture filtering, MSAA resolves and the upscale's filter still average encoded values.
+- Texture filtering averages encoded values, and so do MSAA resolves and the upscale's filter
+  outside a linear scene.
 - An image whose encoded values are premultiplied isn't recognised; it is the bake's to divide.
-- Shadow composites and the 2D blobs keep the encoded blend their strengths were tuned on.
+- Outside a linear scene, shadows keep the encoded blend their strengths were tuned on.
 - The consoles: a panel tuned in linear light needs its own alpha there.
 
 ## Measured
 
-`linear_blend_cost_at_1080p` with `TRINO_BENCH_SCALE=4`: 7680 × 4320, times divided by 16, so per
-1080p frame. Radeon RX 7800 XT (Vulkan, RADV) on a busy machine; medians of 15 alternating pairs
-of 20 frames; each panel is a full-screen translucent rectangle.
-
-| MSAA | Post | Panels | Encoded frame, ms | View adds, ms | Copy adds, ms | Extra memory, view / copy |
-|---|---|---|---|---|---|---|
-| off | off | 1 | 0.084 | +0.012 | +0.046 | 0 / 8.3 MB |
-| off | off | 8 | 0.329 | +0.002 | +0.028 | 0 / 8.3 MB |
-| 4× | off | 1 | 0.142 | −0.008 | +0.418 | 0 / 41.5 MB |
-| 4× | off | 8 | 0.305 | +0.015 | +0.236 | 0 / 41.5 MB |
-| 4× | on (float scene) | 1 | 0.237 | copies: +0.321 | +0.322 | 66.4 / 107.8 MB |
-| 4× | on (float scene) | 8 | 0.343 | copies: +0.256 | +0.232 | 66.4 / 107.8 MB |
-
-- **View against copy:** the view is free within the noise (0.02 ms); the copy is mostly the
-  multisampled one, sample by sample. That decides §3. WebGL2 has no MSAA here, so it pays the
-  first two rows' copy. (The memory of the last rows' copy column still counts the target of the
-  rows before.)
-- **Off:** the same frame on targets that can be viewed as sRGB and on ones that can't differs by
-  −0.007 to +0.006 ms in five of the six rows and by −0.039 in the other: creating them viewable
-  costs nothing here.
-- **First use:** the first frame that blends in linear light took 38 to 42 ms, building its
-  pipelines (a settled frame of that bench: 0.8 ms). Draw one while the game loads.
-- **Numbers:** every kind of draw of §1 within 1/255 of the row above over 34 combinations of
-  route, T&L path, MSAA, post, render scale and dynamic resolution. Opaque pixels don't move;
-  under the post stack, where they go through half floats and back, by 1/255 at most.
-- **Browsers:** Chromium (WebGL2 and WebGPU), Firefox and WebKit read the same four numbers back
-  in CI, on their own route each.
-- **Not measured:** an integrated GPU, which #238 asks for, and a phone. The machine this was
-  written on has none. `linear_blend_cost_at_1080p` is there to run on one; expect the copy to
-  weigh more, since it is bandwidth.
+MEASURED

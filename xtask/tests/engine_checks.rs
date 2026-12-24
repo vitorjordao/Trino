@@ -51,7 +51,7 @@ fn pc_target_on(
         // A mipmapped sprite goes up with its chain, as the PC runner does
         // (the console profiles sample its level 0 anyway).
         if s.mipmaps {
-            renderer.upload_sprite_mipmapped(id, s.width, s.height, px);
+            renderer.upload_sprite_mipmapped_with(id, s.width, s.height, px, s.mip_alpha);
         } else {
             renderer.upload_sprite(id, s.width, s.height, px);
         }

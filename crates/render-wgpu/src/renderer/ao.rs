@@ -129,6 +129,30 @@ struct Targets {
     from_tmp: wgpu::BindGroup,
 }
 
+/// `ao.wgsl` for the depth it reads.
+pub(crate) fn wgsl(multisampled: bool, webgl2: bool) -> String {
+    let source = include_str!("ao.wgsl");
+    if multisampled {
+        source.replace("texture_depth_2d", "texture_depth_multisampled_2d")
+    } else if webgl2 {
+        super::depth_as_float(source)
+    } else {
+        source.to_string()
+    }
+}
+
+/// [`wgsl`] with the composites over a scene of linear light (`blend.rs`).
+pub(crate) fn over_wgsl(multisampled: bool, webgl2: bool) -> String {
+    use super::blend::Sum;
+    super::blend::over_wgsl(
+        &wgsl(multisampled, webgl2),
+        &[
+            ("fs_apply", "fs_over_apply", Sum::Multiply),
+            ("fs_apply", "fs_over_mask", Sum::Replace),
+        ],
+    )
+}
+
 pub(super) struct AoPass {
     bgl: wgpu::BindGroupLayout,
     /// WebGL2's nearest sampler for the depth (`super::depth_as_float`).
@@ -140,6 +164,10 @@ pub(super) struct AoPass {
     apply: wgpu::RenderPipeline,
     mask: wgpu::RenderPipeline,
     targets: Option<Targets>,
+    /// The depth's kind ([`wgsl`]), and `apply` and `mask` over a scene of
+    /// linear light, built with the first one.
+    kind: (bool, bool),
+    over: Option<[super::blend::Over; 2]>,
 }
 
 impl AoPass {
@@ -151,18 +179,7 @@ impl AoPass {
         multisampled: bool,
         webgl2: bool,
     ) -> AoPass {
-        let source = include_str!("ao.wgsl");
-        let source = if multisampled {
-            source.replace("texture_depth_2d", "texture_depth_multisampled_2d")
-        } else if webgl2 {
-            super::depth_as_float(source)
-        } else {
-            source.to_string()
-        };
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("trino-ao"),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
-        });
+        let shader = super::blend::module(device, "trino-ao", wgsl(multisampled, webgl2));
         let mut entries = vec![
             wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -266,6 +283,8 @@ impl AoPass {
             mask: pipeline("trino-ao-mask", "fs_apply", color_format, None),
             bgl,
             targets: None,
+            kind: (multisampled, webgl2),
+            over: None,
         }
     }
 
@@ -348,7 +367,9 @@ impl AoPass {
 
     /// Record the passes: occlusion from `depth`, the two blurs, then the
     /// composite into `color` (multiplied, or replaced by the mask).
-    /// Returns the bytes uploaded.
+    /// `under`: the scene holds linear light; read there, the composite
+    /// writes `color` whole. Returns the bytes uploaded.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn encode(
         &mut self,
         device: &wgpu::Device,
@@ -356,6 +377,7 @@ impl AoPass {
         encoder: &mut wgpu::CommandEncoder,
         depth: &wgpu::TextureView,
         color: &wgpu::TextureView,
+        under: Option<&wgpu::TextureView>,
         params: &AoUniform,
     ) -> u32 {
         let ao_size = params.ao_size();
@@ -393,6 +415,17 @@ impl AoPass {
         run(encoder, &self.ao, &t.from_tmp, &t.raw, clear);
         run(encoder, &self.blur_h, &t.from_raw, &t.tmp, clear);
         run(encoder, &self.blur_v, &t.from_tmp, &t.raw, clear);
+        if let Some(from) = under {
+            let over = self.over.get_or_insert_with(|| {
+                let source = over_wgsl(self.kind.0, self.kind.1);
+                let shader = super::blend::module(device, "trino-ao (linear scene)", source);
+                ["fs_over_apply", "fs_over_mask"]
+                    .map(|fs| super::blend::Over::new(device, &shader, fs, &self.bgl))
+            });
+            let views = (from, color);
+            over[params.mask as usize].encode(device, encoder, &t.from_raw, views, params.size);
+            return bytes.len() as u32;
+        }
         let composite = if params.mask { &self.mask } else { &self.apply };
         let load = (wgpu::LoadOp::Load, params.size);
         run(encoder, composite, &t.from_raw, color, load);

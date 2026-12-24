@@ -543,6 +543,37 @@ pub struct LinearLightDef {
     /// How much of the sun its shadow takes, 0 to 1.
     #[serde(default = "one")]
     pub shadow_strength: f32,
+    /// How strongly surfaces mirror their surroundings
+    /// ([`trino_core::lit::Reflection`]). 0, the default, is off and is not
+    /// written.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub reflection: f32,
+    /// What they mirror. Not written while it is the ambient.
+    #[serde(default, skip_serializing_if = "LinearSurroundingsDef::is_ambient")]
+    pub surroundings: LinearSurroundingsDef,
+}
+
+/// The surroundings a [`LinearLightDef`]'s surfaces mirror.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+pub enum LinearSurroundingsDef {
+    /// The ambient's colors, up, across and down.
+    #[default]
+    Ambient,
+    /// Three colors, from above, from the horizon and from below, times
+    /// `intensity`.
+    Gradient {
+        sky: [u8; 3],
+        horizon: [u8; 3],
+        ground: [u8; 3],
+        #[serde(default = "one")]
+        intensity: f32,
+    },
+}
+
+impl LinearSurroundingsDef {
+    fn is_ambient(&self) -> bool {
+        *self == LinearSurroundingsDef::Ambient
+    }
 }
 
 /// Which draws of a scene blend in linear light
@@ -602,6 +633,8 @@ impl Default for LinearLightDef {
             falloff: LocalFalloffDef::Smooth,
             diffuse: 1.0,
             shadow_strength: 1.0,
+            reflection: 0.0,
+            surroundings: LinearSurroundingsDef::Ambient,
         }
     }
 }
@@ -614,7 +647,7 @@ impl LinearLightDef {
         let positive = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
         let rgb = |c: [u8; 3]| lit::linear(trino_core::Color::rgb(c[0], c[1], c[2]));
         let base = lit::LinearLight::from_light(light);
-        lit::LinearLight {
+        let mut out = lit::LinearLight {
             sun: match self.sun {
                 Some(s) => lit::linear(light.color) * positive(s),
                 None => base.sun,
@@ -644,7 +677,32 @@ impl LinearLightDef {
             },
             diffuse: positive(self.diffuse),
             shadow_strength: positive(self.shadow_strength).min(1.0),
+            reflection: lit::Reflection::OFF,
+        };
+        let strength = positive(self.reflection);
+        if strength > 0.0 {
+            out.reflection = match self.surroundings {
+                LinearSurroundingsDef::Ambient => lit::Reflection {
+                    strength,
+                    ..lit::Reflection::from_ambient(&out.ambient)
+                },
+                LinearSurroundingsDef::Gradient {
+                    sky,
+                    horizon,
+                    ground,
+                    intensity,
+                } => {
+                    let k = positive(intensity);
+                    lit::Reflection {
+                        sky: rgb(sky) * k,
+                        horizon: rgb(horizon) * k,
+                        ground: rgb(ground) * k,
+                        strength,
+                    }
+                }
+            };
         }
+        out
     }
 }
 

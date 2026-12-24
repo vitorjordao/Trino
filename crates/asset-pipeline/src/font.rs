@@ -123,6 +123,7 @@ impl FontDecl {
     fn sprite(&self) -> crate::manifest::SpriteDecl {
         crate::manifest::SpriteDecl {
             mipmaps: false,
+            mip_alpha: None,
             file: self.file.clone(),
             formats: self.formats.clone(),
             quality: self.quality.clone(),

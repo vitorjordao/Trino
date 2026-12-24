@@ -130,12 +130,23 @@ pub fn to_rust_graded(
     // PC and the Web run it; the consoles ignore it).
     let linear = match env.core_linear_light() {
         Some(l) => format!(
-            "Some(LinearLight {{\n    sun: {},\n    ambient: {},\n    falloff: LocalFalloff::{:?},\n    diffuse: {},\n    shadow_strength: {},\n}})",
+            "Some(LinearLight {{\n    sun: {},\n    ambient: {},\n    falloff: LocalFalloff::{:?},\n    diffuse: {},\n    shadow_strength: {},\n{}}})",
             vec3(l.sun),
             linear_ambient(&l.ambient),
             l.falloff,
             f(l.diffuse),
-            f(l.shadow_strength)
+            f(l.shadow_strength),
+            // What the surfaces mirror, only when they do.
+            match l.reflection {
+                m if m.is_on() => format!(
+                    "    reflection: trino_core::lit::Reflection {{\n        sky: {},\n        horizon: {},\n        ground: {},\n        strength: {},\n    }},\n",
+                    vec3(m.sky),
+                    vec3(m.horizon),
+                    vec3(m.ground),
+                    f(m.strength)
+                ),
+                _ => "    ..LinearLight::DEFAULT\n".into(),
+            }
         ),
         None => "None".into(),
     };

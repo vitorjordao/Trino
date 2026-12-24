@@ -80,6 +80,9 @@ In order, slot 0 then 1 then 2, each over the result so far (`layers::layer_over
   darkens — dirt, wear, color variation.
 - **Multiply** (`× (1 + (t − 1)·w)`): white changes nothing — grime, oil, shade.
 
+A texture with a height in its alpha and `mipmaps = true` also needs `mip_alpha = "data"`, or its
+low texels fade out of the smaller levels (ADR 0043 §1, #239).
+
 The base's height is its luma. Weight and scale NaNs fall back to zero and one (`shade`'s tests).
 
 ### 3. Untiling: the same texture, turned and scaled

@@ -62,6 +62,8 @@ web-sys = { workspace = true, features = [
     "ResizeObserverEntry",
     "ResizeObserverSize",
     "Screen",
+    "RequestCache",
+    "RequestInit",
     "Response",
     "StereoPannerNode",
     "Storage",

@@ -348,12 +348,26 @@ shipping a 3D game first**, then by cost:
 | Item | Evidence |
 |---|---|
 | `Renderer::set_linear_blend` (`LinearBlend`: 3D, 2D, text), `lit::{over, add, over_premultiplied, straight}` | `core/tests/linear_blend.rs`: sums worked out by hand |
-| sRGB view or copy; post, render scale, MSAA, render targets, both T&L paths | `platform-pc/tests/linear_blend.rs`: the same numbers within 1/255 in every combination; without the call, the old frame and nothing built |
+| Post stack: the float scene holds linear light under `scene`, no copies; shadow map, occlusion, atmosphere, fog, bloom and the rest keep their picture | same file: `linear_blend_copies` is 0, each effect within 1/255, multisampled edges by hand |
+| sRGB view or copy; render scale, MSAA, render targets, both T&L paths | `platform-pc/tests/linear_blend.rs`: the same numbers within 1/255 in every combination; without the call, the old frame and nothing built |
 | Browsers | `apps/web`: the `linear blend` frame read back and probed on WebGL2 and WebGPU |
 | Scenes `linear_blend`, codegen, scene settings › Linear Light | `scene/tests/linear_light.rs`, `editor/src/ui_tests.rs` |
 
-Not done: linear texture filtering and resolves, the frame cost on an integrated GPU and on a
-phone, the twins in `Renderer::precompile`.
+Not done: linear texture filtering, resolves in linear light without the post stack, the frame
+cost of the linear scene on an integrated GPU and on a phone, the twins in `Renderer::precompile`.
+
+---
+
+## Done — the linear-light tier mirrors its surroundings (2026-12-24, branch `feat/linear-environment-reflection`, GitHub #237, ADR 0069)
+
+| Item | Evidence |
+|---|---|
+| `LinearLight::reflection`, `trino_core::reflection` (three colors by height, a fit to the GGX lobe) | `core/tests/reflection.rs`: by hand, and against the integral |
+| Both T&L paths; strength 0 is the old frame byte for byte | `platform-pc/tests/linear_light.rs` |
+| Scenes `reflection` and `surroundings`, codegen, scene settings › Linear Light | `scene/tests/linear_light.rs`, `editor/src/ui_tests.rs` |
+
+Not done: cube maps and reflection probes, occlusion of the reflection, the source's sky colors
+in the Unity export.
 
 ---
 
@@ -366,7 +380,7 @@ phone, the twins in `Renderer::precompile`.
 | `Tonemap::Neutral` (Khronos PBR Neutral) | `core/src/post.rs`'s table; `platform-pc/tests/post.rs` holds the shader to the core |
 | Scenes `linear_light` and `unshadowed`, codegen, scene settings › Linear Light | `scene/tests/linear_light.rs`, `editor/src/ui_tests.rs` |
 
-Not done: more than eight lamps (designed in ADR 0067), PBR specular and reflection probes,
+Not done: more than eight lamps (designed in ADR 0067), PBR specular, reflection probes,
 a bake of the difference for the consoles, the frame cost on an integrated GPU and on a phone.
 
 ---

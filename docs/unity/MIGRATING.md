@@ -48,7 +48,7 @@ code translates, and how far the result is from the original.
 | Animator Controllers | `assets/anim/*.anim.ron` graphs | **By hand** |
 | Humanoid clips | Clips of the model's own skeleton | The Unity export samples every bone (step 3.2); into the model's clips is **not yet** in `unity import` (clips and skinned meshes come in a second part of [#173](https://github.com/vitorjordao/Trino/issues/173)) |
 | Bones moved from code, arm IK | Foot IK only | **Not yet** ([#179](https://github.com/vitorjordao/Trino/issues/179)) |
-| URP Lit / Unlit materials | `*.material.ron` | **Today**, lit per vertex; per pixel in linear light on the PC and the Web with `linear_light` (ADR 0067), diffuse only |
+| URP Lit / Unlit materials | `*.material.ron` | **Today**, lit per vertex; per pixel in linear light on the PC and the Web with `linear_light` (ADR 0067), diffuse plus a mirrored three-color sky (ADR 0069) |
 | Custom shaders, Shader Graph | Material fields, or baked textures | **By hand**, case by case (step 3.5) |
 | Baked lighting, light probes | None | Redo with vertex colors, or keep the look real time |
 | Point and spot lights in scenes | `set_local_lights` from code | Scene component and spots are **not yet** ([#176](https://github.com/vitorjordao/Trino/issues/176)) |
@@ -318,14 +318,19 @@ This is where a URP game differs most, so measure it first.
 - **The model.** Trino's base light computes the sun and the ambient per vertex, into
   8-bit colors. URP computes them per pixel in linear light, in HDR. On the PC and the Web
   turn on the scene's `linear_light` (`Renderer::set_linear_light`, ADR 0067): sun, ambient,
-  lamps and the shadow's share, per pixel, in linear light, with an HDR sun. It has no PBR
-  specular and no reflection probes, so shiny and metallic surfaces still differ. The
+  lamps and the shadow's share, per pixel, in linear light, with an HDR sun. The
+  sun's and the lamps' highlights are not PBR, so shiny surfaces still differ. The
   consoles ignore it: keep `light` tuned for them.
 - **Transparency.** A Unity project in linear color space mixes translucent materials, UI and
   text in linear light; Trino mixes encoded values unless asked. On the PC and the Web turn on
   the scene's `linear_blend` (`Renderer::set_linear_blend`, ADR 0068): 3D, 2D and text have a
   switch each. Keep the alphas as they were in Unity. The consoles ignore it, so a faint panel
   needs a stronger alpha there.
+- **Environment reflections.** `reflection: 1.0` under `linear_light` mirrors a sky of three
+  colors (ADR 0069). Read them from the source's skybox straight up, at the horizon and
+  straight down, in linear light, multiply by its reflection intensity and write them as
+  `surroundings: Gradient(..)`. A material's smoothness is its `gloss`, its metallic its
+  `metal`; the importer writes both. There are no cube maps and no reflection probes.
 - **Ambient.** Unity's gradient ambient has three colors; `linear_light`'s
   `ambient: Trilight(..)` takes them (the base `light` has two, sky and ground). Unity
   turns the three colors into harmonics first, with a projection of its own: measure it

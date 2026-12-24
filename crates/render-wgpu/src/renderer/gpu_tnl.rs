@@ -1154,8 +1154,9 @@ impl GpuTnl {
                 pass.set_pipeline(&pipes[linear_slot(b.pipe as usize)]);
                 pass.set_bind_group(3, sets, &[linear::block_offset(block)]);
             } else if let Some(twins) = blend {
-                // Translucent, additive or water: a linear run holds no
-                // other.
+                // On the sRGB view and in a copy a run holds only
+                // translucent, additive and water draws; in a linear scene,
+                // all of them.
                 let Some(p) = &twins[b.pipe as usize] else {
                     continue;
                 };
@@ -1323,9 +1324,9 @@ pub(super) fn pipelines(
     core::array::from_fn(|i| indexed_pipeline(device, i, src, &src.shader, &water, samples, format))
 }
 
-/// The pipelines a linear blend draws with (`blend.rs`), by [`pipe_index`]:
-/// the translucent, additive and water ones, returning linear color. The
-/// opaque ones don't exist: those draws never blend.
+/// The pipelines a linear blend draws with (`blend.rs`), by [`pipe_index`],
+/// returning linear color. The opaque ones exist only for a scene that holds
+/// linear light (`opaque`): elsewhere those draws keep the encoded target.
 pub(super) type BlendPipes = [Option<wgpu::RenderPipeline>; MESH_PIPES];
 
 pub(super) fn blend_pipelines(
@@ -1333,6 +1334,7 @@ pub(super) fn blend_pipelines(
     src: &MeshSource,
     samples: u32,
     format: wgpu::TextureFormat,
+    opaque: bool,
 ) -> BlendPipes {
     let twin = |s: String| super::blend::twin(&s);
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -1341,7 +1343,7 @@ pub(super) fn blend_pipelines(
     });
     let water = WaterSource::new(device, src, samples, twin);
     core::array::from_fn(|i| {
-        (pipe_kind(i).0 != MeshPass::Opaque)
+        (opaque || pipe_kind(i).0 != MeshPass::Opaque)
             .then(|| indexed_pipeline(device, i, src, &shader, &water, samples, format))
     })
 }

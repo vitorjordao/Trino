@@ -30,6 +30,18 @@ moves. It also costs cache misses on the GPU.
   mean. Averaging sRGB codes instead would darken a fine black and white pattern to code
   128 (22 % light) where the eye sees 50 % (code 188): far floors would look darker than
   near ones.
+- **What the alpha is, per texture** (#239, December 2026): `mip_alpha = "data"` takes the
+  plain mean in linear light, for an opaque surface whose alpha is a height, a gloss or a
+  mask. `"opacity"`, the weighted mean above, stays the default, with the same bytes.
+  - Explicit, also for the textures of a `SurfaceLayers` set (ADR 0047): the set is built
+    in the game's code, which the bake doesn't see, and the same sprite may be a layer in
+    one draw and a cut-out in another.
+  - Every place that makes the chain has to agree, so the choice travels with the baked
+    texture: the PC master's magic is `TSPD` instead of `TSPM`, and the KTX2 file has a
+    key/value entry `TrinoMipAlpha` = `data` (none for opacity). A host without BC, or a
+    browser without a compressed format, remakes the same chain from level 0.
+  - Level 0 and the choice of a format are not touched: `auto` still measures color
+    weighted by alpha, so an alpha-heavy layer texture is better given its format by name.
 - **Generated in the bake, chosen by the sampler, ignored by the consoles** (the issue's
   wording):
   - the PC's `<id>.bc` holds every level after level 0 (`BcFormat::encode_chain`,

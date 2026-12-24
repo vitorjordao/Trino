@@ -243,7 +243,7 @@ fn a_bakes_bc_chain_draws_like_the_chain_made_at_upload() {
         return;
     }
     let bc = trino_asset_pipeline::BcFormat::Bc1;
-    let blocks = bc.encode_chain(SIDE, SIDE, &checker());
+    let blocks = bc.encode_chain(SIDE, SIDE, &checker(), Default::default());
     let levels = bc.levels(SIDE, SIDE, &blocks).expect("a whole chain");
     assert_eq!(levels.len(), 4);
     // One level short, or a level of the wrong size: refused.

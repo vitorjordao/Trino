@@ -223,7 +223,13 @@ See `scenes/interior.scene.ron` for a working portal example.
 - **Translucent draws** mix encoded values even so. `environment.linear_blend: Some((scene:
   true, ui: true, text: true))` (ADR 0068) mixes them in linear light, class by class, with or
   without `linear_light`: a bright layer at a small alpha over a dark one shows much more.
-  Retune alphas after turning it on, not before.
+  Retune alphas after turning it on, not before. With `post`, `scene: true` is the cheap
+  setting (no copies), it covers 2D drawn before the last 3D, and edges average light.
+- `reflection: 1.0` makes surfaces mirror their surroundings (ADR 0069): metals in their own
+  color, the rest at grazing angles, sharper with `gloss`. They mirror the ambient's colors, or
+  `surroundings: Gradient(sky: .., horizon: .., ground: .., intensity: 1.0)`. A metal then gives
+  its ambient up: a scene of metals under a dark `surroundings` turns dark. Nothing hides the
+  sky from a metal indoors: give such scenes darker colors.
 - Codegen writes `LINEAR_LIGHT`; TSCN carries none.
 
 ### Post-processing and glow (issue #64, ADR 0033)

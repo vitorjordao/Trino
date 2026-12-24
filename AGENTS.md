@@ -665,7 +665,10 @@ since #122.
   transcoded level by level in `glue.js`). `PcRenderer::upload_sprite_mipmapped` /
   `upload_sprite_compressed_levels`; bilinear 3D draws sample the chain where
   `Caps::mipmaps` (PC native, Web), 2D draws and the console profiles keep level 0
-  (`set_mipmaps`, `TRINO_MIPS=0`). Tests: `crates/platform-pc/tests/mipmaps.rs` (far-floor
+  (`set_mipmaps`, `TRINO_MIPS=0`). `mip_alpha = "data"` (#239): the plain mean, for a layer
+  texture with a height in its alpha (master `TSPD`; the KTX2 entry `TrinoMipAlpha`); set it by
+  hand, the bake can't see the game's `SurfaceLayers`. Tests: `mip_alpha.rs` and
+  `crates/platform-pc/tests/mipmaps.rs` (far-floor
   moiré per quality preset), `crates/asset-pipeline/tests/mipmaps.rs`, the `mipmaps` step.
 - **Additive blending (2026-11-23, ADR 0043 §2, Bongo-Kart #179):** `ModelParams::blend`
   (`Blend::Alpha` default, `Blend::Add` = `dst + src·a`, depth tested, never written;
@@ -801,6 +804,12 @@ since #122.
     `linear_tri.wgsl` (the two T&L paths' vertex stages); pipelines built on first use.
   - **Scenes:** `environment.linear_light`, `shadow(unshadowed: true)`, codegen
     `LINEAR_LIGHT`; not in TSCN. Editor: scene settings › Linear Light.
+  - **Reflection (ADR 0069, #237):** `LinearLight::reflection` (`trino_core::reflection`:
+    `Reflection { sky, horizon, ground, strength }`, strength 0 = off, the default): surfaces
+    mirror three colors by height, blurred by `gloss`, in a metal's color or by Fresnel. A metal
+    gives up `metal · min(strength, 1)` of its ambient. `Lobe`'s fits live twice, in the core and
+    in `linear.wgsl` (`lin_mirror`): change both. Scenes: `reflection`, `surroundings`. It rides
+    in the `w`s of the set's harmonics; those are full now.
   - **`Tonemap::Neutral`** is Khronos PBR Neutral, from its published equations.
   - **Tests:** `crates/{core,scene,platform-pc}/tests/linear_light.rs`.
 - **Linear blending (2026-12-24, ADR 0068, issue #238):** translucent draws mixed in linear
@@ -809,9 +818,13 @@ since #122.
     frame or of a render target (cleared at `begin_frame`); independent of `set_linear_light`.
     `lit::{over, add, over_premultiplied, straight}` are the reference. `Caps::linear_blend`.
   - **How:** `Cmd::Space` markers cut the segments; `record_runs` draws each run in its own pass
-    through an sRGB view of the picture, or through a copy (WebGL2, the post stack's float
-    scene; `TRINO_LINEAR_BLEND=copy` forces it). `blend::twin` writes the twins' WGSL.
+    through an sRGB view of the picture, or through a copy (WebGL2;
+    `TRINO_LINEAR_BLEND=copy` forces it). `blend::twin` writes the twins' WGSL.
     `PcFrameTimes::{linear_blend_passes, linear_blend_copies}`.
+  - **With post, `scene` makes the float scene linear** (`linear_scene`): every draw into it takes
+    a twin, opaque ones, 2D and text included, in one pass with no copy; the post stack reads
+    linear light. Shadow map, AO and atmosphere read one color and write the other
+    (`SceneTargets::turn`, `blend::over_wgsl`). MSAA edges average light there.
   - **Scenes:** `environment.linear_blend`, codegen `LINEAR_BLEND`; not in TSCN. Editor: scene
     settings › Linear Light.
   - **Tests:** `crates/{core,platform-pc}/tests/linear_blend.rs`; the browsers probe a read back.
@@ -3286,6 +3299,12 @@ cargo test --workspace
   the space marker (`blend_space`) before its command, or it is drawn by an encoded pipeline into
   an sRGB view and comes out washed. `blend::twin` reads `@fragment\nfn name(in: T) ->
   @location(0) vec4<f32> {`: keep entry points in that form.
+- **Never copy a multisampled float target in a frame's path:** on an integrated GPU a copy in and
+  out at 1080p with 4× MSAA was 25 ms a frame, 0.3 on a discrete one (ADR 0068). Measure
+  bandwidth on the small GPU before choosing a design by the big one's numbers.
+- **A new pass over the post stack's scene must know its space** (`linear_scene`, `PostFrame.linear`):
+  a fixed-function blend of encoded values over it is another sum. Write it as an
+  `over_wgsl` entry, and add it to `the_effects_over_a_linear_scene_keep_their_picture`.
 - **Each change of blend space is a render pass**, and on WebGL2 two full-screen copies: draw a
   HUD's linear panels together, not panel, encoded text, panel.
 - A `Renderer` that wraps another must forward every defaulted method: a missing

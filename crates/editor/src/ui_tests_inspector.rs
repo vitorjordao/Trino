@@ -40,6 +40,13 @@ fn hand_written_environment(env: &mut trino_scene::Environment) {
             ground: [7, 8, 9],
             intensity: 9.0,
         },
+        reflection: 5.0,
+        surroundings: trino_scene::LinearSurroundingsDef::Gradient {
+            sky: [9, 8, 7],
+            horizon: [6, 5, 4],
+            ground: [3, 2, 1],
+            intensity: 8.0,
+        },
         ..trino_scene::LinearLightDef::default()
     });
     env.shadows = Some(ShadowsDef {
@@ -358,6 +365,13 @@ fn inspector_rows_fit_the_window_with_every_card_open() {
                 ambient: trino_scene::LinearAmbientDef::Trilight {
                     sky: [200, 210, 255],
                     equator: [120, 120, 120],
+                    ground: [60, 45, 30],
+                    intensity: 1.0,
+                },
+                reflection: 1.0,
+                surroundings: trino_scene::LinearSurroundingsDef::Gradient {
+                    sky: [200, 210, 255],
+                    horizon: [240, 240, 240],
                     ground: [60, 45, 30],
                     intensity: 1.0,
                 },

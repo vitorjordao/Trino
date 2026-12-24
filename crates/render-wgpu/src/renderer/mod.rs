@@ -614,6 +614,10 @@ pub struct PcRenderer {
     in_text: bool,
     cmd_linear: bool,
     blend_gpu: Option<blend::LinearBlendGpu>,
+    /// The screen's 3D of this frame was drawn, some of it at least, under
+    /// `LinearBlend::scene`: with the post stack its scene then holds
+    /// linear light ([`PcRenderer::linear_scene`]).
+    scene_asked: bool,
     /// Textures can be seen in another format, and the tests' and
     /// benches' way to do without
     /// ([`PcRenderer::set_linear_blend_copies`]).
@@ -2917,6 +2921,7 @@ impl PcRenderer {
             in_text: false,
             cmd_linear: false,
             blend_gpu: None,
+            scene_asked: false,
             view_formats: !limits.no_view_formats,
             blend_copies: false,
             msaa_sampled: false,
@@ -3797,10 +3802,18 @@ impl PcRenderer {
         self.blend_copies = on;
     }
 
-    /// **Test hook:** the bytes of linear blending's copy targets, or
-    /// `None` while no frame drew under it (nothing was built).
+    /// **Test hook:** the bytes of linear blending's targets (the copies',
+    /// and the scene's second color its effects take), or `None` while no
+    /// frame drew under it (nothing was built).
     pub fn linear_blend_bytes(&self) -> Option<u64> {
-        self.blend_gpu.as_ref().map(|g| g.bytes())
+        let spare = self.scene.as_ref().filter(|s| s.spare.is_some());
+        let spare = spare.map_or(0, |s| u64::from(s.extent.0) * u64::from(s.extent.1) * 8);
+        self.blend_gpu.as_ref().map(|g| g.bytes() + spare)
+    }
+
+    /// **Test hook:** the copy targets linear blending made so far.
+    pub fn linear_blend_targets_made(&self) -> u32 {
+        self.blend_gpu.as_ref().map_or(0, |g| g.made)
     }
 
     /// Samples per pixel of the scene (1 = no multisampling).
@@ -4476,6 +4489,13 @@ impl PcRenderer {
                 .is_some_and(|t| t.format == post::HDR_FORMAT)
     }
 
+    /// The post stack's scene holds linear light this frame, from its clear
+    /// to the composite (`LinearBlend::scene`, ADR 0068 §4): every draw into
+    /// it goes through a twin, whatever its class.
+    fn linear_scene(&self, scene_pass: bool) -> bool {
+        self.scene_asked && self.scene_is_hdr(scene_pass)
+    }
+
     /// The atmosphere's uniform for this frame's camera and light: the
     /// world's up and the sun in view space, the sun on the picture and
     /// the shafts' fade there.
@@ -4558,6 +4578,20 @@ impl PcRenderer {
     /// can't carry a chain (not powers of two, or under 4 texels) uploads
     /// level 0 alone, as [`PcRenderer::upload_sprite`].
     pub fn upload_sprite_mipmapped(&mut self, id: SpriteId, width: u32, height: u32, rgba: &[u8]) {
+        self.upload_sprite_mipmapped_with(id, width, height, rgba, Default::default());
+    }
+
+    /// [`PcRenderer::upload_sprite_mipmapped`] with what the texture's
+    /// alpha means ([`trino_core::mip::MipAlpha`]): a height, a gloss or a
+    /// mask doesn't weigh the colors.
+    pub fn upload_sprite_mipmapped_with(
+        &mut self,
+        id: SpriteId,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+        mean: trino_core::mip::MipAlpha,
+    ) {
         if !trino_core::mip::chainable(width, height)
             || rgba.len() as u64 != u64::from(width) * u64::from(height) * 4
         {
@@ -4569,7 +4603,7 @@ impl PcRenderer {
         }
         let mut chain = vec![0u8; trino_core::mip::rgba8_chain_bytes(width, height)];
         chain[..rgba.len()].copy_from_slice(rgba);
-        trino_core::mip::fill_rgba8_chain(&mut chain, width, height);
+        trino_core::mip::fill_rgba8_chain_with(&mut chain, width, height, mean);
         let levels: Vec<&[u8]> = (0..trino_core::mip::levels(width, height))
             .map(|l| {
                 let at = trino_core::mip::rgba8_level_offset(width, height, l);
@@ -5274,6 +5308,7 @@ impl PcRenderer {
             return;
         }
         trino_core::zone!("batch");
+        self.scene_asked |= self.linear_blend.scene && self.target.is_none();
         self.run_cpu_jobs();
         let t0 = Instant::now();
         if self.gpu.as_ref().is_some_and(|g| g.has_opaque()) {
@@ -6120,6 +6155,7 @@ impl PcRenderer {
         let want = self.msaa_format();
         // Linear blending that copies reads the multisampled color.
         self.msaa_sampled |= self.commands.contains(&Cmd::Space(true))
+            && !(self.scene_asked && want == post::HDR_FORMAT)
             && self.blend_route(want == post::HDR_FORMAT) == blend::Route::Copy;
         let sampled = self.msaa_sampled;
         if self
@@ -6524,6 +6560,7 @@ impl PcRenderer {
                 },
                 if ms { self.msaa } else { 1 },
                 hdr,
+                self.linear_sets.mirrors(),
             );
             self.times.upload_bytes += gpu.encode(
                 &self.device,
@@ -6548,6 +6585,18 @@ impl PcRenderer {
                 );
             }
         }
+        let linear_scene = !second && self.linear_scene(scene_pass);
+        let clear = if linear_scene {
+            let d = |v: f64| trino_core::post::decode(v as f32) as f64;
+            wgpu::Color {
+                r: d(clear.r),
+                g: d(clear.g),
+                b: d(clear.b),
+                a: clear.a,
+            }
+        } else {
+            clear
+        };
         let mut load = (wgpu::LoadOp::Clear(clear), wgpu::LoadOp::Clear(1.0));
         let mut first_part = first_part;
         // The space the draws blend in, from one part of the frame to the
@@ -6619,6 +6668,12 @@ impl PcRenderer {
             z.mark(&mut encoder, "shadow map");
         }
         if let (Some(mut params), Some(_)) = (map, split) {
+            // A scene of linear light: read here, written there.
+            let turned = match &mut self.scene {
+                Some(t) if linear_scene => Some(t.turn(&self.device)),
+                _ => None,
+            };
+            let under = turned.as_ref().map(|(from, _)| from);
             let (color, scene_depth) = match (&self.scene, scene_pass) {
                 (Some(t), true) => (&t.color_view, &t.depth_view),
                 _ => (&self.offscreen_view, &self.depth_view),
@@ -6668,6 +6723,7 @@ impl PcRenderer {
                 &self.map_verts,
                 depth,
                 color,
+                under,
                 &params,
             );
             self.times.shadow_maps += 1;
@@ -6697,6 +6753,12 @@ impl PcRenderer {
                 },
                 mask,
             };
+            // A scene of linear light: read here, written there.
+            let turned = match &mut self.scene {
+                Some(t) if linear_scene => Some(t.turn(&self.device)),
+                _ => None,
+            };
+            let under = turned.as_ref().map(|(from, _)| from);
             let (color, scene_depth) = match (&self.scene, scene_pass) {
                 (Some(t), true) => (&t.color_view, &t.depth_view),
                 _ => (&self.offscreen_view, &self.depth_view),
@@ -6737,12 +6799,19 @@ impl PcRenderer {
                 &mut encoder,
                 depth,
                 color,
+                under,
                 &params,
             );
             self.times.ao_passes += 1;
         }
         if let (Some(air), Some(_)) = (atmos, split) {
             let params = self.atmos_uniform(air, scene_pass);
+            // A scene of linear light: read here, written there.
+            let turned = match &mut self.scene {
+                Some(t) if linear_scene => Some(t.turn(&self.device)),
+                _ => None,
+            };
+            let under = turned.as_ref().map(|(from, _)| from);
             let (color, scene_depth) = match (&self.scene, scene_pass) {
                 (Some(t), true) => (&t.color_view, &t.depth_view),
                 _ => (&self.offscreen_view, &self.depth_view),
@@ -6768,6 +6837,7 @@ impl PcRenderer {
                 &mut encoder,
                 depth,
                 color,
+                under,
                 &params,
                 |e, label| {
                     if let Some(z) = &mut zones {
@@ -6799,6 +6869,7 @@ impl PcRenderer {
                     &mut encoder,
                     &post::PostFrame {
                         scene,
+                        linear: linear_scene,
                         dst: (&self.offscreen_view, self.internal_size),
                         settings: &settings,
                         bloom_only,
@@ -6995,6 +7066,45 @@ impl PcRenderer {
         })
     }
 
+    /// Build the twins `segments` need and don't have yet, for a target of
+    /// this format and sample count.
+    fn ensure_blend(&mut self, segments: &[Segment], hdr: bool, ms: bool, route: blend::Route) {
+        let _pipes = pipes::scope(&self.pipe_entry);
+        let gpu = self.blend_gpu.get_or_insert_with(|| {
+            blend::LinearBlendGpu::new(
+                &self.device,
+                &self.sources,
+                (&self.water.groups, &self.water.bgl),
+                self.webgl2,
+            )
+        });
+        let any = |f: fn(&Segment) -> bool| segments.iter().any(f);
+        let meshes = any(|s| matches!(s, Segment::Meshes { .. }));
+        let source = self.gpu.as_ref().filter(|_| meshes).map(|g| g.ms_source());
+        let lit = !self.linear_sets.is_empty();
+        let shadows = any(|s| {
+            matches!(
+                s,
+                Segment::Tris {
+                    kind: TriKind::Shadow | TriKind::ShadowMark | TriKind::ShadowApply,
+                    ..
+                }
+            )
+        });
+        gpu.ensure(
+            &self.device,
+            blend::Needs {
+                hdr,
+                ms,
+                route,
+                mesh: source.as_ref(),
+                linear: self.linear_gpu.as_ref().filter(|_| lit),
+                mirrors: self.linear_sets.mirrors(),
+                shadows: shadows && hdr,
+            },
+        );
+    }
+
     /// [`record_segments`](Self::record_segments), a pass per stretch that
     /// blends in one space (`blend.rs`). Without a linear draw: that one
     /// pass, as it always was. `space`: the space the frame is in, carried
@@ -7003,6 +7113,9 @@ impl PcRenderer {
     /// The clear and the multisampled resolve stay in encoded passes: the
     /// picture's opaque pixels and its edges are the same with and without
     /// linear blending.
+    ///
+    /// The post stack's scene under `LinearBlend::scene` is the exception
+    /// ([`linear_scene`](Self::linear_scene)): one pass, all of it linear.
     #[allow(clippy::too_many_arguments)]
     fn record_runs(
         &mut self,
@@ -7015,41 +7128,25 @@ impl PcRenderer {
         space: &mut bool,
     ) -> (u32, u32) {
         let runs = batch::spaces(segments, space);
+        let msaa = ms != MsPass::Off && self.msaa_targets.is_some() && self.ms_pipelines.is_some();
+        if dest == Dest::Main && self.linear_scene(scene) {
+            let Some(color) = self.pass_color(dest, scene, msaa) else {
+                return (0, 0);
+            };
+            self.ensure_blend(segments, true, msaa, blend::Route::View);
+            self.times.linear_blend_passes += 1;
+            let target = Some(&color);
+            return self.record_segments(encoder, dest, scene, segments, load, ms, target, None);
+        }
         if !runs.iter().any(|(linear, _)| *linear) {
             return self.record_segments(encoder, dest, scene, segments, load, ms, None, None);
         }
         let hdr = dest == Dest::Main && self.scene_is_hdr(scene);
-        let msaa = ms != MsPass::Off && self.msaa_targets.is_some() && self.ms_pipelines.is_some();
         let route = self.blend_route(hdr);
         let Some(color) = self.pass_color(dest, scene, msaa) else {
             return (0, 0);
         };
-        {
-            let _pipes = pipes::scope(&self.pipe_entry);
-            let gpu = self.blend_gpu.get_or_insert_with(|| {
-                blend::LinearBlendGpu::new(
-                    &self.device,
-                    &self.sources,
-                    (&self.water.groups, &self.water.bgl),
-                    self.webgl2,
-                )
-            });
-            let meshes = runs
-                .iter()
-                .any(|(l, s)| *l && s.iter().any(|s| matches!(s, Segment::Meshes { .. })));
-            let source = self.gpu.as_ref().filter(|_| meshes).map(|g| g.ms_source());
-            let lit = !self.linear_sets.is_empty();
-            gpu.ensure(
-                &self.device,
-                blend::Needs {
-                    hdr,
-                    ms: msaa,
-                    route,
-                    mesh: source.as_ref(),
-                    linear: self.linear_gpu.as_ref().filter(|_| lit),
-                },
-            );
-        }
+        self.ensure_blend(segments, hdr, msaa, route);
         let gpu = self.blend_gpu.as_mut().expect("just built");
         let target = match route {
             blend::Route::View => color.texture().create_view(&wgpu::TextureViewDescriptor {
@@ -7200,6 +7297,7 @@ impl PcRenderer {
             .and(self.blend_gpu.as_ref())
             .and_then(|g| g.set(hdr, ms.is_some()));
         let shadow_pipes = match (hdr_set, ms) {
+            _ if let Some(t) = twins => t.shadow.as_ref(),
             (Some(h), _) => Some(&h.shadow),
             (None, Some(_)) => self.shadow_pipes_ms.as_ref(),
             (None, None) => self.shadow_pipes.as_ref(),
@@ -7224,10 +7322,11 @@ impl PcRenderer {
                 &self.fade_pipelines[1],
             ],
         };
+        let mirrors = self.linear_sets.mirrors();
         let linear = self.linear_gpu.as_ref().and_then(|g| {
             let pipes = match twins {
-                Some(t) => t.linear.as_ref()?,
-                None => g.pipes(hdr, ms.is_some())?,
+                Some(t) => t.linear[mirrors as usize].as_ref()?,
+                None => g.pipes(mirrors, hdr, ms.is_some())?,
             };
             Some((pipes, &g.bg))
         });
@@ -7865,6 +7964,10 @@ impl Renderer for PcRenderer {
         self.locals = LightList::EMPTY;
         self.linear = None;
         self.linear_blend = trino_core::lit::LinearBlend::OFF;
+        self.scene_asked = false;
+        if let Some(g) = &mut self.blend_gpu {
+            g.begin_frame();
+        }
         self.poses.clear();
         self.pose_cache.begin_frame();
         self.wetness = 0.0;
@@ -9949,9 +10052,12 @@ mod webgl2_tests {
                 "shaders_tnl water",
                 blend::twin(&depth_as_float(gpu_tnl::MESH_WATER_WGSL)),
             ),
-            ("linear light", blend::twin(&linear::tri_wgsl(true))),
-            ("linear light mesh", blend::twin(&linear::mesh_wgsl())),
+            ("linear light", blend::twin(&linear::tri_wgsl(true, true))),
+            ("linear light mesh", blend::twin(&linear::mesh_wgsl(true))),
             ("copies", blend::copy_wgsl(false)),
+            ("occlusion", ao::over_wgsl(false, true)),
+            ("atmosphere", atmosphere::over_wgsl(false, true)),
+            ("shadow map", shadow_map::over_wgsl(false, true)),
         ] {
             let n = glsl_es_300(&source).unwrap_or_else(|e| panic!("{name} (linear blend): {e}"));
             assert!(n > 0, "{name}");

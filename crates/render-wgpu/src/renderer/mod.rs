@@ -2317,6 +2317,8 @@ impl PcRenderer {
             Ok("n64" | "1" | "on") => true,
             _ => profile == SimProfile::N64,
         };
+        // The look reads every sprite with its own three points.
+        caps.sprite_filter &= !n64_look;
         // Strict mode: enforce the profile's Caps at development time.
         let strict = matches!(std::env::var("TRINO_STRICT").as_deref(), Ok("1" | "true"));
 
@@ -3564,6 +3566,7 @@ impl PcRenderer {
         self.tex3d.clear();
         if self.n64_look != on {
             self.n64_look = on;
+            self.caps.sprite_filter = self.profile.caps().sprite_filter && !on;
             self.queue.write_buffer(
                 &self.globals_buf,
                 0,
@@ -7662,7 +7665,7 @@ impl Renderer for PcRenderer {
         cmd.clip = clip_at(self.scissor, self.stereo.shift_2d());
         // The console profiles draw what the consoles draw, and the N64
         // look filters every sprite in the shader.
-        cmd.bilinear &= self.caps.sprite_filter && !self.n64_look;
+        cmd.bilinear &= self.caps.sprite_filter;
         // Texture pressure at the profile's texel size: what a console
         // must stream into texture memory for this draw (the region only —
         // sub-rect blits load just that on N64/3DS).

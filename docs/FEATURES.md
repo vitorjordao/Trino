@@ -96,7 +96,8 @@ draws colored or textured triangles in screen space (panels of any shape, speech
 gauges). The PC and the Web have the three (`Caps::text_effects`, `scissor`,
 `triangles_2d`); the consoles draw plain text, nothing clipped and no triangles.
 `SpriteParams::filter` smooths a sprite that is turned or drawn at another size, without
-showing its neighbors in the atlas (`Caps::sprite_filter`: the PC and the Web).
+showing its neighbors in the atlas (`Caps::sprite_filter`: the PC and the Web). Its outline is
+smooth only with a transparent texel around the shape, inside the region ([ADR 0070](adr/0070-sprite-filter.md)).
 
 | | PC | Web | N64 | 3DS |
 |---|---|---|---|---|

@@ -277,8 +277,8 @@ pub struct Caps {
     pub triangles_2d: bool,
     /// Does [`crate::SpriteParams::filter`] choose how a sprite is read
     /// (issue #249)? The PC's native profile and the Web. `false` on the
-    /// consoles (and the PC's console profiles), which read every sprite
-    /// as they always did.
+    /// consoles (and the PC's console profiles, and under the N64 look),
+    /// which read every sprite as they always did.
     pub sprite_filter: bool,
     /// Most weights per vertex a skin blends: 2 on the consoles (opt-in
     /// `skinning = "smooth"`, `SKW2`), 4 on the PC and the Web

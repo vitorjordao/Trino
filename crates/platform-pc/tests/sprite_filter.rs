@@ -331,6 +331,26 @@ fn default_and_point_are_the_same_draw_and_the_console_profiles_ignore_the_filte
     }
 }
 
+/// The N64 look reads a sprite its own way, so the renderer says that it
+/// can't filter one while the look is on.
+#[test]
+fn the_n64_look_takes_the_filter_away_and_gives_it_back() {
+    let _g = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    let mut shot = |on: bool, filter| {
+        r.set_n64_look(on);
+        assert_eq!(r.caps().sprite_filter, !on);
+        let p = of(CARD, 5.3, 0.2, filter);
+        frame(&mut r, |r| r.draw_sprite(ATLAS, Vec2::new(40.0, 40.0), &p))
+    };
+    for on in [false, true, false] {
+        let same = shot(on, TexFilter::Bilinear) == shot(on, TexFilter::Default);
+        assert_eq!(same, on);
+    }
+}
+
 #[test]
 fn a_mipmapped_texture_is_read_at_its_full_size() {
     let _g = gpu();

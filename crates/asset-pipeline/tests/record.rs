@@ -666,6 +666,67 @@ fn an_edit_that_keeps_the_size_and_the_time_is_seen() {
     p.check("only the time changed", &[]);
 }
 
+/// Files that change places, links and folders where files were: nothing
+/// writes to a master, and what the bake would read is another content.
+#[test]
+fn files_that_change_places_are_seen() {
+    let p = Project::new(Platform::Pc);
+    let sprites = p.path("assets/shared/sprites");
+    let old = SystemTime::now() - Duration::from_secs(3600);
+    // Two files of one size and one date.
+    for (name, color) in [("a.png", [10, 0, 0, 255]), ("b.png", [0, 10, 0, 255])] {
+        write_png(&sprites.join(name), 16, 16, color);
+        let f = std::fs::File::options()
+            .write(true)
+            .open(sprites.join(name))
+            .unwrap();
+        f.set_modified(old).unwrap();
+    }
+    p.check("no record", &all());
+    let swap = |a: &Path, b: &Path| {
+        let aside = p.path("aside");
+        std::fs::rename(a, &aside).unwrap();
+        std::fs::rename(b, a).unwrap();
+        std::fs::rename(&aside, b).unwrap();
+    };
+    let both = ["sprites/a", "sprites/b", "groups/level"];
+    swap(&sprites.join("a.png"), &sprites.join("b.png"));
+    p.check("two masters change names", &both);
+
+    // The whole folder, for one with the files the other way round.
+    let other = p.path("other");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::copy(sprites.join("a.png"), other.join("b.png")).unwrap();
+    std::fs::copy(sprites.join("b.png"), other.join("a.png")).unwrap();
+    swap(&sprites, &other);
+    p.check("two folders change names", &both);
+
+    #[cfg(unix)]
+    {
+        std::fs::rename(&sprites, p.path("kept")).unwrap();
+        std::os::unix::fs::symlink(p.path("kept"), &sprites).unwrap();
+        p.check("a link to the same files", &[]);
+        std::fs::remove_file(&sprites).unwrap();
+        std::os::unix::fs::symlink(&other, &sprites).unwrap();
+        p.check("the link goes to others", &both);
+    }
+
+    // A folder where an override would be is no override.
+    std::fs::create_dir_all(p.path("assets/pc/sprites/a.png")).unwrap();
+    p.check("a folder named as an override", &[]);
+
+    // A folder where the record would be: nothing to read or keep.
+    let record = record_path(&p.out());
+    std::fs::remove_file(&record).unwrap();
+    std::fs::create_dir(&record).unwrap();
+    for _ in 0..2 {
+        assert_eq!(p.bake(BakeMode::Changed).rebaked.len(), all().len());
+        p.same_as_clean("a folder for a record");
+    }
+    std::fs::remove_dir(&record).unwrap();
+    p.check("the record can be written again", &all());
+}
+
 #[test]
 fn a_failed_bake_keeps_what_it_did_and_the_fix_bakes_alone() {
     let p = Project::new(Platform::Pc);

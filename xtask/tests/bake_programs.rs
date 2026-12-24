@@ -29,6 +29,11 @@ fn xtask_and_the_pc_app_keep_each_others_bake() {
         std::fs::copy(root().join("assets/shared").join(file), to).unwrap();
     }
     std::fs::write(
+        project.path().join("trino.toml"),
+        "[project]\nname = \"shared\"\ntitle = \"Shared\"\nplatforms = [\"pc\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
         assets.join("manifest.toml"),
         "version = 1\n\n[sounds.beep]\nfile = \"sounds/beep.wav\"\n\n\
          [models.strider]\nfile = \"models/showcase/strider.glb\"\n",

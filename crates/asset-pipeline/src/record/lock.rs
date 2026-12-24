@@ -14,6 +14,14 @@ use std::path::{Path, PathBuf};
 /// The crates whose sources `build.rs` hashes itself.
 const OURS: [&str; 3] = ["trino-asset-pipeline", "trino-core", "trino-scene"];
 
+/// Libraries that only other programs' options bring under the ones a bake
+/// uses, and that touch none of its bytes: a TIFF reader (glTF textures are
+/// PNG or JPEG), a hash function for maps, a trait for random numbers. A
+/// lock lists them for its whole workspace, so without this the engine's
+/// and a game's would differ with the same versions of everything. Any
+/// other library counts.
+const BESIDE_THE_POINT: [&str; 3] = ["foldhash", "rand_core", "tiff"];
+
 /// One `[[package]]` of a lock file.
 #[derive(Default)]
 struct Package {
@@ -126,7 +134,9 @@ pub fn libraries(lock: &str, required: &[String]) -> Option<String> {
             format!("{} {} {} {}\n", p.name, p.version, p.source, p.checksum),
         );
         for dep in &p.dependencies {
-            todo.push(find(dep)?);
+            if !BESIDE_THE_POINT.contains(&dep.split(' ').next()?) {
+                todo.push(find(dep)?);
+            }
         }
     }
     let mut lines: Vec<String> = seen.into_values().collect();
@@ -278,6 +288,29 @@ name = "not a package"
             let other = libraries(&LOCK.replace(a, b), &wanted()).unwrap();
             assert_ne!(other, l, "{a}");
         }
+    }
+
+    /// The same versions in the engine's workspace, where the editor's
+    /// clipboard turns on `image`'s TIFF, and in a game's, where nothing does.
+    #[test]
+    fn a_game_with_the_engines_versions_has_the_engines_libraries() {
+        let png = " \"png 0.18.1\",\n]\n\n[[package]]\nname = \"notify\"";
+        let with = |name: &str| {
+            let dep = png.replacen(",\n", &format!(",\n \"{name}\",\n"), 1);
+            let lock = LOCK.replace(png, &dep);
+            assert_ne!(lock, LOCK);
+            let source = "source = \"registry+x\"\nchecksum = \"99\"";
+            let package =
+                format!("[[package]]\nname = \"{name}\"\nversion = \"1.0.0\"\n{source}\n");
+            libraries(
+                &lock.replace("[metadata]", &format!("{package}\n[metadata]")),
+                &wanted(),
+            )
+        };
+        let l = libraries(LOCK, &wanted());
+        assert_eq!(with("tiff"), l);
+        assert_ne!(with("unheard-of"), l, "only the ones known not to matter");
+        assert!(with("unheard-of").is_some());
     }
 
     #[test]

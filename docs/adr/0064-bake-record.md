@@ -78,7 +78,8 @@ The consoles' own bakers in xtask (`n64.rs`, `n3ds.rs`) are not part of this.
   kind of edit, on the four platforms: add the edit there.
 - A debug and a release build have different versions, so switching between them bakes everything
   once. So do a game and the editor of its engine submodule when their two lock files name
-  different versions of a library the bake uses.
+  different versions of a library the bake uses. `cargo xtask new` starts the game's lock file
+  from a copy of the engine's, which keeps them equal until one is updated.
 - Off Unix a start reads every listed master and baked file.
 - A library the bake starts using must be tried in `record/probe.rs` if its options can change what
   it gives.

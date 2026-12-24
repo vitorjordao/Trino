@@ -49,14 +49,15 @@ fn a_game_writes_its_save_in_the_last_call() {
         let mut p =
             PcPlatform::new(&trino_core::Caps::PC).with_save_file(dir.path().join("counter.sav"));
         let mut buf = [0u8; 8];
-        p.save_read(&mut buf).map(|n| buf[..n].to_vec())
+        let n = p.save_read(&mut buf).unwrap();
+        buf[..n].to_vec()
     };
     for _ in 0..3 {
         h.step(&PlayersInput::NONE);
     }
-    assert!(saved().is_err(), "nothing saved while it runs");
+    assert!(saved().is_empty(), "nothing saved while it runs");
     h.close();
-    assert_eq!(saved().unwrap(), [3]);
+    assert_eq!(saved(), [3]);
 }
 
 #[test]

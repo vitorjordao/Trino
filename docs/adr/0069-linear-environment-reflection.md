@@ -56,8 +56,9 @@ integral needs exactly: how much is gathered, the mean of `y`, and the mean of `
 `trino_core::reflection::Lobe` gives them as short polynomials in `n·v` and the roughness, with one
 `exp2` and one square root. The coefficients are this engine's, from a least-squares fit to the
 integral; no published fit or code was used. `crates/core/tests/reflection.rs` integrates the
-model again and holds the whole formula to it: mean error 0.01 at most and worst 0.08 for a white
-metal, 0.002 and 0.05 for a dielectric. Polished, a metal is exactly a mirror.
+model again and holds the whole formula to it: under a pale horizon, the sky that asks most of all
+three numbers, it is off by 0.010 on average and 0.07 at worst for a white metal, by 0.0015 and
+0.052 for a dielectric (the worst near the silhouette, n·v about 0.1). Polished, a metal is exactly a mirror.
 
 Lagarde and de Rousiers (2014, §4.9.3) describe the same shift of a rough lobe from the mirror
 direction toward the normal; the table above is what it is worth here.
@@ -65,7 +66,12 @@ direction toward the normal; the table above is what it is worth here.
 ### 4. A strength per scene; 0 is off
 
 `strength` 0 is the default. `LinearLight::finite` turns any such reflection into
-`Reflection::OFF`, so its colors open no lighting state; the shader skips the term on a uniform.
+`Reflection::OFF`, so its colors open no lighting state. The reflection
+is compiled into shader modules and pipelines of its own (`MIRRORS`), built the first time a frame
+mirrors something, so the others run the very code they ran before. A branch on a uniform was
+tried first: skipped at run time, it still made the driver (RADV) round one pixel of a 640×480
+frame another way. A frame where one draw mirrors draws all its linear draws with those pipelines.
+
 The numbers ride in the unused fourth components of the ambient's harmonics: a lighting set
 keeps its 784 bytes, a block its 20 sets, and a set without a reflection its very bytes.
 

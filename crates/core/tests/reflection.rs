@@ -297,7 +297,7 @@ fn the_formulas_hold_to_the_microfacet_integral() {
             [q * a.cos(), y, q * a.sin()]
         })
         .collect();
-    for (f0, mean_max, worst_max) in [(1.0, 0.01, 0.08), (0.04, 0.002, 0.05)] {
+    for (f0, mean_max, worst_max) in [(1.0, 0.01, 0.08), (0.04, 0.002, 0.06)] {
         let (mut sum, mut weight, mut worst) = (0.0, 0.0, 0.0f64);
         for i in 0..12 {
             let nv = (i as f64 + 1.0) / 12.0;

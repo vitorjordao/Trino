@@ -343,6 +343,20 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — blending in linear light on the PC and the Web (2026-12-24, branch `feat/linear-blending`, GitHub #238, ADR 0068)
+
+| Item | Evidence |
+|---|---|
+| `Renderer::set_linear_blend` (`LinearBlend`: 3D, 2D, text), `lit::{over, add, over_premultiplied, straight}` | `core/tests/linear_blend.rs`: sums worked out by hand |
+| sRGB view or copy; post, render scale, MSAA, render targets, both T&L paths | `platform-pc/tests/linear_blend.rs`: the same numbers within 1/255 in every combination; without the call, the old frame and nothing built |
+| Browsers | `apps/web`: the `linear blend` frame read back and probed on WebGL2 and WebGPU |
+| Scenes `linear_blend`, codegen, scene settings › Linear Light | `scene/tests/linear_light.rs`, `editor/src/ui_tests.rs` |
+
+Not done: linear texture filtering and resolves, the frame cost on an integrated GPU and on a
+phone, the twins in `Renderer::precompile`.
+
+---
+
 ## Done — a linear-light tier on the PC and the Web (2026-12-24, branch `feat/linear-light-tier`, GitHub #185 and the rest of #187, ADR 0067)
 
 | Item | Evidence |

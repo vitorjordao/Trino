@@ -803,6 +803,18 @@ since #122.
     `LINEAR_LIGHT`; not in TSCN. Editor: scene settings › Linear Light.
   - **`Tonemap::Neutral`** is Khronos PBR Neutral, from its published equations.
   - **Tests:** `crates/{core,scene,platform-pc}/tests/linear_light.rs`.
+- **Linear blending (2026-12-24, ADR 0068, issue #238):** translucent draws mixed in linear
+  light on the PC native profile and the Web, off by default.
+  - **API:** `r.set_linear_blend(Some(&LinearBlend { scene, ui, text }))` from any point of the
+    frame or of a render target (cleared at `begin_frame`); independent of `set_linear_light`.
+    `lit::{over, add, over_premultiplied, straight}` are the reference. `Caps::linear_blend`.
+  - **How:** `Cmd::Space` markers cut the segments; `record_runs` draws each run in its own pass
+    through an sRGB view of the picture, or through a copy (WebGL2, the post stack's float
+    scene; `TRINO_LINEAR_BLEND=copy` forces it). `blend::twin` writes the twins' WGSL.
+    `PcFrameTimes::{linear_blend_passes, linear_blend_copies}`.
+  - **Scenes:** `environment.linear_blend`, codegen `LINEAR_BLEND`; not in TSCN. Editor: scene
+    settings › Linear Light.
+  - **Tests:** `crates/{core,platform-pc}/tests/linear_blend.rs`; the browsers probe a read back.
 - **Surface layers (2026-12-05, ADR 0047, Bongo-Kart #82):** up to three textures over a
   draw's texture, weighed by a control texture (R, G, B), blended by height, overlay or
   multiply; the base untiled by a second turned sample where the control's A says; the
@@ -3270,5 +3282,11 @@ cargo test --workspace
 - **A full table of per-draw states must refuse, never hand out its last entry** (ADR 0067
   §7): the ninth sun of a frame lit its object with the eighth's light *and camera*, and no
   test had more than two. Test a table at its size, one past it, and past its last block.
+- **A new translucent pipeline needs its linear twin** (ADR 0068): add it to `BlendSet`, and push
+  the space marker (`blend_space`) before its command, or it is drawn by an encoded pipeline into
+  an sRGB view and comes out washed. `blend::twin` reads `@fragment\nfn name(in: T) ->
+  @location(0) vec4<f32> {`: keep entry points in that form.
+- **Each change of blend space is a render pass**, and on WebGL2 two full-screen copies: draw a
+  HUD's linear panels together, not panel, encoded text, panel.
 - A `Renderer` that wraps another must forward every defaulted method: a missing
   `set_scissor`/`scissor`/`draw_text_fx` draws unclipped plain text with no error.

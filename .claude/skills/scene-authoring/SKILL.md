@@ -220,6 +220,10 @@ See `scenes/interior.scene.ron` for a working portal example.
   ambient's average.
 - The sun's shadow then takes only the sun's part, and `ShadowsDef::color` is not read. An
   entity's `shadow: Some((cast: None, unshadowed: true))` keeps it out.
+- **Translucent draws** mix encoded values even so. `environment.linear_blend: Some((scene:
+  true, ui: true, text: true))` (ADR 0068) mixes them in linear light, class by class, with or
+  without `linear_light`: a bright layer at a small alpha over a dark one shows much more.
+  Retune alphas after turning it on, not before.
 - Codegen writes `LINEAR_LIGHT`; TSCN carries none.
 
 ### Post-processing and glow (issue #64, ADR 0033)

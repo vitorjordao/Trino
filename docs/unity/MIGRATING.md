@@ -321,6 +321,11 @@ This is where a URP game differs most, so measure it first.
   lamps and the shadow's share, per pixel, in linear light, with an HDR sun. It has no PBR
   specular and no reflection probes, so shiny and metallic surfaces still differ. The
   consoles ignore it: keep `light` tuned for them.
+- **Transparency.** A Unity project in linear color space mixes translucent materials, UI and
+  text in linear light; Trino mixes encoded values unless asked. On the PC and the Web turn on
+  the scene's `linear_blend` (`Renderer::set_linear_blend`, ADR 0068): 3D, 2D and text have a
+  switch each. Keep the alphas as they were in Unity. The consoles ignore it, so a faint panel
+  needs a stronger alpha there.
 - **Ambient.** Unity's gradient ambient has three colors; `linear_light`'s
   `ambient: Trilight(..)` takes them (the base `light` has two, sky and ground). Unity
   turns the three colors into harmonics first, with a projection of its own: measure it

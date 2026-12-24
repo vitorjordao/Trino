@@ -57,6 +57,10 @@ skill's (`cargo xtask i18n check` audits every screen in every language too).
   `text_scale >= 1.5` in `access check`, `ui shot` and the editor. `cargo xtask access check`
   lays every screen out at 200 % and fails overflow and nodes past the N64's safe area
   (children clipped inside a `Scroll`/`List` are excluded via `Ui::is_hidden`).
+- **Partly visible children of a `Scroll` (ADR 0062):** drawn under a scissor where
+  `Caps::scissor` (PC, Web), not at all on the consoles. The pointer reaches the part that
+  shows. `rect_of_item` still answers `None` for them: a game drawing art or its own tap
+  targets over rows uses `rect_and_clip_of_item` (scissor the art, intersect the hit box).
 - **Controller families (`PadFamily`, issue #86, ADR 0028):** `Platform::gamepad_family()`
   returns `Option<PadFamily>` (`N64`, `N3ds`, `Xbox`, `PlayStation`, `Nintendo`,
   `EightBitDo`, `Generic`), overridable via `TRINO_PAD=ps|switch|8bitdo|xbox|n64|3ds` on PC

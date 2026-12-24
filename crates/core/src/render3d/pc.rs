@@ -14,7 +14,8 @@
 //! a desktop GPU can do what the CPU path does (skeletons and smooth
 //! skinning included, since Phase 3; per-pixel light since ADR 0016 §12;
 //! translucent draws, sorted back to front per copy, and water surfaces,
-//! displaced in the vertex stage, since §13), so a reject names only what
+//! displaced in the vertex stage, since §13; additive draws, sorted among
+//! the translucent ones, since issue #226), so a reject names only what
 //! the GPU path doesn't port (a flat-shaded skeleton) or what needs the CPU
 //! path's per-triangle painter order (a texture whose texels blend).
 //!
@@ -37,7 +38,8 @@ pub enum PcGpuReject {
     // The draw. Water surfaces and translucent draws (a tint or vertex
     // alpha below 255) were reasons until ADR 0016 §13: the GPU path
     // displaces water in its vertex stage and sorts translucent copies back
-    // to front, between the CPU path's blended triangles.
+    // to front, between the CPU path's blended triangles. Additive draws
+    // (`Blend::Add`) were one until issue #226: their copies sort there too.
     /// [`Shading::Flat`](crate::Shading::Flat) on a skeleton: a face
     /// normal needs the three corners' posed positions, which a vertex
     /// stage doesn't see (a static mesh carries its face normal instead).
@@ -45,10 +47,6 @@ pub enum PcGpuReject {
     /// Wholly outside the guard band or behind the near plane: the CPU
     /// path culls it (invisible work).
     Offscreen,
-    /// An additive draw ([`Blend::Add`](crate::Blend::Add)): the CPU path
-    /// sorts its triangles among the batch's blended ones (effects are
-    /// small; ADR 0043 §2).
-    Additive,
     // Reported by the renderer, never by [`pc_gpu_check`] (it knows the
     // textures and its own settings). A draw shaded per pixel (a local
     // light, gloss, wetness) is no reason: the GPU path has lit pipelines.
@@ -71,13 +69,12 @@ impl PcGpuReject {
         PcGpuReject::Empty,
         PcGpuReject::FlatSkinned,
         PcGpuReject::Offscreen,
-        PcGpuReject::Additive,
         PcGpuReject::TextureAlpha,
         PcGpuReject::Disabled,
     ];
 
     /// Reasons in all ([`PcGpuReject::ALL`]'s length).
-    pub const COUNT: usize = 6;
+    pub const COUNT: usize = 5;
 
     /// The reason's slot in a per-reason histogram (`[u32; COUNT]`).
     pub const fn index(self) -> usize {
@@ -90,7 +87,6 @@ impl PcGpuReject {
             PcGpuReject::Empty => "empty mesh",
             PcGpuReject::FlatSkinned => "flat-shaded skeleton",
             PcGpuReject::Offscreen => "off screen",
-            PcGpuReject::Additive => "additive blend",
             PcGpuReject::TextureAlpha => "texture alpha",
             PcGpuReject::Disabled => "GPU T&L off",
         }
@@ -102,7 +98,6 @@ impl PcGpuReject {
             PcGpuReject::Empty => "empty",
             PcGpuReject::FlatSkinned => "flat_skinned",
             PcGpuReject::Offscreen => "offscreen",
-            PcGpuReject::Additive => "additive",
             PcGpuReject::TextureAlpha => "texture_alpha",
             PcGpuReject::Disabled => "disabled",
         }
@@ -124,8 +119,9 @@ pub fn pc_gpu_mesh_check(mesh: &Mesh) -> Result<(), PcGpuReject> {
 /// hardware and lights in floats, so there is no near-plane, band, scale,
 /// light-color, fog, texture, palette or shading rule (unlike
 /// [`rsp_check`](super::rsp_check) and [`gpu_check`](super::gpu_check)).
-/// Translucent draws ([`pc_translucent`]) and water surfaces pass: the GPU
-/// path blends the first back to front and displaces the second.
+/// Translucent draws ([`pc_translucent`]), additive ones
+/// ([`Blend::Add`](crate::Blend::Add)) and water surfaces pass: the GPU path
+/// sorts the first two back to front in one stream and displaces the third.
 /// In the core so a host tool (`scene budget`) predicts the split exactly.
 pub fn pc_gpu_check(
     ctx: &TnlContext,
@@ -143,22 +139,20 @@ pub fn pc_gpu_check(
     if pc_offscreen(ctx, mesh, model) {
         return Err(PcGpuReject::Offscreen);
     }
-    if params.blend == crate::render::Blend::Add && params.water.is_none() {
-        return Err(PcGpuReject::Additive);
-    }
     Ok(())
 }
 
 /// Whether a draw blends (a tint or vertex alpha below 255): the CPU path
 /// sorts its triangles after the batch's opaque ones, back to front, and
 /// the GPU path its copies, by the view depth of their bounding sphere's
-/// center ([`pc_sort_depth`]). Water blends too, after both.
+/// center ([`pc_sort_depth`]). Water blends too, after both. An additive
+/// draw sorts with them whatever its alpha ([`crate::Blend::Add`]).
 pub fn pc_translucent(mesh: &Mesh, params: &ModelParams) -> bool {
     params.water.is_none() && (params.tint.a < 255 || !mesh.opaque)
 }
 
-/// The view depth a translucent copy sorts by on the GPU path: its bounding
-/// sphere's center (the mesh origin without bounds), never nearer than the
+/// The view depth a translucent or additive copy sorts by on the GPU path:
+/// its bounding sphere's center (the mesh origin without bounds), never nearer than the
 /// near plane (`near`, [`TnlContext::near`]). The CPU path sorts each
 /// triangle by its farthest corner; a copy is one item, so convex shapes
 /// and copies apart from each other come out the same.

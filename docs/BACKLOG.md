@@ -125,8 +125,11 @@ shipping a 3D game first**, then by cost:
     high-contrast themes (#60)~~: **done** (ADR 0027).
   - The interface scale on the Graphics page (`DisplaySettings::ui_scale` is stored and
     applied, but only a game's own options page sets it).
-  - A scissor for partly visible children in a `Scroll` (2D has none on the consoles, so
-    a child is drawn whole or not at all).
+  - ~~A scissor for partly visible children in a `Scroll`~~: **done** on the PC and the
+    Web (ADR 0062). The consoles still draw a child whole or not at all.
+- **2D text, scissor and triangles on the consoles (#196, ADR 0062)** (M). The hardware
+  has a scissor, rotated sprites and triangles; nothing wires them up yet, because the
+  N64 code is at the 4 MB limit (#210).
 - **Localization follow-ups (#59, ADR 0026)** (S–M each).
   - Plan & Party (another repository) on the engine's tables: its `pnp8` glyph set
     becomes `chars = "auto"` + `extra_chars`, its `i18n.rs` a `Localizer`.
@@ -347,6 +350,18 @@ shipping a 3D game first**, then by cost:
 
 Not done: the other items of #188. The consoles draw no layers, so a mesh painted with weights
 needs a platform variant with its own colors there.
+
+---
+
+## Done — additive draws on the PC's GPU T&L (2026-12-23, branch `feat/pc-gpu-additive`, GitHub #226, ADR 0016 §14)
+
+| Item | Evidence |
+|---|---|
+| `PcGpuReject::Additive` removed: the PC and the Web draw `Blend::Add` models on the GPU T&L (`MeshPass::Add`, one pass a copy); consoles unchanged | `core/tests/blend.rs`, `platform-pc/tests/additive.rs` (the CPU/GPU oracle) |
+| An additive copy sorts by depth with translucent copies and blended CPU triangles | `a_spark_keeps_its_place_among_translucent_draws` |
+| The CPU cost no longer grows with the mesh | `an_additive_draws_cpu_work_does_not_grow_with_its_vertices`; `pc_tnl_bench::additive_passes`, numbers in the ADR |
+
+Not done: additive draws whose texture has blending texels stay on the CPU path (`TextureAlpha`).
 
 ---
 

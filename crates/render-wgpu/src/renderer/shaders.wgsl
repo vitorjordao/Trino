@@ -121,6 +121,67 @@ fn fs_sprite(in: VsOut) -> @location(0) vec4<f32> {
     return plain;
 }
 
+// Translucent outlined text (`draw_text_fx`): the glyph and its eight
+// outline copies overlap, and blending each would pile their alpha up. So the
+// copies first write, in the destination's alpha alone, how much of what is
+// behind each covered pixel keeps (`tint.a`; the glyphs after the outline, so
+// they win), then paint each of those pixels once: the paint pipeline blends
+// by the destination's alpha and sets it back to 1. A texel counts as covered
+// from half alpha up.
+@fragment
+fn fs_fade_mark(in: VsOut) -> @location(0) vec4<f32> {
+    if textureSample(t_sprite, s_sprite, in.uv).a < 0.5 {
+        discard;
+    }
+    return vec4<f32>(0.0, 0.0, 0.0, in.tint.a);
+}
+
+@fragment
+fn fs_fade_paint(in: VsOut) -> @location(0) vec4<f32> {
+    let t = textureSample(t_sprite, s_sprite, in.uv);
+    if t.a < 0.5 {
+        discard;
+    }
+    var rgb = t.rgb * in.tint.rgb;
+    if globals.look == 1u {
+        rgb = quantize_5551(vec4<f32>(rgb, 1.0), vec2<u32>(in.clip.xy)).rgb;
+    }
+    return vec4<f32>(rgb, 1.0);
+}
+
+// Free-form 2D triangles (`draw_triangles_2d`, tri2d.rs): a color and a
+// texel per corner, over the sprites' texture group. Untextured ones sample
+// the 1x1 white texture.
+struct Tri2dIn {
+    @location(0) pos: vec2<f32>,   // pixels, internal resolution
+    @location(1) uv: vec2<f32>,
+    @location(2) color: vec4<f32>,
+};
+
+@vertex
+fn vs_tri2d(in: Tri2dIn) -> VsOut {
+    let ndc = vec2<f32>(
+        in.pos.x / globals.screen.x * 2.0 - 1.0,
+        1.0 - in.pos.y / globals.screen.y * 2.0,
+    );
+    var out: VsOut;
+    out.clip = vec4<f32>(ndc, 0.0, 1.0);
+    out.uv = in.uv;
+    out.tint = in.color;
+    return out;
+}
+
+@fragment
+fn fs_tri2d(in: VsOut) -> @location(0) vec4<f32> {
+    let plain = textureSample(t_sprite, s_sprite, in.uv) * in.tint;
+    if globals.look == 1u {
+        // The N64 look on the native profile (`TRINO_LOOK=n64`).
+        let c = sample_3point(in.uv) * in.tint;
+        return vec4<f32>(quantize_5551(c, vec2<u32>(in.clip.xy)).rgb, c.a);
+    }
+    return plain;
+}
+
 // ---------------------------------------------------------------------------
 // Triangle pass (3D): screen-space triangles produced by the engine's
 // software T&L (trino_core::render3d): lit vertex colors × one texture per

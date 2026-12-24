@@ -269,7 +269,9 @@ file = "scenes/level1.scene.ron"   # path from the PROJECT ROOT; bakes to a TSCN
 
 - **Fonts**: code uses `renderer.draw_text(FontId::from_path("fonts/hud"), pos, "TEXT",
   &TextParams::DEFAULT)` and formats numbers with `TextBuf<N>` (no alloc). The atlas
-  is a sprite (CI4 on N64). Missing characters draw as `?`.
+  is a sprite (CI4 on N64). Missing characters draw as `?`. Titles with tilted or
+  outlined letters: `draw_text_fx` with a `TextFx` and a `GlyphPose` per glyph (PC and
+  Web; the consoles draw the plain text, `Caps::text_effects`).
 - **Blobs**: they are `'static`, read once at load.
 - **Baked scenes**: load with `BakedScene::parse(platform.blob(BlobId::from_path("scenes/level1"))?)`
   (see `scene-authoring`).
@@ -369,8 +371,9 @@ gen-assets`), driven by the same `showcase::river` table as the game's floor.
 
 **Additive** (ADR 0043 §2): `blend: Add` (`ModelParams::blend = Blend::Add` in code) adds
 the surface's light to the frame (`dst + src·a`): sparks, flames, glows. Black adds
-nothing, so an additive effect needs no alpha. It never writes depth and always takes the
-CPU T&L (no RSP, no PICA200, no PC GPU T&L): keep such meshes small. On the N64 the RDP
+nothing, so an additive effect needs no alpha. It never writes depth. The PC and the Web
+draw it on the GPU T&L; the consoles always take the CPU T&L (no RSP, no PICA200): keep
+such meshes small there. On the N64 the RDP
 doesn't saturate, so a sum past white wraps toward black: keep additive colors at half
 intensity or less where they cross bright surfaces, and check in ares. Billboards and
 `Emitter` particles don't take it yet.

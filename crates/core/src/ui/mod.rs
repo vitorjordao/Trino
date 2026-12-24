@@ -319,7 +319,9 @@ impl<'a> UiEnv<'a> {
 
 /// Slot flags ([`Slot::flags`]).
 pub mod flags {
-    /// Outside its scroll box: laid out, not drawn, still reachable.
+    /// Outside its scroll box, whole or in part: laid out, still reachable
+    /// by the pad. Not drawn where there is no scissor; drawn under it
+    /// otherwise, if a part shows.
     pub const CLIPPED: u8 = 1;
     /// Its text is past its box.
     pub const OVERFLOW: u8 = 2;
@@ -540,6 +542,9 @@ pub struct UiCore<S: ?Sized> {
     /// The focus was set from outside: scroll it into view at the next
     /// draw.
     reveal: bool,
+    /// The last draw drew a scroll box's cut row under the renderer's
+    /// scissor: the pointer reaches what shows of one.
+    cuts_drawn: bool,
     /// Each slot's data (its slot, rect and memo cells), last: a
     /// `UiCore<[SlotData; N]>` coerces to the `UiCore<[SlotData]>` the code
     /// takes. The memos: label sizes measured by the current layout, by
@@ -725,6 +730,7 @@ impl<const N: usize> Ui<N> {
             last_env: None,
             text_mul: 1.0,
             reveal: false,
+            cuts_drawn: false,
             per: [const {
                 SlotData {
                     slot: Slot::EMPTY,
@@ -875,21 +881,59 @@ impl UiCore<[SlotData]> {
 
     /// Where item `item` of the node named `id` is ([`NO_ITEM`] outside a
     /// list): its screen and pixel rect, `None` when it isn't laid out or
-    /// a scroll box hides it (hit boxes and a game's own drawing go only
-    /// where the player sees the node).
+    /// a scroll box hides it, whole or in part
+    /// ([`rect_and_clip_of_item`](Self::rect_and_clip_of_item) answers for
+    /// the part that shows).
     pub fn rect_of_item(
         &self,
         screen: &UiScreen<'_>,
         id: &str,
         item: u16,
     ) -> Option<(Screen, Rect)> {
+        let i = self.slot_named(screen, id, item)?;
+        (!self.hidden(i)).then_some((self.per[i].slot.on, self.per[i].rect))
+    }
+
+    /// [`rect_of_item`](Self::rect_of_item) for a game's own drawing and tap
+    /// targets, a node a scroll box cuts included: its screen, its whole
+    /// rect and, when it is cut, the box it shows in. Set the
+    /// [scissor](Renderer::set_scissor) to the box for art drawn over the
+    /// node, and [intersect](Rect::intersection) a hit box with it.
+    ///
+    /// A cut node is answered only after a draw has drawn one, so never
+    /// where there is no scissor (the consoles show a row whole or not at
+    /// all), nor for a 3D model (3D is not clipped).
+    pub fn rect_and_clip_of_item(
+        &self,
+        screen: &UiScreen<'_>,
+        id: &str,
+        item: u16,
+    ) -> Option<(Screen, Rect, Option<Rect>)> {
+        let i = self.slot_named(screen, id, item)?;
+        let clip = if self.hidden(i) {
+            Some(self.cut_clip(screen, i)?)
+        } else {
+            None
+        };
+        Some((self.per[i].slot.on, self.per[i].rect, clip))
+    }
+
+    /// The slot of item `item` of the node named `id`.
+    fn slot_named(&self, screen: &UiScreen<'_>, id: &str, item: u16) -> Option<usize> {
         let node = screen.find(id)?;
         let item = self.item_of(screen, node as usize, item);
-        let i = self
-            .slots()
+        self.slots()
             .iter()
-            .position(|s| s.node == node && s.item == item)?;
-        (!self.hidden(i)).then_some((self.per[i].slot.on, self.per[i].rect))
+            .position(|s| s.node == node && s.item == item)
+    }
+
+    /// The box hidden slot `i` shows a part of itself in, where the last
+    /// draw drew cut rows.
+    pub(super) fn cut_clip(&self, screen: &UiScreen<'_>, i: usize) -> Option<Rect> {
+        if !draw::CLIPS || !self.cuts_drawn {
+            return None;
+        }
+        self.partly_shown(screen, i)
     }
 
     /// No focus: nothing highlighted (a game whose cursor is on something
@@ -907,6 +951,7 @@ impl UiCore<[SlotData]> {
         self.hold_dir = None;
         self.hold_t = 0.0;
         self.laid_out = false;
+        self.cuts_drawn = false;
     }
 
     /// A scroll box's offset and its maximum, virtual units.
@@ -917,7 +962,9 @@ impl UiCore<[SlotData]> {
             .map(|s| (s.offset, s.max))
     }
 
-    /// Not drawn: clipped by a scroll box (or inside one that is).
+    /// Clipped by a scroll box, whole or in part (or inside one that is).
+    /// A part may still show: see
+    /// [`rect_and_clip_of_item`](Self::rect_and_clip_of_item).
     pub fn is_hidden(&self, slot: usize) -> bool {
         slot >= self.count || self.hidden(slot)
     }

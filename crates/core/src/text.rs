@@ -17,8 +17,11 @@
 //! Characters missing from the table draw as `?` (or nothing if that is
 //! missing too); `\n` starts a new line.
 
-use crate::math::{Rect, Vec2};
-use crate::render::{FontId, Renderer, SpriteId, SpriteParams, TextAlign, TextParams};
+use crate::math::{Color, Rect, Vec2};
+use crate::math3d;
+use crate::render::{
+    FontId, GlyphPose, Renderer, SpriteId, SpriteParams, TextAlign, TextFx, TextParams,
+};
 
 pub const TFNT_MAGIC: &[u8; 4] = b"TFNT";
 pub const TFNT_VERSION: u16 = 1;
@@ -226,6 +229,169 @@ pub fn layout(
         }
         y += font.line_height as f32 * scale;
     }
+}
+
+/// A glyph [`place`] laid out ([`Renderer::text_glyphs`]).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct PlacedGlyph {
+    /// The character it stands for (also when the font draws it as `?`).
+    pub ch: char,
+    /// Its cell in the atlas, texels ([`atlas_of`]).
+    pub region: Rect,
+    /// Top-left corner on screen.
+    pub pos: Vec2,
+    /// Size on screen: the region times the scale.
+    pub size: Vec2,
+    /// How far it moves the pen, pixels.
+    pub advance: f32,
+    /// Its place among the glyphs drawn, from 0.
+    pub index: u32,
+    /// Its line, from 0.
+    pub line: u32,
+    /// Its word in the line, from 0 (words are split by spaces and tabs).
+    pub word: u32,
+    /// How many words its line has: with `word`, what widening the spaces
+    /// takes (a [`GlyphPose::offset`] of `gap` times `word` for text aligned
+    /// left, `word - (line_words - 1) / 2` centered,
+    /// `word - (line_words - 1)` right).
+    pub line_words: u32,
+}
+
+fn is_word_break(ch: char) -> bool {
+    matches!(ch, ' ' | '\t' | '\u{3000}')
+}
+
+/// [`layout`] with what an effect needs to know about each glyph
+/// ([`PlacedGlyph`]). The positions are the same (tested); it is a separate
+/// loop so that [`layout`], the path every target draws text with, stays as
+/// small as it was.
+pub fn place(
+    font: &BitmapFont,
+    pos: Vec2,
+    text: &str,
+    params: &TextParams,
+    emit: &mut dyn FnMut(&PlacedGlyph),
+) {
+    let scale = params.scale;
+    let mut y = pos.y;
+    let mut index = 0u32;
+    for (line_index, line) in text.split('\n').enumerate() {
+        let width = font.line_width(line) as f32 * scale;
+        let x = match params.align {
+            TextAlign::Left => pos.x,
+            TextAlign::Center => pos.x - width * 0.5,
+            TextAlign::Right => pos.x - width,
+        };
+        let mut x = floor(x);
+        let yy = floor(y);
+        let line_words = line.split(is_word_break).filter(|w| !w.is_empty()).count() as u32;
+        let (mut words, mut in_word) = (0u32, false);
+        for ch in line.chars() {
+            let breaks = is_word_break(ch);
+            if !breaks && !in_word {
+                words += 1;
+            }
+            in_word = !breaks;
+            let Some(g) = font.glyph_or_fallback(ch) else {
+                continue;
+            };
+            let advance = g.advance as f32 * scale;
+            if g.w > 0 && g.h > 0 {
+                emit(&PlacedGlyph {
+                    ch,
+                    region: Rect::new(g.x as f32, g.y as f32, g.w as f32, g.h as f32),
+                    pos: Vec2::new(x + g.x_offset as f32 * scale, yy),
+                    size: Vec2::new(g.w as f32 * scale, g.h as f32 * scale),
+                    advance,
+                    index,
+                    line: line_index as u32,
+                    word: words.saturating_sub(1),
+                    line_words,
+                });
+                index += 1;
+            }
+            x += advance;
+        }
+        y += font.line_height as f32 * scale;
+    }
+}
+
+/// The eight directions an outline's copies move in.
+const OUTLINE: [(f32, f32); 8] = [
+    (-1.0, -1.0),
+    (0.0, -1.0),
+    (1.0, -1.0),
+    (-1.0, 0.0),
+    (1.0, 0.0),
+    (-1.0, 1.0),
+    (0.0, 1.0),
+    (1.0, 1.0),
+];
+
+/// [`draw`] with [`TextFx`] and a [`GlyphPose`] per glyph: what backends
+/// with [`crate::Caps::text_effects`] implement
+/// [`Renderer::draw_text_fx`] with. One sprite draw per visible glyph, nine
+/// with an outline: the eight outline copies of every glyph first, then the
+/// glyphs.
+///
+/// Blended one by one, translucent copies pile their alpha up where they
+/// overlap. A backend drawing translucent outlined text
+/// ([`TextOutline`](crate::TextOutline)) must blend the copies as one, as
+/// the engine's PC and Web renderer does; this function does not.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_fx(
+    renderer: &mut dyn Renderer,
+    atlas: SpriteId,
+    font: &BitmapFont,
+    pos: Vec2,
+    text: &str,
+    params: &TextParams,
+    fx: &TextFx,
+    glyph: &mut dyn FnMut(&PlacedGlyph) -> GlyphPose,
+) {
+    let pivot = pos + fx.origin;
+    let (sin, cos) = (math3d::sin(fx.rotation), math3d::cos(fx.rotation));
+    let mut pass = |nudge: Vec2, tint: Color| {
+        place(font, pos, text, params, &mut |g| {
+            let pose = glyph(g);
+            // Untouched glyphs keep the layout's corner to the bit.
+            let (at, scale) = if fx.rotation == 0.0 && pose == GlyphPose::IDENTITY {
+                (g.pos, Vec2::new(params.scale, params.scale))
+            } else {
+                let size = Vec2::new(g.size.x * pose.scale.x, g.size.y * pose.scale.y);
+                let mut center = g.pos + Vec2::new(g.size.x * 0.5, g.size.y * 0.5) + pose.offset;
+                if fx.rotation != 0.0 {
+                    let d = center - pivot;
+                    center = pivot + Vec2::new(d.x * cos - d.y * sin, d.x * sin + d.y * cos);
+                }
+                (
+                    center - Vec2::new(size.x * 0.5, size.y * 0.5),
+                    Vec2::new(params.scale * pose.scale.x, params.scale * pose.scale.y),
+                )
+            };
+            renderer.draw_sprite(
+                atlas,
+                at + nudge,
+                &SpriteParams {
+                    scale,
+                    rotation: fx.rotation + pose.rotation,
+                    tint,
+                    region: Some(g.region),
+                    ..SpriteParams::DEFAULT
+                },
+            );
+        });
+    };
+    if let Some(outline) = fx.outline {
+        let mut color = outline.color;
+        color.a = ((color.a as u32 * params.tint.a as u32 + 127) / 255) as u8;
+        if outline.width > 0.0 && color.a > 0 {
+            for (x, y) in OUTLINE {
+                pass(Vec2::new(x * outline.width, y * outline.width), color);
+            }
+        }
+    }
+    pass(Vec2::ZERO, params.tint);
 }
 
 /// Draw `text` with the atlas `atlas` (one sprite draw per visible glyph).

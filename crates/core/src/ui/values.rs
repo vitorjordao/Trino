@@ -111,6 +111,9 @@ impl<const V: usize> UiValues<V> {
         true
     }
 
+    // Out of line: the layout calls it from several places, and on the N64
+    // every inlined copy is heap (code is RAM there).
+    #[inline(never)]
     pub fn get(&self, key: &str, item: u16) -> Option<UiValue> {
         self.slot(asset_id(key), item)
             .and_then(|i| self.entries[i])

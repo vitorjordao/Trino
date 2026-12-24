@@ -29,6 +29,7 @@ pub use precompile::Hold as PrecompileHold;
 mod shadow;
 mod shadow_map;
 mod stereo;
+mod tri2d;
 pub use stereo::{FLIP_FRAMES as STEREO_FLIP_FRAMES, StereoView};
 mod upscale;
 mod water;
@@ -43,10 +44,10 @@ use trino_core::render3d::{
 };
 use trino_core::{
     AmbientOcclusion, AoSetting, AoTier, Caps, Color, DynamicMesh, FontId, FrameLimit, FrameStats,
-    Instance, LightList, LightTier, LocalLight, Mat34, Material, ModelId, ModelParams, Palette,
-    QualitySettings, Renderer, Ripple, Screen, ShadowFrame, ShadowPlane, ShadowSetting,
-    ShadowSettings, ShadowTier, SpriteId, SpriteParams, TexFilter, TextParams, Transform3, Vec2,
-    WaterState, WaterTier,
+    GlyphPose, Instance, LightList, LightTier, LocalLight, Mat34, Material, ModelId, ModelParams,
+    Palette, QualitySettings, Renderer, Ripple, Screen, ShadowFrame, ShadowPlane, ShadowSetting,
+    ShadowSettings, ShadowTier, SpriteId, SpriteParams, TexFilter, TextFx, TextParams, Transform3,
+    Vec2, Vertex2d, WaterState, WaterTier,
 };
 
 use crate::sim::SimProfile;
@@ -57,8 +58,8 @@ use crate::sim::SimProfile;
 pub const MAX_DYNAMIC_DRAWS: usize = 256;
 pub use ao::AoView;
 use batch::{
-    Cmd, INSTANCE_STRIDE, Segment, TRI_VERTEX_STRIDE, TexKey, TriKind, TriVertex, build_segments,
-    make_command,
+    Cmd, INSTANCE_STRIDE, Segment, SpriteMode, TRI_VERTEX_STRIDE, TexKey, TriKind, TriVertex,
+    build_segments, make_command,
 };
 pub use bench::{Bench, Calibration};
 use cvd::CvdKind;
@@ -406,6 +407,16 @@ pub struct PcRenderer {
     /// The depth target itself: copied for the water's depth foam.
     depth_tex: wgpu::Texture,
     sprite_pipeline: wgpu::RenderPipeline,
+    /// `draw_triangles_2d`'s pipeline, its vertices of the frame being
+    /// recorded and their buffer (made by the first such draw).
+    tri2d_pipeline: wgpu::RenderPipeline,
+    /// The mark and paint passes of fading outlined text
+    /// ([`batch::SpriteMode`]).
+    fade_pipelines: [wgpu::RenderPipeline; 2],
+    tri2d_verts: Vec<tri2d::Tri2dVertex>,
+    tri2d_buf: Option<wgpu::Buffer>,
+    /// [`Renderer::set_scissor`]'s rectangle, screen pixels.
+    scissor: Option<trino_core::Rect>,
     tri_pipeline: wgpu::RenderPipeline,
     /// Same as `tri_pipeline` with clamped 3-point sampling (billboards).
     tri_clamp_pipeline: wgpu::RenderPipeline,
@@ -1318,7 +1329,19 @@ pub const MSAA_SAMPLES: u32 = 4;
 /// The scene pipelines of one target ([`scene_pipelines`]): sprite, tri,
 /// tri clamp, lit, then tri, tri clamp and lit for blended triangles, and
 /// the same three for additive ones (`Blend::Add`).
-pub(crate) const SCENE_PIPES: usize = 10;
+pub(crate) const SCENE_PIPES: usize = 13;
+
+/// `fs_fade_paint`'s blend: by what the mark left in the destination's alpha,
+/// so a pixel already painted (alpha 1) is left alone, and the alpha becomes
+/// 1 again.
+const FADE_PAINT: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::OneMinusDstAlpha,
+        dst_factor: wgpu::BlendFactor::DstAlpha,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: wgpu::BlendComponent::REPLACE,
+};
 
 /// `Blend::Add` (ADR 0043 §2): the source weighted by its alpha, added to
 /// what is there; the destination's alpha kept.
@@ -1563,7 +1586,7 @@ fn scene_pipelines(
         },
     ];
 
-    let make_sprite_pipeline = |samples: u32| {
+    let make_sprite_pipeline = |samples: u32, fragment: &str, blend, write_mask| {
         crate::renderer::pipes::render(
             device,
             wgpu::RenderPipelineDescriptor {
@@ -1581,12 +1604,12 @@ fn scene_pipelines(
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: shader,
-                    entry_point: Some("fs_sprite"),
+                    entry_point: Some(fragment),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
+                        blend,
+                        write_mask,
                     })],
                 }),
                 primitive: wgpu::PrimitiveState {
@@ -1705,7 +1728,7 @@ fn scene_pipelines(
         )
     };
     [
-        make_sprite_pipeline(samples),
+        make_sprite_pipeline(samples, "fs_sprite", Some(ALPHA), wgpu::ColorWrites::ALL),
         make_tri_pipeline("fs_tri", samples, true, ALPHA),
         make_tri_pipeline("fs_tri_clamp", samples, true, ALPHA),
         make_lit_pipeline(samples, true, ALPHA),
@@ -1715,6 +1738,14 @@ fn scene_pipelines(
         make_tri_pipeline("fs_tri_add", samples, false, ADDITIVE),
         make_tri_pipeline("fs_tri_clamp_add", samples, false, ADDITIVE),
         make_lit_pipeline(samples, false, ADDITIVE),
+        tri2d::pipeline(device, sprite_layout, shader, samples, format),
+        make_sprite_pipeline(samples, "fs_fade_mark", None, wgpu::ColorWrites::ALPHA),
+        make_sprite_pipeline(
+            samples,
+            "fs_fade_paint",
+            Some(FADE_PAINT),
+            wgpu::ColorWrites::ALL,
+        ),
     ]
 }
 
@@ -2463,6 +2494,9 @@ impl PcRenderer {
             add_plain,
             add_clamp,
             add_lit,
+            tri2d_pipeline,
+            fade_mark,
+            fade_paint,
         ] = scene_pipelines(&device, &sources, 1, OFFSCREEN_FORMAT);
 
         // Water: the lit vertices, groups 0..2 as the lit pipeline (the
@@ -2679,6 +2713,11 @@ impl PcRenderer {
             depth_view,
             depth_tex,
             sprite_pipeline,
+            tri2d_pipeline,
+            fade_pipelines: [fade_mark, fade_paint],
+            scissor: None,
+            tri2d_verts: Vec::new(),
+            tri2d_buf: None,
             tri_pipeline,
             tri_clamp_pipeline,
             lit_pipeline,
@@ -4017,6 +4056,8 @@ impl PcRenderer {
     fn clear_top_lists(&mut self) {
         self.commands.clear();
         self.tri_verts.clear();
+        self.tri2d_verts.clear();
+        self.scissor = None;
         self.pending_tris.clear();
         self.pending_tex.clear();
         self.pending_add.clear();
@@ -5069,8 +5110,8 @@ impl PcRenderer {
     /// The native profile's batch also holds its CPU draws as jobs (run
     /// here, [`cpu_tnl`]) and its GPU T&L draws. The opaque ones become
     /// instanced draw calls ahead of the CPU triangles: depth-tested and
-    /// written, they need no painter order. The translucent ones (each copy
-    /// its own item) are merged back to front with the CPU path's blended
+    /// written, they need no painter order. The translucent and additive ones
+    /// (each copy its own item) are merged back to front with the CPU path's blended
     /// triangles, and the water surfaces go last, after the CPU path's
     /// (ADR 0016 §13).
     fn flush_model_batch(&mut self) {
@@ -5177,6 +5218,31 @@ impl PcRenderer {
 
     /// [`Self::flush_model_batch`]'s work: sort the pending triangles and
     /// expand them into GPU vertices.
+    /// Untextured 2D triangles flash like `fill_rect` does: a call that
+    /// shows on a quarter of the screen or more reports its brightness to the
+    /// flash monitor (each triangle's corners averaged; overlaps count twice).
+    fn watch_flat_triangles(&mut self, vertices: &[Vertex2d]) {
+        let (w, h) = (self.internal_size.0 as f32, self.internal_size.1 as f32);
+        let screen = trino_core::Rect::new(0.0, 0.0, w, h);
+        let seen = self.scissor.map_or(screen, |s| screen.intersection(&s));
+        let (mut level, mut coverage) = (0.0, 0.0);
+        for t in vertices.as_chunks::<3>().0 {
+            let area = tri2d::area_within([t[0].pos, t[1].pos, t[2].pos], seen);
+            let share = area / (w * h).max(1.0);
+            if share > 0.0 {
+                let mean = |c: fn(Color) -> u8| {
+                    (t.iter().map(|v| c(v.color) as u32).sum::<u32>() / 3) as u8
+                };
+                let color = Color::rgba(mean(|c| c.r), mean(|c| c.g), mean(|c| c.b), mean(|c| c.a));
+                level += trino_core::FlashMonitor::level_of(color, share);
+                coverage += share;
+            }
+        }
+        if coverage >= 0.25 {
+            self.flash_level = self.flash_level.max(level.min(1.0));
+        }
+    }
+
     fn flush_model_batch_now(&mut self) {
         // Painter order as keys (texture group, depth, submission index) —
         // the same order the console backends draw in.
@@ -5223,13 +5289,10 @@ impl PcRenderer {
             .unwrap_or(keys.len());
         self.push_tri_runs(&order[..blend_at]);
         self.push_shadow_runs();
-        // The blended triangles and the GPU path's translucent copies, back
-        // to front: one stream, cut wherever the other is farther.
+        // The blended and additive triangles and the GPU path's translucent
+        // and additive copies, back to front: one stream, cut wherever the other is farther.
         let (gpu_blend, gpu_water) = match &self.gpu {
-            Some(g) => (
-                g.sorted(gpu_tnl::MeshPass::Blend),
-                g.sorted(gpu_tnl::MeshPass::Water),
-            ),
+            Some(g) => (g.sorted(false), g.sorted(true)),
             None => (Vec::new(), Vec::new()),
         };
         for run in merge_back_to_front(&keys[blend_at..water_at], &gpu_blend) {
@@ -5759,6 +5822,14 @@ impl PcRenderer {
         self.tex3d.get(&key)
     }
 
+    /// The built-in 1×1 white texel `fill_rect` and untextured 2D triangles
+    /// sample.
+    fn ensure_white_sprite(&mut self) {
+        if !self.sprites.contains_key(&FILL_SPRITE.0) {
+            self.upload_sprite(FILL_SPRITE, 1, 1, &[255, 255, 255, 255]);
+        }
+    }
+
     /// The size of the screen draws go to now: what the T&L projects to.
     fn current_screen_size(&self) -> Vec2 {
         let (w, h) = match (&self.second, self.screen, self.target) {
@@ -5971,6 +6042,23 @@ impl PcRenderer {
         }
         self.times.upload_bytes += tri_bytes.len() as u32;
         self.tri_verts.clear();
+        let tri2d_bytes: &[u8] = bytemuck::cast_slice(&self.tri2d_verts);
+        if !tri2d_bytes.is_empty() {
+            let need = tri2d_bytes.len() as u64;
+            if self.tri2d_buf.as_ref().is_none_or(|b| b.size() < need) {
+                self.tri2d_buf = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("trino-tri2d-verts"),
+                    size: need.next_power_of_two(),
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+            }
+            if let Some(buf) = &self.tri2d_buf {
+                self.queue.write_buffer(buf, 0, tri2d_bytes);
+            }
+            self.times.upload_bytes += need as u32;
+        }
+        self.tri2d_verts.clear();
         // The lit triangles, the water and the GPU path's lit meshes read
         // the light sets.
         let gpu_lit = |first: u32, count: u32| {
@@ -5986,7 +6074,7 @@ impl PcRenderer {
                 )
             }
             Segment::Meshes { first, count, .. } => gpu_lit(*first, *count),
-            Segment::Sprites { .. } => false,
+            Segment::Sprites { .. } | Segment::Triangles2d { .. } => false,
         }) {
             let lights = self.light_sets.bytes();
             self.queue.write_buffer(&self.lights_buf, 0, &lights);
@@ -6633,6 +6721,9 @@ impl PcRenderer {
                 &self.add_pipelines[0],
                 &self.add_pipelines[1],
                 &self.add_pipelines[2],
+                &self.tri2d_pipeline,
+                &self.fade_pipelines[0],
+                &self.fade_pipelines[1],
             ],
         };
         let mut draws = 0;
@@ -6675,15 +6766,69 @@ impl PcRenderer {
             }
         }
         pass.set_bind_group(0, globals_bg, &[]);
+        // The screen's pixels and the pass's (they differ under a render
+        // scale), for the 2D draws' scissors.
+        let (logical, physical) = match (dest, &self.second, &self.scene) {
+            (Dest::Target(id), _, _) => self
+                .targets
+                .get(&id)
+                .map_or((self.internal_size, self.internal_size), |t| {
+                    (t.size, t.size)
+                }),
+            (Dest::Second, Some(sc), _) => (sc.size, sc.size),
+            (Dest::Main, _, Some(t)) if scene => (self.internal_size, t.size),
+            _ => (self.internal_size, self.internal_size),
+        };
+        // The scissor the pass is under: none at its start.
+        let mut clipped: batch::Clip = [0; 4];
+        let mut is_clipped = false;
         for segment in segments {
+            let clip = match segment {
+                Segment::Sprites { clip, .. } | Segment::Triangles2d { clip, .. } => *clip,
+                Segment::Tris { .. } | Segment::Meshes { .. } => None,
+            };
+            if clip != is_clipped.then_some(clipped) {
+                let Some((x, y, w, h)) = batch::scissor_pixels(clip, logical, physical) else {
+                    continue;
+                };
+                pass.set_scissor_rect(x, y, w, h);
+                is_clipped = clip.is_some();
+                clipped = clip.unwrap_or_default();
+            }
             match segment {
-                Segment::Sprites { sprite, instances } => {
+                Segment::Sprites {
+                    sprite,
+                    instances,
+                    mode,
+                    ..
+                } => {
                     if let Some(entry) = self.sprites.get(sprite) {
-                        pass.set_pipeline(pipes[0]);
+                        pass.set_pipeline(
+                            pipes[match mode {
+                                SpriteMode::Blend => 0,
+                                SpriteMode::FadeMark => 11,
+                                SpriteMode::FadePaint => 12,
+                            }],
+                        );
                         bind(0);
                         pass.set_vertex_buffer(0, self.instance_buf.slice(..));
                         pass.set_bind_group(1, &entry.bind_group, &[]);
                         pass.draw(0..4, instances.clone());
+                        draws += 1;
+                    }
+                }
+                Segment::Triangles2d {
+                    first,
+                    count,
+                    sprite,
+                    ..
+                } => {
+                    if let (Some(entry), Some(buf)) = (self.sprites.get(sprite), &self.tri2d_buf) {
+                        pass.set_pipeline(pipes[10]);
+                        bind(15);
+                        pass.set_vertex_buffer(0, buf.slice(..));
+                        pass.set_bind_group(1, &entry.bind_group, &[]);
+                        pass.draw(*first..*first + *count, 0..1);
                         draws += 1;
                     }
                 }
@@ -6866,11 +7011,7 @@ impl PcRenderer {
                 texture: accepted[0].1,
                 lit: accepted[0].2,
                 cutout,
-                pass: if accepted[0].3 {
-                    gpu_tnl::MeshPass::Blend
-                } else {
-                    gpu_tnl::MeshPass::Opaque
-                },
+                pass: accepted[0].3,
             },
             &insts,
         );
@@ -7035,8 +7176,13 @@ fn push_ctx(ctxs: &mut Vec<TnlContext>, ctx: TnlContext) -> u32 {
 }
 
 /// A copy the GPU path accepted: its instance, texture, whether it is
-/// shaded per pixel and whether it blends.
-type GpuInstanceOf = (gpu_tnl::GpuInstance, Option<TexKey>, bool, bool);
+/// shaded per pixel and its pass.
+type GpuInstanceOf = (
+    gpu_tnl::GpuInstance,
+    Option<TexKey>,
+    bool,
+    gpu_tnl::MeshPass,
+);
 
 /// [`PcRenderer::n64_estimate`]: the frame's 3D on the N64.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -7156,6 +7302,8 @@ impl Renderer for PcRenderer {
         self.target = None;
         self.commands.clear();
         self.tri_verts.clear();
+        self.tri2d_verts.clear();
+        self.scissor = None;
         self.pending_tris.clear();
         self.pending_tex.clear();
         self.pending_add.clear();
@@ -7210,6 +7358,7 @@ impl Renderer for PcRenderer {
         }
         self.ensure_target(target);
         self.target = Some((target.sprite.0, clear));
+        self.scissor = None;
         true
     }
 
@@ -7226,6 +7375,7 @@ impl Renderer for PcRenderer {
         self.main_cmds += cmds;
         self.main_tris += tris;
         self.target = None;
+        self.scissor = None;
         self.frame_stats.targets += 1;
     }
 
@@ -7246,7 +7396,8 @@ impl Renderer for PcRenderer {
             self.frame_stats.not_loaded += 1;
             return;
         };
-        let cmd = make_command(sprite.0, pos, entry.size, params);
+        let mut cmd = make_command(sprite.0, pos, entry.size, params);
+        cmd.clip = clip_at(self.scissor, self.stereo.shift_2d());
         // Texture pressure at the profile's texel size: what a console
         // must stream into texture memory for this draw (the region only —
         // sub-rect blits load just that on N64/3DS).
@@ -7295,9 +7446,7 @@ impl Renderer for PcRenderer {
             size: rect.size,
         };
         // A built-in 1×1 white texel through the sprite path.
-        if !self.sprites.contains_key(&FILL_SPRITE.0) {
-            self.upload_sprite(FILL_SPRITE, 1, 1, &[255, 255, 255, 255]);
-        }
+        self.ensure_white_sprite();
         self.flush_model_batch();
         let params = SpriteParams {
             scale: Vec2::new(rect.size.x, rect.size.y),
@@ -7306,8 +7455,10 @@ impl Renderer for PcRenderer {
         };
         if self.screen == 0 {
             let (w, h) = (self.internal_size.0 as f32, self.internal_size.1 as f32);
-            let cw = (rect.pos.x + rect.size.x).min(w) - rect.pos.x.max(0.0);
-            let ch = (rect.pos.y + rect.size.y).min(h) - rect.pos.y.max(0.0);
+            // What of it can show: the scissor bounds a flash too.
+            let seen = self.scissor.map_or(rect, |s| rect.intersection(&s));
+            let cw = (seen.pos.x + seen.size.x).min(w) - seen.pos.x.max(0.0);
+            let ch = (seen.pos.y + seen.size.y).min(h) - seen.pos.y.max(0.0);
             let coverage = (cw.max(0.0) * ch.max(0.0)) / (w * h).max(1.0);
             if coverage >= 0.25 {
                 self.flash_level = self
@@ -7319,8 +7470,115 @@ impl Renderer for PcRenderer {
         // The shader's flat-color sentinel (fs_sprite).
         cmd.uv0 = [-2.0, -2.0];
         cmd.uv1 = [-2.0, -2.0];
+        cmd.clip = clip_at(self.scissor, self.stereo.shift_2d());
         self.frame_stats.sprites += 1;
         self.commands.push(Cmd::Sprite(cmd));
+    }
+
+    fn set_scissor(&mut self, rect: Option<trino_core::Rect>) {
+        // Never recorded for stereo: the only stereo profile (the 3DS's)
+        // has no scissor.
+        if self.caps.scissor {
+            self.scissor = rect;
+        }
+    }
+
+    fn scissor(&self) -> Option<trino_core::Rect> {
+        self.scissor
+    }
+
+    fn draw_triangles_2d(&mut self, texture: Option<SpriteId>, vertices: &[Vertex2d]) {
+        let vertices = &vertices[..vertices.len() / 3 * 3];
+        // Not recorded for stereo either (no stereo profile draws them).
+        if !self.caps.triangles_2d || vertices.is_empty() {
+            return;
+        }
+        self.flush_model_batch();
+        let (sprite, per_texel) = match texture {
+            Some(t) => {
+                let Some(entry) = self.sprites.get(&t.0) else {
+                    self.frame_stats.not_loaded += 1;
+                    return;
+                };
+                let (w, h) = entry.size;
+                (t.0, Vec2::new(1.0 / w.max(1) as f32, 1.0 / h.max(1) as f32))
+            }
+            None => {
+                self.ensure_white_sprite();
+                (FILL_SPRITE.0, Vec2::ZERO)
+            }
+        };
+        if texture.is_none() && self.screen == 0 {
+            self.watch_flat_triangles(vertices);
+        }
+        let first = self.tri2d_verts.len() as u32;
+        let shift = self.stereo.shift_2d();
+        self.tri2d_verts.extend(
+            vertices
+                .iter()
+                .map(|v| tri2d::Tri2dVertex::new(v, shift, per_texel)),
+        );
+        self.frame_stats.sprites += 1;
+        self.commands.push(Cmd::Triangles2d {
+            first,
+            count: vertices.len() as u32,
+            sprite,
+            clip: clip_at(self.scissor, shift),
+        });
+    }
+
+    fn text_glyphs(
+        &self,
+        font: FontId,
+        pos: Vec2,
+        text: &str,
+        params: &TextParams,
+        emit: &mut dyn FnMut(&trino_core::PlacedGlyph),
+    ) {
+        if let (true, Some(entry)) = (self.caps.text_effects, self.fonts.get(&font.0)) {
+            trino_core::text::place(&entry.font(), pos, text, params, emit);
+        }
+    }
+
+    fn draw_text_fx(
+        &mut self,
+        font: FontId,
+        pos: Vec2,
+        text: &str,
+        params: &TextParams,
+        fx: &TextFx,
+        glyph: &mut dyn FnMut(&trino_core::PlacedGlyph) -> GlyphPose,
+    ) {
+        if !self.caps.text_effects {
+            self.draw_text(font, pos, text, params);
+            return;
+        }
+        let Some(entry) = self.fonts.get(&font.0).cloned() else {
+            self.frame_stats.not_loaded += 1;
+            return;
+        };
+        // One `draw_sprite` per glyph copy, so scissor and order apply.
+        let atlas = trino_core::text::atlas_of(font);
+        let table = entry.font();
+        // A translucent outlined text blends as one (the copies overlap).
+        let outline = fx.outline.filter(|o| o.width > 0.0 && o.color.a > 0);
+        let text_alpha = params.tint.a;
+        let fades =
+            outline.is_some_and(|o| text_alpha > 0 && (text_alpha < 255 || o.color.a < 255));
+        if !fades {
+            trino_core::text::draw_fx(self, atlas, &table, pos, text, params, fx, glyph);
+            return;
+        }
+        // Record the copies with the text opaque (the outline keeps its own
+        // alpha), then turn them into the two passes.
+        self.flush_model_batch();
+        let start = self.commands.len();
+        let mut opaque = *params;
+        opaque.tint.a = 255;
+        trino_core::text::draw_fx(self, atlas, &table, pos, text, &opaque, fx, glyph);
+        let copies = self.commands.split_off(start);
+        self.frame_stats.sprites += copies.len() as u32;
+        batch::push_fade(&mut self.commands, &copies, text_alpha as f32 / 255.0);
     }
 
     fn set_camera(&mut self, camera: &Camera3) {
@@ -7858,10 +8116,10 @@ impl Renderer for PcRenderer {
                 if self.msaa > 1 {
                     gpu.ensure_ms(&self.device, self.msaa);
                 }
-                // A translucent draw blends after the batch's opaque ones,
-                // sorted back to front with the CPU path's blended
-                // triangles (it was a CPU reason until ADR 0016 §13).
-                let blend = trino_core::render3d::pc_translucent(&mesh, params);
+                // A translucent or additive draw goes after the batch's
+                // opaque ones, sorted back to front with the CPU path's
+                // blended triangles (CPU reasons until ADR 0016 §13 and
+                // issue #226).
                 gpu.draw(
                     &ctx,
                     gpu_tnl::DrawKey {
@@ -7871,11 +8129,7 @@ impl Renderer for PcRenderer {
                         texture: texkey,
                         lit,
                         cutout,
-                        pass: if blend {
-                            gpu_tnl::MeshPass::Blend
-                        } else {
-                            gpu_tnl::MeshPass::Opaque
-                        },
+                        pass: gpu_tnl::MeshPass::of(&mesh, params),
                     },
                     &[inst],
                 );
@@ -8068,8 +8322,8 @@ impl Renderer for PcRenderer {
             return;
         }
         // The GPU path: every copy it accepts goes into one instanced draw;
-        // a copy it doesn't (off screen, translucent) takes the CPU path
-        // alone, as a separate draw would.
+        // a copy it doesn't (a blending texture) takes the CPU path alone, as a
+        // separate draw would.
         let mut accepted: Vec<GpuInstanceOf> = Vec::with_capacity(instances.len());
         let mut rest: Vec<(Mat34, ModelParams)> = Vec::new();
         // The accepted copies' shadows (the rest cast theirs as draws).
@@ -8146,7 +8400,7 @@ impl Renderer for PcRenderer {
                         gpu_tnl::painted_instance(inst, painted),
                         texture.map(|t| TexKey::model(t.0, &p, self.tex_filter)),
                         lit,
-                        trino_core::render3d::pc_translucent(&mesh, &p),
+                        gpu_tnl::MeshPass::of(&mesh, &p),
                     ));
                 } else {
                     rest.push((i.matrix, p));
@@ -8157,9 +8411,9 @@ impl Renderer for PcRenderer {
             self.cast_shadow(model, m, params);
         }
         // The plain copies and the lit ones take different pipelines, and
-        // the translucent ones another pass (each copy sorted on its own):
-        // one call each.
-        let mut groups: [Vec<GpuInstanceOf>; 4] = Default::default();
+        // the translucent or additive ones another pass (each copy sorted on
+        // its own): one call each.
+        let mut groups: [Vec<GpuInstanceOf>; 2 * gpu_tnl::MeshPass::COUNT] = Default::default();
         for a in accepted {
             groups[a.2 as usize + 2 * a.3 as usize].push(a);
         }
@@ -8268,6 +8522,7 @@ impl Renderer for PcRenderer {
                 self.main_tris += tris;
             }
             self.screen = 1;
+            self.scissor = None;
         }
     }
 
@@ -8580,6 +8835,17 @@ fn unpad_rows(data: &[u8], size: (u32, u32), padded: u32) -> Vec<u8> {
 /// The texel `fill_rect` stretches (a handle no asset path hashes to in
 /// practice: fnv1a of a reserved name).
 const FILL_SPRITE: SpriteId = SpriteId::from_path("\0trino/fill");
+
+/// The scissor a 2D draw is recorded under, moved with the draw (stereo's
+/// layer depth shifts 2D sideways).
+fn clip_at(scissor: Option<trino_core::Rect>, shift: f32) -> Option<batch::Clip> {
+    scissor.map(|r| {
+        batch::clip_of(trino_core::Rect {
+            pos: Vec2::new(r.pos.x + shift, r.pos.y),
+            size: r.size,
+        })
+    })
+}
 
 /// A caster of the Map tier: what the light pass draws of it.
 struct MapCaster {

@@ -97,11 +97,13 @@ overlapping ones get hotter, in any order.
   (`BlendDef`, the editor's material inspector); baked scenes (TSCN) carry it in the byte
   the surface record kept reserved, so older files read `Alpha` and no version moves;
   scene codegen writes it.
-- **Every target, the CPU T&L's triangles:** an additive draw never takes a hardware T&L
-  path — the N64's RSP and the 3DS's PICA200 report it as `Translucent`, the PC's GPU T&L
-  as a new `PcGpuReject::Additive` — and the N64's draw memo never keeps one. Effects are
-  small; the CPU path already sorts translucent triangles, and it keeps one place where a
-  blend mode is chosen per triangle.
+- **The consoles, the CPU T&L's triangles:** an additive draw never takes a console's
+  hardware T&L path — the N64's RSP and the 3DS's PICA200 report it as `Translucent` — and
+  the N64's draw memo never keeps one. Effects are small there; the CPU path already sorts
+  translucent triangles, and it keeps one place where a blend mode is chosen per triangle.
+  The PC's GPU T&L left it to the CPU path too (`PcGpuReject::Additive`) until #226: it now
+  draws additive models itself, each copy in its place among the translucent ones
+  (ADR 0016 §14).
   - **PC and Web:** the triangles sort among the batch's blended ones (back to front:
     adding commutes, blending over them doesn't) and take three new scene pipelines (tri,
     tri clamp, lit) with `SrcAlpha, One`. With the post stack's HDR target a sum past
@@ -121,11 +123,11 @@ overlapping ones get hotter, in any order.
 
 ### Tests
 
-`crates/core/tests/blend.rs` (the three hardware paths reject an additive draw, the memo
+`crates/core/tests/blend.rs` (the consoles' hardware paths reject an additive draw, the PC's takes it, the memo
 skips it, water keeps the GPU path), the material round trip and the TSCN byte
 (`trino-scene`, `baked_scene_reads_every_field`), `crates/platform-pc/tests/additive.rs`
 (a spark adds its light, alpha ones cover; two sparks read the same in either depth order;
-no depth written, hidden behind walls; the GPU T&L leaves it to the CPU path with the same
+no depth written, hidden behind walls; the GPU T&L draws the CPU path's
 frame; the console profiles add), evidence `target/evidence/additive/` (a spark shower with
 and without, per profile), the editor's material widget test, and castle64's `additive`
 self-test step (the card added over a backdrop reads their sum; on PC, ares, Azahar and the

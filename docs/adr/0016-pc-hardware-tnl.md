@@ -258,8 +258,7 @@ Adapter: AMD Radeon(TM) Graphics (Vulkan), 4x MSAA, 240 measured frames per row 
   masked textures moved in §12, translucent draws and water in §13): a
   foliage card's blending needs the per-triangle order.
 - An additive blend mode in `ModelParams` (light shafts, smoke) was left
-  out: a new field reaches the scene codegen's exhaustive literals and every
-  generated scene; it waits for a host that needs it.
+  out then: ADR 0043 §2 added the mode, §14 its GPU path.
 
 ### 12. Per-pixel light, masked textures and off-screen draws (Bongo Kart)
 
@@ -345,6 +344,45 @@ a few blending textures. `Translucent` and `Water` are no longer reasons.
 - WebGL2: the water module is translated with the depth read as a float
   texture like the screen-space water; both new shaders pass the GLSL
   translation test.
+
+### 14. Additive draws on the GPU path (#226)
+
+ADR 0043 §2 left `Blend::Add` to the CPU T&L (`PcGpuReject::Additive`), because additive
+effects were small. An effect that is a whole model, or a model drawn several times over
+itself for a glow, paid the CPU T&L, the sort and the upload of every triangle, each frame.
+
+- **The reason is gone.** `pc_gpu_check` takes an additive draw; the other reasons still
+  apply to it (`Empty`, `Offscreen`, `FlatSkinned`, `TextureAlpha`, `Disabled`). The
+  consoles' rules did not change.
+- **Its place is its depth's.** Adding commutes with adding, not with blending over: a glow
+  behind a window is dimmed by it, one in front is not. So an additive copy joins the stream
+  of §13 (keyed by the view depth of its bounding sphere's center, merged back to front with
+  the translucent copies and the CPU path's blended triangles), and submission order never
+  decides. As in §13 the unit is the copy, not the triangle: an additive mesh that crosses a
+  translucent one is wholly before or after it. The alternative, all additive draws after
+  everything else, would have saved sorting and put the glow over the window.
+- **One pass a copy.** `MeshPass::Add` has four pipelines (lit or not, culled or not): depth
+  tested, never written, `SrcAlpha, One`. A double-sided copy is one call, not §13's back
+  then front: its faces commute. There is no cut-out variant, since the cut-out exists to
+  write depth.
+- **Not done:** an additive draw whose texture blends (`TextureAlpha`) stays on the CPU
+  path. Its triangles need no order among themselves, so it could move.
+
+Measured with `additive_passes` in `xtask/tests/pc_tnl_bench.rs` (release, 1280x720, each
+mesh drawn eight times with `Blend::Add`, median of 120 frames, CPU milliseconds):
+
+| Mesh, 8 additive passes | Triangles | GPU draws, before / after | CPU T&L, before / after | CPU frame, before / after |
+|---|---:|---:|---:|---:|
+| `models/robot` | 1 248 | 0 / 8 | 0.06 / 0.00 | 0.13 / 0.06 |
+| sphere, 12 segments | 960 | 0 / 8 | 0.02 / 0.00 | 0.08 / 0.05 |
+| sphere, 24 segments | 4 224 | 0 / 8 | 0.11 / 0.00 | 0.26 / 0.05 |
+| sphere, 48 segments | 17 664 | 0 / 8 | 0.34 / 0.00 | 0.73 / 0.05 |
+
+Before, the frame's CPU time grows with the triangles; now it doesn't.
+
+Tests: `crates/platform-pc/tests/additive.rs` (the oracle over plain, textured, lit, fogged
+and instanced draws; a spark behind, between and in front of translucent draws in either
+submission order), `crates/core/tests/blend.rs`.
 
 ## Consequences
 

@@ -20,6 +20,7 @@
 use crate::caps::Caps;
 use crate::math::{Color, Rect, Vec2, Vec3};
 use crate::math3d::Mat34;
+use crate::text::PlacedGlyph;
 
 /// Handle to a baked sprite/texture. Stable across live reloads: the ID is
 /// derived from the asset's logical path, so a rebake swaps content in place.
@@ -143,6 +144,106 @@ impl TextParams {
 impl Default for TextParams {
     fn default() -> Self {
         Self::DEFAULT
+    }
+}
+
+/// What [`Renderer::draw_text_fx`] does to a whole block of text on top of
+/// [`TextParams`]: turn it and outline it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct TextFx {
+    /// Turns the laid-out block (every line and its alignment), radians,
+    /// clockwise on screen like [`SpriteParams::rotation`].
+    pub rotation: f32,
+    /// The point the block turns about, pixels from the draw position
+    /// (zero: the position [`TextAlign`] aligns around, at the first line's
+    /// top).
+    pub origin: Vec2,
+    pub outline: Option<TextOutline>,
+}
+
+impl TextFx {
+    pub const DEFAULT: TextFx = TextFx {
+        rotation: 0.0,
+        origin: Vec2::ZERO,
+        outline: None,
+    };
+}
+
+impl Default for TextFx {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
+/// A text outline drawn as eight copies of the text, moved `width` screen
+/// pixels up, down, left, right and diagonally, all of them under all of the
+/// text (so one glyph's outline never covers its neighbor). The copies are
+/// tinted `color`, which multiplies the font's texels like any tint: a white
+/// font gives exactly `color`. It costs eight sprites per glyph.
+///
+/// The outlined text blends as one, so it fades as one: a pixel a glyph
+/// covers gets the glyph's color at the text tint's alpha, a pixel only the
+/// outline covers gets `color` at its alpha times the text's, and nothing
+/// shows through. While either alpha is under 255, a texel counts as covered
+/// from half alpha up (an antialiased font's edges harden for the fade) and
+/// it costs eighteen sprites per glyph.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct TextOutline {
+    pub width: f32,
+    pub color: Color,
+}
+
+/// What a [`Renderer::draw_text_fx`] callback changes about one glyph.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct GlyphPose {
+    /// Pixels, in the text's own axes (it turns with [`TextFx::rotation`]).
+    pub offset: Vec2,
+    /// Radians about the glyph's center, added to the block's.
+    pub rotation: f32,
+    /// Multiplies [`TextParams::scale`], about the glyph's center.
+    pub scale: Vec2,
+}
+
+impl GlyphPose {
+    /// The glyph where the layout put it.
+    pub const IDENTITY: GlyphPose = GlyphPose {
+        offset: Vec2::ZERO,
+        rotation: 0.0,
+        scale: Vec2::ONE,
+    };
+}
+
+impl Default for GlyphPose {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+/// One corner of a [`Renderer::draw_triangles_2d`] triangle.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Vertex2d {
+    /// Screen pixels, top-left origin, like [`Renderer::draw_sprite`].
+    pub pos: Vec2,
+    /// Texel coordinates in the texture's pixels, like
+    /// [`SpriteParams::region`]; ignored without a texture.
+    pub uv: Vec2,
+    /// Multiplies the texture (alpha blends); the whole color without one.
+    pub color: Color,
+}
+
+impl Vertex2d {
+    /// An untextured corner.
+    pub const fn new(pos: Vec2, color: Color) -> Self {
+        Vertex2d {
+            pos,
+            uv: Vec2::ZERO,
+            color,
+        }
+    }
+
+    /// The same corner sampling the texture at `uv`.
+    pub const fn textured(pos: Vec2, uv: Vec2, color: Color) -> Self {
+        Vertex2d { pos, uv, color }
     }
 }
 
@@ -468,9 +569,12 @@ pub enum Blend {
     ///   additive colors dim (half intensity or less) where they overlap
     ///   bright things on the N64.
     ///
-    /// The hardware T&L paths (the N64's RSP, the 3DS's PICA200, the PC's
-    /// GPU T&L) leave additive draws to the CPU T&L: they are meant small
-    /// (effects, not the level).
+    /// The consoles' hardware T&L paths (the N64's RSP, the 3DS's PICA200)
+    /// leave additive draws to the CPU T&L: keep them small there. The PC's
+    /// and the Web's GPU T&L takes them (issue #226), each copy placed among
+    /// the batch's translucent draws by the view depth of its bounding
+    /// sphere's center, as a translucent copy is. Between themselves
+    /// additive draws give the same sum in any order.
     Add,
 }
 
@@ -1130,6 +1234,83 @@ pub trait Renderer {
     fn measure_text(&self, _font: FontId, _text: &str, _scale: f32) -> Vec2 {
         Vec2::ZERO
     }
+
+    /// Hand `emit` every glyph [`draw_text`](Self::draw_text) would draw, in
+    /// string order, where it would draw it ([`PlacedGlyph`]): for a game
+    /// that keeps them (in its own array) or places its own art by them.
+    /// Nothing is drawn or allocated. No glyphs for an unknown font, nor
+    /// without [`Caps::text_effects`] (the consoles).
+    fn text_glyphs(
+        &self,
+        _font: FontId,
+        _pos: Vec2,
+        _text: &str,
+        _params: &TextParams,
+        _emit: &mut dyn FnMut(&PlacedGlyph),
+    ) {
+    }
+
+    /// [`draw_text`](Self::draw_text) with the whole block turned and
+    /// outlined ([`TextFx`]) and each glyph moved, turned and scaled by
+    /// `glyph`'s answer ([`GlyphPose`]). With an outline, `glyph` is asked
+    /// once per copy (nine times a glyph), so it must answer by the glyph
+    /// alone. [`TextFx::DEFAULT`] with [`GlyphPose::IDENTITY`] draws exactly
+    /// what `draw_text` draws. Without [`Caps::text_effects`] (the consoles,
+    /// the default) `fx` and `glyph` are ignored: the plain text is drawn.
+    fn draw_text_fx(
+        &mut self,
+        font: FontId,
+        pos: Vec2,
+        text: &str,
+        params: &TextParams,
+        _fx: &TextFx,
+        _glyph: &mut dyn FnMut(&PlacedGlyph) -> GlyphPose,
+    ) {
+        self.draw_text(font, pos, text, params);
+    }
+
+    /// Clip the 2D draws that follow ([`draw_sprite`](Self::draw_sprite),
+    /// [`draw_text`](Self::draw_text), [`draw_text_fx`](Self::draw_text_fx),
+    /// [`fill_rect`](Self::fill_rect) and
+    /// [`draw_triangles_2d`](Self::draw_triangles_2d)) to `rect`, in screen
+    /// pixels like their positions; `None` lifts it. A rectangle with no
+    /// area (or off the screen) draws nothing. 3D (models, billboards,
+    /// meshes) is not clipped.
+    ///
+    /// It **replaces** the current rectangle, it does not stack. To nest,
+    /// intersect with the outer one and put that back afterwards:
+    ///
+    /// ```
+    /// # use trino_core::{Rect, Renderer};
+    /// # fn panel(r: &mut dyn Renderer, inner: Rect) {
+    /// let outer = r.scissor();
+    /// r.set_scissor(Some(outer.map_or(inner, |o| o.intersection(&inner))));
+    /// // ... the panel's draws ...
+    /// r.set_scissor(outer);
+    /// # }
+    /// ```
+    ///
+    /// Cleared by `begin_frame`, `begin_target`, `end_target` and a switch
+    /// of screen. Ignored without [`Caps::scissor`] (the consoles, the
+    /// default): the draws that follow are not clipped.
+    fn set_scissor(&mut self, _rect: Option<Rect>) {}
+
+    /// The rectangle [`set_scissor`](Self::set_scissor) holds (`None` also
+    /// where it is ignored).
+    fn scissor(&self) -> Option<Rect> {
+        None
+    }
+
+    /// Draw a list of screen-space triangles (each three `vertices`; one or
+    /// two left over are ignored) with a color per vertex, over `texture`
+    /// when given. A 2D draw like `draw_sprite`: painted in submission
+    /// order, blended by alpha, no depth, clipped by the
+    /// [scissor](Self::set_scissor); either winding draws. Texture edges
+    /// clamp. An unknown texture draws nothing. For shapes rectangles and
+    /// sprites can't make: slanted panels, speech balloons, gauges. The
+    /// flash monitor watches untextured ones as it does `fill_rect`. Draws
+    /// nothing without [`Caps::triangles_2d`] (the consoles, the default).
+    fn draw_triangles_2d(&mut self, _texture: Option<SpriteId>, _vertices: &[Vertex2d]) {}
 
     /// Counters of the last finished frame (see [`FrameStats`]).
     fn stats(&self) -> FrameStats {

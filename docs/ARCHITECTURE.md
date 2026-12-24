@@ -212,10 +212,10 @@ palettes, flat shading, local lights, anything crossing the near plane); the 3DS
 
 The PC native profile (and the Web target after it, #47) gets the same kind of per-draw
 decision: `trino_core::render3d::pc_gpu_check` (with `pc_gpu_mesh_check` once per mesh)
-names, as a `PcGpuReject`, what the WGSL vertex stage won't take: water, translucency (its
-per-triangle painter order), flat-shaded skeletons, per-pixel lit surfaces and textures
-with transparent texels (the last two decided by the renderer); offscreen draws count as
-culled ([ADR 0016](adr/0016-pc-hardware-tnl.md)).
+names, as a `PcGpuReject`, what the WGSL vertex stage won't take: flat-shaded skeletons and
+textures with transparent texels (decided by the renderer); offscreen draws count as
+culled. Translucent and additive draws are taken copy by copy, sorted back to front with
+the CPU path's blended triangles ([ADR 0016](adr/0016-pc-hardware-tnl.md) §13, §14).
 
 An accepted draw costs no CPU vertex work: its mesh is resident on the GPU from
 `upload_mesh` (`renderer/gpu_tnl.rs`), and `shaders_tnl.wgsl` repeats the CPU path per
@@ -382,7 +382,9 @@ the `graph crowd` self-test step holds 22 players to one hash on every target
 
 - **Screen space:** `draw_sprite`, `fill_rect` and `draw_text` (bitmap fonts built on
   sprite regions) draw HUDs and interfaces over the world. A 2D draw flushes the current
-  model batch, so draw order is submission order.
+  model batch, so draw order is submission order. `draw_text_fx`, `set_scissor` and
+  `draw_triangles_2d` add per-glyph text, a clip rectangle and free-form triangles on
+  the PC and the Web; the consoles say so in `Caps` (ADR 0062).
 - **World space:** `draw_billboard` draws a sprite as a camera-facing quad, z-tested and
   fogged like the 3D around it. Particle systems and impostors (a model pre-rendered into
   an atlas and drawn as one billboard, chosen by the camera's angle) build on it.

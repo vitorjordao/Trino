@@ -190,6 +190,16 @@ impl Rect {
             && p.y < self.pos.y + self.size.y
     }
 
+    /// The part both rectangles cover (zero size when they don't meet).
+    #[inline]
+    pub fn intersection(&self, other: &Rect) -> Rect {
+        let x = self.pos.x.max(other.pos.x);
+        let y = self.pos.y.max(other.pos.y);
+        let w = (self.pos.x + self.size.x).min(other.pos.x + other.size.x) - x;
+        let h = (self.pos.y + self.size.y).min(other.pos.y + other.size.y) - y;
+        Rect::new(x, y, w.max(0.0), h.max(0.0))
+    }
+
     #[inline]
     pub fn intersects(&self, other: &Rect) -> bool {
         self.pos.x < other.pos.x + other.size.x

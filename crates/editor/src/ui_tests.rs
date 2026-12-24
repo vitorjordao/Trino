@@ -3191,6 +3191,47 @@ fn accessibility_tab_palettes_simulation_and_checklist() {
     leave_temp_project(&repo);
 }
 
+/// Scene settings › Linear Light: on from the checkbox, the Scene view
+/// draws another picture, saved to the file, off keeps the tuning.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn linear_light_panel_lights_the_view_and_saves() {
+    use crate::app::Cmd;
+    let Some((mut h, _tmp, _repo)) = temp_project_app(egui::vec2(1600.0, 1000.0)) else {
+        return;
+    };
+    assert_eq!(h.state().doc.scene.environment.linear_light, None);
+    h.state_mut().cmds.push(Cmd::Select(None));
+    h.run_steps(3);
+    let before = h.state().scene_view.pixels();
+    click(&mut h, "Linear light (PC, Web)");
+    h.run_steps(4);
+    // The mean step between two pictures (the scene's
+    // animation alone moves it by 0.7, measured; the light by 5).
+    let step = |a: &[u8], b: &[u8]| {
+        let sum: u64 = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b) as u64).sum();
+        sum as f64 / a.len() as f64
+    };
+    let relit = step(&h.state().scene_view.pixels(), &before);
+    assert!(relit > 2.0, "the view is relit: {relit}");
+    let on = h.state().doc.scene.environment.linear_light;
+    assert_eq!(on, Some(trino_scene::LinearLightDef::default()));
+    h.state_mut().cmds.push(Cmd::Save);
+    h.run_steps(3);
+    let text = std::fs::read_to_string("scenes/showcase.scene.ron").unwrap();
+    assert!(text.contains("linear_light: Some("), "saved to the file");
+    click(&mut h, "Linear light (PC, Web)");
+    h.run_steps(4);
+    let off = h.state().doc.scene.environment.linear_light.unwrap();
+    assert!(!off.enabled, "off keeps the block");
+    let back = step(&h.state().scene_view.pixels(), &before);
+    assert!(back < relit * 0.4, "the old light: {back} of {relit}");
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.run_steps(4);
+    let back = h.state().doc.scene.environment.linear_light.unwrap();
+    assert!(back.enabled, "undo");
+}
+
 /// Ambient occlusion from the editor: the scene's screen-space AO panel
 /// (checkbox, saved to the file, undoable), the Scene view's modes from the
 /// View menu (off, the mask), and a model's baked AO written to the

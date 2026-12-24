@@ -341,6 +341,20 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — a linear-light tier on the PC and the Web (2026-12-24, branch `feat/linear-light-tier`, GitHub #185 and the rest of #187, ADR 0067)
+
+| Item | Evidence |
+|---|---|
+| `Renderer::set_linear_light`, `trino_core::lit` (three ambients, two falloffs, `shade_linear`) | `core/tests/linear_light.rs`: sums worked out by hand |
+| Both T&L paths per pixel; the shadow map takes the sun's part only; `ModelParams::no_shadow_receive` | `platform-pc/tests/linear_light.rs`: within 1/255 of the core; without the call, byte for byte the old frame |
+| `Tonemap::Neutral` (Khronos PBR Neutral) | `core/src/post.rs`'s table; `platform-pc/tests/post.rs` holds the shader to the core |
+| Scenes `linear_light` and `unshadowed`, codegen, scene settings › Linear Light | `scene/tests/linear_light.rs`, `editor/src/ui_tests.rs` |
+
+Not done: more than eight lamps (designed in ADR 0067), PBR specular and reflection probes,
+a bake of the difference for the consoles, the frame cost on an integrated GPU and on a phone.
+
+---
+
 ## Done — surface layers weighed by the mesh's vertex colors (2026-12-23, branch `feat/layers-vertex-weights`, GitHub #188 item 1, ADR 0047 §7)
 
 | Item | Evidence |

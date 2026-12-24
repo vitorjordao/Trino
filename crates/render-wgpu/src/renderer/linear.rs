@@ -1,0 +1,619 @@
+//! The linear-light tier's GPU side (issue #185, ADR 0067): the frame's
+//! linear light sets, the sun's map bound beside them, and the pipelines of
+//! `linear.wgsl` on both T&L paths. Built the first time a frame draws
+//! under [`trino_core::Renderer::set_linear_light`]; a game that never does
+//! creates nothing here.
+
+use trino_core::lit::{LinearLight, LocalFalloff, ShadowLookup, lamp_intensity, linear};
+use trino_core::render3d::{Camera3, Light};
+use trino_core::{Color, LightList, MAX_LOCAL_LIGHTS, Vec3};
+
+use super::lights::{GpuLight, SetKey};
+use super::{gpu_tnl, shadow_map};
+
+/// The bind group's slot in each module (`LINEAR_GROUP`).
+const TRI_GROUP: u32 = 2;
+const MESH_GROUP: u32 = 3;
+
+/// The shared shading for a module whose lights' slot is `group`.
+fn shading(group: u32) -> String {
+    include_str!("linear.wgsl")
+        .replace("LINEAR_GROUP", &group.to_string())
+        .replace("SUNMAP", "texture_depth_2d")
+}
+
+/// The CPU path's module. The scene's other entry points come along; on
+/// WebGL2 its depth reads are rewritten as the scene's own module's are.
+pub(crate) fn tri_wgsl(webgl2: bool) -> String {
+    let scene = if webgl2 {
+        super::depth_as_float(super::SCENE_WGSL)
+    } else {
+        super::SCENE_WGSL.to_string()
+    };
+    scene + &shading(TRI_GROUP) + include_str!("linear_tri.wgsl")
+}
+
+/// The GPU T&L path's module.
+pub(crate) fn mesh_wgsl() -> String {
+    [
+        include_str!("shaders_tnl.wgsl"),
+        include_str!("layers.wgsl"),
+        &shading(MESH_GROUP),
+        include_str!("linear_mesh.wgsl"),
+    ]
+    .concat()
+}
+
+/// One lighting state. Must match `linear.wgsl` (`LinSet`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct LinearSet {
+    to_sun: [f32; 4],
+    sun: [f32; 4],
+    eye: [f32; 4],
+    depth: [f32; 4],
+    fog: [f32; 4],
+    misc: [f32; 4],
+    sh: [[f32; 4]; 9],
+    up: [f32; 4],
+    down: [f32; 4],
+    lights: [GpuLight; MAX_LOCAL_LIGHTS],
+}
+
+/// Sets a draw can choose from: what fits the 16 KB a WebGL2 uniform
+/// binding may have. Must match `linear.wgsl` (`LinSets`) and fit the five
+/// bits a draw names its set with.
+pub(crate) const SETS_PER_BLOCK: usize = 20;
+/// Blocks of sets a frame may open, one uniform buffer: a draw binds its
+/// own at a dynamic offset.
+pub(crate) const MAX_BLOCKS: usize = 16;
+/// Lighting states a frame may draw in linear light, its render targets'
+/// included. Past them a draw takes the base light ([`LinearSets::slot`]).
+pub(crate) const MAX_STATES: usize = SETS_PER_BLOCK * MAX_BLOCKS;
+
+const SETS_BYTES: u64 = (core::mem::size_of::<LinearSet>() * SETS_PER_BLOCK) as u64;
+const _: () = assert!(SETS_BYTES <= 16 * 1024);
+/// From one block to the next: the largest offset alignment WebGPU allows.
+const BLOCK_STRIDE: u64 = SETS_BYTES.next_multiple_of(256);
+const SUN_MAP_BYTES: u64 = 96;
+
+/// Where block `block` starts, as the bind group's dynamic offset.
+pub(super) fn block_offset(block: u8) -> u32 {
+    block as u32 * BLOCK_STRIDE as u32
+}
+
+/// What makes two linear draws share a set.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct LinearKey {
+    pub base: SetKey,
+    pub linear: LinearLight,
+    /// The view matrix's third row.
+    pub depth: [f32; 4],
+}
+
+impl LinearKey {
+    /// `linear` is kept as it comes ([`LinearLight::finite`] is the
+    /// renderer's `set_linear_light`'s to call); the lamps' intensities
+    /// become the ones they shine with, so a `NaN` one still equals itself.
+    pub fn new(
+        camera: &Camera3,
+        light: &Light,
+        locals: &LightList,
+        wetness: f32,
+        linear: &LinearLight,
+    ) -> LinearKey {
+        let mut base = SetKey::new(camera, light, locals, wetness);
+        let lamps = locals.as_slice();
+        if lamps.iter().any(|l| l.intensity != lamp_intensity(l)) {
+            let mut clean = [lamps[0]; MAX_LOCAL_LIGHTS];
+            for (c, l) in clean.iter_mut().zip(lamps) {
+                *c = l.with_intensity(lamp_intensity(l));
+            }
+            base.locals = LightList::EMPTY;
+            base.locals.set(&clean[..lamps.len()], lamps.len() as u8);
+        }
+        LinearKey {
+            base,
+            linear: *linear,
+            depth: camera.view().m[2],
+        }
+    }
+
+    fn gpu(&self) -> LinearSet {
+        let l = &self.linear;
+        let v4 = |v: Vec3, w: f32| [v.x, v.y, v.z, w];
+        // The base set's positions, axes and cones; the colors decoded.
+        let base = self.base.gpu();
+        let mut lights = base.lights;
+        for (g, local) in lights.iter_mut().zip(self.base.locals.as_slice()) {
+            g.color_spot = v4(linear(local.color) * local.intensity, g.color_spot[3]);
+        }
+        let (sh, up, down) = l.ambient.terms();
+        let fog = self.base.light.fog;
+        LinearSet {
+            to_sun: v4(
+                -self.base.light.dir.normalized(),
+                l.shadow_strength.clamp(0.0, 1.0),
+            ),
+            sun: v4(l.sun, base.sun_color[3]),
+            eye: base.eye,
+            depth: self.depth,
+            fog: v4(linear(fog.color), fog.enabled() as u32 as f32),
+            misc: [
+                fog.near,
+                if fog.enabled() {
+                    1.0 / (fog.far - fog.near)
+                } else {
+                    0.0
+                },
+                l.diffuse,
+                (l.falloff == LocalFalloff::InverseSquare) as u32 as f32,
+            ],
+            sh: sh.c.map(|c| v4(c, 0.0)),
+            up: v4(up, 0.0),
+            down: v4(down, 0.0),
+            lights,
+        }
+    }
+}
+
+/// Where a draw finds its lighting state.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) struct Slot {
+    pub block: u8,
+    /// 0..[`SETS_PER_BLOCK`].
+    pub set: u32,
+}
+
+/// A frame's linear sets.
+#[derive(Default)]
+pub(crate) struct LinearSets {
+    keys: Vec<LinearKey>,
+    /// Draws that found no room ([`slot`](Self::slot)).
+    refused: u32,
+    /// The game was told (once a run).
+    warned: bool,
+}
+
+impl LinearSets {
+    pub fn clear(&mut self) {
+        self.keys.clear();
+        self.refused = 0;
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    /// The states in use and the draws refused.
+    pub fn counts(&self) -> (u32, u32) {
+        (self.keys.len() as u32, self.refused)
+    }
+
+    /// The slot of `key`: the one it already has, or the next free one.
+    /// `None` once [`MAX_STATES`] others are in use: never another
+    /// state's. The caller draws with the base light then; it is counted,
+    /// and said once.
+    pub fn slot(&mut self, key: LinearKey) -> Option<Slot> {
+        // Draws come in runs of one state: the last one first.
+        let i = match self.keys.iter().rposition(|k| *k == key) {
+            Some(i) => i,
+            None if self.keys.len() < MAX_STATES => {
+                self.keys.push(key);
+                self.keys.len() - 1
+            }
+            None => {
+                self.refused += 1;
+                if !self.warned {
+                    self.warned = true;
+                    eprintln!(
+                        "[trino] linear light: more than {MAX_STATES} lighting states in a \
+                         frame; the draws past them take the base light, without shadow. A \
+                         state is a camera, a light, a linear light, a lamp list and a wetness."
+                    );
+                }
+                return None;
+            }
+        };
+        Some(Slot {
+            block: (i / SETS_PER_BLOCK) as u8,
+            set: (i % SETS_PER_BLOCK) as u32,
+        })
+    }
+
+    fn blocks(&self) -> usize {
+        self.keys.len().div_ceil(SETS_PER_BLOCK)
+    }
+
+    /// The buffer's bytes, block after block, up to the last set in use.
+    fn bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(self.blocks() * BLOCK_STRIDE as usize);
+        for (i, block) in self.keys.chunks(SETS_PER_BLOCK).enumerate() {
+            out.resize(i * BLOCK_STRIDE as usize, 0);
+            for k in block {
+                out.extend_from_slice(bytemuck::bytes_of(&k.gpu()));
+            }
+        }
+        out
+    }
+}
+
+/// `SunMap` in the shader; no `look`: no map this frame, the sun reaches
+/// everything. `debug`: the color the shadow's debug view paints.
+fn sun_map(look: Option<&ShadowLookup>, debug: Option<Color>) -> [f32; 24] {
+    let mut f = [0.0; 24];
+    if let Some(l) = look {
+        for (i, v) in l.matrix.m.iter().flatten().enumerate() {
+            f[i] = *v;
+        }
+        f[12..16].copy_from_slice(&[l.offset, l.bias, l.spacing, l.distance]);
+        f[16] = l.taps as f32;
+        f[17] = 1.0;
+        if let Some(c) = debug {
+            f[20..24].copy_from_slice(&[c.r, c.g, c.b, c.a].map(|v| v as f32 / 255.0));
+        }
+    }
+    f
+}
+
+/// Pipelines of one target (its format and samples).
+pub(super) struct LinearPipes {
+    /// The CPU path's triangles: opaque, blended, additive.
+    pub tri: [wgpu::RenderPipeline; 3],
+    /// The GPU path's, by [`gpu_tnl::linear_slot`].
+    pub mesh: [wgpu::RenderPipeline; gpu_tnl::LINEAR_MESH_PIPES],
+}
+
+pub(super) struct LinearGpu {
+    bgl: wgpu::BindGroupLayout,
+    sets: wgpu::Buffer,
+    /// Blocks `sets` holds.
+    blocks: usize,
+    params: wgpu::Buffer,
+    compare: wgpu::Sampler,
+    /// The map `bg` binds.
+    map: wgpu::TextureView,
+    pub bg: wgpu::BindGroup,
+    light: shadow_map::LightPass,
+    tri_shader: wgpu::ShaderModule,
+    mesh_shader: wgpu::ShaderModule,
+    tri_layout: wgpu::PipelineLayout,
+    mesh_layout: wgpu::PipelineLayout,
+    /// By HDR, then multisampled.
+    pipes: [[Option<LinearPipes>; 2]; 2],
+}
+
+fn uniform_buffer(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+fn bind(
+    device: &wgpu::Device,
+    bgl: &wgpu::BindGroupLayout,
+    sets: &wgpu::Buffer,
+    params: &wgpu::Buffer,
+    map: &wgpu::TextureView,
+    compare: &wgpu::Sampler,
+) -> wgpu::BindGroup {
+    let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("trino-linear-bg"),
+        layout: bgl,
+        entries: &[
+            entry(
+                0,
+                wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: sets,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(SETS_BYTES),
+                }),
+            ),
+            entry(1, params.as_entire_binding()),
+            entry(2, wgpu::BindingResource::TextureView(map)),
+            entry(3, wgpu::BindingResource::Sampler(compare)),
+        ],
+    })
+}
+
+impl LinearGpu {
+    pub(super) fn new(
+        device: &wgpu::Device,
+        globals: &wgpu::BindGroupLayout,
+        tex3d: &wgpu::BindGroupLayout,
+        webgl2: bool,
+    ) -> LinearGpu {
+        let uniform = |binding, size, dynamic| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: dynamic,
+                min_binding_size: wgpu::BufferSize::new(size),
+            },
+            count: None,
+        };
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("trino-linear-bgl"),
+            entries: &[
+                uniform(0, SETS_BYTES, true),
+                uniform(1, SUN_MAP_BYTES, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+            ],
+        });
+        let sets = uniform_buffer(device, "trino-linear-sets", BLOCK_STRIDE);
+        let params = uniform_buffer(device, "trino-linear-sun-map", SUN_MAP_BYTES);
+        let compare = shadow_map::compare_sampler(device);
+        // A frame without a map binds one texel it never reads.
+        let empty = shadow_map::map_texture(device, 1);
+        let bg = bind(device, &bgl, &sets, &params, &empty, &compare);
+        let module = |label, source: String| {
+            device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            })
+        };
+        let layout = |label, groups: &[Option<&wgpu::BindGroupLayout>]| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: groups,
+                immediate_size: 0,
+            })
+        };
+        let tnl = gpu_tnl::tnl_bgl(device);
+        LinearGpu {
+            tri_layout: layout(
+                "trino-linear-tri-layout",
+                &[Some(globals), Some(tex3d), Some(&bgl)],
+            ),
+            mesh_layout: layout(
+                "trino-linear-mesh-layout",
+                &[Some(globals), Some(tex3d), Some(&tnl), Some(&bgl)],
+            ),
+            tri_shader: module("linear_tri.wgsl", tri_wgsl(webgl2)),
+            mesh_shader: module("linear_mesh.wgsl", mesh_wgsl()),
+            light: shadow_map::LightPass::new(device),
+            bgl,
+            sets,
+            blocks: 1,
+            params,
+            compare,
+            map: empty,
+            bg,
+            pipes: Default::default(),
+        }
+    }
+
+    pub(super) fn pipes(&self, hdr: bool, ms: bool) -> Option<&LinearPipes> {
+        self.pipes[hdr as usize][ms as usize].as_ref()
+    }
+
+    /// Build the pipelines of a target if they are missing.
+    pub(super) fn ensure(
+        &mut self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        samples: u32,
+        hdr: bool,
+    ) {
+        let slot = &mut self.pipes[hdr as usize][(samples > 1) as usize];
+        if slot.is_some() {
+            return;
+        }
+        let tri = |write, blend| {
+            super::lit_tri_pipeline(
+                device,
+                &self.tri_layout,
+                &self.tri_shader,
+                ("vs_tri_linear", "fs_linear"),
+                (format, samples),
+                write,
+                blend,
+            )
+        };
+        let alpha = wgpu::BlendState::ALPHA_BLENDING;
+        *slot = Some(LinearPipes {
+            tri: [
+                tri(true, alpha),
+                tri(false, alpha),
+                tri(false, super::ADDITIVE),
+            ],
+            mesh: gpu_tnl::linear_pipelines(
+                device,
+                &self.mesh_layout,
+                &self.mesh_shader,
+                samples,
+                format,
+            ),
+        });
+    }
+
+    /// Write the frame's sets and, with a map, draw its casters `verts`
+    /// from the sun (`debug`: the shadow's debug view, in this color). Before the scene's pass. Returns the bytes uploaded.
+    pub(super) fn encode(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        sets: &LinearSets,
+        map: Option<(&shadow_map::MapUniform, &[[f32; 3]])>,
+        debug: Option<Color>,
+    ) -> u32 {
+        let mut rebind = false;
+        if sets.blocks() > self.blocks {
+            self.blocks = sets.blocks().next_power_of_two().min(MAX_BLOCKS);
+            let size = self.blocks as u64 * BLOCK_STRIDE;
+            self.sets = uniform_buffer(device, "trino-linear-sets", size);
+            rebind = true;
+        }
+        let bytes = sets.bytes();
+        queue.write_buffer(&self.sets, 0, &bytes);
+        let look =
+            map.map(|(p, _)| ShadowLookup::new(&p.fit, p.map_size, p.softness, p.taps, p.distance));
+        queue.write_buffer(
+            &self.params,
+            0,
+            bytemuck::cast_slice(&sun_map(look.as_ref(), debug)),
+        );
+        let mut uploaded = bytes.len() as u32 + SUN_MAP_BYTES as u32;
+        if let Some((p, verts)) = map {
+            let (n, fresh) =
+                self.light
+                    .encode(device, queue, encoder, verts, &p.fit.matrix, p.map_size);
+            uploaded += n;
+            if fresh {
+                self.map = self.light.view().expect("just drawn").clone();
+                rebind = true;
+            }
+        }
+        if rebind {
+            self.bg = bind(
+                device,
+                &self.bgl,
+                &self.sets,
+                &self.params,
+                &self.map,
+                &self.compare,
+            );
+        }
+        uploaded
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trino_core::LocalLight;
+    use trino_core::lit::Ambient;
+    use trino_core::render3d::DEFAULT_LIGHT;
+
+    fn key(linear: LinearLight) -> LinearKey {
+        let mut locals = LightList::EMPTY;
+        locals.set(
+            &[LocalLight::point(Vec3::ZERO, Color::rgb(188, 0, 255), 3.0).with_intensity(4.0)],
+            8,
+        );
+        LinearKey::new(&Camera3::DEFAULT, &DEFAULT_LIGHT, &locals, 0.25, &linear)
+    }
+
+    #[test]
+    fn the_set_matches_the_shader_layout() {
+        assert_eq!(
+            core::mem::size_of::<LinearSet>(),
+            (6 + 9 + 2) * 16 + 64 * MAX_LOCAL_LIGHTS
+        );
+        let s = key(LinearLight {
+            sun: Vec3::new(3.0, 2.0, 1.0),
+            falloff: LocalFalloff::InverseSquare,
+            diffuse: 0.96,
+            shadow_strength: 0.5,
+            ambient: Ambient::Trilight {
+                sky: Vec3::ONE,
+                equator: Vec3::ONE * 0.25,
+                ground: Vec3::ZERO,
+            },
+        })
+        .gpu();
+        assert_eq!(s.sun, [3.0, 2.0, 1.0, 0.25]);
+        assert_eq!(s.to_sun[3], 0.5);
+        assert_eq!(s.misc[2..], [0.96, 1.0]);
+        assert_eq!(s.sh[0][0], 0.25);
+        assert_eq!((s.up[0], s.down[0]), (0.75, -0.25));
+        // sRGB 188 is half of white's light, four times over; it isn't the
+        // encoded 0.74 the base tier's set holds.
+        assert!((s.lights[0].color_spot[0] - 2.0115).abs() < 1e-3);
+        assert_eq!(s.lights[0].color_spot[1..], [0.0, 4.0, 0.0]);
+    }
+
+    #[test]
+    fn equal_states_share_a_set() {
+        let mut sets = LinearSets::default();
+        let a = key(LinearLight::DEFAULT);
+        let b = key(LinearLight {
+            shadow_strength: 0.5,
+            ..LinearLight::DEFAULT
+        });
+        let at = |set| Some(Slot { block: 0, set });
+        assert_eq!([a, b, a].map(|k| sets.slot(k)), [at(0), at(1), at(0)]);
+    }
+
+    /// Past a block another opens; past the last one a draw gets no set,
+    /// never another state's.
+    #[test]
+    fn states_fill_blocks_and_then_are_refused() {
+        let state = |i: usize| {
+            key(LinearLight {
+                sun: Vec3::ONE * i as f32,
+                ..LinearLight::DEFAULT
+            })
+        };
+        let mut sets = LinearSets::default();
+        for i in 0..MAX_STATES {
+            let want = Slot {
+                block: (i / 20) as u8,
+                set: (i % 20) as u32,
+            };
+            assert_eq!(sets.slot(state(i)), Some(want));
+        }
+        assert_eq!(sets.counts(), (MAX_STATES as u32, 0));
+        assert_eq!(sets.slot(state(MAX_STATES)), None);
+        assert_eq!(sets.slot(state(21)), Some(Slot { block: 1, set: 1 }));
+        assert_eq!(sets.counts(), (MAX_STATES as u32, 1));
+        // Set 1 of block 1 is where its offset says.
+        let at = block_offset(1) as usize + core::mem::size_of::<LinearSet>();
+        let set: LinearSet =
+            bytemuck::pod_read_unaligned(&sets.bytes()[at..at + core::mem::size_of::<LinearSet>()]);
+        assert_eq!(set.sun[0], 21.0);
+        sets.clear();
+        assert_eq!(sets.counts(), (0, 0));
+    }
+
+    /// A lamp takes no light away, and a `NaN` one still shares its set.
+    #[test]
+    fn a_lamp_without_a_real_intensity_is_dark() {
+        for bad in [-3.0, f32::NAN, f32::INFINITY] {
+            let mut locals = LightList::EMPTY;
+            let lamp = LocalLight::point(Vec3::ZERO, Color::WHITE, 3.0);
+            locals.set(&[lamp, lamp.with_intensity(bad)], 8);
+            let k = LinearKey::new(
+                &Camera3::DEFAULT,
+                &DEFAULT_LIGHT,
+                &locals,
+                0.0,
+                &LinearLight::DEFAULT,
+            );
+            let lights = k.gpu().lights;
+            assert_eq!(lights[0].color_spot[0], 1.0);
+            assert_eq!(lights[1].color_spot, [0.0; 4]);
+            assert!(k == k, "{bad} never shares a set");
+        }
+    }
+
+    #[test]
+    fn webgl2_translates_both_modules() {
+        for (name, source) in [("tri", tri_wgsl(true)), ("mesh", mesh_wgsl())] {
+            let n = super::super::webgl2_tests::glsl_es_300(&source)
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert!(n > 0, "{name}");
+        }
+    }
+}

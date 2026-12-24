@@ -328,10 +328,20 @@ stereo screen, and the defaults are no-ops there. The PC's 3DS profile replays t
 way and composes a preview (anaglyph, side by side, one eye, a flip). Details in
 [ADR 0032](adr/0032-stereoscopic-3d.md).
 
+### The linear-light tier (issue #185)
+
+`Renderer::set_linear_light` (cleared at `begin_frame`, a no-op by default) lights every
+opaque, cut-out and translucent model per pixel in linear light where `Caps::linear_light`
+is set (the PC's native profile, the Web): the sun, a flat, three-color or harmonic ambient,
+the lamps with either falloff. `trino_core::lit::shade_linear` is the reference the shaders
+(`renderer/linear*.wgsl`) are held to. The shadow map is then drawn before the scene and
+scales each fragment's own sun term, so the composite that darkens the finished frame does
+not run. The consoles keep `set_light`. Details in [ADR 0067](adr/0067-linear-light-tier.md).
+
 ### Post-processing per tier (issue #64)
 
 `Renderer::set_post` (cleared at `begin_frame`, a no-op by default) asks for exposure, a
-tonemap (none, Reinhard, ACES, AgX), bloom, a grading LUT, vignette and grain. On the
+tonemap (none, Reinhard, ACES, AgX, Khronos PBR Neutral), bloom, a grading LUT, vignette and grain. On the
 `PostTier::Full` tier (the PC's native profile, the Web) the 3D up to the frame's last 3D
 draw goes into an `Rgba16Float` scene target with an HDR twin of every scene pipeline;
 bloom (a dual-filter chain) and one composite write the picture the HUD draws on. On the

@@ -72,7 +72,7 @@ pub fn to_rust_graded(
     );
     let _ = writeln!(
         out,
-        "#[allow(unused_imports)]\nuse trino_core::{{\n    AmbientOcclusion, AoQuality, Blend, Camera3, ClipId, Collider, Color, DetailTexture, Fog, Impostor,\n    LayersId, Light, LodLevel, Lods, Mat34, ModelId, ModelParams, NO_CELL, SceneNode, ShadowCast,\n    ShadowPlane, ShadowSettings, ShadowTier, Shading, Shape, SoundId, SoundSource, SpriteId,\n    StereoPolicy, StereoSettings, Tags, TexFilter, Vec2, Vec3, VisVolume, Water, Glow, GlowMode,\n    PostSettings, Tonemap, Bloom, LutId, NodeOutline, Rim, node_access, SubmeshSurface, node_surfaces,\n}};\n#[allow(unused_imports)]\nuse trino_core::physics::{{Character, RampDir}};\n"
+        "#[allow(unused_imports)]\nuse trino_core::{{\n    AmbientOcclusion, AoQuality, Blend, Camera3, ClipId, Collider, Color, DetailTexture, Fog, Impostor,\n    LayersId, Light, LodLevel, Lods, Mat34, ModelId, ModelParams, NO_CELL, SceneNode, ShadowCast,\n    ShadowPlane, ShadowSettings, ShadowTier, Shading, Shape, SoundId, SoundSource, SpriteId,\n    StereoPolicy, StereoSettings, Tags, TexFilter, Vec2, Vec3, VisVolume, Water, Glow, GlowMode,\n    PostSettings, Tonemap, Bloom, LutId, NodeOutline, Rim, node_access, SubmeshSurface, node_surfaces,\n}};\n#[allow(unused_imports)]\nuse trino_core::physics::{{Character, RampDir}};\n#[allow(unused_imports)]\nuse trino_core::lit::{{Ambient, AmbientSh, LinearLight, LocalFalloff}};\n"
     );
     let env = &scene.environment;
     let cam = env.core_camera();
@@ -125,6 +125,24 @@ pub fn to_rust_graded(
         None => "None".into(),
     };
     let _ = writeln!(out, "pub const AO: Option<AmbientOcclusion> = {ao};\n");
+    // The linear-light tier (ADR 0067):
+    // `Renderer::set_linear_light(LINEAR_LIGHT.as_ref())` every frame (the
+    // PC and the Web run it; the consoles ignore it).
+    let linear = match env.core_linear_light() {
+        Some(l) => format!(
+            "Some(LinearLight {{\n    sun: {},\n    ambient: {},\n    falloff: LocalFalloff::{:?},\n    diffuse: {},\n    shadow_strength: {},\n}})",
+            vec3(l.sun),
+            linear_ambient(&l.ambient),
+            l.falloff,
+            f(l.diffuse),
+            f(l.shadow_strength)
+        ),
+        None => "None".into(),
+    };
+    let _ = writeln!(
+        out,
+        "pub const LINEAR_LIGHT: Option<LinearLight> = {linear};\n"
+    );
     // Shadows (ADR 0025): `Renderer::set_shadows(SHADOWS.as_ref())` and
     // `set_shadow_receivers(RECEIVERS)` every frame.
     let shadows = match env.core_shadows() {
@@ -344,7 +362,7 @@ pub fn to_rust_graded(
             .collect();
         let _ = writeln!(
             out,
-            "    SceneNode {{\n        name: \"{}\",\n        tags: Tags::List(&[{}]),\n        matrix: Mat34 {{\n            m: [{}],\n        }},\n        model: {},\n        params: ModelParams {{\n            tint: {},\n            emissive: {},\n            shading: Shading::{},\n            double_sided: {},\n            anim: None,\n            texture: {},\n            palette: {},\n            gloss: {},\n            filter: TexFilter::{:?},\n            detail: {},\n            water: {},\n            shadow: {},\n            blend: Blend::{:?},\n            layers: LayersId::NONE,\n            submesh: 0,\n        }},\n        anim: {},\n        collider: {},\n        lod: {},\n        sound: {},\n        cell: {},\n        vis: {},\n        glow: {},\n        character: {},\n        access: {},\n        surfaces: {},\n    }},",
+            "    SceneNode {{\n        name: \"{}\",\n        tags: Tags::List(&[{}]),\n        matrix: Mat34 {{\n            m: [{}],\n        }},\n        model: {},\n        params: ModelParams {{\n            tint: {},\n            emissive: {},\n            shading: Shading::{},\n            double_sided: {},\n            anim: None,\n            texture: {},\n            palette: {},\n            gloss: {},\n            filter: TexFilter::{:?},\n            detail: {},\n            water: {},\n            shadow: {},\n            blend: Blend::{:?},\n            layers: LayersId::NONE,\n            submesh: 0,\n            no_shadow_receive: {},\n        }},\n        anim: {},\n        collider: {},\n        lod: {},\n        sound: {},\n        cell: {},\n        vis: {},\n        glow: {},\n        character: {},\n        access: {},\n        surfaces: {},\n    }},",
             esc(&item.name),
             tags.join(", "),
             rows.join(", "),
@@ -388,6 +406,7 @@ pub fn to_rust_graded(
             },
             shadow_cast(p.shadow),
             p.blend,
+            p.no_shadow_receive,
             anim,
             collider,
             lod,
@@ -522,6 +541,31 @@ fn props_table(out: &mut String, resolved: &crate::Resolved, bytes: &[u8]) {
 }
 
 /// A [`trino_core::ShadowCast`] as a Rust expression.
+fn vec3(v: trino_core::Vec3) -> String {
+    format!("Vec3::new({}, {}, {})", f(v.x), f(v.y), f(v.z))
+}
+
+fn linear_ambient(a: &trino_core::lit::Ambient) -> String {
+    use trino_core::lit::Ambient;
+    match a {
+        Ambient::Flat(c) => format!("Ambient::Flat({})", vec3(*c)),
+        Ambient::Trilight {
+            sky,
+            equator,
+            ground,
+        } => format!(
+            "Ambient::Trilight {{ sky: {}, equator: {}, ground: {} }}",
+            vec3(*sky),
+            vec3(*equator),
+            vec3(*ground)
+        ),
+        Ambient::Sh(sh) => format!(
+            "Ambient::Sh(AmbientSh {{ c: [{}] }})",
+            sh.c.map(vec3).join(", ")
+        ),
+    }
+}
+
 pub(crate) fn shadow_cast(c: trino_core::ShadowCast) -> String {
     match c {
         trino_core::ShadowCast::None => "ShadowCast::None".into(),

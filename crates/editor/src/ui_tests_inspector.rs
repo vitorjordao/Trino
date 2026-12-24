@@ -31,6 +31,17 @@ fn hand_written_environment(env: &mut trino_scene::Environment) {
         intensity: 2.5,
         ..AmbientOcclusionDef::default()
     });
+    env.linear_light = Some(trino_scene::LinearLightDef {
+        sun: Some(12.0),
+        diffuse: 1.5,
+        ambient: trino_scene::LinearAmbientDef::Trilight {
+            sky: [1, 2, 3],
+            equator: [4, 5, 6],
+            ground: [7, 8, 9],
+            intensity: 9.0,
+        },
+        ..trino_scene::LinearLightDef::default()
+    });
     env.shadows = Some(ShadowsDef {
         distance: 0.5,
         soft_growth: 7.0,
@@ -342,6 +353,16 @@ fn inspector_rows_fit_the_window_with_every_card_open() {
         {
             let env = &mut h.state_mut().doc.scene.environment;
             env.ao = Some(trino_scene::AmbientOcclusionDef::default());
+            env.linear_light = Some(trino_scene::LinearLightDef {
+                sun: Some(1.0),
+                ambient: trino_scene::LinearAmbientDef::Trilight {
+                    sky: [200, 210, 255],
+                    equator: [120, 120, 120],
+                    ground: [60, 45, 30],
+                    intensity: 1.0,
+                },
+                ..trino_scene::LinearLightDef::default()
+            });
             env.shadows = Some(trino_scene::ShadowsDef::default());
             env.stereo = Some(trino_scene::StereoDef::default());
             env.post = Some(trino_scene::PostDef::default());

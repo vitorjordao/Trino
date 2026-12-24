@@ -22,7 +22,7 @@ use trino_core::render3d::{
 use trino_core::{Color, Mat34, Mesh, ModelParams, trace};
 
 use super::batch::TexKey;
-use super::{NO_SURFACE, SurfTri};
+use super::{LinearTri, NO_SURFACE, SurfTri};
 
 /// Below this many source triangles in a batch, one thread does it all
 /// (spawning workers costs tens of microseconds).
@@ -34,7 +34,12 @@ pub enum JobKind {
     /// `tessellate_with`: vertex colors (the screen-space triangle pass).
     Plain,
     /// `tessellate_surface`: shaded per pixel by the lit pipeline.
-    Lit { set: u32, mask: u32, gloss: f32 },
+    Lit {
+        set: u32,
+        mask: u32,
+        gloss: f32,
+        linear: Option<LinearTri>,
+    },
     /// A water surface: per pixel (`tessellate_surface`) or per vertex.
     Water {
         set: u32,
@@ -258,13 +263,19 @@ fn run_job(
                 surf.push(None);
             },
         ),
-        JobKind::Lit { set, mask, gloss } => {
+        JobKind::Lit {
+            set,
+            mask,
+            gloss,
+            linear,
+        } => {
             let s = SurfTri {
                 v: [NO_SURFACE; 3],
                 gloss,
                 set,
                 mask,
                 water: false,
+                linear,
             };
             tessellate_surface(
                 ctx,
@@ -286,6 +297,7 @@ fn run_job(
                 set,
                 mask: 0,
                 water: true,
+                linear: None,
             };
             if per_pixel {
                 tessellate_surface(

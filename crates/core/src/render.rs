@@ -490,6 +490,12 @@ pub struct ModelParams {
     /// [`only_submesh`](Self::only_submesh); one material per submesh is
     /// [`Renderer::draw_model_submeshes`]. One byte, in the padding.
     pub submesh: u8,
+    /// Keeps the sun's mapped shadow off this draw (issue #185). Read by
+    /// the linear-light tier alone ([`Renderer::set_linear_light`]), where
+    /// each draw looks its shadow up; elsewhere the map darkens the whole
+    /// frame and nothing opts out. It still casts by
+    /// [`shadow`](Self::shadow). One byte, in the padding.
+    pub no_shadow_receive: bool,
 }
 
 /// The surface of one submesh (issue #177, ADR 0059): the fields of a
@@ -665,6 +671,7 @@ impl ModelParams {
         blend: Blend::Alpha,
         layers: crate::layers::LayersId::NONE,
         submesh: 0,
+        no_shadow_receive: false,
     };
 
     /// These parameters for submesh `i` (0-based) alone: what a backend
@@ -991,6 +998,27 @@ pub trait Renderer {
     /// byte for byte. **Cleared at `begin_frame`**: set it every frame,
     /// with the strength the game's speed gives.
     fn set_speed_blur(&mut self, _blur: Option<&crate::post::SpeedBlur>) {}
+
+    /// Light this frame's next 3D draws per pixel in linear light
+    /// ([`crate::lit::LinearLight`], issue #185, ADR 0067) where
+    /// [`Caps::linear_light`] is true (PC native, the Web): an HDR sun,
+    /// a three-color or harmonic ambient, and mapped shadows that remove
+    /// the sun's part alone. The direction and the fog stay
+    /// [`set_light`](Self::set_light)'s and the lamps
+    /// [`set_local_lights`](Self::set_local_lights)'. Unlit draws, water
+    /// and billboards keep their colors. `None`, or never called: the frame
+    /// as always. Cleared at [`begin_frame`](Self::begin_frame). The
+    /// consoles and the PC's console profiles ignore it and draw
+    /// [`Light`](crate::Light).
+    ///
+    /// **It is the whole frame's**: call it before the first draw and keep
+    /// one on to the end (its values may change between draws). The frame's
+    /// shadow map then belongs to it, and a draw lit by
+    /// [`Light`](crate::Light) in the same frame has no mapped shadow (a
+    /// debug build says so). A frame holds 320 lighting states (camera,
+    /// light, linear light, lamps, wetness); a draw past them is lit by
+    /// [`Light`](crate::Light), without shadow, and counted.
+    fn set_linear_light(&mut self, _light: Option<&crate::lit::LinearLight>) {}
 
     /// The air for this frame ([`crate::atmosphere::Atmosphere`], ADR
     /// 0048): where [`Caps::atmosphere`] is true (PC native, the Web) a

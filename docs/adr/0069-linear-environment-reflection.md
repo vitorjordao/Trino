@@ -115,4 +115,21 @@ scenes now write. A scene exported with a linear light before this must be expor
 
 ## Measured
 
-MEASURED
+On a Radeon RX 7800 XT (RADV), a release build, a full-screen glossy half metal at 7680 × 4320
+(a grid of 4 × 4 1080p frames, so that the difference stands clear of the clock), the same frame with
+and without the reflection, taken in turns:
+
+| Picture | Without | With | Per 1080p frame |
+|---|---|---|---|
+| 7680 × 4320 | 2.00 ms | 2.67 ms | **+0.042 ms** (quartiles 0.034 to 0.052) |
+| 1920 × 1080 | 0.58 ms | 0.64 ms | +0.06 ms (quartiles −0.003 to 0.30: noise) |
+
+That is every pixel of the screen paying for it; a scene pays for the pixels its lit surfaces cover.
+The machine was busy with other work while it ran. An integrated GPU and a phone were not measured:
+there was none to measure on. The bench is `reflection_cost_at_1080p`
+(`crates/platform-pc/tests/linear_light.rs`).
+
+- **Against the core:** in the "mirrored" scene (metals, a wet floor glossier than its material,
+  shadows, lamps) both T&L paths are within 1/255 of `shade_linear` over 193 935 pixels.
+- **Off:** no byte of the uniform block, no texture and no pipeline is added; the frames drawn with
+  the tier on and the reflection off are the bytes `main` draws.

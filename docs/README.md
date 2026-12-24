@@ -122,10 +122,10 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0058](adr/0058-ribbons.md) | Ribbons: lines, trails and ropes written into the game's buffers as dynamic meshes (`RibbonWriter`, `Trail`, `Rope`): width and color along the length, camera-facing or flat, round corners and ends; the PC and the Web draw them |
 | [0059](adr/0059-tmdl-submeshes.md) | Submeshes: several materials per model (TMDL `SUBM`, up to 8 index ranges with their own texture, a draw per range on every platform, `ModelParams::submesh`, `Renderer::draw_model_submeshes`, TSCN v12 surfaces, the manifest's `submeshes = true`) |
 | [0060](adr/0060-host-services.md) | Host services: the display density in logical pixels (`display_density`, `density::picture_px`), `can_quit`/`request_quit` and `can_open_url`/`open_url` (an address check shared by both hosts, the PC's launcher without a shell, the Web's user-gesture rule); documented no-ops on the consoles |
+| [0067](adr/0067-linear-light-tier.md) | A linear-light tier on the PC and the Web: sun, ambient (flat, three colors, second-order harmonics) and lamps per pixel, the shadow map removing the sun alone; the CPU reference `lit::shade_linear`; off by default |
 | [0061](adr/0061-audio-bus-followups.md) | Audio follow-ups: high-pass and band-pass bus filters (PC, Web; refused on the consoles, with the measured cost), `pause_bus`, the music's pan, a 0.25 to 4 pitch range where the backend has it, and `.ogg` masters shipped as they are |
 | [0062](adr/0062-2d-text-scissor-triangles.md) | Per-glyph text (`text_glyphs`, `draw_text_fx` with turn, poses and an eight-copy outline), a 2D scissor (`set_scissor`, replaced not stacked, `Scroll` clips on it) and 2D triangles (`draw_triangles_2d`); on the PC and the Web, declared off in the consoles' `Caps` |
 | [0063](adr/0063-multi-touch.md) | Multi-touch: up to five fingers in `InputState` with ids that never repeat, the pointer's source, a press taken away without a click, focus in `Platform`, and one field in `TREC`; the N64 refuses a recording with fingers |
-| [0067](adr/0067-linear-light-tier.md) | A linear-light tier on the PC and the Web: sun, ambient (flat, three colors, second-order harmonics) and lamps per pixel, the shadow map removing the sun alone; the CPU reference `lit::shade_linear`; off by default |
 
 ## Plans and history
 

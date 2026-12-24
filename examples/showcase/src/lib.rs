@@ -240,6 +240,8 @@ pub struct ShowcaseGame {
     /// Screen-space ambient occlusion (PC native only; the exported
     /// scene's `AO`, none from a baked scene unless the host sets it).
     pub ao: Option<AmbientOcclusion>,
+    /// The linear-light tier (PC and Web; ADR 0067).
+    pub linear_light: Option<trino_core::lit::LinearLight>,
     /// Stereo 3D (the 3DS top screen; the exported scene's `STEREO`, none
     /// from a baked scene unless the host sets it: TSCN carries none).
     pub stereo: Option<trino_core::StereoSettings>,
@@ -396,6 +398,7 @@ impl ShowcaseGame {
             screen,
         );
         game.ao = scene::AO;
+        game.linear_light = scene::LINEAR_LIGHT;
         game.stereo = scene::STEREO;
         game.post = scene::POST;
         game.set_shadows(scene::SHADOWS, scene::RECEIVERS.iter().copied());
@@ -474,6 +477,7 @@ impl ShowcaseGame {
             light: trino_core::DEFAULT_LIGHT,
             clear: Color::BLACK,
             ao: None,
+            linear_light: None,
             stereo: None,
             post: None,
             shadows: None,
@@ -557,6 +561,7 @@ impl ShowcaseGame {
             core::ptr::addr_of_mut!((*p).light).write(trino_core::DEFAULT_LIGHT);
             core::ptr::addr_of_mut!((*p).clear).write(Color::BLACK);
             core::ptr::addr_of_mut!((*p).ao).write(None);
+            core::ptr::addr_of_mut!((*p).linear_light).write(None);
             core::ptr::addr_of_mut!((*p).stereo).write(None);
             core::ptr::addr_of_mut!((*p).post).write(None);
             core::ptr::addr_of_mut!((*p).shadows).write(None);
@@ -623,6 +628,7 @@ impl ShowcaseGame {
             screen,
         );
         self.ao = scene::AO;
+        self.linear_light = scene::LINEAR_LIGHT;
         self.stereo = scene::STEREO;
         self.post = scene::POST;
         self.set_shadows(scene::SHADOWS, scene::RECEIVERS.iter().copied());
@@ -663,6 +669,7 @@ impl ShowcaseGame {
             light: lgt,
             clear: clr,
             ao,
+            linear_light,
             stereo,
             post,
             shadows,
@@ -749,6 +756,7 @@ impl ShowcaseGame {
         *lgt = light;
         *clr = clear;
         *ao = None;
+        *linear_light = None;
         *stereo = None;
         *post = None;
         *shadows = None;
@@ -1500,6 +1508,7 @@ impl Game for ShowcaseGame {
         r.set_texture_filter(self.look.filter);
         // The scene's screen-space AO (PC native; cleared every frame).
         r.set_ambient_occlusion(self.ao.as_ref());
+        r.set_linear_light(self.linear_light.as_ref());
         r.set_post(self.post.as_ref());
         // The scene's shadows and receivers (cleared every frame).
         r.set_shadows(self.shadows.as_ref());

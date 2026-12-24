@@ -44,6 +44,7 @@ pub mod impostor;
 pub mod input;
 pub mod layers;
 pub mod light;
+pub mod lit;
 pub mod lockstep;
 pub mod lz4;
 pub mod math;

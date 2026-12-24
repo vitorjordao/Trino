@@ -54,14 +54,20 @@ pub enum Tonemap {
     /// AgX (Sobotka), the minimal polynomial fit (Wrensch 2023): highlights
     /// desaturate toward white instead of skewing hue.
     AgX,
+    /// Khronos PBR Neutral (its published specification, 2024): colors up
+    /// to 0.8 keep their hue and contrast, only brighter light is
+    /// compressed and desaturated. Other tools ship other curves under the
+    /// name "neutral"; this one is not theirs.
+    Neutral,
 }
 
 impl Tonemap {
-    pub const ALL: [Tonemap; 4] = [
+    pub const ALL: [Tonemap; 5] = [
         Tonemap::None,
         Tonemap::Reinhard,
         Tonemap::Aces,
         Tonemap::AgX,
+        Tonemap::Neutral,
     ];
 
     /// The name in RON files and on the command line.
@@ -71,6 +77,7 @@ impl Tonemap {
             Tonemap::Reinhard => "reinhard",
             Tonemap::Aces => "aces",
             Tonemap::AgX => "agx",
+            Tonemap::Neutral => "neutral",
         }
     }
 
@@ -339,7 +346,33 @@ pub fn tonemap(t: Tonemap, l: [f32; 3]) -> [f32; 3] {
             });
             mat(&AGX_OUTSET, v).map(|c| pow(c.max(0.0), 2.2).min(1.0))
         }
+        Tonemap::Neutral => neutral(l),
     }
+}
+
+/// The Khronos PBR Neutral specification's equations
+/// (<https://github.com/KhronosGroup/ToneMapping>, Apache License 2.0; no
+/// code of it copied): the mirror
+/// reflection `F90` of a common dielectric taken off, then light past `KS`
+/// compressed toward 1 and desaturated by `KD`.
+fn neutral(l: [f32; 3]) -> [f32; 3] {
+    const F90: f32 = 0.04;
+    const KS: f32 = 0.8 - F90;
+    const KD: f32 = 0.15;
+    let x = l[0].min(l[1]).min(l[2]);
+    let f = if x <= 2.0 * F90 {
+        x - x * x / (4.0 * F90)
+    } else {
+        F90
+    };
+    let c = l.map(|v| v - f);
+    let p = c[0].max(c[1]).max(c[2]);
+    if p <= KS {
+        return c;
+    }
+    let pn = 1.0 - (1.0 - KS) * (1.0 - KS) / (p + 1.0 - 2.0 * KS);
+    let g = 1.0 / (KD * (p - pn) + 1.0);
+    c.map(|v| v * pn / p * g + pn * (1.0 - g))
 }
 
 /// The stack's color path for one pixel without bloom, vignette and
@@ -797,6 +830,29 @@ mod tests {
         assert!((encode(g[0]) - 0.48).abs() < 0.03, "{}", encode(g[0]));
         assert!(one(Tonemap::AgX, 0.0) < 0.002);
         assert!(one(Tonemap::AgX, 16.0) > 0.95);
+        // Khronos PBR Neutral, its equations worked out by hand: gray 0.5
+        // loses 0.04; gray 0.04 keeps x²/0.16 = 0.01; gray 2 compresses to
+        // 1 − 0.0576/1.44 = 0.96. A red of 4 (no green, no blue) lands on
+        // pn = 1 − 0.0576/3.48 = 0.983448, g = 1/(0.15·3.016552 + 1) =
+        // 0.688476: 0.983448, then 0.983448·0.311524 = 0.306367.
+        let table = [
+            ([0.5; 3], [0.46; 3]),
+            ([0.04; 3], [0.01; 3]),
+            ([2.0; 3], [0.96; 3]),
+            ([0.0; 3], [0.0; 3]),
+            ([0.8, 0.4, 0.1], [0.76, 0.36, 0.06]),
+            ([4.0, 0.0, 0.0], [0.983_448, 0.306_367, 0.306_367]),
+            // The same equations in 64-bit floats, outside the engine.
+            ([1.0, 0.5, 0.25], [0.869091, 0.422529, 0.199248]),
+            ([0.02, 3.0, 0.5], [0.226511, 0.976609, 0.347332]),
+            ([8.0, 6.0, 0.05], [0.992264, 0.870497, 0.508239]),
+        ];
+        for (x, want) in table {
+            let got = tonemap(Tonemap::Neutral, x);
+            for (g, w) in got.iter().zip(want) {
+                assert!((g - w).abs() < 1e-5, "{x:?}: {got:?} vs {want:?}");
+            }
+        }
         // Every curve is monotonic and stays in 0..=1.
         for t in Tonemap::ALL {
             let mut last = -1.0;

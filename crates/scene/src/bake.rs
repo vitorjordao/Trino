@@ -70,9 +70,12 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     });
     // So does a decal, a clamped or a scrolling texture (v14, ADR 0066).
     let texture = items.iter().any(|it| {
-        it.params.flags != DrawFlags::NONE
+        it.params.flags.material() != DrawFlags::NONE
             || scroll_of(&it.params).is_some()
-            || it.surfaces.iter().any(|s| s.flags != DrawFlags::NONE)
+            || it
+                .surfaces
+                .iter()
+                .any(|s| s.flags.material() != DrawFlags::NONE)
     });
     // Both sit in v12's layout.
     let v12 = surfaces.is_some() || material || texture;

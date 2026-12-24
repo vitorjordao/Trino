@@ -24,7 +24,7 @@ use trino_core::{
 };
 
 use super::batch::TexKey;
-use super::{NO_SURFACE, SurfTri};
+use super::{LinearTri, NO_SURFACE, SurfTri};
 
 /// Below this many source triangles in a batch, one thread does it all
 /// (spawning workers costs tens of microseconds).
@@ -41,6 +41,7 @@ pub enum JobKind {
         mask: u32,
         gloss: f32,
         metal: u8,
+        linear: Option<LinearTri>,
     },
     /// A water surface: per pixel (`tessellate_surface`) or per vertex.
     Water {
@@ -284,8 +285,15 @@ fn run_job(
         dimmed = ctx.with_diffuse(surface::diffuse(params.metal));
         ctx = &dimmed;
     }
-    // (Water sets carry their own emissive.)
-    let glows = glows(&params) && !water;
+    // (Water sets carry their own emissive, a linear draw its strength.)
+    let linear = matches!(
+        job.kind,
+        JobKind::Lit {
+            linear: Some(_),
+            ..
+        }
+    );
+    let glows = glows(&params) && !water && !linear;
     if glows {
         push_glow(ctx, &mut scratch.tnl, &mesh, job, out);
         params.emissive = Color::BLACK;
@@ -312,6 +320,7 @@ fn run_job(
             mask,
             gloss,
             metal,
+            linear,
         } => {
             let s = SurfTri {
                 v: [NO_SURFACE; 3],
@@ -320,6 +329,7 @@ fn run_job(
                 set,
                 mask,
                 water: false,
+                linear,
             };
             tessellate_surface(
                 ctx,
@@ -342,6 +352,7 @@ fn run_job(
                 set,
                 mask: 0,
                 water: true,
+                linear: None,
             };
             if per_pixel {
                 tessellate_surface(

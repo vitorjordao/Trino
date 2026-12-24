@@ -782,6 +782,27 @@ since #122.
     `--features trino-core/trace` (the GPU zones `atmosphere`, `sun shafts`).
   - **Tests:** `crates/platform-pc/tests/atmosphere.rs` (both paths against `apply`),
     the core unit tests.
+- **Linear-light tier (2026-12-24, ADR 0067, issues #185, #187):** sun, ambient, lamps and
+  shadow per pixel in linear light on the PC native profile and the Web, off by default.
+  - **API:** `r.set_linear_light(Some(&LinearLight { sun, ambient, falloff, diffuse,
+    shadow_strength }))` every frame (cleared at `begin_frame`; `LinearLight::from_light`
+    starts from a `Light`). `trino_core::lit`: `Ambient::{Flat, Trilight, Sh}`,
+    `AmbientSh`, `LocalFalloff::{Smooth, InverseSquare}`, `shade_linear` (the reference).
+    `DrawFlags::NO_SHADOW_RECEIVE`. `Caps::linear_light`; consoles and console profiles
+    keep `Light`.
+  - **Shadow:** the map is drawn before the scene and scales each fragment's sun; the
+    composite doesn't run, so ambient, lamps, unlit and translucent draws keep their light.
+    The tier is the whole frame's: a draw lit by `Light` beside it has no mapped shadow
+    (`PcFrameTimes::linear_mixed`, a warning in debug builds).
+  - **States:** 20 lighting states share a uniform block (WebGL2's 16 KB), 16 blocks a frame,
+    each bound at a dynamic offset; past 320 a draw takes `Light`
+    (`PcFrameTimes::{linear_states, linear_refused}`), never another draw's state.
+  - **Code:** `renderer/linear.rs`, `linear.wgsl` (shading), `linear_mesh.wgsl` and
+    `linear_tri.wgsl` (the two T&L paths' vertex stages); pipelines built on first use.
+  - **Scenes:** `environment.linear_light`, `shadow(unshadowed: true)`, codegen
+    `LINEAR_LIGHT`; not in TSCN. Editor: scene settings › Linear Light.
+  - **`Tonemap::Neutral`** is Khronos PBR Neutral, from its published equations.
+  - **Tests:** `crates/{core,scene,platform-pc}/tests/linear_light.rs`.
 - **Surface layers (2026-12-05, ADR 0047, Bongo-Kart #82):** up to three textures over a
   draw's texture, weighed by a control texture (R, G, B), blended by height, overlay or
   multiply; the base untiled by a second turned sample where the control's A says; the
@@ -1142,7 +1163,7 @@ since #122.
 - **Post-processing per tier (2026-10-24, ADR 0033, GitHub #64):** off by default, the old
   frame byte for byte without it.
   - **Core (`trino_core::post`, `no_std`):** `PostSettings` (exposure, `Tonemap::{None,
-    Reinhard, Aces, AgX}`, `Bloom`, `grading: Option<LutId>`, vignette, grain), `Caps::
+    Reinhard, Aces, AgX, Neutral}`, `Bloom`, `grading: Option<LutId>`, vignette, grain), `Caps::
     post_tier` (`Full` PC/Web, `Baked` consoles), `Renderer::set_post` (a default, cleared
     at `begin_frame`), the CPU reference (`tonemap`, `tone`, `Lut::apply`, own
     `log2`/`exp2`/`pow`), `TLUT` LUT blobs, `Glow` + `draw_glow` (the consoles' bloom; on
@@ -3239,5 +3260,11 @@ cargo test --workspace
 - The PC's CPU T&L uploads a `TriVertex` (96 bytes) for every triangle corner of that path: a
   field for one kind of draw is paid by all of them. Pack it into the bytes that are there
   (ADR 0047 §7 did, for the layers' weights).
+- **A CPU reference for a picture uses the core's own `math3d::sin`/`cos`** for the camera's
+  focal length: they are coarse polynomials, and `f32::cos` moves a shadow's edge by a texel
+  (7/255 in a penumbra, ADR 0067).
+- **A full table of per-draw states must refuse, never hand out its last entry** (ADR 0067
+  §7): the ninth sun of a frame lit its object with the eighth's light *and camera*, and no
+  test had more than two. Test a table at its size, one past it, and past its last block.
 - A `Renderer` that wraps another must forward every defaulted method: a missing
   `set_scissor`/`scissor`/`draw_text_fx` draws unclipped plain text with no error.

@@ -47,6 +47,8 @@ impl MemoKey {
     /// texture that asks for it: they are common). A scrolling draw's command
     /// changes every frame and a decal has none (the CPU T&L draws it): those
     /// are never memoized (ADR 0066).
+    /// `DrawFlags::NO_SHADOW_RECEIVE` is excluded: only the linear-light tier (PC, Web)
+    /// reads it.
     /// `submesh` is keyed (a model's submeshes are different commands).
     /// Additive draws ([`crate::Blend::Add`]) are never memoized: the RSP
     /// leaves them to the CPU.
@@ -58,7 +60,7 @@ impl MemoKey {
             || params.water.is_some()
             || params.blend != crate::render::Blend::Alpha
             || !params.uv_scroll.is_none()
-            || params.flags.with(crate::DrawFlags::CLAMP) != crate::DrawFlags::CLAMP
+            || params.flags.material().with(crate::DrawFlags::CLAMP) != crate::DrawFlags::CLAMP
         {
             return None;
         }

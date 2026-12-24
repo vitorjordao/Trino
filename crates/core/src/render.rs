@@ -506,7 +506,9 @@ pub struct ModelParams {
     /// Marks of the draw (issue #186, ADR 0066):
     /// [`DrawFlags::DECAL`](crate::DrawFlags::DECAL) for a mark lying on
     /// another surface, [`DrawFlags::CLAMP`](crate::DrawFlags::CLAMP) for a
-    /// texture that stops at its edges. Every target. Ignored by water.
+    /// texture that stops at its edges, on every target and ignored by
+    /// water; [`DrawFlags::NO_SHADOW_RECEIVE`](crate::DrawFlags::NO_SHADOW_RECEIVE)
+    /// for a draw the sun's mapped shadow leaves alone.
     pub flags: crate::surface::DrawFlags,
     /// How fast the texture moves over the draw, in repeats per second
     /// (issue #186, ADR 0066): conveyor belts, waterfalls, energy fields.
@@ -557,7 +559,7 @@ impl SubmeshSurface {
             blend: p.blend,
             emissive_strength: p.emissive_strength,
             metal: p.metal,
-            flags: p.flags,
+            flags: p.flags.material(),
         }
     }
 
@@ -577,7 +579,8 @@ impl SubmeshSurface {
             blend: self.blend,
             emissive_strength: self.emissive_strength,
             metal: self.metal,
-            flags: self.flags,
+            // Whether it receives shadows is the whole draw's.
+            flags: self.flags.material().with(base.flags.draw()),
             ..*base
         }
     }
@@ -1030,6 +1033,27 @@ pub trait Renderer {
     /// byte for byte. **Cleared at `begin_frame`**: set it every frame,
     /// with the strength the game's speed gives.
     fn set_speed_blur(&mut self, _blur: Option<&crate::post::SpeedBlur>) {}
+
+    /// Light this frame's next 3D draws per pixel in linear light
+    /// ([`crate::lit::LinearLight`], issue #185, ADR 0067) where
+    /// [`Caps::linear_light`] is true (PC native, the Web): an HDR sun,
+    /// a three-color or harmonic ambient, and mapped shadows that remove
+    /// the sun's part alone. The direction and the fog stay
+    /// [`set_light`](Self::set_light)'s and the lamps
+    /// [`set_local_lights`](Self::set_local_lights)'. Unlit draws, water
+    /// and billboards keep their colors. `None`, or never called: the frame
+    /// as always. Cleared at [`begin_frame`](Self::begin_frame). The
+    /// consoles and the PC's console profiles ignore it and draw
+    /// [`Light`](crate::Light).
+    ///
+    /// **It is the whole frame's**: call it before the first draw and keep
+    /// one on to the end (its values may change between draws). The frame's
+    /// shadow map then belongs to it, and a draw lit by
+    /// [`Light`](crate::Light) in the same frame has no mapped shadow (a
+    /// debug build says so). A frame holds 320 lighting states (camera,
+    /// light, linear light, lamps, wetness); a draw past them is lit by
+    /// [`Light`](crate::Light), without shadow, and counted.
+    fn set_linear_light(&mut self, _light: Option<&crate::lit::LinearLight>) {}
 
     /// The air for this frame ([`crate::atmosphere::Atmosphere`], ADR
     /// 0048): where [`Caps::atmosphere`] is true (PC native, the Web) a

@@ -1089,8 +1089,8 @@ generated folders, and are RON.
 | Point and spot lights | `<scene>.lights.ron`: position, color, intensity, range, cone | needs [#176](https://github.com/vitorjordao/Trino/issues/176) |
 | `camera` (the one tagged `MainCamera`) | `environment.camera` (`eye`, `target`, `fov`); near and far in the report | today; near needs [#193](https://github.com/vitorjordao/Trino/issues/193) |
 | `render_settings` fog | `environment.fog` (linear `near`, `far`, `color`); exponential fog is reported | today |
-| `render_settings` ambient | `light.ambient_color` and `ground_color`; the equator color is reported | needs [#187](https://github.com/vitorjordao/Trino/issues/187) |
-| Volume profiles (bloom, vignette, tonemapping, color adjustments) | `environment.post` | today; the Neutral curve needs #187 |
+| `render_settings` ambient | `light.ambient_color` and `ground_color`; the equator color is reported: `linear_light: Some((ambient: Trilight(..)))` takes the three on the PC and the Web | by hand |
+| Volume profiles (bloom, vignette, tonemapping, color adjustments) | `environment.post` | today; Unity's Neutral curve has no twin (the engine's `Neutral` is Khronos's) |
 | `lod_group` | `model.lod` | today |
 | `audio_source` | `sound: Some((path, radius, volume))` | today |
 | `other` components (particles, trails, lines, probes, uGUI) | `<scene>.components.ron`, the dump as it is | by hand; trails and lines need [#192](https://github.com/vitorjordao/Trino/issues/192) |

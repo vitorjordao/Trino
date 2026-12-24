@@ -412,3 +412,34 @@ fn a_clamped_draw_binds_its_texture_apart() {
     // The batch list of the N64 holds one per triangle.
     assert_eq!(size_of::<TexBind>(), 24);
 }
+
+/// Whether a draw receives the sun's shadow is the draw's, not a material's:
+/// a submesh's surface neither carries it nor drops it, and the consoles'
+/// commands don't know it.
+#[test]
+fn the_shadow_mark_is_the_whole_draws() {
+    let shielded = ModelParams {
+        flags: DrawFlags::NO_SHADOW_RECEIVE.with(DrawFlags::CLAMP),
+        ..ModelParams::DEFAULT
+    };
+    let surface = trino_core::SubmeshSurface::of(&shielded);
+    assert_eq!(surface.flags, DrawFlags::CLAMP);
+    assert_eq!(surface.over(&ModelParams::DEFAULT).flags, DrawFlags::CLAMP);
+    let decal = trino_core::SubmeshSurface {
+        flags: DrawFlags::DECAL,
+        ..surface
+    };
+    assert_eq!(
+        decal.over(&shielded).flags,
+        DrawFlags::DECAL.with(DrawFlags::NO_SHADOW_RECEIVE)
+    );
+    let key = |flags| {
+        let p = ModelParams {
+            flags,
+            ..ModelParams::DEFAULT
+        };
+        trino_core::memo::MemoKey::new(1, 1, &trino_core::Mat34::IDENTITY, &p)
+    };
+    assert!(key(DrawFlags::NONE).is_some());
+    assert!(key(DrawFlags::NONE) == key(DrawFlags::NO_SHADOW_RECEIVE));
+}

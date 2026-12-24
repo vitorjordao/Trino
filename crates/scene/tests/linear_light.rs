@@ -1,0 +1,117 @@
+//! The linear-light tier in scene files (ADR 0067): what a file says, what
+//! the renderer gets, what `scene export` writes.
+
+use trino_core::Vec3;
+use trino_core::lit::{Ambient, LinearLight, LocalFalloff, linear};
+use trino_scene::{Entity, LinearAmbientDef, LinearLightDef, LocalFalloffDef, Scene, Target};
+
+const SCENE: &str = r#"(
+    version: 3,
+    name: "lit",
+    environment: (
+        light: (dir: (0.0, -1.0, 0.0), color: (255, 128, 0), ambient: 0.25, ambient_color: (255, 255, 255)),
+        BLOCK
+    ),
+    entities: [
+        (id: 1, name: "box", model: Some((path: "models/box")), shadow: Some((unshadowed: true))),
+    ],
+)"#;
+
+fn scene(block: &str) -> Scene {
+    Scene::from_ron(&SCENE.replace("BLOCK", block)).expect("the scene parses")
+}
+
+#[test]
+fn a_scene_without_the_block_has_no_tier_and_writes_none() {
+    let s = scene("");
+    assert_eq!(s.environment.core_linear_light(), None);
+    assert!(!s.to_ron().contains("linear_light"));
+    let mut e = Entity::new("x");
+    e.shadow = Some(Default::default());
+    let mut s = s;
+    s.entities = vec![e];
+    assert!(!s.to_ron().contains("unshadowed"));
+}
+
+#[test]
+fn an_empty_block_lights_with_the_scenes_light() {
+    let env = scene("linear_light: Some(()),").environment;
+    let got = env.core_linear_light().expect("on");
+    assert_eq!(got, LinearLight::from_light(&env.core_light()));
+    // 1 - 0.25 of the sun's color, decoded.
+    assert_eq!(got.sun, linear(trino_core::Color::rgb(255, 128, 0)) * 0.75);
+    assert_eq!(got.ambient, Ambient::Flat(Vec3::ONE * 0.25));
+    let off = scene("linear_light: Some((enabled: false)),").environment;
+    assert_eq!(off.core_linear_light(), None);
+}
+
+#[test]
+fn every_field_reaches_the_renderer_and_survives_a_save() {
+    let text = "linear_light: Some((sun: 2.0, ambient: Trilight(sky: (255, 0, 0), \
+        equator: (0, 255, 0), ground: (0, 0, 255), intensity: 0.5), \
+        falloff: InverseSquare, diffuse: 0.96, shadow_strength: 0.7)),";
+    let s = scene(text);
+    let got = s.environment.core_linear_light().expect("on");
+    assert_eq!(got.sun, linear(trino_core::Color::rgb(255, 128, 0)) * 2.0);
+    assert_eq!(
+        got.ambient,
+        Ambient::Trilight {
+            sky: Vec3::new(0.5, 0.0, 0.0),
+            equator: Vec3::new(0.0, 0.5, 0.0),
+            ground: Vec3::new(0.0, 0.0, 0.5),
+        }
+    );
+    assert_eq!(got.falloff, LocalFalloff::InverseSquare);
+    assert_eq!((got.diffuse, got.shadow_strength), (0.96, 0.7));
+    let again = Scene::from_ron(&s.to_ron()).expect("its own text parses");
+    assert_eq!(again.environment.linear_light, s.environment.linear_light);
+    assert!(again.entities[0].shadow.unwrap().unshadowed);
+}
+
+#[test]
+fn harmonics_keep_their_order() {
+    let mut c = [[0.0; 3]; 9];
+    for (i, v) in c.iter_mut().enumerate() {
+        *v = [i as f32, 0.5, -(i as f32)];
+    }
+    let mut s = scene("");
+    s.environment.linear_light = Some(LinearLightDef {
+        ambient: LinearAmbientDef::Sh(c),
+        ..Default::default()
+    });
+    let s = Scene::from_ron(&s.to_ron()).expect("parses");
+    let Some(Ambient::Sh(sh)) = s.environment.core_linear_light().map(|l| l.ambient) else {
+        panic!("harmonics");
+    };
+    assert_eq!(sh.c[7], Vec3::new(7.0, 0.5, -7.0));
+}
+
+#[test]
+fn numbers_no_light_has_light_nothing() {
+    let light = trino_core::DEFAULT_LIGHT;
+    let got = LinearLightDef {
+        sun: Some(f32::NAN),
+        diffuse: -1.0,
+        shadow_strength: 9.0,
+        falloff: LocalFalloffDef::Smooth,
+        ..Default::default()
+    }
+    .core(&light);
+    assert_eq!((got.sun, got.diffuse), (Vec3::ZERO, 0.0));
+    assert_eq!(got.shadow_strength, 1.0);
+}
+
+#[test]
+fn the_exported_code_carries_it() {
+    let lib = trino_scene::Library::default();
+    let export = |s: &Scene| trino_scene::codegen::to_rust_for(s, &lib, Target::Pc).0;
+    let none = export(&scene(""));
+    assert!(none.contains("pub const LINEAR_LIGHT: Option<LinearLight> = None;"));
+    let code = export(&scene(
+        "linear_light: Some((sun: 2.0, falloff: InverseSquare)),",
+    ));
+    assert!(code.contains("sun: Vec3::new(2.0, "), "{code}");
+    assert!(code.contains("ambient: Ambient::Flat(Vec3::new(0.25, 0.25, 0.25))"));
+    assert!(code.contains("falloff: LocalFalloff::InverseSquare"));
+    assert!(code.contains("flags: DrawFlags(4)"));
+}

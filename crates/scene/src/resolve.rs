@@ -658,6 +658,9 @@ fn visit(
         }
         if let Some(s) = &e.shadow {
             params.shadow = s.core();
+            params.flags = params
+                .flags
+                .when(s.unshadowed, trino_core::DrawFlags::NO_SHADOW_RECEIVE);
         }
         (m.model_id(), m.path.clone())
     });

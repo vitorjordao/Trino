@@ -184,6 +184,22 @@ impl DrawFlags {
     /// on, instead of the texture repeating. No line of the opposite edge
     /// shows on a picture that fills its quad. The detail layer still tiles.
     pub const CLAMP: DrawFlags = DrawFlags(2);
+    /// Keeps the sun's mapped shadow off this draw (issue #185, ADR 0067).
+    /// Read by the linear-light tier alone
+    /// ([`crate::Renderer::set_linear_light`]), where each draw looks its
+    /// shadow up; elsewhere the map darkens the whole frame and nothing opts
+    /// out. It still casts by [`crate::ModelParams::shadow`].
+    pub const NO_SHADOW_RECEIVE: DrawFlags = DrawFlags(4);
+
+    /// The marks a material sets, which differ from a submesh to the next.
+    pub const fn material(self) -> DrawFlags {
+        DrawFlags(self.0 & (Self::DECAL.0 | Self::CLAMP.0))
+    }
+
+    /// The marks of the draw itself: a [`crate::SubmeshSurface`] has none.
+    pub const fn draw(self) -> DrawFlags {
+        DrawFlags(self.0 & Self::NO_SHADOW_RECEIVE.0)
+    }
 
     pub const fn with(self, other: DrawFlags) -> DrawFlags {
         DrawFlags(self.0 | other.0)
@@ -204,6 +220,10 @@ impl DrawFlags {
 
     pub const fn clamp(self) -> bool {
         self.has(Self::CLAMP)
+    }
+
+    pub const fn no_shadow_receive(self) -> bool {
+        self.has(Self::NO_SHADOW_RECEIVE)
     }
 }
 

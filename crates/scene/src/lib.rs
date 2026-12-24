@@ -112,6 +112,11 @@ pub struct Environment {
     /// baked into model vertex colors — `trino_core::ao`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ao: Option<AmbientOcclusionDef>,
+    /// The linear-light tier (`trino_core::lit`, ADR 0067): the sun, the
+    /// ambient and the shadow map worked out per pixel in linear light on
+    /// the PC and the Web. The consoles ignore it and keep `light`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linear_light: Option<LinearLightDef>,
     /// Shadows (`trino_core::shadow`, ADR 0025): each target draws its own
     /// tier (a blob on the N64, the caster's shape on the 3DS, a shadow
     /// map on the PC and the Web), capped by `tier_max`. Entities cast and
@@ -144,6 +149,7 @@ impl Default for Environment {
             light: LightDef::default(),
             fog: None,
             ao: None,
+            linear_light: None,
             shadows: None,
             stereo: None,
             post: None,
@@ -227,14 +233,16 @@ pub enum TonemapDef {
     Reinhard,
     Aces,
     AgX,
+    Neutral,
 }
 
 impl TonemapDef {
-    pub const ALL: [TonemapDef; 4] = [
+    pub const ALL: [TonemapDef; 5] = [
         TonemapDef::None,
         TonemapDef::Reinhard,
         TonemapDef::Aces,
         TonemapDef::AgX,
+        TonemapDef::Neutral,
     ];
 
     pub fn core(self) -> trino_core::Tonemap {
@@ -243,6 +251,7 @@ impl TonemapDef {
             TonemapDef::Reinhard => trino_core::Tonemap::Reinhard,
             TonemapDef::Aces => trino_core::Tonemap::Aces,
             TonemapDef::AgX => trino_core::Tonemap::AgX,
+            TonemapDef::Neutral => trino_core::Tonemap::Neutral,
         }
     }
 }
@@ -499,6 +508,122 @@ pub struct FogDef {
     pub far: f32,
 }
 
+/// The linear-light tier of a scene ([`trino_core::lit::LinearLight`]).
+/// Every field has a default, so `linear_light: Some(())` is a valid start
+/// that lights with the scene's `light`; `enabled: false` keeps the tuning
+/// while turning it off.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct LinearLightDef {
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// The sun's strength over `light.color` in linear light (it may pass
+    /// 1). Missing: `1 - light.ambient`, what the other tiers give it.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::anim::bare",
+        serialize_with = "crate::anim::bare_ser"
+    )]
+    pub sun: Option<f32>,
+    #[serde(default)]
+    pub ambient: LinearAmbientDef,
+    /// How local lights fade with distance.
+    #[serde(default)]
+    pub falloff: LocalFalloffDef,
+    /// Multiplies every surface's diffuse color (a dielectric that keeps
+    /// 4 % for its reflection: 0.96).
+    #[serde(default = "one")]
+    pub diffuse: f32,
+    /// How much of the sun its shadow takes, 0 to 1.
+    #[serde(default = "one")]
+    pub shadow_strength: f32,
+}
+
+/// The ambient of [`LinearLightDef`] ([`trino_core::lit::Ambient`]).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+pub enum LinearAmbientDef {
+    /// `light`'s ambient color, or its sky and ground colors.
+    #[default]
+    Light,
+    /// Three colors, from above, from the horizon and from below, times
+    /// `intensity`.
+    Trilight {
+        sky: [u8; 3],
+        equator: [u8; 3],
+        ground: [u8; 3],
+        #[serde(default = "one")]
+        intensity: f32,
+    },
+    /// Second-order harmonics, linear RGB, in the order of
+    /// [`trino_core::lit::AmbientSh::basis`].
+    Sh([[f32; 3]; 9]),
+}
+
+/// [`trino_core::lit::LocalFalloff`] in files.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum LocalFalloffDef {
+    /// `(1 - d²/r²)²`, every other tier's.
+    #[default]
+    Smooth,
+    /// `1/d²` windowed to 0 at the radius.
+    InverseSquare,
+}
+
+impl Default for LinearLightDef {
+    fn default() -> Self {
+        LinearLightDef {
+            enabled: true,
+            sun: None,
+            ambient: LinearAmbientDef::Light,
+            falloff: LocalFalloffDef::Smooth,
+            diffuse: 1.0,
+            shadow_strength: 1.0,
+        }
+    }
+}
+
+impl LinearLightDef {
+    /// The engine settings, enabled or not, over the scene's `light`.
+    pub fn core(&self, light: &trino_core::Light) -> trino_core::lit::LinearLight {
+        use trino_core::lit::{self, Ambient};
+        // A file's negative or non-finite number lights nothing.
+        let positive = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
+        let rgb = |c: [u8; 3]| lit::linear(trino_core::Color::rgb(c[0], c[1], c[2]));
+        let base = lit::LinearLight::from_light(light);
+        lit::LinearLight {
+            sun: match self.sun {
+                Some(s) => lit::linear(light.color) * positive(s),
+                None => base.sun,
+            },
+            ambient: match self.ambient {
+                LinearAmbientDef::Light => base.ambient,
+                LinearAmbientDef::Trilight {
+                    sky,
+                    equator,
+                    ground,
+                    intensity,
+                } => {
+                    let k = positive(intensity);
+                    Ambient::Trilight {
+                        sky: rgb(sky) * k,
+                        equator: rgb(equator) * k,
+                        ground: rgb(ground) * k,
+                    }
+                }
+                LinearAmbientDef::Sh(c) => Ambient::Sh(lit::AmbientSh {
+                    c: c.map(|v| v3(v.map(|x| if x.is_finite() { x } else { 0.0 }))),
+                }),
+            },
+            falloff: match self.falloff {
+                LocalFalloffDef::Smooth => lit::LocalFalloff::Smooth,
+                LocalFalloffDef::InverseSquare => lit::LocalFalloff::InverseSquare,
+            },
+            diffuse: positive(self.diffuse),
+            shadow_strength: positive(self.shadow_strength).min(1.0),
+        }
+    }
+}
+
 /// Ambient occlusion settings of a scene ([`trino_core::AmbientOcclusion`]).
 /// Every field has a default, so `ao: ()` is a valid start; `enabled:
 /// false` keeps the tuning while turning the pass off.
@@ -693,6 +818,11 @@ pub struct ShadowComponent {
     /// The map tier shades every surface regardless.
     #[serde(default, skip_serializing_if = "is_false")]
     pub receive: bool,
+    /// Under the linear-light tier the sun's shadow does not darken this
+    /// model (`trino_core::DrawFlags::NO_SHADOW_RECEIVE`). The other
+    /// tiers ignore it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub unshadowed: bool,
 }
 
 /// [`trino_core::ShadowCast`] in files.
@@ -729,6 +859,7 @@ impl Default for ShadowComponent {
             cast: ShadowCastDef::Auto,
             radius: default_blob_radius(),
             receive: false,
+            unshadowed: false,
         }
     }
 }
@@ -755,6 +886,14 @@ impl Environment {
     /// `ao` block or with `enabled: false`.
     pub fn core_ao(&self) -> Option<trino_core::AmbientOcclusion> {
         self.ao.filter(|a| a.enabled).map(|a| a.core())
+    }
+
+    /// What `Renderer::set_linear_light` takes: `None` without a
+    /// `linear_light` block or with `enabled: false`.
+    pub fn core_linear_light(&self) -> Option<trino_core::lit::LinearLight> {
+        self.linear_light
+            .filter(|l| l.enabled)
+            .map(|l| l.core(&self.core_light()))
     }
 
     /// What `Renderer::set_shadows` takes: `None` without a `shadows`
@@ -1989,6 +2128,7 @@ mod tests {
             cast: ShadowCastDef::Blob,
             radius: 0.3,
             receive: false,
+            unshadowed: false,
         });
         tuned.entities = vec![floor, ball];
         let text = tuned.to_ron();
@@ -2026,6 +2166,7 @@ mod tests {
             cast,
             radius: 0.0,
             receive: false,
+            unshadowed: false,
         };
         assert_eq!(
             cast(ShadowCastDef::Mesh).core(),

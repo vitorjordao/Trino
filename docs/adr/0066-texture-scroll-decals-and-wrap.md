@@ -20,7 +20,9 @@ Three things a game's materials need on every target, none of which needs a shad
 ### 1. Five bytes a draw
 
 - `uv_scroll: UvScroll([i16; 2])`: repeats per second in 1/1024, up to ±32.
-- `flags: DrawFlags(u8)`: `DECAL`, `CLAMP`; six bits are free.
+- `flags: DrawFlags(u8)`: `DECAL`, `CLAMP` (a material's), `NO_SHADOW_RECEIVE` (the draw's, [ADR 0067](0067-linear-light-tier.md));
+  five bits are free. The last one began as a `bool` of its own, which made every node and entity 8 bytes
+  bigger beside the other two fields.
 
 `ModelParams` goes from 140 to 144 bytes (`f32` rates would have made it 148);
 `SceneNode` (400) and `Entity` (352) stay, their padding took it (`crates/core/tests/props.rs`).
@@ -142,6 +144,12 @@ each platform's baked sprite. The **2D** draws always clamped. The detail layer 
   it. A scene without them keeps its version and its bytes.
 - **Unity import:** a texture clamped on both axes gives `wrap: Clamp`. One clamped on a single
   axis stays repeating.
+
+### With the linear-light tier
+
+A draw lit by [ADR 0067](0067-linear-light-tier.md) scrolls, clamps and marks like any other: both
+T&L paths place it before they light it. `a_scroll_a_clamp_and_a_decal_work_in_linear_light`
+(`crates/platform-pc/tests/linear_light.rs`) holds it on both.
 
 ## Consequences
 

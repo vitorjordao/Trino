@@ -107,7 +107,7 @@ fn a_far_layered_wall_keeps_its_textures_light_and_contrast() {
     mesh.write_tmdl(&mut blob).unwrap();
     r.upload_mesh(WALL, blob);
     let flat = |c: [u8; 4]| [c; (SIDE * SIDE) as usize].concat();
-    r.upload_sprite_mipmapped(BASE, SIDE, SIDE, &flat([0, 0, 255, 128]));
+    r.upload_sprite_mipmapped(BASE, SIDE, SIDE, &flat([0, 0, 255, 255]));
     r.upload_sprite_mipmapped(FULL, SIDE, SIDE, &flat([255, 0, 0, 255]));
 
     let (full, _) = light(&bricks(32));

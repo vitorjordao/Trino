@@ -204,6 +204,19 @@ rules in mind:
 
 See `scenes/interior.scene.ron` for a working portal example.
 
+### Linear light on the PC and the Web (issue #185, ADR 0065)
+
+- `environment.linear_light: Some(())` lights per pixel in linear light with the scene's own
+  `light`; add `sun: 1.6` (bare, may pass 1), `ambient: Trilight(sky: .., equator: ..,
+  ground: .., intensity: 1.0)` or `Sh([..9 linear RGB..])`, `falloff: InverseSquare`,
+  `shadow_strength`. The consoles ignore the block: tune `light` for them too.
+- Turning it on changes the picture even with equal numbers (sums in linear light are
+  brighter than sums of encoded colors). A sun past 1 needs `post` with a tonemap, or it
+  clips at white.
+- The sun's shadow then takes only the sun's part, and `ShadowsDef::color` is not read. An
+  entity's `shadow: Some((cast: None, unshadowed: true))` keeps it out.
+- Codegen writes `LINEAR_LIGHT`; TSCN carries none.
+
 ### Post-processing and glow (issue #64, ADR 0033)
 
 - `environment.post: Some((exposure: 1.0, tonemap: AgX, bloom: Some(()), grading:

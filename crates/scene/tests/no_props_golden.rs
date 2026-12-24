@@ -38,6 +38,11 @@ fn golden_path(name: &str) -> std::path::PathBuf {
         .join(name)
 }
 
+/// What every module gained with the linear-light tier (ADR 0065).
+const LINEAR_LIGHT_USE: &str = "#[allow(unused_imports)]
+use trino_core::lit::{Ambient, AmbientSh, LinearLight, LocalFalloff};
+";
+
 #[test]
 fn a_scene_without_props_bakes_as_it_did_before() {
     let (scene, lib) = (common::scene(), common::library());
@@ -61,6 +66,11 @@ fn a_scene_without_props_bakes_as_it_did_before() {
     // module ends with (a game names `scene::PROPS` whatever the scene).
     let want = std::fs::read_to_string(golden_path(RUST)).unwrap();
     let code_before_submeshes = code
+        .replace(LINEAR_LIGHT_USE, "")
+        .replace(
+            "pub const LINEAR_LIGHT: Option<LinearLight> = None;\n\n",
+            "",
+        )
         .replace("            submesh: 0,\n", "")
         .replace("            no_shadow_receive: false,\n", "")
         .replace("        surfaces: None,\n", "")

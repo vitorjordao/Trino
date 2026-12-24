@@ -16,9 +16,10 @@ use trino_core::lit::{
 use trino_core::math3d;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
-    Blend, Color, DEFAULT_LIGHT, DynVertex, DynamicMesh, Fog, Instance, LocalLight, Mat34,
-    Material, ModelId, ModelParams, PostSettings, RenderTarget, Renderer, Shading, ShadowCast,
-    ShadowSettings, SpriteId, TexFilter, Tonemap, Transform3, Vec2, Vec3,
+    Blend, Color, DEFAULT_LIGHT, DynVertex, DynamicMesh, Fog, Instance, LayerBlend, LocalLight,
+    Mat34, Material, ModelId, ModelParams, PostSettings, RenderTarget, Renderer, Shading,
+    ShadowCast, ShadowSettings, SpriteId, SurfaceLayer, SurfaceLayers, TexFilter, Tonemap,
+    Transform3, Vec2, Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -965,4 +966,110 @@ fn a_render_target_is_lit_without_shadows() {
     let (a, b) = (shot(false), shot(true));
     assert!(a.iter().any(|v| *v > 100 && *v < 255));
     assert!(a == b, "the target took a shadow");
+}
+
+/// A mesh painted with surface-layer weights (ADR 0047 §7): the layers are
+/// the lit color on both paths, and an emissive with a byte in each channel
+/// arrives whole beside the layers' data.
+#[test]
+fn painted_layers_are_lit_on_both_paths() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    let painted = ModelId(0x6505);
+    r.upload_mesh(painted, quad_mesh(&wall_quads(), Color::rgb(200, 0, 0)));
+    let layer = SurfaceLayer::new(BRICKS, 1.0, LayerBlend::Multiply);
+    let layers = SurfaceLayers::painted().with(0, layer);
+    let mut draw = |set: &SurfaceLayers, hw: bool| {
+        r.set_hw_tnl(hw);
+        let params = ModelParams {
+            layers: r.surface_layers(set),
+            texture: Some(BRICKS),
+            emissive: Color::rgb(9, 40, 90),
+            ..ModelParams::DEFAULT
+        };
+        let wall = obj(painted, [0.0, 0.0, 1.0], 0.0, [1.0; 3], params);
+        small(&mut r, &LIN, &[wall])
+    };
+    let (gpu_px, cpu_px) = (draw(&layers, true), draw(&layers, false));
+    let far = gpu_px
+        .iter()
+        .zip(&cpu_px)
+        .filter(|(a, b)| a.abs_diff(**b) > 2)
+        .count();
+    assert_eq!(far, 0, "the paths agree");
+    let unweighted = SurfaceLayers {
+        vertex_weights: false,
+        ..layers
+    };
+    assert!(draw(&unweighted, true) != gpu_px, "the weights show");
+}
+
+/// The tier's cost at 1080p: the same frame, map and lamps, without and
+/// with it, in five alternating pairs. Run it in release:
+/// `cargo test --release -p trino-platform-pc --test linear_light -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement"]
+fn linear_light_cost_at_1080p() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    r.set_internal_size(1920, 1080);
+    setup(&mut r);
+    println!("adapter: {}", r.adapter_info());
+    let mut crowd = objects(0);
+    for i in 0..400 {
+        let at = [
+            (i % 20) as f32 * 0.6 - 6.0,
+            0.0,
+            (i / 20) as f32 * 0.6 - 5.0,
+        ];
+        crowd.push(obj(BOX, at, i as f32, [0.3; 3], CASTS));
+    }
+    let lamps = setups().pop().unwrap().1.locals;
+    for (scene, draws) in [("few draws", objects(0)), ("400 more boxes", crowd)] {
+        for (lights, locals) in [("sun", &[][..]), ("sun and lamps", &lamps[..])] {
+            for hw in [true, false] {
+                r.set_hw_tnl(hw);
+                let mut block = |linear: Option<&LinearLight>| {
+                    let frames = 120;
+                    let mut ms: Vec<f64> = (0..frames)
+                        .map(|_| {
+                            let t = std::time::Instant::now();
+                            r.begin_frame(Color::rgb(40, 60, 90));
+                            r.set_camera(&CAMERA);
+                            r.set_light(&sun());
+                            r.set_shadows(Some(&SHADOWS));
+                            r.set_local_lights(locals);
+                            r.set_linear_light(linear);
+                            draw_objects(&mut r, &draws);
+                            r.end_frame();
+                            r.wait_gpu();
+                            t.elapsed().as_secs_f64() * 1000.0
+                        })
+                        .collect();
+                    ms.sort_by(f64::total_cmp);
+                    ms[frames / 2]
+                };
+                block(None);
+                block(Some(&LIN));
+                let pairs: Vec<(f64, f64)> =
+                    (0..5).map(|_| (block(None), block(Some(&LIN)))).collect();
+                let median = |f: &dyn Fn(&(f64, f64)) -> f64| {
+                    let mut v: Vec<f64> = pairs.iter().map(f).collect();
+                    v.sort_by(f64::total_cmp);
+                    (v[0], v[2], v[4])
+                };
+                let (off, on) = (median(&|p| p.0).1, median(&|p| p.1).1);
+                let (lo, mid, hi) = median(&|p| p.1 - p.0);
+                println!(
+                    "| {scene} | {lights} | {} T&L | {off:.3} | {on:.3} | {mid:+.3} ({lo:+.3}..{hi:+.3}) |",
+                    if hw { "GPU" } else { "CPU" }
+                );
+            }
+        }
+    }
 }

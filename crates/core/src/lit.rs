@@ -125,7 +125,7 @@ impl AmbientSh {
         let b = AmbientSh::basis(n);
         let mut sum = Vec3::ZERO;
         for (c, k) in self.c.iter().zip(b) {
-            sum = sum + *c * k;
+            sum += *c * k;
         }
         max0(sum)
     }
@@ -165,7 +165,7 @@ impl AmbientSh {
             q * 1.5 * (dir.x * dir.x - dir.z * dir.z),
         ];
         for (c, k) in self.c.iter_mut().zip(k) {
-            *c = *c + l * k;
+            *c += l * k;
         }
     }
 
@@ -374,9 +374,9 @@ pub fn shade_linear(s: &LinearSurface, scene: &LinearScene, visible: f32) -> Vec
         }
         let c = linear(light.color) * k;
         let ndl = n.dot(dir).max(0.0);
-        diffuse = diffuse + c * ndl;
+        diffuse += c * ndl;
         if gloss > 0.0 && ndl > 0.0 {
-            shine = shine + c * specular(n, dir, v, gloss);
+            shine += c * specular(n, dir, v, gloss);
         }
     }
     mul(s.albedo, diffuse) * (l.diffuse * (1.0 - 0.4 * wet)) + shine + s.emissive

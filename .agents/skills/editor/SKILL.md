@@ -136,6 +136,8 @@ them is `docs/unity/README.md` and **Help › Coming from Unity** shows the same
   off for that project; a `.gltf` whose own `uri` leaves `assets/` is not seen
   (Reimport All). A real project opened in 77 s every time before
   (29 font sizes measured one after the other; fonts now bake on the workers too).
+  When something did change, only the assets it reaches bake (the bake record, ADR 0064;
+  Reimport All bakes them all).
   A new file a bake reads outside those folders goes into `stamp::inputs`, or its
   edit while the editor is closed is not seen until the next change.
 - **The clipboard keys are events, not keys.** The window layer (egui-winit) turns

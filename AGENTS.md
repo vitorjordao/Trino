@@ -432,6 +432,14 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   - **RSP:** the RSP accepts draws up to 4× the screen (`RSP_BAND`); opt-in
     `set_rsp_stream`.
 
+- **Bake record (2026-12-23, ADR 0064, GitHub #224):** a development run bakes only what changed.
+  `target/assets/pc.trino-record` holds, per asset, content hashes of its inputs (overrides that
+  could appear included), settings and outputs, and the pipeline's version (`build.rs`: sources, compiler, the libraries in the
+  built workspace's `Cargo.lock`; `record/probe.rs`: what those libraries make of samples), the
+  same for xtask, the game and the editor. A long bake saves it every 5 s.
+  `bake_for_run` (the PC hosts), `cargo xtask assets pc|web`, the watcher and the editor use it;
+  `--full`, `TRINO_BAKE=full` (CI) and Reimport All bake everything; `bake_all` never reads it.
+
 Ranked next steps: `docs/BACKLOG.md`. N64 throughput is no longer the top risk for
 castle64. Next for the RSP path: clipping on the RSP, smooth skins on the overlay, and a
 measurement on real hardware (ares doesn't time the RDP). Palettes are on the overlay
@@ -1766,7 +1774,7 @@ Everything goes through xtask (alias in `.cargo/config.toml`):
 cargo xtask build pc      # compile the PC app
 cargo xtask run pc        # build + launch (TRINO_SMOKE_FRAMES=60 auto-exits, for CI)
 cargo xtask test          # full workspace test suite (same as CI); --bless regens goldens
-cargo xtask assets pc     # bake assets into target/assets/pc
+cargo xtask assets pc     # bake what changed into target/assets/pc (--full, or TRINO_BAKE=full: everything)
 cargo xtask watch pc      # live-reload session (code dylib + assets)
                           #   --game <crate> picks the game dylib to rebuild
                           #   (default: castle64; must match apps/pc)
@@ -2118,6 +2126,19 @@ cargo test --workspace
   `scenes/`, `prefabs/` and `trino.toml` must be added to `stamp::inputs`. A manifest
   path with a `..` step or an absolute one turns the skip off; a `.gltf` whose own `uri`
   leaves `assets/` is not seen (Assets › Reimport All forces the bake).
+- **A file a bake reads must be in its unit's input list** (`asset-pipeline/src/record.rs`,
+  ADR 0064): the bake record keeps an asset whose listed inputs did not change, on every PC start,
+  `assets pc` and hot reload. Reading one more file (or another manifest entry) in a sprite, sound,
+  model, font, graph or collision bake without listing it hides its edits. Add it to the
+  `Session::unit` call and an edit of it to `tests/record.rs`, which compares the folder with a
+  clean bake.
+- **Equal size and date don't mean the same file off Unix** (2026-12-24, found by Windows CI): only
+  Unix has a change time no program can set back. A shortcut past reading a file may use times under
+  `cfg!(unix)` only, and its test must not skip the other systems.
+- **A crate's `TypeId` changes with options that don't matter to it**: xtask's `image` with `tga` gave
+  every glTF type another id than the game's, and the two dropped each other's bake record. To know
+  what a build links, read the lock file beside its `target/`, not the one nearest to the crate (a
+  game with the engine as a submodule has two).
 - **`PcPlatform::new` reads the machine** (ADR 0050): the system language (`TRINO_LANG`,
   else the OS locale) and `TRINO_UNIX_TIME`, and its clock is the wall's. A host that must
   give the same frames everywhere sets them (`set_system_language`, `set_manual_clock(0)`

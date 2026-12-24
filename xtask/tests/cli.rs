@@ -21,6 +21,8 @@ fn xtask_in(cwd: &Path, args: &[&str]) -> Output {
         .args(args)
         .current_dir(cwd)
         .env_remove("TRINO_PROJECT")
+        // CI bakes everything; these tests say what they want.
+        .env_remove("TRINO_BAKE")
         .output()
         .expect("spawn xtask")
 }
@@ -347,6 +349,38 @@ fn assets_web_bakes_ktx2_textures() {
         let bytes = std::fs::read(dir.join(f)).unwrap();
         trino_asset_pipeline::texture::ktx2::parse(&bytes).unwrap_or_else(|e| panic!("{f}: {e}"));
     }
+}
+
+/// `assets pc` bakes what changed (issue #224); `--full` and
+/// `TRINO_BAKE=full` bake everything.
+#[test]
+fn assets_bakes_what_changed_and_full_bakes_everything() {
+    let tmp = platforms_project(r#"["pc"]"#);
+    let s = tmp.path().to_str().unwrap();
+    let rebaked = |o: Output| {
+        assert!(o.status.success(), "{}", stderr(&o));
+        let out = stdout(&o);
+        let n = out
+            .split_once(" rebaked")
+            .and_then(|(l, _)| l.rsplit_once('('));
+        n.unwrap_or_else(|| panic!("{out}")).1.to_string()
+    };
+    let bake = ["assets", "pc", "--project", s];
+    assert_eq!(rebaked(xtask(&bake)), "1", "no record yet");
+    assert_eq!(rebaked(xtask(&bake)), "0", "nothing changed");
+    assert_eq!(
+        rebaked(xtask(&["assets", "pc", "--full", "--project", s])),
+        "1"
+    );
+    assert_eq!(rebaked(xtask(&bake)), "0", "the full bake left its record");
+    let forced = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(bake)
+        .current_dir(root())
+        .env_remove("TRINO_PROJECT")
+        .env("TRINO_BAKE", "full")
+        .output()
+        .expect("spawn xtask");
+    assert_eq!(rebaked(forced), "1");
 }
 
 #[test]

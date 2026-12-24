@@ -53,6 +53,14 @@ runs it as part of the build (the Web packs every asset of a game into one
 `assets/<game>.pak`, fetched at boot), and the PC app bakes on start. With the editor open or
 `cargo xtask watch pc` running, saving a master rebakes it and re-uploads it live.
 
+**Only what changed bakes.** The PC app's start, `cargo xtask assets pc|web` and the watcher keep
+a record beside the baked folder (`target/assets/pc.trino-record`,
+[ADR 0064](adr/0064-bake-record.md)): an asset whose master, overrides, manifest entry and shared
+inputs (a LUT, a font file, a graph's model) hold the same content is kept as it is, and the
+folder ends byte for byte a clean bake's. To bake everything: `cargo xtask assets pc --full`,
+`TRINO_BAKE=full` for a run of the game or of `cargo xtask assets`, or the editor's Assets ›
+Reimport All (the editor doesn't read the variable).
+
 ## Texture formats
 
 Each sprite and font atlas declares a format per platform

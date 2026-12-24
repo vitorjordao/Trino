@@ -242,6 +242,12 @@ pub fn read_sprite_mips(blob: &[u8]) -> Result<(u32, u32, &[u8], Option<MipAlpha
     Ok((w, h, px, chain))
 }
 
+/// The chain to make for a KTX2 texture decoded to RGBA8 (a browser with
+/// none of the block formats), from how many levels the file holds.
+pub fn ktx2_chain(ktx2: &[u8], levels: usize) -> Option<MipAlpha> {
+    (levels > 1).then(|| trino_core::mip::ktx2_mip_alpha(ktx2))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -280,6 +286,25 @@ mod tests {
             assert!(read_sprite_mips(&blob[..11]).is_err());
         }
         assert!(read_sprite_mips(b"TSPXxxxxxxxxxxxx").is_err());
+    }
+
+    /// The bake's own files: a browser that decodes them makes the chain
+    /// the sprite asks for.
+    #[test]
+    fn a_decoded_ktx2_gets_the_chain_its_file_asks_for() {
+        use trino_asset_pipeline::texture::Ktx2Mode;
+        use trino_asset_pipeline::texture::ktx2::{encode, encode_mipmapped, parse};
+        let rgba: Vec<u8> = (0..16 * 16).flat_map(|i| [i as u8, 90, 30, 200]).collect();
+        for mode in Ktx2Mode::ALL {
+            let one = encode(mode, 16, 16, &rgba).unwrap().ktx2;
+            assert_eq!(parse(&one).unwrap().levels, 1);
+            assert_eq!(ktx2_chain(&one, 1), None, "{mode:?}");
+            for alpha in [MipAlpha::Opacity, MipAlpha::Data] {
+                let file = encode_mipmapped(mode, 16, 16, &rgba, alpha).unwrap().ktx2;
+                let levels = parse(&file).unwrap().levels as usize;
+                assert_eq!(ktx2_chain(&file, levels), Some(alpha), "{mode:?}");
+            }
+        }
     }
 
     #[test]

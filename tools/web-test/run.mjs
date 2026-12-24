@@ -413,6 +413,17 @@ for (const run of plan) {
       route.fulfill({ contentType: "text/html", body: "<title>trino open_url</title>" }),
     );
 
+    // What the page asks `fetch` for, and with which cache mode: only the
+    // browser sees the option (a failed group's next download, issue #236).
+    await context.addInitScript(() => {
+      const fetch = globalThis.fetch;
+      const log = (globalThis.__fetches = []);
+      globalThis.fetch = function (what, init) {
+        log.push({ url: String((what && what.url) || what), cache: (init && init.cache) || "default" });
+        return fetch.call(this, what, init);
+      };
+    });
+
     if (page_query) {
       await page.goto(`${base}${page_query}&backend=${run.backend}&size=640x480`);
       await page.waitForFunction(() => globalThis.__trino && globalThis.__trino.done, null, {
@@ -503,6 +514,20 @@ for (const run of plan) {
       if (bad.length) {
         r.pass = false;
         r.error = `open_url: ${bad.join("; ")}`;
+      }
+    }
+
+    if (r.pass && !smoke) {
+      // `asset groups` (#236): the self-test's first download fails, and the
+      // next one must go past the browser's cache.
+      const bundles = await page.evaluate(() =>
+        globalThis.__fetches.filter((f) => f.url.endsWith(".selftest_level.tbnd")),
+      );
+      r.group_fetches = bundles.map((f) => `${f.url.split("/").pop()} ${f.cache}`);
+      const modes = bundles.map((f) => f.cache).join(",");
+      if (modes !== "default,reload") {
+        r.pass = false;
+        r.error = `a failed group's downloads used the cache modes "${modes}", not "default,reload"`;
       }
     }
 

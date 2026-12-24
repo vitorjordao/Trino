@@ -236,7 +236,6 @@ pub(crate) fn upload_ktx2(
     let more: Vec<Vec<u8>> = (4..out.length())
         .map(|i| js_sys::Uint8Array::new(&out.get(i)).to_vec())
         .collect();
-    let chained = !more.is_empty();
     if let Some(format) = format {
         let mut levels: Vec<&[u8]> = vec![&data];
         levels.extend(more.iter().map(|l| &l[..]));
@@ -252,11 +251,9 @@ pub(crate) fn upload_ktx2(
     } else {
         data
     };
-    if chained {
-        let mean = trino_core::mip::ktx2_mip_alpha(ktx2);
-        renderer.upload_sprite_mipmapped_with(id, w, h, &rgba, mean);
-    } else {
-        renderer.upload_sprite(id, w, h, &rgba);
+    match pack::ktx2_chain(ktx2, 1 + more.len()) {
+        Some(alpha) => renderer.upload_sprite_mipmapped_with(id, w, h, &rgba, alpha),
+        None => renderer.upload_sprite(id, w, h, &rgba),
     }
     Ok(false)
 }

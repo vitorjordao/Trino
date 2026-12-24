@@ -156,6 +156,7 @@ pub fn install_panic_hook() {
         let msg = format!("panicked: {info}");
         crate::js::log(&msg);
         crate::js::trino_error_overlay(&msg);
+        loading("failed", None, Some(&msg));
         crate::js::trino_finish(false, Some(msg));
     }));
 }
@@ -412,7 +413,7 @@ impl WebHost {
     /// Fetch `url` (an asset pack) and upload it. The groups it names are
     /// fetched from beside it when loaded.
     pub async fn load_pack(&mut self, url: &str) -> Result<LoadReport, String> {
-        let bytes = fetch(url).await?;
+        let bytes = fetch_pack(url).await?;
         self.set_groups_beside(url);
         self.load_pack_bytes(&bytes)
             .map_err(|e| format!("{url}: {e}"))
@@ -753,6 +754,9 @@ impl WebHost {
             self.last_audio = Some(running);
         }
         self.frames += 1;
+        if self.frames == 1 {
+            loading("ready", None, None);
+        }
         crate::js::trino_info("frames", &self.frames.to_string());
         if let Some(req) = self.platform.take_display_request() {
             self.set_fullscreen(req.fullscreen);
@@ -791,9 +795,82 @@ pub async fn fetch(url: &str) -> Result<Vec<u8>, String> {
     fetch_with(url, false).await
 }
 
+/// Tell the page how the load goes (`trino_loading` in `glue.js`).
+fn loading(phase: &str, at: Option<crate::progress::Progress>, error: Option<&str>) {
+    let (loaded, total) = at.map_or((0, None), |p| (p.loaded, p.total));
+    crate::js::trino_loading(
+        phase,
+        loaded as f64,
+        total.map_or(f64::NAN, |t| t as f64),
+        error.map(String::from),
+    );
+}
+
+/// [`fetch`], telling the page about each chunk (issue #201).
+async fn fetch_pack(url: &str) -> Result<Vec<u8>, String> {
+    let resp = respond(url, false).await?;
+    let header = |name: &str| resp.headers().get(name).ok().flatten();
+    let mut at = crate::progress::Progress::new(
+        header("content-length").as_deref(),
+        header("content-encoding").as_deref(),
+    );
+    loading("download", Some(at), None);
+    // Room for it all at once; a size nobody would download is not believed.
+    let mut bytes = Vec::with_capacity(at.total.unwrap_or(0).min(64 << 20) as usize);
+    if let Some(body) = resp.body() {
+        let reader: web_sys::ReadableStreamDefaultReader = body
+            .get_reader()
+            .dyn_into()
+            .map_err(|_| format!("{url}: its body can't be read"))?;
+        let read = |e: JsValue| format!("{url}: {e:?}");
+        loop {
+            let step = wasm_bindgen_futures::JsFuture::from(reader.read())
+                .await
+                .map_err(read)?;
+            let get = |key: &str| js_sys::Reflect::get(&step, &key.into()).map_err(read);
+            if get("done")?.is_truthy() {
+                break;
+            }
+            let chunk: js_sys::Uint8Array = get("value")?.dyn_into().map_err(read)?;
+            let from = bytes.len();
+            bytes.resize(from + chunk.length() as usize, 0);
+            chunk.copy_to(&mut bytes[from..]);
+            at.add(chunk.length() as u64);
+            loading("download", Some(at), None);
+        }
+    }
+    at.finish();
+    loading("download", Some(at), None);
+    loading("prepare", None, None);
+    // Let the page draw its full bar: what comes next holds the thread.
+    next_paint().await;
+    Ok(bytes)
+}
+
+/// Come back after the page had a chance to paint. A timer, not an animation
+/// frame: a hidden tab gets none and would never finish loading.
+async fn next_paint() {
+    let wait = js_sys::Promise::new(&mut |resolve, _| {
+        if let Some(w) = web_sys::window() {
+            let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 20);
+        }
+    });
+    let _ = wasm_bindgen_futures::JsFuture::from(wait).await;
+}
+
 /// [`fetch`]; `fresh` asks the server even when the browser kept an answer
 /// (and keeps the new one).
 pub(crate) async fn fetch_with(url: &str, fresh: bool) -> Result<Vec<u8>, String> {
+    let resp = respond(url, fresh).await?;
+    let buf =
+        wasm_bindgen_futures::JsFuture::from(resp.array_buffer().map_err(|e| format!("{e:?}"))?)
+            .await
+            .map_err(|e| format!("{url}: {e:?}"))?;
+    Ok(js_sys::Uint8Array::new(&buf).to_vec())
+}
+
+/// The server's answer to `url`, an error when it isn't a good one.
+async fn respond(url: &str, fresh: bool) -> Result<web_sys::Response, String> {
     let window = web_sys::window().ok_or("no window")?;
     let init = web_sys::RequestInit::new();
     if fresh {
@@ -806,11 +883,7 @@ pub(crate) async fn fetch_with(url: &str, fresh: bool) -> Result<Vec<u8>, String
     if !resp.ok() {
         return Err(format!("{url}: HTTP {}", resp.status()));
     }
-    let buf =
-        wasm_bindgen_futures::JsFuture::from(resp.array_buffer().map_err(|e| format!("{e:?}"))?)
-            .await
-            .map_err(|e| format!("{url}: {e:?}"))?;
-    Ok(js_sys::Uint8Array::new(&buf).to_vec())
+    Ok(resp)
 }
 
 /// What a frame closure wants next.
@@ -947,6 +1020,7 @@ pub fn run_game<G: Game + 'static>(
 pub fn fail(e: &str) {
     crate::js::log(&format!("TRINO_TEST_FAIL:{e}"));
     crate::js::trino_error_overlay(e);
+    loading("failed", None, Some(e));
     crate::js::trino_finish(false, Some(e.to_string()));
 }
 

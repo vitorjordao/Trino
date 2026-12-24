@@ -49,6 +49,8 @@
 //! package = "my-game-web" # cdylib host crate (default <name>-web)
 //! canvas_id = "trino-canvas"
 //! page_title = "My Game"  # the page's <title> (default: title)
+//! template = "web/index.html" # the project's own page (default: the engine's)
+//! files = "web/files"     # a folder copied beside the page (default: none)
 //!
 //! [threads]             # optional (issue #101): `auto` = all CPUs − 1, `N`, `-N`
 //! build = "auto"          # bakes, cargo jobs, RSP/picasso assembly (`--threads`)
@@ -170,6 +172,10 @@ pub struct Project {
     pub web_package: String,
     pub web_canvas_id: String,
     pub web_title: String,
+    /// The project's own page and the folder of loose files that go beside
+    /// it (`[web] template`, `files`; `crate::web_page`), from its root.
+    pub web_template: Option<PathBuf>,
+    pub web_files: Option<PathBuf>,
     pub test: TestConfig,
     pub watch: Vec<String>,
     /// How `cargo xtask package pc` ships the desktop game (`[pc]`'s
@@ -479,6 +485,10 @@ struct WebSection {
     canvas_id: Option<String>,
     #[serde(default)]
     page_title: Option<String>,
+    #[serde(default)]
+    template: Option<String>,
+    #[serde(default)]
+    files: Option<String>,
 }
 
 /// The page's canvas id unless `[web] canvas_id` says otherwise.
@@ -601,6 +611,8 @@ impl Project {
             web_package: "trino-app-web".into(),
             web_canvas_id: DEFAULT_CANVAS_ID.into(),
             web_title: "Trino".into(),
+            web_template: None,
+            web_files: None,
             test: TestConfig::default(),
             ship: PcShip {
                 identifier: "org.trino.castle64".into(),
@@ -643,7 +655,7 @@ impl Project {
         Ok(p)
     }
 
-    fn parse(text: &str, root: PathBuf, engine: PathBuf) -> Result<Self, String> {
+    pub(crate) fn parse(text: &str, root: PathBuf, engine: PathBuf) -> Result<Self, String> {
         let f: File = toml::from_str(text).map_err(|e| e.to_string())?;
         trino_asset_pipeline::quality::ProjectQuality::parse(text)?;
         trino_asset_pipeline::net::ProjectNet::parse(text)?;
@@ -716,6 +728,13 @@ impl Project {
             .package
             .unwrap_or_else(|| format!("{}-web", f.project.name));
         let web_canvas_id = web.canvas_id.unwrap_or_else(|| DEFAULT_CANVAS_ID.into());
+        let inside = |key, value: Option<String>| {
+            value
+                .map(|v| crate::web_page::inside_project(key, v))
+                .transpose()
+        };
+        let web_template = inside("template", web.template)?;
+        let web_files = inside("files", web.files)?;
         let web_title = web.page_title.unwrap_or_else(|| f.project.title.clone());
         let watch = f.test.watch.clone().unwrap_or_else(|| {
             ["game", "n64", "n3ds", "3ds", "assets", "ui"]
@@ -819,6 +838,8 @@ impl Project {
             web_package,
             web_canvas_id,
             web_title,
+            web_template,
+            web_files,
             test: f.test,
             watch,
             root,

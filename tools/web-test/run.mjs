@@ -23,6 +23,7 @@ import { chromium, firefox, webkit } from "playwright";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import zlib from "node:zlib";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => {
@@ -36,6 +37,9 @@ const headed = args.includes("--headed");
 // --smoke: a project without the engine's self-test (`?frames=N` runs its
 // game and stops): no save or golden checks, the rest the same.
 const smoke = args.includes("--smoke");
+// --own-page: the project has its own page (`[web] template`): nothing of the
+// engine's developer page may show in it.
+const own_page = args.includes("--own-page");
 // --page "?game=castle64&replay=x.trec": open that page instead of the
 // self-test, wait for its verdict (`__trino.done`), save the console and,
 // with --shot <png>, the canvas (`cargo xtask replay run --platform web`,
@@ -93,6 +97,77 @@ const hideAndShow = () => {
   }
   delete document.visibilityState;
 };
+
+// What the page is told while it loads (`trino-loading`, issue #201), and what
+// its `#loading` element shows meanwhile.
+const recordLoading = () => {
+  const log = (globalThis.__loading = []);
+  window.addEventListener("trino-loading", (e) => {
+    const el = document.getElementById("loading");
+    log.push({ ...e.detail, visible: !!el && el.getClientRects().length > 0, text: el ? el.innerText : null });
+  });
+};
+// Bytes that only grow, a last one that is all of them, then ready. Returns
+// what went wrong.
+function loadingBad(log, wantBar) {
+  const bad = [];
+  const down = log.filter((l) => l.phase === "download");
+  const last = down[down.length - 1];
+  if (!last) return ["the page was told of no download"];
+  if (down.some((l, i) => i && l.loaded < down[i - 1].loaded)) bad.push("the bytes went back");
+  if (down.some((l) => l.total !== null && l.loaded > l.total)) bad.push("more bytes than the total");
+  if (!last.loaded || last.loaded !== last.total) bad.push(`it ended at ${last.loaded} of ${last.total} bytes`);
+  const after = log.slice(log.indexOf(last) + 1).map((l) => l.phase).join(",");
+  if (after !== "prepare,ready") bad.push(`after the download came "${after}"`);
+  if (wantBar && !down.every((l) => l.visible)) bad.push("#loading was not on the page during the download");
+  return bad;
+}
+// The project's own page (`--own-page`): no developer toolbar or log, its
+// loading element gone once the game runs, a compressed pack, and a pack that
+// isn't there. Returns what went wrong.
+async function ownPageCheck(browser, url) {
+  const bad = [];
+  const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
+  await context.addInitScript(recordLoading);
+  const page = await context.newPage();
+  // The same build behind a server that compresses the pack, as hosts do (the
+  // length it gives is then the compressed one), or has lost it.
+  let lost = false;
+  const host = http.createServer(async (request, response) => {
+    const pack = request.url.endsWith("/trino.pak");
+    if (pack && lost) return response.writeHead(404).end();
+    const answer = await fetch(new URL(request.url, url));
+    let body = Buffer.from(await answer.arrayBuffer());
+    const headers = { "content-type": answer.headers.get("content-type") };
+    if (pack) {
+      body = zlib.gzipSync(body);
+      headers["content-encoding"] = "gzip";
+    }
+    response.writeHead(answer.status, { ...headers, "content-length": body.length }).end(body);
+  });
+  await new Promise((listening) => host.listen(0, "127.0.0.1", listening));
+  const address = `http://127.0.0.1:${host.address().port}/${new URL(url).search}`;
+  const phase = (want) =>
+    page.waitForFunction((want) => globalThis.__loading.some((l) => l.phase === want), want, { timeout: 60000 });
+  await page.goto(address);
+  await phase("ready");
+  bad.push(...loadingBad(await page.evaluate(() => globalThis.__loading), true).map((b) => `a compressed pack: ${b}`));
+  const shown = await page.evaluate(() => {
+    const visible = (el) => el && el.getClientRects().length > 0;
+    return ["toolbar", "btn-lock", "btn-full", "trino-log", "loading"].filter((id) => visible(document.getElementById(id)));
+  });
+  if (shown.length) bad.push(`#${shown.join(", #")} on the running game's page`);
+  lost = true;
+  await page.goto(address);
+  await phase("failed");
+  const error = await page.evaluate(() => globalThis.__trino.loading.error);
+  if (!/HTTP 404/.test(error || "")) bad.push(`a missing pack told the page "${error}"`);
+  if (!(await page.evaluate(() => document.body.innerText)).includes(error)) bad.push("a missing pack shows nothing on the page");
+  host.closeAllConnections();
+  host.close();
+  await context.close();
+  return bad;
+}
 
 // A game embedded in another site's page, touched with a finger (issue
 // #199): the frame starts without the keyboard, and the game must read it
@@ -413,6 +488,7 @@ for (const run of plan) {
       route.fulfill({ contentType: "text/html", body: "<title>trino open_url</title>" }),
     );
 
+    await context.addInitScript(recordLoading);
     // What the page asks `fetch` for, and with which cache mode: only the
     // browser sees the option (a failed group's next download, issue #236).
     await context.addInitScript(() => {
@@ -514,6 +590,18 @@ for (const run of plan) {
       if (bad.length) {
         r.pass = false;
         r.error = `open_url: ${bad.join("; ")}`;
+      }
+    }
+
+    if (r.pass) {
+      const log = await page.evaluate(() => globalThis.__loading);
+      const first = log.slice(0, log.findIndex((l) => l.phase === "ready") + 1 || undefined);
+      const bad = smoke ? loadingBad(first, own_page) : [];
+      r.loading = { events: log.length, last: first.filter((l) => l.phase === "download").pop() };
+      if (own_page) bad.push(...(await ownPageCheck(browser, `${base}?backend=${run.backend}`)));
+      if (bad.length) {
+        r.pass = false;
+        r.error = `loading: ${bad.join("; ")}`;
       }
     }
 

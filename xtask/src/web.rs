@@ -312,6 +312,8 @@ pub fn build(project: &Project, opts: &BuildOptions) -> ExitCode {
 }
 
 pub fn build_inner(project: &Project, opts: &BuildOptions) -> Result<PathBuf, String> {
+    // A mistake in the project's page shows before the long build.
+    crate::web_page::render(project, &Default::default())?;
     ensure_target()?;
     let bindgen = ensure_bindgen(project)?;
     let out = opts
@@ -321,13 +323,13 @@ pub fn build_inner(project: &Project, opts: &BuildOptions) -> Result<PathBuf, St
     std::fs::create_dir_all(out.join("assets")).map_err(|e| format!("{}: {e}", out.display()))?;
 
     // Assets: the project's, plus Solid Eleven's own for the engine.
-    let bytes = pack_assets(
+    let pack_bytes = pack_assets(
         &project.root.join("assets"),
         &project.root.join("target/assets/web"),
         &out.join("assets/trino.pak"),
         project.is_engine,
     )?;
-    println!("[web] assets/trino.pak: {bytes} bytes");
+    println!("[web] assets/trino.pak: {pack_bytes} bytes");
     if project.is_engine {
         let se = project.root.join("examples/solid-eleven");
         let bytes = pack_assets(
@@ -389,12 +391,14 @@ pub fn build_inner(project: &Project, opts: &BuildOptions) -> Result<PathBuf, St
     std::fs::rename(&bg, &dest).map_err(|e| format!("{}: {e}", bg.display()))?;
 
     // The page and the KTX2 transcoder.
-    let template = std::fs::read_to_string(project.engine.join("apps/web/index.html"))
-        .map_err(|e| format!("apps/web/index.html: {e}"))?;
-    let page = template
-        .replace("{{TITLE}}", &html_escape(&project.web_title))
-        .replace("{{CANVAS_ID}}", &project.web_canvas_id);
+    let size = std::fs::metadata(&dest).map_or(0, |m| m.len());
+    let facts = crate::web_page::Facts {
+        wasm_bytes: size,
+        pack_bytes,
+    };
+    let page = crate::web_page::render(project, &facts)?;
     std::fs::write(out.join("index.html"), page).map_err(|e| e.to_string())?;
+    crate::web_page::copy_files(project, &out)?;
     let basis = out.join("basis");
     std::fs::create_dir_all(&basis).map_err(|e| e.to_string())?;
     for f in ["basis_transcoder.js", "basis_transcoder.wasm"] {
@@ -404,15 +408,8 @@ pub fn build_inner(project: &Project, opts: &BuildOptions) -> Result<PathBuf, St
         )
         .map_err(|e| format!("vendor/basis/{f}: {e}"))?;
     }
-    let size = std::fs::metadata(&dest).map_or(0, |m| m.len());
     println!("[web] trino.wasm: {size} bytes ({profile})");
     Ok(out)
-}
-
-fn html_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
 }
 
 /// A file's MIME type by extension (`application/wasm` matters: browsers
@@ -425,6 +422,10 @@ pub fn mime(path: &Path) -> &'static str {
         "json" => "application/json",
         "css" => "text/css",
         "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
         "ktx2" => "image/ktx2",
         // Asset group bundles and packs: bytes.
         _ => "application/octet-stream",
@@ -615,6 +616,9 @@ fn test_inner(project: &Project, opts: &TestOptions) -> Result<(), String> {
     // and the engine's goldens don't apply.
     if !project.is_engine {
         cmd.arg("--smoke");
+    }
+    if project.web_template.is_some() {
+        cmd.arg("--own-page");
     }
     let harness_ok = cmd.status().is_ok_and(|s| s.success());
 

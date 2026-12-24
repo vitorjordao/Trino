@@ -424,6 +424,9 @@ The page picks the game and the look by its URL:
 | `?selftest` | The browser self-test (below) |
 | `?log` | A log panel under the canvas |
 
+That page is the engine's, for development. A project ships its own with `[web]
+template` ([the recipe](COOKBOOK.md#give-the-web-build-its-own-page)).
+
 What a browser changes:
 
 - **Audio** starts suspended (every browser's autoplay rule, Safari's strictest). The

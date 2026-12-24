@@ -95,6 +95,20 @@ start is the saved `localStorage` `trino-quality:<save>`, then a phone or tablet
 animation frames). The console's `TRINO_QUALITY: preset=… source=… gpu=… mobile=…` line
 says what was picked; WebGPU reports `gpu=unknown` (browsers hide the adapter's name).
 
+## The page (issue #201, ADR 0071)
+
+- `apps/web/index.html` is the engine's developer page. A project's `[web] template`
+  replaces it (`xtask/src/web_page.rs`: markers, escaping, `[web] files`); the starter is
+  `templates/standalone/web/index.html`, the guide `docs/COOKBOOK.md` › Give the Web build
+  its own page. Without the key `index.html` must stay the same bytes.
+- `trino_loading` (`glue.js`) sends `trino-loading` events; the byte count is
+  `progress.rs`, tested off the browser.
+- `run.mjs --own-page` (xtask adds it for a template) proves the page. Give it a real
+  server when headers matter: Playwright's `route.fulfill` adds a `Content-Length` of
+  its own, so a "no size" test through it passes without testing anything.
+- `Content-Length` with `Content-Encoding` counts compressed bytes; `fetch` reads decoded
+  ones. itch.io and most hosts compress: never divide one by the other.
+
 ## Traces (issue #62)
 
 Every browser run's `trace` self-test step prints `TRINO_TRACE:selftest …` on the console;

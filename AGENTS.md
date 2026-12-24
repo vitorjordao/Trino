@@ -912,6 +912,15 @@ since #122.
     budget lines (`WebCalls`, measured calls and pipeline switches), Run in Browser and
     Export Web Package.
   - **CI:** one `web` job: Chromium (WebGL2 + WebGPU), Firefox and WebKit from one build.
+- **A project's own Web page (2026-12-24, ADR 0071, issue #201):** `[web] template =
+  "web/index.html"` (and `files`, a folder copied beside it) instead of the engine's
+  developer page, filled in by `xtask/src/web_page.rs`: `{{TITLE}}` and `{{CANVAS_ID}}`
+  required, `{{DESCRIPTION}}`, `{{WASM_BYTES}}`, `{{PACK_BYTES}}` optional, an unknown one
+  is an error. The runtime tells any page how the load goes: a `trino-loading` event with
+  `{ phase, loaded, total, error }` (`download`, `prepare`, `ready`, `failed`), kept in
+  `__trino.loading`; `platform-web/src/progress.rs` counts. New projects ship a page with a
+  bar, a rotate prompt, fullscreen and texts per language. `test web` checks it
+  (`run.mjs --own-page`).
 - **Console hardware tiers (2026-10-18, ADR 0020, GitHub #54):** one ROM / `.3dsx`
   serves both variants of each console.
   - **Core:** `HwTier { Base, Expanded }`; `Caps::N64_EXPANDED` (8 MB) and
@@ -2030,6 +2039,9 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A compressed answer's `Content-Length` is no total for `fetch`** (ADR 0071): it counts the
+  compressed bytes, the page reads the decoded ones. `Progress::new` drops it; a page divides by
+  the sizes the build wrote (`{{WASM_BYTES}}`, `{{PACK_BYTES}}`).
 - **WGSL: parenthesize a shift beside `|` or `&`, a mask beside `!=`, and `&&` beside `||`.**
   naga accepts the mix, Chrome's WebGPU rejects the module (`crates/render-wgpu/tests/wgsl_grammar.rs`).
 - **A ribbon is built in the space it is drawn in.** `Alignment::View { eye }` takes the

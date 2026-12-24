@@ -1,0 +1,157 @@
+<!doctype html>
+<!-- The game's page: yours to change (trino.toml [web] template). The build
+     fills in the fields in double braces (docs/COOKBOOK.md, "Give the Web
+     build its own page"). Everything here is local: keep it so, a page that
+     waits for another site's font or script waits before the bar shows. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>{{TITLE}}</title>
+<meta name="description" content="{{DESCRIPTION}}">
+<meta name="theme-color" content="#181a28">
+<!-- An icon file goes in a folder named by [web] files. -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%23ffd65a'/%3E%3Cpath d='M5 3l8 5-8 5z' fill='%23181a28'/%3E%3C/svg%3E">
+<style>
+  :root { color-scheme: dark; }
+  /* No scroll, bounce, zoom, selection or long-press menu over the game.
+     `fixed` follows a phone's address bar, `100vh` would hide under it. */
+  html, body { margin: 0; background: #181a28; overscroll-behavior: none; touch-action: none; }
+  body { position: fixed; inset: 0; overflow: hidden; font: 16px system-ui, sans-serif; color: #eee;
+         -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+         -webkit-tap-highlight-color: transparent; }
+  /* Size the canvas here only: the engine sets its pixels to the screen's. */
+  #{{CANVAS_ID}} { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
+  [hidden] { display: none !important; }
+  .cover { position: absolute; inset: 0; display: flex; flex-direction: column; gap: 20px;
+           align-items: center; justify-content: center; text-align: center; background: #181a28;
+           padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+                    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+  h1 { margin: 0; color: #ffd65a; }
+  #bar { width: min(320px, 70vw); height: 12px; border-radius: 6px; overflow: hidden; background: #0008; }
+  #fill { width: 0; height: 100%; background: #ffd65a; }
+  #why { max-width: 60ch; opacity: .7; font-size: 13px; overflow-wrap: anywhere;
+         -webkit-user-select: text; user-select: text; }
+  button { font: inherit; color: #181a28; background: #ffd65a; border: 0; border-radius: 8px;
+           min-width: 44px; min-height: 44px; padding: 8px 16px; cursor: pointer; }
+  #full { position: absolute; top: max(8px, env(safe-area-inset-top)); right: max(8px, env(safe-area-inset-right));
+          padding: 0; opacity: .5; }
+</style>
+</head>
+<body>
+<canvas id="{{CANVAS_ID}}" tabindex="0"></canvas>
+<button id="full" data-label="fullscreen" hidden>⛶</button>
+<div id="loading" class="cover">
+  <h1>{{TITLE}}</h1>
+  <div id="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div id="fill"></div></div>
+  <div id="status" data-text="loading"></div>
+</div>
+<div id="rotate" class="cover" hidden>
+  <div data-text="rotate"></div>
+  <button id="turn" data-text="turn" hidden></button>
+</div>
+<div id="failed" class="cover" role="alert" hidden>
+  <div data-text="failed"></div>
+  <div id="why"></div>
+  <button id="again" data-text="again"></button>
+</div>
+<script type="module">
+  import init from "./trino.js";
+
+  // The game is played lying down: a phone held upright is asked to turn.
+  const LANDSCAPE = true;
+
+  const TEXT = {
+    en: { loading: "Loading…", preparing: "Almost there…", rotate: "Turn your device sideways to play.",
+          turn: "Fullscreen, sideways", failed: "The game could not start.", again: "Try again", fullscreen: "Fullscreen" },
+    pt: { loading: "Carregando…", preparing: "Quase lá…", rotate: "Vire o aparelho de lado para jogar.",
+          turn: "Tela cheia, de lado", failed: "O jogo não pôde começar.", again: "Tentar de novo", fullscreen: "Tela cheia" },
+    es: { loading: "Cargando…", preparing: "Ya casi…", rotate: "Gira el dispositivo para jugar.",
+          turn: "Pantalla completa, de lado", failed: "No se pudo iniciar el juego.", again: "Reintentar", fullscreen: "Pantalla completa" },
+  };
+  // `?lang=` as the game reads it, else the browser's.
+  const lang = (new URLSearchParams(location.search).get("lang") || navigator.language).slice(0, 2).toLowerCase();
+  const text = TEXT[lang] || TEXT.en;
+  document.documentElement.lang = TEXT[lang] ? lang : "en";
+  const $ = (id) => document.getElementById(id);
+  for (const el of document.querySelectorAll("[data-text]")) el.textContent = text[el.dataset.text];
+  for (const el of document.querySelectorAll("[data-label]")) el.ariaLabel = text[el.dataset.label];
+  const canvas = $("{{CANVAS_ID}}");
+
+  // --- The bar: trino.wasm, then the assets. The sizes the build wrote stand
+  // in where the server gives none (a compressed answer has no usable one).
+  const size = { wasm: Number("{{WASM_BYTES}}"), pack: Number("{{PACK_BYTES}}") };
+  const got = { wasm: 0, pack: 0 };
+  function progress(what, loaded, total) {
+    got[what] = loaded;
+    if (total) size[what] = total;
+    const percent = Math.min(100, Math.floor((100 * (got.wasm + got.pack)) / (size.wasm + size.pack)));
+    $("fill").style.width = percent + "%";
+    $("bar").ariaValueNow = percent;
+  }
+  function failed(why) {
+    $("why").textContent = why;
+    $("failed").hidden = false;
+    $("loading").hidden = true;
+  }
+  window.addEventListener("trino-loading", ({ detail }) => {
+    if (detail.phase === "download") progress("pack", detail.loaded, detail.total);
+    if (detail.phase === "prepare") $("status").textContent = text.preparing;
+    if (detail.phase === "ready") {
+      $("loading").hidden = true;
+      $("full").hidden = !document.documentElement.requestFullscreen;
+      canvas.focus({ preventScroll: true });
+    }
+    if (detail.phase === "failed") failed(detail.error);
+  });
+  $("again").onclick = () => location.reload();
+
+  // --- Fullscreen and orientation. Both need a tap; the lock also needs
+  // fullscreen, and Safari has none: there the message is all there is. The
+  // whole page goes fullscreen, not the canvas, or the messages stay behind.
+  async function fullscreen() {
+    try {
+      await document.documentElement.requestFullscreen({ navigationUI: "hide" });
+      if (LANDSCAPE) await screen.orientation.lock("landscape");
+    } catch {} // refused, or a desktop: the game goes on as it is
+    canvas.focus({ preventScroll: true });
+  }
+  $("full").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : fullscreen());
+  $("turn").onclick = fullscreen;
+  $("turn").hidden = !(document.documentElement.requestFullscreen && screen.orientation?.lock);
+  const upright = matchMedia("(orientation: portrait) and (pointer: coarse)");
+  function turned() {
+    const hide = LANDSCAPE && upright.matches;
+    if (hide === !$("rotate").hidden) return;
+    $("rotate").hidden = !hide;
+    // The game reads it as a lost focus (`Platform::focused`) and can pause.
+    window.dispatchEvent(new Event(hide ? "blur" : "focus"));
+  }
+  upright.addEventListener("change", turned);
+  turned();
+
+  // Safari zooms with two fingers whatever the viewport says.
+  document.addEventListener("gesturestart", (e) => e.preventDefault());
+  document.addEventListener("contextmenu", (e) => e.preventDefault());
+
+  // --- Start: the module's bytes counted on their way to the compiler.
+  try {
+    const answer = await fetch("./trino.wasm");
+    if (!answer.ok) throw new Error("trino.wasm: HTTP " + answer.status);
+    let loaded = 0;
+    const count = new TransformStream({
+      transform(chunk, out) {
+        progress("wasm", (loaded += chunk.byteLength));
+        out.enqueue(chunk);
+      },
+    });
+    const wasm = new Response(answer.body.pipeThrough(count), { headers: { "content-type": "application/wasm" } });
+    await init({ module_or_path: wasm });
+    progress("wasm", loaded, loaded);
+  } catch (e) {
+    failed(String(e));
+    globalThis.__trino = Object.assign(globalThis.__trino || {}, { done: true, pass: false, error: String(e) });
+  }
+</script>
+</body>
+</html>

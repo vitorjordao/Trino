@@ -11,7 +11,7 @@ for AI agents and humans.
 | `game/` | The game crate (`{{name_snake}}`). Portable: depends only on `trino-core` + `trino-game-api`. |
 | `pc/` | Desktop host (`trino-runner-pc`): window, renderer, audio, input, asset bake. |
 | `n64/`, `n3ds/` | Console hosts (`n64_main!` / `n3ds_main!`) and their emulator self-tests. |
-| `web/` | Browser host (`trino_platform_web::run_game`): the game in a tab, on WebGPU or WebGL2. |
+| `web/` | Browser host (`trino_platform_web::run_game`): the game in a tab, on WebGPU or WebGL2. `web/index.html` is the page players see (loading bar, rotate prompt, texts per language): yours to change. |
 | `trino.toml` | Target platforms (`[project] platforms`), console packaging (ROM title, save type, 3DS icon), test gates. |
 | `assets/manifest.toml` | Every asset by logical path; masters in `assets/shared/`. |
 | `ui/` | Menus as UI screens (`title`, `pause`, `options` to start): RON files the bake turns into `ui/<name>` blobs; the game drives them with `ScreenBlob` + `Ui`. |

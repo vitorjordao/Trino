@@ -357,8 +357,15 @@ like any master):
     emissive: (0, 0, 0),          // added after lighting
     double_sided: false,
     texture: Some("sprites/brick"),  // optional: per-draw texture for meshes with UVs
+    emissive_strength: 4.0,       // optional, 0..15.9: × emissive, past white (PC and Web)
+    metal: 200,                   // optional, 0..255: colored highlights, less diffuse (PC and Web)
+    gloss: 120,                   // optional: the highlights themselves
 )
 ```
+
+An emissive only blooms when it passes the bloom's threshold in linear light: white is 1.0, so
+a threshold of 1.0 needs `emissive_strength` above 1 (2 of white is about 5 in linear light).
+A metal without `gloss` is only darker.
 
 **Water** (ADR 0015): add `water: Some((flow_speed: (0.0, -0.3), detail_flow: (0.04, -0.55),
 wave_amplitude: 0.04, wave_frequency: 0.55, ripple_responsiveness: 1.0))` (every field

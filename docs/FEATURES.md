@@ -34,7 +34,7 @@ T&L that runs on every target, and the backends rasterize its screen-space trian
 platform then moves as many draws as it can onto its own hardware, decided per draw by a
 check in the core that names a reason when a draw stays on the CPU. A surface is plain data,
 `ModelParams` (tint, emissive, `Shading::{Gouraud, Flat, Unlit}`, double-sided, texture,
-palette, pose…): there are no free shaders, because the N64 could not run them.
+palette, pose…; on the PC and the Web also an emissive past white and metal): there are no free shaders, because the N64 could not run them.
 
 **You touch:** `Renderer::draw_model`, `draw_model_matrix`, `draw_model_instances`,
 `set_camera`, `set_light`, `ModelParams`; `[models.*]` in `assets/manifest.toml`.

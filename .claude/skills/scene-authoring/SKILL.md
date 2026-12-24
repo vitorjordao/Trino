@@ -13,7 +13,7 @@ editor (and a running `TRINO_SCENE` player) reloads them live. Formats are docum
 |---|---|---|
 | `scenes/<name>.scene.ron` | — | entity tree + environment |
 | `prefabs/<name>.prefab.ron` | `prefabs/<name>` | reusable linked entity tree |
-| `assets/materials/<name>.material.ron` | `materials/<name>` | surface (tint, shading, emissive, sides) |
+| `assets/materials/<name>.material.ron` | `materials/<name>` | surface (tint, shading, emissive and its strength, metal, gloss, sides) |
 | `assets/shared/models/proxies/<name>.prim.ron` + manifest | `models/<name>` | fake object (see `add-asset`) |
 
 ## Scene (v3)

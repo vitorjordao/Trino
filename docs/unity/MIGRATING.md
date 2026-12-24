@@ -281,8 +281,8 @@ evaluates. Start with the built-in shaders, which are most of a project:
 | Unlit | shading `Unlit` | **Today** |
 | Smoothness | `gloss` (highlights from local lights) | **Today** |
 | Emission up to 1 | `emissive` | **Today** |
-| Emission above 1 (HDR, feeding bloom) | — | **Not yet** ([#186](https://github.com/vitorjordao/Trino/issues/186)) |
-| Metallic | — | **Not yet** ([#186](https://github.com/vitorjordao/Trino/issues/186)) |
+| Emission above 1 (HDR, feeding bloom) | `emissive` and `emissive_strength` (up to 15.9; PC and Web, the consoles draw the color alone) | **Today** |
+| Metallic | `metal` (0 to 255, PC and Web); its highlights need `gloss` | **Today** |
 | Tiling and offset | In the mesh's UVs | Bake into the mesh |
 | Scrolling UVs from a script | Water only | **Not yet** on other materials ([#186](https://github.com/vitorjordao/Trino/issues/186)) |
 | Normal map | — | Not planned; bake the detail into the texture or use `detail` |

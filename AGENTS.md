@@ -612,6 +612,15 @@ since #122.
   `.with_submesh(params.submesh)`; resident per-mesh tables are keyed `(model, slot)` with
   `MeshLayout::submesh_slot`; an N64 ranged model has per-range RSP copies and no whole, rigid or
   water copy; `ModelParams` is 140 bytes and `SceneNode` 400 (pinned in `tests/props.rs`).
+- **Emissive strength and metal (2026-12-24, ADR 0065, issue #186, first part):**
+  `ModelParams::{emissive_strength, metal}`, also in `SubmeshSurface` and material files.
+  `EmissiveStrength` is sixteenths in a byte (0..=15.9375, `ONE` = 16): the emissive times it
+  passes white in the post stack's float target, so bloom sees it. `metal` (0..=255) takes
+  the lights' diffuse away and tints the highlights by the albedo (it needs `gloss`). PC native
+  and Web, both T&L paths, held to `trino_core::surface`; the consoles and the PC's console
+  profiles ignore them. `ModelParams` stays 140 bytes; TSCN keeps its versions (reserved
+  bytes). A new draw path in the renderer must carry both. Tests:
+  `crates/platform-pc/tests/material_surface.rs`, `crates/{core,scene}/tests/material_surface.rs`.
 - **Headless test mode (2026-12-09, ADR 0050, skill `test-all`):** a game with no window or
   display, deterministic, its picture and mix on disk (Unity's batch mode).
   `trino_runner_pc::headless::Headless<G>` drives it over `PcRenderer::new_headless`,

@@ -505,7 +505,10 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
 
 - **Materials** (`assets/materials/*.material.ron`, logical path `materials/<name>`):
   tint, shading, emissive, double-sided, texture, filter, detail layer, gloss. Scenes and
-  prefabs reference them; code uses the equivalent `ModelParams`.
+  prefabs reference them; code uses the equivalent `ModelParams`. `emissive_strength: 4.0`
+  (0 to 15.9) makes the emissive brighter than white, for bloom, and `metal: 200` (0 to 255)
+  gives the highlights the surface's color and takes diffuse away: PC and Web, ignored on
+  the consoles ([ADR 0065](adr/0065-emissive-strength-and-metal.md)).
 - **Impostors:** the engine renders a model from N angles into an atlas (its own T&L and
   a CPU rasterizer, so the bytes are deterministic) for a far LOD level drawn as one
   billboard. `cargo xtask impostor new|bake|check|list`, or the editor's Model › Impostor.

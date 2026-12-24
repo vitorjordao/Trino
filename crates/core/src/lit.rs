@@ -27,6 +27,7 @@ use crate::math::{Color, Vec3};
 use crate::math3d::{Mat34, sqrt};
 use crate::post::{decode, encode, pow};
 use crate::render3d::{Fog, Light};
+use crate::surface::EmissiveStrength;
 
 /// How local lights fade with distance under a [`LinearLight`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -362,9 +363,8 @@ pub struct LinearSurface {
     /// The color light multiplies: vertex color, tint and texture, each
     /// decoded, then multiplied.
     pub albedo: Vec3,
-    /// Added after the light: the draw's emissive times the texture, each
-    /// decoded (a window's glow keeps its picture), times its strength
-    /// ([`crate::ModelParams::emissive_strength`]), so it may pass 1.
+    /// Added after the light: the draw's [`emission`] times the decoded
+    /// texture (a window's glow keeps its picture). It may pass 1.
     pub emissive: Vec3,
     /// 0..1 ([`crate::ModelParams::gloss`] / 255).
     pub gloss: f32,
@@ -564,6 +564,16 @@ impl ShadowLookup {
 pub fn linear(c: Color) -> Vec3 {
     let f = |v: u8| decode(v as f32 / 255.0);
     Vec3::new(f(c.r), f(c.g), f(c.b))
+}
+
+/// The light a draw's `emissive` gives at `strength`
+/// ([`crate::ModelParams::emissive_strength`]): the display-encoded product
+/// [`crate::surface::glow`], decoded. The strength multiplies *before* the
+/// decode, as it does under the base light, so one material gives the same
+/// light in both: white at 4 is about 25, not 4.
+pub fn emission(emissive: Color, strength: EmissiveStrength) -> Vec3 {
+    let [r, g, b] = crate::surface::glow(emissive, strength);
+    Vec3::new(decode(r), decode(g), decode(b))
 }
 
 /// Linear light as the color a screen shows, clamped at white, opaque.

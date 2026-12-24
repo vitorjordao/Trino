@@ -521,8 +521,10 @@ fn reference(r: &PcRenderer, s: &Setup) -> Reference {
                 pos: CAMERA.eye + d * z,
                 normal: f.n,
                 albedo: mul(base, lit::linear(o.params.tint)),
-                emissive: mul(lit::linear(o.params.emissive), texture)
-                    * o.params.emissive_strength.get(),
+                emissive: mul(
+                    lit::emission(o.params.emissive, o.params.emissive_strength),
+                    texture,
+                ),
                 gloss: o.params.gloss as f32 / 255.0,
                 metal: o.params.metal as f32 / 255.0,
             };

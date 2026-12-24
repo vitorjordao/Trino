@@ -24,7 +24,9 @@ fn vs_mesh_linear(v: MeshIn, inst: InstIn) -> LinOut {
     let metal = inst.palette.x >> 24u;
     let e = unpack(inst.misc.y);
     out.glow = vec4<f32>(
-        lin_decode(vec3<f32>(e.rgb) / 255.0) * (f32(e.a) / f32(STRENGTH_ONE)),
+        // Strength first, then the decode (`trino_core::lit::emission`): the
+        // light the base tier's emissive gives.
+        lin_decode(vec3<f32>(e.rgb) / 255.0 * (f32(e.a) / f32(STRENGTH_ONE))),
         f32(bits | (metal << 14u)),
     );
     out.weights = m.out.weights;

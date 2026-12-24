@@ -913,6 +913,65 @@ impl Project {
     }
 }
 
+/// What an instrumented N64 build measures beyond the trace's zones and the
+/// backend counters (`--prof`, `TRINO_PROF`; issue #79, ADR 0038).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfMode {
+    /// The zones and counters alone: the same build as `--trace`.
+    Scopes,
+    /// Drain after every RSP command and time it (`TRINO_PROF_RSP:` lines).
+    Rsp,
+    /// Sample the CPU's PC from a timer interrupt (`TRINO_PROF_SAMPLE:`).
+    Sample,
+}
+
+impl ProfMode {
+    pub fn parse(s: &str) -> Result<ProfMode, String> {
+        match s {
+            "scopes" | "counters" => Ok(ProfMode::Scopes),
+            "rsp" => Ok(ProfMode::Rsp),
+            "sample" => Ok(ProfMode::Sample),
+            other => Err(format!("--prof {other}: expected scopes, rsp or sample")),
+        }
+    }
+
+    /// `trino-platform-n64`'s feature for this mode, if it has one.
+    pub fn feature(self) -> Option<&'static str> {
+        match self {
+            ProfMode::Scopes => None,
+            ProfMode::Rsp => Some("prof-rsp"),
+            ProfMode::Sample => Some("prof-sample"),
+        }
+    }
+
+    /// Take `--prof <mode>` out of `args`; else `TRINO_PROF` when the
+    /// command is an N64 `build`, `run` or `test` (the variable stays
+    /// harmless for every other command).
+    pub fn take(args: &mut Vec<String>) -> Result<Option<ProfMode>, String> {
+        if let Some(i) = args.iter().position(|a| a == "--prof") {
+            let v = args
+                .get(i + 1)
+                .cloned()
+                .ok_or("--prof needs scopes, rsp or sample")?;
+            args.drain(i..i + 2);
+            return ProfMode::parse(&v).map(Some);
+        }
+        let n64 = matches!(
+            (
+                args.first().map(String::as_str),
+                args.get(1).map(String::as_str)
+            ),
+            (Some("build" | "run" | "test"), Some("n64"))
+        );
+        match std::env::var("TRINO_PROF") {
+            Ok(v) if n64 && !v.trim().is_empty() && v.trim() != "off" => {
+                ProfMode::parse(v.trim()).map(Some)
+            }
+            _ => Ok(None),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -1343,64 +1402,5 @@ page_title = \"My Game ' Web\"
         );
         let bad = text.replace("canvas_id", "canvas");
         assert!(Project::parse(&bad, "/g".into(), "/e".into()).is_err());
-    }
-}
-
-/// What an instrumented N64 build measures beyond the trace's zones and the
-/// backend counters (`--prof`, `TRINO_PROF`; issue #79, ADR 0038).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ProfMode {
-    /// The zones and counters alone: the same build as `--trace`.
-    Scopes,
-    /// Drain after every RSP command and time it (`TRINO_PROF_RSP:` lines).
-    Rsp,
-    /// Sample the CPU's PC from a timer interrupt (`TRINO_PROF_SAMPLE:`).
-    Sample,
-}
-
-impl ProfMode {
-    pub fn parse(s: &str) -> Result<ProfMode, String> {
-        match s {
-            "scopes" | "counters" => Ok(ProfMode::Scopes),
-            "rsp" => Ok(ProfMode::Rsp),
-            "sample" => Ok(ProfMode::Sample),
-            other => Err(format!("--prof {other}: expected scopes, rsp or sample")),
-        }
-    }
-
-    /// `trino-platform-n64`'s feature for this mode, if it has one.
-    pub fn feature(self) -> Option<&'static str> {
-        match self {
-            ProfMode::Scopes => None,
-            ProfMode::Rsp => Some("prof-rsp"),
-            ProfMode::Sample => Some("prof-sample"),
-        }
-    }
-
-    /// Take `--prof <mode>` out of `args`; else `TRINO_PROF` when the
-    /// command is an N64 `build`, `run` or `test` (the variable stays
-    /// harmless for every other command).
-    pub fn take(args: &mut Vec<String>) -> Result<Option<ProfMode>, String> {
-        if let Some(i) = args.iter().position(|a| a == "--prof") {
-            let v = args
-                .get(i + 1)
-                .cloned()
-                .ok_or("--prof needs scopes, rsp or sample")?;
-            args.drain(i..i + 2);
-            return ProfMode::parse(&v).map(Some);
-        }
-        let n64 = matches!(
-            (
-                args.first().map(String::as_str),
-                args.get(1).map(String::as_str)
-            ),
-            (Some("build" | "run" | "test"), Some("n64"))
-        );
-        match std::env::var("TRINO_PROF") {
-            Ok(v) if n64 && !v.trim().is_empty() && v.trim() != "off" => {
-                ProfMode::parse(v.trim()).map(Some)
-            }
-            _ => Ok(None),
-        }
     }
 }

@@ -8,6 +8,9 @@
 //! [`EXPECTED_HASH`], which `cargo test` pins on the PC — the same match on
 //! every target, tick for tick.
 
+// Tests sit beside what they check.
+#![allow(clippy::items_after_test_module)]
+
 use crate::SolidElevenGame;
 use crate::render::Sky;
 use trino_core::{Button, InputState, Vec2};

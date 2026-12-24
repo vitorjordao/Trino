@@ -3782,6 +3782,22 @@ fn texture_inspector_formats_quality_and_errors() {
     assert!(pc.psnr.unwrap() >= 40.0, "{pc:?}");
     assert_eq!(pc.threshold, Some(40.0));
 
+    // The mipmap chain, from its combo: both keys at once, read back, and
+    // the default leaves the manifest.
+    let chain = |a: &App| a.textures.current.as_ref()?.1.mipmaps?;
+    use trino_core::mip::MipAlpha;
+    for (item, want) in [
+        ("mipmaps, alpha is data", Some(MipAlpha::Data)),
+        ("mipmaps, alpha is opacity", Some(MipAlpha::Opacity)),
+        ("no mipmaps", None),
+    ] {
+        pick(&mut h, "Texture mipmaps", item);
+        let m = trino_asset_pipeline::Manifest::load("assets/manifest.toml".as_ref()).unwrap();
+        assert_eq!(m.sprites["selftest_photo"].chain(), want, "{item}");
+        wait_for(&mut h, "the chain to apply", |a| chain(a) == want);
+        h.run_steps(2);
+    }
+
     // A min_psnr the declared ETC1 misses: the bake's error, in the panel
     // and the Console.
     h.state_mut().cmds.push(Cmd::SetTextureKey(

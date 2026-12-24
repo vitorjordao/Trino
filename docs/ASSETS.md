@@ -201,6 +201,14 @@ mipmaps = true               # +33 % of its memory on the PC and the Web
 - **One generator** (`trino_core::mip`): each level is the 2×2 mean of the one above in
   linear light, weighted by alpha, down to 4 texels on the smaller side. A one-texel
   black and white checker settles to sRGB 188 (half the light), not 128.
+- **Alpha that is not opacity:** the weight keeps a transparent texel's color out of its
+  neighbors. On an opaque surface whose alpha holds data (a height for `SurfaceLayers`, a gloss, a
+  mask) every texel shows, and the weight drops the low ones from the smaller levels: a brick wall
+  loses its mortar and turns lighter and flatter from afar. `mip_alpha = "data"` beside
+  `mipmaps = true` takes the plain mean; `"opacity"` is the default. The bake can't tell by itself:
+  a `SurfaceLayers` set is the game's code, so **set it on every layer texture that has a height in
+  its alpha** (the editor: Assets › Texture › Mipmaps). Code that uploads its own pixels passes
+  `MipAlpha::Data` to `PcRenderer::upload_sprite_mipmapped_with`.
 - **PC:** the BC file carries every level (`<id>.bc` level after level); without BC, or
   with `TRINO_BC=0`, the chain is made at upload from the pixels. **Web:** the KTX2 file
   carries every level (Basis user mipmaps); the browser transcodes each one.

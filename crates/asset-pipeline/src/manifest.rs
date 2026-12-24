@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::Deserialize;
+use trino_core::mip::MipAlpha;
 
 /// A bake target. Mirrors the engine's platforms.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -411,6 +412,12 @@ pub struct SpriteDecl {
     /// it.
     #[serde(default)]
     pub mipmaps: bool,
+    /// What the chain's alpha means (`trino_core::mip::MipAlpha`):
+    /// `"opacity"` (the default) weighs each color by it, `"data"` takes
+    /// the plain mean, for a texture whose alpha is a height, a gloss or a
+    /// mask on an opaque surface. Needs `mipmaps = true`.
+    #[serde(default)]
+    pub mip_alpha: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -572,6 +579,10 @@ impl Manifest {
                     path.display()
                 ));
             }
+        }
+        for (name, decl) in &manifest.sprites {
+            decl.check_mip_alpha()
+                .map_err(|e| format!("{}: `sprites/{name}`: {e}", path.display()))?;
         }
         let audio = [
             ("sounds", false, &manifest.sounds),
@@ -735,6 +746,24 @@ impl Manifest {
 }
 
 impl SpriteDecl {
+    /// The mipmap chain it asks for (validated at load).
+    pub fn chain(&self) -> Option<MipAlpha> {
+        let alpha = self.mip_alpha.as_deref().and_then(MipAlpha::parse);
+        self.mipmaps.then(|| alpha.unwrap_or_default())
+    }
+
+    fn check_mip_alpha(&self) -> Result<(), String> {
+        match self.mip_alpha.as_deref() {
+            Some(a) if MipAlpha::parse(a).is_none() => {
+                Err(format!("mip_alpha `{a}` (opacity, data)"))
+            }
+            Some(_) if !self.mipmaps => {
+                Err("mip_alpha says how a mipmap chain is averaged: add `mipmaps = true`".into())
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// What `crate::texture::choose` needs for `platform`.
     pub fn settings(&self, platform: Platform) -> crate::texture::TextureSettings {
         texture_settings(
@@ -1022,6 +1051,25 @@ pub mod edit {
             }
         };
         set_key(text, kind, name, key, value.as_deref())
+    }
+
+    /// Set a sprite's mipmap chain: none, or one averaged as its alpha
+    /// says. Writes `mipmaps` and `mip_alpha` together (the default,
+    /// opacity, is left out).
+    pub fn set_sprite_mipmaps(
+        text: &str,
+        name: &str,
+        chain: Option<super::MipAlpha>,
+    ) -> Result<String, String> {
+        let alpha = chain
+            .filter(|a| *a != super::MipAlpha::default())
+            .map(|a| format!("\"{}\"", a.name()));
+        let text = set_key(text, "sprites", name, "mip_alpha", None)?;
+        let text = set_key(&text, "sprites", name, "mipmaps", chain.map(|_| "true"))?;
+        match alpha {
+            Some(a) => set_key(&text, "sprites", name, "mip_alpha", Some(&a)),
+            None => Ok(text),
+        }
     }
 
     /// Set or remove (`None`) a sprite's color-vision icon (`cvd_icon =
@@ -1471,6 +1519,24 @@ pub mod edit {
             assert_eq!(back, text);
             assert!(set_texture_format(text, "sprites", "ghost", "pc", None).is_err());
             assert!(set_texture_key(text, "sprites", "grass", "file", Some("x")).is_err());
+            // The mipmap chain: both keys together, read back, removed.
+            use trino_core::mip::MipAlpha;
+            let mut last = text.to_string();
+            for chain in [
+                Some(MipAlpha::Data),
+                Some(MipAlpha::Opacity),
+                Some(MipAlpha::Data),
+                None,
+            ] {
+                last = set_sprite_mipmaps(&last, "grass", chain).unwrap();
+                let m: crate::Manifest = toml::from_str(&last).unwrap();
+                let s = &m.sprites["grass"];
+                assert_eq!(s.chain(), chain, "{last}");
+                assert!(s.check_mip_alpha().is_ok());
+                assert_eq!(last.contains("mip_alpha"), chain == Some(MipAlpha::Data));
+            }
+            assert_eq!(last, text);
+            assert!(set_sprite_mipmaps(text, "ghost", None).is_err());
             // The color-vision icon (issue #96): written, read back, removed.
             let i = set_sprite_icon(text, "grass", Some("sprites/stripes")).unwrap();
             assert!(i.contains("cvd_icon = \"sprites/stripes\""), "{i}");
@@ -1791,6 +1857,19 @@ formats = { web = \"BC1\" }
                 .contains("low, normal, high")
         );
         assert!(load("min_psnr = -1.0").unwrap_err().contains("min_psnr"));
+        // The chain's alpha.
+        let chain = |extra: &str| load(extra).map(|m| m.sprites["p"].chain());
+        assert_eq!(chain(""), Ok(None));
+        assert_eq!(chain("mipmaps = true"), Ok(Some(MipAlpha::Opacity)));
+        let data = "mipmaps = true\nmip_alpha = \"data\"";
+        assert_eq!(chain(data), Ok(Some(MipAlpha::Data)));
+        let e = chain("mipmaps = true\nmip_alpha = \"height\"").unwrap_err();
+        assert!(
+            e.contains("sprites/p") && e.contains("(opacity, data)"),
+            "{e}"
+        );
+        let e = chain("mip_alpha = \"data\"").unwrap_err();
+        assert!(e.contains("add `mipmaps = true`"), "{e}");
     }
 
     #[test]

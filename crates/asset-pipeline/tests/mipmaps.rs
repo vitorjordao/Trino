@@ -157,3 +157,104 @@ fn the_consoles_bake_the_same_bytes_and_odd_sizes_fail() {
         "{err}"
     );
 }
+
+/// Opaque bricks and a darker, low mortar: the alpha is a height.
+fn bricks() -> Vec<u8> {
+    (0..SIDE * SIDE)
+        .flat_map(|i| {
+            let (x, y) = (i % SIDE, i / SIDE);
+            let mortar = y % 16 < 3 || (x + y / 16 * 16) % 32 < 3;
+            if mortar {
+                [60, 55, 50, 32]
+            } else {
+                [190, 110, 80, 250]
+            }
+        })
+        .collect()
+}
+
+/// `mip_alpha` (issue #239) through both bakes: the levels of the files are
+/// the ones the renderer makes from the master with the loaded option, and
+/// the default's are not them.
+#[test]
+fn the_baked_chain_is_the_runtime_one_whatever_the_alpha_means() {
+    use trino_core::mip::{self, MipAlpha};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("assets");
+    write_png(&root.join("shared/sprites/wall.png"), SIDE, SIDE, &bricks());
+    let sprite = |name: &str, extra: &str| {
+        format!(
+            "[sprites.{name}]\nfile = \"sprites/wall.png\"\nmipmaps = true\n{extra}\
+             formats = {{ n64 = \"RGBA5551\", pc = \"BC7\", web = \"KTX2-UASTC\" }}\n"
+        )
+    };
+    let manifest = format!(
+        "version = 1\n{}{}{}",
+        sprite("plain", ""),
+        sprite("opacity", "mip_alpha = \"opacity\"\n"),
+        sprite("height", "mip_alpha = \"data\"\n"),
+    );
+    std::fs::write(root.join("manifest.toml"), manifest).unwrap();
+    let chain_of = |alpha: MipAlpha| {
+        let mut c = vec![0u8; mip::rgba8_chain_bytes(SIDE, SIDE)];
+        c[..(SIDE * SIDE * 4) as usize].copy_from_slice(&bricks());
+        assert!(mip::fill_rgba8_chain_with(&mut c, SIDE, SIDE, alpha));
+        c
+    };
+    let level = |c: &[u8], l: u32| {
+        let at = mip::rgba8_level_offset(SIDE, SIDE, l);
+        let (w, h) = mip::level_size(SIDE, SIDE, l);
+        (w, h, c[at..at + (w * h * 4) as usize].to_vec())
+    };
+
+    let pc = dir.path().join("pc");
+    bake_all(&root, Platform::Pc, &pc).unwrap_or_else(|e| panic!("{e}"));
+    let loaded = load_dir(&pc, None).unwrap().sprites;
+    let find = |name: &str| loaded.iter().find(|s| s.logical == name).unwrap();
+    for (name, alpha) in [
+        ("sprites/plain", MipAlpha::Opacity),
+        ("sprites/opacity", MipAlpha::Opacity),
+        ("sprites/height", MipAlpha::Data),
+    ] {
+        let s = find(name);
+        assert_eq!((s.mipmaps, s.mip_alpha), (true, alpha), "{name}");
+        // What an upload without BC makes, from what the loader says.
+        let runtime = chain_of(s.mip_alpha);
+        for (l, blocks) in s.compressed_levels().unwrap().iter().enumerate() {
+            let (w, h, px) = level(&runtime, l as u32);
+            assert_eq!(*blocks, BcFormat::Bc7.encode(w, h, &px), "{name} {l}");
+        }
+    }
+    let data = |name: &str| &find(name).compressed.as_ref().unwrap().data;
+    assert_eq!(data("sprites/plain"), data("sprites/opacity"));
+    assert_ne!(data("sprites/plain"), data("sprites/height"));
+
+    let web = dir.path().join("web");
+    bake_all(&root, Platform::Web, &web).unwrap_or_else(|e| panic!("{e}"));
+    let file =
+        |name: &str| std::fs::read(web.join(format!("{:08x}.ktx2", asset_id(name)))).unwrap();
+    let (plain, height) = (file("sprites/plain"), file("sprites/height"));
+    assert_eq!(plain, file("sprites/opacity"));
+    // The file says how, for a browser that makes the chain again.
+    assert_eq!(mip::ktx2_mip_alpha(&plain), MipAlpha::Opacity);
+    assert_eq!(mip::ktx2_mip_alpha(&height), MipAlpha::Data);
+    for (f, alpha) in [(&plain, MipAlpha::Opacity), (&height, MipAlpha::Data)] {
+        assert_eq!(texture::ktx2::parse(f).unwrap().levels, 5);
+        assert!(texture::ktx2::decode(f).is_ok(), "{alpha:?}");
+        let at = |i: usize| u64::from_le_bytes(f[i..i + 8].try_into().unwrap()) as usize;
+        let runtime = chain_of(alpha);
+        for l in 0..5 {
+            // A UASTC level is its blocks as they are: the same pixels
+            // encoded alone.
+            let (w, h, px) = level(&runtime, l);
+            let alone = texture::ktx2::encode(texture::Ktx2Mode::Uastc, w, h, &px).unwrap();
+            let own = |f: &[u8], e: usize| {
+                let n = |i: usize| u64::from_le_bytes(f[i..i + 8].try_into().unwrap()) as usize;
+                f[n(e)..n(e) + n(e + 8)].to_vec()
+            };
+            let e = 80 + 24 * l as usize;
+            assert_eq!(at(e) % 16, 0, "aligned");
+            assert_eq!(own(f, e), own(&alone.ktx2, 80), "{alpha:?} level {l}");
+        }
+    }
+}

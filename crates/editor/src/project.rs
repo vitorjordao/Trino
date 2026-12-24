@@ -35,6 +35,8 @@ pub struct SpriteAsset {
     /// The manifest's `mipmaps = true` (Bongo-Kart #178): the views upload
     /// its chain, which only the PC profile samples.
     pub mipmaps: bool,
+    /// How that chain is averaged (the manifest's `mip_alpha`).
+    pub mip_alpha: trino_core::mip::MipAlpha,
     pub thumb: Option<egui::TextureHandle>,
 }
 
@@ -43,7 +45,8 @@ impl SpriteAsset {
     fn upload_master(&self, r: &mut PcRenderer) {
         let id = trino_core::SpriteId(self.id);
         if self.mipmaps {
-            r.upload_sprite_mipmapped(id, self.width, self.height, &self.rgba);
+            let (w, h) = (self.width, self.height);
+            r.upload_sprite_mipmapped_with(id, w, h, &self.rgba, self.mip_alpha);
         } else {
             r.upload_sprite(id, self.width, self.height, &self.rgba);
         }
@@ -260,6 +263,7 @@ impl Project {
                     preview_3ds: s.preview_3ds,
                     compressed: s.compressed,
                     mipmaps: s.mipmaps,
+                    mip_alpha: s.mip_alpha,
                     thumb: None,
                 },
             );
@@ -406,7 +410,7 @@ impl Project {
                 {
                     let id = trino_core::SpriteId(s.id);
                     if s.mipmaps {
-                        r.upload_sprite_mipmapped(id, s.width, s.height, &px);
+                        r.upload_sprite_mipmapped_with(id, s.width, s.height, &px, s.mip_alpha);
                     } else {
                         r.upload_sprite(id, s.width, s.height, &px);
                     }
@@ -582,6 +586,19 @@ impl Project {
     ) -> Result<(), String> {
         let (kind, name) = crate::textures::table(logical)?;
         self.edit_manifest(|t| edit::set_texture_key(t, kind, name, key, value))
+    }
+
+    /// Set a sprite's mipmap chain (`mipmaps` and `mip_alpha` together).
+    /// Live: the watcher rebakes.
+    pub fn set_sprite_mipmaps(
+        &self,
+        logical: &str,
+        chain: Option<trino_core::mip::MipAlpha>,
+    ) -> Result<(), String> {
+        let name = logical
+            .strip_prefix("sprites/")
+            .ok_or_else(|| format!("`{logical}` is not a sprite"))?;
+        self.edit_manifest(|t| edit::set_sprite_mipmaps(t, name, chain))
     }
 
     /// Set or remove a sprite's color-vision icon (`cvd_icon`, issue #96).

@@ -11,6 +11,7 @@
 use eframe::egui::{self, Color32, RichText, Vec2};
 use trino_asset_pipeline::Platform;
 use trino_asset_pipeline::texture::{self, Quality, TextureReport};
+use trino_core::mip::MipAlpha;
 
 use crate::app::{App, Cmd};
 use crate::textures::{Column, bytes};
@@ -97,6 +98,7 @@ pub fn section(app: &mut App, ui: &mut egui::Ui, logical: &str) {
                 });
             }
             settings(ui, logical, insp, min_psnr_edit, &mut cmds);
+            mipmaps(ui, logical, insp, &mut cmds);
             ui.add_space(4.0);
             grid(ui, logical, insp, &mut cmds);
             ui.add_space(4.0);
@@ -227,6 +229,58 @@ fn settings(
                 .color(c::TEXT_FAINT),
             );
         }
+    });
+}
+
+/// What the Mipmaps combo calls a chain.
+pub(crate) fn mipmaps_text(chain: Option<MipAlpha>) -> &'static str {
+    match chain {
+        None => "no mipmaps",
+        Some(MipAlpha::Opacity) => "mipmaps, alpha is opacity",
+        Some(MipAlpha::Data) => "mipmaps, alpha is data",
+    }
+}
+
+/// The sprite's mipmap chain on the PC and the Web, and how it averages.
+fn mipmaps(
+    ui: &mut egui::Ui,
+    logical: &str,
+    insp: &crate::textures::Inspection,
+    cmds: &mut Vec<Cmd>,
+) {
+    let Some(chain) = insp.mipmaps else { return };
+    // The bake refuses a chain on any other size, on the PC and the Web.
+    let fits = insp
+        .columns
+        .iter()
+        .filter(|c| matches!(c.platform, Platform::Pc | Platform::Web))
+        .all(|c| trino_core::mip::chainable(c.width, c.height));
+    theme::prop(ui, "Mipmaps", |ui| {
+        let r = ui.add_enabled_ui(fits || chain.is_some(), |ui| {
+            egui::ComboBox::from_id_salt("texture-mipmaps")
+                .selected_text(mipmaps_text(chain))
+                .width(ui.available_width().min(190.0))
+                .truncate()
+                .show_ui(ui, |ui| {
+                    for c in [None, Some(MipAlpha::Opacity), Some(MipAlpha::Data)] {
+                        if ui.selectable_label(c == chain, mipmaps_text(c)).clicked() && c != chain
+                        {
+                            cmds.push(Cmd::SetSpriteMipmaps(logical.into(), c));
+                        }
+                    }
+                })
+                .response
+        });
+        r.inner
+            .on_hover_text(
+                "Smaller copies for far surfaces (PC and Web). Opacity: a transparent texel's \
+                 color stays out of them. Data (a height, a gloss, a mask): every color counts \
+                 the same",
+            )
+            .on_disabled_hover_text("Needs sides that are powers of two, 4 texels or more")
+            .widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Texture mipmaps")
+            });
     });
 }
 

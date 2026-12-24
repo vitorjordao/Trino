@@ -439,6 +439,11 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   same for xtask, the game and the editor. A long bake saves it every 5 s.
   `bake_for_run` (the PC hosts), `cargo xtask assets pc|web`, the watcher and the editor use it;
   `--full`, `TRINO_BAKE=full` (CI) and Reimport All bake everything; `bake_all` never reads it.
+  With the lock file not known for sure (a moved target folder, #234) or a library of the bake in a
+  folder (`[patch]`, `paths` in a cargo configuration), the program itself is the version: each
+  rebuild bakes everything once. A path dependency in another repository changes nothing.
+  `paths` is missed (#250) for a library below a published one (`ttf-parser`) and, with the
+  engine as a git dependency, for any: `--full` after each edit there, or `[patch]`.
 
 Ranked next steps: `docs/BACKLOG.md`. N64 throughput is no longer the top risk for
 castle64. Next for the RSP path: clipping on the RSP, smooth skins on the overlay, and a
@@ -2180,7 +2185,9 @@ cargo test --workspace
 - **A crate's `TypeId` changes with options that don't matter to it**: xtask's `image` with `tga` gave
   every glTF type another id than the game's, and the two dropped each other's bake record. To know
   what a build links, read the lock file beside its `target/`, not the one nearest to the crate (a
-  game with the engine as a submodule has two).
+  game with the engine as a submodule has two). And that `target/` may be another
+  project's (`target-dir` in the project's own cargo configuration): a build script can't tell, but
+  the program can, by the files in cargo's `<program>.d` beside it (`record/program.rs`, #234).
 - **`PcPlatform::new` reads the machine** (ADR 0050): the system language (`TRINO_LANG`,
   else the OS locale) and `TRINO_UNIX_TIME`, and its clock is the wall's. A host that must
   give the same frames everywhere sets them (`set_system_language`, `set_manual_clock(0)`

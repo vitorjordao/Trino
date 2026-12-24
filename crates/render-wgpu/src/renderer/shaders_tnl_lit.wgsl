@@ -57,7 +57,7 @@ fn vs_mesh_lit(v: MeshIn, inst: InstIn) -> MeshLitOut {
     out.weights = m.out.weights;
     out.params = vec3<f32>(
         f32((flags >> 8u) & 255u) / 255.0,
-        f32(((flags >> 16u) & 2047u) | (inst.palette.x >> 24u) << 11u),
+        f32(((flags >> 16u) & 2047u) | ((inst.palette.x >> 24u) << 11u)),
         m.out.params.y,
     );
     return out;

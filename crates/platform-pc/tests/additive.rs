@@ -1,24 +1,31 @@
 //! Additive draws (`ModelParams::blend = Blend::Add`, Bongo-Kart #179,
 //! ADR 0043 §2) on the PC renderer: a spark adds its light to what is
 //! behind it instead of covering it; two sparks give the same pixel in
-//! either depth order; an additive draw writes no depth; the GPU T&L leaves
-//! it to the CPU path and the frame is the same either way; the console
-//! profiles add too. Evidence PNGs (sparks with and without additive, per
+//! either depth order; an additive draw writes no depth; the GPU T&L takes
+//! it and the frame is the CPU path's (plain, textured, lit, fogged,
+//! instanced); its place among translucent draws is its depth's on both
+//! paths, whatever the submission order; its CPU cost doesn't grow with its
+//! vertices (issue #226); the console profiles add too. Evidence PNGs (sparks with and without additive, per
 //! profile) in `target/evidence/additive`. GPU-gated like the goldens.
 
 use std::path::{Path, PathBuf};
 
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT};
+use trino_core::render3d::{Fog, PcGpuReject};
 use trino_core::{
-    Blend, Color, DynVertex, DynamicMesh, Mat34, Material, ModelId, ModelParams, Renderer, Screen,
-    Shading, Vec3,
+    BillboardParams, Blend, Color, DynVertex, DynamicMesh, Instance, LocalLight, Mat34, Material,
+    ModelId, ModelParams, Renderer, Screen, Shading, SpriteId, Vec2, Vec3,
 };
-use trino_platform_pc::{PcRenderer, SimProfile};
+use trino_platform_pc::{PcRenderer, SimProfile, tnl_oracle};
 
 const WALL: ModelId = ModelId(51);
 const SPARK: ModelId = ModelId(52);
 const BURST: ModelId = ModelId(53);
 const BLOCK: ModelId = ModelId(54);
+const TILE: ModelId = ModelId(55);
+const GRID: ModelId = ModelId(56);
+const CHECKER: SpriteId = SpriteId(61);
+const PUFF: SpriteId = SpriteId(62);
 const W: u32 = 320;
 const H: u32 = 240;
 const WALL_RGB: [u8; 3] = [30, 30, 50];
@@ -353,29 +360,251 @@ fn additive_draws_write_no_depth_and_hide_behind_walls() {
     assert!(near(px(&img, LEFT.0, LEFT.1), BLOCK_RGB, 1));
 }
 
+/// A `cells` × `cells` grid facing the camera, bulging toward it, with UVs.
+fn grid(side: f32, cells: u16, rgba: Color, texture: Option<SpriteId>) -> Vec<u8> {
+    let mut v = Vec::new();
+    let mut i = Vec::new();
+    for y in 0..=cells {
+        for x in 0..=cells {
+            let (u, w) = (x as f32 / cells as f32, y as f32 / cells as f32);
+            let p = Vec3::new((u - 0.5) * side, (w - 0.5) * side, 0.0);
+            let n = Vec3::new(p.x * 0.8, p.y * 0.8, -1.0).normalized();
+            v.push(DynVertex {
+                uv: Vec2::new(u * 2.0, w * 2.0),
+                ..DynVertex::new(p, n, rgba)
+            });
+        }
+    }
+    for y in 0..cells {
+        for x in 0..cells {
+            let a = y * (cells + 1) + x;
+            let (b, c) = (a + 1, a + cells + 1);
+            i.extend_from_slice(&[a, c + 1, b, a, c, c + 1]);
+        }
+    }
+    let mesh = DynamicMesh::new(&v, &i);
+    let mesh = match texture {
+        Some(t) => mesh.textured(t),
+        None => mesh,
+    };
+    let mut b = vec![0; mesh.tmdl_len().unwrap()];
+    assert_eq!(mesh.write_tmdl(&mut b), Ok(b.len()));
+    b
+}
+
+fn upload_more(r: &mut PcRenderer) {
+    let checker: Vec<u8> = (0..64u32)
+        .flat_map(|i| {
+            let on = (i % 8 / 4 + i / 8 / 4) % 2 == 0;
+            if on {
+                [255, 220, 160, 255]
+            } else {
+                [40, 60, 90, 255]
+            }
+        })
+        .collect();
+    r.upload_sprite(CHECKER, 8, 8, &checker);
+    r.upload_sprite(PUFF, 4, 4, &[255; 64]);
+    let dim = Color::rgba(120, 90, 60, 200);
+    r.upload_mesh(TILE, grid(1.0, 4, dim, Some(CHECKER)));
+    r.upload_mesh(GRID, grid(1.0, 6, Color::rgb(70, 110, 150), None));
+}
+
 #[test]
-fn the_gpu_path_leaves_additive_draws_to_the_cpu_path() {
+fn the_gpu_path_draws_additive_models_like_the_cpu_path() {
     let _g = gpu();
     let Some(mut r) = headless(SimProfile::Native) else {
         return;
     };
-    let gpu = shower(&mut r, Blend::Add);
-    let s = r.stats();
-    assert_eq!(s.tnl.pc_gpu_draws, 1, "the wall only");
-    assert!(
-        s.tnl.emitted > 0,
-        "the sparks' triangles came from the CPU T&L"
-    );
-    r.set_hw_tnl(false);
-    let cpu = shower(&mut r, Blend::Add);
-    assert_eq!(r.stats().tnl.pc_gpu_draws, 0);
-    let far = gpu
-        .0
+    upload_more(&mut r);
+    let d = tnl_oracle::compare(&mut r, |r| shower(r, Blend::Add).0).unwrap();
+    d.assert_within("additive shower");
+    assert_eq!(d.gpu_draws, 8, "the wall and the seven sparks");
+    let far = d
+        .gpu
         .iter()
-        .zip(&cpu.0)
-        .filter(|(a, b)| (**a as i32 - **b as i32).abs() > 1)
-        .count();
-    assert_eq!(far, 0, "the same frame on both paths");
+        .zip(&d.cpu)
+        .filter(|(a, b)| a.abs_diff(**b) > 1);
+    assert_eq!(far.count(), 0, "the same frame on both paths");
+    // Textured, a tint below 255, lit per pixel (a lamp, gloss), culled and
+    // double-sided, in fog, with and without MSAA, and instanced copies.
+    let lamp = [LocalLight::point(
+        Vec3::new(0.8, 0.4, -1.0),
+        Color::rgb(255, 190, 120),
+        2.5,
+    )];
+    let copies: Vec<Instance> = (0..5)
+        .map(|i| Instance::new(at(i as f32 * 0.5 - 1.0, 0.9, i as f32 * 0.2)))
+        .collect();
+    let mut mixed = |r: &mut PcRenderer| {
+        begin(r);
+        r.set_light(&trino_core::Light {
+            fog: Fog {
+                color: Color::rgb(30, 40, 60),
+                near: 3.0,
+                far: 9.0,
+            },
+            ..DEFAULT_LIGHT
+        });
+        r.set_local_lights(&lamp);
+        let add = ModelParams {
+            blend: Blend::Add,
+            ..ModelParams::DEFAULT
+        };
+        let tinted = ModelParams {
+            tint: Color::rgba(255, 200, 255, 140),
+            double_sided: true,
+            ..add
+        };
+        let glossy = ModelParams { gloss: 160, ..add };
+        let v = Material::VertexLit;
+        r.draw_model_matrix(TILE, &at(-0.9, -0.2, 0.0), v, &add);
+        r.draw_model_matrix(TILE, &at(-0.5, -0.4, 0.4), v, &tinted);
+        r.draw_model_matrix(GRID, &at(0.6, 0.0, -0.3), v, &glossy);
+        r.draw_model_instances(GRID, &copies, &add);
+        r.end_frame();
+        r.read_offscreen()
+    };
+    for msaa in [false, true] {
+        r.set_msaa(msaa);
+        let d = tnl_oracle::compare(&mut r, &mut mixed).unwrap();
+        eprintln!("additive mixed, msaa {msaa}: {d}");
+        d.assert_within("additive mixed");
+        assert_eq!(d.gpu_draws, 9);
+        r.set_hw_tnl(true);
+        mixed(&mut r);
+        assert_eq!(r.pc_gpu_rejects().iter().sum::<u32>(), 0);
+        let (w, h, img) = d.side_by_side();
+        write_png(&evidence(&format!("paths_msaa_{msaa}.png")), w, h, &img);
+    }
+}
+
+/// A texture whose alpha blends keeps its own reason (`TextureAlpha`),
+/// whatever the draw's blend.
+#[test]
+fn an_additive_draw_keeps_its_other_reasons() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    upload_more(&mut r);
+    r.upload_sprite(CHECKER, 1, 1, &[255, 255, 255, 128]);
+    begin(&mut r);
+    r.draw_model_matrix(
+        TILE,
+        &at(0.0, 0.0, 0.0),
+        Material::VertexLit,
+        &params(Blend::Add),
+    );
+    r.end_frame();
+    assert_eq!(r.pc_gpu_rejects()[PcGpuReject::TextureAlpha.index()], 1);
+}
+
+/// Where a spark stands among translucent draws is its depth's business:
+/// behind a half-transparent pane it is dimmed by it, before the pane it
+/// adds in full; the same on both T&L paths, in any submission order, and
+/// against a blended billboard (always the CPU path's triangles).
+#[test]
+fn a_spark_keeps_its_place_among_translucent_draws() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    upload_more(&mut r);
+    let pane = Color::rgba(0, 0, 200, 128);
+    let frame = |r: &mut PcRenderer, spark_z: f32, spark_first: bool, billboard: bool| {
+        begin(r);
+        let spark = |r: &mut PcRenderer| {
+            r.draw_model_matrix(
+                SPARK,
+                &at(0.0, 0.0, spark_z),
+                Material::VertexLit,
+                &params(Blend::Add),
+            )
+        };
+        if spark_first {
+            spark(r);
+        }
+        if billboard {
+            r.draw_billboard(
+                PUFF,
+                Vec3::ZERO,
+                &BillboardParams {
+                    size: Vec2::new(2.0, 2.0),
+                    tint: pane,
+                    ..BillboardParams::DEFAULT
+                },
+            );
+        } else {
+            let glass = ModelParams {
+                texture: None,
+                tint: pane,
+                ..params(Blend::Alpha)
+            };
+            let m = scaled(0.0, 0.0, 0.0, 3.0);
+            r.draw_model_matrix(BLOCK, &m, Material::VertexLit, &glass);
+        }
+        if !spark_first {
+            spark(r);
+        }
+        px(&finish(r), MIDDLE.0, MIDDLE.1)
+    };
+    for billboard in [false, true] {
+        let over = |under: [u8; 3]| -> [u8; 3] {
+            // (The mesh pane's own color multiplies its tint.)
+            let own = if billboard { [255; 3] } else { BLOCK_RGB };
+            let c = [pane.r, pane.g, pane.b];
+            std::array::from_fn(|i| {
+                let s = c[i] as f32 * own[i] as f32 / 255.0;
+                ((s * 128.0 + under[i] as f32 * 127.0) / 255.0) as u8
+            })
+        };
+        let behind = over(add(WALL_RGB, SPARK_RGB));
+        let before = add(over(WALL_RGB), SPARK_RGB);
+        assert!(!near(behind, before, 20), "the order shows");
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            for first in [true, false] {
+                let got = frame(&mut r, 0.5, first, billboard);
+                assert!(near(got, behind, 2), "hw {hw}: {got:?} vs {behind:?}");
+                let got = frame(&mut r, -0.5, first, billboard);
+                assert!(near(got, before, 2), "hw {hw}: {got:?} vs {before:?}");
+            }
+        }
+    }
+}
+
+/// The CPU transforms no vertex of an additive draw, however many it has
+/// (the work counters; `pc_tnl_bench`'s `additive_passes` has the times).
+#[test]
+fn an_additive_draws_cpu_work_does_not_grow_with_its_vertices() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let mut work = |cells: u16, hw: bool| {
+        r.set_hw_tnl(hw);
+        r.upload_mesh(GRID, grid(1.0, cells, Color::rgb(70, 110, 150), None));
+        begin(&mut r);
+        for k in 0..4 {
+            r.draw_model_matrix(
+                GRID,
+                &at(0.0, 0.0, k as f32 * 0.1),
+                Material::VertexLit,
+                &params(Blend::Add),
+            );
+        }
+        r.end_frame();
+        let t = r.stats().tnl;
+        (t.verts, t.emitted, t.pc_gpu_tris)
+    };
+    assert_eq!(work(4, true), (0, 0, 4 * 32 + 2));
+    assert_eq!(work(100, true), (0, 0, 4 * 20_000 + 2));
+    let (small, big) = (work(4, false), work(100, false));
+    assert!(
+        big.0 > small.0 * 100,
+        "the CPU path pays: {small:?} {big:?}"
+    );
 }
 
 #[test]

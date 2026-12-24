@@ -22,13 +22,16 @@
 //! ([`super::SpriteAlpha::Cutout`]) take the cutout pipelines: cut at half
 //! alpha, opaque and depth-written.
 //!
-//! Two more passes since ADR 0016 §13 ([`MeshPass`]). **Translucent**
+//! Three more passes since ADR 0016 §13 ([`MeshPass`]). **Translucent**
 //! draws (a tint or vertex alpha below 255) blend without writing depth,
 //! after the batch's opaque draws: each copy is its own item, sorted back
 //! to front by [`trino_core::render3d::pc_sort_depth`] and interleaved by
 //! the renderer with the CPU path's blended triangles; runs of the same
 //! mesh still become one instanced call, and a double-sided run draws its
-//! back faces first. **Water** surfaces are displaced in the vertex stage
+//! back faces first. **Additive** draws (`Blend::Add`, issue #226) sort in
+//! that same stream by the same depth, so their place among the translucent
+//! ones is defined; they take one pass whatever their faces, because adding
+//! commutes. **Water** surfaces are displaced in the vertex stage
 //! (`shaders_tnl_water.wgsl`) and shaded by the CPU path's own per-pixel
 //! water (`water.wgsl`), last in the batch.
 
@@ -319,8 +322,28 @@ pub enum MeshPass {
     /// triangles and shadows, back to front with the CPU path's blended
     /// triangles ([`trino_core::render3d::pc_translucent`]).
     Blend,
+    /// Added to the frame (`Blend::Add`), depth-tested, never written:
+    /// sorted in [`MeshPass::Blend`]'s stream.
+    Add,
     /// A water surface: displaced here, shaded per pixel, blended last.
     Water,
+}
+
+impl MeshPass {
+    /// Passes in all.
+    pub const COUNT: usize = 4;
+
+    /// The pass of a draw that isn't water: additive whatever its alpha,
+    /// else blended or opaque by [`trino_core::render3d::pc_translucent`].
+    pub fn of(mesh: &Mesh, params: &ModelParams) -> MeshPass {
+        if params.blend == trino_core::Blend::Add {
+            MeshPass::Add
+        } else if trino_core::render3d::pc_translucent(mesh, params) {
+            MeshPass::Blend
+        } else {
+            MeshPass::Opaque
+        }
+    }
 }
 
 /// The key of a resident mesh stream: the model's handle and the submesh it
@@ -332,7 +355,7 @@ pub fn mesh_key(model: u32, slot: u8) -> u64 {
 }
 
 /// A recorded draw of the current batch: `count` instances from `first`
-/// in the batch's instance list. Blended and water draws hold one copy
+/// in the batch's instance list. Sorted draws (all but the opaque) hold one copy
 /// each, with the view depth they sort by.
 #[derive(Clone, Copy, Debug)]
 struct GpuDraw {
@@ -393,15 +416,15 @@ pub struct DrawKey<'a> {
     pub lit: bool,
     /// The texture's alpha is a mask: cut at half alpha.
     pub cutout: bool,
-    /// Opaque, translucent (every copy sorted on its own) or water (the
-    /// instance names its set, [`water_instance`]).
+    /// Opaque, translucent or additive (every copy sorted on its own) or
+    /// water (the instance names its set, [`water_instance`]).
     pub pass: MeshPass,
 }
 
 /// The GPU T&L path's pipelines, resident meshes and per-frame streams.
 pub struct GpuTnl {
     bgl: wgpu::BindGroupLayout,
-    /// The opaque, translucent and water pipelines ([`pipe_index`]);
+    /// The opaque, translucent, water and additive pipelines ([`pipe_index`]);
     /// single- and (built on demand) multisampled ([`pipelines`]).
     pipelines: [wgpu::RenderPipeline; MESH_PIPES],
     ms_pipelines: Option<[wgpu::RenderPipeline; MESH_PIPES]>,
@@ -441,7 +464,7 @@ pub struct GpuTnl {
     pending: Vec<GpuDraw>,
     pending_inst: Vec<GpuInstance>,
     /// The batch's opaque draws are flushed ([`GpuTnl::flush_opaque`]):
-    /// its translucent and water ones wait for [`GpuTnl::emit`].
+    /// its translucent, additive and water ones wait for [`GpuTnl::emit`].
     opaque_done: bool,
     /// The groups 0..2 and WebGL2 flag the pipelines were built with.
     source: MeshSource,
@@ -460,9 +483,10 @@ fn identity_rows() -> Vec<[f32; 4]> {
 
 /// The pipelines of one target ([`pipe_index`]): opaque (plain, lit,
 /// whole and cut; back faces culled or double-sided), translucent (plain,
-/// lit; front faces, or back faces for a double-sided draw's first pass)
-/// and water (culled, double-sided).
-pub const MESH_PIPES: usize = 14;
+/// lit; front faces, or back faces for a double-sided draw's first pass),
+/// water (culled, double-sided) and additive (plain, lit; culled,
+/// double-sided).
+pub const MESH_PIPES: usize = 18;
 
 /// Which faces a pipeline rasterizes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -482,6 +506,7 @@ fn pipe_index(pass: MeshPass, faces: Faces, lit: bool, cutout: bool) -> usize {
         }
         MeshPass::Blend => 8 + lit as usize * 2 + (faces == Faces::Back) as usize,
         MeshPass::Water => 12 + (faces == Faces::Both) as usize,
+        MeshPass::Add => 14 + lit as usize * 2 + (faces == Faces::Both) as usize,
     }
 }
 
@@ -508,7 +533,7 @@ fn pipe_kind(i: usize) -> (MeshPass, Faces, bool, bool) {
             i & 2 != 0,
             false,
         ),
-        _ => (
+        12..14 => (
             MeshPass::Water,
             if i & 1 != 0 {
                 Faces::Both
@@ -516,6 +541,16 @@ fn pipe_kind(i: usize) -> (MeshPass, Faces, bool, bool) {
                 Faces::Front
             },
             false,
+            false,
+        ),
+        _ => (
+            MeshPass::Add,
+            if i & 1 != 0 {
+                Faces::Both
+            } else {
+                Faces::Front
+            },
+            i >= 16,
             false,
         ),
     }
@@ -772,7 +807,7 @@ impl GpuTnl {
     }
 
     /// Record a draw of `instances` copies of `key.mesh` with `ctx`. A
-    /// translucent or water draw becomes one item per copy, each with the
+    /// translucent, additive or water draw becomes one item per copy, each with the
     /// view depth it sorts by.
     pub fn draw(&mut self, ctx: &TnlContext, key: DrawKey<'_>, instances: &[GpuInstance]) {
         if instances.is_empty() {
@@ -838,7 +873,7 @@ impl GpuTnl {
         !self.opaque_done && self.pending.iter().any(|d| d.pass == MeshPass::Opaque)
     }
 
-    /// Any translucent or water draw waiting for [`GpuTnl::emit`]?
+    /// Any translucent, additive or water draw waiting for [`GpuTnl::emit`]?
     pub fn has_sorted(&self) -> bool {
         self.pending.iter().any(|d| d.pass != MeshPass::Opaque)
     }
@@ -846,7 +881,7 @@ impl GpuTnl {
     /// Close the current batch's opaque draws: sort them by pipeline,
     /// texture, mesh, context and joints, merge the runs into instanced
     /// draw calls and return the frame's draw calls it added. The batch's
-    /// translucent and water draws wait for [`GpuTnl::emit`].
+    /// translucent, additive and water draws wait for [`GpuTnl::emit`].
     pub fn flush_opaque(&mut self) -> Range<u32> {
         let start = self.batches.len() as u32;
         if self.opaque_done {
@@ -875,16 +910,23 @@ impl GpuTnl {
         start..self.batches.len() as u32
     }
 
-    /// The batch's `pass` draws (translucent or water), back to front:
+    /// The batch's translucent and additive draws, or with `water` its
+    /// water surfaces, back to front:
     /// `(painter key, draw)`, the key ordered like the CPU path's
     /// [`trino_core::render3d::painter_key`]s (farther first, then in
-    /// submission order) so the renderer can merge both streams.
-    pub fn sorted(&self, pass: MeshPass) -> Vec<(u64, u32)> {
+    /// submission order) so the renderer can merge both streams. Additive
+    /// draws share the translucent ones' stream: adding commutes, blending
+    /// over what was added doesn't, so they need a place in it.
+    pub fn sorted(&self, water: bool) -> Vec<(u64, u32)> {
         let mut keys: Vec<(u64, u32)> = self
             .pending
             .iter()
             .enumerate()
-            .filter(|(_, d)| d.pass == pass)
+            .filter(|(_, d)| match d.pass {
+                MeshPass::Opaque => false,
+                MeshPass::Blend | MeshPass::Add => !water,
+                MeshPass::Water => water,
+            })
             .map(|(i, d)| (trino_core::render3d::painter_key(d.depth, i), i as u32))
             .collect();
         keys.sort_unstable();
@@ -1183,7 +1225,8 @@ fn bind_group(
 /// The [`MESH_PIPES`] pipelines for `samples` ([`pipe_index`]): opaque
 /// (back faces culled and double-sided, plain and shaded per pixel, whole
 /// and cut at half alpha), translucent (blended, depth tested but never
-/// written: front or back faces, plain or lit) and water (`vs_mesh_water`
+/// written: front or back faces, plain or lit), additive (`Blend::Add`:
+/// the same with `dst + src·a`, culled or double-sided) and water (`vs_mesh_water`
 /// over the water sets and the scene's depth copy, blended, never written).
 pub(super) fn pipelines(
     device: &wgpu::Device,
@@ -1254,6 +1297,7 @@ pub(super) fn pipelines(
                     MeshPass::Opaque if lit => "trino-tnl-lit-pipeline",
                     MeshPass::Opaque => "trino-tnl-pipeline",
                     MeshPass::Blend => "trino-tnl-blend-pipeline",
+                    MeshPass::Add => "trino-tnl-add-pipeline",
                     MeshPass::Water => "trino-tnl-water-pipeline",
                 }),
                 layout: Some(layout),
@@ -1280,7 +1324,11 @@ pub(super) fn pipelines(
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        blend: Some(if pass == MeshPass::Add {
+                            super::ADDITIVE
+                        } else {
+                            wgpu::BlendState::ALPHA_BLENDING
+                        }),
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
                 }),
@@ -1296,7 +1344,7 @@ pub(super) fn pipelines(
                     },
                     ..Default::default()
                 },
-                // What blends (translucent copies, water) is tested
+                // What blends (sorted copies, water) is tested
                 // against the depth but never writes it: what is drawn
                 // after it and lies behind it still shows.
                 depth_stencil: Some(wgpu::DepthStencilState {
@@ -1398,6 +1446,7 @@ mod tests {
         assert_eq!(pipe_index(MeshPass::Opaque, Faces::Both, true, true), 7);
         assert_eq!(pipe_index(MeshPass::Blend, Faces::Back, true, false), 11);
         assert_eq!(pipe_index(MeshPass::Water, Faces::Both, false, false), 13);
+        assert_eq!(pipe_index(MeshPass::Add, Faces::Both, true, false), 17);
     }
 
     #[test]

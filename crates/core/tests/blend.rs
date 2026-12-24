@@ -1,8 +1,8 @@
 //! `ModelParams::blend` (Bongo-Kart #179, ADR 0043 §2): an additive draw
-//! never takes a hardware T&L path (the N64's RSP, the 3DS's PICA200, the
-//! PC's GPU T&L) and is never memoized, so every backend draws it through
-//! the CPU T&L's triangles, where its blend is a pipeline or blender mode.
-//! Water ignores it.
+//! never takes a console's hardware T&L path (the N64's RSP, the 3DS's
+//! PICA200) and is never memoized, so the consoles draw it through the CPU
+//! T&L's triangles, where its blend is a blender mode. The PC's GPU T&L takes
+//! it like any draw (issue #226). Water ignores it.
 
 use trino_core::memo::MemoKey;
 use trino_core::render3d::{
@@ -38,7 +38,7 @@ fn ctx() -> TnlContext {
 }
 
 #[test]
-fn additive_draws_stay_on_the_cpu_and_out_of_the_memo() {
+fn additive_draws_take_the_pc_gpu_path_and_stay_off_the_consoles_hardware() {
     let blob = quad();
     let mesh = Mesh::from_tmdl(&blob).unwrap();
     let ctx = ctx();
@@ -60,11 +60,18 @@ fn additive_draws_stay_on_the_cpu_and_out_of_the_memo() {
         Some(GpuReject::Translucent)
     );
     assert_eq!(pc_gpu_check(&ctx, &mesh, &m, &plain), Ok(()));
-    assert_eq!(
-        pc_gpu_check(&ctx, &mesh, &m, &add),
-        Err(PcGpuReject::Additive)
+    assert_eq!(pc_gpu_check(&ctx, &mesh, &m, &add), Ok(()));
+    assert!(PcGpuReject::ALL.iter().all(|r| r.key() != "additive"));
+    // Its other reasons still hold: a draw behind the camera is culled.
+    let behind = Mat34::from_rotation_scale_translation(
+        Vec3::ZERO,
+        Vec3::new(1.0, 1.0, 1.0),
+        Vec3::new(0.0, 0.0, -20.0),
     );
-    assert_eq!(PcGpuReject::Additive.key(), "additive");
+    assert_eq!(
+        pc_gpu_check(&ctx, &mesh, &behind, &add),
+        Err(PcGpuReject::Offscreen)
+    );
     assert!(MemoKey::new(1, 0, &m, &plain).is_some());
     assert!(MemoKey::new(1, 0, &m, &add).is_none());
     // Water blends its own way: the GPU path keeps it.

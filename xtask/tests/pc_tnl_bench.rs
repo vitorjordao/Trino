@@ -299,3 +299,81 @@ fn cpu_vs_gpu_tnl_frame_times() {
     std::fs::write(&path, out).unwrap();
     println!("written to {}", path.display());
 }
+
+/// Issue #226: a big mesh drawn `PASSES` times with `Blend::Add`, light
+/// piling up on it — the showcase's robot as it ships and an engine
+/// sphere of growing size. `tnl` and `frame` are CPU milliseconds
+/// (recording and the T&L; the GPU's work is waited for outside).
+#[test]
+#[ignore = "a measurement; run it in release"]
+fn additive_passes() {
+    const PASSES: usize = 8;
+    let mut r = renderer("assets", (1280, 720));
+    let ball = |segments: u32| {
+        trino_asset_pipeline::primitive::Primitive {
+            shape: trino_asset_pipeline::primitive::Shape::Sphere { radius: 3.0 },
+            color: [60, 40, 20, 255],
+            segments,
+            ..Default::default()
+        }
+        .build()
+        .encode()
+        .unwrap()
+    };
+    let robot = ModelId::from_path("models/robot");
+    let mut rows = vec![("showcase robot", robot)];
+    for (name, segments) in [("sphere, 12", 12), ("sphere, 24", 24), ("sphere, 48", 48)] {
+        let id = ModelId(9000 + segments);
+        r.upload_mesh(id, ball(segments));
+        rows.push((name, id));
+    }
+    println!("| Mesh x {PASSES} additive passes | Triangles | GPU draws | T&L ms | CPU frame ms |");
+    println!("|---|---|---|---|---|");
+    for (name, id) in rows {
+        let (mut cpu, mut tnl) = (Vec::new(), Vec::new());
+        for f in 0..150 {
+            let t = Instant::now();
+            r.begin_frame(Color::rgb(10, 10, 20));
+            r.set_camera(&Camera3 {
+                eye: Vec3::new(0.0, 6.0, -12.0),
+                target: Vec3::ZERO,
+                ..Camera3::DEFAULT
+            });
+            r.set_light(&DEFAULT_LIGHT);
+            for k in 0..PASSES {
+                r.draw_model(
+                    id,
+                    &Transform3 {
+                        position: Vec3::new(0.0, k as f32 * 0.02, 0.0),
+                        ..Transform3::default()
+                    },
+                    Material::VertexLit,
+                    &ModelParams {
+                        blend: trino_core::Blend::Add,
+                        ..ModelParams::tinted(Color::rgb(40, 40, 40))
+                    },
+                );
+            }
+            r.end_frame();
+            let ms = t.elapsed().as_secs_f64() * 1000.0;
+            r.wait_gpu();
+            if f >= 30 {
+                cpu.push(ms);
+                tnl.push(r.frame_times().tnl_us as f64 / 1000.0);
+            }
+        }
+        let median = |v: &mut Vec<f64>| {
+            v.sort_by(|a, b| a.total_cmp(b));
+            v[v.len() / 2]
+        };
+        let s = r.stats().tnl;
+        println!(
+            "| {name} | {} | {} | {:.2} | {:.2} |",
+            s.tris_in.max(s.pc_gpu_tris),
+            s.pc_gpu_draws,
+            median(&mut tnl),
+            median(&mut cpu)
+        );
+        assert!(s.tris_in.max(s.pc_gpu_tris) > 0, "{name} drew nothing");
+    }
+}

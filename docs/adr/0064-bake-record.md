@@ -24,18 +24,39 @@ sprite brought all of it back.
 - **Skip only when sure.** A record that is missing, damaged (it carries its own checksum) or
   another pipeline's means a full bake. So do, for one unit, a file that can't be read, one that
   changes while the bake runs, and a glTF `uri` only the importer can resolve (escapes, schemes).
-- **Hashes decide.** Size, modification time and (Unix) change time only save reading a file
-  again, and only for a file that had been still for two seconds when it was hashed: a file
-  rewritten inside one tick of a coarse clock is read again.
-- **The pipeline's version** is a hash of the sources of the pipeline, the core and the scene
-  formats (`build.rs`), plus the type ids of the crates that decode and encode, which change with
-  their version, features, profile and compiler. The program's own identity (what the stamp
-  uses) would drop the record on every rebuild of the game, the case this is for. It is the
+- **Hashes decide.** On Unix, size, modification time and change time save reading a file again,
+  and only for a file that had been still for two seconds when it was hashed: a file rewritten
+  inside one tick of a coarse clock is read again. Elsewhere every listed file is read on every
+  bake: without a change time, a file swapped for one of the same size and date (an archive with
+  fixed dates, a copy that keeps them) looks like the old one. Windows has a change time, but the
+  standard library does not give it on stable Rust.
+- **The pipeline's version** has four parts:
+  - a hash of the sources of the pipeline, the core and the scene formats (`build.rs`);
+  - the libraries the bake uses, and those below them, by name, version, source and checksum in
+    `Cargo.lock` (`record/lock.rs`);
+  - the compiler, the target and the optimization level;
+  - what the libraries make of a few small samples (`record/probe.rs`). A lock file does not say
+    with which options a library was compiled, and two programs of one workspace differ in them:
+    xtask's `image` reads TGA, the game's does not. Listing options would drop the record for
+    the ones that change nothing; the samples' bytes tell only the ones that count.
+
+  Two programs that bake the same bytes keep each other's record. The program's own identity (what
+  the stamp uses) would drop it on every rebuild of the game, the case this is for. It is the
   fallback where the sources are not beside the crate.
+- **The lock file is the built workspace's**, found from the build's output folder
+  (`<workspace>/target`). With the engine as a submodule the game's build goes by the game's
+  `Cargo.lock`, not by `engine/Cargo.lock`, which lies nearer to the crate; the editor and
+  `cargo trino` are built in the engine's workspace and go by the engine's. When the target folder
+  is moved (`CARGO_TARGET_DIR`, `target-dir`, `build-dir`) or a library is a `[patch]` with a
+  folder, the lock can't tell, and the type ids of those libraries stand in: just as sure, but
+  they change with options that don't matter, so programs may drop each other's record.
 - **Files no entry has any more are removed** after a recorded bake (names a bake gives:
   `<hash>.<kind>`), so the folder equals a clean bake's after an asset leaves the manifest or a
   texture stops needing its `.bc`.
 - **A failed bake still records what it did**, so fixing one asset does not bake the others again.
+  A long one saves the record every five seconds, in the same way, so one that is killed is taken
+  up where it was. Nothing in a record is believed without its inputs and baked files being
+  checked, so an early one is as safe as the last.
 
 ## Who uses it
 
@@ -56,4 +77,8 @@ The consoles' own bakers in xtask (`n64.rs`, `n3ds.rs`) are not part of this.
   seen. `crates/asset-pipeline/tests/record.rs` compares the folder with a clean bake after every
   kind of edit, on the four platforms: add the edit there.
 - A debug and a release build have different versions, so switching between them bakes everything
-  once.
+  once. So do a game and the editor of its engine submodule when their two lock files name
+  different versions of a library the bake uses.
+- Off Unix a start reads every listed master and baked file.
+- A library the bake starts using must be tried in `record/probe.rs` if its options can change what
+  it gives.

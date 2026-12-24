@@ -192,7 +192,10 @@ pub(crate) fn bake_through(
                     };
                     let logical = anim::blob_path(&name);
                     let file = format!("{:08x}.blob", trino_core::asset_id(&logical));
-                    s.file_unit(&logical, &file, &(&sounds, &models), inputs, make)?
+                    // The graph itself too, as it was read: a save between
+                    // reading and hashing it is then a change next time.
+                    let settings = (&def, &sounds, &models);
+                    s.file_unit(&logical, &file, &settings, inputs, make)?
                 }
             };
             Ok(blob.map(|b| (b, def.model_path())))

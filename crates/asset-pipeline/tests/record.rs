@@ -6,6 +6,7 @@
 mod common;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{DefaultHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -45,6 +46,13 @@ spacing = 3
 file = "models/tri.gltf"
 collision = "visual"
 groups = ["level"]
+
+[models.painted]
+file = "models/painted.gltf"
+
+[models.hulled]
+file = "models/plain.gltf"
+collision = "models/hull.gltf"
 
 [models.graded]
 file = "models/plain.gltf"
@@ -113,12 +121,48 @@ fn write_external_triangle(models: &Path, size: f32) {
     .unwrap();
 }
 
+/// A triangle painted by `skin.png` beside it.
+fn write_painted_triangle(path: &Path) {
+    let mut g = Gltf::new();
+    let (pos, nrm) = triangle(&mut g);
+    let uv = g.f32s("VEC2", &[0.1, 0.1, 0.9, 0.1, 0.1, 0.9]);
+    g.write(
+        path,
+        &format!(
+            r#""scene": 0, "scenes": [{{"nodes": [0]}}], "nodes": [{{"mesh": 0}}],
+"images": [{{"uri": "skin.png"}}], "textures": [{{"source": 0}}],
+"materials": [{{"pbrMetallicRoughness": {{"baseColorTexture": {{"index": 0}}}}}}],
+"meshes": [{{"primitives": [{{"attributes": {{"POSITION": {pos}, "NORMAL": {nrm}, "TEXCOORD_0": {uv}}}, "material": 0}}]}}]"#
+        ),
+    );
+}
+
+/// A lone triangle `size` wide: a collision master.
+fn write_hull(path: &Path, size: f32) {
+    let mut g = Gltf::new();
+    let pos = g.f32s("VEC3", &[0.0, 0.0, 0.0, size, 0.0, 0.0, 0.0, size, 0.0]);
+    let nrm = g.f32s("VEC3", &[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+    g.write(
+        path,
+        &format!(
+            r#""scene": 0, "scenes": [{{"nodes": [0]}}], "nodes": [{{"mesh": 0}}],
+"meshes": [{{"primitives": [{{"attributes": {{"POSITION": {pos}, "NORMAL": {nrm}}}}}]}}]"#
+        ),
+    );
+}
+
+/// One point, and a floor that shadows land on: its height is the model's
+/// box, which the scene's bake takes from the model's.
 fn write_scene(path: &Path, x: f32) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(
         path,
         format!(
-            r#"(version: 2, name: "main", entities: [(name: "start", transform: (pos: ({x:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)))])"#
+            r#"(version: 9, name: "main", entities: [
+    (name: "start", transform: (pos: ({x:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0))),
+    (name: "floor", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+     model: Some((path: "models/tri")), shadow: Some((receive: true))),
+])"#
         ),
     )
     .unwrap();
@@ -148,6 +192,9 @@ impl Project {
         write_grid(&shared.join("fonts/grid.png"), 0);
         write_triangle_gltf(&shared.join("models/plain.gltf"));
         write_external_triangle(&shared.join("models"), 1.0);
+        write_painted_triangle(&shared.join("models/painted.gltf"));
+        write_png(&shared.join("models/skin.png"), 8, 8, [200, 30, 30, 255]);
+        write_hull(&shared.join("models/hull.gltf"), 1.0);
         std::fs::copy(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("../../assets/shared/models/showcase/strider.glb"),
@@ -266,6 +313,44 @@ fn graph(blend: f32) -> String {
     )
 }
 
+/// `bytes` with every `a` where a `b` was and the other way round.
+fn swapped(bytes: &[u8], a: &[u8], b: &[u8]) -> Vec<u8> {
+    assert_eq!(a.len(), b.len());
+    let mut out = bytes.to_vec();
+    let mut seen = [0, 0];
+    for i in 0..bytes.len() - a.len() {
+        for (n, (from, to)) in [(a, b), (b, a)].into_iter().enumerate() {
+            if bytes[i..].starts_with(from) {
+                out[i..i + to.len()].copy_from_slice(to);
+                seen[n] += 1;
+            }
+        }
+    }
+    assert!(seen[0] > 0 && seen[1] > 0, "{seen:?}");
+    out
+}
+
+/// The record's text after `edit`, with its checksum made right again: what
+/// another engine, or another moment, would have written.
+fn rewrite_record(p: &Project, edit: impl FnOnce(&mut toml::Table)) {
+    let path = record_path(&p.out());
+    let text = std::fs::read_to_string(&path).unwrap();
+    let (head, body) = text.split_once('\n').unwrap();
+    let sum = |body: &str| {
+        let mut h = DefaultHasher::new();
+        h.write(body.as_bytes());
+        h.write_usize(body.len());
+        format!("{:016x}", h.finish())
+    };
+    let old = sum(body);
+    assert!(head.ends_with(&old), "the test's checksum is the record's");
+    let mut table: toml::Table = body.parse().unwrap();
+    edit(&mut table);
+    let body = toml::to_string(&table).unwrap();
+    let head = head.replace(&old, &sum(&body));
+    std::fs::write(&path, format!("{head}\n{body}")).unwrap();
+}
+
 /// Every file under `dir`, by its path.
 fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     fn walk(dir: &Path, name: &str, out: &mut BTreeMap<String, Vec<u8>>) {
@@ -283,14 +368,17 @@ fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     out
 }
 
-const ALL: [&str; 12] = [
+const ALL: [&str; 15] = [
     "anim/walker",
     "blobs/raw",
+    "collision/hulled",
     "collision/tri",
     "fonts/small",
     "fonts/wide",
     "groups/level",
     "models/graded",
+    "models/hulled",
+    "models/painted",
     "models/strider",
     "models/tri",
     "music/theme",
@@ -347,8 +435,22 @@ fn edits(platform: Platform) {
         "a glTF's buffer",
         &["models/tri", "collision/tri", "groups/level"],
     );
+    write_png(&shared.join("models/skin.png"), 8, 8, [30, 200, 30, 255]);
+    p.check("a glTF's image", &["models/painted"]);
+    write_hull(&shared.join("models/hull.gltf"), 3.0);
+    p.check("a model's collision file", &["collision/hulled"]);
+    write_hull(&shared.join("models/plain.gltf"), 2.0);
+    p.check(
+        "a model with a collision file of its own",
+        &["models/graded", "models/hulled"],
+    );
     p.put("assets/anim/walker.anim.ron", &graph(0.4));
     p.check("a graph", &["anim/walker"]);
+    // The graph's clips change places in its model.
+    let rig = shared.join("models/strider.glb");
+    let bytes = std::fs::read(&rig).unwrap();
+    std::fs::write(&rig, swapped(&bytes, b"\"idle\"", b"\"walk\"")).unwrap();
+    p.check("a graph's model", &["models/strider", "anim/walker"]);
 
     // An override that appears, changes and disappears.
     for (over, sees) in [
@@ -469,6 +571,62 @@ fn a_missing_damaged_or_foreign_record_means_a_full_bake() {
     p.check("back to the PC", &all());
 }
 
+/// The record's promise: a new engine never keeps an old engine's bake. The
+/// old one here wrote other bytes and a record that vouches for them.
+#[test]
+fn another_versions_record_means_a_full_bake() {
+    let p = Project::new(Platform::Pc);
+    p.check("no record", &all());
+    // Rewritten and otherwise untouched, a record still holds.
+    rewrite_record(&p, |_| {});
+    p.check("the same record", &[]);
+
+    let raw = format!("{:08x}.blob", trino_core::asset_id("blobs/raw"));
+    std::fs::write(p.out().join(&raw), "an older engine's").unwrap();
+    let hash = {
+        let mut h = DefaultHasher::new();
+        h.write(b"an older engine's");
+        h.write_usize(17);
+        format!("{:016x}", h.finish())
+    };
+    rewrite_record(&p, |t| {
+        t["units"]["blobs/raw"]["outputs"][0][1] = hash.clone().into();
+        t.remove("files");
+    });
+    let kept = p.bake(BakeMode::Changed);
+    assert_eq!(kept.rebaked, [""; 0], "by its own version the bake holds");
+    rewrite_record(&p, |t| {
+        let tool = t["tool"].as_str().unwrap();
+        // One digit of one part, whichever: the whole version counts.
+        let other = if tool.ends_with('0') { "1" } else { "0" };
+        t["tool"] = format!("{}{other}", &tool[..tool.len() - 1]).into();
+    });
+    p.check("another version's", &all());
+}
+
+/// A graph is read, then its file is hashed; a save in between leaves the
+/// old graph's bake beside the new file's hash.
+#[test]
+fn a_graph_saved_while_it_was_read_bakes_again() {
+    let p = Project::new(Platform::Pc);
+    p.check("no record", &all());
+    let unit = |t: &toml::Table| t["units"]["anim/walker"].clone();
+    let mut old = None;
+    rewrite_record(&p, |t| old = Some(unit(t)));
+    p.put("assets/anim/walker.anim.ron", &graph(0.4));
+    let baked = tree(&p.out());
+    p.check("a graph", &["anim/walker"]);
+    let blob = format!("{:08x}.blob", trino_core::asset_id("anim/walker"));
+    std::fs::write(p.out().join(&blob), &baked[&blob]).unwrap();
+    rewrite_record(&p, |t| {
+        let mut mixed = old.unwrap();
+        mixed["inputs"] = unit(t)["inputs"].clone();
+        t["units"]["anim/walker"] = mixed;
+        t.remove("files");
+    });
+    p.check("the old graph under the new hash", &["anim/walker"]);
+}
+
 #[test]
 fn a_full_bake_ignores_the_record_and_renews_it() {
     let p = Project::new(Platform::Pc);
@@ -494,13 +652,17 @@ fn an_edit_that_keeps_the_size_and_the_time_is_seen() {
     set("one");
     p.check("no record", &all());
     set("two");
-    // Unix also has the change time, which nothing can set back; elsewhere
-    // an edit that restores the time is the tool's own doing.
-    if cfg!(unix) {
-        p.check("same size, same time", &["blobs/raw"]);
-    }
+    p.check("same size, same time", &["blobs/raw"]);
+    // Another file moved over it, as an archive or a sync leaves one.
+    let new = p.path("new.bin");
+    std::fs::write(&new, "six").unwrap();
+    let f = std::fs::File::options().write(true).open(&new).unwrap();
+    f.set_modified(old).unwrap();
+    drop(f);
+    std::fs::rename(&new, &raw).unwrap();
+    p.check("another file of that size and time", &["blobs/raw"]);
     // Written again with the same bytes: read, and nothing to do.
-    std::fs::write(&raw, "two").unwrap();
+    std::fs::write(&raw, "six").unwrap();
     p.check("only the time changed", &[]);
 }
 

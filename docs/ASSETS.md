@@ -58,7 +58,8 @@ a record beside the baked folder (`target/assets/pc.trino-record`,
 [ADR 0064](adr/0064-bake-record.md)): an asset whose master, overrides, manifest entry and shared
 inputs (a LUT, a font file, a graph's model) hold the same content is kept as it is, and the
 folder ends byte for byte a clean bake's. To bake everything: `cargo xtask assets pc --full`,
-`TRINO_BAKE=full` for any run, or the editor's Assets › Reimport All.
+`TRINO_BAKE=full` for a run of the game or of `cargo xtask assets`, or the editor's Assets ›
+Reimport All (the editor doesn't read the variable).
 
 ## Texture formats
 

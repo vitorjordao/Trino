@@ -18,10 +18,15 @@
 //! that is missing, damaged or another pipeline's ([`tool_version`]), means
 //! a bake: the rule is "skip only when sure".
 //!
-//! Hashes decide. A file's size and times only save reading it again: they
-//! are kept for files that had been still for two seconds when they were
-//! hashed ([`SETTLED`]), so a file rewritten inside one tick of the clock
-//! is never taken for the old one.
+//! Hashes decide. On Unix a file's size and times save reading it again:
+//! they are kept for files that had been still for two seconds when they
+//! were hashed ([`SETTLED`]), so a file rewritten inside one tick of the
+//! clock is never taken for the old one. Elsewhere there is no change time
+//! to tell a file swapped for another of the same size and date, so every
+//! listed file is read on every bake ([`TIMES_TELL`]).
+//!
+//! A long bake saves the record as it goes ([`Session::checkpoint`]): one
+//! that is killed is taken up where it was.
 //!
 //! What costs next to nothing (the mix, the presets, UI screens, string
 //! tables, particles, LUTs, scenes) has no unit: it bakes every time.
@@ -30,13 +35,18 @@ use std::any::{Any, TypeId};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
 use crate::bake::BakedEntry;
 use crate::manifest::{Manifest, Platform};
+
+/// `build.rs`'s; here only for its tests.
+#[cfg(test)]
+mod lock;
+mod probe;
 
 /// How a recorded bake ([`crate::bake_recorded`]) treats the record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -77,10 +87,44 @@ const HEADER: &str = "trino bake record v1";
 /// (2 s on FAT).
 const SETTLED: Duration = Duration::from_secs(2);
 
-/// What bakes: the pipeline's sources (`build.rs`) and the external crates
-/// that decode and encode. A type's id changes with its crate's version,
-/// features, profile and compiler, and with those of the crates below it.
-fn tool_version() -> String {
+/// Whether equal size and times mean equal content. Unix has the change
+/// time, which no program can set back; the others' times are all the
+/// writer's to choose (an archive with fixed dates, a copy that keeps them).
+const TIMES_TELL: bool = cfg!(unix);
+
+/// How often a running bake saves the record.
+const CHECKPOINT: Duration = Duration::from_secs(5);
+
+/// What bakes:
+/// - the pipeline's sources and the compiler (`build.rs`);
+/// - the libraries it links, by the lock file of the workspace being built;
+/// - what those libraries make of a few samples ([`probe`]), for the
+///   options they were compiled with.
+///
+/// Two programs of one workspace (xtask, the game, the editor) that bake
+/// the same bytes have the same version, whatever else they link.
+fn tool_version(platform: Platform) -> String {
+    let mut sources = env!("TRINO_PIPELINE_SOURCES").to_string();
+    if sources.is_empty() {
+        let (len, time) = crate::stamp::tool();
+        sources = format!("program-{len}-{time}");
+    }
+    let mut libraries = env!("TRINO_PIPELINE_LIBRARIES").to_string();
+    if libraries.is_empty() {
+        libraries = format!("types-{:016x}", library_types());
+    }
+    let compiler = env!("TRINO_PIPELINE_COMPILER");
+    static PROBES: [OnceLock<String>; 2] = [OnceLock::new(), OnceLock::new()];
+    let probe = PROBES[usize::from(platform == Platform::Web)]
+        .get_or_init(|| hash_bytes(&probe::bytes(platform)));
+    format!("{sources}-{libraries}-{compiler}-{probe}")
+}
+
+/// The libraries when no lock file can be told to be this build's (a target
+/// folder moved elsewhere): the ids of their types. They change with a
+/// library's version and with every option of the crates below it, the ones
+/// that change nothing too, so two programs may drop each other's record.
+fn library_types() -> u64 {
     let mut h = DefaultHasher::new();
     fn id<T: Any>(_: &T, h: &mut DefaultHasher) {
         TypeId::of::<T>().hash(h);
@@ -96,12 +140,7 @@ fn tool_version() -> String {
     TypeId::of::<ron::Value>().hash(&mut h);
     TypeId::of::<toml::Value>().hash(&mut h);
     id(&bcdec_rs::bc1, &mut h);
-    let mut sources = env!("TRINO_PIPELINE_SOURCES").to_string();
-    if sources.is_empty() {
-        let (len, time) = crate::stamp::tool();
-        sources = format!("program-{len}-{time}");
-    }
-    format!("{sources}-{:016x}", h.finish())
+    h.finish()
 }
 
 /// One unit of a bake, as the record keeps it.
@@ -304,7 +343,11 @@ pub(crate) struct Session<'a> {
     platform: Platform,
     on: bool,
     old: Record,
-    old_text: String,
+    /// The record as it is on disk, and when this bake last wrote it.
+    disk: Mutex<(String, Instant)>,
+    /// [`TIMES_TELL`] and [`CHECKPOINT`], which the tests change.
+    times_tell: bool,
+    checkpoint: Duration,
     /// Paths hashed in this bake, by their key in [`Record::files`].
     seen: Mutex<HashMap<String, Content>>,
     /// The content hash of every baked file this bake wrote or kept.
@@ -321,7 +364,9 @@ impl<'a> Session<'a> {
             platform,
             on: false,
             old: Record::default(),
-            old_text: String::new(),
+            disk: Mutex::new((String::new(), Instant::now())),
+            times_tell: TIMES_TELL,
+            checkpoint: CHECKPOINT,
             seen: Mutex::default(),
             outputs: Mutex::default(),
             units: Mutex::default(),
@@ -337,7 +382,7 @@ impl<'a> Session<'a> {
     ) -> Session<'a> {
         let mut s = Session::off(assets, platform, out);
         s.on = true;
-        let tool = tool_version();
+        let tool = tool_version(platform);
         if mode == BakeMode::Changed
             && let Ok(text) = std::fs::read_to_string(record_path(out))
             && let Some(old) = Record::parse(&text)
@@ -345,7 +390,7 @@ impl<'a> Session<'a> {
             && old.platform == platform.key()
         {
             s.old = old;
-            s.old_text = text;
+            s.disk = Mutex::new((text, Instant::now()));
         }
         s.old.tool = tool;
         s.old.platform = platform.key().to_string();
@@ -374,7 +419,8 @@ impl<'a> Session<'a> {
         let Some(before) = stat() else {
             return Content::Missing;
         };
-        if let Some(known) = self.old.files.get(key)
+        if self.times_tell
+            && let Some(known) = self.old.files.get(key)
             && Some(known.stat) == before
         {
             return Content::File {
@@ -392,7 +438,7 @@ impl<'a> Session<'a> {
         }
         Content::File {
             stat: before,
-            settled: before.is_some_and(|s| s.settled(now)),
+            settled: self.times_tell && before.is_some_and(|s| s.settled(now)),
             hash: hash_bytes(&bytes),
         }
     }
@@ -431,18 +477,18 @@ impl<'a> Session<'a> {
     }
 
     /// The hashes of `inputs` before the bake reads them; `None` when one
-    /// can't be told.
-    fn fingerprint(&self, inputs: Option<Vec<String>>) -> Option<Vec<(String, String)>> {
-        let mut inputs = inputs?;
-        inputs.sort();
-        inputs.dedup();
-        inputs
-            .into_iter()
-            .map(|p| {
-                let h = self.input(&p).hash()?.to_string();
-                Some((p, h))
-            })
-            .collect()
+    /// can't be told, or the list itself changed meanwhile (a glTF saved
+    /// between being asked for its files and being hashed).
+    fn fingerprint(
+        &self,
+        inputs: impl Fn() -> Option<Vec<String>>,
+    ) -> Option<Vec<(String, String)>> {
+        let list = inputs()?;
+        let mut hashed = BTreeMap::new();
+        for p in &list {
+            hashed.insert(p.clone(), self.input(p).hash()?.to_string());
+        }
+        (inputs()? == list).then(|| hashed.into_iter().collect())
     }
 
     /// Bake the unit `key`, or keep what the record says it baked.
@@ -452,7 +498,7 @@ impl<'a> Session<'a> {
         &self,
         key: &str,
         settings: &dyn std::fmt::Debug,
-        inputs: impl FnOnce() -> Option<Vec<String>>,
+        inputs: impl Fn() -> Option<Vec<String>>,
         bake: impl FnOnce() -> Result<UnitBake, String>,
     ) -> Result<UnitBake, String> {
         if !self.on {
@@ -471,7 +517,7 @@ impl<'a> Session<'a> {
             });
         }
         self.ran.lock().unwrap().insert(key.to_string());
-        let inputs = self.fingerprint(inputs());
+        let inputs = self.fingerprint(inputs);
         let made = bake()?;
         if let Some(inputs) = inputs {
             let files = made.entries.iter().flat_map(|e| {
@@ -516,7 +562,7 @@ impl<'a> Session<'a> {
         key: &str,
         file: &str,
         settings: &dyn std::fmt::Debug,
-        inputs: impl FnOnce() -> Option<Vec<String>>,
+        inputs: impl Fn() -> Option<Vec<String>>,
         bake: impl FnOnce() -> Result<Option<Vec<u8>>, String>,
     ) -> Result<Option<Vec<u8>>, String> {
         if !self.on {
@@ -532,7 +578,7 @@ impl<'a> Session<'a> {
             }
         }
         self.ran.lock().unwrap().insert(key.to_string());
-        let inputs = self.fingerprint(inputs());
+        let inputs = self.fingerprint(inputs);
         let made = bake()?;
         if let Some(inputs) = inputs {
             self.keep(
@@ -554,6 +600,21 @@ impl<'a> Session<'a> {
 
     fn keep(&self, key: &str, unit: Unit) {
         self.units.lock().unwrap().insert(key.to_string(), unit);
+        self.checkpoint();
+    }
+
+    /// Save the record of a bake still running, every [`CHECKPOINT`]. It is
+    /// what [`Session::finish`] leaves after a failed bake: the units done
+    /// so far and, as they were recorded, the ones not reached. Whatever
+    /// the bake does after it is no danger: the next one takes nothing from
+    /// a record without hashing the inputs and the baked files again.
+    fn checkpoint(&self) {
+        // One worker saves; the others go on.
+        if let Ok(mut disk) = self.disk.try_lock()
+            && disk.1.elapsed() >= self.checkpoint
+        {
+            self.save(&mut disk, false);
+        }
     }
 
     /// The content hash of a file this bake wrote or kept (`None` for a
@@ -608,10 +669,18 @@ impl<'a> Session<'a> {
     /// others again: what the bake never got to stays as it was recorded,
     /// for the next one to check.
     pub fn finish(self, whole: bool) {
-        if !self.on {
-            return;
+        if self.on {
+            self.save(&mut self.disk.lock().unwrap(), whole);
         }
-        let seen = self.seen.into_inner().unwrap();
+    }
+
+    fn save(&self, disk: &mut (String, Instant), whole: bool) {
+        // In this order while others bake: a unit is listed after its
+        // files are hashed and written, so what it names is there.
+        let ran = self.ran.lock().unwrap().clone();
+        let mut units = self.units.lock().unwrap().clone();
+        let outputs = self.outputs.lock().unwrap().clone();
+        let seen = self.seen.lock().unwrap().clone();
         // An input saved while the bake ran: which bytes were baked is
         // anybody's guess, so its units are not recorded.
         let moved: BTreeSet<&str> = seen
@@ -629,17 +698,14 @@ impl<'a> Session<'a> {
                 (now != then).then_some(rel)
             })
             .collect();
-        let outputs = self.outputs.into_inner().unwrap();
-        let mut units = self.units.into_inner().unwrap();
         units.retain(|_, u| {
             u.inputs.iter().all(|(p, _)| !moved.contains(p.as_str()))
                 && u.outputs.iter().all(|(p, h)| outputs.get(p) == Some(h))
         });
         if !whole {
-            let ran = self.ran.into_inner().unwrap();
-            for (key, unit) in self.old.units {
-                if !ran.contains(&key) {
-                    units.entry(key).or_insert(unit);
+            for (key, unit) in &self.old.units {
+                if !ran.contains(key) {
+                    units.entry(key.clone()).or_insert_with(|| unit.clone());
                 }
             }
         }
@@ -670,27 +736,31 @@ impl<'a> Session<'a> {
             })
             .collect();
         let record = Record {
-            tool: self.old.tool,
+            tool: self.old.tool.clone(),
             platform: self.platform.key().to_string(),
             units,
             files,
         };
         let path = record_path(self.out);
         match record.text() {
-            Some(text) if text == self.old_text => {}
+            Some(text) if text == disk.0 => {}
             Some(text) => {
                 // Whole or not at all: two runs may share a baked folder.
                 let mut tmp = path.clone().into_os_string();
                 tmp.push(format!(".{}", std::process::id()));
                 let tmp = PathBuf::from(tmp);
-                if std::fs::write(&tmp, text).is_err() || std::fs::rename(&tmp, &path).is_err() {
+                if std::fs::write(&tmp, &text).is_err() || std::fs::rename(&tmp, &path).is_err() {
                     let _ = std::fs::remove_file(&tmp);
+                } else {
+                    disk.0 = text;
                 }
             }
             None => {
                 let _ = std::fs::remove_file(&path);
+                disk.0.clear();
             }
         }
+        disk.1 = Instant::now();
     }
 }
 
@@ -830,12 +900,217 @@ mod tests {
     }
 
     #[test]
-    fn the_tool_version_holds_the_sources_hash_and_is_stable() {
-        let v = tool_version();
-        assert_eq!(v, tool_version());
+    fn the_tool_version_names_the_sources_the_libraries_and_the_compiler() {
+        let v = tool_version(Platform::Pc);
+        assert_eq!(v, tool_version(Platform::Pc));
+        assert_ne!(v, tool_version(Platform::Web), "Basis bakes only there");
         assert!(
             v.starts_with(env!("TRINO_PIPELINE_SOURCES")) && !v.starts_with("program-"),
             "{v}"
         );
+        assert!(v.contains(env!("TRINO_PIPELINE_COMPILER")), "{v}");
+        let libraries = env!("TRINO_PIPELINE_LIBRARIES");
+        assert_eq!(libraries.is_empty(), v.contains("-types-"), "{v}");
+        assert!(v.contains(libraries), "{v}");
+    }
+
+    /// A project folder with one input; `out` is its baked folder.
+    struct Folder(tempfile::TempDir);
+
+    impl Folder {
+        fn new() -> Folder {
+            let f = Folder(tempfile::tempdir().unwrap());
+            std::fs::create_dir_all(f.assets().join("shared")).unwrap();
+            std::fs::create_dir_all(f.out()).unwrap();
+            f.put("one");
+            f
+        }
+
+        fn assets(&self) -> PathBuf {
+            self.0.path().join("assets")
+        }
+
+        fn out(&self) -> PathBuf {
+            self.0.path().join("baked")
+        }
+
+        fn master(&self) -> PathBuf {
+            self.assets().join("shared/a.txt")
+        }
+
+        /// Write the master, dated an hour ago.
+        fn put(&self, text: &str) {
+            std::fs::write(self.master(), text).unwrap();
+            let f = std::fs::File::options()
+                .write(true)
+                .open(self.master())
+                .unwrap();
+            f.set_modified(SystemTime::now() - Duration::from_secs(3600))
+                .unwrap();
+        }
+    }
+
+    /// Copy the master into the unit `key`'s file, `during` running just
+    /// before and just after it is read.
+    fn copy(s: &Session, f: &Folder, key: &str, during: impl Fn(bool)) {
+        let file = format!("{key}.blob");
+        s.unit(
+            key,
+            &(),
+            || Some(vec!["shared/a.txt".into()]),
+            || {
+                during(false);
+                let bytes = std::fs::read(f.master()).unwrap();
+                during(true);
+                s.write(&file, &bytes)?;
+                Ok(UnitBake {
+                    entries: vec![BakedEntry {
+                        logical: key.into(),
+                        id: 0,
+                        kind: "blob",
+                        file: file.clone(),
+                        format: "raw".into(),
+                        preview_3ds: None,
+                        n64_format: None,
+                        compressed: None,
+                        ktx2: None,
+                        graded: None,
+                        changed: true,
+                        groups: Vec::new(),
+                    }],
+                    bounds: None,
+                })
+            },
+        )
+        .unwrap();
+    }
+
+    /// A master saved while it bakes and put back after: its hash is the
+    /// one taken before, its baked file is the other's.
+    #[test]
+    fn a_master_that_changes_while_it_bakes_is_not_recorded() {
+        let f = Folder::new();
+        let (assets, out) = (f.assets(), f.out());
+        let open = || Session::open(&assets, Platform::Pc, &out, BakeMode::Changed);
+        let s = open();
+        copy(&s, &f, "a", |after| {
+            let text = if after { "one" } else { "two" };
+            std::fs::write(f.master(), text).unwrap();
+        });
+        s.finish(true);
+        assert_eq!(std::fs::read(out.join("a.blob")).unwrap(), b"two");
+
+        let s = open();
+        copy(&s, &f, "a", |_| {});
+        assert_eq!(s.ran(), ["a"]);
+        s.finish(true);
+        assert_eq!(std::fs::read(out.join("a.blob")).unwrap(), b"one");
+        let s = open();
+        copy(&s, &f, "a", |_| {});
+        assert_eq!(s.ran(), [""; 0], "still now: kept");
+    }
+
+    /// The list of files is asked for, then they are hashed; a glTF saved in
+    /// between names others.
+    #[test]
+    fn a_list_of_inputs_that_changes_while_it_is_hashed_is_not_trusted() {
+        let f = Folder::new();
+        let (assets, out) = (f.assets(), f.out());
+        let s = Session::open(&assets, Platform::Pc, &out, BakeMode::Changed);
+        let asked = std::cell::Cell::new(0);
+        let list = || {
+            asked.set(asked.get() + 1);
+            Some(vec![format!("shared/{}.txt", asked.get())])
+        };
+        assert_eq!(s.fingerprint(list), None);
+        let same = s.fingerprint(|| Some(vec!["shared/a.txt".into()]));
+        assert_eq!(same.unwrap().len(), 1);
+    }
+
+    /// Off Unix, where a file's times are all the writer's to set: size and
+    /// times that did not move are no answer, whatever the record says.
+    #[test]
+    fn where_times_do_not_tell_every_file_is_read() {
+        let f = Folder::new();
+        let (assets, out) = (f.assets(), f.out());
+        let open = |tell| {
+            let mut s = Session::open(&assets, Platform::Pc, &out, BakeMode::Changed);
+            s.times_tell = tell;
+            s
+        };
+        let s = open(true);
+        copy(&s, &f, "a", |_| {});
+        s.finish(true);
+        // As a system without change times would have it: the file swapped,
+        // everything the record can see of it the same.
+        f.put("two");
+        let now = Stat::of(&std::fs::metadata(f.master()).unwrap());
+        let swap = |s: &mut Session| {
+            s.old.files.insert(
+                "in/shared/a.txt".into(),
+                KnownFile {
+                    stat: now.unwrap(),
+                    hash: hash_bytes(b"one"),
+                },
+            );
+        };
+        let mut s = open(true);
+        swap(&mut s);
+        copy(&s, &f, "a", |_| {});
+        assert_eq!(s.ran(), [""; 0], "times that tell are believed");
+        let mut s = open(false);
+        swap(&mut s);
+        copy(&s, &f, "a", |_| {});
+        assert_eq!(s.ran(), ["a"]);
+        s.finish(true);
+        let text = std::fs::read_to_string(record_path(&out)).unwrap();
+        let files = Record::parse(&text).unwrap().files;
+        assert!(files.is_empty(), "nothing to believe is written: {files:?}");
+    }
+
+    /// A bake that is killed (its session never finishes) leaves the units
+    /// it was done with, and what an older bake recorded of the others.
+    #[test]
+    fn a_long_bake_saves_the_record_as_it_goes() {
+        let f = Folder::new();
+        let (assets, out) = (f.assets(), f.out());
+        let open = |every| {
+            let mut s = Session::open(&assets, Platform::Pc, &out, BakeMode::Changed);
+            s.checkpoint = every;
+            s
+        };
+        let s = open(CHECKPOINT);
+        copy(&s, &f, "a", |_| {});
+        drop(s);
+        assert!(!record_path(&out).exists(), "too soon to save");
+
+        let s = open(Duration::ZERO);
+        copy(&s, &f, "a", |_| {});
+        copy(&s, &f, "b", |_| {});
+        drop(s);
+        let s = open(Duration::ZERO);
+        for key in ["a", "b", "c"] {
+            copy(&s, &f, key, |_| {});
+        }
+        assert_eq!(s.ran(), ["c"], "a and b were done");
+        drop(s);
+
+        // The next one is killed in the middle of `b`.
+        f.put("two");
+        let s = open(Duration::ZERO);
+        copy(&s, &f, "a", |_| {});
+        s.ran.lock().unwrap().insert("b".into());
+        std::fs::write(out.join("b.blob"), "tw").unwrap();
+        s.save(&mut s.disk.lock().unwrap(), false);
+        drop(s);
+        let s = open(CHECKPOINT);
+        for key in ["a", "b", "c"] {
+            copy(&s, &f, key, |_| {});
+        }
+        assert_eq!(s.ran(), ["b", "c"]);
+        s.finish(true);
+        for file in ["a.blob", "b.blob", "c.blob"] {
+            assert_eq!(std::fs::read(out.join(file)).unwrap(), b"two", "{file}");
+        }
     }
 }

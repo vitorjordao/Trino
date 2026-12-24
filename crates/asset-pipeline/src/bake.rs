@@ -891,7 +891,7 @@ fn one_entry(
     session: &Session,
     logical: &str,
     settings: &dyn std::fmt::Debug,
-    inputs: impl FnOnce() -> Option<Vec<String>>,
+    inputs: impl Fn() -> Option<Vec<String>>,
     bake: impl FnOnce() -> Result<BakedEntry, String>,
 ) -> Result<BakedEntry, String> {
     let made = session.unit(logical, settings, inputs, || {

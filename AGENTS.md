@@ -434,7 +434,9 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
 
 - **Bake record (2026-12-23, ADR 0064, GitHub #224):** a development run bakes only what changed.
   `target/assets/pc.trino-record` holds, per asset, content hashes of its inputs (overrides that
-  could appear included), settings and outputs, and the pipeline's version (`build.rs`).
+  could appear included), settings and outputs, and the pipeline's version (`build.rs`: sources, compiler, the libraries in the
+  built workspace's `Cargo.lock`; `record/probe.rs`: what those libraries make of samples), the
+  same for xtask, the game and the editor. A long bake saves it every 5 s.
   `bake_for_run` (the PC hosts), `cargo xtask assets pc|web`, the watcher and the editor use it;
   `--full`, `TRINO_BAKE=full` (CI) and Reimport All bake everything; `bake_all` never reads it.
 
@@ -2113,6 +2115,13 @@ cargo test --workspace
   model, font, graph or collision bake without listing it hides its edits. Add it to the
   `Session::unit` call and an edit of it to `tests/record.rs`, which compares the folder with a
   clean bake.
+- **Equal size and date don't mean the same file off Unix** (2026-12-24, found by Windows CI): only
+  Unix has a change time no program can set back. A shortcut past reading a file may use times under
+  `cfg!(unix)` only, and its test must not skip the other systems.
+- **A crate's `TypeId` changes with options that don't matter to it**: xtask's `image` with `tga` gave
+  every glTF type another id than the game's, and the two dropped each other's bake record. To know
+  what a build links, read the lock file beside its `target/`, not the one nearest to the crate (a
+  game with the engine as a submodule has two).
 - **`PcPlatform::new` reads the machine** (ADR 0050): the system language (`TRINO_LANG`,
   else the OS locale) and `TRINO_UNIX_TIME`, and its clock is the wall's. A host that must
   give the same frames everywhere sets them (`set_system_language`, `set_manual_clock(0)`

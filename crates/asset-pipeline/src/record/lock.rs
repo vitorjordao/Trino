@@ -1,0 +1,345 @@
+//! Which libraries a build of this crate links, read from its `Cargo.lock`:
+//! half of the pipeline's version ([`super::tool_version`]). `build.rs`
+//! includes this file, so it uses the standard library alone.
+//!
+//! The lock that counts is the one of the workspace being built, not the
+//! engine's: a game with the engine as a submodule links the versions its
+//! own lock names, while `engine/Cargo.lock` lies nearer to this crate. A
+//! build writes into `<workspace>/target` unless it is told otherwise, so
+//! that lock is found from the build's own output folder.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// The crates whose sources `build.rs` hashes itself.
+const OURS: [&str; 3] = ["trino-asset-pipeline", "trino-core", "trino-scene"];
+
+/// One `[[package]]` of a lock file.
+#[derive(Default)]
+struct Package {
+    name: String,
+    version: String,
+    source: String,
+    checksum: String,
+    dependencies: Vec<String>,
+}
+
+impl Package {
+    /// Whether a lock's dependency line (`name`, `name version` or
+    /// `name version (source)`, as short as the lock can say it) is this.
+    fn is(&self, line: &str) -> bool {
+        let mut words = line.split(' ');
+        words.next() == Some(&self.name)
+            && words.next().is_none_or(|v| v == self.version)
+            && words.next().is_none_or(|s| {
+                let s = s.trim_matches(['(', ')']);
+                // The line leaves out a git source's commit.
+                s == self.source || self.source.split('#').next() == Some(s)
+            })
+    }
+}
+
+/// Cargo writes the file: one key a line, a dependency a line.
+fn parse(lock: &str) -> Vec<Package> {
+    let mut out: Vec<Package> = Vec::new();
+    let mut table = false;
+    for line in lock.lines().map(str::trim) {
+        if line.starts_with('[') {
+            table = line == "[[package]]";
+            if table {
+                out.push(Package::default());
+            }
+            continue;
+        }
+        let Some(p) = out.last_mut().filter(|_| table) else {
+            continue;
+        };
+        if let Some(dep) = line.strip_prefix('"') {
+            p.dependencies
+                .push(dep.trim_end_matches(',').trim_end_matches('"').to_string());
+        } else if let Some((key, value)) = line.split_once(" = ") {
+            let value = value.trim_matches('"').to_string();
+            match key {
+                "name" => p.name = value,
+                "version" => p.version = value,
+                "source" => p.source = value,
+                "checksum" => p.checksum = value,
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
+/// The dependencies a manifest always has: `[dependencies]` without the
+/// optional ones (the watcher bakes nothing).
+pub fn required(manifest: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut table = false;
+    for line in manifest.lines().map(str::trim) {
+        if line.starts_with('[') {
+            table = line == "[dependencies]";
+        } else if table
+            && !line.starts_with('#')
+            && !line.contains("optional = true")
+            && let Some((name, _)) = line.split_once(" = ")
+        {
+            out.push(name.to_string());
+        }
+    }
+    out
+}
+
+/// Name, version, source and checksum of every library reached from the
+/// `required` dependencies of this crate, a line each. `None` when the lock
+/// can't tell: this crate is not in it, or a library has nothing that
+/// stands for its content (a path one, a `[patch]`).
+pub fn libraries(lock: &str, required: &[String]) -> Option<String> {
+    let packages = parse(lock);
+    let find = |line: &str| packages.iter().position(|p| p.is(line));
+    let mut todo: Vec<usize> = Vec::new();
+    let ours = |name: &str| OURS.contains(&name);
+    for krate in packages.iter().filter(|p| ours(&p.name)) {
+        for dep in &krate.dependencies {
+            let name = dep.split(' ').next()?;
+            if !ours(name) && required.iter().any(|r| r == name) {
+                todo.push(find(dep)?);
+            }
+        }
+    }
+    // Every one of them must be there, or the lock is another project's.
+    for name in required.iter().filter(|n| !ours(n)) {
+        todo.iter().find(|i| packages[**i].name == *name)?;
+    }
+    let mut seen = BTreeMap::new();
+    while let Some(i) = todo.pop() {
+        if seen.contains_key(&i) {
+            continue;
+        }
+        let p = &packages[i];
+        // A git source names its commit.
+        if p.checksum.is_empty() && !p.source.contains('#') {
+            return None;
+        }
+        seen.insert(
+            i,
+            format!("{} {} {} {}\n", p.name, p.version, p.source, p.checksum),
+        );
+        for dep in &p.dependencies {
+            todo.push(find(dep)?);
+        }
+    }
+    let mut lines: Vec<String> = seen.into_values().collect();
+    lines.sort();
+    Some(lines.concat())
+}
+
+/// The lock of the workspace whose build writes into `out_dir` (cargo's
+/// `OUT_DIR`): the `Cargo.lock` beside the `target` folder it is in. `None`
+/// when that may be another workspace's: `redirected` (the environment
+/// moves the target folder) or a cargo configuration above does.
+pub fn of_build(out_dir: &Path, redirected: bool) -> Option<PathBuf> {
+    if redirected {
+        return None;
+    }
+    let target = out_dir
+        .ancestors()
+        .find(|d| d.file_name().is_some_and(|n| n == "target"))?;
+    let root = target.parent()?;
+    for dir in root.ancestors() {
+        for config in [".cargo/config.toml", ".cargo/config"] {
+            if let Ok(text) = std::fs::read_to_string(dir.join(config))
+                && ["target-dir", "build-dir"].iter().any(|k| text.contains(k))
+            {
+                return None;
+            }
+        }
+    }
+    let lock = root.join("Cargo.lock");
+    lock.is_file().then_some(lock)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LOCK: &str = r#"version = 4
+
+[[package]]
+name = "game"
+version = "1.0.0"
+dependencies = [
+ "other",
+ "trino-asset-pipeline",
+]
+
+[[package]]
+name = "gltf"
+version = "1.4.1"
+source = "registry+https://example.org/index"
+checksum = "aa"
+dependencies = [
+ "png 0.18.1",
+]
+
+[[package]]
+name = "notify"
+version = "8.0.0"
+source = "registry+https://example.org/index"
+checksum = "bb"
+
+[[package]]
+name = "other"
+version = "2.0.0"
+source = "registry+https://example.org/index"
+checksum = "cc"
+dependencies = [
+ "png 0.17.0",
+]
+
+[[package]]
+name = "png"
+version = "0.17.0"
+source = "registry+https://example.org/index"
+checksum = "dd"
+
+[[package]]
+name = "png"
+version = "0.18.1"
+source = "registry+https://example.org/index"
+checksum = "ee"
+
+[[package]]
+name = "ron"
+version = "0.12.0"
+source = "git+https://example.org/ron?rev=1#1234"
+
+[[package]]
+name = "trino-asset-pipeline"
+version = "0.2.0"
+dependencies = [
+ "gltf",
+ "notify",
+ "png 0.18.1",
+ "trino-core",
+ "trino-scene",
+]
+
+[[package]]
+name = "trino-core"
+version = "0.2.0"
+
+[[package]]
+name = "trino-scene"
+version = "0.2.0"
+dependencies = [
+ "ron",
+ "trino-core",
+]
+
+[metadata]
+name = "not a package"
+"#;
+
+    fn wanted() -> Vec<String> {
+        ["gltf", "png", "ron", "trino-core"]
+            .map(String::from)
+            .into()
+    }
+
+    #[test]
+    fn the_libraries_a_bake_uses_are_told_and_no_others() {
+        let l = libraries(LOCK, &wanted()).unwrap();
+        let names: Vec<&str> = l
+            .lines()
+            .map(|l| l.split(" registry").next().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "gltf 1.4.1",
+                "png 0.18.1",
+                "ron 0.12.0 git+https://example.org/ron?rev=1#1234 "
+            ]
+        );
+        // What the game or the watcher uses changes nothing.
+        for (a, b) in [("cc", "c0"), ("dd", "d0"), ("bb", "b0"), ("8.0.0", "8.0.1")] {
+            let lock = LOCK.replace(a, b);
+            assert_ne!(lock, LOCK);
+            assert_eq!(libraries(&lock, &wanted()).as_ref(), Some(&l), "{a}");
+        }
+        // A version, a checksum, a commit, a library below another: they do.
+        for (a, b) in [
+            ("0.18.1", "0.18.2"),
+            ("\"aa\"", "\"a0\""),
+            ("\"ee\"", "\"e0\""),
+            ("#1234", "#1235"),
+        ] {
+            let other = libraries(&LOCK.replace(a, b), &wanted()).unwrap();
+            assert_ne!(other, l, "{a}");
+        }
+    }
+
+    #[test]
+    fn a_lock_that_cannot_tell_says_so() {
+        // A `[patch]` with a folder: nothing stands for its content.
+        let patched = LOCK.replace("checksum = \"ee\"\n", "");
+        assert_eq!(libraries(&patched, &wanted()), None);
+        // Another project's, or a library of ours it does not have.
+        assert_eq!(libraries("version = 4\n", &wanted()), None);
+        let mut more = wanted();
+        more.push("hound".into());
+        assert_eq!(libraries(LOCK, &more), None);
+    }
+
+    #[test]
+    fn the_engines_own_manifest_and_lock_are_read() {
+        let manifest = include_str!("../../Cargo.toml");
+        let required = required(manifest);
+        for name in ["png", "gltf", "vorbis_rs", "basis-universal", "toml_edit"] {
+            assert!(required.iter().any(|r| r == name), "{name}: {required:?}");
+        }
+        for name in ["notify", "tempfile", "watch"] {
+            assert!(!required.iter().any(|r| r == name), "{name}: {required:?}");
+        }
+        let lock = include_str!("../../../../Cargo.lock");
+        let l = libraries(lock, &required).unwrap();
+        for name in ["png ", "flate2 ", "image ", "zune-jpeg "] {
+            assert!(l.lines().any(|l| l.starts_with(name)), "{name}\n{l}");
+        }
+    }
+
+    /// The engine as a submodule: the game's build writes into the game's
+    /// `target`, xtask's into the engine's.
+    #[test]
+    fn the_lock_of_the_workspace_being_built_is_the_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let game = dir.path().join("game");
+        let engine = game.join("engine");
+        std::fs::create_dir_all(engine.join(".cargo")).unwrap();
+        for root in [&game, &engine] {
+            std::fs::write(root.join("Cargo.lock"), "").unwrap();
+        }
+        let alias = "[alias]\nxtask = \"run -p xtask --\"\n";
+        std::fs::write(engine.join(".cargo/config.toml"), alias).unwrap();
+        let out = |root: &Path| root.join("target/debug/build/x-1/out");
+        let of = |root: &Path| of_build(&out(root), false);
+        assert_eq!(of(&game), Some(game.join("Cargo.lock")));
+        assert_eq!(of(&engine), Some(engine.join("Cargo.lock")));
+
+        // A project of the engine's own tests, inside its target folder.
+        let nested = engine.join("target/projects/p");
+        std::fs::create_dir_all(&nested).unwrap();
+        assert_eq!(of(&nested), None, "it has no lock yet");
+        std::fs::write(nested.join("Cargo.lock"), "").unwrap();
+        assert_eq!(of(&nested), Some(nested.join("Cargo.lock")));
+
+        // A target folder that is not beside its lock: whose is it?
+        assert_eq!(of_build(&out(&game), true), None, "by the environment");
+        assert_eq!(of_build(&dir.path().join("cache/debug/out"), false), None);
+        std::fs::create_dir_all(game.join(".cargo")).unwrap();
+        let moved = "[build]\ntarget-dir = \"engine/target\"\n";
+        std::fs::write(game.join(".cargo/config.toml"), moved).unwrap();
+        assert_eq!(of(&engine), None, "by the game's configuration");
+    }
+}

@@ -859,7 +859,8 @@ fn both_paths_agree_on_curved_and_blended_draws() {
     }
 }
 
-/// `draw_model_instances` draws the separate draws' picture.
+/// `draw_model_instances` draws the separate draws' picture on both paths,
+/// under a roof's shadow, receiving it or told not to.
 #[test]
 fn instances_match_separate_draws() {
     let _gpu = gpu();
@@ -867,28 +868,42 @@ fn instances_match_separate_draws() {
         return;
     };
     setup(&mut r);
-    let boxes: Vec<Obj> = (0..5)
-        .map(|i| {
-            let at = [i as f32 * 1.2 - 2.4, 0.0, 0.5 * i as f32 - 1.0];
-            obj(BOX, at, i as f32, [0.7; 3], CASTS)
-        })
-        .collect();
     let floor = obj(FLOOR, [0.0; 3], 0.0, [1.0; 3], ModelParams::DEFAULT);
-    let one = {
-        let mut all = vec![floor.clone()];
-        all.extend(boxes.iter().cloned());
-        small(&mut r, &LIN, &all)
+    let shielded = ModelParams {
+        no_shadow_receive: true,
+        ..CASTS
     };
-    r.begin_frame(Color::rgb(0, 0, 0));
-    r.set_camera(&CAMERA);
-    r.set_light(&sun());
-    r.set_shadows(Some(&SHADOWS));
-    r.set_linear_light(Some(&LIN));
-    draw_objects(&mut r, &[floor]);
-    let copies: Vec<Instance> = boxes.iter().map(|b| Instance::new(b.matrix)).collect();
-    r.draw_model_instances(BOX, &copies, &CASTS);
-    r.end_frame();
-    assert!(r.read_offscreen() == one);
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let mut pictures = Vec::new();
+        for params in [CASTS, shielded] {
+            let boxes: Vec<Obj> = (0..5)
+                .map(|i| {
+                    let at = [i as f32 * 1.2 - 2.4, 0.0, 0.5 * i as f32 - 1.0];
+                    obj(BOX, at, i as f32, [0.7; 3], params)
+                })
+                .collect();
+            let few = [floor.clone(), roof(CASTS)];
+            let mut all = few.to_vec();
+            all.extend(boxes.iter().cloned());
+            let one = small(&mut r, &LIN, &all);
+            r.begin_frame(Color::rgb(0, 0, 0));
+            r.set_camera(&CAMERA);
+            r.set_light(&sun());
+            r.set_shadows(Some(&SHADOWS));
+            r.set_linear_light(Some(&LIN));
+            draw_objects(&mut r, &few);
+            let copies: Vec<Instance> = boxes.iter().map(|b| Instance::new(b.matrix)).collect();
+            r.draw_model_instances(BOX, &copies, &params);
+            r.end_frame();
+            assert!(r.read_offscreen() == one, "GPU path {hw}");
+            pictures.push(one);
+        }
+        assert!(
+            pictures[0] != pictures[1],
+            "GPU path {hw}: the shadow shows"
+        );
+    }
 }
 
 /// With the post stack the light past white reaches the tonemap: the same

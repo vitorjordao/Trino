@@ -1,6 +1,6 @@
 # ADR 0065: A linear-light tier — sun, ambient and shadow per pixel on the PC and the Web
 
-Status: in progress (December 2026). GitHub #185, and the open parts of #187.
+Status: accepted (December 2026). GitHub #185, and the open parts of #187.
 
 The base light is a console's: the sun and the ambient summed per vertex on colors encoded for
 the screen, stopped at the surface's own color (`tint_quot` never brightens). A scene lit for a
@@ -85,6 +85,22 @@ tonemap.
 `linear.wgsl` and its pipelines are separate from the old ones, built the first time a frame asks.
 The light set, the shadow parameters, the map and its sampler share one bind group in the lamps'
 slot: WebGL2 has four groups and they are all taken.
+They are not in `Renderer::precompile`'s list: the first lit frame compiles them, so a game that
+turns the tier on mid-play should draw one such frame while it loads.
+
+### 8. Scene files say it, TSCN does not
+
+`environment.linear_light` (`LinearLightDef`) and the shadow component's `unshadowed` are optional
+fields with defaults, so no version moves and an old file writes back the same. `scene export`
+writes `LINEAR_LIGHT`. TSCN carries none, as with `ao` and `post`: the consoles that read it have
+no such tier.
+
+### 9. `Tonemap::Neutral` is Khronos's
+
+The curve comes from the published Khronos PBR Neutral specification
+([KhronosGroup/ToneMapping](https://github.com/KhronosGroup/ToneMapping)), written from its
+equations. Other engines ship other curves under the name "Neutral"; none was copied, and the
+pictures differ.
 
 ## What it does not do
 
@@ -94,9 +110,9 @@ slot: WebGL2 has four groups and they are all taken.
 - No shadows from lamps, no cascades, no baked light maps.
 - Nothing per vertex: the consoles draw `Light`. A bake of the difference into vertex colors is
   not built.
-- Eight lamps a frame still (`MAX_LOCAL_LIGHTS`), §8.
+- Eight lamps a frame still (`MAX_LOCAL_LIGHTS`); see below.
 
-## 8. More lamps (design only)
+## More lamps (design only)
 
 An instance names its lamps by an 8-bit mask and a set index in a flags word with five bits
 free. More than eight means another shape: a frame-wide lamp buffer (a uniform array of 64 fits
@@ -104,3 +120,18 @@ WebGL2's 16 KB) and, per draw, up to eight indices chosen by reach on the CPU, i
 `vec2<u32>` instance attribute. That changes the instance layout and the CPU path's batch key for
 every draw, not just this tier's, so it is left for its own change. Clustered lists would lift the
 per-draw limit but need storage buffers, which WebGL2 lacks.
+
+## Measured
+
+- **Against the core:** a floor, a textured wall, boxes, an emissive, a soft shadow edge, three
+  light setups, both T&L paths: at worst 1/255 over 193,935 pixels, 20,564 of them in a penumbra.
+  737 pixels are left out and counted: a tie of depth or of a shadow texel, where the last bit
+  decides.
+- **Off:** the 70 golden pictures of the PC tests, written by the tree before this change and by
+  this one on the same GPU, are the same bytes.
+- **Web:** Firefox 162 on WebGL2 passes the whole browser self-test, and the showcase with the
+  tier and shadows on differs from the PC renderer's frame by 0.06/255 on average.
+- **Cost** (`linear_light_cost_at_1080p`, five alternating pairs, Radeon RX 7800 XT, other work on
+  the machine): lost in the noise at 1080p. At 16 times the pixels, +0.8 to +1.1 ms with 400
+  boxes on the GPU T&L (2.0–3.3 ms without), about 0.05–0.07 ms per 1080p frame.
+- **Not measured:** an integrated GPU and a phone, which #185 asks for.

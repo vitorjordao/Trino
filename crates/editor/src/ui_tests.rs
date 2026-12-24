@@ -3206,7 +3206,14 @@ fn linear_light_panel_lights_the_view_and_saves() {
     let before = h.state().scene_view.pixels();
     click(&mut h, "Linear light (PC, Web)");
     h.run_steps(4);
-    assert!(h.state().scene_view.pixels() != before, "the view is relit");
+    // The mean step between two pictures (the scene's
+    // animation alone moves it by 0.7, measured; the light by 5).
+    let step = |a: &[u8], b: &[u8]| {
+        let sum: u64 = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b) as u64).sum();
+        sum as f64 / a.len() as f64
+    };
+    let relit = step(&h.state().scene_view.pixels(), &before);
+    assert!(relit > 2.0, "the view is relit: {relit}");
     let on = h.state().doc.scene.environment.linear_light;
     assert_eq!(on, Some(trino_scene::LinearLightDef::default()));
     h.state_mut().cmds.push(Cmd::Save);
@@ -3217,7 +3224,8 @@ fn linear_light_panel_lights_the_view_and_saves() {
     h.run_steps(4);
     let off = h.state().doc.scene.environment.linear_light.unwrap();
     assert!(!off.enabled, "off keeps the block");
-    assert!(h.state().scene_view.pixels() == before, "the old light");
+    let back = step(&h.state().scene_view.pixels(), &before);
+    assert!(back < relit * 0.4, "the old light: {back} of {relit}");
     h.state_mut().cmds.push(Cmd::Undo);
     h.run_steps(4);
     let back = h.state().doc.scene.environment.linear_light.unwrap();

@@ -3248,14 +3248,14 @@ fn linear_blend_checkboxes_save_each_class() {
     assert_eq!(now(&h), None);
     h.state_mut().cmds.push(Cmd::Select(None));
     h.run_steps(3);
-    click(&mut h, "Blend text in linear");
+    click(&mut h, "Blend text in linear light");
     h.run_steps(3);
     let mut want = trino_scene::LinearBlendDef {
         text: true,
         ..Default::default()
     };
     assert_eq!(now(&h), Some(want));
-    click(&mut h, "Blend translucent 3D in linear (PC, Web)");
+    click(&mut h, "Blend translucent 3D in linear light");
     h.run_steps(3);
     want.scene = true;
     assert_eq!(now(&h), Some(want));
@@ -3263,9 +3263,9 @@ fn linear_blend_checkboxes_save_each_class() {
     h.run_steps(3);
     let text = std::fs::read_to_string("scenes/showcase.scene.ron").unwrap();
     assert!(text.contains("linear_blend: Some("), "saved to the file");
-    click(&mut h, "Blend text in linear");
+    click(&mut h, "Blend text in linear light");
     h.run_steps(3);
-    click(&mut h, "Blend translucent 3D in linear (PC, Web)");
+    click(&mut h, "Blend translucent 3D in linear light");
     h.run_steps(3);
     assert_eq!(now(&h), None, "nothing on: no block");
     h.state_mut().cmds.push(Cmd::Undo);

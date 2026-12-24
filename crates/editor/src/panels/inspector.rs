@@ -2570,13 +2570,24 @@ pub(crate) fn linear_blend(ui: &mut egui::Ui, blend: &mut Option<trino_scene::Li
     let hover = "Mixes with what is behind in linear light, on the PC and the Web: a faint \
                  bright layer over a dark one shows more. The N64 and the 3DS keep their blend.";
     let mut changed = false;
-    for (on, label) in [
-        (&mut b.scene, "Blend translucent 3D in linear (PC, Web)"),
-        (&mut b.ui, "Blend sprites and rectangles in linear"),
-        (&mut b.text, "Blend text in linear"),
-    ] {
-        changed |= ui.checkbox(on, label).on_hover_text(hover).changed();
-    }
+    theme::prop(ui, "Blend linear", |ui| {
+        for (on, label, name) in [
+            (&mut b.scene, "3D", "Blend translucent 3D in linear light"),
+            (
+                &mut b.ui,
+                "2D",
+                "Blend sprites and rectangles in linear light",
+            ),
+            (&mut b.text, "Text", "Blend text in linear light"),
+        ] {
+            let r = ui.checkbox(on, label).on_hover_text(hover);
+            let on = *on;
+            r.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, name)
+            });
+            changed |= r.changed();
+        }
+    });
     if changed {
         *blend = (b != trino_scene::LinearBlendDef::default()).then_some(b);
     }

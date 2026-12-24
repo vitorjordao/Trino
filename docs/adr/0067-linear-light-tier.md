@@ -37,7 +37,12 @@ out = albedo · diffuse · (ambient(n) + sun · max(n·l, 0) · visible + Σ lam
   a GPU's sRGB texture decodes each texel first, so a magnified edge between two far colors is a
   little darker here. It is the engine's filter everywhere else, and the detail and surface
   layers mix before the decode too.
-- **Emissive** is decoded, multiplied by the decoded texture (detail and layers included) and
+- **Emissive strength and metal** ([ADR 0065](0065-emissive-strength-and-metal.md)) mean here what
+  they mean under the base light: the stored emissive times its strength, *then* decoded
+  (`lit::emission`), so a material gives the same light in both tiers, past 1 where it is; a
+  metal gives up the diffuse of the sun and the lamps, keeps the ambient's, and its highlights take
+  its linear albedo.
+- **Emissive**, so decoded, is multiplied by the decoded texture (detail and layers included) and
   added: a lit window keeps its picture, as under `Light`.
 - **No π:** a white surface facing a sun of 1 is white. An importer whose source divides by π
   folds it in.

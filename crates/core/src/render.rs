@@ -490,6 +490,19 @@ pub struct ModelParams {
     /// [`only_submesh`](Self::only_submesh); one material per submesh is
     /// [`Renderer::draw_model_submeshes`]. One byte, in the padding.
     pub submesh: u8,
+    /// How many times [`emissive`](Self::emissive) shines (issue #186, ADR
+    /// 0065): past 1 it is brighter than white in the post stack's float
+    /// target, so bloom picks it up, and without post it stays white where
+    /// a dark texture would have dimmed it. PC native and Web; the consoles
+    /// draw the color alone. One byte, in the padding.
+    pub emissive_strength: crate::surface::EmissiveStrength,
+    /// How metallic the surface is, 0 (not at all) to 255: its highlights
+    /// take its color and the lights' diffuse fades, the ambient stays
+    /// ([`crate::surface`]). Give it some [`gloss`](Self::gloss), or there is
+    /// no highlight to color and it only gets darker. The per-pixel tier
+    /// (PC native and Web); per-vertex targets, unlit draws and water ignore
+    /// it. One byte, in the padding.
+    pub metal: u8,
     /// Keeps the sun's mapped shadow off this draw (issue #185). Read by
     /// the linear-light tier alone ([`Renderer::set_linear_light`]), where
     /// each draw looks its shadow up; elsewhere the map darkens the whole
@@ -517,6 +530,9 @@ pub struct SubmeshSurface {
     pub filter: TexFilter,
     pub detail: Option<DetailTexture>,
     pub blend: Blend,
+    /// Replaces [`ModelParams::emissive_strength`].
+    pub emissive_strength: crate::surface::EmissiveStrength,
+    pub metal: u8,
 }
 
 impl SubmeshSurface {
@@ -532,6 +548,8 @@ impl SubmeshSurface {
             filter: p.filter,
             detail: p.detail,
             blend: p.blend,
+            emissive_strength: p.emissive_strength,
+            metal: p.metal,
         }
     }
 
@@ -549,6 +567,8 @@ impl SubmeshSurface {
             filter: self.filter,
             detail: self.detail,
             blend: self.blend,
+            emissive_strength: self.emissive_strength,
+            metal: self.metal,
             ..*base
         }
     }
@@ -671,6 +691,8 @@ impl ModelParams {
         blend: Blend::Alpha,
         layers: crate::layers::LayersId::NONE,
         submesh: 0,
+        emissive_strength: crate::surface::EmissiveStrength::ONE,
+        metal: 0,
         no_shadow_receive: false,
     };
 

@@ -547,6 +547,9 @@ pub struct PcRenderer {
     /// Per pending triangle: from an additive draw (`Blend::Add`).
     /// Materialized like `pending_tex`, once an additive draw joins.
     pending_add: Vec<bool>,
+    /// Per pending triangle: the glow its emissive adds past its vertex
+    /// colors. Materialized like `pending_tex`, once such a draw joins.
+    pending_glow: Vec<cpu_tnl::TriGlow>,
     /// Per pending triangle: the weights its vertices give its surface
     /// layers. Materialized like `pending_tex`, once such a draw joins.
     pending_paint: Vec<cpu_tnl::TriPaint>,
@@ -815,6 +818,7 @@ impl QualityState {
 struct SurfTri {
     v: [SurfaceVert; 3],
     gloss: f32,
+    metal: u8,
     set: u32,
     /// The local lights that reach the draw (`lights::reach_mask`).
     mask: u32,
@@ -831,6 +835,8 @@ struct LinearTri {
     /// The draw's tint and emissive, encoded.
     tint: Color,
     emissive: Color,
+    /// What the emissive shines times.
+    strength: f32,
     /// Under the sun's map.
     receives: bool,
     /// The block its set is in (`linear.rs`).
@@ -1198,14 +1204,8 @@ fn binds_sprite(k: &TexKey, id: u32, sets: &[trino_core::SurfaceLayers]) -> bool
 }
 
 /// A batch triangle in painter order: its texture, itself, its per-pixel
-/// inputs, how it blends and the weights it gives its surface layers.
-type BatchTri = (
-    Option<TexKey>,
-    ScreenTri,
-    Option<SurfTri>,
-    Mode,
-    cpu_tnl::TriPaint,
-);
+/// inputs, how it blends and its place in the pending lists.
+type BatchTri = (Option<TexKey>, ScreenTri, Option<SurfTri>, Mode, u32);
 
 /// The set in slot `slot` of a renderer's layer table (0 = none).
 fn layer_set(sets: &[trino_core::SurfaceLayers], slot: u16) -> Option<&trino_core::SurfaceLayers> {
@@ -2831,6 +2831,7 @@ impl PcRenderer {
             pending_tris: Vec::new(),
             pending_tex: Vec::new(),
             pending_add: Vec::new(),
+            pending_glow: Vec::new(),
             pending_paint: Vec::new(),
             pending_surf: Vec::new(),
             locals: LightList::EMPTY,
@@ -4121,6 +4122,7 @@ impl PcRenderer {
         self.pending_tris.clear();
         self.pending_tex.clear();
         self.pending_add.clear();
+        self.pending_glow.clear();
         self.pending_paint.clear();
         self.pending_surf.clear();
         self.light_sets.clear();
@@ -5262,6 +5264,13 @@ impl PcRenderer {
                 }
                 self.tag_pending(before, n, job.texture);
                 self.tag_add(before, n, job.params.blend);
+                if n > 0
+                    && let Some(glow) = chunk.glow.get(at..at + n)
+                    && cpu_tnl::glows(&job.params)
+                {
+                    self.pending_glow.resize(before, [[0.0; 3]; 3]);
+                    self.pending_glow.extend_from_slice(glow);
+                }
                 if job.painted {
                     self.pending_paint.resize(before, cpu_tnl::NO_PAINT);
                     let paint = chunk.paint.get(at..at + n);
@@ -5331,10 +5340,7 @@ impl PcRenderer {
                     self.pending_tris[i],
                     self.pending_surf.get(i).copied().flatten(),
                     mode,
-                    self.pending_paint
-                        .get(i)
-                        .copied()
-                        .unwrap_or(cpu_tnl::NO_PAINT),
+                    i as u32,
                 )
             })
             .collect();
@@ -5375,6 +5381,7 @@ impl PcRenderer {
         self.pending_tris.clear();
         self.pending_tex.clear();
         self.pending_add.clear();
+        self.pending_glow.clear();
         self.pending_paint.clear();
         self.pending_surf.clear();
     }
@@ -5406,7 +5413,12 @@ impl PcRenderer {
         };
         let mut run_start = self.tri_verts.len() as u32;
         let mut run = order.first().map(|(t, _, s, b, _)| (*t, kind(s, *b)));
-        for (tex, tri, surf, blend, paint) in order {
+        for (tex, tri, surf, blend, index) in order {
+            let glow = self.pending_glow.get(*index as usize);
+            let paint = self
+                .pending_paint
+                .get(*index as usize)
+                .unwrap_or(&cpu_tnl::NO_PAINT);
             let lit = surf.is_some();
             let k = kind(surf, *blend);
             if Some((*tex, k)) != run {
@@ -5447,15 +5459,20 @@ impl PcRenderer {
                     },
                     weights: paint[i],
                 };
+                if let Some(g) = glow {
+                    for (c, g) in v.color.iter_mut().zip(g[i]) {
+                        *c += g;
+                    }
+                }
                 if let Some(s) = surf {
                     let sv = &s.v[i];
                     v.world = [sv.pos.x, sv.pos.y, sv.pos.z];
                     v.normal = [sv.normal.x, sv.normal.y, sv.normal.z];
                     v.base = rgba(sv.base);
                     v.gloss = s.gloss;
-                    // The set (0..8) and the light mask, packed: exact in f32
+                    // The set (0..8), the light mask and the metal, packed: exact in f32
                     // (a water set for water triangles).
-                    v.set = (s.set + 8 * s.mask) as f32;
+                    v.set = (s.set + 8 * s.mask + 2048 * s.metal as u32) as f32;
                     if let Some(l) = &s.linear {
                         // The fields the per-vertex light would fill carry
                         // the surface (linear_tri.wgsl).
@@ -5466,9 +5483,11 @@ impl PcRenderer {
                             u16::from_le_bytes([l.emissive.r, l.emissive.g]),
                             v.tex[1] & 255 | (l.emissive.b as u16) << 8,
                         ];
-                        // `LinOut::glow`'s fourth number: 14 bits, the ten
-                        // above still exact in f32.
-                        v.set = (s.set | s.mask << 5 | (l.receives as u32) << 13) as f32;
+                        v.base[3] = l.strength;
+                        // `LinOut::glow`'s fourth number: 22 bits, exact in
+                        // f32.
+                        let metal = (s.metal as u32) << 14;
+                        v.set = (s.set | s.mask << 5 | (l.receives as u32) << 13 | metal) as f32;
                     }
                 }
                 self.tri_verts.push(v);
@@ -7469,6 +7488,7 @@ impl Renderer for PcRenderer {
         self.pending_tris.clear();
         self.pending_tex.clear();
         self.pending_add.clear();
+        self.pending_glow.clear();
         self.pending_paint.clear();
         self.pending_surf.clear();
         self.locals = LightList::EMPTY;
@@ -8065,6 +8085,7 @@ impl Renderer for PcRenderer {
                 state: self.water_state,
                 gloss: params.gloss,
                 emissive: params.emissive,
+                strength: params.emissive_strength,
                 detail_scale: match (texture, params.detail) {
                     (Some(_), Some(d)) if self.sprites.contains_key(&d.sprite.0) => d.scale(),
                     _ => 0.0,
@@ -8172,6 +8193,7 @@ impl Renderer for PcRenderer {
                         surf.push(Some(SurfTri {
                             v: *v,
                             gloss,
+                            metal: 0,
                             set,
                             mask: 0,
                             water: true,
@@ -8191,6 +8213,7 @@ impl Renderer for PcRenderer {
                         surf.push(Some(SurfTri {
                             v: [NO_SURFACE; 3],
                             gloss,
+                            metal: 0,
                             set,
                             mask: 0,
                             water: true,
@@ -8356,9 +8379,11 @@ impl Renderer for PcRenderer {
                     },
                     mask: reach,
                     gloss: params.gloss as f32 / 255.0,
+                    metal: params.metal,
                     linear: linear.map(|s| LinearTri {
                         tint: params.tint,
                         emissive: params.emissive,
+                        strength: params.emissive_strength.get(),
                         receives,
                         block: s.block,
                     }),
@@ -8410,6 +8435,7 @@ impl Renderer for PcRenderer {
                     surf.push(Some(SurfTri {
                         v: *v,
                         gloss,
+                        metal: 0,
                         set,
                         mask: reach,
                         water: false,

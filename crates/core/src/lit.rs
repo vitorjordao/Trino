@@ -27,6 +27,7 @@ use crate::math::{Color, Vec3};
 use crate::math3d::{Mat34, sqrt};
 use crate::post::{decode, encode, pow};
 use crate::render3d::{Fog, Light};
+use crate::surface::EmissiveStrength;
 
 /// How local lights fade with distance under a [`LinearLight`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -362,11 +363,14 @@ pub struct LinearSurface {
     /// The color light multiplies: vertex color, tint and texture, each
     /// decoded, then multiplied.
     pub albedo: Vec3,
-    /// Added after the light: the draw's emissive times the texture, each
-    /// decoded (a window's glow keeps its picture).
+    /// Added after the light: the draw's [`emission`] times the decoded
+    /// texture (a window's glow keeps its picture). It may pass 1.
     pub emissive: Vec3,
     /// 0..1 ([`crate::ModelParams::gloss`] / 255).
     pub gloss: f32,
+    /// 0..1 ([`crate::ModelParams::metal`] / 255): the lights' diffuse given
+    /// up, the ambient's kept, and the highlights' color ([`crate::surface`]).
+    pub metal: f32,
 }
 
 /// What lights a [`LinearSurface`].
@@ -398,7 +402,8 @@ pub fn shade_linear(s: &LinearSurface, scene: &LinearScene, visible: f32) -> Vec
     let to_sun = -scene.sun_dir.normalized();
     let ndl = n.dot(to_sun).max(0.0);
     let sun = l.sun * visible;
-    let mut diffuse = l.ambient.eval(n) + sun * ndl;
+    let keep = 1.0 - s.metal;
+    let mut diffuse = l.ambient.eval(n) + sun * (ndl * keep);
     let mut shine = Vec3::ZERO;
     if gloss > 0.0 && ndl > 0.0 {
         shine = sun * specular(n, to_sun, v, gloss);
@@ -425,12 +430,13 @@ pub fn shade_linear(s: &LinearSurface, scene: &LinearScene, visible: f32) -> Vec
         }
         let c = linear(light.color) * k;
         let ndl = n.dot(dir).max(0.0);
-        diffuse += c * ndl;
+        diffuse += c * (ndl * keep);
         if gloss > 0.0 && ndl > 0.0 {
             shine += c * specular(n, dir, v, gloss);
         }
     }
-    mul(s.albedo, diffuse) * (l.diffuse * (1.0 - 0.4 * wet)) + shine + s.emissive
+    let color = Vec3::ONE + (s.albedo - Vec3::ONE) * s.metal;
+    mul(s.albedo, diffuse) * (l.diffuse * (1.0 - 0.4 * wet)) + mul(shine, color) + s.emissive
 }
 
 /// `c` under `fog` at view depth `z`, mixed in linear light.
@@ -558,6 +564,16 @@ impl ShadowLookup {
 pub fn linear(c: Color) -> Vec3 {
     let f = |v: u8| decode(v as f32 / 255.0);
     Vec3::new(f(c.r), f(c.g), f(c.b))
+}
+
+/// The light a draw's `emissive` gives at `strength`
+/// ([`crate::ModelParams::emissive_strength`]): the display-encoded product
+/// [`crate::surface::glow`], decoded. The strength multiplies *before* the
+/// decode, as it does under the base light, so one material gives the same
+/// light in both: white at 4 is about 25, not 4.
+pub fn emission(emissive: Color, strength: EmissiveStrength) -> Vec3 {
+    let [r, g, b] = crate::surface::glow(emissive, strength);
+    Vec3::new(decode(r), decode(g), decode(b))
 }
 
 /// Linear light as the color a screen shows, clamped at white, opaque.

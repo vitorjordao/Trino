@@ -476,12 +476,14 @@ fn shade_lit(in: LitOut, texel: vec4<f32>, nr: vec3<f32>, gain: f32) -> vec4<f32
         return c; // unlit draw
     }
     c = vec4<f32>(c.rgb * gain, c.a);
-    // The set index and the mask of the lights that reach this draw.
+    // The set index, the mask of the lights that reach this draw and its
+    // metal.
     let packed = u32(in.params.y + 0.5);
     // Pointers, never `let` copies: a copied set puts its lights in private
     // memory, which a dynamic index then reads back from scratch per pixel.
     let lset = &light_sets.sets[packed & 7u];
     let mask = packed >> 3u;
+    let metal = f32(packed >> 11u) / 255.0;
     let n = normalize(nr);
     let albedo = in.base.rgb * texel.rgb;
     let v = normalize((*lset).eye.xyz - in.world);
@@ -489,11 +491,14 @@ fn shade_lit(in: LitOut, texel: vec4<f32>, nr: vec3<f32>, gain: f32) -> vec4<f32
     let wet = (*lset).sun_color.w * smoothstep(0.55, 0.9, n.y);
     var gloss = max(in.params.x, wet * 0.9);
     var rgb = c.rgb * (1.0 - 0.4 * wet);
-    let alb = albedo * (1.0 - 0.4 * wet);
+    // A metal's highlights take its color, and the lights' diffuse fades
+    // (`trino_core::surface`; both factors are exactly 1 without metal).
+    let alb = albedo * (1.0 - 0.4 * wet) * (1.0 - metal);
+    let shine = vec3<f32>(1.0) + (albedo - vec3<f32>(1.0)) * metal;
     // The global light's highlight (its diffuse is in the vertex color).
     let ls = -normalize((*lset).sun_dir.xyz);
     if gloss > 0.0 && dot(n, ls) > 0.0 {
-        rgb += (*lset).sun_color.rgb * specular(n, ls, v, gloss) * (1.0 - (*lset).sun_dir.w);
+        rgb += (*lset).sun_color.rgb * specular(n, ls, v, gloss) * (1.0 - (*lset).sun_dir.w) * shine;
     }
     let count = u32((*lset).eye.w + 0.5);
     for (var i = 0u; i < count; i++) {
@@ -520,7 +525,7 @@ fn shade_lit(in: LitOut, texel: vec4<f32>, nr: vec3<f32>, gain: f32) -> vec4<f32
         let ndl = max(dot(n, l), 0.0);
         rgb += alb * cs.rgb * att * ndl;
         if gloss > 0.0 && ndl > 0.0 {
-            rgb += cs.rgb * att * specular(n, l, v, gloss);
+            rgb += cs.rgb * att * specular(n, l, v, gloss) * shine;
         }
     }
     return vec4<f32>(rgb, c.a);
@@ -534,8 +539,14 @@ fn fs_tri_lit(in: LitOut) -> @location(0) vec4<f32> {
     let texel = vec4<f32>(surf.rgb, base.a) * detail_texel(in.uv, in.tex);
     // The relief (derivatives: uniform control flow too).
     let nr = layer_relief(in.normal, in.world, surf.w);
-    let lset = &light_sets.sets[u32(in.params.y + 0.5) & 7u];
-    let gain = layer_relief_gain(in.normal, nr, -normalize((*lset).sun_dir.xyz), (*lset).sun_dir.w);
+    let packed = u32(in.params.y + 0.5);
+    let lset = &light_sets.sets[packed & 7u];
+    let gain = layer_relief_gain(
+        in.normal,
+        nr,
+        -normalize((*lset).sun_dir.xyz),
+        metal_ambient((*lset).sun_dir.w, f32(packed >> 11u) / 255.0),
+    );
     let c = shade_lit(in, texel, nr, gain);
     if globals.look == 1u {
         return quantize_5551(c, vec2<u32>(in.clip.xy));

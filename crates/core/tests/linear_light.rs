@@ -3,10 +3,10 @@
 
 use trino_core::lit::{
     Ambient, AmbientSh, LinearLight, LinearScene, LinearSurface, LocalFalloff, ShadowLookup,
-    display, fog_linear, linear, shade_linear,
+    display, emission, fog_linear, linear, shade_linear,
 };
 use trino_core::shadow::map_fit;
-use trino_core::{Camera3, Color, Fog, Light, LocalLight, Vec3};
+use trino_core::{Camera3, Color, EmissiveStrength, Fog, Light, LocalLight, Vec3};
 
 const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
 const DOWN: Vec3 = Vec3::new(0.0, -1.0, 0.0);
@@ -34,6 +34,7 @@ fn floor(albedo: Vec3) -> LinearSurface {
         albedo,
         emissive: Vec3::ZERO,
         gloss: 0.0,
+        metal: 0.0,
     }
 }
 
@@ -351,4 +352,17 @@ fn bad_numbers_are_dark_terms() {
         }
     );
     assert_eq!(LinearLight::DEFAULT.finite(), LinearLight::DEFAULT);
+}
+
+/// The strength multiplies the emissive as it is stored, and the product is
+/// decoded: `((s + 0.055) / 1.055)^2.4` for white, by hand.
+#[test]
+fn an_emission_is_decoded_after_its_strength() {
+    for (strength, light) in [(0.0, 0.0), (1.0, 1.0), (2.0, 4.954), (4.0, 25.29)] {
+        let e = emission(Color::WHITE, EmissiveStrength::new(strength));
+        near(e, v(light), light * 0.002);
+    }
+    // At strength 1 it is the color, to the bit.
+    let c = Color::rgb(200, 100, 3);
+    assert_eq!(emission(c, EmissiveStrength::ONE), linear(c));
 }

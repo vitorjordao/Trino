@@ -5,8 +5,8 @@
 
 use trino_core::scene::{
     NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_ENV_BYTES, TSCN_ENV_PROPS_BYTES,
-    TSCN_ENV_SURFACES_BYTES, TSCN_HEADER, TSCN_MAGIC, TSCN_NODE_BYTES, TSCN_PROPS_VERSION,
-    TSCN_SURFACES_VERSION, TSCN_VERSION, node_surfaces,
+    TSCN_ENV_SURFACES_BYTES, TSCN_HEADER, TSCN_MAGIC, TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES,
+    TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_VERSION, has_material, node_surfaces,
 };
 use trino_core::{Color, Shading, Shape};
 
@@ -56,6 +56,17 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     // only when some node has them, which makes the blob a v12 one.
     let surfaces = surfaces_section(&items);
 
+    // An emissive strength or a metal (v13, issue #186, ADR 0065) sits in
+    // bytes an older reader takes for something else: the version keeps it
+    // from reading them.
+    let material = items.iter().any(|it| {
+        has_material(it.params.emissive_strength, it.params.metal)
+            || it
+                .surfaces
+                .iter()
+                .any(|s| has_material(s.emissive_strength, s.metal))
+    });
+
     let mut out = Vec::new();
     out.extend_from_slice(TSCN_MAGIC);
     // The version is patched at the end, once the physics section says
@@ -101,12 +112,12 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     debug_assert_eq!(out.len(), TSCN_HEADER + TSCN_ENV_BYTES);
     // The props section's (offset, length), patched at the end (v11).
     let props_at = out.len();
-    if props.is_some() || surfaces.is_some() {
+    if props.is_some() || surfaces.is_some() || material {
         out.extend_from_slice(&[0; TSCN_ENV_PROPS_BYTES]);
     }
-    // The surfaces section's (v12); a v12 blob always has both pointers.
+    // The surfaces section's (v12); from v12 on a blob has both pointers.
     let surfaces_at = out.len();
-    if surfaces.is_some() {
+    if surfaces.is_some() || material {
         out.extend_from_slice(&[0; TSCN_ENV_SURFACES_BYTES]);
     }
 
@@ -256,7 +267,12 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
             trino_core::ShadowCast::Mesh => (2, 0.0),
             trino_core::ShadowCast::Auto { blob_radius } => (3, blob_radius),
         };
-        out.extend_from_slice(&[cast, item.receiver.is_some() as u8, 0, 0]);
+        out.extend_from_slice(&[
+            cast,
+            item.receiver.is_some() as u8,
+            trino_core::scene::strength_code(p.emissive_strength),
+            p.metal,
+        ]);
         let r = item.receiver.unwrap_or(trino_core::ShadowPlane::horizontal(
             trino_core::Vec3::ZERO,
             0.0,
@@ -356,6 +372,9 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
         out[surfaces_at..surfaces_at + 4].copy_from_slice(&at.to_le_bytes());
         out[surfaces_at + 4..surfaces_at + 8]
             .copy_from_slice(&(section.len() as u32).to_le_bytes());
+    }
+    if material {
+        version = TSCN_MATERIAL_VERSION;
     }
     out[4..6].copy_from_slice(&version.to_le_bytes());
     out.extend_from_slice(&strings);

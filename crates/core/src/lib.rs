@@ -77,6 +77,7 @@ pub mod services;
 pub mod shadow;
 pub mod snapshot;
 pub mod stereo;
+pub mod surface;
 pub mod target;
 pub mod text;
 pub mod threads;
@@ -191,6 +192,7 @@ pub use stereo::{
     Eye, LayerDepth, StereoFrame, StereoGovernor, StereoMono, StereoPolicy, StereoSettings,
     StereoStats,
 };
+pub use surface::EmissiveStrength;
 pub use target::RenderTarget;
 pub use text::{BitmapFont, GlyphIndex, PlacedGlyph, TextBuf};
 pub use threads::ThreadSetting;

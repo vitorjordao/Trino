@@ -10,6 +10,9 @@
 //!     tint: (180, 120, 80, 255),
 //!     shading: Flat,
 //!     emissive: (0, 0, 0),
+//!     emissive_strength: 1.0,
+//!     gloss: 0,
+//!     metal: 0,
 //!     double_sided: false,
 //!     texture: Some("sprites/brick"),
 //! )
@@ -67,6 +70,10 @@ pub struct MaterialDef {
     /// Added after lighting: glow.
     #[serde(default)]
     pub emissive: [u8; 3],
+    /// How many times `emissive` shines, 0 to 15.9375 in steps of 1/16: past
+    /// 1 it feeds the bloom (PC and Web; the consoles draw the color alone).
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub emissive_strength: f32,
     #[serde(default)]
     pub double_sided: bool,
     /// Texture (sprite logical path) for meshes with UVs; overrides the
@@ -77,6 +84,10 @@ pub struct MaterialDef {
     /// only; consoles ignore it).
     #[serde(default, skip_serializing_if = "crate::is_zero_u8")]
     pub gloss: u8,
+    /// How metallic, 0..=255: highlights in the surface's color, less diffuse
+    /// (PC and Web; the consoles ignore it). Goes with some `gloss`.
+    #[serde(default, skip_serializing_if = "crate::is_zero_u8")]
+    pub metal: u8,
     /// Texture sampling (`Default` = the target's own).
     #[serde(default, skip_serializing_if = "FilterDef::is_default")]
     pub filter: FilterDef,
@@ -93,6 +104,14 @@ pub struct MaterialDef {
     /// §2); `Alpha` (the default) blends by alpha where it isn't opaque.
     #[serde(default, skip_serializing_if = "BlendDef::is_default")]
     pub blend: BlendDef,
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+fn is_one(v: &f32) -> bool {
+    *v == 1.0
 }
 
 /// Mirror of `trino_core::Blend`.
@@ -264,9 +283,11 @@ impl Default for MaterialDef {
             tint: crate::white(),
             shading: ShadingDef::Gouraud,
             emissive: [0; 3],
+            emissive_strength: 1.0,
             double_sided: false,
             texture: None,
             gloss: 0,
+            metal: 0,
             filter: FilterDef::Default,
             detail: None,
             water: None,
@@ -287,6 +308,23 @@ impl MaterialDef {
             ));
         }
         Ok(m)
+    }
+
+    /// The strongest `emissive_strength`.
+    pub const STRENGTH_MAX: f32 = trino_core::EmissiveStrength::MAX.get();
+
+    /// What's out of range, if anything (`scene check`).
+    pub fn problems(&self) -> Vec<String> {
+        let mut out = self.water.map_or_else(Vec::new, |w| w.problems());
+        let s = self.emissive_strength;
+        // (A NaN is in no range.)
+        if !(0.0..=Self::STRENGTH_MAX).contains(&s) {
+            out.push(format!(
+                "emissive_strength {s} is outside 0..={}",
+                Self::STRENGTH_MAX
+            ));
+        }
+        out
     }
 
     pub fn to_ron(&self) -> String {
@@ -313,11 +351,13 @@ impl MaterialDef {
         ModelParams {
             tint: Color::rgba(t[0], t[1], t[2], t[3]),
             emissive: Color::rgb(self.emissive[0], self.emissive[1], self.emissive[2]),
+            emissive_strength: trino_core::EmissiveStrength::new(self.emissive_strength),
             shading: self.shading.core(),
             double_sided: self.double_sided,
             anim: None,
             texture: self.texture.as_deref().map(trino_core::SpriteId::from_path),
             gloss: self.gloss,
+            metal: self.metal,
             filter: self.filter.core(),
             detail: self.detail.as_ref().map(|d| {
                 trino_core::DetailTexture::new(
@@ -385,6 +425,36 @@ mod tests {
         // Matte materials don't write the field (files stay as they were).
         assert!(!MaterialDef::default().to_ron().contains("gloss"));
         assert_eq!(MaterialDef::default().params(None).gloss, 0);
+    }
+
+    #[test]
+    fn strength_and_metal_round_trip_check_their_range_and_stay_out_of_old_files() {
+        let m = MaterialDef {
+            emissive: [255, 128, 0],
+            emissive_strength: 4.0,
+            gloss: 180,
+            metal: 230,
+            ..MaterialDef::default()
+        };
+        let text = m.to_ron();
+        assert!(text.contains("emissive_strength: 4.0"), "{text}");
+        assert!(text.contains("metal: 230"), "{text}");
+        assert_eq!(MaterialDef::from_ron(&text).unwrap(), m);
+        let p = m.params(None);
+        assert_eq!((p.emissive_strength.get(), p.metal), (4.0, 230));
+        assert!(m.problems().is_empty());
+        for bad in [-0.5, 16.0, f32::NAN, f32::INFINITY] {
+            let m = MaterialDef {
+                emissive_strength: bad,
+                ..m.clone()
+            };
+            assert_eq!(m.problems().len(), 1, "{bad}: {:?}", m.problems());
+        }
+        let plain = MaterialDef::default().to_ron();
+        assert!(
+            !plain.contains("strength") && !plain.contains("metal"),
+            "{plain}"
+        );
     }
 
     #[test]

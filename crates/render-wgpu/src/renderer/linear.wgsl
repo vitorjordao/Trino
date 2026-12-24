@@ -73,8 +73,9 @@ struct LinOut {
     @location(3) base: vec4<f32>,
     // rgb: the tint, encoded; w: gloss 0..1.
     @location(4) @interpolate(flat) tint: vec4<f32>,
-    // rgb: the emissive, encoded; w: the set | light mask << 5 |
-    // receives << 13 (exact in f32 up to 24 bits).
+    // rgb: the emissive times its strength, then decoded (may pass 1); w: the set |
+    // light mask << 5 | receives << 13 | metal << 14 (exact in f32 up to 24
+    // bits).
     @location(5) @interpolate(flat) glow: vec4<f32>,
     // What the vertex weighs the draw's surface layers with.
     @location(6) weights: vec3<f32>,
@@ -161,7 +162,10 @@ fn linear_color(in: LinOut) -> vec4<f32> {
         texel *= lin_decode(detail.rgb);
     }
     let albedo = lin_decode(in.base.rgb) * lin_decode(in.tint.rgb) * texel;
-    let emissive = lin_decode(in.glow.rgb) * texel;
+    let emissive = in.glow.rgb * texel;
+    // `trino_core::surface`: a metal gives the lights' diffuse up, never the
+    // ambient's, and colors its highlights.
+    let metal = f32((bits >> 14u) & 255u) / 255.0;
     let z = dot((*l).depth, vec4<f32>(in.world, 1.0));
     let alpha = in.base.a * base.a;
     if dot(in.normal, in.normal) < 1e-8 {
@@ -186,7 +190,8 @@ fn linear_color(in: LinOut) -> vec4<f32> {
         visible = sun_visible(in.world, g, dot(g, to_sun), z, strength);
     }
     let sun = (*l).sun.rgb * visible;
-    var diffuse = lin_ambient(s, n) + sun * ndl;
+    let keep = 1.0 - metal;
+    var diffuse = lin_ambient(s, n) + sun * ndl * keep;
     var shine = vec3<f32>(0.0);
     if gloss > 0.0 && ndl > 0.0 {
         shine = sun * specular(n, to_sun, v, gloss);
@@ -220,12 +225,13 @@ fn linear_color(in: LinOut) -> vec4<f32> {
         }
         let c = cs.rgb * att;
         let nl = max(dot(n, dir), 0.0);
-        diffuse += c * nl;
+        diffuse += c * nl * keep;
         if gloss > 0.0 && nl > 0.0 {
             shine += c * specular(n, dir, v, gloss);
         }
     }
-    let rgb = albedo * diffuse * ((*l).misc.z * (1.0 - 0.4 * wet)) + shine + emissive;
+    let rgb = albedo * diffuse * ((*l).misc.z * (1.0 - 0.4 * wet))
+        + shine * (1.0 + (albedo - 1.0) * metal) + emissive;
     return vec4<f32>(lin_finish(s, rgb, z, visible), alpha);
 }
 

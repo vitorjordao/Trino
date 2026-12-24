@@ -137,10 +137,11 @@ fields the engine evaluates the same way on every target:
 | Standard / URP Lit | `Gouraud` (smooth) or `Flat` shading, lit per vertex |
 | Unlit | `Unlit` |
 | Albedo color and map | `tint` and `texture` |
-| Emission | `emissive` |
+| Emission | `emissive`, times `emissive_strength` for HDR (PC and Web) |
 | Two Sided | `double_sided` |
 | Transparent / Additive | Tint alpha below 255, or `blend: Add` |
 | Smoothness | `gloss` (highlights from local lights) |
+| Metallic | `metal` (PC and Web) |
 | Detail map | `detail` |
 | Water shader | `water:` (flow, swell, ripples; a tier per platform) |
 

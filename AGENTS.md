@@ -620,6 +620,15 @@ since #122.
   `.with_submesh(params.submesh)`; resident per-mesh tables are keyed `(model, slot)` with
   `MeshLayout::submesh_slot`; an N64 ranged model has per-range RSP copies and no whole, rigid or
   water copy; `ModelParams` is 140 bytes and `SceneNode` 400 (pinned in `tests/props.rs`).
+- **Emissive strength and metal (2026-12-24, ADR 0065, issue #186, first part):**
+  `ModelParams::{emissive_strength, metal}`, also in `SubmeshSurface` and material files.
+  `EmissiveStrength` is sixteenths in a byte (0..=15.9375, `ONE` = 16): the emissive times it
+  passes white in the post stack's float target, so bloom sees it. `metal` (0..=255) takes
+  the lights' diffuse away and tints the highlights by the albedo (it needs `gloss`). PC native
+  and Web, both T&L paths, held to `trino_core::surface`; the consoles and the PC's console
+  profiles ignore them. `ModelParams` stays 140 bytes; a scene that uses either bakes as TSCN
+  v13 (older readers refuse it), the others keep their bytes. A new draw path in the renderer must carry both. Tests:
+  `crates/platform-pc/tests/material_surface.rs`, `crates/{core,scene}/tests/material_surface.rs`.
 - **Headless test mode (2026-12-09, ADR 0050, skill `test-all`):** a game with no window or
   display, deterministic, its picture and mix on disk (Unity's batch mode).
   `trino_runner_pc::headless::Headless<G>` drives it over `PcRenderer::new_headless`,
@@ -1995,6 +2004,8 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **WGSL: parenthesize a shift beside `|` or `&`, a mask beside `!=`, and `&&` beside `||`.**
+  naga accepts the mix, Chrome's WebGPU rejects the module (`crates/render-wgpu/tests/wgsl_grammar.rs`).
 - **A ribbon is built in the space it is drawn in.** `Alignment::View { eye }` takes the
   eye in the mesh's own space: build in world space and draw with `Mat34::IDENTITY`, or
   bring the eye into the model's space. A corner sharper than `miter_limit` folds its quad
@@ -3177,6 +3188,10 @@ cargo test --workspace
 - **The editor's center tab strip is full at 960 px.** A new tab that only some work
   needs (Net) opens on demand (`Cmd::FocusTab` pushes a missing tab into the focused
   leaf) instead of joining the default dock, or the layout audit finds overlaps.
+- **A test's reference must not repeat the shader's formula** (ADR 0065): the linear tier decoded
+  an emissive and then multiplied its strength, the test did the same, and a strong emission lost
+  most of its light unseen (16 came out as 3.3). Take the reference from the core and hold one
+  case to numbers worked out by hand; a field that exists in two tiers gets a test comparing them.
 - Do not add dependencies to `trino-core` — the dep-graph test will fail, and the crate
   must compile for MIPS bare metal.
 - Screen space is X-right, **Y-down**, origin top-left; stick input is Y-up.

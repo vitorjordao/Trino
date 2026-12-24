@@ -16,10 +16,10 @@ use trino_core::lit::{
 use trino_core::math3d;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
-    Blend, Color, DEFAULT_LIGHT, DetailTexture, DynVertex, DynamicMesh, Fog, Instance, LayerBlend,
-    LocalLight, Mat34, Material, ModelId, ModelParams, PostSettings, RenderTarget, Renderer,
-    Shading, ShadowCast, ShadowSettings, SpriteId, SurfaceLayer, SurfaceLayers, TexFilter, Tonemap,
-    Transform3, Vec2, Vec3,
+    Blend, Color, DEFAULT_LIGHT, DetailTexture, DynVertex, DynamicMesh, EmissiveStrength, Fog,
+    Instance, LayerBlend, LocalLight, Mat34, Material, ModelId, ModelParams, PostSettings,
+    RenderTarget, Renderer, Shading, ShadowCast, ShadowSettings, SpriteId, SurfaceLayer,
+    SurfaceLayers, TexFilter, Tonemap, Transform3, Vec2, Vec3,
 };
 use trino_platform_pc::renderer::ShadowView;
 use trino_platform_pc::{PcRenderer, SimProfile};
@@ -188,11 +188,14 @@ const CASTS: ModelParams = ModelParams {
 /// The reference scene: flat colors, a textured wall with a detail layer
 /// that glows through its texture, shadow edges (one of a caster behind the
 /// camera) and a plain emissive.
-fn objects(gloss: u8) -> Vec<Obj> {
+fn objects(s: &Setup) -> Vec<Obj> {
+    let (gloss, metal, emissive_strength) = (s.gloss, s.metal, s.strength);
     let p = |tint, emissive| ModelParams {
         tint,
         emissive,
         gloss,
+        metal,
+        emissive_strength,
         ..CASTS
     };
     let black = Color::rgb(0, 0, 0);
@@ -204,6 +207,7 @@ fn objects(gloss: u8) -> Vec<Obj> {
             [1.0; 3],
             ModelParams {
                 gloss,
+                metal,
                 ..ModelParams::DEFAULT
             },
         ),
@@ -250,6 +254,8 @@ struct Setup {
     locals: Vec<LocalLight>,
     wetness: f32,
     gloss: u8,
+    metal: u8,
+    strength: EmissiveStrength,
 }
 
 fn draw_objects(r: &mut PcRenderer, objects: &[Obj]) {
@@ -268,7 +274,7 @@ fn frame(r: &mut PcRenderer, s: &Setup, linear: bool) -> Vec<u8> {
     if linear {
         r.set_linear_light(Some(&s.linear));
     }
-    draw_objects(r, &objects(s.gloss));
+    draw_objects(r, &objects(s));
     r.end_frame();
     r.read_offscreen()
 }
@@ -371,7 +377,7 @@ struct Reference {
 
 fn reference(r: &PcRenderer, s: &Setup) -> Reference {
     let (w, h) = r.internal_size();
-    let objects = objects(s.gloss);
+    let objects = objects(s);
     let faces = faces(&objects);
     let (tex, detail) = (bricks(), grain());
     let dir = s.light.dir.normalized();
@@ -515,8 +521,12 @@ fn reference(r: &PcRenderer, s: &Setup) -> Reference {
                 pos: CAMERA.eye + d * z,
                 normal: f.n,
                 albedo: mul(base, lit::linear(o.params.tint)),
-                emissive: mul(lit::linear(o.params.emissive), texture),
+                emissive: mul(
+                    lit::emission(o.params.emissive, o.params.emissive_strength),
+                    texture,
+                ),
                 gloss: o.params.gloss as f32 / 255.0,
+                metal: o.params.metal as f32 / 255.0,
             };
             tie.set(false);
             let off = look.offset * (2.0 - f.n.dot(-dir));
@@ -573,6 +583,8 @@ fn setups() -> Vec<(&'static str, Setup)> {
                 locals: vec![],
                 wetness: 0.0,
                 gloss: 0,
+                metal: 0,
+                strength: EmissiveStrength::ONE,
             },
         ),
         (
@@ -591,6 +603,26 @@ fn setups() -> Vec<(&'static str, Setup)> {
                 locals: lamps(0.8),
                 wetness: 0.0,
                 gloss: 110,
+                metal: 0,
+                strength: EmissiveStrength::ONE,
+            },
+        ),
+        // Issue #186's fields: a metal gives up the sun's and the lamps'
+        // diffuse and colors their highlights, an emissive shines more.
+        (
+            "metal",
+            Setup {
+                light: sun(),
+                linear: LinearLight {
+                    sun: v(1.4, 1.3, 1.1),
+                    ambient: Ambient::Flat(v(0.15, 0.17, 0.2)),
+                    ..LinearLight::DEFAULT
+                },
+                locals: lamps(0.8),
+                wetness: 0.3,
+                gloss: 150,
+                metal: 200,
+                strength: EmissiveStrength::new(1.625),
             },
         ),
         (
@@ -614,6 +646,8 @@ fn setups() -> Vec<(&'static str, Setup)> {
                 locals: lamps(1.2),
                 wetness: 0.5,
                 gloss: 0,
+                metal: 0,
+                strength: EmissiveStrength::ONE,
             },
         ),
     ]
@@ -874,6 +908,7 @@ fn both_paths_agree_on_curved_and_blended_draws() {
                 tint,
                 blend,
                 gloss: s.gloss,
+                metal: s.metal,
                 ..CASTS
             };
             obj(ball, [x, 1.0, -1.0], 0.3, [1.0; 3], p)
@@ -891,7 +926,7 @@ fn both_paths_agree_on_curved_and_blended_draws() {
             r.set_local_lights(&s.locals);
             r.set_wetness(s.wetness);
             r.set_linear_light(Some(&s.linear));
-            draw_objects(r, &objects(s.gloss));
+            draw_objects(r, &objects(&s));
             draw_objects(r, &balls);
             r.end_frame();
             r.read_offscreen()
@@ -1234,6 +1269,7 @@ impl Slabs {
             albedo: lit::linear(BOX_COLOR),
             emissive: Vec3::ZERO,
             gloss: SLAB_GLOSS as f32 / 255.0,
+            metal: 0.0,
         };
         let scene = LinearScene {
             linear: &linear,
@@ -1634,7 +1670,7 @@ fn a_mixed_frame_is_counted() {
             r.set_linear_light((linear && !before).then_some(&LIN));
             draw_objects(&mut r, std::slice::from_ref(&floor));
             r.set_linear_light(linear.then_some(&LIN));
-            draw_objects(&mut r, &[roof(CASTS), objects(0).remove(2)]);
+            draw_objects(&mut r, &[roof(CASTS), objects(&setups()[0].1).remove(2)]);
             r.end_frame();
             r.frame_times().linear_mixed
         };
@@ -1708,7 +1744,7 @@ fn linear_light_cost_at_1080p() {
     r.set_internal_size(1920 * scale, 1080 * scale);
     setup(&mut r);
     println!("adapter: {}, {:?}", r.adapter_info(), r.internal_size());
-    let mut crowd = objects(0);
+    let mut crowd = objects(&setups()[0].1);
     for i in 0..400 {
         let at = [
             (i % 20) as f32 * 0.6 - 6.0,
@@ -1718,7 +1754,10 @@ fn linear_light_cost_at_1080p() {
         crowd.push(obj(BOX, at, i as f32, [0.3; 3], CASTS));
     }
     let lamps = setups().pop().unwrap().1.locals;
-    for (scene, draws) in [("few draws", objects(0)), ("400 more boxes", crowd)] {
+    for (scene, draws) in [
+        ("few draws", objects(&setups()[0].1)),
+        ("400 more boxes", crowd),
+    ] {
         for (lights, locals) in [("sun", &[][..]), ("sun and lamps", &lamps[..])] {
             for hw in [true, false] {
                 r.set_hw_tnl(hw);

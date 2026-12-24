@@ -65,7 +65,7 @@ fn a_scene_without_props_bakes_as_it_did_before() {
     // The exported code is the text it was, plus the empty `PROPS` every
     // module ends with (a game names `scene::PROPS` whatever the scene).
     let want = std::fs::read_to_string(golden_path(RUST)).unwrap();
-    let code_before_submeshes = code
+    let code_before = code
         .replace(LINEAR_LIGHT_USE, "")
         .replace(
             "pub const LINEAR_LIGHT: Option<LinearLight> = None;\n\n",
@@ -77,9 +77,13 @@ fn a_scene_without_props_bakes_as_it_did_before() {
         .replace(
             "node_access, SubmeshSurface, node_surfaces,",
             "node_access,",
-        );
+        )
+        // Issue #186: two fields past the end of `ModelParams`, one import.
+        .replace("            emissive_strength: EmissiveStrength(16),\n", "")
+        .replace("            metal: 0,\n", "")
+        .replace("    EmissiveStrength,\n", "");
     assert!(
-        code_before_submeshes == format!("{want}{EMPTY_PROPS}"),
+        code_before == format!("{want}{EMPTY_PROPS}"),
         "the exported code of a scene without props changed"
     );
     // Still a v9 blob, with no props section, that the reader loads.

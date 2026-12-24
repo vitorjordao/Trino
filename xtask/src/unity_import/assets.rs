@@ -374,19 +374,30 @@ impl<'a> Assets<'a> {
             if urp.at("emission").as_bool() == Some(true)
                 && let Some(c) = color(urp.at("emission_color"))
             {
-                if c[..3].iter().any(|v| *v > 1.0) {
+                let linear = self.export.project.str("color_space") == Some("linear");
+                let (emissive, strength) = hdr_emission([c[0], c[1], c[2]], linear);
+                def.emissive = [emissive.r, emissive.g, emissive.b];
+                def.emissive_strength = strength.get();
+                if strength == trino_core::EmissiveStrength::MAX {
                     report.info(
                         "hdr_emission",
                         &scope,
-                        "the emission is above 1 (HDR); it is clamped to 255",
+                        format!(
+                            "the emission is past the strongest the engine has; it is cut to {}",
+                            strength.get()
+                        ),
                     );
                 }
-                def.emissive = [to_byte(c[0]), to_byte(c[1]), to_byte(c[2])];
             }
             if def.shading != ShadingDef::Unlit
                 && let Some(s) = urp.at("smoothness").as_f64()
             {
                 def.gloss = to_byte(s);
+            }
+            if def.shading != ShadingDef::Unlit
+                && let Some(m) = urp.at("metallic").as_f64()
+            {
+                def.metal = to_byte(m);
             }
             if urp.str("surface") == Some("transparent") {
                 match urp.str("blend") {
@@ -417,13 +428,6 @@ impl<'a> Assets<'a> {
                         format!("the {what} is not used (the engine lights per vertex)"),
                     );
                 }
-            }
-            if urp.at("metallic").as_f64().unwrap_or(0.0) > 0.0 {
-                report.info(
-                    "unused_metallic",
-                    &scope,
-                    "metallic has no equivalent: ignored",
-                );
             }
             let base = urp.at("base_map");
             let uv = UvTransform {
@@ -575,6 +579,22 @@ impl<'a> Assets<'a> {
     }
 }
 
+/// An emission color as the engine's emissive and its strength. The export
+/// keeps the color as authored; in a linear project an HDR color is linear
+/// light, and the engine's colors are display encoded
+/// (`docs/unity/IMPORT.md`), so it is encoded first. A gamma project's is
+/// encoded already.
+fn hdr_emission(c: [f64; 3], linear: bool) -> (trino_core::Color, trino_core::EmissiveStrength) {
+    trino_core::EmissiveStrength::split(c.map(|v| {
+        let v = v.max(0.0) as f32;
+        if linear {
+            trino_core::post::encode(v)
+        } else {
+            v
+        }
+    }))
+}
+
 fn pair(v: &Value, default: [f32; 2]) -> [f32; 2] {
     match v.floats() {
         Some(f) if f.len() == 2 => [f[0] as f32, f[1] as f32],
@@ -593,4 +613,33 @@ fn encode_png(img: &image::RgbaImage) -> Result<Vec<u8>, String> {
             .map_err(|e| e.to_string())?;
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trino_core::{Color, EmissiveStrength, post, surface};
+
+    #[test]
+    fn an_hdr_emission_keeps_its_light_past_white() {
+        // A linear project's (4, 1, 0.25): linear light, 1 = white.
+        let (c, s) = hdr_emission([4.0, 1.0, 0.25], true);
+        for (got, want) in surface::glow(c, s).into_iter().zip([4.0, 1.0, 0.25]) {
+            let light = post::decode(got);
+            assert!((light - want).abs() < 0.03 * want, "{light} for {want}");
+        }
+        // A gamma project's is display encoded already.
+        assert_eq!(
+            hdr_emission([2.0, 1.0, 0.0], false),
+            (Color::rgb(255, 128, 0), EmissiveStrength::new(2.0))
+        );
+        // White is white either way, at the plain strength; negatives are 0.
+        for linear in [true, false] {
+            assert_eq!(
+                hdr_emission([1.0, -1.0, 0.0], linear),
+                (Color::rgb(255, 0, 0), EmissiveStrength::ONE)
+            );
+        }
+        assert_eq!(hdr_emission([5000.0; 3], true).1, EmissiveStrength::MAX);
+    }
 }

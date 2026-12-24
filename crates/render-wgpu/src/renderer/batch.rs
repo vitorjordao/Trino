@@ -255,7 +255,8 @@ pub struct TriVertex {
     /// Per-pixel lighting inputs (the lit pipeline only; zero elsewhere):
     /// world position, world normal (zero = leave unlit), the unlit color
     /// (`SurfaceVert::base`), gloss 0..1, and the light set index plus 8 ×
-    /// the mask of the local lights that reach the draw.
+    /// the mask of the local lights that reach the draw plus 2048 × its
+    /// metal (0..=255: 19 bits, exact in an f32).
     pub world: [f32; 3],
     pub normal: [f32; 3],
     pub base: [f32; 4],

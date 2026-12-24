@@ -3507,6 +3507,7 @@ pub fn linear_light(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
                 albedo: lit::linear(gray),
                 emissive: Vec3::ZERO,
                 gloss: 0.0,
+                metal: 0.0,
             },
             &LinearScene {
                 linear: &light,

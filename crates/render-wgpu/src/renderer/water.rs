@@ -8,7 +8,7 @@
 
 use trino_core::render3d::{Camera3, Light};
 use trino_core::water::{MAX_RIPPLES, WaveSet};
-use trino_core::{Color, Water, WaterState};
+use trino_core::{Color, EmissiveStrength, Water, WaterState};
 
 /// Water sets per frame. A frame with more distinct surfaces draws the
 /// rest with the last set.
@@ -46,8 +46,9 @@ pub struct GpuWaterSet {
     /// The texture's scroll (u v): the GPU path adds it to the mesh's UVs
     /// (the CPU path's vertices already carry it).
     pub scroll: [f32; 4],
-    /// The draw's emissive (0..1): added to the lit color, under the
-    /// flowing layers.
+    /// The draw's emissive times its strength: added to the lit color,
+    /// under the flowing layers. w: where the result is cut, 1 (white)
+    /// unless the strength is not 1.
     pub emissive: [f32; 4],
 }
 
@@ -61,6 +62,7 @@ pub struct SetKey {
     pub gloss: u8,
     /// `ModelParams::emissive` (a glowing surface: lava).
     pub emissive: Color,
+    pub strength: EmissiveStrength,
     /// The detail layer's UV scale (0 = none).
     pub detail_scale: f32,
     pub camera: Camera3,
@@ -86,7 +88,12 @@ impl SetKey {
         let fwd = (self.camera.target - self.camera.eye).normalized();
         let eye = self.camera.eye;
         let (scroll, _) = self.water.scroll(self.state.time);
-        let e = self.emissive;
+        let e = trino_core::surface::glow(self.emissive, self.strength);
+        let cut = if self.strength == EmissiveStrength::ONE {
+            1.0
+        } else {
+            f32::MAX
+        };
         GpuWaterSet {
             dirs: [w.dir[0].x, w.dir[0].y, w.dir[1].x, w.dir[1].y],
             k_phase: [w.k[0], w.k[1], w.phase[0], w.phase[1]],
@@ -111,7 +118,7 @@ impl SetKey {
             eye: [eye.x, eye.y, eye.z, 0.0],
             fwd: [fwd.x, fwd.y, fwd.z, 0.0],
             scroll: [scroll.x, scroll.y, 0.0, 0.0],
-            emissive: [c(e.r), c(e.g), c(e.b), 0.0],
+            emissive: [e[0], e[1], e[2], cut],
         }
     }
 }
@@ -176,6 +183,7 @@ mod tests {
             state: WaterState::new(2.0, &[r], 4),
             gloss: 255,
             emissive: Color::rgb(255, 0, 51),
+            strength: EmissiveStrength::ONE,
             detail_scale: 2.0,
             camera: Camera3::default(),
             light: DEFAULT_LIGHT,
@@ -185,7 +193,14 @@ mod tests {
         assert_eq!(g.detail[0], 2.0);
         assert_eq!(g.detail[3], 1.0);
         assert_eq!(g.amp[3], 1.0);
-        assert_eq!(g.emissive, [1.0, 0.0, 0.2, 0.0]);
+        assert_eq!(g.emissive, [1.0, 0.0, 0.2, 1.0]);
+        let lava = SetKey {
+            strength: EmissiveStrength::new(4.0),
+            ..key
+        };
+        let e = lava.gpu().emissive;
+        assert_eq!(e[..2], [4.0, 0.0]);
+        assert!(e[3] > 100.0, "past white is not cut");
         let (b, _) = Water::DEFAULT.scroll(2.0);
         assert_eq!([g.scroll[0], g.scroll[1]], [b.x, b.y]);
         let (b, d) = Water::DEFAULT.scroll(2.0);

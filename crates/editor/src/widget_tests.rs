@@ -1056,6 +1056,8 @@ fn a_hand_written_material_keeps_its_detail_scale_and_gloss() {
             texture: "sprites/brick".into(),
             scale_log2: 200,
         }),
+        emissive_strength: 2.3,
+        metal: 99,
         ..MaterialDef::default()
     };
     let mut h = Harness::new_ui_state(

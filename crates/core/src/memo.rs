@@ -41,6 +41,8 @@ impl MemoKey {
     /// shadow draw beside the command and never changes the command.
     /// `layers` is excluded: the consoles draw the base texture alone
     /// ([`crate::Caps::surface_layers`] is false there, ADR 0047).
+    /// `emissive_strength` and `metal` are excluded for the reason `gloss`
+    /// is: the consoles draw neither (ADR 0065).
     /// `no_shadow_receive` is excluded: only the linear-light tier (PC, Web)
     /// reads it.
     /// `submesh` is keyed (a model's submeshes are different commands).

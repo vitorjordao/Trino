@@ -127,6 +127,15 @@ fn layer_relief(n: vec3<f32>, world: vec3<f32>, h: f32) -> vec3<f32> {
     return normalize(t);
 }
 
+// The ambient that keeps `amb` in proportion to the diffuse a metal has left:
+// what `layer_relief_gain` takes for a metal's light (`amb` without metal).
+fn metal_ambient(amb: f32, metal: f32) -> f32 {
+    if metal <= 0.0 {
+        return amb;
+    }
+    return amb / max(amb + (1.0 - amb) * (1.0 - metal), 1e-3);
+}
+
 // How much brighter the sun leaves the tilted normal `nr` than the flat
 // one `n` (the vertex color carries the flat one's diffuse): ambient `amb`
 // plus the diffuse share, as a ratio, kept within 0..2.

@@ -26,6 +26,7 @@ use crate::render::{
 };
 use crate::render3d::{Camera3, Fog, Light};
 use crate::shadow::{ShadowCast, ShadowPlane, ShadowSettings, ShadowTier};
+use crate::surface::EmissiveStrength;
 use crate::vis::VisVolume;
 
 /// An entity's tags: a static list (exported code) or a packed,
@@ -271,12 +272,32 @@ pub struct SceneNode {
 /// sided; bit 3 has a texture; bit 4 has a detail layer; bit 5 additive),
 /// `u8` gloss, `u8` filter (0 default, 1 point, 2 bilinear), `u8` detail
 /// scale, tint `rgba`, emissive `rgba`, `u32` texture, `u32` detail sprite.
+///
+/// The surface's metal and emissive strength (issue #186, ADR 0065) sit in
+/// bits that were always the same: the metal's high four bits over the
+/// filter's, its low four over the detail scale's, and the emissive's unused
+/// alpha is 255 less the strength's [`strength_code`]. A block without them
+/// has the bytes it had; a blob with them is a v13 one
+/// ([`TSCN_MATERIAL_VERSION`]), which a reader that knows only the old bits
+/// refuses.
 pub const SURFACE_RECORD_BYTES: usize = 20;
 
 /// Bytes of a node's surfaces block ([`SceneNode::surfaces`], TSCN v12): the
 /// number of surfaces (`u8`, 1 to [`crate::MAX_SUBMESHES`]), three reserved
 /// bytes, then that many [`SURFACE_RECORD_BYTES`] records (the rest zero).
 pub const NODE_SURFACES_BYTES: usize = 4 + crate::MAX_SUBMESHES * SURFACE_RECORD_BYTES;
+
+/// An emissive strength as the byte a baked scene stores: 0 for
+/// [`EmissiveStrength::ONE`], what the bytes held before there was one.
+/// Its own inverse ([`strength_of`]).
+pub const fn strength_code(s: EmissiveStrength) -> u8 {
+    s.0 ^ EmissiveStrength::ONE.0
+}
+
+/// The strength [`strength_code`] stored.
+pub const fn strength_of(code: u8) -> EmissiveStrength {
+    EmissiveStrength(code ^ EmissiveStrength::ONE.0)
+}
 
 /// A node's surfaces block from one surface per submesh (`const`: exported
 /// scenes build it in their statics). More than [`crate::MAX_SUBMESHES`]
@@ -308,19 +329,24 @@ pub const fn node_surfaces(surfaces: &[SubmeshSurface]) -> [u8; NODE_SURFACES_BY
             crate::render::TexFilter::Default => 0,
             crate::render::TexFilter::Point => 1,
             crate::render::TexFilter::Bilinear => 2,
-        };
+        } | (s.metal & 0xF0);
         let (detail, scale) = match s.detail {
             Some(d) => (d.sprite.0, d.scale_log2),
             None => (0, 0),
         };
-        b[at + 3] = scale;
+        b[at + 3] = (scale & 0x0F) | s.metal << 4;
         let tex = match s.texture {
             Some(t) => t.0,
             None => 0,
         };
         let words = [
             u32::from_le_bytes([s.tint.r, s.tint.g, s.tint.b, s.tint.a]),
-            u32::from_le_bytes([s.emissive.r, s.emissive.g, s.emissive.b, s.emissive.a]),
+            u32::from_le_bytes([
+                s.emissive.r,
+                s.emissive.g,
+                s.emissive.b,
+                255 - strength_code(s.emissive_strength),
+            ]),
             tex,
             detail,
         ];
@@ -337,6 +363,12 @@ pub const fn node_surfaces(surfaces: &[SubmeshSurface]) -> [u8; NODE_SURFACES_BY
         i += 1;
     }
     b
+}
+
+/// Whether a draw has what a v13 scene is written for: an emissive strength
+/// or a metal ([`TSCN_MATERIAL_VERSION`]).
+pub fn has_material(strength: EmissiveStrength, metal: u8) -> bool {
+    strength != EmissiveStrength::ONE || metal != 0
 }
 
 /// How many surfaces a block holds (`None` for a block that says none, or
@@ -368,7 +400,12 @@ impl SubmeshSurfaces {
             let flags = block[at];
             *slot = SubmeshSurface {
                 tint: rd_rgba(block, at + 4),
-                emissive: rd_rgba(block, at + 8),
+                emissive: Color {
+                    a: 255,
+                    ..rd_rgba(block, at + 8)
+                },
+                emissive_strength: strength_of(255 - block[at + 11]),
+                metal: (block[at + 2] & 0xF0) | block[at + 3] >> 4,
                 shading: match flags & 3 {
                     1 => Shading::Flat,
                     2 => Shading::Unlit,
@@ -377,7 +414,7 @@ impl SubmeshSurfaces {
                 double_sided: flags & 4 != 0,
                 texture: (flags & 8 != 0).then(|| crate::render::SpriteId(rd_u32(block, at + 12))),
                 gloss: block[at + 1],
-                filter: match block[at + 2] {
+                filter: match block[at + 2] & 0x0F {
                     1 => crate::render::TexFilter::Point,
                     2 => crate::render::TexFilter::Bilinear,
                     _ => crate::render::TexFilter::Default,
@@ -385,7 +422,7 @@ impl SubmeshSurfaces {
                 detail: (flags & 16 != 0).then(|| {
                     crate::render::DetailTexture::new(
                         crate::render::SpriteId(rd_u32(block, at + 16)),
-                        block[at + 3],
+                        block[at + 3] & 0x0F,
                     )
                 }),
                 blend: if flags & 32 != 0 {
@@ -655,7 +692,8 @@ impl SceneNode {
 ///   water (v4, flag bit6): f32 flow_speed x y, f32 detail_flow x y,
 ///   f32 wave_amplitude, f32 wave_frequency, f32 ripple_responsiveness
 ///   shadow (v5): u8 cast (0 none, 1 blob, 2 mesh, 3 auto), u8 receiver,
-///   u16 reserved, f32 blob radius, receiver top f32*3 center and f32*2
+///   u8 emissive strength ([`strength_code`]) and u8 metal (v13, issue #186;
+///   both were reserved, so older files read 1 and 0), f32 blob radius, receiver top f32*3 center and f32*2
 ///   half sizes (x, z)
 ///   glow (v6, flag bit7): u32 sprite, f32 radius, color rgba, u8 mode
 ///   (0 baked, 1 always), u8 reserved*3
@@ -709,6 +747,7 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// | turned boxes, no props | v10 ([`TSCN_VERSION`]) |
 /// | props (with or without turned boxes) | v11 ([`TSCN_PROPS_VERSION`]) |
 /// | nodes with a surface per submesh (with or without the rest) | v12 ([`TSCN_SURFACES_VERSION`]) |
+/// | an emissive strength or a metal on some draw (with or without the rest) | v13 ([`TSCN_MATERIAL_VERSION`]) |
 ///
 /// A v11 file with no turned box has a v9-shaped physics section (reserved
 /// field 0, no turn table): v11 is v10's layout, not a promise of turns.
@@ -723,7 +762,13 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// look at it: a damaged pointer or section answers no surfaces, and
 /// [`BakedScene::validate_surfaces`] says what is wrong.
 ///
-/// Readers take v8 to v12; an older reader refuses what is above its version.
+/// v13 (issue #186, ADR 0065): some draw has an emissive strength or a metal
+/// ([`has_material`]). The layout is v12's, both pointers there (length 0
+/// for the section the scene has not). The version says that the bytes these
+/// fields share with older ones hold them: a v12 reader would take a
+/// surface's metal for its filter and detail scale.
+///
+/// Readers take v8 to v13; an older reader refuses what is above its version.
 pub const TSCN_VERSION: u16 = 10;
 /// The version of a scene with no turned box and no props (see
 /// [`TSCN_VERSION`]).
@@ -733,6 +778,9 @@ pub const TSCN_PROPS_VERSION: u16 = 11;
 /// The version of a scene with a surface per submesh on some node (see
 /// [`TSCN_VERSION`]).
 pub const TSCN_SURFACES_VERSION: u16 = 12;
+/// The version of a scene where some draw has an emissive strength or a metal
+/// (see [`TSCN_VERSION`]).
+pub const TSCN_MATERIAL_VERSION: u16 = 13;
 pub const TSCN_HEADER: usize = 12;
 pub const TSCN_ENV_BYTES: usize = TSCN_ENV_V8_BYTES + TSCN_ENV_PHYSICS_BYTES;
 /// The environment of a v11 blob: a v10 one and the props section's pointer.
@@ -892,10 +940,10 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
     // The migration (ADR 0005 §3): a v9 blob is a v10 one without turned
     // boxes (its section's reserved field is 0), a v8 blob is a v9 one
     // without the physics section's pointer, a v10 one is a v11 without
-    // the props section's, and a v11 one is a v12 without the surfaces
-    // section's.
+    // the props section's, a v11 one is a v12 without the surfaces
+    // section's, and a v12 one is a v13 whose materials are the defaults.
     let env = match version {
-        TSCN_SURFACES_VERSION => TSCN_ENV_V12_BYTES,
+        TSCN_SURFACES_VERSION | TSCN_MATERIAL_VERSION => TSCN_ENV_V12_BYTES,
         TSCN_PROPS_VERSION => TSCN_ENV_V11_BYTES,
         TSCN_VERSION | TSCN_BASE_VERSION => TSCN_ENV_BYTES,
         8 => TSCN_ENV_V8_BYTES,
@@ -1180,7 +1228,7 @@ impl BakedScene {
         }
     }
 
-    /// The blob's format version (8 to 12: the writer picks the lowest that
+    /// The blob's format version (8 to 13: the writer picks the lowest that
     /// holds the scene, see [`TSCN_VERSION`]).
     pub fn version(&self) -> u16 {
         u16::from_le_bytes([self.bytes[4], self.bytes[5]])
@@ -1375,6 +1423,8 @@ impl BakedScene {
                     ripple_responsiveness: rd_f32(d, w + 24),
                 }
             }),
+            emissive_strength: strength_of(d[at + SHADOW_AT + 2]),
+            metal: d[at + SHADOW_AT + 3],
             shadow: {
                 let s = at + SHADOW_AT;
                 let radius = rd_f32(d, s + 4);

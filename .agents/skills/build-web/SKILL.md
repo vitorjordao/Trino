@@ -138,6 +138,13 @@ zones need `TIMESTAMP_QUERY`: none on WebGL2.
   panics creating the pipeline (`fs_post` at 104 bytes, Bongo-Kart #181). Pad it, and
   let the shader's layout test check `size % 16 == 0` (`post.rs::the_uniforms_match_
   the_shader_layout`). Run `cargo xtask test web` for any shader struct change.
+- **Chrome refuses WGSL that naga accepts.** `a | b << c`, `a & b != 0u` and `a && b || c` need
+  parentheses in the grammar; naga reads them anyway, so every native test, WebGL2 and Firefox pass while
+  WebGPU in Chrome drops the whole module and draws black. The self-test still says `PASS`
+  (probes are skipped there): only the goldens fail, and the reason is in
+  `target/web-test/chromium-webgpu/console.log` (`Error while parsing WGSL`).
+  `crates/render-wgpu/tests/wgsl_grammar.rs` finds the mix natively, in the
+  `.wgsl` files and in the shaders written inside `.rs`.
 - **WebGL2 depth:** naga's GLSL can't `textureLoad` a `texture_depth_2d`, and wgpu's GL
   backend leaves a depth texture's filter incomplete (a fetch reads 0). Shaders that read
   depth go through `depth_as_float` (unfilterable float binding + a nearest sampler at

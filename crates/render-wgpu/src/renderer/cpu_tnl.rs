@@ -19,7 +19,7 @@ use trino_core::render3d::{
     MeshLayout, ScreenTri, SurfaceScratch, TnlContext, TnlScratch, TnlStats, tessellate_surface,
     tessellate_with,
 };
-use trino_core::{Color, Mat34, Mesh, ModelParams, trace};
+use trino_core::{Color, EmissiveStrength, Mat34, Mesh, ModelParams, Shading, surface, trace};
 
 use super::batch::TexKey;
 use super::{LinearTri, NO_SURFACE, SurfTri};
@@ -38,6 +38,7 @@ pub enum JobKind {
         set: u32,
         mask: u32,
         gloss: f32,
+        metal: u8,
         linear: Option<LinearTri>,
     },
     /// A water surface: per pixel (`tessellate_surface`) or per vertex.
@@ -68,6 +69,10 @@ pub struct CpuJob {
     pub painted: bool,
 }
 
+/// What the emissive of a triangle's draw adds to each corner's color when
+/// its strength is not 1 (RGB, 1 = white; `trino_core::surface::glow`): the
+/// core's colors are bytes and stop at white.
+pub type TriGlow = [[f32; 3]; 3];
 /// The weights a triangle's corners give its draw's surface layers.
 pub type TriPaint = [[u8; 4]; 3];
 /// A triangle of a draw whose vertices weigh nothing.
@@ -98,6 +103,9 @@ impl Scratch {
 pub struct ChunkOut {
     pub tris: Vec<ScreenTri>,
     pub surf: Vec<Option<SurfTri>>,
+    /// Per triangle, its glow (parallel to `tris`, only as long as the last
+    /// job with one needs).
+    pub glow: Vec<TriGlow>,
     /// Per triangle, the layer weights at its corners (RGB; parallel to
     /// `tris`, only as long as the last painted job needs).
     pub paint: Vec<TriPaint>,
@@ -187,6 +195,11 @@ fn run_chunk(
         let before = out.tris.len();
         let t0 = web_time::Instant::now();
         let stats = run_job(meshes, ctxs, poses, cache, job, scratch, &mut out);
+        if out.glow.len() > before {
+            // A draw out of the fog has one glow for all its triangles.
+            let one = out.glow[before];
+            out.glow.resize(out.tris.len(), one);
+        }
         out.ns
             .push(t0.elapsed().as_nanos().min(u64::MAX as u128) as u64);
         out.per_job.push(((out.tris.len() - before) as u32, stats));
@@ -215,7 +228,7 @@ fn run_job(
         .with_submesh(job.params.submesh)
         .with_poses(poses)
         .with_pose_cache(cache);
-    let ctx = &ctxs[job.ctx as usize];
+    let mut ctx = &ctxs[job.ctx as usize];
     // A painted job: its colors as weights first (the unlit color of each
     // vertex of the stream, under a white tint), then the same stream drawn
     // from a white mesh. The colors decide neither culling nor splitting
@@ -246,6 +259,27 @@ fn run_job(
     } else {
         mesh
     };
+    let water = matches!(job.kind, JobKind::Water { .. });
+    // A metal keeps part of the light's diffuse (its highlights are the lit
+    // pipeline's).
+    let dimmed;
+    if params.metal > 0 && params.shading != Shading::Unlit && !water {
+        dimmed = ctx.with_diffuse(surface::diffuse(params.metal));
+        ctx = &dimmed;
+    }
+    // (Water sets carry their own emissive, a linear draw its strength.)
+    let linear = matches!(
+        job.kind,
+        JobKind::Lit {
+            linear: Some(_),
+            ..
+        }
+    );
+    let glows = glows(&params) && !water && !linear;
+    if glows {
+        push_glow(ctx, &mut scratch.tnl, &mesh, job, out);
+        params.emissive = Color::BLACK;
+    }
     let ChunkOut { tris, surf, .. } = out;
     let mut surface = |tri: ScreenTri, v: &[trino_core::render3d::SurfaceVert; 3], s: SurfTri| {
         tris.push(tri);
@@ -267,11 +301,13 @@ fn run_job(
             set,
             mask,
             gloss,
+            metal,
             linear,
         } => {
             let s = SurfTri {
                 v: [NO_SURFACE; 3],
                 gloss,
+                metal,
                 set,
                 mask,
                 water: false,
@@ -294,6 +330,7 @@ fn run_job(
             let s = SurfTri {
                 v: [NO_SURFACE; 3],
                 gloss,
+                metal: 0,
                 set,
                 mask: 0,
                 water: true,
@@ -321,6 +358,52 @@ fn run_job(
         }
         JobKind::Ready(_) => unreachable!(),
     }
+}
+
+/// Does the emissive of a draw go past the T&L's vertex colors?
+pub fn glows(params: &ModelParams) -> bool {
+    let e = params.emissive;
+    params.emissive_strength != EmissiveStrength::ONE && (e.r | e.g | e.b) != 0
+}
+
+/// The glow of each triangle `job` is about to add to `out`: its emissive
+/// times its strength, dimmed by the fog.
+///
+/// With fog, how much of a light each corner lets through comes from the same
+/// T&L: the mesh drawn black under a white emissive in a fog that fades to
+/// black. Colors decide neither culling nor splitting, so the triangles are
+/// the ones the job then emits, and a corner made by a split gets the mix
+/// its color gets.
+fn push_glow(
+    ctx: &TnlContext,
+    scratch: &mut TnlScratch,
+    mesh: &Mesh,
+    job: &CpuJob,
+    out: &mut ChunkOut,
+) {
+    let p = &job.params;
+    let glow = surface::glow(p.emissive, p.emissive_strength);
+    out.glow.resize(out.tris.len(), [[0.0; 3]; 3]);
+    if !ctx.light().fog.enabled() {
+        // One value for them all: `run_chunk` extends the list to the job's
+        // triangles once they are counted.
+        out.glow.push([glow; 3]);
+        return;
+    }
+    let through = ModelParams {
+        tint: Color::rgba(0, 0, 0, p.tint.a),
+        emissive: Color::WHITE,
+        ..*p
+    };
+    let list = &mut out.glow;
+    tessellate_with(
+        &ctx.with_black_fog(),
+        scratch,
+        mesh,
+        &job.matrix,
+        &through,
+        &mut |tri| list.push(tri.colors.map(|c| glow.map(|g| g * (c.r as f32 / 255.0)))),
+    );
 }
 
 #[cfg(test)]

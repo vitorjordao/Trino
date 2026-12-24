@@ -20,7 +20,15 @@ fn vs_mesh_linear(v: MeshIn, inst: InstIn) -> LinOut {
     // the light mask at 19, whether it receives at 27; as `glow` wants them.
     let bits = ((flags >> 16u) & 7u) | (((flags >> 28u) & 3u) << 3u)
         | (((flags >> 19u) & 255u) << 5u) | (((flags >> 27u) & 1u) << 13u);
-    out.glow = vec4<f32>(vec3<f32>(unpack(inst.misc.y).rgb) / 255.0, f32(bits));
+    // The metal is the first palette color's spare byte.
+    let metal = inst.palette.x >> 24u;
+    let e = unpack(inst.misc.y);
+    out.glow = vec4<f32>(
+        // Strength first, then the decode (`trino_core::lit::emission`): the
+        // light the base tier's emissive gives.
+        lin_decode(vec3<f32>(e.rgb) / 255.0 * (f32(e.a) / f32(STRENGTH_ONE))),
+        f32(bits | (metal << 14u)),
+    );
     out.weights = m.out.weights;
     return out;
 }

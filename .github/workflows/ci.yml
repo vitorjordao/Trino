@@ -11,18 +11,25 @@ env:
   # `target/` with an older run's baked folder and bake record (issue #224).
   TRINO_BAKE: full
 
+# `vars.USE_SELF_HOSTED` = 'true' sends lint, hot-reload and n64 to the
+# maintainer's ephemeral runners (one job per container, in a VM); anything
+# else, and every fork's PR, stays on GitHub's. Their image has the apt
+# packages and their own compiler cache, so those steps are skipped there
+# (the `ci` skill, Self-hosted runners).
 jobs:
   lint:
     name: Lint (fmt + clippy + dep graph)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.USE_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'trino-std' || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
       # clippy compiles cpal (ALSA) and apps/pc (gilrs/libudev) even though lint never plays audio.
       - name: Install Linux system deps
+        if: runner.environment != 'self-hosted'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
@@ -386,20 +393,22 @@ jobs:
 
   hot-reload:
     name: Hot reload E2E
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.USE_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'trino-std' || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
       # xtask's dev-deps pull the PC backend (cpal -> ALSA headers).
       - name: Install Linux system deps
+        if: runner.environment != 'self-hosted'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       # Builds the game dylib twice and swaps them under a live state.
       - run: cargo test -p xtask --test hot_reload -- --ignored
 
   n64:
     name: N64 ROM (libdragon container)
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.USE_SELF_HOSTED == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'trino-dind' || 'ubuntu-24.04' }}
     # The console nightly is pinned (ADR 0002): from nightly-2026-11-19 on
     # (LLVM 23.1.6) rustc emits no 64-bit instruction for the o32 target, and
     # the football template's match went from 31 to 36 ms a frame (budget 33.3).
@@ -415,10 +424,12 @@ jobs:
           components: rust-src
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        if: runner.environment != 'self-hosted'
       # The toolchain image compiles libdragon from a pinned commit (~10 min);
       # cache the built image keyed on the Dockerfile.
       - name: Cache toolchain image
         id: image-cache
+        if: runner.environment != 'self-hosted'
         uses: actions/cache@v4
         with:
           path: ~/trino-n64.tar
@@ -426,10 +437,22 @@ jobs:
       - name: Load cached toolchain image
         if: steps.image-cache.outputs.cache-hit == 'true'
         run: docker load -i ~/trino-n64.tar
+      # The self-hosted runner arrives with both images built from main. A
+      # change to a Dockerfile must not be tested on them: rebuild.
+      - name: Check the runner's images against docker/ (self-hosted)
+        if: runner.environment == 'self-hosted'
+        run: |
+          have=$(cat /opt/trino-images/contexts.sha256 || true)
+          want=$(cd docker && find n64 ares -type f -exec sha256sum {} + | LC_ALL=C sort -k2 | sha256sum | cut -d' ' -f1)
+          if [ "$have" != "$want" ]; then
+            echo "docker/ differs from the runner's images: rebuilding"
+            docker image rm -f trino-n64 trino-ares || true
+            cargo xtask emulators setup ares
+          fi
       - name: Build ROM
         run: cargo xtask build n64
       - name: Save toolchain image
-        if: steps.image-cache.outputs.cache-hit != 'true'
+        if: runner.environment != 'self-hosted' && steps.image-cache.outputs.cache-hit != 'true'
         run: docker save trino-n64 -o ~/trino-n64.tar
       - name: ROM produced
         run: ls -l target/n64/trino.z64
@@ -439,6 +462,7 @@ jobs:
       # (tests/golden/n64/showcase.png) pixel for pixel.
       - name: Cache ares image
         id: ares-cache
+        if: runner.environment != 'self-hosted'
         uses: actions/cache@v4
         with:
           path: ~/trino-ares.tar
@@ -447,10 +471,10 @@ jobs:
         if: steps.ares-cache.outputs.cache-hit == 'true'
         run: docker load -i ~/trino-ares.tar
       - name: Build ares image
-        if: steps.ares-cache.outputs.cache-hit != 'true'
+        if: runner.environment != 'self-hosted' && steps.ares-cache.outputs.cache-hit != 'true'
         run: cargo xtask emulators setup ares
       - name: Save ares image
-        if: steps.ares-cache.outputs.cache-hit != 'true'
+        if: runner.environment != 'self-hosted' && steps.ares-cache.outputs.cache-hit != 'true'
         run: docker save trino-ares -o ~/trino-ares.tar
       # Both hardware tiers (issue #54): one ROM booted with the Expansion
       # Pak (8 MB, the expanded tier's data) and without (4 MB, the base

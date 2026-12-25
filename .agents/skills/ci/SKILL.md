@@ -83,6 +83,29 @@ write the notes file in the same PR.
 - **Azahar's runtime libraries** are listed in the `n3ds-emulator` job. Missing
   `libharfbuzz0b` or `libfribidi0` makes the AppImage exit at once, with no log.
 
+## Self-hosted runners (lint, hot-reload, n64)
+
+The repository variable `USE_SELF_HOSTED` = `true` sends `lint` and `hot-reload` to the
+label `trino-std` and `n64` to `trino-dind`: the maintainer's PC, a VM with one container
+per job (JIT config, destroyed after it), egress through an allowlisting proxy. Delete the
+variable and everything is back on GitHub's runners. A fork's PR never takes them, but
+that `if` lives in a file the PR can edit: what protects the machine is the isolation and
+*Settings › Actions › Require approval for all external contributors*.
+
+- **Turn the variable off before the PC goes offline:** a job sent to a label nobody
+  serves waits up to 24 h, it does not fall back.
+- **Condition steps on `runner.environment`,** not on `env.X`: a step's `if` does not see
+  the container's own variables. There is no `sudo` there; the image holds the apt
+  packages, so a package added to one of these jobs is also added to the image.
+- **No `rust-cache` there:** the link to GitHub's cache is slow (~335 KB/s measured).
+  Crates come from a read-only seed and compiled objects from a read-only `sccache`. A
+  timer in the VM writes both, building `main` only. Never give a runner the write
+  credential: in a public repo any PR can ask for that runner's label.
+- **`trino-n64` and `trino-ares` come prebuilt from `main`;** the job compares the hash of
+  `docker/{n64,ares}` with theirs and rebuilds when a PR changes a Dockerfile.
+- **What waits longest is not what runs longest** (2026-12-25, 25 runs): these jobs ran
+  3–9 min and waited a median of 5–18, up to 59. macOS and Windows stay on GitHub.
+
 ## Replicate a job locally before pushing
 
 A CI change is unverified until the job ran somewhere like CI. Build a throwaway

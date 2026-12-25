@@ -37,12 +37,14 @@ fn platform_defaults_report_no_services() {
     assert_eq!(p.cursor(), trino_core::CursorMode::Normal);
     p.set_cursor(trino_core::CursorMode::Locked);
     assert_eq!(p.cursor(), trino_core::CursorMode::Normal);
-    assert!(!trino_core::Caps::N64.cursor_control);
-    assert!(!trino_core::Caps::N64_EXPANDED.cursor_control);
-    assert!(!trino_core::Caps::N3DS.cursor_control);
-    assert!(!trino_core::Caps::N3DS_NEW.cursor_control);
-    assert!(trino_core::Caps::PC.cursor_control);
-    assert!(trino_core::Caps::WEB.cursor_control);
+    const {
+        assert!(!trino_core::Caps::N64.cursor_control);
+        assert!(!trino_core::Caps::N64_EXPANDED.cursor_control);
+        assert!(!trino_core::Caps::N3DS.cursor_control);
+        assert!(!trino_core::Caps::N3DS_NEW.cursor_control);
+        assert!(trino_core::Caps::PC.cursor_control);
+        assert!(trino_core::Caps::WEB.cursor_control);
+    }
     assert!(!p.has_touch_screen() && !p.is_mobile());
     // It knows no more of the frame than its `dt` (issue #245).
     assert_eq!(p.frame_seconds(0.1), 0.1);

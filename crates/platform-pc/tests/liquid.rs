@@ -1497,8 +1497,9 @@ fn a_crest_is_drawn_and_lit_where_the_piece_at_rest_is_not() {
         })
         .unwrap();
     assert!(l.swell(time).sample(0.0, 0.0).0 > 1.8);
-    // Down to 1.7 m: the crest is at 2, the sphere at rest ends at 1.6.
-    let lamp = LocalLight::point(Vec3::new(0.0, 2.7, -3.2), Color::WHITE, 1.0);
+    // Down to 2.5 m: the crest is at 2.9, the sphere at rest ends at 1.6, and
+    // at 2.3 with the waves' height shrunk as the piece is.
+    let lamp = LocalLight::point(Vec3::new(0.0, 3.3, -3.2), Color::WHITE, 0.8);
     // (The piece is flat: how thin it is changes nothing but the axes.)
     for (hw, thin) in [(true, 0.35), (false, 0.35), (true, 0.05), (false, 0.05)] {
         r.set_hw_tnl(hw);

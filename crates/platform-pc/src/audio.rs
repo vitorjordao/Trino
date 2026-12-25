@@ -817,6 +817,11 @@ struct Shared {
 }
 
 impl Shared {
+    fn new_id(&mut self) -> u32 {
+        self.next_id = self.next_id.wrapping_add(1).max(1);
+        self.next_id
+    }
+
     fn push(
         &mut self,
         playable: Playable,
@@ -825,15 +830,15 @@ impl Shared {
         bus: Bus,
         gains: (f32, f32),
     ) -> &mut Voice {
-        self.next_id = self.next_id.wrapping_add(1).max(1);
+        let id = self.new_id();
         let Playable {
             source,
             length,
             channels,
             clip,
         } = playable;
-        let mut v = Voice::new(self.next_id, source, looped, kind, bus, gains, length)
-            .with_channels(channels);
+        let mut v =
+            Voice::new(id, source, looped, kind, bus, gains, length).with_channels(channels);
         v.clip = Some(clip);
         self.mixer.voices.push(v);
         self.mixer.voices.last_mut().expect("just pushed")
@@ -1427,6 +1432,11 @@ impl Audio for PcAudio {
         looped: bool,
     ) -> Option<VoiceId> {
         let clip = self.sounds.get(&sound.0)?.clone();
+        // As `play_sound_with`: only a loop waits for a device. A voice that
+        // is over, not a refusal: a `VoicePool` would stop a loop for it.
+        if !looped && !self.pulled() {
+            return self.with_mixer(|s| VoiceId(s.new_id()));
+        }
         if self.with_mixer(|s| s.mixer.voices.len())? >= MAX_VOICES {
             return None;
         }

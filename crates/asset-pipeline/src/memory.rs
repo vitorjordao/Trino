@@ -471,7 +471,10 @@ fn sound_resident(
         Platform::N3ds => frames * 2,
         // A PC or Web stream keeps its encoded file; estimate it as 16-bit.
         _ if settings.stream => frames * 2 * channels,
-        _ => frames * crate::audio::OUTPUT_RATE as u64 / rate as u64 * 4 * channels,
+        _ => {
+            let each = crate::audio::decoded_bytes(platform) as u64;
+            frames * crate::audio::OUTPUT_RATE as u64 / rate as u64 * each * channels
+        }
     })
 }
 

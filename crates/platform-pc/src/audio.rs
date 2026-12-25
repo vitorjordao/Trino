@@ -64,7 +64,38 @@ pub mod mixer {
     /// A voice's samples: in memory, or a stream's ring.
     pub enum Source {
         Pcm(Arc<Vec<f32>>),
+        /// 16-bit samples and what one unit is worth (a decoded clip,
+        /// [`super::ClipDecoder`]).
+        Pcm16(Arc<Vec<i16>>, f32),
         Stream(Arc<Ring>),
+    }
+
+    impl Source {
+        /// Samples in memory (every channel counted); `None` for a stream.
+        fn len(&self) -> Option<usize> {
+            match self {
+                Source::Pcm(d) => Some(d.len()),
+                Source::Pcm16(d, _) => Some(d.len()),
+                Source::Stream(_) => None,
+            }
+        }
+    }
+
+    /// A sample as the mixer adds it, before its clip's scale.
+    trait Sample: Copy {
+        fn value(self) -> f32;
+    }
+
+    impl Sample for f32 {
+        fn value(self) -> f32 {
+            self
+        }
+    }
+
+    impl Sample for i16 {
+        fn value(self) -> f32 {
+            self as f32
+        }
     }
 
     /// A gain that glides to a target over a number of output frames
@@ -183,7 +214,7 @@ pub mod mixer {
         ) -> Voice {
             let channels = match &source {
                 Source::Stream(r) => r.channels(),
-                Source::Pcm(_) => 1,
+                Source::Pcm(_) | Source::Pcm16(..) => 1,
             };
             Voice {
                 id,
@@ -210,19 +241,16 @@ pub mod mixer {
         /// The same voice over `channels` interleaved channels in memory (a
         /// stream's come from its ring).
         pub fn with_channels(mut self, channels: usize) -> Voice {
-            if let Source::Pcm(d) = &self.source {
+            if let Some(n) = self.source.len() {
                 self.channels = channels.max(1);
-                self.length = Some((d.len() / self.channels) as u64);
+                self.length = Some((n / self.channels) as u64);
             }
             self
         }
 
         /// Frames of samples in memory (0 for a stream).
         fn frames(&self) -> usize {
-            match &self.source {
-                Source::Pcm(d) => d.len() / self.channels,
-                Source::Stream(_) => 0,
-            }
+            self.source.len().unwrap_or(0) / self.channels
         }
 
         fn over(&self) -> bool {
@@ -230,7 +258,9 @@ pub mod mixer {
                 return true;
             }
             match &self.source {
-                Source::Pcm(_) => !self.looped && self.pos >= self.frames() as f64,
+                Source::Pcm(_) | Source::Pcm16(..) => {
+                    !self.looped && self.pos >= self.frames() as f64
+                }
                 Source::Stream(r) => r.done(),
             }
         }
@@ -238,7 +268,7 @@ pub mod mixer {
         /// Output frames into the track (a loop wraps).
         pub fn at(&self) -> u64 {
             let at = match &self.source {
-                Source::Pcm(_) => self.pos as u64,
+                Source::Pcm(_) | Source::Pcm16(..) => self.pos as u64,
                 Source::Stream(_) => self.played,
             };
             match self.length {
@@ -269,12 +299,12 @@ pub mod mixer {
         /// started a little late, in step with the one it replaces).
         pub fn skip(&mut self, frames: u64, scratch: &mut Vec<f32>) {
             match &self.source {
-                Source::Pcm(d) if !d.is_empty() => {
+                Source::Pcm(_) | Source::Pcm16(..) if self.frames() > 0 => {
                     let len = self.frames() as f64;
                     let to = self.pos + frames as f64;
                     self.pos = if self.looped { to % len } else { to.min(len) };
                 }
-                Source::Pcm(_) => {}
+                Source::Pcm(_) | Source::Pcm16(..) => {}
                 Source::Stream(ring) => {
                     let mut left = frames as usize * self.channels;
                     scratch.resize(4096, 0.0);
@@ -309,91 +339,22 @@ pub mod mixer {
                 }
             };
             match &self.source {
-                Source::Pcm(data) if self.channels == 2 => {
-                    let data = data.as_chunks::<2>().0;
-                    let len = data.len();
-                    let step = self.rate as f64;
-                    let mut pos = self.pos;
-                    for (i, frame) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-                        if pos >= len as f64 {
-                            if self.looped && len > 0 {
-                                pos %= len as f64;
-                            } else {
-                                break;
-                            }
-                        }
-                        let at = pos as usize;
-                        let frac = (pos - at as f64) as f32;
-                        let [mut l, mut r] = data[at];
-                        // Pitch 1 reads whole frames: nothing to blend.
-                        if frac != 0.0 {
-                            let b = match data.get(at + 1) {
-                                Some(&b) => b,
-                                None if self.looped => data[0],
-                                None => [l, r],
-                            };
-                            l += (b[0] - l) * frac;
-                            r += (b[1] - r) * frac;
-                        }
-                        let k = gain(i);
-                        frame[0] += l * gl * k;
-                        frame[1] += r * gr * k;
-                        pos += step;
-                    }
-                    self.pos = pos;
+                Source::Pcm(data) => {
+                    self.pos = if self.channels == 2 {
+                        self.read_stereo(data, out, (gl, gr), gain)
+                    } else {
+                        self.read_mono(data, out, (gl, gr), ramp, gain)
+                    };
                     (0, false)
                 }
-                Source::Pcm(data) => {
-                    let len = data.len();
-                    if self.rate == 1.0 && self.pos.fract() == 0.0 {
-                        // Pitch 1: one sample per frame, as before #175.
-                        let mut cursor = self.pos as usize;
-                        for (i, frame) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-                            if cursor >= len {
-                                if self.looped && len > 0 {
-                                    cursor = 0;
-                                } else {
-                                    break;
-                                }
-                            }
-                            let s = data[cursor];
-                            if ramp {
-                                let k = gain(i);
-                                frame[0] += s * gl * k;
-                                frame[1] += s * gr * k;
-                            } else {
-                                frame[0] += s * gl;
-                                frame[1] += s * gr;
-                            }
-                            cursor += 1;
-                        }
-                        self.pos = cursor as f64;
+                Source::Pcm16(data, scale) => {
+                    // The clip's scale goes with its gains, once a buffer.
+                    let gains = (gl * scale, gr * scale);
+                    self.pos = if self.channels == 2 {
+                        self.read_stereo(data, out, gains, gain)
                     } else {
-                        let step = self.rate as f64;
-                        let mut pos = self.pos;
-                        for (i, frame) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-                            if pos >= len as f64 {
-                                if self.looped && len > 0 {
-                                    pos %= len as f64;
-                                } else {
-                                    break;
-                                }
-                            }
-                            let at = pos as usize;
-                            let frac = (pos - at as f64) as f32;
-                            let a = data[at];
-                            let b = match data.get(at + 1) {
-                                Some(&b) => b,
-                                None if self.looped => data[0],
-                                None => a,
-                            };
-                            let s = (a + (b - a) * frac) * gain(i);
-                            frame[0] += s * gl;
-                            frame[1] += s * gr;
-                            pos += step;
-                        }
-                        self.pos = pos;
-                    }
+                        self.read_mono(data, out, gains, ramp, gain)
+                    };
                     (0, false)
                 }
                 Source::Stream(ring) => {
@@ -420,6 +381,108 @@ pub mod mixer {
                     let under = n < frames && !ring.finished();
                     (n as u64, under)
                 }
+            }
+        }
+
+        /// Mix interleaved stereo samples in memory; where it stopped.
+        fn read_stereo<S: Sample>(
+            &self,
+            data: &[S],
+            out: &mut [f32],
+            (gl, gr): (f32, f32),
+            gain: impl Fn(usize) -> f32,
+        ) -> f64 {
+            let data = data.as_chunks::<2>().0;
+            let len = data.len();
+            let step = self.rate as f64;
+            let mut pos = self.pos;
+            for (i, frame) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                if pos >= len as f64 {
+                    if self.looped && len > 0 {
+                        pos %= len as f64;
+                    } else {
+                        break;
+                    }
+                }
+                let at = pos as usize;
+                let frac = (pos - at as f64) as f32;
+                let [mut l, mut r] = data[at].map(S::value);
+                // Pitch 1 reads whole frames: nothing to blend.
+                if frac != 0.0 {
+                    let b = match data.get(at + 1) {
+                        Some(b) => b.map(S::value),
+                        None if self.looped => data[0].map(S::value),
+                        None => [l, r],
+                    };
+                    l += (b[0] - l) * frac;
+                    r += (b[1] - r) * frac;
+                }
+                let k = gain(i);
+                frame[0] += l * gl * k;
+                frame[1] += r * gr * k;
+                pos += step;
+            }
+            pos
+        }
+
+        /// Mix mono samples in memory; where it stopped.
+        fn read_mono<S: Sample>(
+            &self,
+            data: &[S],
+            out: &mut [f32],
+            (gl, gr): (f32, f32),
+            ramp: bool,
+            gain: impl Fn(usize) -> f32,
+        ) -> f64 {
+            let len = data.len();
+            if self.rate == 1.0 && self.pos.fract() == 0.0 {
+                // Pitch 1: one sample per frame, as before #175.
+                let mut cursor = self.pos as usize;
+                for (i, frame) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                    if cursor >= len {
+                        if self.looped && len > 0 {
+                            cursor = 0;
+                        } else {
+                            break;
+                        }
+                    }
+                    let s = data[cursor].value();
+                    if ramp {
+                        let k = gain(i);
+                        frame[0] += s * gl * k;
+                        frame[1] += s * gr * k;
+                    } else {
+                        frame[0] += s * gl;
+                        frame[1] += s * gr;
+                    }
+                    cursor += 1;
+                }
+                cursor as f64
+            } else {
+                let step = self.rate as f64;
+                let mut pos = self.pos;
+                for (i, frame) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                    if pos >= len as f64 {
+                        if self.looped && len > 0 {
+                            pos %= len as f64;
+                        } else {
+                            break;
+                        }
+                    }
+                    let at = pos as usize;
+                    let frac = (pos - at as f64) as f32;
+                    let a = data[at].value();
+                    let b = match data.get(at + 1) {
+                        Some(b) => b.value(),
+                        None if self.looped => data[0].value(),
+                        None => a,
+                    };
+                    let s = (a + (b - a) * frac) * gain(i);
+                    frame[0] += s * gl;
+                    frame[1] += s * gr;
+                    pos += step;
+                }
+                pos
             }
         }
     }
@@ -902,6 +965,9 @@ enum ClipData {
     /// Decoded, at the device rate: the samples (interleaved) and how many
     /// channels they hold.
     Pcm(Arc<Vec<f32>>, usize),
+    /// Decoded from a bake and kept in 16 bits (half the memory), with what
+    /// one unit is worth ([`to_16`]).
+    Pcm16(Arc<Vec<i16>>, f32, usize),
     /// Kept encoded, decoded as it plays.
     Stream(StreamSource),
 }
@@ -916,6 +982,7 @@ impl Clip {
     fn bytes(&self) -> usize {
         match &self.data {
             ClipData::Pcm(d, _) => d.len() * 4,
+            ClipData::Pcm16(d, ..) => d.len() * 2,
             ClipData::Stream(s) => s.bytes(),
         }
     }
@@ -942,9 +1009,10 @@ impl DecodedClip {
 
     /// Its samples at the device's rate (interleaved when stereo); `None`
     /// for one that streams.
-    pub fn samples(&self) -> Option<&[f32]> {
+    pub fn samples(&self) -> Option<Vec<f32>> {
         match &self.0.data {
-            ClipData::Pcm(d, _) => Some(d),
+            ClipData::Pcm(d, _) => Some(d.to_vec()),
+            ClipData::Pcm16(d, scale, _) => Some(d.iter().map(|&s| s as f32 * scale).collect()),
             ClipData::Stream(_) => None,
         }
     }
@@ -952,7 +1020,7 @@ impl DecodedClip {
     /// Channels it plays: 1, or 2 for a stereo track.
     pub fn channels(&self) -> usize {
         match &self.0.data {
-            ClipData::Pcm(_, c) => *c,
+            ClipData::Pcm(_, c) | ClipData::Pcm16(_, _, c) => *c,
             ClipData::Stream(s) => s.channels(),
         }
     }
@@ -980,7 +1048,8 @@ impl ClipDecoder {
                     decode_blob_limit(codec, b.sample_rate, channels, b.payload, usize::MAX)?;
                 samples.truncate((b.frames as usize).saturating_mul(channels));
                 let samples = resample_channels(&samples, channels, rate, self.sample_rate);
-                ClipData::Pcm(Arc::new(samples), channels)
+                let (samples, scale) = to_16(&samples);
+                ClipData::Pcm16(Arc::new(samples), scale, channels)
             }
         };
         Ok(DecodedClip(Clip { data, bus: b.bus }))
@@ -1163,6 +1232,12 @@ impl PcAudio {
     /// crossfade): a stream seeks there ([`Job::start_at`]).
     fn source_at(&mut self, clip: &Clip, looped: bool, skip: u64) -> Option<Playable> {
         match &clip.data {
+            ClipData::Pcm16(d, scale, channels) => Some(Playable {
+                source: Source::Pcm16(d.clone(), *scale),
+                length: Some((d.len() / channels) as u64),
+                channels: *channels,
+                clip: clip.clone(),
+            }),
             ClipData::Pcm(d, channels) => Some(Playable {
                 source: Source::Pcm(d.clone()),
                 length: Some((d.len() / channels) as u64),
@@ -1357,6 +1432,16 @@ pub fn resample(samples: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
         .collect()
 }
 
+/// `samples` in 16 bits, and what one unit is worth: the whole range for a
+/// peak of 1, stretched to the peak of a clip that goes past it (a lossy
+/// codec's decode does), so nothing is cut. Off by at most half a unit.
+fn to_16(samples: &[f32]) -> (Vec<i16>, f32) {
+    let peak = samples.iter().fold(1.0f32, |p, s| p.max(s.abs()));
+    let k = 32767.0 / peak;
+    let out = samples.iter().map(|s| (s * k).round() as i16).collect();
+    (out, peak / 32767.0)
+}
+
 /// [`resample`] of `channels` interleaved channels.
 pub fn resample_channels(
     samples: &[f32],
@@ -1504,7 +1589,7 @@ impl Audio for PcAudio {
         let found = self
             .with_mixer(|s| {
                 let v = s.mixer.voices.iter_mut().find(|v| v.id == voice.0)?;
-                if let Source::Pcm(_) = &v.source {
+                if !matches!(v.source, Source::Stream(_)) {
                     v.seek(frame);
                     return Some(None);
                 }
@@ -1691,7 +1776,9 @@ impl Audio for PcAudio {
             let gains = s.music_gains();
             let v = s.push(source, looped, Kind::Music, clip.bus, gains);
             match &v.source {
-                Source::Pcm(_) => v.pos = (skip % v.length.unwrap_or(0).max(1)) as f64,
+                Source::Pcm(_) | Source::Pcm16(..) => {
+                    v.pos = (skip % v.length.unwrap_or(0).max(1)) as f64
+                }
                 Source::Stream(_) => v.played = skip,
             }
             if late > 0 {

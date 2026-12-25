@@ -54,11 +54,19 @@ fn every_clip_is_the_serial_ones_on_any_thread_count() {
                 assert_eq!(clips.len(), list.len());
                 for (sound, clip) in list.iter().zip(clips) {
                     let clip = clip.unwrap();
-                    assert!(
-                        clip.samples().map(bits) == expected(sound, rate).as_deref().map(bits),
-                        "{} at {rate} Hz on {threads} threads",
-                        sound.logical
-                    );
+                    // Kept in 16 bits (ADR 0077): half a step off at most,
+                    // of a range stretched to the clip's peak.
+                    let same = match (clip.samples(), expected(sound, rate)) {
+                        (None, None) => true,
+                        (Some(got), Some(want)) => {
+                            let peak = want.iter().fold(1.0f32, |p, s| p.max(s.abs()));
+                            let close =
+                                |(a, b): (&f32, &f32)| (a - b).abs() <= peak * 0.51 / 32_767.0;
+                            got.len() == want.len() && got.iter().zip(&want).all(close)
+                        }
+                        _ => false,
+                    };
+                    assert!(same, "{} at {rate} Hz on {threads} threads", sound.logical);
                 }
             }
         }

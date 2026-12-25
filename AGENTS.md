@@ -759,6 +759,10 @@ since #122.
   `schedule_voice(sound, params, looped, at)` and `schedule_music_layers(layers, looped, at)`: equal
   times are equal samples (PC, Web; `AudioFeatures::schedule`; the consoles play at once). A passed
   time is now; a waiting voice ducks nothing. Tests: `crates/platform-pc/tests/audio_clock.rs`.
+- **Decoded clips in 16 bits (2026-12-25, ADR 0077, GitHub #269):** `ClipDecoder` keeps a clip that
+  loads whole as `ClipData::Pcm16` with a scale (its peak, when a lossy decode passes 1): half the
+  memory, the mix within a 16-bit step a voice. PC only: an `AudioBuffer` is f32. `upload_sound`'s f32
+  stays f32. A new branch of the PC mixer reads samples through `Sample`, not one form.
 - **Clock, rumble, remapping, images (2026-11-24, ADR 0045, Bongo-Kart #180, #182,
   #183):** new `Platform` methods with defaults (no `GAME_API_VERSION` bump).
   - **`unix_seconds()`:** PC `SystemTime` (`TRINO_UNIX_TIME` pins it), Web `Date.now()`

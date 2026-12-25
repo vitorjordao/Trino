@@ -649,6 +649,10 @@ fn memory_cell(p: Platform, m: &Measured) -> (String, String) {
             bytes(f.resident as u64),
             "Loaded whole into linear memory, decoded by the DSP".into(),
         ),
+        Platform::Pc => (
+            bytes(f.resident as u64),
+            "Decoded once at load to 16 bits at the device rate (48 kHz)".into(),
+        ),
         _ => (
             bytes(f.resident as u64),
             "Decoded once at load to f32 at the device rate (48 kHz)".into(),

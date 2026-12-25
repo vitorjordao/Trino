@@ -9,6 +9,7 @@
 //! Evidence: `target/evidence/liquid/`. GPU-gated like the goldens.
 
 use std::path::PathBuf;
+use std::sync::atomic::Ordering::Relaxed;
 
 use trino_core::layers::Texel;
 use trino_core::liquid::LiquidVertex;
@@ -40,9 +41,14 @@ fn gpu() -> std::sync::MutexGuard<'static, ()> {
     GPU.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Whether the last renderer drew on Mesa's software rasterizer
+/// (CI's Linux), a few levels off in more channels than a graphics card.
+static LLVMPIPE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn headless(profile: SimProfile) -> Option<PcRenderer> {
     match pollster::block_on(PcRenderer::new_headless(profile)) {
         Ok(mut r) => {
+            LLVMPIPE.store(r.adapter_info().contains("llvmpipe"), Relaxed);
             if profile == SimProfile::Native {
                 r.set_internal_size(W, H);
             }
@@ -424,10 +430,14 @@ impl Case {
         self.check_in(img, path, tolerance, 1.0);
     }
 
-    /// The same with `visible` of the sun everywhere.
+    /// The same with `visible` of the sun everywhere. On a graphics card no
+    /// channel is past `tolerance`; the software rasterizer puts up to 1.1% of
+    /// them past 2 levels, the worst at 5, and gets twice that share and 3
+    /// times the tolerance.
     fn check_in(&self, img: &[u8], path: &str, tolerance: f32, visible: f32) {
         let m = mask();
         let (mut n, mut sum, mut worst) = (0u32, 0.0f32, (0.0f32, String::new()));
+        let mut past = 0u32;
         let (mut lo, mut hi) = ([255.0f32; 3], [0.0f32; 3]);
         for y in 0..H {
             for x in 0..W {
@@ -439,6 +449,7 @@ impl Case {
                 for c in 0..3 {
                     let d = (img[i + c] as f32 - want[c]).abs();
                     sum += d;
+                    past += u32::from(d > tolerance);
                     if d > worst.0 {
                         worst = (d, format!("({x}, {y}): {:?} vs {want:?}", &img[i..i + 3]));
                     }
@@ -455,9 +466,14 @@ impl Case {
             "{}: a flat picture proves nothing: {lo:?} {hi:?}",
             self.name
         );
+        let within = if LLVMPIPE.load(Relaxed) {
+            past * 50 <= n * 3 && worst.0 <= 3.0 * tolerance
+        } else {
+            past == 0
+        };
         assert!(
-            worst.0 <= tolerance && mean < 0.75,
-            "{} ({path}): mean {mean}, max {} at {}",
+            within && mean < 0.75,
+            "{} ({path}): mean {mean}, {past} past {tolerance}, max {} at {}",
             self.name,
             worst.0,
             worst.1

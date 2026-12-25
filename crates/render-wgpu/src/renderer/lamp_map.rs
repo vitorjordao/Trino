@@ -50,6 +50,8 @@ pub(super) struct Caster {
     /// Everything its triangles come from: the mesh and its revision, the
     /// matrix, the posed joints.
     pub state: Vec<u32>,
+    /// What `emit` knows it by.
+    pub source: usize,
 }
 
 /// The layer view a frame without a map binds: one texel it never reads.
@@ -218,8 +220,8 @@ impl LampPass {
         }
     }
 
-    /// Bring the maps up to date, before the scene's pass. `emit(i, out)`
-    /// appends caster `i`'s world triangles; it is called at most once a
+    /// Bring the maps up to date, before the scene's pass. `emit(source,
+    /// out)` appends that caster's world triangles; it is called at most once a
     /// frame for each, and not at all while nothing changed.
     pub fn encode(
         &mut self,
@@ -269,10 +271,10 @@ impl LampPass {
                 }
                 self.drawn[layer] = Some(from);
                 let mut runs = Vec::new();
-                for (i, _) in casters.iter().enumerate().filter(|(_, c)| seen(c)) {
+                for (i, c) in casters.iter().enumerate().filter(|(_, c)| seen(c)) {
                     let span = *spans[i].get_or_insert_with(|| {
                         let start = verts.len() as u32;
-                        emit(i, &mut verts);
+                        emit(c.source, &mut verts);
                         (start, verts.len() as u32)
                     });
                     match runs.last_mut() {

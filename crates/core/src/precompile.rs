@@ -51,21 +51,76 @@ pub struct PrecompileRequest {
     /// and off, every color-vision view), not only the current settings':
     /// the options page then never hitches.
     pub all_settings: bool,
+    /// The linear-light tier's pipelines too, for a game that draws under
+    /// it ([`with_linear`](Self::with_linear)). `None`: they are built in
+    /// the first frame that needs them, as `EVERYTHING` can't know which.
+    pub linear: Option<LinearPasses>,
+}
+
+/// What a game's frames under [`Renderer::set_linear_light`] ask for
+/// ([`PrecompileRequest::with_linear`]).
+///
+/// ```
+/// use trino_core::{PrecompileRequest, LinearPasses, lit::LinearLight};
+/// # let night = LinearLight::DEFAULT;
+/// // A room under one marked lamp (`Renderer::set_light_shadows`).
+/// let request =
+///     PrecompileRequest::EVERYTHING.with_linear(LinearPasses::of(&night).with_lamp_shadows());
+/// # assert!(request.linear.unwrap().lamp_shadows);
+/// ```
+///
+/// [`Renderer::set_linear_light`]: crate::Renderer::set_linear_light
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct LinearPasses {
+    /// Some light has a [`crate::reflection::Reflection`].
+    pub reflection: bool,
+    /// Some light has `Reflection::grazing` or `LinearLight::metal_shine`.
+    pub measured: bool,
+    /// Some lamp is marked ([`crate::Renderer::set_light_shadows`]).
+    pub lamp_shadows: bool,
+}
+
+impl LinearPasses {
+    /// What frames whose richest light is `light` ask for.
+    pub fn of(light: &crate::lit::LinearLight) -> LinearPasses {
+        LinearPasses {
+            reflection: light.reflection.is_on(),
+            measured: light.reflection.grazing > 0.0 || light.metal_shine > 0.0,
+            lamp_shadows: false,
+        }
+    }
+
+    pub const fn with_lamp_shadows(self) -> LinearPasses {
+        LinearPasses {
+            lamp_shadows: true,
+            ..self
+        }
+    }
 }
 
 impl PrecompileRequest {
     pub const EVERYTHING: PrecompileRequest = PrecompileRequest {
         mode: PrecompileMode::Background,
         all_settings: true,
+        linear: None,
     };
     pub const CURRENT: PrecompileRequest = PrecompileRequest {
         mode: PrecompileMode::Background,
         all_settings: false,
+        linear: None,
     };
 
     pub const fn blocking(self) -> PrecompileRequest {
         PrecompileRequest {
             mode: PrecompileMode::Blocking,
+            ..self
+        }
+    }
+
+    /// The same and the linear-light tier's pipelines.
+    pub const fn with_linear(self, passes: LinearPasses) -> PrecompileRequest {
+        PrecompileRequest {
+            linear: Some(passes),
             ..self
         }
     }

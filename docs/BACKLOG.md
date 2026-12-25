@@ -424,9 +424,10 @@ Not done: a filter in UI screens and scene sprites, the N64 and the 3DS.
 |---|---|
 | `Renderer::set_light_shadows` (`LightShadow`: strength, bias, softness, near), `Caps::max_shadowed_lights`; `LocalLight` as it was | `core/tests/lamp_shadow.rs`: the map's geometry, flat surfaces never shadow themselves |
 | Point and spot, two at once, both T&L paths | `platform-pc/tests/lamp_shadows.rs`: within 2/255 of a ray caster on the core's lookup, golden `lamp_shadow_point` |
-| Maps kept while nothing they show changes | the same file: faces drawn, and each frame against a renderer that never kept one |
+| Maps kept while nothing they show changes, whatever the draws' order | the same file: faces drawn, and each frame against a renderer that never kept one |
+| `PrecompileRequest::with_linear`: no pipeline built by the first marked frame | the same file, `a_warmed_first_marked_frame_builds_nothing` |
 | No mark: the old frame byte for byte, nothing drawn | the same file |
-| Browsers | the `lamp shadow` step |
+| Browsers | the `lamp shadow` frames of `apps/web`, read back and held to the core |
 
 Not done: scenes and the Inspector (no light component yet, #176 item 1), more than two lamps,
 render targets.

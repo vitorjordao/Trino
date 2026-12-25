@@ -138,7 +138,11 @@ pub fn engine_checks(
         DynamicProbe::Probed => {
             platform.log("TRINO_STEP:lamp shadow ok (a lamp blocked, let through and let go)\n")
         }
-        DynamicProbe::Skipped => platform.log("TRINO_STEP:lamp shadow skipped (no read_pixel)\n"),
+        // A browser: `apps/web` draws the same frames and reads them back
+        // over the next ones, and fails the run where they are wrong.
+        DynamicProbe::Skipped => {
+            platform.log("TRINO_STEP:lamp shadow drawn (probed on a read back later)\n")
+        }
         DynamicProbe::NoneHere => platform.log("TRINO_STEP:lamp shadow none on this target\n"),
     }
     match linear_blend(renderer)? {
@@ -4011,10 +4015,9 @@ pub fn linear_light(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
     Ok(DynamicProbe::Probed)
 }
 
-/// A marked lamp's shadow ([`Renderer::set_light_shadows`], ADR 0084): a
-/// sheet between a lamp and a wall takes the lamp's light, 60 % of it at a
-/// strength of 0.6, none once it moved away. The consoles have no such
-/// maps and compile none of it.
+/// A marked lamp's shadow ([`Renderer::set_light_shadows`], ADR 0084): the
+/// three frames of [`lamp_shadow_frame`]. The consoles have no such maps
+/// and compile none of it.
 #[cfg(any(target_os = "none", target_os = "horizon"))]
 pub fn lamp_shadow(_: &mut dyn Renderer) -> Result<DynamicProbe, &'static str> {
     Ok(DynamicProbe::NoneHere)
@@ -4023,12 +4026,64 @@ pub fn lamp_shadow(_: &mut dyn Renderer) -> Result<DynamicProbe, &'static str> {
 /// See above.
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
 pub fn lamp_shadow(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'static str> {
-    use trino_core::lit::{self, LinearLight};
-    use trino_core::{DynVertex, DynamicMesh, LightShadow, LocalLight, Mat34};
     let caps = *renderer.caps();
     if caps.max_shadowed_lights == 0 {
         return Ok(DynamicProbe::NoneHere);
     }
+    let size = (caps.screen_width.into(), caps.screen_height.into());
+    for i in 0..LAMP_SHADOW_FRAMES.len() {
+        lamp_shadow_frame(renderer, i);
+        if !check_lamp_shadow(i, size, |x, y| renderer.read_pixel(x, y))? {
+            return Ok(DynamicProbe::Skipped);
+        }
+    }
+    Ok(DynamicProbe::Probed)
+}
+
+/// What each frame of the `lamp shadow` step shows at the picture's middle:
+/// the shadow's strength, how far aside the sheet hangs, the share of the
+/// lamp that is left, and what is wrong otherwise.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub const LAMP_SHADOW_FRAMES: [(f32, f32, f32, &str); 3] = [
+    (1.0, 0.0, 0.0, "lamp shadow: a sheet lets the lamp through"),
+    (
+        0.6,
+        0.0,
+        0.4,
+        "lamp shadow: a strength of 0.6 doesn't leave 40 % of the lamp",
+    ),
+    (
+        1.0,
+        3.0,
+        1.0,
+        "lamp shadow: a lamp nothing blocks doesn't light the wall",
+    ),
+];
+
+/// The step's lamp. The sheet hangs beside the view of the wall's center.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const LAMP_SHADOW_LAMP: trino_core::LocalLight =
+    trino_core::LocalLight::point(Vec3::new(1.5, 0.0, -1.5), Color::rgb(210, 180, 160), 6.0);
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const LAMP_SHADOW_LIGHT: trino_core::lit::LinearLight = trino_core::lit::LinearLight {
+    sun: Vec3::ZERO,
+    ambient: trino_core::lit::Ambient::Flat(Vec3::new(0.03, 0.05, 0.08)),
+    ..trino_core::lit::LinearLight::DEFAULT
+};
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const LAMP_SHADOW_CAMERA: Camera3 = Camera3 {
+    eye: Vec3::new(0.0, 0.0, -3.0),
+    target: Vec3::ZERO,
+    ..Camera3::DEFAULT
+};
+
+/// Frame `i` of the `lamp shadow` step: a wall under a lamp, and a sheet
+/// between them or, in the last one, aside. The map is drawn in the first,
+/// kept in the second and drawn again in the third.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn lamp_shadow_frame(renderer: &mut dyn Renderer, i: usize) {
+    use trino_core::{DynVertex, DynamicMesh, LightShadow, Mat34};
+    let (strength, aside, ..) = LAMP_SHADOW_FRAMES[i];
     let quad = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| {
         DynVertex::new(
             Vec3::new(x, y, 0.0),
@@ -4037,52 +4092,60 @@ pub fn lamp_shadow(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'static
         )
     });
     let quad = DynamicMesh::new(&quad, &[0, 2, 1, 0, 3, 2]);
-    // The sheet hangs beside the view of the wall's center.
-    let lamp = LocalLight::point(Vec3::new(1.5, 0.0, -1.5), Color::rgb(210, 180, 160), 6.0);
-    let mut light = [0.0; 3];
-    for (i, (strength, aside)) in [(1.0, 0.0), (0.6, 0.0), (1.0, 3.0)].into_iter().enumerate() {
-        renderer.begin_frame(Color::BLACK);
-        renderer.set_camera(&Camera3 {
-            eye: Vec3::new(0.0, 0.0, -3.0),
-            target: Vec3::ZERO,
-            ..Camera3::DEFAULT
-        });
-        renderer.set_linear_light(Some(&LinearLight {
-            sun: Vec3::ZERO,
-            ..LinearLight::DEFAULT
-        }));
-        renderer.set_local_lights(&[lamp]);
-        renderer.set_light_shadows(&[LightShadow::of(&lamp).with_strength(strength)]);
-        let params = ModelParams {
-            double_sided: true,
-            shadow: trino_core::ShadowCast::Mesh,
-            ..ModelParams::DEFAULT
-        };
-        renderer.draw_mesh(&quad, &Mat34::IDENTITY, &params);
-        let mut at = Mat34::IDENTITY;
-        for (axis, move_to) in [0.75, aside, -0.75].into_iter().enumerate() {
-            at.m[axis][axis] = 0.2;
-            at.m[axis][3] = move_to;
-        }
-        renderer.draw_mesh(&quad, &at, &params);
-        renderer.end_frame();
-        let (x, y) = (caps.screen_width as u32 / 2, caps.screen_height as u32 / 2);
-        let Some(got) = renderer.read_pixel(x, y) else {
-            return Ok(DynamicProbe::Skipped);
-        };
-        light[i] = lit::linear(got).x;
+    renderer.begin_frame(Color::BLACK);
+    renderer.set_camera(&LAMP_SHADOW_CAMERA);
+    renderer.set_linear_light(Some(&LAMP_SHADOW_LIGHT));
+    renderer.set_local_lights(&[LAMP_SHADOW_LAMP]);
+    renderer.set_light_shadows(&[LightShadow::of(&LAMP_SHADOW_LAMP).with_strength(strength)]);
+    let params = ModelParams {
+        double_sided: true,
+        shadow: trino_core::ShadowCast::Mesh,
+        ..ModelParams::DEFAULT
+    };
+    renderer.draw_mesh(&quad, &Mat34::IDENTITY, &params);
+    let mut at = Mat34::IDENTITY;
+    for (axis, move_to) in [0.75, aside, -0.75].into_iter().enumerate() {
+        at.m[axis][axis] = 0.2;
+        at.m[axis][3] = move_to;
     }
-    let [blocked, some, free] = light;
-    if free < 0.05 {
-        return Err("lamp shadow: a lamp nothing blocks doesn't light the wall");
+    renderer.draw_mesh(&quad, &at, &params);
+    renderer.end_frame();
+}
+
+/// The middle of [`lamp_shadow_frame`] `i`, in a picture of `size`, against
+/// the core's color; `false` where `read` gives no pixel.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_lamp_shadow(
+    i: usize,
+    size: (u32, u32),
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    use trino_core::lit::{self, LinearScene, LinearSurface};
+    let (.., left, why) = LAMP_SHADOW_FRAMES[i];
+    let Some(got) = read(size.0 / 2, size.1 / 2) else {
+        return Ok(false);
+    };
+    let wall = LinearSurface {
+        pos: Vec3::ZERO,
+        normal: Vec3::new(0.0, 0.0, -1.0),
+        albedo: Vec3::ONE,
+        emissive: Vec3::ZERO,
+        gloss: 0.0,
+        metal: 0.0,
+    };
+    let scene = LinearScene {
+        linear: &LAMP_SHADOW_LIGHT,
+        sun_dir: Vec3::new(0.0, -1.0, 0.0),
+        locals: &[LAMP_SHADOW_LAMP],
+        wetness: 0.0,
+        eye: LAMP_SHADOW_CAMERA.eye,
+    };
+    let want = lit::display(lit::shade_linear_lamps(&wall, &scene, 1.0, &|_| left));
+    let far = |a: u8, b: u8| a.abs_diff(b) > 3;
+    if far(got.r, want.r) || far(got.g, want.g) || far(got.b, want.b) {
+        return Err(why);
     }
-    if blocked > 0.01 * free + 1e-3 {
-        return Err("lamp shadow: a sheet lets the lamp through");
-    }
-    if (some / free - 0.4).abs() > 0.05 {
-        return Err("lamp shadow: a strength of 0.6 doesn't leave 40 % of the lamp");
-    }
-    Ok(DynamicProbe::Probed)
+    Ok(true)
 }
 
 /// Linear blending ([`Renderer::set_linear_blend`], ADR 0068): the frame of

@@ -28,8 +28,11 @@ its own `strength` (0 to 1, in linear light), `bias`, `softness` and `near` (not
 a bulb in its shade).
 
 `Caps::max_shadowed_lights` is 2 on the PC's native profile and the Web, 0 elsewhere. The first
-marks that would show are taken. Without `set_linear_light` there is none: the base tier's shadow
-darkens the finished frame, and a lamp's can't be told apart there.
+marks that would show are taken: a mark of a lamp that is in no draw's list, or the same one twice,
+takes no place, so a game may mark every lamp of a room and filter the list per object. Two are two
+a frame, not a scene. Without `set_linear_light` there is none: the base tier's shadow darkens the
+finished frame, and a lamp's can't be told apart there. The cap says what the target can do: it
+stays 2 with the preset's shadows `Off` or without the linear light, when nothing is drawn.
 
 ### 2. Six faces, or one
 
@@ -59,13 +62,14 @@ dark behind a sheet (`crates/core/tests/lamp_shadow.rs`).
 ### 4. A face is drawn when what it shows changed
 
 A lamp in a room lights the same walls for minutes. Each face keeps what it was drawn from, bit
-for bit: its matrix and, for each caster whose sphere it sees, the mesh, how many times that mesh
-was written, the matrix and the posed joints. The same again: the face is kept. A walking
-character redraws the faces it crosses, a moved lamp all of its own.
+for bit: its matrix, `near` and reach and, for each caster whose sphere it sees, the mesh, how many
+times that mesh was written, the matrix and the posed joints. The same again: the face is kept. A
+walking character redraws the faces it crosses, a moved lamp all of its own. The order of the draws
+is no change: the casters are compared sorted.
 
-A mesh drawn by `draw_mesh` is new every frame, so the faces that see one that casts are drawn every
-frame; its triangles are the copy the sun's map keeps too (ADR 0042 §5). A pose given as matrices
-(ADR 0078) is compared as any other.
+A mesh drawn by `draw_mesh` casts by the copy of its triangles the sun's map keeps too (ADR 0042
+§5). That copy is compared with the slot's last one, so a mesh the game writes again as it was
+redraws nothing. A pose given as matrices (ADR 0078) is compared as any other.
 
 It compares the data, not a hash: a collision would be a wrong shadow nobody could explain.
 
@@ -78,7 +82,24 @@ diffuse and highlight alike, before they are added.
 ### 6. Nothing for who doesn't ask
 
 The code is in modules and pipelines of its own (`linear::lamps_on`), built by the first frame
-with a marked lamp some draw has. The others compile what they compiled before.
+with a marked lamp some draw has. The others compile what they compiled before, and draw the same
+bytes. A game under the linear light that marks nothing still carries a uniform of 128 bytes, a
+texture of one texel and two entries in the bind group, which no shader of its reads.
+
+### 7. Ask for the pipelines at the load
+
+`PrecompileRequest::EVERYTHING` leaves the linear tier out: it can't know which of its modules a
+game draws with. The game says so, at the load:
+
+```rust
+let passes = LinearPasses::of(&light).with_lamp_shadows();
+r.precompile(&PrecompileRequest::EVERYTHING.with_linear(passes));
+```
+
+Without it the first marked frame builds them: 480 to 1020 ms of CPU over three runs of
+`first_frame_cost` on the machine below, busy with other work, with Mesa's shader cache off. After
+it that frame takes 0.9 ms. The twins of a scene that blends in linear light
+(ADR 0068) are still built by their first frame.
 
 ## Measured
 
@@ -87,7 +108,7 @@ softness, 512 texels a face, High. Paired blocks of 60 frames at 8K, the pixel c
 
 | | per 1080p frame |
 |---|---|
-| no mark | 0 (the same modules, buffers and bytes as before) |
+| no mark | 0 (the same modules, and the same picture byte for byte) |
 | map kept | +0.11 ms |
 | its six faces drawn again every frame | +0.5 ms more, whatever the picture's size |
 
@@ -103,5 +124,6 @@ Against a ray caster over the same boxes, with the core's `LampMap` as the filte
 - **Scenes and the Inspector.** Scenes have no light component yet (#176, item 1); the mark goes
   in with it.
 - **Render targets**, which have no sun's shadow either.
-- **Translucent casters**: they cast as opaque ones if the game says they cast.
-- **The first frame's build** isn't in `Renderer::precompile`, as the rest of the linear tier.
+- **Translucent and cut-out casters** cast their whole triangles, as on the sun's map: no texture
+  is read there, so a leaf that is transparent all over still casts a full shadow. Leave
+  `ModelParams::shadow` at `None` on them, or cast from a mesh cut to the shape.

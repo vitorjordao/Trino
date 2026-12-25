@@ -849,7 +849,7 @@ since #122.
     `lamp_shadow::LampMap` the reference). Casters are the sun's (`ShadowCast::Mesh`/`Auto`). A face
     is redrawn only when what it shows changed (`PcFrameTimes::lamp_faces`); whatever new input a
     caster's triangles get must join `lamp_map::Caster::state`. The modules of a marked frame are
-    `linear::lamps_on`'s.
+    `linear::lamps_on`'s; `PrecompileRequest::with_linear(LinearPasses)` builds them at the load.
   - **`Tonemap::Neutral`** is Khronos PBR Neutral, from its published equations.
   - **Tests:** `crates/{core,scene,platform-pc}/tests/linear_light.rs`.
 - **Linear blending (2026-12-24, ADR 0068, issue #238):** translucent draws mixed in linear

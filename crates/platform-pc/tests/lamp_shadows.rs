@@ -470,6 +470,24 @@ fn both_paths_draw_what_the_core_computes() {
             linear: DIM,
         },
     );
+    // A long low wall whose middle is out of the lamp's reach, and off most
+    // of the faces its end is on.
+    let mut long = room();
+    long[2] = slab(
+        v(-9.9, 0.25, 0.5),
+        v(20.0, 0.5, 0.3),
+        Color::rgb(220, 120, 90),
+    );
+    hold(
+        &mut r,
+        "long_wall",
+        &View {
+            slabs: &long,
+            lamps: &[LAMP],
+            shadows: &point,
+            linear: DIM,
+        },
+    );
     // The modules of ADR 0069 and ADR 0083: what mirrors its surroundings,
     // and metals whose own highlight the shadow takes too.
     for (i, s) in shiny.iter_mut().enumerate() {
@@ -720,7 +738,349 @@ fn a_rewritten_mesh_casts_its_new_shape() {
     let (small, _) = with(0.2);
     let (big, drawn) = with(0.5);
     assert!(drawn > 0 && small != big);
+    // The same shape again is no change, though the game wrote it again.
+    let (again, drawn) = with(0.5);
+    assert!(drawn == 0 && again == big, "{drawn} faces for a still mesh");
     assert!(with(0.2).0 == small);
+}
+
+/// `r`'s frame against one of a renderer that kept nothing (`fresh`, whose
+/// maps are of another lamp by then).
+fn hold_fresh(r: &mut PcRenderer, fresh: &mut PcRenderer, what: &str, f: &View) -> (Vec<u8>, u32) {
+    let img = frame(r, f);
+    let faces = faces_drawn(r);
+    let away = LocalLight::point(v(90.0, 0.0, 0.0), Color::WHITE, 1.0);
+    let other = View {
+        lamps: &[away],
+        shadows: &[LightShadow::of(&away)],
+        ..*f
+    };
+    frame(fresh, &other);
+    assert!(img == frame(fresh, f), "{what}: a stale map");
+    (img, faces)
+}
+
+/// What a map is drawn from beside its casters' places: the `near` and the
+/// reach of its lamp, which its faces' matrices don't hold, and the shape
+/// under a handle. A caster's place in the frame's draws is no part of it.
+#[test]
+fn a_kept_map_knows_what_it_was_drawn_from() {
+    const SHAPE: ModelId = ModelId(0x8405);
+    let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let (Some(mut r), Some(mut fresh)) =
+        (headless(SimProfile::Native), headless(SimProfile::Native))
+    else {
+        return;
+    };
+    let slabs = room();
+    let near = LocalLight {
+        radius: 5.0,
+        ..LAMP
+    };
+    let mark = LightShadow::of(&LAMP);
+    let mut seen: Vec<Vec<u8>> = Vec::new();
+    for (what, lamp, mark) in [
+        ("first", LAMP, mark),
+        // Past the whole box: a part of it would cast the same shadow.
+        ("another near", LAMP, mark.with_near(1.8)),
+        ("another reach", near, LightShadow::of(&near).with_near(1.8)),
+    ] {
+        let f = View {
+            slabs: &slabs,
+            lamps: &[lamp],
+            shadows: &[mark],
+            linear: DIM,
+        };
+        let (img, faces) = hold_fresh(&mut r, &mut fresh, what, &f);
+        assert_eq!(faces, 6, "{what}");
+        assert!(!seen.contains(&img), "{what} changes nothing");
+        assert_eq!(hold_fresh(&mut r, &mut fresh, what, &f).1, 0, "{what}");
+        seen.push(img);
+    }
+
+    // The same draws from last to first.
+    let mut f = View {
+        slabs: &slabs,
+        lamps: &[LAMP],
+        shadows: &[mark],
+        linear: DIM,
+    };
+    hold_fresh(&mut r, &mut fresh, "again", &f);
+    let mut back = room();
+    back.reverse();
+    f.slabs = &back;
+    let (_, faces) = hold_fresh(&mut r, &mut fresh, "reversed", &f);
+    assert_eq!(faces, 0, "the casters' order drew them again");
+
+    // A model loaded again under its handle, its draw as it was.
+    let quad = |s: f32| {
+        let n = v(0.0, 0.0, -1.0);
+        let verts = [(-s, -1.0), (-s, 1.0), (s, 1.0), (s, -1.0)]
+            .map(|(x, y)| DynVertex::new(v(x, y, 0.0), n, Color::WHITE));
+        let mesh = DynamicMesh::new(&verts, &[0, 1, 2, 0, 2, 3]);
+        let mut blob = vec![0; mesh.tmdl_len().unwrap()];
+        mesh.write_tmdl(&mut blob).unwrap();
+        blob
+    };
+    f.slabs = &slabs[..2];
+    let shot = |r: &mut PcRenderer| {
+        start(r, &f);
+        draw(r, f.slabs);
+        let at = Transform3 {
+            position: v(0.2, 0.6, 0.7),
+            rotation: Vec3::ZERO,
+            scale: Vec3::ONE * 0.5,
+        };
+        let params = ModelParams {
+            shadow: ShadowCast::Mesh,
+            ..ModelParams::DEFAULT
+        };
+        r.draw_model_matrix(SHAPE, &at.matrix(), Material::VertexLit, &params);
+        r.end_frame();
+        (r.read_offscreen(), faces_drawn(r))
+    };
+    r.upload_mesh(SHAPE, quad(0.3));
+    let (narrow, _) = shot(&mut r);
+    assert_eq!(shot(&mut r).1, 0);
+    r.upload_mesh(SHAPE, quad(1.0));
+    let (wide, faces) = shot(&mut r);
+    assert!(faces > 0 && wide != narrow, "{faces} faces");
+    fresh.upload_mesh(SHAPE, quad(1.0));
+    assert!(wide == shot(&mut fresh).0, "the shape before the reload");
+}
+
+/// The two places are for the marks some draw's light list has: a mark of a
+/// lamp nothing is lit by, or of one named twice, takes none, and of three
+/// that show the first two are taken.
+#[test]
+fn only_marks_a_draw_uses_take_a_place() {
+    let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let slabs = room();
+    let off = |x: f32| LocalLight::point(v(x, 2.0, -2.0), Color::WHITE, 5.0);
+    let third = LocalLight::point(v(2.4, 1.6, -0.6), Color::rgb(120, 200, 140), 6.0);
+    let mark = |l: &LocalLight| LightShadow::of(l);
+    // Each slab has its own list: only the last one's has the third lamp.
+    let lists: [&[LocalLight]; 2] = [&[LAMP, SPOT], &[LAMP, third, SPOT]];
+    let mut shot = |marks: &[LightShadow]| {
+        let f = View {
+            slabs: &slabs,
+            lamps: lists[0],
+            shadows: marks,
+            linear: DIM,
+        };
+        start(&mut r, &f);
+        for (i, s) in slabs.iter().enumerate() {
+            r.set_local_lights(lists[(i == 0) as usize]);
+            draw(&mut r, std::slice::from_ref(s));
+        }
+        r.end_frame();
+        r.read_offscreen()
+    };
+    let none = shot(&[]);
+    let one = shot(&[mark(&LAMP)]);
+    let two = shot(&[mark(&LAMP), mark(&third)]);
+    assert!(one != none && two != one);
+    let unused = [off(-3.0), off(0.0), off(3.0)];
+    let [a, b, c] = unused.each_ref().map(mark);
+    assert!(shot(&[a, b, mark(&LAMP)]) == one, "two unused marks first");
+    assert!(shot(&[a, mark(&LAMP), b, c, mark(&third)]) == two);
+    assert!(
+        shot(&[mark(&LAMP), mark(&LAMP), mark(&third)]) == two,
+        "a mark given twice"
+    );
+    let three = shot(&[mark(&LAMP), mark(&third), mark(&SPOT)]);
+    assert!(three == two, "the first two, not the third");
+}
+
+/// A mirrored, stretched and leaning caster (ADR 0081) casts what the mesh
+/// baked in that place does, on both T&L paths.
+#[test]
+fn a_mirrored_and_stretched_caster_casts_as_the_baked_one() {
+    const WEDGE: ModelId = ModelId(0x8406);
+    const PLACED: ModelId = ModelId(0x8407);
+    let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    // A corner of a box, like none of its mirror images.
+    let p = [
+        v(0.0, 0.0, 0.0),
+        v(1.0, 0.0, 0.0),
+        v(0.0, 0.5, 0.0),
+        v(0.0, 0.0, 0.7),
+    ];
+    let blob = |m: &Mat34| {
+        let mut verts = Vec::new();
+        for f in [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]] {
+            let [a, b, c] = f.map(|i| p[i]);
+            let n = (b - a).cross(c - a).normalized();
+            let mut tri = [a, b, c]
+                .map(|q| DynVertex::new(m.transform_point(q), m.transform_normal(n), Color::WHITE));
+            if m.mirrors() {
+                tri.swap(1, 2);
+            }
+            verts.extend(tri);
+        }
+        let idx: Vec<u16> = (0..12).collect();
+        let mesh = DynamicMesh::new(&verts, &idx);
+        let mut blob = vec![0; mesh.tmdl_len().unwrap()];
+        mesh.write_tmdl(&mut blob).unwrap();
+        blob
+    };
+    let mut lean = Transform3 {
+        position: v(0.7, 0.3, 0.6),
+        rotation: v(0.0, 0.4, 0.2),
+        scale: v(-0.8, 1.7, 0.6),
+    }
+    .matrix();
+    lean.m[0][1] += 0.3;
+    assert!(lean.mirrors());
+    r.upload_mesh(WEDGE, blob(&Mat34::IDENTITY));
+    r.upload_mesh(PLACED, blob(&lean));
+    let slabs = room();
+    let mark = [LightShadow::of(&LAMP)];
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let mut shot = |id: ModelId, m: &Mat34, shadow: ShadowCast| {
+            let f = View {
+                slabs: &slabs[..2],
+                lamps: &[LAMP],
+                shadows: &mark,
+                linear: DIM,
+            };
+            start(&mut r, &f);
+            draw(&mut r, f.slabs);
+            let params = ModelParams {
+                shadow,
+                ..ModelParams::DEFAULT
+            };
+            r.draw_model_matrix(id, m, Material::VertexLit, &params);
+            r.end_frame();
+            (r.read_offscreen(), faces_drawn(&r))
+        };
+        let baked = shot(PLACED, &Mat34::IDENTITY, ShadowCast::Mesh).0;
+        let (got, faces) = shot(WEDGE, &lean, ShadowCast::Mesh);
+        let none = shot(WEDGE, &lean, ShadowCast::None).0;
+        let far = |a: &[u8], b: &[u8]| a.iter().zip(b).filter(|(a, b)| a.abs_diff(**b) > 2).count();
+        assert!(faces > 0);
+        assert!(far(&got, &none) > 2000, "no shadow: {}", far(&got, &none));
+        assert!(far(&got, &baked) < 40, "hw {hw}: {}", far(&got, &baked));
+    }
+}
+
+/// `precompile` with the linear tier asked for: a room's first marked frame
+/// builds no pipeline, single-sampled or not, under the post stack or not,
+/// and is the frame a cold renderer draws. Without it that frame builds them.
+#[test]
+fn a_warmed_first_marked_frame_builds_nothing() {
+    use trino_core::{LinearPasses, PrecompileRequest};
+    let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let (Some(mut cold), Some(mut warm)) =
+        (headless(SimProfile::Native), headless(SimProfile::Native))
+    else {
+        return;
+    };
+    let slabs = room();
+    let mark = [LightShadow::of(&LAMP)];
+    let linear = LinearLight {
+        metal_shine: 1.0,
+        ..DIM
+    };
+    let passes = LinearPasses::of(&linear).with_lamp_shadows();
+    let s = warm.precompile(&PrecompileRequest::EVERYTHING.with_linear(passes).blocking());
+    assert!(s.is_done() && s.total > 0, "{s:?}");
+    let again = warm.precompile(&PrecompileRequest::EVERYTHING.with_linear(passes).blocking());
+    assert_eq!(again.total, 0, "{again:?}");
+    // What the uploads and the request itself built counts in the first
+    // frame: an empty one.
+    for r in [&mut cold, &mut warm] {
+        r.begin_frame(Color::BLACK);
+        r.end_frame();
+    }
+    let mut built = 0;
+    for msaa in [false, true] {
+        for post in [false, true] {
+            for marks in [&mark[..], &[]] {
+                let shot = |r: &mut PcRenderer| {
+                    r.set_msaa(msaa);
+                    let f = View {
+                        slabs: &slabs,
+                        lamps: &[LAMP],
+                        shadows: marks,
+                        linear,
+                    };
+                    start(r, &f);
+                    r.set_post(post.then_some(&trino_core::PostSettings::DEFAULT));
+                    draw(r, f.slabs);
+                    r.end_frame();
+                    (r.read_offscreen(), r.frame_times().pipelines)
+                };
+                let (want, n) = shot(&mut cold);
+                built += n;
+                let (got, n) = shot(&mut warm);
+                let what = format!("msaa {msaa}, post {post}, {} marks", marks.len());
+                assert_eq!(n, 0, "{what}: pipelines built in the frame");
+                assert!(got == want, "{what}: another picture");
+            }
+        }
+    }
+    assert!(built > 0, "a cold renderer builds them in its frames");
+}
+
+/// What the first marked frame of a room costs the CPU, cold and after the
+/// request at the load. In release: `MESA_SHADER_CACHE_DISABLE=true cargo
+/// test --release -p trino-platform-pc --test lamp_shadows first_frame --
+/// --ignored --nocapture`
+#[test]
+#[ignore = "a measurement"]
+fn first_frame_cost() {
+    use trino_core::{LinearPasses, PrecompileRequest};
+    let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let slabs = room();
+    let mark = [LightShadow::of(&LAMP)];
+    let ms = |t: std::time::Instant| t.elapsed().as_secs_f64() * 1000.0;
+    for warm in [false, true] {
+        // A renderer each: what one built stays built.
+        for _ in 0..3 {
+            let Some(mut r) = headless(SimProfile::Native) else {
+                return;
+            };
+            println!("adapter: {}", r.adapter_info());
+            // The room without the mark first: that is the hitch in a match.
+            let passes = LinearPasses::of(&DIM);
+            let base = PrecompileRequest::EVERYTHING.with_linear(passes).blocking();
+            r.precompile(&base);
+            let shot = |shadows: &[LightShadow], r: &mut PcRenderer| {
+                let f = View {
+                    slabs: &slabs,
+                    lamps: &[LAMP],
+                    shadows,
+                    linear: DIM,
+                };
+                let t = std::time::Instant::now();
+                start(r, &f);
+                draw(r, f.slabs);
+                r.end_frame();
+                ms(t)
+            };
+            for _ in 0..3 {
+                shot(&[], &mut r);
+            }
+            let mut asked = 0.0;
+            if warm {
+                let t = std::time::Instant::now();
+                r.precompile(&base.with_linear(passes.with_lamp_shadows()));
+                asked = ms(t);
+            }
+            let (first, second) = (shot(&mark, &mut r), shot(&mark, &mut r));
+            println!(
+                "warm {warm}: the request {asked:.1} ms, first marked frame {first:.1} ms, the next {second:.2} ms"
+            );
+        }
+    }
 }
 
 /// A mesh the game writes each frame casts what the same mesh baked does, on

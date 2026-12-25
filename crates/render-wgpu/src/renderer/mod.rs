@@ -430,6 +430,10 @@ fn micros(t0: Instant) -> u32 {
     t0.elapsed().as_micros().min(u32::MAX as u128) as u32
 }
 
+/// What a dynamic slot last cast from a lamp: its vertices in the world, its
+/// indices, and the count at its last change.
+type LampOwn = (Vec<[f32; 3]>, Vec<u16>, u64);
+
 pub struct PcRenderer {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -676,6 +680,8 @@ pub struct PcRenderer {
     /// and what casts from them.
     lamp_marks: Vec<trino_core::LightShadow>,
     lamp_casters: Vec<MapCaster>,
+    /// By dynamic slot: a still one draws no face again.
+    lamp_own: HashMap<u32, LampOwn>,
     /// How many times each mesh was written, and the count of all.
     mesh_revs: HashMap<u32, u64>,
     mesh_rev: u64,
@@ -3040,6 +3046,7 @@ impl PcRenderer {
             map_casters: Vec::new(),
             lamp_marks: Vec::new(),
             lamp_casters: Vec::new(),
+            lamp_own: HashMap::new(),
             mesh_revs: HashMap::new(),
             mesh_rev: 0,
             map_own: Default::default(),
@@ -3369,8 +3376,6 @@ impl PcRenderer {
         if self.map_casters.len() == sun && self.lamp_casters.len() == lamp {
             return;
         }
-        // Another shape in the same slot is another caster to a kept map.
-        self.mesh_written(key);
         let (point, first) = (self.map_own.0.len(), self.map_own.1.len());
         self.map_own.0.extend(mesh.vertices.iter().map(|v| {
             let w = matrix.transform_point(v.position);
@@ -3383,6 +3388,15 @@ impl PcRenderer {
             .chain(&mut self.lamp_casters[lamp..])
         {
             c.own = own.clone();
+        }
+        if self.lamp_casters.len() > lamp {
+            // Another shape in the slot is another caster to a kept map.
+            let points = &self.map_own.0[point..];
+            let kept = self.lamp_own.entry(key).or_default();
+            if kept.2 == 0 || kept.0 != points || kept.1 != mesh.indices {
+                self.mesh_rev += 1;
+                *kept = (points.to_vec(), mesh.indices.to_vec(), self.mesh_rev);
+            }
         }
     }
 
@@ -3424,12 +3438,12 @@ impl PcRenderer {
         for b in self.warm.finish() {
             self.warm_install(b);
         }
-        let jobs = self.precompile_plan(request.all_settings);
+        let jobs = self.precompile_plan(request);
         if jobs.is_empty() {
             // Nothing left: this request's status says so (0 jobs).
             self.warm = precompile::Warmup::default();
         } else {
-            let inputs = self.precompile_inputs(request.all_settings);
+            let inputs = self.precompile_inputs(request);
             self.warm.start(jobs, inputs, self.precompile_threads);
             self.cache_unsaved = true;
             if request.mode == trino_core::PrecompileMode::Blocking {
@@ -3512,8 +3526,9 @@ impl PcRenderer {
     /// What a request builds: every lazily built pass the profile can
     /// reach (`all`), or those the current settings draw with, minus the
     /// ones already built.
-    fn precompile_plan(&self, all: bool) -> Vec<precompile::JobKind> {
+    fn precompile_plan(&self, request: &trino_core::PrecompileRequest) -> Vec<precompile::JobKind> {
         use precompile::JobKind as J;
+        let all = request.all_settings;
         let mut jobs = Vec::new();
         let native = self.profile.is_native();
         let want_ms = native && !self.webgl2 && (all || self.msaa > 1);
@@ -3653,10 +3668,39 @@ impl PcRenderer {
         if want_ms && self.water.ms.is_none() {
             jobs.push(J::WaterMs);
         }
+        // The linear tier's, for a game that says it draws under it: its
+        // frame is over the post stack's scene or not, with marked lamps in
+        // it or (a frame that draws none of them) not.
+        if let Some(l) = request.linear.filter(|_| self.caps.linear_light) {
+            let gpu = self.linear_gpu.as_ref();
+            let marks = l.lamp_shadows && self.caps.max_shadowed_lights > 0;
+            let terms = linear::Terms::asked(l.reflection, l.measured);
+            let post =
+                full && self.hdr_ok && (all || self.post_used || self.post_view != PostView::Game);
+            for i in 0..8 {
+                let [lamps, hdr, ms] = [i & 1 != 0, i & 2 != 0, i & 4 != 0];
+                let v = linear::Variant {
+                    terms,
+                    lamps,
+                    hdr,
+                    ms,
+                };
+                if (lamps && !marks) || (hdr && !post) || (ms && !want_ms) {
+                    continue;
+                }
+                if gpu.is_none_or(|g| g.pipes(v).is_none()) {
+                    jobs.push(J::Linear(v));
+                }
+            }
+            if marks && gpu.is_none_or(|g| !g.has_lamp_pass()) {
+                jobs.push(J::LampMap);
+            }
+        }
         jobs
     }
 
-    fn precompile_inputs(&mut self, all: bool) -> precompile::Inputs {
+    fn precompile_inputs(&mut self, request: &trino_core::PrecompileRequest) -> precompile::Inputs {
+        let all = request.all_settings;
         let want_ms = self.profile.is_native() && !self.webgl2 && (all || self.msaa > 1);
         // The color-vision pass's layout must be the one its bind groups
         // use: the pass exists before its pipelines are built.
@@ -3670,7 +3714,11 @@ impl PcRenderer {
             .get_or_insert_with(|| stereo::StereoPass::new(&self.device))
             .layout()
             .clone();
+        // (The linear tier's jobs build for its own layouts.)
+        let linear = (request.linear.is_some() && self.caps.linear_light)
+            .then(|| self.ensure_linear_gpu().source());
         precompile::Inputs {
+            linear,
             entry: self.pipe_entry.clone(),
             hold: self.warm_hold.take(),
             device: self.device.clone(),
@@ -3753,11 +3801,35 @@ impl PcRenderer {
                     g.install_ms(p);
                 }
             }
+            B::Linear(v, p) => {
+                if let Some(g) = &mut self.linear_gpu {
+                    g.install(v, *p);
+                }
+            }
+            B::LampMap(p) => {
+                if let Some(g) = &mut self.linear_gpu {
+                    g.install_lamp_pass(*p);
+                }
+            }
             B::WaterMs(bgl, p) => {
                 let size = self.scene_extent();
                 self.water.install_ms(&self.device, size, (bgl, p));
             }
         }
+    }
+
+    /// The linear tier's layouts and buffers, made by its first frame or a
+    /// [`precompile`](Self::precompile) that asks for it.
+    fn ensure_linear_gpu(&mut self) -> &mut linear::LinearGpu {
+        let _pipes = pipes::scope(&self.pipe_entry);
+        self.linear_gpu.get_or_insert_with(|| {
+            linear::LinearGpu::new(
+                &self.device,
+                &self.globals_bgl,
+                &self.tex3d_bgl,
+                self.webgl2,
+            )
+        })
     }
 
     /// The render thread is about to build `kind` lazily: take it from the
@@ -6155,10 +6227,12 @@ impl PcRenderer {
         })
     }
 
-    /// The marked lamps some lighting state of the frame has, and their
-    /// maps ([`trino_core::Renderer::set_light_shadows`]).
+    /// The first marked lamps some lighting state of the frame has, as many
+    /// as the caps allow, and their maps
+    /// ([`trino_core::Renderer::set_light_shadows`]).
     fn lamp_maps(&self) -> (Vec<trino_core::LightShadow>, Vec<LampMap>) {
-        let marks = self.linear_sets.marked(&self.lamp_marks);
+        let mut marks = self.linear_sets.marked(&self.lamp_marks);
+        marks.truncate(self.caps.max_shadowed_lights as usize);
         let max = self.device.limits().max_texture_dimension_2d;
         let size = lamp_map::face_size(self.quality.shadows, max);
         let taps = shadow_map::taps(self.quality.shadows);
@@ -6188,17 +6262,27 @@ impl PcRenderer {
                 }
                 (None, None) => continue,
             };
-            let rev = self.mesh_revs.get(&c.model).copied().unwrap_or(0);
-            let mut state = vec![c.model, rev as u32, (rev >> 32) as u32, n as u32];
-            for m in core::iter::once(&c.matrix).chain(&joints[..n]) {
-                state.extend(m.m.iter().flatten().map(|v| v.to_bits()));
-            }
+            let state = if c.own.is_some() {
+                // (Its triangles are in the world: no matrix to compare.)
+                let rev = self.lamp_own.get(&c.model).map_or(0, |k| k.2);
+                vec![c.model, rev as u32, (rev >> 32) as u32, u32::MAX]
+            } else {
+                let rev = self.mesh_revs.get(&c.model).copied().unwrap_or(0);
+                let mut s = vec![c.model, rev as u32, (rev >> 32) as u32, n as u32];
+                for m in core::iter::once(&c.matrix).chain(&joints[..n]) {
+                    s.extend(m.m.iter().flatten().map(|v| v.to_bits()));
+                }
+                s
+            };
             casters.push(lamp_map::Caster {
                 sphere: c.sphere,
                 state,
+                source: posed.len(),
             });
             posed.push((i, joints[..n].to_vec()));
         }
+        // Drawn in another order is no change.
+        casters.sort_unstable_by(|a, b| a.state.cmp(&b.state));
         (casters, posed)
     }
 
@@ -6849,28 +6933,22 @@ impl PcRenderer {
                 self.lamp_maps()
             };
             let (casters, posed) = self.lamp_frame(&lamp_maps);
-            let _pipes = pipes::scope(&self.pipe_entry);
-            let gpu = self.linear_gpu.get_or_insert_with(|| {
-                linear::LinearGpu::new(
-                    &self.device,
-                    &self.globals_bgl,
-                    &self.tex3d_bgl,
-                    self.webgl2,
-                )
-            });
-            let debug = (self.shadow_view == ShadowView::Debug).then_some(ShadowView::DEBUG_COLOR);
-            gpu.shadowed = !lamp_marks.is_empty();
-            gpu.ensure(
-                &self.device,
-                if hdr {
-                    post::HDR_FORMAT
-                } else {
-                    OFFSCREEN_FORMAT
-                },
-                if ms { self.msaa } else { 1 },
+            let variant = linear::Variant {
+                terms: self.linear_sets.terms(),
+                lamps: !lamp_marks.is_empty(),
                 hdr,
-                self.linear_sets.terms(),
-            );
+                ms,
+            };
+            self.warm_wait(precompile::JobKind::Linear(variant));
+            if variant.lamps {
+                self.warm_wait(precompile::JobKind::LampMap);
+            }
+            self.ensure_linear_gpu();
+            let _pipes = pipes::scope(&self.pipe_entry);
+            let gpu = self.linear_gpu.as_mut().expect("just made");
+            let debug = (self.shadow_view == ShadowView::Debug).then_some(ShadowView::DEBUG_COLOR);
+            gpu.shadowed = variant.lamps;
+            gpu.ensure(&self.device, variant);
             let (meshes, all, owned) = (&self.meshes, &self.lamp_casters, &self.map_own);
             let mut world = Vec::new();
             let mut emit = |i: usize, out: &mut Vec<[f32; 3]>| {
@@ -7659,7 +7737,12 @@ impl PcRenderer {
             let pipes = match twins {
                 Some(t) if g.shadowed => t.lamps[terms as usize].as_ref()?,
                 Some(t) => t.linear[terms as usize].as_ref()?,
-                None => g.pipes(terms, hdr, ms.is_some())?,
+                None => g.pipes(linear::Variant {
+                    terms,
+                    lamps: g.shadowed,
+                    hdr,
+                    ms: ms.is_some(),
+                })?,
             };
             Some((pipes, &g.bg))
         });
@@ -8986,7 +9069,12 @@ impl Renderer for PcRenderer {
             return;
         }
         for s in shadows.iter().filter_map(|s| s.checked()) {
-            if self.lamp_marks.len() < self.caps.max_shadowed_lights as usize {
+            // One map a lamp, however often it is named. Which of them the
+            // frame has room for is known once its draws are (`lamp_maps`).
+            let same = |m: &trino_core::LightShadow| {
+                (m.kind, m.pos, m.radius) == (s.kind, s.pos, s.radius)
+            };
+            if !self.lamp_marks.iter().any(same) {
                 self.lamp_marks.push(s);
             }
         }

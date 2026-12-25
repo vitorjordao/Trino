@@ -45,3 +45,7 @@ decisions behind each entry are in [docs/adr](docs/adr/).
   ([ADR 0078](docs/adr/0078-joint-poses.md)).
 - Shadows of the lamps a game marks, `Renderer::set_light_shadows`, on the PC and the Web under
   `set_linear_light` ([ADR 0084](docs/adr/0084-shadows-of-marked-lamps.md)).
+- `PrecompileRequest::with_linear(LinearPasses)`: the linear light's pipelines, and the marked
+  lamps', built at the load instead of in the first frame that needs them. Ask for it where the game
+  loads if it marks a lamp in mid-play. A `PrecompileRequest` written field by field needs
+  `linear: None`.

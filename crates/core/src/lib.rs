@@ -159,7 +159,7 @@ pub use post::{
     Bloom, Glow, GlowMode, Lut, LutError, LutId, PostSettings, PostTier, SpeedBlur, Tonemap,
     draw_glow,
 };
-pub use precompile::{PrecompileMode, PrecompileRequest, PrecompileStatus};
+pub use precompile::{LinearPasses, PrecompileMode, PrecompileRequest, PrecompileStatus};
 pub use props::{NO_NODE, PropKind, PropList, PropValue, Props, PropsError, PropsSection};
 pub use quality::{
     AoSetting, DynRes, FrameLimit, GpuClass, PostSetting, PresetTable, QualityInfo, QualityPreset,

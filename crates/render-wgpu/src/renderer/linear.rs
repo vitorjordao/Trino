@@ -19,7 +19,7 @@ const MESH_GROUP: u32 = 3;
 /// What a frame's linear draws compile beyond the plain light
 /// ([`LinearSets::terms`]): code a frame doesn't ask for is not in its
 /// modules, so its pixels are what they were before that code existed.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
 pub(crate) enum Terms {
     #[default]
     Plain,
@@ -32,6 +32,15 @@ pub(crate) enum Terms {
 
 impl Terms {
     pub const COUNT: usize = 3;
+    /// What a game says its frames ask for.
+    pub fn asked(reflection: bool, measured: bool) -> Terms {
+        match (reflection, measured) {
+            (_, true) => Terms::Measured,
+            (true, false) => Terms::Mirrors,
+            _ => Terms::Plain,
+        }
+    }
+
     #[cfg(test)]
     pub const ALL: [Terms; Terms::COUNT] = [Terms::Plain, Terms::Mirrors, Terms::Measured];
 }
@@ -334,6 +343,46 @@ pub(super) struct LinearPipes {
     pub mesh: [wgpu::RenderPipeline; gpu_tnl::LINEAR_MESH_PIPES],
 }
 
+/// Which pipelines a frame's linear draws take.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) struct Variant {
+    pub terms: Terms,
+    /// Marked lamps cast shadows in it ([`lamps_on`]).
+    pub lamps: bool,
+    /// Over the post stack's float scene.
+    pub hdr: bool,
+    pub ms: bool,
+}
+
+impl Variant {
+    const COUNT: usize = Terms::COUNT * 8;
+
+    fn slot(self) -> usize {
+        self.terms as usize * 8 + self.lamps as usize * 4 + self.hdr as usize * 2 + self.ms as usize
+    }
+
+    pub fn format(self) -> wgpu::TextureFormat {
+        if self.hdr {
+            super::post::HDR_FORMAT
+        } else {
+            super::OFFSCREEN_FORMAT
+        }
+    }
+
+    pub fn samples(self) -> u32 {
+        if self.ms { super::MSAA_SAMPLES } else { 1 }
+    }
+}
+
+/// What the tier's modules and pipelines are built from (a precompile job
+/// takes a copy).
+#[derive(Clone)]
+pub(crate) struct LinearSource {
+    webgl2: bool,
+    tri_layout: wgpu::PipelineLayout,
+    mesh_layout: wgpu::PipelineLayout,
+}
+
 pub(super) struct LinearGpu {
     bgl: wgpu::BindGroupLayout,
     sets: wgpu::Buffer,
@@ -351,17 +400,12 @@ pub(super) struct LinearGpu {
     lamp_view: wgpu::TextureView,
     /// This frame's modules and pipelines are the lamps' ([`lamps_on`]).
     pub shadowed: bool,
-    /// The CPU path's module and the GPU path's, by [`Terms`]. Built with
-    /// their first pipelines.
-    shaders: [Option<[wgpu::ShaderModule; 2]>; Terms::COUNT],
-    webgl2: bool,
-    tri_layout: wgpu::PipelineLayout,
-    mesh_layout: wgpu::PipelineLayout,
-    /// By [`Terms`], HDR, then multisampled.
-    pipes: [[[Option<LinearPipes>; 2]; 2]; Terms::COUNT],
-    /// The same two with the lamps' shadows.
-    lamp_shaders: [Option<[wgpu::ShaderModule; 2]>; Terms::COUNT],
-    lamp_pipes: [[[Option<LinearPipes>; 2]; 2]; Terms::COUNT],
+    source: LinearSource,
+    /// The modules without and with the lamps' shadows, then by [`Terms`].
+    /// Built with their first pipelines.
+    shaders: [[Option<[wgpu::ShaderModule; 2]>; Terms::COUNT]; 2],
+    /// By [`Variant::slot`].
+    pipes: [Option<LinearPipes>; Variant::COUNT],
 }
 
 fn uniform_buffer(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
@@ -412,6 +456,66 @@ pub(super) struct LampFrame<'a> {
     pub casters: &'a [lamp_map::Caster],
     /// Appends a caster's world triangles.
     pub emit: &'a mut dyn FnMut(usize, &mut Vec<[f32; 3]>),
+}
+
+impl LinearSource {
+    /// The CPU path's module and the GPU path's.
+    fn wgsl(&self, terms: Terms, lamps: bool) -> [String; 2] {
+        let sources = [tri_wgsl(self.webgl2, terms), mesh_wgsl(terms)];
+        if lamps {
+            sources.map(lamps_on)
+        } else {
+            sources
+        }
+    }
+
+    pub(super) fn shaders(
+        &self,
+        device: &wgpu::Device,
+        terms: Terms,
+        lamps: bool,
+    ) -> [wgpu::ShaderModule; 2] {
+        let [tri, mesh] = self.wgsl(terms, lamps);
+        [
+            module(device, "linear_tri.wgsl", tri),
+            module(device, "linear_mesh.wgsl", mesh),
+        ]
+    }
+
+    pub(super) fn build(
+        &self,
+        device: &wgpu::Device,
+        [tri_shader, mesh_shader]: &[wgpu::ShaderModule; 2],
+        format: wgpu::TextureFormat,
+        samples: u32,
+    ) -> LinearPipes {
+        let tri = |write, blend| {
+            super::lit_tri_pipeline(
+                device,
+                &self.tri_layout,
+                tri_shader,
+                ("vs_tri_linear", "fs_linear"),
+                (format, samples),
+                write,
+                blend,
+            )
+        };
+        let alpha = wgpu::BlendState::ALPHA_BLENDING;
+        LinearPipes {
+            tri: [
+                tri(true, alpha),
+                tri(false, alpha),
+                tri(false, super::ADDITIVE),
+            ],
+            mesh: gpu_tnl::linear_pipelines(
+                device,
+                &self.mesh_layout,
+                mesh_shader,
+                samples,
+                format,
+            ),
+        }
+    }
 }
 
 impl LinearGpu {
@@ -490,16 +594,18 @@ impl LinearGpu {
         };
         let tnl = gpu_tnl::tnl_bgl(device);
         LinearGpu {
-            tri_layout: layout(
-                "trino-linear-tri-layout",
-                &[Some(globals), Some(tex3d), Some(&bgl)],
-            ),
-            mesh_layout: layout(
-                "trino-linear-mesh-layout",
-                &[Some(globals), Some(tex3d), Some(&tnl), Some(&bgl)],
-            ),
+            source: LinearSource {
+                webgl2,
+                tri_layout: layout(
+                    "trino-linear-tri-layout",
+                    &[Some(globals), Some(tex3d), Some(&bgl)],
+                ),
+                mesh_layout: layout(
+                    "trino-linear-mesh-layout",
+                    &[Some(globals), Some(tex3d), Some(&tnl), Some(&bgl)],
+                ),
+            },
             shaders: Default::default(),
-            webgl2,
             light: shadow_map::LightPass::new(device),
             bgl,
             sets,
@@ -513,56 +619,41 @@ impl LinearGpu {
             lamp_view,
             shadowed: false,
             pipes: Default::default(),
-            lamp_shaders: Default::default(),
-            lamp_pipes: Default::default(),
         }
     }
 
-    pub(super) fn pipes(&self, terms: Terms, hdr: bool, ms: bool) -> Option<&LinearPipes> {
-        let pipes = if self.shadowed {
-            &self.lamp_pipes
-        } else {
-            &self.pipes
-        };
-        pipes[terms as usize][hdr as usize][ms as usize].as_ref()
+    pub(super) fn pipes(&self, v: Variant) -> Option<&LinearPipes> {
+        self.pipes[v.slot()].as_ref()
     }
 
-    /// Build the pipelines of a target if they are missing.
-    pub(super) fn ensure(
-        &mut self,
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
-        samples: u32,
-        hdr: bool,
-        terms: Terms,
-    ) {
-        let slot = [terms as usize, hdr as usize, (samples > 1) as usize];
-        if self.pipes(terms, hdr, samples > 1).is_some() {
+    /// Build the pipelines of `v` if they are missing.
+    pub(super) fn ensure(&mut self, device: &wgpu::Device, v: Variant) {
+        if self.pipes(v).is_some() {
             return;
         }
-        let webgl2 = self.webgl2;
-        let shadowed = self.shadowed;
-        let cached = if shadowed {
-            &mut self.lamp_shaders
-        } else {
-            &mut self.shaders
-        };
-        let with = |source| if shadowed { lamps_on(source) } else { source };
-        let shaders = cached[terms as usize]
-            .get_or_insert_with(|| {
-                [
-                    module(device, "linear_tri.wgsl", with(tri_wgsl(webgl2, terms))),
-                    module(device, "linear_mesh.wgsl", with(mesh_wgsl(terms))),
-                ]
-            })
-            .clone();
-        let built = self.build(device, &shaders, format, samples);
-        let pipes = if shadowed {
-            &mut self.lamp_pipes
-        } else {
-            &mut self.pipes
-        };
-        pipes[slot[0]][slot[1]][slot[2]] = Some(built);
+        let shaders = self.shaders[v.lamps as usize][v.terms as usize]
+            .get_or_insert_with(|| self.source.shaders(device, v.terms, v.lamps));
+        let built = (self.source).build(device, shaders, v.format(), v.samples());
+        self.pipes[v.slot()] = Some(built);
+    }
+
+    /// Take pipelines built ahead (`Renderer::precompile`), unless a frame
+    /// was faster.
+    pub(super) fn install(&mut self, v: Variant, pipes: LinearPipes) {
+        self.pipes[v.slot()].get_or_insert(pipes);
+    }
+
+    pub(super) fn has_lamp_pass(&self) -> bool {
+        self.lamps.is_some()
+    }
+
+    /// [`install`](Self::install) for the lamps' maps.
+    pub(super) fn install_lamp_pass(&mut self, pass: lamp_map::LampPass) {
+        self.lamps.get_or_insert(pass);
+    }
+
+    pub(super) fn source(&self) -> LinearSource {
+        self.source.clone()
     }
 
     /// The same pipelines returning linear color, for a target that blends
@@ -574,57 +665,13 @@ impl LinearGpu {
         samples: u32,
         terms: Terms,
     ) -> LinearPipes {
-        let twin = |label, source: String| {
-            let source = if self.shadowed {
-                lamps_on(source)
-            } else {
-                source
-            };
-            module(device, label, super::blend::twin(&source))
-        };
+        let [tri, mesh] = self.source.wgsl(terms, self.shadowed);
+        let twin = |label, source: String| module(device, label, super::blend::twin(&source));
         let shaders = [
-            twin(
-                "linear_tri.wgsl (linear blend)",
-                tri_wgsl(self.webgl2, terms),
-            ),
-            twin("linear_mesh.wgsl (linear blend)", mesh_wgsl(terms)),
+            twin("linear_tri.wgsl (linear blend)", tri),
+            twin("linear_mesh.wgsl (linear blend)", mesh),
         ];
-        self.build(device, &shaders, format, samples)
-    }
-
-    fn build(
-        &self,
-        device: &wgpu::Device,
-        [tri_shader, mesh_shader]: &[wgpu::ShaderModule; 2],
-        format: wgpu::TextureFormat,
-        samples: u32,
-    ) -> LinearPipes {
-        let tri = |write, blend| {
-            super::lit_tri_pipeline(
-                device,
-                &self.tri_layout,
-                tri_shader,
-                ("vs_tri_linear", "fs_linear"),
-                (format, samples),
-                write,
-                blend,
-            )
-        };
-        let alpha = wgpu::BlendState::ALPHA_BLENDING;
-        LinearPipes {
-            tri: [
-                tri(true, alpha),
-                tri(false, alpha),
-                tri(false, super::ADDITIVE),
-            ],
-            mesh: gpu_tnl::linear_pipelines(
-                device,
-                &self.mesh_layout,
-                mesh_shader,
-                samples,
-                format,
-            ),
-        }
+        self.source.build(device, &shaders, format, samples)
     }
 
     /// Write the frame's sets and, with a map, draw its casters `verts`

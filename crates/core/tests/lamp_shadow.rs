@@ -191,3 +191,45 @@ fn it_scales_its_own_lamp() {
     assert!((all - without).x > 0.01 && off.dot(off) < 1e-10, "{off:?}");
     let _ = shade_linear;
 }
+
+/// A face sees every sphere some point of which it shows, wherever the
+/// sphere's middle is: past the lamp's reach, behind it, off the face.
+#[test]
+fn a_face_sees_a_caster_by_its_whole_sphere() {
+    let mut rng = Rng::new(11);
+    let spot = LocalLight::spot(
+        v(1.0, 2.0, -3.0),
+        v(0.3, -1.0, 0.4),
+        0.3,
+        0.5,
+        Color::WHITE,
+        8.0,
+    );
+    let (mut far, mut behind, mut beside) = (0, 0, 0);
+    for lamp in [lamp(), spot] {
+        let map = LampMap::new(&LightShadow::of(&lamp).checked().unwrap(), 512, 3);
+        for _ in 0..4000 {
+            // A point the face shows, then a sphere that reaches it.
+            let i = (rng.next_u32() as usize) % map.count;
+            let f = &map.faces[i];
+            let z = rng.range_f32(map.near, 4.5);
+            let (x, y) = (
+                rng.range_f32(-0.98, 0.98) * map.tan * z,
+                rng.range_f32(-0.98, 0.98) * map.tan * z,
+            );
+            let shown = map.pos + f.forward * z + f.right * x + f.up * y;
+            let d = shown - map.pos;
+            if d.dot(d) > map.far * map.far {
+                continue;
+            }
+            let radius = rng.range_f32(0.1, 20.0);
+            let center = shown + unit(&mut rng) * (radius * 0.99);
+            assert!(map.sees(i, center, radius), "{i}: {center:?}, {radius}");
+            let d = center - map.pos;
+            far += (d.dot(d) > map.far * map.far) as u32;
+            behind += (d.dot(f.forward) < 0.0) as u32;
+            beside += (d.dot(f.right).abs() > d.dot(f.forward) * map.tan) as u32;
+        }
+    }
+    assert!(far > 500 && behind > 500 && beside > 500);
+}

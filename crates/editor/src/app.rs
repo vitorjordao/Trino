@@ -5509,12 +5509,7 @@ impl eframe::App for App {
         let dt = self.ripple_tick.elapsed().as_secs_f32();
         self.ripple_tick = Instant::now();
         self.ripples.update(dt.min(0.1));
-        let has_anim = self
-            .resolved
-            .items
-            .iter()
-            .any(|i| i.params.anim.is_some() || i.params.water.is_some())
-            || !self.ripples.is_empty();
+        let has_anim = self.resolved.items.iter().any(|i| i.moves()) || !self.ripples.is_empty();
         if self.lod_preview.is_some() {
             self.rev += 1; // the preview distance moves without a scene edit
         }

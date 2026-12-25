@@ -8,7 +8,10 @@ use std::time::{Duration, Instant};
 
 use trino_asset_pipeline::Platform;
 use trino_asset_pipeline::audio::{self, AudioSettings, Codec, Master};
-use trino_core::{Audio, Bus, MusicId, SoundId, SoundParams, VoiceId};
+use trino_core::math::Vec3;
+use trino_core::{
+    Audio, Bus, Listener, MusicId, SoundEmitter, SoundId, SoundParams, VoiceId, VoicePool,
+};
 use trino_platform_pc::PcAudio;
 use trino_platform_pc::audio::output::{Feed, Lost, OpenDevice, OutputDevice};
 
@@ -229,11 +232,15 @@ fn without_a_device_the_backend_is_silent() {
     assert!(!a.device_playing());
     a.upload_sound(SoundId(1), vec![0.1; 100]);
     a.play_sound(SoundId(1));
+    for _ in 0..30 {
+        let v = a.play_voice(SoundId(1), &SoundParams::DEFAULT, false);
+        assert!(!a.voice_playing(v.unwrap()), "over at once");
+    }
     assert_eq!(a.audio_stats().voices, 0, "nothing piles up");
 }
 
 /// Effects asked for while the device was gone don't wait for it to burst out
-/// together; what a game holds (a voice, a loop) does wait.
+/// together, steered or not; a loop does wait.
 #[test]
 fn one_shots_without_a_device_are_not_born() {
     for streamed in [false, true] {
@@ -251,8 +258,19 @@ fn one_shots_without_a_device_are_not_born() {
         bench.unplug(&a);
         for _ in 0..200 {
             a.play_sound(SoundId(1));
+            let v = a.play_voice(SoundId(1), &SoundParams::DEFAULT, false);
+            assert!(!a.voice_playing(v.unwrap()), "over at once");
         }
         assert_eq!(a.audio_stats().voices, 1, "the one from before");
+        let now = a.audio_clock().unwrap();
+        for at in [now, now - 1.0, f64::NAN] {
+            let v = a.schedule_voice(SoundId(1), &SoundParams::DEFAULT, false, at);
+            assert!(!a.voice_playing(v.unwrap()), "{at} is now");
+        }
+        // One ahead keeps its time on the clock, which stands still.
+        let v = a.schedule_voice(SoundId(1), &SoundParams::DEFAULT, false, now + 60.0);
+        assert!(a.voice_playing(v.unwrap()));
+        a.stop_voice(v.unwrap());
         let held = a.play_voice(SoundId(1), &SoundParams::DEFAULT, true);
         assert!(held.is_some(), "200 one-shots took no voice");
         bench.plug(&a);
@@ -262,6 +280,36 @@ fn one_shots_without_a_device_are_not_born() {
         a.play_sound(SoundId(1));
         assert!((peak(bench.pull(BUFFER)) - 0.15).abs() < 1e-3);
     }
+}
+
+/// Without its device a pool's one-shot takes no loop's voice, however high
+/// it ranks: the loop goes on from where it stood.
+#[test]
+fn a_pools_one_shot_without_a_device_steals_nothing() {
+    let bench = Bench::new();
+    let mut a = PcAudio::with_device(bench.clone());
+    a.upload_sound(SoundId(1), vec![0.05; N]);
+    let mut pool = VoicePool::<4>::new();
+    let ears = Listener {
+        pos: Vec3::ZERO,
+        right: Vec3::new(1.0, 0.0, 0.0),
+    };
+    pool.set_listener(ears, Vec3::ZERO);
+    let engine = SoundEmitter {
+        looped: true,
+        priority: 1,
+        ..SoundEmitter::new(SoundId(1), Vec3::ZERO, 10.0)
+    };
+    pool.play_voice_at(&mut a, &engine).unwrap();
+    bench.pull(BUFFER);
+    bench.unplug(&a);
+    for _ in 0..50 {
+        let shot = SoundEmitter::new(SoundId(1), Vec3::ZERO, 10.0);
+        pool.play_voice_at(&mut a, &shot);
+        pool.update(&mut a);
+    }
+    assert_eq!(pool.stats().stolen, 0);
+    assert_eq!(a.audio_stats().voices, 1, "the loop");
 }
 
 /// A closed device that speaks late takes nothing from the open one.

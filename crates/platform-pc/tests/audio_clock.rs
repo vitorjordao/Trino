@@ -316,18 +316,87 @@ fn a_waiting_layer_ramps_from_its_start() {
     }
 }
 
-/// Held music has nothing to play until the change's time: it goes at the
-/// call, and the new set isn't held.
+/// Held music waits for the change's time as playing music does: silent, and
+/// gone then. The new set isn't held.
 #[test]
-fn a_scheduled_change_lets_held_music_go() {
+fn a_scheduled_change_keeps_held_music_until_its_time() {
     let mut a = three();
     render(&mut a, 100);
     a.pause_music();
     a.schedule_music_layers(&[C], true, seconds(2_000));
-    assert_eq!(a.audio_stats().voices, 1);
+    assert_eq!(a.audio_stats().voices, 2);
     assert!(!a.music_paused());
     let got = render(&mut a, 4_000);
     assert_eq!(first(&got, 0), 1_900);
+    assert!(near(got[1_900][0], 0.4));
+    assert_eq!(a.audio_stats().voices, 1);
+    a.resume_music();
+    assert!(near(render(&mut a, 100)[99][0], 0.4), "it stays gone");
+}
+
+/// A menu's case: the music is held, a change is scheduled (over another that
+/// waited, or not) and called off. Let go, the music goes on from its sample;
+/// let go without calling it off, it plays to the change's time.
+#[test]
+fn held_music_comes_back_from_a_change_called_off() {
+    let saw = |i: usize| 0.1 + (i % 6_000) as f32 / 6_000.0 * 0.5;
+    for (waited, cancel, fade) in [
+        (false, true, 0),
+        (true, true, 0),
+        (false, true, 20),
+        (true, false, 0),
+        (false, false, 0),
+    ] {
+        let what = format!("{waited}, {cancel}, {fade}");
+        let mut a = three();
+        a.upload_music(MusicId(4), (0..6_000).map(saw).collect());
+        a.play_music(MusicId(4), true);
+        render(&mut a, 1_000);
+        if waited {
+            a.schedule_music_layers(&[B], true, seconds(9_000));
+        }
+        a.pause_music();
+        a.schedule_music_crossfade(&[C], true, seconds(5_000), fade, false);
+        assert!(render(&mut a, 500).iter().all(|f| f[0] == 0.0), "{what}");
+        if cancel {
+            a.cancel_music_change();
+            assert!(a.music_paused(), "{what}");
+        }
+        a.resume_music();
+        let got = render(&mut a, 12_000);
+        // Frame 0 is the clock's 1 500.
+        let until = if cancel { got.len() } else { 3_500 };
+        for (i, f) in got.iter().enumerate() {
+            let want = if i < until { saw(1_000 + i) } else { 0.4 };
+            assert!((f[0] - want).abs() < 1e-4, "{what}: frame {i}: {}", f[0]);
+        }
+        assert_eq!(a.audio_stats().voices, 1, "{what}");
+    }
+}
+
+/// With no device ever, no one-shot is kept, whatever its time: the clock it
+/// would wait on never moves.
+#[test]
+fn a_scheduled_one_shot_without_a_device_waits_only_ahead() {
+    let mut a = PcAudio::with_device(Unplugged);
+    a.upload_sound(SoundId(1), vec![0.5; 700]);
+    for at in [0.0, f64::NAN, 1.0] {
+        let v = a.schedule_voice(SoundId(1), &SoundParams::DEFAULT, false, at);
+        assert!(!a.voice_playing(v.unwrap()), "{at}");
+    }
+    assert_eq!(a.audio_stats().voices, 0);
+    assert!(
+        a.schedule_voice(SoundId(1), &SoundParams::DEFAULT, true, 0.0)
+            .is_some_and(|v| a.voice_playing(v)),
+        "a loop is held"
+    );
+}
+
+struct Unplugged;
+impl OutputDevice for Unplugged {
+    fn open(&mut self, _: Feed, _: Lost) -> Option<OpenDevice> {
+        None
+    }
 }
 
 /// An infinite time is refused; without a device there is no clock, and the
@@ -345,12 +414,6 @@ fn what_cannot_be_scheduled_is_refused() {
     assert_eq!(a.audio_stats().voices, 1);
     assert!(render(&mut a, 2_000).iter().all(|f| near(f[0], A)));
 
-    struct Unplugged;
-    impl OutputDevice for Unplugged {
-        fn open(&mut self, _: Feed, _: Lost) -> Option<OpenDevice> {
-            None
-        }
-    }
     let a = PcAudio::with_device(Unplugged);
     assert!(!a.audio_features().schedule);
     assert_eq!(a.audio_clock(), None);

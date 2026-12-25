@@ -18,6 +18,7 @@
 
 use crate::audio::{SoundId, SoundSource};
 use crate::impostor::Impostor;
+use crate::liquid::LiquidSurface;
 use crate::math::{Color, Vec3};
 use crate::math3d::Mat34;
 use crate::physics::{Aabb, Character, Collider, Shape, Solid};
@@ -264,6 +265,10 @@ pub struct SceneNode {
     /// for most nodes: the materials of a model with several
     /// ([`Self::submesh_surfaces`]; [`node_surfaces`] builds the block for
     /// exported code). A reference for the reason `access` is one.
+    ///
+    /// Or the stylized liquid the whole model is ([`Self::liquid`],
+    /// [`node_liquid`], ADR 0073): `params` is then its plain form
+    /// ([`LiquidSurface::flat`]), what the targets without liquids draw.
     pub surfaces: Option<&'static [u8; NODE_SURFACES_BYTES]>,
 }
 
@@ -361,6 +366,26 @@ pub const fn node_surfaces(surfaces: &[SubmeshSurface]) -> [u8; NODE_SURFACES_BY
             }
             w += 1;
         }
+        i += 1;
+    }
+    b
+}
+
+/// The first byte of a block that holds a liquid: no count of surfaces.
+const LIQUID_BLOCK: u8 = 0xFF;
+
+const _: () = assert!(1 + crate::liquid::LIQUID_SURFACE_BYTES == NODE_SURFACES_BYTES);
+
+/// A node's surfaces block from the liquid its model is (`const`: exported
+/// scenes build it in their statics): [`LIQUID_BLOCK`], then
+/// [`LiquidSurface::pack`], which fills it.
+pub const fn node_liquid(surface: &LiquidSurface) -> [u8; NODE_SURFACES_BYTES] {
+    let mut b = [0u8; NODE_SURFACES_BYTES];
+    b[0] = LIQUID_BLOCK;
+    let packed = surface.pack();
+    let mut i = 0;
+    while i < packed.len() {
+        b[1 + i] = packed[i];
         i += 1;
     }
     b
@@ -614,7 +639,19 @@ impl SceneNode {
     /// that draws its model with `params` alone: what [`draw_nodes_with`]
     /// hands [`Renderer::draw_model_submeshes`].
     pub fn submesh_surfaces(&self) -> Option<SubmeshSurfaces> {
-        self.surfaces.map(SubmeshSurfaces::decode)
+        self.surfaces
+            .filter(|b| b[0] != LIQUID_BLOCK)
+            .map(SubmeshSurfaces::decode)
+    }
+
+    /// The stylized liquid its model is (ADR 0073), `None` for the rest:
+    /// what [`draw_nodes_with`] draws it as where the target can. A game
+    /// that draws the node itself asks once and keeps the result:
+    /// `node.liquid().map(|l| l.over(renderer, &node.params))`.
+    pub fn liquid(&self) -> Option<LiquidSurface> {
+        let block = self.surfaces.filter(|b| b[0] == LIQUID_BLOCK)?;
+        let packed = block[1..].first_chunk()?;
+        Some(LiquidSurface::unpack(packed))
     }
 
     /// World position (the matrix translation).
@@ -754,6 +791,7 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// | nodes with a surface per submesh (with or without the rest) | v12 ([`TSCN_SURFACES_VERSION`]) |
 /// | an emissive strength or a metal on some draw (with or without the rest) | v13 ([`TSCN_MATERIAL_VERSION`]) |
 /// | a decal, a clamped or a scrolling texture on some draw (with or without the rest) | v14 ([`TSCN_TEXTURE_VERSION`]) |
+/// | a stylized liquid on some node (with or without the rest) | v15 ([`TSCN_LIQUID_VERSION`]) |
 ///
 /// A v11 file with no turned box has a v9-shaped physics section (reserved
 /// field 0, no turn table): v11 is v10's layout, not a promise of turns.
@@ -779,7 +817,12 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// (a v13 reader takes bit 10 for shading), bits 6 and 7 of a surface's flags
 /// and the scroll in a node's first water word.
 ///
-/// Readers take v8 to v14; an older reader refuses what is above its version.
+/// v15 (issue #259, ADR 0073): some node is a stylized liquid. v14's layout;
+/// what is new is a block of the surfaces section that holds a liquid
+/// ([`node_liquid`]), which a v14 reader would call damaged: the version says
+/// what it is instead. Only the PC's and the Web's bakes write it.
+///
+/// Readers take v8 to v15; an older reader refuses what is above its version.
 pub const TSCN_VERSION: u16 = 10;
 /// The version of a scene with no turned box and no props (see
 /// [`TSCN_VERSION`]).
@@ -795,6 +838,9 @@ pub const TSCN_MATERIAL_VERSION: u16 = 13;
 /// The version of a scene where some draw is a decal, clamps its texture or
 /// scrolls it (see [`TSCN_VERSION`]).
 pub const TSCN_TEXTURE_VERSION: u16 = 14;
+/// The version of a scene where some node is a stylized liquid (see
+/// [`TSCN_VERSION`]).
+pub const TSCN_LIQUID_VERSION: u16 = 15;
 pub const TSCN_HEADER: usize = 12;
 pub const TSCN_ENV_BYTES: usize = TSCN_ENV_V8_BYTES + TSCN_ENV_PHYSICS_BYTES;
 /// The environment of a v11 blob: a v10 one and the props section's pointer.
@@ -955,9 +1001,10 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
     // boxes (its section's reserved field is 0), a v8 blob is a v9 one
     // without the physics section's pointer, a v10 one is a v11 without
     // the props section's, a v11 one is a v12 without the surfaces
-    // section's, and a v12 one is a v13 or a v14 whose materials are the defaults.
+    // section's, and a v12 one is a v13, a v14 or a v15 whose materials are
+    // the defaults.
     let env = match version {
-        TSCN_SURFACES_VERSION..=TSCN_TEXTURE_VERSION => TSCN_ENV_V12_BYTES,
+        TSCN_SURFACES_VERSION..=TSCN_LIQUID_VERSION => TSCN_ENV_V12_BYTES,
         TSCN_PROPS_VERSION => TSCN_ENV_V11_BYTES,
         TSCN_VERSION | TSCN_BASE_VERSION => TSCN_ENV_BYTES,
         8 => TSCN_ENV_V8_BYTES,
@@ -1113,7 +1160,7 @@ fn parse_surfaces(data: &[u8], node_count: usize) -> Result<(), SceneError> {
         }
         last = Some(node);
         let block = &data[4 + count * 4 + k * NODE_SURFACES_BYTES..][..NODE_SURFACES_BYTES];
-        if block_len(block.try_into().map_err(|_| bad)?).is_none() {
+        if block[0] != LIQUID_BLOCK && block_len(block.try_into().map_err(|_| bad)?).is_none() {
             return Err(bad);
         }
     }
@@ -1671,6 +1718,14 @@ pub fn draw_nodes_with(
             Some(_) => semantic_params(&node.params, &node.semantic(), access.data, access.cvd),
             None => node.params,
         };
+        // (No code for it on the consoles: their scenes hold none.)
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if !matches!(pick, LodPick::Impostor(_))
+            && let Some(liquid) = node.liquid()
+        {
+            // (An impostor reads no liquid: it keeps the plain form.)
+            params = liquid.over(renderer, &params);
+        }
         if let Some((clip, speed)) = node.anim {
             params.anim = Some(AnimRef::new(clip, time * speed));
         }

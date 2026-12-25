@@ -586,10 +586,12 @@ fn visit(
     let mut material = None;
     let mut surfaces: Vec<trino_core::SubmeshSurface> = Vec::new();
     let mut liquid = None;
+    let mut own_liquid = false;
     let model = model_c.map(|m| {
         params = match &m.material {
             Some(path) => match ctx.lib.materials.get(path) {
                 Some(def) => {
+                    own_liquid = def.liquid.is_some();
                     // The consoles' is `params` alone: their scenes store no
                     // liquid.
                     let draws = matches!(ctx.target, crate::Target::Pc | crate::Target::Web);
@@ -650,6 +652,18 @@ fn visit(
                 ));
             }
             surfaces.push(trino_core::SubmeshSurface::of(&def.params(m.tint)));
+        }
+        // (A liquid in the list has said so itself.)
+        let listed = m.materials.iter().take(trino_core::MAX_SUBMESHES);
+        let listed = listed
+            .filter_map(|p| ctx.lib.materials.get(p))
+            .any(|d| d.liquid.is_some());
+        if own_liquid && !m.materials.is_empty() && !listed {
+            ctx.out.warnings.push(format!(
+                "{name}: material `{}` is a liquid — a liquid is a whole model's, with \
+                 `materials` per submesh its mean color is drawn",
+                m.material.as_deref().unwrap_or_default()
+            ));
         }
         // One entry per submesh: a range with none is not drawn. Checked
         // where the model's submeshes are known (`Library::model_submeshes`, filled with the bounds).

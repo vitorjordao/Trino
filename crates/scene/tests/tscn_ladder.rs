@@ -10,6 +10,7 @@
 //! | a surface per submesh on some node | v12: v11's layout plus the surfaces pointer |
 //! | an emissive strength or a metal on some draw | v13: v12's layout |
 //! | a decal, a clamped or a scrolling texture on some draw | v14: v12's layout |
+//! | a stylized liquid on some node, with or without the rest | v15: v12's layout |
 //!
 //! Rung 1 is pinned by `no_props_golden.rs` (bytes from `main`). Rung 2 is
 //! pinned here against bytes written by the physics 2.2 writer
@@ -124,6 +125,26 @@ fn bake_liquid(s: &Scene) -> Vec<u8> {
     };
     lib.materials.insert("materials/steel".into(), pool);
     let (blob, warnings) = bake::to_tscn(&metal(s.clone()), &lib);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    blob
+}
+
+/// A liquid, and beside it a poster that clamps its texture: v14's.
+fn bake_liquid_and_poster(s: &Scene) -> Vec<u8> {
+    let mut lib = Library::default();
+    let pool = trino_scene::MaterialDef {
+        liquid: Some(Box::default()),
+        ..Default::default()
+    };
+    let poster = trino_scene::MaterialDef {
+        wrap: trino_scene::WrapDef::Clamp,
+        ..Default::default()
+    };
+    lib.materials.insert("materials/steel".into(), pool);
+    lib.materials.insert("materials/poster".into(), poster);
+    let mut s = metal(s.clone());
+    s.entities[0].model.as_mut().unwrap().material = Some("materials/poster".into());
+    let (blob, warnings) = bake::to_tscn(&s, &lib);
     assert!(warnings.is_empty(), "{warnings:?}");
     blob
 }
@@ -245,6 +266,7 @@ fn each_version_loads_and_the_next_is_refused() {
         (bake_metal(&metal(turned())), TSCN_MATERIAL_VERSION),
         (bake_poster(&metal(turned())), TSCN_TEXTURE_VERSION),
         (bake_liquid(&with_props(turned())), TSCN_LIQUID_VERSION),
+        (bake_liquid_and_poster(&turned()), TSCN_LIQUID_VERSION),
     ] {
         assert_eq!(version(&blob), v);
         let mut other = blob.clone();

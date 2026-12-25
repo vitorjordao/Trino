@@ -817,8 +817,8 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 ///
 /// v15 (issue #259, ADR 0073): some node is a stylized liquid. v14's layout;
 /// what is new is a block of the surfaces section that holds a liquid
-/// ([`node_liquid`]), which a v14 reader would take for no surfaces and draw
-/// nothing. Only the PC's and the Web's bakes write it.
+/// ([`node_liquid`]), which a v14 reader would call damaged: the version says
+/// what it is instead. Only the PC's and the Web's bakes write it.
 ///
 /// Readers take v8 to v15; an older reader refuses what is above its version.
 pub const TSCN_VERSION: u16 = 10;
@@ -1718,7 +1718,10 @@ pub fn draw_nodes_with(
         };
         // (No code for it on the consoles: their scenes hold none.)
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        if let Some(liquid) = node.liquid() {
+        if !matches!(pick, LodPick::Impostor(_))
+            && let Some(liquid) = node.liquid()
+        {
+            // (An impostor reads no liquid: it keeps the plain form.)
             params = liquid.over(renderer, &params);
         }
         if let Some((clip, speed)) = node.anim {

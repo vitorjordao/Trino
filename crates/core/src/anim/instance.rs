@@ -802,7 +802,7 @@ impl Play<'_> {
 
     /// Advance layer `l`'s clocks; fire its events (scaled by the layer's
     /// weight `lw`); its root motion.
-    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    #[cfg_attr(target_os = "none", optimize(size))]
     #[cfg_attr(
         target_os = "none",
         unsafe(link_section = ".text.trino_hot.advance_layer")

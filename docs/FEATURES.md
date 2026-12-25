@@ -87,6 +87,12 @@ Three more modes there (`Caps::draw_modes`, [ADR 0085](adr/0085-cutoff-back-face
 or not; and `Blend::Multiply` darkens or tints what is behind, fading to nothing in fog. The
 consoles cut at one half, draw front faces and take a multiply as an ordinary blend.
 
+A game can write its own textures while it runs, on the PC and the Web
+([ADR 0086](adr/0086-runtime-textures.md)): a canvas, a player's emblem, a minimap.
+`write_texture` takes a handle, the pixels and a version; the same version uploads nothing, a new
+one shows in the same frame, and the handle goes wherever a sprite's does. The consoles refuse it
+(`Caps::max_runtime_textures`).
+
 Read more: [ARCHITECTURE.md](ARCHITECTURE.md#rendering), ADRs
 [0003](adr/0003-software-tnl-3d.md) (software T&L), [0007](adr/0007-n64-rsp-tnl.md) and
 [0018](adr/0018-n64-rsp-coverage-and-water.md) (N64 RSP),

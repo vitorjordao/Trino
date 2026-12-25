@@ -235,6 +235,15 @@ pub struct Caps {
     pub max_target_texels: u32,
     /// Most targets one frame draws (each is a render pass of its own).
     pub max_targets: u8,
+    /// Most textures a game writes while it runs and holds at a time
+    /// ([`crate::Renderer::write_texture`], issue #222, ADR 0086); 0 = the
+    /// target makes none. 256 on the PC, 128 on the Web; 0 on the consoles,
+    /// whose textures are converted by the bake, and on the PC's console
+    /// profiles.
+    pub max_runtime_textures: u16,
+    /// Their pixels in all, at 4 bytes each: 16 Mi (64 MB) on the PC, 8 Mi
+    /// on the Web.
+    pub max_runtime_texels: u32,
     /// Does a draw's [`crate::ModelParams::layers`] blend (Bongo-Kart #82,
     /// [`crate::layers`])? The PC's native profile and the Web: up to three
     /// textures over the base, weighed by a control texture and blended by
@@ -448,6 +457,8 @@ impl Caps {
         mipmaps: false,
         max_target_texels: 0,
         max_targets: 0,
+        max_runtime_textures: 0,
+        max_runtime_texels: 0,
         surface_layers: false,
         atmosphere: false,
         linear_light: false,
@@ -524,6 +535,8 @@ impl Caps {
         mipmaps: false,
         max_target_texels: 0,
         max_targets: 0,
+        max_runtime_textures: 0,
+        max_runtime_texels: 0,
         surface_layers: false,
         atmosphere: false,
         linear_light: false,
@@ -599,6 +612,8 @@ impl Caps {
         mipmaps: true,
         max_target_texels: 1 << 20,
         max_targets: 4,
+        max_runtime_textures: 256,
+        max_runtime_texels: 16 << 20,
         surface_layers: true,
         atmosphere: true,
         linear_light: true,
@@ -664,6 +679,8 @@ impl Caps {
         mipmaps: true,
         max_target_texels: 1 << 20,
         max_targets: 4,
+        max_runtime_textures: 128,
+        max_runtime_texels: 8 << 20,
         surface_layers: true,
         atmosphere: true,
         linear_light: true,

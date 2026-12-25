@@ -336,6 +336,10 @@ pub struct FrameStats {
     /// [`Renderer::begin_target`] calls refused (see its docs), on the
     /// backends that draw targets.
     pub targets_rejected: u32,
+    /// [`Renderer::write_texture`] calls that uploaded, since the frame
+    /// before, and the bytes of their pixels: 0 while every version stands.
+    pub texture_uploads: u32,
+    pub texture_upload_bytes: u32,
 }
 
 /// How a 3D surface reacts to light. Evaluated per vertex by the engine's
@@ -1459,6 +1463,46 @@ pub trait Renderer {
     /// texture: later draws that sample the target's sprite show them. A
     /// no-op without an open target; `end_frame` ends one left open.
     fn end_target(&mut self) {}
+
+    /// Give `sprite` the pixels of `image`: a texture the game makes while
+    /// it runs ([`crate::runtime_texture`], issue #222, ADR 0086). It then
+    /// goes wherever a [`SpriteId`] does, in 2D and 3D. The first write
+    /// creates it; another size replaces it.
+    ///
+    /// **Call it every frame, before the draws.** With the `version` the
+    /// texture already has, at the same size, the pixels aren't read and
+    /// nothing is uploaded ([`FrameStats::texture_upload_bytes`]): change
+    /// the number when they change. One written this frame shows this frame.
+    ///
+    /// A refusal says why and leaves the texture as it was. Up to
+    /// [`Caps::max_runtime_textures`] are held at a time, of
+    /// [`Caps::max_runtime_texels`] in all: 0 on the consoles, where this
+    /// default refuses. The pixels are read during the call.
+    fn write_texture(
+        &mut self,
+        _sprite: SpriteId,
+        _image: &crate::runtime_texture::TextureImage<'_>,
+        _version: u64,
+    ) -> Result<crate::runtime_texture::TextureWrite, crate::runtime_texture::TextureRefused> {
+        Err(crate::runtime_texture::TextureRefused::Unsupported)
+    }
+
+    /// Free a texture of [`write_texture`](Self::write_texture) once the
+    /// frame is drawn: draws of this frame, before or after the call, still
+    /// show it, and its room under the ceilings comes back with the next
+    /// one. Writing it again in the same frame keeps it. `false` when there
+    /// is none (a baked sprite is not the game's to free).
+    fn destroy_texture(&mut self, _sprite: SpriteId) -> bool {
+        false
+    }
+
+    /// The version `sprite` holds, when it is a texture of
+    /// [`write_texture`](Self::write_texture): for a game whose pixels cost
+    /// something to make. `None` after a destroy, and on a renderer that was
+    /// made anew.
+    fn texture_version(&self, _sprite: SpriteId) -> Option<u64> {
+        None
+    }
 
     /// Draw `sprite` as a camera-facing quad at world position `pos` (its
     /// center) — z-tested and fogged like the 3D around it, batched with

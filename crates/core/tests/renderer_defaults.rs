@@ -85,6 +85,17 @@ fn provided_renderer_methods_are_harmless_defaults() {
     dyn_r.set_alpha_cutoff(None);
     dyn_r.set_back_faces(true);
     dyn_r.set_back_faces(false);
+    // Textures written at run time (ADR 0086): refused, with the reason.
+    let canvas = SpriteId::from_path("runtime/canvas");
+    let image = trino_core::TextureImage {
+        width: 1,
+        height: 1,
+        rgba: &[255; 4],
+    };
+    let refused = Err(trino_core::TextureRefused::Unsupported);
+    assert_eq!(dyn_r.write_texture(canvas, &image, 1), refused);
+    assert_eq!(dyn_r.texture_version(canvas), None);
+    assert!(!dyn_r.destroy_texture(canvas));
     dyn_r.set_shadows(Some(&trino_core::ShadowSettings::DEFAULT));
     dyn_r.set_shadow_receivers(&[trino_core::ShadowPlane::ground(0.0)]);
     dyn_r.set_shadows(None);

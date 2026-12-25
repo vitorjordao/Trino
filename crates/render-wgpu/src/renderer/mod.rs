@@ -30,6 +30,7 @@ pub use post::PostView;
 mod precompile;
 #[doc(hidden)]
 pub use precompile::Hold as PrecompileHold;
+mod runtime_textures;
 mod shadow;
 mod shadow_map;
 mod stereo;
@@ -501,6 +502,8 @@ pub struct PcRenderer {
     /// ([`PcRenderer::set_texture_format`]): what strict mode on the N64
     /// profile checks TMEM by (GitHub #125). Kept across re-uploads.
     texture_formats: HashMap<u32, trino_core::TexelFormat>,
+    /// The ones the game writes (`write_texture`, ADR 0086).
+    runtime: runtime_textures::RuntimeTextures,
     /// Sprite textures as 3D textures (base + detail layer, their samplers),
     /// by texture state.
     tex3d: HashMap<TexKey, wgpu::BindGroup>,
@@ -2480,6 +2483,7 @@ impl PcRenderer {
             .and_then(|dir| open_pipeline_cache(&device, &info, dir));
         let mut r = Self::build(device, queue, surface, profile, name, limits, cache);
         r.gpu_class = bench::classify_adapter(&info);
+        r.watch_device();
         Ok(r)
     }
 
@@ -3021,6 +3025,7 @@ impl PcRenderer {
             tri_capacity,
             sprites: HashMap::new(),
             texture_formats: HashMap::new(),
+            runtime: Default::default(),
             tex3d: HashMap::new(),
             scrolled3d: HashMap::new(),
             layer_phases: layers::LayerPhases::default(),
@@ -5125,6 +5130,8 @@ impl PcRenderer {
         levels: &[&[u8]],
         alpha: SpriteAlpha,
     ) {
+        // (A game's own texture there gives way; its next write is refused.)
+        self.runtime.forget(id.0);
         let compressed = format != OFFSCREEN_FORMAT;
         let level_count = levels.len().max(1) as u32;
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
@@ -5245,6 +5252,7 @@ impl PcRenderer {
     /// returns the GPU bytes it held. Later draws of the handle draw nothing
     /// and count `FrameStats::not_loaded`.
     pub fn remove_sprite(&mut self, id: SpriteId) -> u64 {
+        self.runtime.forget(id.0);
         let sets = (&self.layer_sets[..], &self.liquids[..]);
         self.tex3d.retain(|k, _| !binds_sprite(k, id.0, sets));
         self.sprites.remove(&id.0).map_or(0, |e| e.bytes)
@@ -8621,6 +8629,7 @@ impl Renderer for PcRenderer {
 
     fn begin_frame(&mut self, clear: Color) {
         self.warm_poll();
+        self.free_doomed_textures();
         self.clear = clear;
         self.stereo.begin();
         self.screen = 0;
@@ -8693,7 +8702,8 @@ impl Renderer for PcRenderer {
             || self.frame_stats.targets >= u32::from(self.caps.max_targets)
             || self.target.is_some()
             || self.screen != 0
-            || self.stereo.recording;
+            || self.stereo.recording
+            || self.runtime.holds(target.sprite.0);
         if refused || self.screen_drawn() {
             if !refused && self.strict {
                 panic!(
@@ -9844,6 +9854,23 @@ impl Renderer for PcRenderer {
         }
     }
 
+    fn write_texture(
+        &mut self,
+        sprite: SpriteId,
+        image: &trino_core::TextureImage<'_>,
+        version: u64,
+    ) -> Result<trino_core::TextureWrite, trino_core::TextureRefused> {
+        self.write_runtime_texture(sprite, image, version)
+    }
+
+    fn destroy_texture(&mut self, sprite: SpriteId) -> bool {
+        self.destroy_runtime_texture(sprite)
+    }
+
+    fn texture_version(&self, sprite: SpriteId) -> Option<u64> {
+        self.runtime_texture_version(sprite)
+    }
+
     fn set_alpha_cutoff(&mut self, cutoff: Option<f32>) {
         self.alpha_cutoff = cutoff
             .filter(|_| self.caps.draw_modes)
@@ -10317,6 +10344,10 @@ impl Renderer for PcRenderer {
         }
         self.flush_model_batch();
         self.frame_stats.shadows = self.shadows.stats;
+        (
+            self.frame_stats.texture_uploads,
+            self.frame_stats.texture_upload_bytes,
+        ) = self.runtime.take_uploads();
         self.frame_stats.stereo = self.stereo.frame.stats(self.stereo.rec.cmds.len());
         self.frame_stats.tris =
             self.main_tris + (self.tri_verts.len() / 3) as u32 + self.frame_stats.tnl.pc_gpu_tris;
@@ -10348,6 +10379,7 @@ impl Renderer for PcRenderer {
             self.screen = 1;
         }
         self.flush();
+        self.free_doomed_textures();
         self.times.submit_us += micros(t0);
         let built = self
             .pipe_entry

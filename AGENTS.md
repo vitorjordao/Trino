@@ -994,6 +994,17 @@ since #122.
     in the shaders, `Casters` in `shadow_map.rs`.
   - Tests: `crates/platform-pc/tests/draw_modes.rs`, the self-test's `draw modes` step (the browsers
     too).
+- **Textures written at run time (2026-12-25, ADR 0086, issue #222 item 1):** PC native and Web
+  (`Caps::{max_runtime_textures, max_runtime_texels}`); the consoles and their profiles refuse.
+  - `r.write_texture(SpriteId::from_path("runtime/canvas"), &TextureImage { width, height, rgba },
+    version)` every frame, before the draws: the same version reads and uploads nothing
+    (`FrameStats::{texture_uploads, texture_upload_bytes}`), a new one shows this frame, another size
+    replaces it. `TextureRefused` says why not. The handle goes wherever a sprite's does.
+  - A frame shows one picture of a texture, the last written before `end_frame`.
+    `destroy_texture` frees once the frame is drawn; `texture_version` is what it holds.
+  - Code: `core/src/runtime_texture.rs` (`admit`), `renderer/runtime_textures.rs`. Tests:
+    `crates/platform-pc/tests/runtime_texture.rs`, the self-test's `runtime textures` step (the
+    browsers too).
 - **Filter per sprite (2026-12-24, ADR 0070, issue #249):** `SpriteParams::filter`
   (`TexFilter`; `Default` and `Point` = the nearest texel, as always). `Bilinear` is held half a
   texel inside `region` in `fs_sprite` (`sprite_uv`), so an atlas neighbor never shows; level 0
@@ -2235,6 +2246,9 @@ cargo test --workspace
 - **Renderer state that shapes a draw is read when the draw is queued** (ADR 0085): a batch is drawn
   at its flush, when the state is the last draw's. It goes in the copy, the key and the shadow's
   caster, and its test draws several values in one batch.
+- **`queue.write_texture` lands before the next submit, whatever was recorded first** (ADR 0086): two
+  writes of a texture in a frame show the second in every draw. A picture per draw needs a texture
+  per picture.
 - **A ribbon is built in the space it is drawn in.** `Alignment::View { eye }` takes the
   eye in the mesh's own space: build in world space and draw with `Mat34::IDENTITY`, or
   bring the eye into the model's space. A corner sharper than `miter_limit` folds its quad

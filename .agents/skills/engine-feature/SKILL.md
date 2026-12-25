@@ -118,6 +118,12 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   that drew its card without a texture passed on the PC, and the browsers found it. Add the step to
   `xtask/tests/engine_checks.rs::the_steps_of_the_native_draws_probe_the_native_profile_only`, which
   asks for `Ok(true)` on both T&L paths.
+- **A GPU resource a game rewrites has three paths: made, written over, replaced by another size**
+  (ADR 0086). A test with one size only ever writes over. Take each through every place the handle
+  goes (`runtime_texture.rs::WAYS`), with what the renderer worked out from the contents (a texture's
+  opaque, cut or blended) changing on a write over, and with a destroy before and after the draw.
+  A blended draw taken for opaque looks right over nothing: put a sheet behind it, drawn after it, with
+  a texture whose handle is the higher one (the GPU path draws opaque models in that order).
 - **A GPU path is held to the CPU path by an oracle on every golden scene, not by
   eye.** The PC's `tnl_oracle::compare` draws one frame on both paths with the same
   renderer (≤ 1/255 mean, ≤ 0.5% of pixels over 8/255) and the native goldens call

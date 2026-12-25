@@ -39,8 +39,8 @@
 //!    them with `tests/golden/web/`. A read back of the `draw 2d` frame is
 //!    probed here, so the scissor and the triangles are checked in a
 //!    browser; so are the `liquid` frame, against the core, the `any
-//!    scale`, `draw order` and `draw modes` frames' and the `linear blend`
-//!    frame's, without a post stack and under one.
+//!    scale`, `draw order`, `draw modes` and `runtime textures` frames' and
+//!    the `linear blend` frame's, without a post stack and under one.
 //!
 //! `TRINO_TEST_PASS` or `TRINO_TEST_FAIL:<why>` ends the run.
 
@@ -60,6 +60,12 @@ const ANY_SCALE: &str = "any scale";
 const DRAW_ORDER: &str = "draw order";
 /// And the cutoff, the back faces and the multiply blend (ADR 0085).
 const DRAW_MODES: &str = "draw modes";
+/// And three pictures of one texture, a frame each (ADR 0086).
+const RUNTIME_TEXTURES: [&str; 3] = [
+    "runtime textures",
+    "runtime textures, rewritten",
+    "runtime textures, resized",
+];
 /// Probed here too: the numbers worked out by hand (ADR 0068).
 const LINEAR_BLEND: &str = "linear blend";
 /// The same frame through the post stack, whose scene holds linear light.
@@ -755,6 +761,13 @@ impl Run {
                     reads.push((DRAW_ORDER, Some(host.renderer.start_read_offscreen())));
                     castle64::selftest::draw_modes_frame(&mut host.renderer);
                     reads.push((DRAW_MODES, Some(host.renderer.start_read_offscreen())));
+                    for (version, name) in (0..).zip(RUNTIME_TEXTURES) {
+                        let frame = castle64::selftest::runtime_textures_frame;
+                        if let Err(e) = frame(&mut host.renderer, version) {
+                            self.failed = Some(e.into());
+                        }
+                        reads.push((name, Some(host.renderer.start_read_offscreen())));
+                    }
                     for (name, post) in [(LINEAR_BLEND, false), (LINEAR_BLEND_POST, true)] {
                         castle64::selftest::linear_blend_frame(&mut host.renderer, post);
                         reads.push((name, Some(host.renderer.start_read_offscreen())));
@@ -783,6 +796,7 @@ impl Run {
                             }
                         } else if [DRAW_2D, LIQUID, ANY_SCALE, DRAW_ORDER, DRAW_MODES]
                             .contains(name)
+                            || RUNTIME_TEXTURES.contains(name)
                         {
                             let caps = host.renderer.caps();
                             let checked = if *name == LIQUID {
@@ -793,6 +807,10 @@ impl Run {
                                 castle64::selftest::check_draw_order(caps, (w, h), pixel)
                             } else if *name == DRAW_MODES {
                                 castle64::selftest::check_draw_modes(caps, (w, h), pixel)
+                            } else if let Some(v) = RUNTIME_TEXTURES.iter().position(|n| n == name)
+                            {
+                                let check = castle64::selftest::check_runtime_textures;
+                                check(caps, (w, h), v as u64, pixel)
                             } else {
                                 castle64::selftest::check_draw_2d(caps, (w, h), pixel)
                             };

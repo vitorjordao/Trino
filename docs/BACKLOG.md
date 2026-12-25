@@ -377,6 +377,20 @@ cost on a phone, the twins in `Renderer::precompile`.
 
 ---
 
+## Done — textures a game writes while it runs (2026-12-25, branch `feat/runtime-textures`, GitHub #222 item 1, ADR 0086)
+
+| Item | Evidence |
+|---|---|
+| `Renderer::write_texture` in 2D, models and dynamic meshes, the frame that writes it | `platform-pc/tests/runtime_texture.rs`, both paths, texel by texel |
+| An unchanged version uploads 0 bytes (`FrameStats::texture_upload_bytes`) | the same file and the `runtime textures` step |
+| Resizing, destroying in a frame that draws it, the ceilings, a lost device | the same file |
+| WebGL2 and WebGPU | the `runtime textures` step on three read backs in the browser self-test |
+
+Not done: mipmaps for them, writing a part of a texture, the N64 and the 3DS, making a new renderer
+after a lost device (no host does).
+
+---
+
 ## Done — a cutoff per draw, back faces alone, a multiply blend (2026-12-25, branch `feat/cutoff-backfaces-multiply`, GitHub #222 items 4 and 5, ADR 0085)
 
 | Item | Evidence |

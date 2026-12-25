@@ -737,8 +737,8 @@ since #122.
     step.
 - **Stereo music (2026-12-25, ADR 0074, GitHub #197):** a stereo `[music.*]` master (tracks,
   layers, stingers) keeps two channels on the PC and the Web (`AudioFeatures::stereo_music`).
-  `[sounds.*]` and the consoles take the average, the same bytes as before; two equal sides bake as
-  mono.
+  `mono = true` on the entry averages it there too. `[sounds.*]` and the consoles take the average, the
+  same bytes as before; two equal sides bake as mono.
   - `SoundBlob::channels` (1 or 2) is what plays; `frames` and every position count samples per
     channel; interleaved everywhere but a Web `AudioBuffer`. A stereo Ogg under a mono header is
     averaged.

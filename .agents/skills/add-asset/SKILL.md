@@ -35,6 +35,7 @@ file = "sounds/jump.wav"        # PCM 16-bit or float; stereo is averaged for so
 
 [music.theme]
 file = "music/theme.wav"        # loops; streams by default (stream = false to load whole)
+# mono = true                   # a stereo master baked as mono on the PC and the Web: half the bytes
 
 [music.fanfare]
 file = "sounds/win.wav"

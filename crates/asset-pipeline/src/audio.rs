@@ -174,7 +174,9 @@ impl AudioSettings {
                 decl.sound_loops()
             },
             bus,
-            stereo: music && matches!(platform, Platform::Pc | Platform::Web),
+            stereo: music
+                && matches!(platform, Platform::Pc | Platform::Web)
+                && !decl.mono.unwrap_or(false),
         })
     }
 }

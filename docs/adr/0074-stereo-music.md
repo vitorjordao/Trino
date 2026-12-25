@@ -24,8 +24,12 @@ of the middle. A stereo `[music.*]` master now keeps its two channels on the PC 
 - **A stereo file whose sides are equal** is one channel stored twice. It bakes as mono, the bytes
   it always gave. So does a mono file. Neither costs anything more.
 
-There is no manifest key: the master says what it is. A project that wants a mono track gives a
-mono master.
+**`mono = true`** on a `[music.*]` entry bakes a stereo master as its average on the PC and the Web
+too: the bytes a mono master gives, which is what every stereo track baked to before this ADR. The
+default is the master's own channels. Two channels cost about twice the bytes (§5), so a project
+with a download limit chooses per track. An Ogg master that ships as it is keeps its file's size
+either way, and plays averaged. The key says nothing on `[sounds.*]` or on the consoles,
+which are mono already.
 
 ## 2. The baked format: `TSN2` says the channels, no version bump
 
@@ -80,7 +84,7 @@ mix whose sides share a bass and differ in the rest):
 | the same as PCM16, for scale | 10.6 MB | 21.2 MB |
 
 - **Package:** about twice the mono file, since Vorbis at a quality spends bits per channel. A
-  project short on download size lowers `quality`, or gives a mono master.
+  project short on download size lowers `quality`, or sets `mono = true`.
 - **A streamed track** (the default for music) holds its encoded file and, while it plays, the ring
   and the decoder: the extra is the second channel's share, however long the track.
 - **A track with `stream = false`** is decoded whole and doubles. Stream long tracks.

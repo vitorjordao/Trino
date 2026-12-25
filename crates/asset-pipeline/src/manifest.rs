@@ -451,6 +451,11 @@ pub struct SoundDecl {
     /// `{ n64 = 22050, 3ds = 32728 }` (left out = the master's rate).
     #[serde(default)]
     pub sample_rate: Option<PerPlatform<u32>>,
+    /// `true`: a stereo `[music.*]` master bakes as its average on the PC and
+    /// the Web too, about half the size (ADR 0074). Default `false`: it keeps its
+    /// two channels there. Sounds and the consoles are mono whatever it says.
+    #[serde(default)]
+    pub mono: Option<bool>,
     /// The mixer bus it plays on by default (`trino_core::Bus` labels:
     /// music, sfx, voice, ambience, ui). Default: `sfx` for sounds, `music`
     /// for music.

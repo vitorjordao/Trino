@@ -7,7 +7,7 @@ use std::path::Path;
 
 use trino_asset_pipeline::audio::{self, AudioSettings, Codec, Master, vorbis, write_wav};
 use trino_asset_pipeline::{Platform, bake_all, decode_master};
-use trino_core::{Bus, SoundBlob};
+use trino_core::{Bus, MusicId, SoundBlob};
 
 const RATE: u32 = 22_050;
 const FRAMES: usize = RATE as usize + 77;
@@ -186,6 +186,54 @@ fn only_music_keeps_two_channels_and_an_ogg_ships_as_it_is() {
         let got = fx.unwrap().samples().unwrap();
         let snr = audio::snr_db(&average(&stereo()), &got);
         assert!(snr > 15.0 && got.len() == FRAMES, "{snr:.1}");
+    }
+}
+
+/// `mono = true` on a track bakes what a mono master bakes, byte for byte: the
+/// size it had before ADR 0074. A WAV and an Ogg, on the PC and the Web.
+#[test]
+fn a_track_can_ask_for_mono() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = dir.path().join("assets/shared");
+    std::fs::create_dir_all(&shared).unwrap();
+    // Halves are exact: the WAV of the average is the average of the WAV.
+    let pairs: Vec<f32> = (0..FRAMES)
+        .flat_map(|i| {
+            let s = (i % 101) as f32 / 256.0;
+            [s, s / 2.0 - 0.125]
+        })
+        .collect();
+    write_wav(&shared.join("two.wav"), RATE, 2, &pairs).unwrap();
+    let ogg = vorbis::encode_channels(&stereo(), 2, RATE, 4.0, 9).unwrap();
+    std::fs::write(shared.join("two.ogg"), &ogg).unwrap();
+    std::fs::write(
+        dir.path().join("assets/manifest.toml"),
+        "version = 1\n[music.kept]\nfile = \"two.wav\"\n\
+         [music.wav]\nfile = \"two.wav\"\nmono = true\n\
+         [music.said]\nfile = \"two.wav\"\nmono = false\n\
+         [music.ogg]\nfile = \"two.ogg\"\nmono = true\n",
+    )
+    .unwrap();
+    let master = decode_master(&shared.join("two.wav")).unwrap();
+    for platform in [Platform::Pc, Platform::Web] {
+        let out = dir.path().join(platform.key());
+        bake_all(&dir.path().join("assets"), platform, &out).unwrap();
+        let assets = trino_asset_pipeline::load_dir(&out, None).unwrap();
+        let track = |name: &str| assets.music.iter().find(|s| s.logical == name).unwrap();
+        assert_eq!(track("music/kept").channels, 2, "the default is stereo");
+        let size = |name: &str| (track(name).channels, track(name).blob.len());
+        assert_eq!(size("music/kept"), size("music/said"));
+        let one = track("music/wav");
+        assert_eq!(one.channels, 1);
+        assert!(one.blob.len() < track("music/kept").blob.len());
+        let old = settings(Codec::auto(platform), true);
+        let average = Master::new(RATE, master.samples.clone());
+        // The Ogg's serial number is the track's handle.
+        let serial = MusicId::from_path("music/wav").0;
+        let want = audio::encode(platform, &old, &average, serial).unwrap();
+        assert!(Some(&one.blob) == want.blob.as_ref(), "{platform:?}");
+        let got = track("music/ogg");
+        assert_eq!((got.channels, got.frames), (1, FRAMES));
     }
 }
 

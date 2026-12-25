@@ -242,7 +242,8 @@ mipmaps = true               # +33 % of its memory on the PC and the Web
 
 One WAV master (16-bit or float, mono or stereo) bakes to what each platform plays best.
 A stereo `[music.*]` master stays stereo on the PC and the Web
-([ADR 0074](adr/0074-stereo-music.md)); on the consoles, and for every `[sounds.*]`, it is
+([ADR 0074](adr/0074-stereo-music.md)), about twice a mono track's bytes, unless its entry says
+`mono = true`; on the consoles, and for every `[sounds.*]`, it is
 averaged to mono:
 
 | Platform | `auto` | Other codecs | Decoded by | Streams from |
@@ -260,6 +261,7 @@ stream = true                  # music streams by default; sounds load whole
 codec = { n64 = "vadpcm", 3ds = "dspadpcm", pc = "vorbis" }  # or "auto" (the default)
 quality = 6                    # Vorbis quality 0..10 (default 6)
 sample_rate = { n64 = 22050 }  # resample per platform (default: the master's; N64 at most 44100)
+mono = false                   # true: a stereo track baked as mono on the PC and the Web too
 bus = "music"                  # music (default for [music.*]), sfx (sounds), voice, ambience, ui
 ```
 

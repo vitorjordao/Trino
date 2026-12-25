@@ -245,7 +245,9 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
         n = xform_dir(inst.m0, inst.m1, inst.m2, v.normal);
         if (flags & FLAG_SWELL) != 0u {
             // A liquid's swell, up in the world.
-            let h = liquid_lift(world, normalize(n));
+            // (Only a painted liquid is whole: red is its foam.)
+            let foam = select(0.0, f32(v.color.r) / 255.0, (flags & FLAG_WHOLE) != 0u);
+            let h = liquid_lift(world, normalize(n), foam);
             world.y += h;
             p += h * ctx.view_up.xyz;
         }

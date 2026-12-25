@@ -334,7 +334,7 @@ pub struct PcFrameTimes {
     /// Draws the per-pixel tier had no light set left for: the frame (or
     /// the render target) already held 29 other lighting states. Lit per
     /// vertex by their own `Light`, without lamps, gloss or wetness (issue
-    /// #235).
+    /// #235); a stylized liquid is drawn plain, in its mean color.
     pub light_refused: u32,
     /// Draws the game lit with the base light in a frame whose sun's map
     /// is the linear tier's: they lose their mapped shadow.
@@ -513,6 +513,8 @@ pub struct PcRenderer {
     /// they pack to, and the place each pack has.
     liquids: Vec<trino_core::Liquid>,
     liquid_slots: HashMap<[u8; trino_core::liquid::LIQUID_BYTES], u16>,
+    /// The game was told that a liquid found no light set (once a run).
+    liquid_warned: bool,
     layer_slots: HashMap<trino_core::SurfaceLayers, u16>,
     tex3d_bgl: wgpu::BindGroupLayout,
     /// Wrapping (models) and clamp-to-edge (billboards: sprite regions must
@@ -2900,6 +2902,7 @@ impl PcRenderer {
             layer_sets: Vec::new(),
             liquids: Vec::new(),
             liquid_slots: HashMap::new(),
+            liquid_warned: false,
             layer_slots: HashMap::new(),
             tex3d_bgl,
             tex3d_nearest,
@@ -7657,8 +7660,14 @@ impl PcRenderer {
     /// What `params` draw when they name a liquid (`None` when they do not):
     /// its params, ready for the paths any draw takes, and what those need of
     /// the liquid. Without its mask, or a light set to read the point with,
-    /// it is the plain draw in its mean color.
-    fn liquid_draw(&mut self, params: &ModelParams) -> Option<(ModelParams, Option<LiquidDraw>)> {
+    /// it is the plain draw in its mean color (the latter is counted, and
+    /// said once). `lamps`: one of the lamps reaches it
+    /// ([`lamps_reach`](Self::lamps_reach)).
+    fn liquid_draw(
+        &mut self,
+        params: &ModelParams,
+        lamps: bool,
+    ) -> Option<(ModelParams, Option<LiquidDraw>)> {
         params.layers.liquid()?;
         let Some(&l) = liquid_of(&self.liquids, params.layers.0).filter(|_| params.water.is_none())
         else {
@@ -7673,6 +7682,7 @@ impl PcRenderer {
         let shaded = self.sprites.contains_key(&l.mask.0)
             && self.profile.is_native()
             && self.caps.light_tier == LightTier::PerPixel;
+        let locals = lamp_list(lamps, &self.locals);
         let linear = shaded
             && match self.linear.filter(|_| !unlit) {
                 Some(light) => self
@@ -7680,15 +7690,26 @@ impl PcRenderer {
                     .slot(linear::LinearKey::new(
                         &self.camera,
                         &self.light,
-                        &self.locals,
+                        locals,
                         self.wetness,
                         &light,
                     ))
                     .is_some(),
                 None => false,
             };
-        let base = || lights::SetKey::new(&self.camera, &self.light, &self.locals, self.wetness);
+        let base = || lights::SetKey::new(&self.camera, &self.light, locals, self.wetness);
         if !(linear || shaded && self.light_sets.index(base()).is_some()) {
+            if shaded {
+                self.times.light_refused += 1;
+                if !self.liquid_warned {
+                    self.liquid_warned = true;
+                    eprintln!(
+                        "[trino] liquids: no lighting state left in a frame for a liquid, which \
+                         is drawn plain, in its mean color. A state is a camera, a light, a lamp \
+                         list and a wetness; liquids no lamp reaches share one."
+                    );
+                }
+            }
             let flat = trino_core::LiquidSurface {
                 liquid: l,
                 tint: params.tint,
@@ -7717,8 +7738,40 @@ impl PcRenderer {
             linear,
             tears: [l.tears(false), l.tears(true)],
             swell: Some(l.swell(self.water_state.time)).filter(|w| !w.is_flat()),
+            lamps,
         };
         Some((own, Some(draw)))
+    }
+
+    /// Whether `params` name a liquid that a lamp reaches in one of its
+    /// copies `at`. Every liquid takes a light set, for the point it is at, and
+    /// a set holds a lamp list: those far from every lamp ask with an empty
+    /// one, so that they share theirs instead of taking one per list.
+    fn lamps_reach<'a>(
+        &self,
+        model: ModelId,
+        params: &ModelParams,
+        mut at: impl Iterator<Item = &'a Mat34>,
+    ) -> bool {
+        if params.layers.liquid().is_none()
+            || self.locals.is_empty()
+            || params.shading == trino_core::Shading::Unlit
+        {
+            return false;
+        }
+        let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
+            return false;
+        };
+        let mesh = Mesh::from_layout(tmdl, layout).with_submesh(params.submesh);
+        let waves = liquid_of(&self.liquids, params.layers.0)
+            .filter(|_| mesh.joint_count() == 0)
+            .map_or(trino_core::water::WaveSet::FLAT, |l| {
+                l.swell(self.water_state.time)
+            });
+        at.any(|m| {
+            let mesh = swelling(mesh, &waves, m);
+            lights::reach_mask(&mesh, m, self.locals.as_slice()) != 0
+        })
     }
 
     /// One instanced GPU T&L draw of `model` (`draw_model_instances` on
@@ -7981,6 +8034,8 @@ struct LiquidDraw {
     tears: [bool; 2],
     /// The swell its vertices ride.
     swell: Option<trino_core::water::WaveSet>,
+    /// A lamp reaches it: without one its light set names none.
+    lamps: bool,
 }
 
 impl LiquidDraw {
@@ -7999,13 +8054,27 @@ impl LiquidDraw {
     /// swell moves it about.
     fn mesh<'a>(&self, mesh: Mesh<'a>, matrix: &Mat34) -> Mesh<'a> {
         let mesh = if self.painted { mesh.as_opaque() } else { mesh };
-        let Some(w) = self.swell.filter(|_| mesh.joint_count() == 0) else {
-            return mesh;
-        };
-        let s = matrix.axis_scales_sq();
-        let least = s.x.min(s.y).min(s.z).sqrt();
-        mesh.reaching((w.amp[0] + w.amp[1]) / least.max(1e-6))
+        match &self.swell {
+            Some(w) if mesh.joint_count() == 0 => swelling(mesh, w, matrix),
+            _ => mesh,
+        }
     }
+}
+
+/// `mesh` with the sphere of all the places `waves` lift it to. Who reads a
+/// sphere takes it by the matrix's longest axis, so by that one the waves'
+/// height, the world's, comes to the mesh.
+fn swelling<'a>(mesh: Mesh<'a>, waves: &trino_core::water::WaveSet, matrix: &Mat34) -> Mesh<'a> {
+    let s = matrix.axis_scales_sq();
+    let longest = s.x.max(s.y).max(s.z).sqrt();
+    let height = waves.amp[0].abs() + waves.amp[1].abs();
+    mesh.reaching(height / longest.max(1e-6))
+}
+
+/// The lamps a draw's light set names: the frame's, or none where the draw
+/// is a liquid no lamp reaches.
+fn lamp_list(reached: bool, locals: &LightList) -> &LightList {
+    if reached { locals } else { &LightList::EMPTY }
 }
 
 /// A copy the GPU path accepted: its instance, texture, whether it is
@@ -8699,7 +8768,8 @@ impl Renderer for PcRenderer {
         if params.shadow.casts() {
             self.cast_shadow(model, matrix, params);
         }
-        let (own, liquid) = match self.liquid_draw(params) {
+        let lamps = self.lamps_reach(model, params, std::iter::once(matrix));
+        let (own, liquid) = match self.liquid_draw(params, lamps) {
             Some((p, l)) => (p, l),
             None => (*params, None),
         };
@@ -9000,11 +9070,12 @@ impl Renderer for PcRenderer {
         // Under a linear light every lit draw is shaded per pixel by it; one
         // that finds no set left takes the base light, whole.
         let pass = gpu_tnl::MeshPass::of(&mesh, params);
+        let locals = lamp_list(liquid.is_none_or(|l| l.lamps), &self.locals);
         let linear = match self.linear.filter(|_| native && !unlit) {
             Some(l) => self.linear_sets.slot(linear::LinearKey::new(
                 &self.camera,
                 &self.light,
-                &self.locals,
+                locals,
                 self.wetness,
                 &l,
             )),
@@ -9026,7 +9097,7 @@ impl Renderer for PcRenderer {
                 let set = self.light_sets.index(lights::SetKey::new(
                     &self.camera,
                     &self.light,
-                    &self.locals,
+                    locals,
                     self.wetness,
                 ));
                 self.times.light_refused += set.is_none() as u32;
@@ -9312,9 +9383,10 @@ impl Renderer for PcRenderer {
         // A liquid's copies, as `draw_model_matrix` makes them.
         let mut liquid_copies = Vec::new();
         if params.layers.liquid().is_some() {
+            let lamps = self.lamps_reach(model, params, instances.iter().map(|i| &i.matrix));
             for i in instances {
                 let p = i.params(params, palettes);
-                liquid_copies.push(self.liquid_draw(&p).unwrap_or((p, None)));
+                liquid_copies.push(self.liquid_draw(&p, lamps).unwrap_or((p, None)));
             }
         }
         {
@@ -9377,12 +9449,13 @@ impl Renderer for PcRenderer {
                     }
                     // The copies share the call's lighting state, so its set.
                     let pass = gpu_tnl::MeshPass::of(&mesh, &p);
+                    let locals = lamp_list(liquid.is_none_or(|l| l.lamps), &self.locals);
                     let linear = match self.linear.filter(|_| !unlit) {
                         Some(l) => *linear_slot.get_or_insert_with(|| {
                             self.linear_sets.slot(linear::LinearKey::new(
                                 &self.camera,
                                 &self.light,
-                                &self.locals,
+                                locals,
                                 self.wetness,
                                 &l,
                             ))
@@ -9407,7 +9480,7 @@ impl Renderer for PcRenderer {
                             let set = self.light_sets.index(lights::SetKey::new(
                                 &self.camera,
                                 &self.light,
-                                &self.locals,
+                                locals,
                                 self.wetness,
                             ));
                             self.times.light_refused += set.is_none() as u32;

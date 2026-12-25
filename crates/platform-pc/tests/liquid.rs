@@ -20,8 +20,9 @@ use trino_core::quality::{DynRes, QualityPreset, QualitySettings};
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
     Color, Cut, DEFAULT_LIGHT, DrawFlags, DynVertex, DynamicMesh, Fog, Instance, LayersId, Liquid,
-    LiquidFoam, LiquidPlane, LiquidStreaks, LiquidSurface, LocalLight, Mat34, Material, ModelId,
-    ModelParams, Renderer, Shading, ShadowCast, ShadowSettings, SpriteId, Transform3, Vec2, Vec3,
+    LiquidFoam, LiquidPlane, LiquidStreaks, LiquidSurface, LiquidWave, LocalLight, Mat34, Material,
+    ModelId, ModelParams, Renderer, Shading, ShadowCast, ShadowSettings, SpriteId, Transform3,
+    Vec2, Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -639,6 +640,101 @@ fn px(img: &[u8], x: u32, y: u32) -> [i32; 3] {
     [img[i], img[i + 1], img[i + 2]].map(i32::from)
 }
 
+/// Liquids no lamp reaches share one light set, however many lamp lists the
+/// frame has: none of them turns plain, and the model after them keeps its
+/// lamp. One that a lamp does reach is lit by it, on the last of a frame's
+/// sets; past them it is its mean color, and counted.
+#[test]
+fn far_lamps_take_no_light_set_from_a_liquid() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    const SETS: usize = 29;
+    let case = Case {
+        shading: Shading::Gouraud,
+        light: Light {
+            ambient: 0.4,
+            ..DEFAULT_LIGHT
+        },
+        ..Case::new("far lamps", floor(WHITE), busy())
+    };
+    let near = LocalLight::point(Vec3::new(0.0, 0.6, 0.0), Color::rgb(255, 220, 160), 2.0);
+    let far = |k: usize| LocalLight::point(Vec3::new(40.0 + k as f32, 0.0, 0.0), Color::RED, 3.0);
+    for (hw, linear, copies) in [
+        (true, None, false),
+        (false, None, false),
+        (true, None, true),
+        (true, Some(LINEAR), false),
+        (true, Some(LINEAR), true),
+        (false, Some(LINEAR), false),
+    ] {
+        let what = format!("gpu {hw}, linear {}, copies {copies}", linear.is_some());
+        r.set_hw_tnl(hw);
+        let case = Case {
+            linear,
+            ..case.clone()
+        };
+        // `lists` lamp lists with a liquid each, then `last` under its own.
+        let mut shot = |lists: usize, lit: bool, last: &dyn Fn(&mut PcRenderer) -> ModelParams| {
+            case.begin(&mut r);
+            let p = case.params(&mut r);
+            let mut draw = |r: &mut PcRenderer, at: Mat34, p: &ModelParams| {
+                if copies {
+                    r.draw_model_instances(PIECE, &[Instance::new(at)], p);
+                } else {
+                    r.draw_model_matrix(PIECE, &at, Material::VertexLit, p);
+                }
+            };
+            for k in 0..lists {
+                // Under the piece, each a little lower: hidden, not culled.
+                // `lit`: a lamp of its own on each.
+                let under = Vec3::new(0.0, -0.2 - k as f32 * 0.001, 0.0);
+                let own = LocalLight::point(under, Color::WHITE, 0.01 + k as f32 * 0.001);
+                r.set_local_lights(&[if lit { own } else { far(k) }]);
+                draw(&mut r, moved(under), &p);
+            }
+            r.set_local_lights(&[near]);
+            let p = last(&mut r);
+            draw(&mut r, Mat34::IDENTITY, &p);
+            r.end_frame();
+            let t = r.frame_times();
+            (r.read_offscreen(), t.light_refused, t.linear_states)
+        };
+        let liquid = |r: &mut PcRenderer| case.params(r);
+        let model = |_: &mut PcRenderer| ModelParams {
+            shading: Shading::Gouraud,
+            ..ModelParams::DEFAULT
+        };
+        let flat = |_: &mut PcRenderer| {
+            LiquidSurface::new(case.liquid.quantized()).flat(&ModelParams {
+                shading: Shading::Gouraud,
+                ..ModelParams::DEFAULT
+            })
+        };
+        for last in [&liquid as &dyn Fn(&mut PcRenderer) -> ModelParams, &model] {
+            let alone = shot(0, false, last);
+            let crowded = shot(SETS + 11, false, last);
+            assert!(alone.0 == crowded.0, "{what}: the last one changed");
+            assert_eq!(crowded.1, 0, "{what}");
+            if linear.is_some() {
+                assert_eq!(crowded.2, 2, "{what}: the far ones' and the near one's");
+            }
+        }
+        if linear.is_none() {
+            // Lamps on all of them: 28 sets and the last one's, then 29.
+            let alone = shot(0, true, &liquid);
+            let full = shot(SETS - 1, true, &liquid);
+            assert!(alone.0 == full.0 && full.1 == 0, "{what}: the 29th set");
+            let past = shot(SETS, true, &liquid);
+            assert_eq!(past.1, 1, "{what}: one liquid without a set");
+            assert_ne!(past.0, alone.0, "{what}");
+            let at = |i: &[u8]| px(i, W / 2, H / 2);
+            assert_eq!(at(&past.0), at(&shot(SETS, true, &flat).0), "{what}");
+        }
+    }
+}
+
 /// Mean and greatest difference of two pictures.
 fn diff(a: &[u8], b: &[u8]) -> (f32, i32) {
     assert_eq!(a.len(), b.len());
@@ -960,14 +1056,45 @@ fn without_its_mask_a_liquid_is_its_mean_color() {
         ..painted_floor()
     };
     let m = case.liquid.quantized().mean();
-    let case = Case {
+    let mut case = Case {
         piece: floor(WHITE),
         ..case
     };
     for hw in [true, false] {
         r.set_hw_tnl(hw);
+        case.emissive = Color::BLACK;
         let got = px(&case.draw(&mut r), W / 2, H / 2);
         assert_eq!(got, [m.r, m.g, m.b].map(i32::from), "gpu {hw}");
+        // What it gives off too, times its color as on the liquid.
+        case.emissive = Color::rgb(40, 90, 200);
+        let got = px(&case.draw(&mut r), W / 2, H / 2);
+        let off = |m: u8, e: i32| m as i32 + (m as i32 * e + 127) / 255;
+        let want = [off(m.r, 40), off(m.g, 90), off(m.b, 200)];
+        assert_eq!(got, want, "gpu {hw}");
+    }
+}
+
+/// A mask loaded again while the game runs (an edited file) shows from the
+/// next frame on.
+#[test]
+fn a_mask_loaded_again_is_the_one_drawn() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let case = Case {
+        shading: Shading::Unlit,
+        ..painted_floor()
+    };
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let old: Vec<u8> = mask().iter().map(|v| 255 - v).collect();
+        r.upload_sprite(MASK, SIDE, SIDE, &old);
+        let before = case.draw(&mut r);
+        r.upload_sprite(MASK, SIDE, SIDE, &mask());
+        let after = case.draw(&mut r);
+        assert!(diff(&before, &after).0 > 5.0, "gpu {hw}: the old mask");
+        case.check(&after, if hw { "gpu" } else { "cpu" }, 2.0);
     }
 }
 
@@ -1172,6 +1299,17 @@ fn what_is_behind_shows_past_a_torn_border() {
 /// that already is where the core lifts it to.
 #[test]
 fn the_swell_lifts_the_vertices_as_the_core_does() {
+    swell_against_the_core(false);
+}
+
+/// A painted piece whose red is 255 over its first quarter holds still there,
+/// where it would touch a wall, and swells past it.
+#[test]
+fn a_painted_border_holds_still_while_the_middle_swells() {
+    swell_against_the_core(true);
+}
+
+fn swell_against_the_core(painted: bool) {
     let _g = gpu();
     let Some(mut r) = headless(SimProfile::Native) else {
         return;
@@ -1180,12 +1318,20 @@ fn the_swell_lifts_the_vertices_as_the_core_does() {
     let still = Liquid {
         repeat: 0.4,
         speed: 0.0,
+        painted,
         ..busy()
     };
     let swelling = Liquid {
-        swell_height: 0.12,
-        swell_frequency: 0.6,
+        waves: LiquidWave::deep_water(0.12, 0.6),
         ..still
+    };
+    // All foam up to the fourth column, then less, and none from the eighth.
+    let foam = |i: u16| {
+        if painted {
+            (2.0 - i as f32 / 4.0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
     };
     let waves = swelling.quantized().swell(time);
     // Turned, stretched and moved: the lift is the world's.
@@ -1196,30 +1342,45 @@ fn the_swell_lifts_the_vertices_as_the_core_does() {
     }
     .matrix();
     let cells = 16u16;
+    let clear = [CLEAR.r, CLEAR.g, CLEAR.b].map(i32::from);
     for linear in [None, Some(LINEAR)] {
         let mut most = 0.0f32;
-        let mut mesh = |lift: bool, matrix: &Mat34| {
+        let mut mesh = |lift: bool, matrix: &Mat34, columns: u16| {
             let mut v = Vec::new();
             for j in 0..=cells {
                 for i in 0..=cells {
+                    let red = (foam(i) * 255.0 + 0.5) as u8;
                     let (s, t) = (i as f32 / cells as f32, j as f32 / cells as f32);
                     let p = Vec3::new(s * 3.0 - 1.5, 0.0, t * 2.4 - 1.2);
                     let mut at = matrix.transform_point(p);
                     let n = matrix.transform_dir(Vec3::new(0.0, 1.0, 0.0)).normalized();
                     if lift {
-                        let h = Liquid::lift(&waves, at, n);
+                        let vertex = LiquidVertex {
+                            foam: red as f32 / 255.0,
+                            ..LiquidVertex::PLAIN
+                        };
+                        let h = Liquid::lift(&waves, at, n, &vertex);
+                        assert!(red < 255 || h == 0.0);
                         most = most.max(h.abs());
                         at.y += h;
                     }
                     v.push(DynVertex {
                         uv: Vec2::new(s, t),
-                        ..DynVertex::new(at, n, Color::WHITE)
+                        ..DynVertex::new(
+                            at,
+                            n,
+                            if painted {
+                                Color::rgb(red, 0, 128)
+                            } else {
+                                Color::WHITE
+                            },
+                        )
                     });
                 }
             }
             let mut indices = Vec::new();
             for j in 0..cells {
-                for i in 0..cells {
+                for i in 0..columns {
                     let a = j * (cells + 1) + i;
                     let (b, c, d) = (a + 1, a + cells + 2, a + cells + 1);
                     indices.extend([a, c, b, a, d, c]);
@@ -1235,8 +1396,10 @@ fn the_swell_lifts_the_vertices_as_the_core_does() {
         };
         // The same piece three ways: lifted by the renderer from its own
         // space, lifted by the core in the world's, and at rest.
-        let own = mesh(false, &Mat34::IDENTITY);
-        let core = mesh(true, &matrix);
+        let own = mesh(false, &Mat34::IDENTITY, cells);
+        let core = mesh(true, &matrix, cells);
+        // The part that is all foam, alone.
+        let border = mesh(false, &Mat34::IDENTITY, 4);
         let cam = Camera3 {
             eye: Vec3::new(0.3, 1.1, 2.4),
             target: Vec3::new(0.2, -0.1, 0.3),
@@ -1268,6 +1431,8 @@ fn the_swell_lifts_the_vertices_as_the_core_does() {
             let want = shot(hw, &core, still, &Mat34::IDENTITY, false);
             let rest = shot(hw, &own, still, &matrix, false);
             assert!(diff(&want, &rest).0 > 1.0, "the swell shows");
+            let border = shot(hw, &border, still, &matrix, false);
+            let on_border = |i: usize| px(&border, i as u32 % W, i as u32 / W) != clear;
             for copies in [false, true] {
                 let got = shot(hw, &own, swelling, &matrix, copies);
                 let off = got.iter().zip(&want).filter(|(a, b)| a.abs_diff(**b) > 6);
@@ -1277,6 +1442,21 @@ fn the_swell_lifts_the_vertices_as_the_core_does() {
                     "gpu {hw}, copies {copies}, linear {}: {off} of {all} off",
                     linear.is_some()
                 );
+                if painted {
+                    // (Its last pixels blend with nothing: only the middle,
+                    // risen, may pass before a few.)
+                    let there: Vec<_> = (0..(W * H) as usize).filter(|i| on_border(*i)).collect();
+                    let moved = |i: &&usize| {
+                        let at = |img: &[u8]| px(img, **i as u32 % W, **i as u32 / W);
+                        at(&got) != at(&rest)
+                    };
+                    let (n, moved) = (there.len(), there.iter().filter(moved).count());
+                    assert!(n > 2000, "{n} pixels of the border");
+                    assert!(
+                        moved < n / 50,
+                        "gpu {hw}: {moved} of the border's {n} moved"
+                    );
+                }
             }
         }
         assert!(most > 0.05, "{most}");
@@ -1294,8 +1474,7 @@ fn a_crest_is_drawn_and_lit_where_the_piece_at_rest_is_not() {
     };
     let case = Case {
         liquid: Liquid {
-            swell_height: 1.5,
-            swell_frequency: 0.05,
+            waves: LiquidWave::deep_water(1.5, 0.05),
             plane: LiquidPlane::Ground,
             ..busy()
         },
@@ -1314,7 +1493,8 @@ fn a_crest_is_drawn_and_lit_where_the_piece_at_rest_is_not() {
     assert!(l.swell(time).sample(0.0, 0.0).0 > 1.8);
     // Down to 1.7 m: the crest is at 2, the sphere at rest ends at 1.6.
     let lamp = LocalLight::point(Vec3::new(0.0, 2.7, -3.2), Color::WHITE, 1.0);
-    for hw in [true, false] {
+    // (The piece is flat: how thin it is changes nothing but the axes.)
+    for (hw, thin) in [(true, 0.35), (false, 0.35), (true, 0.05), (false, 0.05)] {
         r.set_hw_tnl(hw);
         let mut shot = |lamps: &[LocalLight]| {
             case.begin(&mut r);
@@ -1329,7 +1509,7 @@ fn a_crest_is_drawn_and_lit_where_the_piece_at_rest_is_not() {
             let p = case.params(&mut r);
             // A small piece, whose sphere at rest is under the view.
             let mut at = moved(Vec3::new(0.0, 0.9, -3.2));
-            (at.m[0][0], at.m[1][1], at.m[2][2]) = (0.35, 0.35, 0.35);
+            (at.m[0][0], at.m[1][1], at.m[2][2]) = (0.35, thin, 0.35);
             r.draw_model_matrix(PIECE, &at, Material::VertexLit, &p);
             r.end_frame();
             r.read_offscreen()
@@ -1338,9 +1518,27 @@ fn a_crest_is_drawn_and_lit_where_the_piece_at_rest_is_not() {
         let clear = [CLEAR.r, CLEAR.g, CLEAR.b].map(i32::from);
         let count = |f: &dyn Fn(u32, u32) -> bool| (0..W * H).filter(|i| f(i % W, i / W)).count();
         let shown = count(&|x, y| px(&dark, x, y) != clear);
-        assert!(shown > 200, "gpu {hw}: {shown}");
+        assert!(shown > 200, "gpu {hw}, thin {thin}: {shown}");
         let lamplit = count(&|x, y| px(&dark, x, y) != px(&lit, x, y));
         assert!(lamplit > shown / 2, "gpu {hw}: {lamplit} of {shown} lit");
+    }
+    // Nor is it more than the crest's: lamps past it, a list to each copy,
+    // are out of reach, so that all share one light set.
+    for (hw, thin) in [(true, 0.35), (true, 0.05), (false, 0.05)] {
+        r.set_hw_tnl(hw);
+        case.begin(&mut r);
+        r.set_water(time, &[]);
+        let p = case.params(&mut r);
+        let mut at = moved(Vec3::ZERO);
+        (at.m[0][0], at.m[1][1], at.m[2][2]) = (0.35, thin, 0.35);
+        for k in 0..35 {
+            // The sphere ends at 0.7 + 2.2, the lamp starts at 4.
+            let far = Vec3::new(0.0, 0.0, 5.0 + k as f32 * 0.01);
+            r.set_local_lights(&[LocalLight::point(far, Color::WHITE, 1.0)]);
+            r.draw_model_matrix(PIECE, &at, Material::VertexLit, &p);
+        }
+        r.end_frame();
+        assert_eq!(r.frame_times().light_refused, 0, "gpu {hw}, thin {thin}");
     }
 }
 
@@ -1661,8 +1859,7 @@ fn bench_300_pieces_of_400_thousand_vertices() {
     println!("| 300 pieces, 1080p | vertices | submit ms (CPU) | GPU ms |");
     println!("|---|---|---|---|");
     let swelling = Liquid {
-        swell_height: 0.05,
-        swell_frequency: 0.3,
+        waves: LiquidWave::deep_water(0.05, 0.3),
         ..slime()
     };
     let cases = [

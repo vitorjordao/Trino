@@ -12,8 +12,8 @@
 //!   streaks' and 3 says where streaks show. 2 and 3 are not read without
 //!   streaks.
 //! - **The vertex color, when [`Liquid::painted`]**, has fixed meanings too
-//!   ([`LiquidVertex`]): R = foam (a wall, the foot of a fall), G =
-//!   turbulence, B = speed (128 = the liquid's own), A = where the piece ends
+//!   ([`LiquidVertex`]): R = foam (a wall, the foot of a fall), which also
+//!   holds the swell still, G = turbulence, B = speed (128 = the liquid's own), A = where the piece ends
 //!   (255 = whole, falling to 0 = gone, with a torn edge between).
 //!
 //! **A draw names its liquid by a [`LayersId`]** in
@@ -51,7 +51,7 @@
 use crate::layers::{LayersId, Texel};
 use crate::math::{Color, Vec2, Vec3};
 use crate::render::{ModelParams, Renderer, SpriteId};
-use crate::water::{Water, WaveSet, cos_turns, sin_turns};
+use crate::water::{WaveSet, cos_turns, sin_turns};
 
 /// Most times a liquid reads its mask.
 pub const LIQUID_READS: usize = 4;
@@ -216,6 +216,102 @@ pub struct LiquidFoam {
     pub churn_self: f32,
 }
 
+/// One wave of the swell ([`Liquid::waves`]): a sine that crosses the ground.
+/// How fast it goes up and down and how far apart its crests are have nothing
+/// to do with each other, so a thick liquid can be slow;
+/// [`LiquidWave::deep_water`] gives the pair real water would have.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct LiquidWave {
+    /// Where the crests go, in turns from the world's +x toward its +z (0.25
+    /// = +z). Steps of 1/10000 up to ±3.2767.
+    pub direction: f32,
+    /// Crests per world unit: 1 over the distance between two. Steps of
+    /// 1/100000 up to ±83.88607.
+    pub crests: f32,
+    /// Times a second the liquid goes up and down: 1 over the period. A
+    /// negative one sends the crests the other way. Steps of 1/1000000 up to
+    /// ±8.388607.
+    pub turns: f32,
+    /// How far the wave goes above and below the piece at rest, world units.
+    /// Steps of 1/10000 up to ±3.2767.
+    pub height: f32,
+}
+
+impl LiquidWave {
+    /// The two waves of water's own swell
+    /// ([`Water::wave_amplitude`](crate::water::Water::wave_amplitude) and
+    /// `wave_frequency`): the first `height` high along the world's x with
+    /// `crests` per unit, the second 45 % as high, with 1.7 times the crests,
+    /// 70° off, each as fast as deep water carries it: `1.25 · √crests` turns
+    /// a second. No waves where `crests` is not above 0.
+    pub const fn deep_water(height: f32, crests: f32) -> [LiquidWave; 2] {
+        const fn wave(direction: f32, crests: f32, height: f32) -> LiquidWave {
+            let turns = root(crate::water::GRAVITY as f64 * crests as f64 / core::f64::consts::TAU);
+            LiquidWave {
+                direction,
+                crests,
+                turns: turns as f32,
+                height,
+            }
+        }
+        if !(crests > 0.0 && crests < f32::INFINITY) {
+            return [LiquidWave {
+                direction: 0.0,
+                crests: 0.0,
+                turns: 0.0,
+                height: 0.0,
+            }; 2];
+        }
+        [
+            wave(0.0, crests, height),
+            wave(70.0 / 360.0, crests * 1.7, height * 0.45),
+        ]
+    }
+
+    /// The unit vector it goes along on the ground (x, z).
+    fn along(&self) -> Vec2 {
+        // By series over half a turn: water's own sine is a thousandth off,
+        // which would be so many crests more or less.
+        let t = self.direction as f64;
+        let x = (t - whole(t + if t < 0.0 { -0.5 } else { 0.5 })) * core::f64::consts::TAU;
+        let (mut cos, mut sin) = (1.0, x);
+        let (mut c, mut s) = (1.0, x);
+        for i in 1..12 {
+            let n = (2 * i) as f64;
+            c *= -x * x / (n * (n - 1.0));
+            s *= -x * x / (n * (n + 1.0));
+            cos += c;
+            sin += s;
+        }
+        Vec2::new(cos as f32, sin as f32)
+    }
+}
+
+/// The square root of a finite `v` above 0, by Newton's steps down to it.
+const fn root(v: f64) -> f64 {
+    let mut x = if v > 1.0 { v } else { 1.0 };
+    loop {
+        let next = (x + v / x) * 0.5;
+        if next >= x {
+            return x;
+        }
+        x = next;
+    }
+}
+
+/// `v` without its fraction.
+fn whole(v: f64) -> f64 {
+    (v as i64) as f64
+}
+
+/// The part of `v` past its last whole number down, for a phase.
+fn frac(v: f64) -> f32 {
+    let r = v - whole(v);
+    // (What rounds up to 1 is 0 again.)
+    let r = (if r < 0.0 { r + 1.0 } else { r }) as f32;
+    if r >= 1.0 { 0.0 } else { r }
+}
+
 /// A stylized liquid. See the [module](self); [`Liquid::DEFAULT`] is a calm
 /// cartoon water to change from. Weights and amounts are in steps of 1/100
 /// from 0 to 2.55 unless they say otherwise.
@@ -261,18 +357,18 @@ pub struct Liquid {
     pub relief: f32,
     /// The share of its color the liquid gives off by itself.
     pub glow: f32,
-    /// Height of the swell that lifts what lies flat, world units (steps of
-    /// 1/1000), and its crests per world unit ([`Liquid::swell`]). It moves
-    /// vertices: a piece needs a few per crest. Shadows are cast by the piece
-    /// at rest, whole.
-    pub swell_height: f32,
-    pub swell_frequency: f32,
+    /// The two waves of the swell that lifts what lies flat
+    /// ([`Liquid::swell`]): none of a height is no swell. It moves vertices:
+    /// a piece needs a few per crest. Shadows are cast by the piece at rest,
+    /// whole.
+    pub waves: [LiquidWave; 2],
 }
 
 /// What the vertices of a [`painted`](Liquid::painted) piece say at a point.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct LiquidVertex {
-    /// R: how close to a foamy border, 0..=1.
+    /// R: how close to a foamy border, 0..=1. The swell fades with it, down
+    /// to none at 1 ([`Liquid::lift`]).
     pub foam: f32,
     /// G: how turbulent, 0..=1.
     pub churn: f32,
@@ -342,7 +438,7 @@ pub struct LiquidMix {
 }
 
 /// Bytes of [`Liquid::pack`].
-pub const LIQUID_BYTES: usize = 140;
+pub const LIQUID_BYTES: usize = 155;
 
 /// A cursor over a packed liquid (`const`, so that a `static` can hold one).
 struct Put {
@@ -387,6 +483,34 @@ impl Put {
         self.byte(a);
         self.byte(b);
     }
+    /// Steps of 1/10000, signed.
+    const fn fine(&mut self, v: f32) {
+        self.steps(v, 1e4, 2);
+    }
+    /// Steps of 1 / `per`, signed, in `bytes` bytes (below 4).
+    const fn steps(&mut self, v: f32, per: f64, bytes: usize) {
+        let s = v as f64 * per;
+        let q = (if s < 0.0 { s - 0.5 } else { s + 0.5 }) as i32;
+        let end = (1 << (bytes * 8 - 1)) - 1;
+        let q = if q > end {
+            end
+        } else if q < -end {
+            -end
+        } else {
+            q
+        };
+        let mut i = 0;
+        while i < bytes {
+            self.byte((q >> (8 * i)) as u8);
+            i += 1;
+        }
+    }
+    const fn wave(&mut self, w: &LiquidWave) {
+        self.fine(w.direction);
+        self.steps(w.crests, 1e5, 3);
+        self.steps(w.turns, 1e6, 3);
+        self.fine(w.height);
+    }
     const fn millis(&mut self, v: Vec2) {
         self.milli(v.x);
         self.milli(v.y);
@@ -424,6 +548,20 @@ impl Take<'_> {
     }
     fn milli(&mut self) -> f32 {
         i16::from_le_bytes([self.byte(), self.byte()]) as f32 / 1000.0
+    }
+    /// What [`Put::steps`] wrote.
+    fn steps(&mut self, per: f64, bytes: usize) -> f32 {
+        let n = (0..bytes).fold(0u32, |n, i| n | (self.byte() as u32) << (8 * i));
+        let empty = 32 - 8 * bytes as u32;
+        (((n << empty) as i32 >> empty) as f64 / per) as f32
+    }
+    fn wave(&mut self) -> LiquidWave {
+        LiquidWave {
+            direction: self.steps(1e4, 2),
+            crests: self.steps(1e5, 3),
+            turns: self.steps(1e6, 3),
+            height: self.steps(1e4, 2),
+        }
     }
     fn millis(&mut self) -> Vec2 {
         Vec2::new(self.milli(), self.milli())
@@ -501,8 +639,21 @@ impl Liquid {
         tear: [0.3, 0.3],
         relief: 0.3,
         glow: 0.0,
-        swell_height: 0.0,
-        swell_frequency: 0.1,
+        // Deep water's with a tenth of a crest per unit, flat.
+        waves: [
+            LiquidWave {
+                direction: 0.0,
+                crests: 0.1,
+                turns: 0.395,
+                height: 0.0,
+            },
+            LiquidWave {
+                direction: 0.1944,
+                crests: 0.17,
+                turns: 0.515,
+                height: 0.0,
+            },
+        ],
     };
 
     /// The liquid as bytes, what the renderer's table and a baked scene keep:
@@ -561,10 +712,8 @@ impl Liquid {
         p.cents(self.tear);
         p.cent(self.relief);
         p.cent(self.glow);
-        // The swell on a whole word.
-        p.byte(0);
-        p.milli(self.swell_height);
-        p.milli(self.swell_frequency);
+        p.wave(&self.waves[0]);
+        p.wave(&self.waves[1]);
         p.b
     }
 
@@ -627,11 +776,7 @@ impl Liquid {
             tear: t.cents(),
             relief: t.cent(),
             glow: t.cent(),
-            swell_height: {
-                t.byte();
-                t.milli()
-            },
-            swell_frequency: t.milli(),
+            waves: [t.wave(), t.wave()],
         }
     }
 
@@ -667,10 +812,6 @@ impl Liquid {
         // In f64: what the reads add stays exact as the clock grows.
         let t = time as f64;
         let ran = self.repeat as f64 * self.speed as f64 * t;
-        let frac = |v: f64| {
-            let r = v - (v as i64) as f64;
-            (if r < 0.0 { r + 1.0 } else { r }) as f32
-        };
         LiquidClock {
             base: self.reads.map(|r| {
                 Vec2::new(
@@ -777,26 +918,31 @@ impl Liquid {
         t * (1.0 / crate::math3d::sqrt(t.dot(t)))
     }
 
-    /// The swell at `time` seconds: water's two waves
-    /// ([`WaveSet`](crate::water::WaveSet)), the first along the world's x.
-    /// [`WaveSet::FLAT`](crate::water::WaveSet::FLAT) without one.
+    /// The swell at `time` seconds: [`waves`](Self::waves), each at its
+    /// phase, whole turns dropped in `f64` as [`clock`](Self::clock) does, so
+    /// it is as smooth after hours as at the start.
+    /// [`WaveSet::FLAT`](crate::water::WaveSet::FLAT) where none has a height.
     pub fn swell(&self, time: f32) -> WaveSet {
-        WaveSet::new(
-            &Water {
-                wave_amplitude: self.swell_height,
-                wave_frequency: self.swell_frequency,
-                flow_speed: Vec2::ZERO,
-                ..Water::DEFAULT
-            },
-            time,
-        )
+        let [a, b] = &self.waves;
+        if a.height == 0.0 && b.height == 0.0 {
+            return WaveSet::FLAT;
+        }
+        let phase = |w: &LiquidWave| frac(w.turns as f64 * time as f64);
+        WaveSet {
+            dir: [a.along(), b.along()],
+            k: [a.crests, b.crests],
+            phase: [phase(a), phase(b)],
+            amp: [a.height, b.height],
+        }
     }
 
     /// How far up `waves` move the vertex at world `p` whose unit normal is
-    /// `n`: what lies flat rides the swell, a fall hangs still. The normal
+    /// `n` and whose paint is `v` ([`LiquidVertex::PLAIN`] unpainted): what
+    /// lies flat rides the swell, a fall hangs still, and so does a foamy
+    /// border, which would slide up and down the wall it touches. The normal
     /// stays: the bands of color are the picture, not the shape's shading.
-    pub fn lift(waves: &WaveSet, p: Vec3, n: Vec3) -> f32 {
-        waves.sample(p.x, p.z).0 * flatness(n)
+    pub fn lift(waves: &WaveSet, p: Vec3, n: Vec3, v: &LiquidVertex) -> f32 {
+        waves.sample(p.x, p.z).0 * flatness(n) * (1.0 - v.foam)
     }
 
     /// May a [`painted`](Self::painted) piece lose pixels at its border?

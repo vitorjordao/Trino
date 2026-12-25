@@ -199,15 +199,15 @@ fn liquid_read(i: u32, p: vec2<f32>, extra: f32, sway: vec2<f32>) -> vec3<f32> {
     return textureSample(t_layer_mask, s_layer, p * r.xy + b.xy - r.zw * extra + sway * b.z).rgb;
 }
 
-// How far the swell lifts the vertex at `world` of unit normal `n`
-// (`Liquid::lift`; the vertex stage's).
-fn liquid_lift(world: vec3<f32>, n: vec3<f32>) -> f32 {
+// How far the swell lifts the vertex at `world` of unit normal `n`, whose
+// paint says `foam` (0 unpainted; `Liquid::lift`; the vertex stage's).
+fn liquid_lift(world: vec3<f32>, n: vec3<f32>, foam: f32) -> f32 {
     let dir = layer_params.liquid[24];
     let wave = layer_params.liquid[25];
     let amp = layer_params.liquid[26].xy;
     let h = amp.x * sin(liquid_turn(wave.x * dot(dir.xy, world.xz) - wave.z))
         + amp.y * sin(liquid_turn(wave.y * dot(dir.zw, world.xz) - wave.w));
-    return h * clamp(n.y * 2.0 - 1.0, 0.0, 1.0);
+    return h * clamp(n.y * 2.0 - 1.0, 0.0, 1.0) * (1.0 - foam);
 }
 
 // `vertex`: the paint (`LiquidVertex`). Encoded in both tiers.

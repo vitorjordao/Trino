@@ -234,11 +234,13 @@ fn run_chunk(
 
 /// `mesh` with its vertices on the swell, as `mesh_vertex` lifts them
 /// (`shaders_tnl.wgsl`): up in the world, by the place and the normal each
-/// has there.
+/// has there. `painted`: its colors are a liquid's paint, whose foam holds
+/// still.
 fn lifted<'a>(
     mesh: Mesh<'a>,
     matrix: &Mat34,
     waves: &trino_core::water::WaveSet,
+    painted: bool,
     out: &'a mut Vec<[u8; 12]>,
 ) -> Mesh<'a> {
     let axis = |i: usize| Vec3::new(matrix.m[0][i], matrix.m[1][i], matrix.m[2][i]);
@@ -254,7 +256,11 @@ fn lifted<'a>(
     out.extend((0..mesh.vertex_count).map(|i| {
         let p = mesh.position(i);
         let n = matrix.transform_dir(mesh.normal(i)).normalized();
-        let h = trino_core::Liquid::lift(waves, matrix.transform_point(p), n);
+        let mut v = trino_core::liquid::LiquidVertex::PLAIN;
+        if painted {
+            v.foam = mesh.color(i).r as f32 / 255.0;
+        }
+        let h = trino_core::Liquid::lift(waves, matrix.transform_point(p), n, &v);
         reach = reach.max(h.abs());
         let p = p + up * h;
         let [a, b, c] = [p.x, p.y, p.z].map(f32::to_le_bytes);
@@ -288,7 +294,7 @@ fn run_job(
         .with_poses(poses)
         .with_pose_cache(cache);
     let mesh = match &job.swell {
-        Some(waves) => lifted(mesh, &job.matrix, waves, &mut scratch.lifted),
+        Some(waves) => lifted(mesh, &job.matrix, waves, job.whole, &mut scratch.lifted),
         None => mesh,
     };
     let mut ctx = &ctxs[job.ctx as usize];

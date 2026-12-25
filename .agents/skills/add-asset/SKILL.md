@@ -391,8 +391,11 @@ with its own colors. For the end of a fall, bring the vertex alpha down to 0 ove
 set `tear: (0.7, 0.3)`: the streaks fray it, pixel by pixel. Past a sum of 1 it also makes holes where
 the alpha is 255, and `scene check` says so. Paint one speed over a whole piece: where it changes, the
 picture shears more every second from the zero of the clock; a change along the current goes in the UVs
-instead (ADR 0073 §3). `swell_height` and `swell_frequency` move vertices, so give a pool a few per
-crest; shadows are cast by the piece at rest, whole. The game calls `set_water(time, &[])` every
+instead (ADR 0073 §3). `waves: [(direction: 0.0, crests: 0.1, turns: 0.4, height:
+0.05), (direction: 0.2, crests: 0.17, turns: 0.5, height: 0.02)]` is the swell: direction in turns
+from +x toward +z, crests per unit, turns per second (water's own are 1.25 · √crests, fewer make it
+thick). It moves vertices, so give a pool a few per crest, and holds still where the paint is foam
+(red 255), so paint the edges that touch a wall; shadows are cast by the piece at rest, whole. The game calls `set_water(time, &[])` every
 frame, or the liquid stands still.
 
 **Water** (ADR 0015): add `water: Some((flow_speed: (0.0, -0.3), detail_flow: (0.04, -0.55),

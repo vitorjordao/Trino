@@ -3,12 +3,12 @@
 
 use trino_core::scene::{TSCN_BASE_VERSION, TSCN_LIQUID_VERSION, draw_nodes};
 use trino_core::{
-    BakedScene, Color, LayersId, Liquid, LiquidPlane, Mat34, Material, ModelId, ModelParams,
-    Renderer, SpriteId, Transform3, Vec2, Vec3,
+    BakedScene, Color, LayersId, Liquid, LiquidPlane, LiquidWave, Mat34, Material, ModelId,
+    ModelParams, Renderer, SpriteId, Transform3, Vec2, Vec3,
 };
 use trino_scene::{
-    Entity, Library, LiquidDef, LiquidPlaneDef, MaterialDef, ModelComponent, Scene, Target, bake,
-    codegen, resolve, resolve_for,
+    Entity, Library, LiquidDef, LiquidPlaneDef, LiquidWaveDef, MaterialDef, ModelComponent, Scene,
+    Target, bake, codegen, resolve, resolve_for,
 };
 
 fn slime() -> LiquidDef {
@@ -21,6 +21,20 @@ fn slime() -> LiquidDef {
         light: [120, 200, 60],
         glow: 0.25,
         tear: (0.31, 0.17),
+        waves: [
+            LiquidWaveDef {
+                direction: 0.05,
+                crests: 0.4,
+                turns: 0.3,
+                height: 0.03,
+            },
+            LiquidWaveDef {
+                direction: 0.3,
+                crests: 0.7,
+                turns: 0.45,
+                height: 0.01,
+            },
+        ],
         ..LiquidDef::default()
     }
 }
@@ -75,6 +89,24 @@ fn a_file_says_only_what_it_changes() {
     };
     assert_eq!(l, rest);
     assert_eq!(MaterialDef::from_ron(&m.to_ron()).unwrap(), m);
+    // Each wave says what it changes too.
+    let m = MaterialDef::from_ron(
+        "(version: 1, liquid: Some((waves: [(height: 0.05), \
+         (direction: 0.25, crests: 0.3, turns: 0.2, height: 0.02)])))",
+    )
+    .unwrap();
+    let [a, b] = m.liquid.as_ref().unwrap().core().waves;
+    let first = Liquid::DEFAULT.waves[0];
+    assert_eq!(
+        a,
+        LiquidWave {
+            height: 0.05,
+            ..first
+        }
+    );
+    assert_eq!((b.direction, b.crests), (0.25, 0.3));
+    assert_eq!((b.turns, b.height), (0.2, 0.02));
+    assert_eq!(MaterialDef::from_ron(&m.to_ron()).unwrap(), m);
     // A material without one keeps its text; a misspelt field is an error.
     assert!(!MaterialDef::default().to_ron().contains("liquid"));
     let e = MaterialDef::from_ron("(version: 1, liquid: Some((sped: 1.0)))").unwrap_err();
@@ -87,7 +119,7 @@ fn every_field_reaches_the_core() {
     let base = LiquidDef::default();
     assert_eq!(base.core(), Liquid::DEFAULT);
     let count = base.clone().values().len();
-    assert_eq!(count, 77, "a new number needs its line in `values`");
+    assert_eq!(count, 83, "a new number needs its line in `values`");
     let mut seen = std::collections::HashSet::new();
     for i in 0..count {
         let mut l = base.clone();

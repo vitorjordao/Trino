@@ -374,16 +374,18 @@ pub const fn node_surfaces(surfaces: &[SubmeshSurface]) -> [u8; NODE_SURFACES_BY
 /// The first byte of a block that holds a liquid: no count of surfaces.
 const LIQUID_BLOCK: u8 = 0xFF;
 
+const _: () = assert!(1 + crate::liquid::LIQUID_SURFACE_BYTES == NODE_SURFACES_BYTES);
+
 /// A node's surfaces block from the liquid its model is (`const`: exported
-/// scenes build it in their statics): [`LIQUID_BLOCK`], three reserved
-/// bytes, then [`LiquidSurface::pack`] (the rest zero).
+/// scenes build it in their statics): [`LIQUID_BLOCK`], then
+/// [`LiquidSurface::pack`], which fills it.
 pub const fn node_liquid(surface: &LiquidSurface) -> [u8; NODE_SURFACES_BYTES] {
     let mut b = [0u8; NODE_SURFACES_BYTES];
     b[0] = LIQUID_BLOCK;
     let packed = surface.pack();
     let mut i = 0;
     while i < packed.len() {
-        b[4 + i] = packed[i];
+        b[1 + i] = packed[i];
         i += 1;
     }
     b
@@ -648,7 +650,7 @@ impl SceneNode {
     /// `node.liquid().map(|l| l.over(renderer, &node.params))`.
     pub fn liquid(&self) -> Option<LiquidSurface> {
         let block = self.surfaces.filter(|b| b[0] == LIQUID_BLOCK)?;
-        let packed = block[4..].first_chunk()?;
+        let packed = block[1..].first_chunk()?;
         Some(LiquidSurface::unpack(packed))
     }
 

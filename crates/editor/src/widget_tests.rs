@@ -115,7 +115,7 @@ fn liquid_editor_shows_every_number_and_edits_it() {
         "reads 0 flow u",
         "light cut at",
         "churn self",
-        "swell height",
+        "waves 1 height",
     ] {
         assert!(h.query_by_label(label).is_some(), "{label}");
     }

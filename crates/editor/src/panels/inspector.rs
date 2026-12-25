@@ -1820,7 +1820,7 @@ pub fn liquid_editor(
         n if n.starts_with("streak") => 3,
         "repeat" | "speed" => 0,
         "relief" | "glow" => 5,
-        n if n.starts_with("tear") || n.starts_with("swell") => 5,
+        n if n.starts_with("tear") || n.starts_with("waves") => 5,
         "veins" | "churn" => 2,
         n if ["body", "mid_cut", "light_cut"]
             .iter()

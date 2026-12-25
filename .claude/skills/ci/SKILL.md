@@ -62,6 +62,11 @@ write the notes file in the same PR.
 
 ## Why it is shaped like this
 
+- **PR concurrency cancels only superseded PR runs:** `ci.yml` and `robustness.yml`
+  group by `${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}`
+  with `cancel-in-progress: ${{ github.event_name == 'pull_request' }}` so rapid PR
+  pushes do not clog the runner queue, while `main` pushes, nightly/weekly robustness
+  runs and `release.yml` are never cancelled.
 - **The Web is one job, not a browser matrix** (issue #47): the wasm build and the cargo
   cache are shared, the page is served once, and one Playwright process opens each
   browser in turn. A browser that gives no WebGPU adapter on the runner reports that run

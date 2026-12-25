@@ -5,6 +5,12 @@ on:
     branches: [main]
   pull_request:
 
+# Cancel superseded PR runs so rapid pushes do not clog the runner queue;
+# `main` pushes fall back to `github.run_id` and never cancel so every merged commit finishes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   # Every bake a job runs is a full one: the cargo cache may restore

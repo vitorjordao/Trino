@@ -432,6 +432,7 @@ impl Case {
             self.name
         );
         assert!(
+            worst.0 <= tolerance && mean < 0.75,
             "{} ({path}): mean {mean}, max {} at {}",
             self.name,
             worst.0, worst.1

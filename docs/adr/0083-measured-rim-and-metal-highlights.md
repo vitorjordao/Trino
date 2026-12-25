@@ -1,4 +1,4 @@
-# ADR 0083: A measured rim, and highlights with the metal's own strength
+# ADR 0083: A measured rim, and a metal's own highlights
 
 Status: accepted (December 2026). GitHub #247. Extends
 [ADR 0069](0069-linear-environment-reflection.md) and
@@ -35,12 +35,29 @@ the engine documents, and today's pictures stay.
 
 ### 2. `LinearLight::metal_shine`, 0 to 1
 
-A highlight is multiplied by white, toward the albedo as the surface is a metal. At
-`metal_shine` 1 that color is the head-on reflectance over a dielectric's:
-`(0.04 + (albedo − 0.04)·metal) / 0.04`, up to 25. As one formula,
-`1 + (albedo·(1 + 24·metal_shine) − 1)·metal`: at `metal` 0 it is 1 whatever the shine.
+The engine's highlight is a Blinn-Phong lobe (ADR 0065) made for what is no metal. At
+`metal_shine` 1 the metal's part of a surface takes the lobe of the glTF 2.0 specification
+instead:
 
-The lobe stays the engine's (ADR 0065): its shape is not GGX's, so a gap remains.
+```text
+highlight = blinn_phong · color · (1 − metal) + metal · D · V · (n·l) · F0
+F0 = 0.04 + (albedo − 0.04)·metal        α = (1 − gloss)²
+```
+
+`D` is the GGX distribution and `V` Smith's masking (appendix B). Between 0 and 1 the share is
+`metal · metal_shine`, so a surface of `metal` 0 never changes, to the bit, and no other surface
+does either.
+
+- **The first form was wrong.** It kept the Blinn-Phong lobe and multiplied it by `F0 / 0.04`, up
+  to 25. That is the right strength on the wrong shape: over the 50 balls below it made 27 worse,
+  by up to 4.8.
+- **Schlick's rim is left out:** a few percent of a metal's highlight, and the table below has it.
+- **`1 − (n·h)²` is the square of a cross product.** Subtracted, it has no digits left where a
+  polished lobe reads it: the shader and the core were 44/255 apart at a gloss of 0.98, 2 now.
+- **A cap of 1024 and a roughness of at least 0.05:** a mirror's highlight is a point far past
+  any screen, and a strong light's would leave the post stack's 16-bit floats.
+- **At a gloss of 0** a metal has the lobe too, a quarter of the light head-on. The engine's own
+  has none there.
 
 It is a field of the light, not of `Reflection`: it works with nothing mirrored.
 
@@ -74,19 +91,33 @@ With #247's own sky, its three colors fitted again for each law, the numbers of 
 3.1 and 4.5) become 0.6, 1.5 and 3.9. What is left at a gloss of 0.75 is the sky itself: three
 colors don't hold it.
 
-The highlight, on a ball under a sun of 0.8, against the microfacet model of the glTF 2.0
-specification (appendix B; `a_metals_highlight_takes_its_own_strength`):
+The highlight, on balls under a sun of 0.8 from three directions, against the microfacet model of
+the glTF 2.0 specification with Schlick's Fresnel (`no_metals_highlight_gets_worse`): metal 0.1,
+0.3, 0.6, 0.8 and 1, albedo 0.5 and 0.9, gloss 0.3, 0.45, 0.6, 0.8 and 0.95.
 
-| Ball | Dielectric's strength | `metal_shine: 1` |
+| 50 balls | Mean error | Worse than without |
 |---|---|---|
-| gloss 0.45, metal 0.6, albedo 0.7 | 17.7 | 11.7 |
-| gloss 0.45, metal 1, albedo 0.9 | 47.7 | 31.6 |
-| gloss 0.6, metal 0.6, albedo 0.7 | 10.5 | 6.0 |
+| without `metal_shine` | 11.1 | |
+| Blinn-Phong times `F0 / 0.04` (the first form) | 9.0 | 27, by up to 4.8 |
+| `metal_shine: 1` | 2.2 | none |
 
-Past a gloss of about 0.8 the lobe is already as bright as the model asks and the full shine
-overshoots (1.2 → 3.1 for metal 0.6): use less there.
+| Ball | Without | `metal_shine: 1` |
+|---|---|---|
+| gloss 0.45, metal 0.6, albedo 0.7 | 17.5 | 6.2 |
+| gloss 0.8, metal 0.6, albedo 0.7 | 1.2 | 0.5 |
+| gloss 0.45, metal 0.1, albedo 0.5 | 2.6 | 2.3 |
+| gloss 0.9, metal 1, albedo 0.9 | 2.0 | 0.0 |
+
+A whole metal is on the model by construction; the partial ones are the evidence. What is left on
+them is the Blinn-Phong of their other part.
+
+The cost on an AMD RX 7800 XT (`reflection_cost_at_1080p`, one sun, drawn at 8K and divided by
+16), over the linear light alone: the reflection +0.029 ms per 1080p frame, with `grazing` +0.046,
+with `metal_shine` too +0.067. Each lamp that reaches a metal pays the lobe again. Not measured on
+an integrated GPU.
 
 ## Left out
 
 - **A fourth sky color** (#247 says it would only help near-mirrors).
-- **GGX highlights.** They would change every glossy surface, not the metals.
+- **GGX for what is no metal**: that would change every glossy surface of a game that asks for
+  its metals.

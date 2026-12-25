@@ -653,8 +653,9 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
     intensity: 1.0)`.
   - **To match a picture made elsewhere** ([ADR 0083](adr/0083-measured-rim-and-metal-highlights.md)),
     both 0 (off) by default: `grazing: 1.0` mirrors more on faces seen edge-on (it needs
-    `reflection`), and `metal_shine: 1.0` gives the sun's and the lamps' highlights on a metal
-    the metal's own strength, up to 25 times a dielectric's (it needs `gloss`).
+    `reflection`), and `metal_shine: 1.0` gives metals the highlights of the glTF model (GGX,
+    in the metal's color and strength) under the sun and the lamps, a matte metal's wide one
+    too.
   - **Code and bakes:** `scene export` writes `LINEAR_LIGHT` for
     `Renderer::set_linear_light`; TSCN carries none, like `ao` and `post`.
 - **Linear blending** ([ADR 0068](adr/0068-linear-blending.md)), the PC's and the Web's:

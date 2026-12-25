@@ -842,7 +842,7 @@ since #122.
     in `linear.wgsl` (`lin_mirror`): change both. Scenes: `reflection`, `surroundings`. It rides
     in the `w`s of the set's harmonics; those are full now.
     `Reflection::grazing` and `LinearLight::metal_shine` (ADR 0083, 0 by default) strengthen the
-    rim and a metal's highlights; each frame picks its modules by `linear::Terms`.
+    rim and give a metal's share GGX highlights (`lit::metal_highlight`); each frame picks its modules by `linear::Terms`.
   - **`Tonemap::Neutral`** is Khronos PBR Neutral, from its published equations.
   - **Tests:** `crates/{core,scene,platform-pc}/tests/linear_light.rs`.
 - **Linear blending (2026-12-24, ADR 0068, issue #238):** translucent draws mixed in linear

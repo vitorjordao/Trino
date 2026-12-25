@@ -27,7 +27,7 @@ use crate::math::{Color, Vec3};
 use crate::math3d::{Mat34, sqrt};
 use crate::post::{decode, encode, pow};
 pub use crate::reflection::Reflection;
-use crate::reflection::{DIELECTRIC_F0, head_on};
+use crate::reflection::head_on;
 use crate::render3d::{Fog, Light};
 use crate::surface::EmissiveStrength;
 
@@ -330,11 +330,11 @@ pub struct LinearLight {
     pub shadow_strength: f32,
     /// What the surfaces mirror of their surroundings. Off by default.
     pub reflection: Reflection,
-    /// How far a metal's highlights go from the strength of anything else's
-    /// (0, the default) to the metal's own (1): its head-on reflectance
-    /// over the 4 % of a dielectric, 25 times a white one's
-    /// ([`highlight_color`]). A surface of `metal` 0 never changes (issue
-    /// #247, ADR 0083).
+    /// How far a metal's highlights go from the engine's own lobe (0, the
+    /// default) to the metal's (1): the GGX one of the glTF specification,
+    /// as bright as the color it mirrors head-on ([`metal_highlight`]). A
+    /// partial metal takes its share of each; a surface of `metal` 0 never
+    /// changes (issue #247, ADR 0083).
     pub metal_shine: f32,
 }
 
@@ -473,8 +473,14 @@ pub fn shade_linear(s: &LinearSurface, scene: &LinearScene, visible: f32) -> Vec
     let keep = 1.0 - s.metal;
     let mut diffuse = l.ambient.eval(n) * l.reflection.ambient_kept(s.metal) + sun * (ndl * keep);
     let mut shine = Vec3::ZERO;
+    // The share of the highlights that is the metal's own.
+    let own = s.metal * l.metal_shine;
+    let mut metals = Vec3::ZERO;
     if gloss > 0.0 && ndl > 0.0 {
         shine = sun * specular(n, to_sun, v, gloss);
+    }
+    if own > 0.0 {
+        metals = sun * metal_highlight(n, to_sun, v, gloss);
     }
     for light in scene.locals {
         let to = light.pos - s.pos;
@@ -502,10 +508,15 @@ pub fn shade_linear(s: &LinearSurface, scene: &LinearScene, visible: f32) -> Vec
         if gloss > 0.0 && ndl > 0.0 {
             shine += c * specular(n, dir, v, gloss);
         }
+        if own > 0.0 {
+            metals += c * metal_highlight(n, dir, v, gloss);
+        }
     }
-    let color = highlight_color(s.albedo, s.metal, l.metal_shine);
-    let lit =
-        mul(s.albedo, diffuse) * (l.diffuse * (1.0 - 0.4 * wet)) + mul(shine, color) + s.emissive;
+    let mut highlights = mul(shine, Vec3::ONE + (s.albedo - Vec3::ONE) * s.metal);
+    if own > 0.0 {
+        highlights = highlights * (1.0 - own) + mul(metals, head_on(s.albedo, s.metal)) * own;
+    }
+    let lit = mul(s.albedo, diffuse) * (l.diffuse * (1.0 - 0.4 * wet)) + highlights + s.emissive;
     if !l.reflection.is_on() {
         return lit;
     }
@@ -514,12 +525,33 @@ pub fn shade_linear(s: &LinearSurface, scene: &LinearScene, visible: f32) -> Vec
         .mirrored(n, v, gloss, head_on(s.albedo, s.metal), s.metal)
 }
 
-/// What the highlights of a surface are multiplied by: white, toward its
-/// albedo as it is a metal, times what [`LinearLight::metal_shine`] gives.
-/// At a `shine` of 1 that is [`head_on`] over [`DIELECTRIC_F0`].
-pub fn highlight_color(albedo: Vec3, metal: f32, shine: f32) -> Vec3 {
-    let k = 1.0 + (1.0 / DIELECTRIC_F0 - 1.0) * shine;
-    Vec3::ONE + (albedo * k - Vec3::ONE) * metal
+/// The brightest [`metal_highlight`]: a polished metal's is a point far
+/// brighter than any screen, and past this a strong light's would leave the
+/// 16-bit floats the post stack draws into.
+pub const BRIGHTEST_HIGHLIGHT: f32 = 1024.0;
+
+/// The lobe [`LinearLight::metal_shine`] gives a metal: `D · V · (n·l)` of
+/// the glTF 2.0 specification (appendix B: the GGX distribution and Smith's
+/// masking, α = (1 − gloss)²), a white surface that faces the light being 1.
+/// Its color is [`head_on`]: Schlick's rim is left out, a few percent of a
+/// metal's.
+pub fn metal_highlight(n: Vec3, l: Vec3, v: Vec3, gloss: f32) -> f32 {
+    let nl = n.dot(l).max(0.0);
+    if nl <= 0.0 {
+        return 0.0;
+    }
+    let nv = n.dot(v).max(0.0);
+    // 1 − (n·h)², which a sharp lobe reads near 0, where the subtraction
+    // has no digits left.
+    let across = n.cross((l + v).normalized());
+    let far = across.dot(across).min(1.0);
+    // A sharper lobe than this is under the cap anyway.
+    let r = (1.0 - gloss).max(0.05);
+    let a2 = (r * r) * (r * r);
+    let d = far + (1.0 - far) * a2;
+    let mask = |c: f32| sqrt(c * c * (1.0 - a2) + a2);
+    let vis = 0.5 * nl / (nv * mask(nl) + nl * mask(nv));
+    (a2 / (d * d) * vis).min(BRIGHTEST_HIGHLIGHT)
 }
 
 /// `c` under `fog` at view depth `z`, mixed in linear light.

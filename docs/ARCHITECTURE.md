@@ -341,7 +341,7 @@ scales each fragment's own sun term, so the composite that darkens the finished 
 not run. The consoles keep `set_light`. Details in [ADR 0067](adr/0067-linear-light-tier.md).
 `LinearLight::reflection` adds what surfaces mirror of a three-color surroundings
 (`trino_core::reflection`, [ADR 0069](adr/0069-linear-environment-reflection.md)); `Reflection::grazing` and
-`LinearLight::metal_shine` strengthen its rim and a metal's highlights
+`LinearLight::metal_shine` strengthen its rim and give metals GGX highlights
 ([ADR 0083](adr/0083-measured-rim-and-metal-highlights.md)).
 
 ### Linear blending (issue #238)

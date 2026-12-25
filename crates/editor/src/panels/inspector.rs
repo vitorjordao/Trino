@@ -2904,8 +2904,8 @@ pub(crate) fn linear_light(
         let r = ui.add(theme::slider(&mut l.metal_shine, 0.0..=1.0));
         crate::panels::audio::name_slider(&r, "Linear metal shine");
         r.on_hover_text(
-            "How far a metal's highlights take the metal's own strength, up to 25 \
-             times that of anything else",
+            "0: the engine's own highlights on metals. 1: those of the glTF model, \
+             in the metal's own strength",
         );
     });
     if ui.small_button("Reset to defaults").clicked() {

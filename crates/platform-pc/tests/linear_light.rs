@@ -680,6 +680,24 @@ fn setups() -> Vec<(&'static str, Setup)> {
                 strength: EmissiveStrength::ONE,
             },
         ),
+        // A metal past the cap of its highlight.
+        (
+            "polished",
+            Setup {
+                light: sun(),
+                linear: LinearLight {
+                    sun: v(0.4, 0.35, 0.3),
+                    ambient: Ambient::Flat(v(0.1, 0.12, 0.15)),
+                    metal_shine: 1.0,
+                    ..LinearLight::DEFAULT
+                },
+                locals: lamps(0.3),
+                wetness: 0.0,
+                gloss: 250,
+                metal: 230,
+                strength: EmissiveStrength::ONE,
+            },
+        ),
         (
             "physical",
             Setup {
@@ -2648,17 +2666,21 @@ fn reflection_cost_at_1080p() {
         ms.sort_by(f64::total_cmp);
         ms[ms.len() / 4]
     };
-    let measured = LinearLight {
+    let grazing = LinearLight {
         reflection: Reflection {
             grazing: 1.0,
             ..on.reflection
         },
-        metal_shine: 1.0,
         ..on
+    };
+    let measured = LinearLight {
+        metal_shine: 1.0,
+        ..grazing
     };
     let per_1080p = |ms: f64| ms / (scale * scale) as f64;
     for (name, linear) in [
         ("the reflection", on),
+        ("with grazing", grazing),
         ("with grazing and metal shine", measured),
     ] {
         block(&LIN);

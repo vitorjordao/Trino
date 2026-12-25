@@ -557,7 +557,7 @@ pub struct LinearLightDef {
     /// ([`trino_core::lit::Reflection::grazing`]), 0 to 1. Not written at 0.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub grazing: f32,
-    /// How far a metal's highlights take its own strength
+    /// How far a metal's highlights go to the glTF model's
     /// ([`trino_core::lit::LinearLight::metal_shine`]), 0 to 1. Not written
     /// at 0.
     #[serde(default, skip_serializing_if = "is_zero")]

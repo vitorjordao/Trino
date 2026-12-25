@@ -160,6 +160,21 @@ fn lin_mirror(s: u32, n: vec3<f32>, v: vec3<f32>, r: f32, f0: vec3<f32>, metal: 
     return max(light * share, vec3<f32>(0.0));
 }
 
+// `trino_core::lit::metal_highlight`: GGX, `D · V · (n·l)`.
+fn metal_highlight(n: vec3<f32>, l: vec3<f32>, v: vec3<f32>, gloss: f32) -> f32 {
+    let nl = max(dot(n, l), 0.0);
+    let nv = max(dot(n, v), 0.0);
+    // 1 - (n.h)^2, precise where a sharp lobe reads it: near 0.
+    let across = cross(n, normalize(l + v));
+    let far = min(dot(across, across), 1.0);
+    let r = max(1.0 - gloss, 0.05);
+    let a2 = (r * r) * (r * r);
+    let d = far + (1.0 - far) * a2;
+    let mask = sqrt(vec2<f32>(nl, nv) * vec2<f32>(nl, nv) * (1.0 - a2) + a2);
+    let vis = 0.5 * nl / max(nv * mask.x + nl * mask.y, 1e-9);
+    return min(a2 / (d * d) * vis, 1024.0);
+}
+
 // `ShadowLookup::visibility`: how much of the sun reaches the point.
 fn sun_visible(world: vec3<f32>, n: vec3<f32>, ndl: f32, z: f32, strength: f32) -> f32 {
     if sun_map.taps.y < 0.5 || ndl <= 0.0 || z >= sun_map.look.w || strength <= 0.0 {
@@ -255,6 +270,15 @@ fn linear_color(in: LinOut) -> vec4<f32> {
     if gloss > 0.0 && ndl > 0.0 {
         shine = sun * specular(nh, to_sun, v, gloss);
     }
+    // The share of the highlights that is the metal's own, and their light.
+    var own = 0.0;
+    var metals = vec3<f32>(0.0);
+    if MEASURED {
+        own = metal * lin_measured(s).y;
+        if own > 0.0 && ndl > 0.0 {
+            metals = sun * metal_highlight(nh, to_sun, v, gloss);
+        }
+    }
     let count = u32((*l).eye.w + 0.5);
     for (var i = 0u; i < count; i++) {
         if (mask & (1u << i)) == 0u {
@@ -288,14 +312,15 @@ fn linear_color(in: LinOut) -> vec4<f32> {
         if gloss > 0.0 && nl > 0.0 {
             shine += c * specular(nh, dir, v, gloss);
         }
+        if MEASURED && own > 0.0 && nl > 0.0 {
+            metals += c * metal_highlight(nh, dir, v, gloss);
+        }
     }
-    // `highlight_color`.
-    var own = albedo;
+    var highlights = shine * (1.0 + (albedo - 1.0) * metal);
     if MEASURED {
-        own *= 1.0 + 24.0 * lin_measured(s).y;
+        highlights += (metals * (vec3<f32>(0.04) + (albedo - 0.04) * metal) - highlights) * own;
     }
-    var rgb = albedo * diffuse * ((*l).misc.z * (1.0 - 0.4 * wet))
-        + shine * (1.0 + (own - 1.0) * metal) + emissive;
+    var rgb = albedo * diffuse * ((*l).misc.z * (1.0 - 0.4 * wet)) + highlights + emissive;
     if MIRRORS && (*l).up.w > 0.0 {
         rgb += lin_mirror(s, nh, v, 1.0 - gloss, vec3<f32>(0.04) + (albedo - 0.04) * metal, metal);
         // A metal's share of the ambient stood in for it.

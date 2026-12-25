@@ -3,8 +3,8 @@
 //! microfacet integral itself.
 
 use trino_core::lit::{
-    Ambient, AmbientSh, LinearLight, LinearScene, LinearSurface, Reflection, highlight_color,
-    shade_linear,
+    Ambient, AmbientSh, BRIGHTEST_HIGHLIGHT, LinearLight, LinearScene, LinearSurface, Reflection,
+    metal_highlight, shade_linear,
 };
 use trino_core::post::encode;
 use trino_core::reflection::{BRIGHTEST, Lobe, grazing_share, head_on};
@@ -608,41 +608,54 @@ impl Blurred {
     }
 }
 
-/// A metal's highlight has the metal's own strength: by hand, and on a ball
-/// under a sun of 0.8 against the glTF specification's microfacet model.
+/// The metal's lobe, by hand: `D · V · (n·l)` with everything head-on is
+/// `1/α² · 1/4`, and it holds to its cap where that is a point.
 #[test]
-fn a_metals_highlight_takes_its_own_strength() {
-    // F0 over 0.04: 0.04 + (0.5 − 0.04)·0.6 = 0.316, 7.9 times over.
-    near(highlight_color(v(0.5), 0.6, 1.0), v(7.9), 1e-5);
-    near(highlight_color(v(1.0), 1.0, 1.0), v(25.0), 1e-5);
-    let gold = Vec3::new(1.0, 0.6, 0.2);
-    let own = head_on(gold, 0.7) * 25.0;
-    near(highlight_color(gold, 0.7, 1.0), own, 1e-5);
-    // Without the shine, the color ADR 0065 gives; halfway, the mean.
-    let old = v(1.0) + (gold - v(1.0)) * 0.7;
-    assert_eq!(highlight_color(gold, 0.7, 0.0), old);
-    near(highlight_color(gold, 0.7, 0.5), (own + old) * 0.5, 1e-5);
-    // What is no metal keeps its white highlight, to the bit.
-    assert_eq!(highlight_color(gold, 0.0, 1.0), v(1.0));
+fn a_metals_lobe_is_the_specifications() {
+    let near = |got: f32, want: f32| assert!((got / want - 1.0).abs() < 1e-4, "{got}, not {want}");
+    // Gloss 0.5: α 0.25. Matte: α 1, a quarter of the light. Gloss 0.8: α 0.04.
+    near(metal_highlight(UP, UP, UP, 0.5), 4.0);
+    near(metal_highlight(UP, UP, UP, 0.0), 0.25);
+    near(metal_highlight(UP, UP, UP, 0.8), 156.25);
+    // The light at 60 degrees, the eye head-on, gloss 0.5: n·h² is 0.75,
+    // D = 0.0625 / (1 − 0.75·0.9375)² = 0.70914, and
+    // V = 0.5 / (√(0.25·0.9375 + 0.0625) + 0.5·1) = 0.47853.
+    let low = Vec3::new(0.75f32.sqrt(), 0.5, 0.0);
+    near(metal_highlight(UP, low, UP, 0.5), 0.70914 * 0.47853 * 0.5);
+    // Light and eye trade places but for the n·l.
+    near(metal_highlight(UP, UP, low, 0.5), 0.70914 * 0.47853);
+    for gloss in [0.95, 1.0] {
+        assert_eq!(metal_highlight(UP, UP, UP, gloss), BRIGHTEST_HIGHLIGHT);
+    }
+    // Behind the surface there is none, and along it a number.
+    assert_eq!(metal_highlight(UP, low * -1.0, UP, 0.5), 0.0);
+    let flat = Vec3::new(1.0, 0.0, 0.0);
+    for gloss in [0.0, 0.5, 1.0] {
+        let k = metal_highlight(UP, low, flat, gloss);
+        assert!((0.0..=BRIGHTEST_HIGHLIGHT).contains(&k), "{gloss}: {k}");
+    }
+}
 
-    let to_sun = Vec3::new(0.4, 0.6, 0.69).normalized();
+/// The mean error, in 1/255 of the display, of a ball under a sun of 0.8
+/// from three directions against the glTF specification's microfacet model
+/// (appendix B): without `metal_shine`, then with it whole.
+fn ball_errors(metal: f32, albedo: f32, gloss: f32) -> [f32; 2] {
     let eye = Vec3::new(0.0, 0.0, 1.0);
-    let h = (to_sun + eye).normalized();
-    for (gloss, metal, albedo, before, after) in [
-        (0.45f32, 0.6f32, 0.7f32, 17.7, 11.7),
-        (0.45, 1.0, 0.9, 47.7, 31.6),
-        (0.6, 0.6, 0.7, 10.5, 6.0),
-    ] {
-        let f0 = 0.04 + (albedo - 0.04) * metal;
-        let a2 = (1.0 - gloss).powi(4);
-        let error = |metal_shine| {
-            let linear = LinearLight {
-                sun: v(0.8),
-                ambient: Ambient::Flat(Vec3::ZERO),
-                diffuse: 0.96,
-                metal_shine,
-                ..LinearLight::DEFAULT
-            };
+    let f0 = 0.04 + (albedo - 0.04) * metal;
+    let a2 = (1.0 - gloss).powi(4);
+    let suns = [(0.4, 0.6, 0.69), (0.0, 0.3, 0.95), (-0.8, 0.5, 0.3)];
+    [0.0, 1.0].map(|metal_shine| {
+        let linear = LinearLight {
+            sun: v(0.8),
+            ambient: Ambient::Flat(Vec3::ZERO),
+            diffuse: 0.96,
+            metal_shine,
+            ..LinearLight::DEFAULT
+        };
+        let (mut sum, mut count) = (0.0, 0);
+        for (x, y, z) in suns {
+            let to_sun = Vec3::new(x, y, z).normalized();
+            let h = (to_sun + eye).normalized();
             let scene = LinearScene {
                 linear: &linear,
                 sun_dir: to_sun * -1.0,
@@ -650,18 +663,17 @@ fn a_metals_highlight_takes_its_own_strength() {
                 wetness: 0.0,
                 eye: eye * 1e4,
             };
-            let (mut sum, mut n) = (0.0, 0);
-            for i in -29..=29 {
-                for j in -29..=29 {
-                    let (x, y) = (i as f32 / 30.0, j as f32 / 30.0);
+            for i in -19..=19 {
+                for j in -19..=19 {
+                    let (x, y) = (i as f32 / 20.0, j as f32 / 20.0);
                     if x * x + y * y >= 0.98 {
                         continue;
                     }
                     let normal = Vec3::new(x, y, (1.0 - x * x - y * y).sqrt());
                     let s = surface(normal, v(albedo), gloss, metal);
                     let got = shade_linear(&s, &scene, 1.0).x;
-                    // Appendix B: D · V · F, a white surface facing the
-                    // light being 1 (no π).
+                    // D · V · F, a white surface facing the light being 1
+                    // (no π), spelled out: not the engine's function.
                     let (nl, nv) = (normal.dot(to_sun).max(0.0), normal.z);
                     let nh = normal.dot(h).max(0.0);
                     let d = a2 / (nh * nh * (a2 - 1.0) + 1.0).powi(2);
@@ -672,15 +684,86 @@ fn a_metals_highlight_takes_its_own_strength() {
                     let want = 0.8 * nl * (diffuse + d * vis * f);
                     let ends = [got, want].map(|c| encode((c + 0.05).min(1.0)) * 255.0);
                     sum += (ends[0] - ends[1]).abs();
-                    n += 1;
+                    count += 1;
                 }
             }
-            sum / n as f32
+        }
+        sum / count as f32
+    })
+}
+
+/// `metal_shine` over 50 balls: none is farther from the microfacet model
+/// than without it, and what is all metal is on it.
+#[test]
+fn no_metals_highlight_gets_worse() {
+    let (mut before, mut after, mut n) = (0.0, 0.0, 0);
+    for metal in [0.1, 0.3, 0.6, 0.8, 1.0] {
+        for albedo in [0.5, 0.9] {
+            for gloss in [0.3, 0.45, 0.6, 0.8, 0.95] {
+                let [was, is] = ball_errors(metal, albedo, gloss);
+                println!("metal {metal}, albedo {albedo}, gloss {gloss}: {was:.2} -> {is:.2}");
+                assert!(is < was, "{metal}, {albedo}, {gloss}: {was} -> {is}");
+                if metal == 1.0 {
+                    assert!(is < 0.3, "{albedo}, {gloss}: {is}");
+                }
+                (before, after, n) = (before + was, after + is, n + 1);
+            }
+        }
+    }
+    let (before, after) = (before / n as f32, after / n as f32);
+    println!("{n} balls: {before:.2} -> {after:.2}");
+    assert_eq!(n, 50);
+    assert!(before > 10.5 && after < 2.4, "{before} -> {after}");
+    // The rows of ADR 0083 the grid has not.
+    for (metal, albedo, gloss, was, is) in [
+        (0.6, 0.7, 0.45, 17.5, 6.2),
+        (0.6, 0.7, 0.8, 1.2, 0.5),
+        (1.0, 0.9, 0.9, 2.0, 0.1),
+    ] {
+        let got = ball_errors(metal, albedo, gloss);
+        println!("metal {metal}, albedo {albedo}, gloss {gloss}: {got:.2?}");
+        for (got, want) in got.iter().zip([was, is]) {
+            assert!((got - want).abs() < 0.3, "{metal}, {gloss}: {got}, {want}");
+        }
+    }
+}
+
+/// The share is `metal · metal_shine`: halfway is the mean of the two
+/// pictures, in each channel the metal's own color, lamps included; and
+/// what is no metal keeps its highlight to the bit.
+#[test]
+fn a_metal_takes_its_share_of_each_lobe() {
+    let gold = Vec3::new(1.0, 0.6, 0.2);
+    let n = Vec3::new(0.3, 0.9, 0.2).normalized();
+    let sun_dir = Vec3::new(-0.2, -1.0, 0.1);
+    let eye = Vec3::new(1.0, 5.0, 1.0);
+    let lamps = [LocalLight::point(
+        Vec3::new(1.0, 2.0, 0.0),
+        Color::WHITE,
+        6.0,
+    )];
+    for (sun, locals) in [(0.7, &lamps[..0]), (0.0, &lamps[..])] {
+        let lit = |metal: f32, metal_shine: f32| {
+            let linear = LinearLight {
+                sun: v(sun),
+                ambient: Ambient::Flat(Vec3::ZERO),
+                metal_shine,
+                ..LinearLight::DEFAULT
+            };
+            let scene = LinearScene {
+                linear: &linear,
+                sun_dir,
+                locals,
+                wetness: 0.0,
+                eye,
+            };
+            shade_linear(&surface(n, gold, 0.45, metal), &scene, 1.0)
         };
-        let (was, is) = (error(0.0), error(1.0));
-        println!("gloss {gloss}, metal {metal}: {was:.1} -> {is:.1}");
-        assert!((was - before).abs() < 0.3, "{gloss}, {metal}: {was}");
-        assert!(is < after + 0.3, "{gloss}, {metal}: {is}");
+        near(lit(0.7, 0.5), (lit(0.7, 0.0) + lit(0.7, 1.0)) * 0.5, 1e-5);
+        let whole = lit(1.0, 1.0);
+        assert!(whole.x > 0.05, "{whole:?}");
+        near(whole, gold * whole.x, 1e-5);
+        assert_eq!(lit(0.0, 1.0), lit(0.0, 0.0));
     }
 }
 

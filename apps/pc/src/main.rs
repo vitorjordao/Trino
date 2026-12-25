@@ -147,10 +147,10 @@ fn access_file() -> PathBuf {
 }
 
 struct Ctx {
-    window: Arc<Window>,
-    /// Unconditionally restores [`trino_core::CursorMode::Normal`] when `Ctx`
-    /// drops on normal exit or panic unwind (issue #221, ADR 0080).
-    _cursor_restore: trino_runner_pc::cursor::CursorRestore<Arc<Window>>,
+    /// Window paired with its RAII cursor-restore guard so dropping `Ctx`
+    /// (normal exit or panic unwind) always restores [`trino_core::CursorMode::Normal`]
+    /// (issue #221, ADR 0080).
+    window: trino_runner_pc::cursor::GuardedWindow<Window>,
     renderer: PcRenderer,
     audio: PcAudio,
     input: PcInput,
@@ -348,10 +348,8 @@ impl App {
         let mut input = PcInput::new();
         input.window_resized(out.width, out.height);
         window.request_redraw();
-        let cursor_restore = trino_runner_pc::cursor::CursorRestore::new(window.clone());
         Ctx {
-            window,
-            _cursor_restore: cursor_restore,
+            window: trino_runner_pc::cursor::GuardedWindow::new(window),
             renderer,
             audio,
             input,
@@ -694,5 +692,20 @@ fn headless_main(profile: SimProfile) -> i32 {
             println!("TRINO_HEADLESS_ERROR: {e}");
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Issue #221: `Ctx` must hold its window inside `GuardedWindow` so
+    /// removing the cursor-restore guard from `Ctx` fails to compile.
+    #[test]
+    fn ctx_window_is_guarded_against_cursor_trap() {
+        fn assert_guarded(ctx: &Ctx) -> &trino_runner_pc::cursor::GuardedWindow<Window> {
+            &ctx.window
+        }
+        let _check: fn(&Ctx) -> &trino_runner_pc::cursor::GuardedWindow<Window> = assert_guarded;
     }
 }

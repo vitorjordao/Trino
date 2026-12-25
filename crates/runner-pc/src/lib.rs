@@ -1009,10 +1009,10 @@ pub fn run<G: Game + 'static>(config: RunConfig, make: impl FnOnce(Vec2) -> G + 
 type MakeGame = Box<dyn FnOnce(Vec2) -> Box<dyn Game>>;
 
 struct Ctx {
-    window: Arc<Window>,
-    /// Unconditionally restores [`trino_core::CursorMode::Normal`] when `Ctx`
-    /// drops on normal exit or panic unwind (issue #221, ADR 0080).
-    _cursor_restore: cursor::CursorRestore<Arc<Window>>,
+    /// Window paired with its RAII cursor-restore guard so dropping `Ctx`
+    /// (normal exit or panic unwind) always restores [`trino_core::CursorMode::Normal`]
+    /// (issue #221, ADR 0080).
+    window: cursor::GuardedWindow<Window>,
     settings: DisplaySettings,
     monitor: (u32, u32),
     renderer: PcRenderer,
@@ -1306,10 +1306,8 @@ impl Host {
                 .set_setup(trino_core::PlayerSetup::up_to(max_players));
         }
         platform.publish_input(&input);
-        let cursor_restore = cursor::CursorRestore::new(window.clone());
         let mut ctx = Ctx {
-            window,
-            _cursor_restore: cursor_restore,
+            window: cursor::GuardedWindow::new(window),
             settings,
             monitor,
             renderer,
@@ -1905,5 +1903,15 @@ mod tests {
             picture_for(SimProfile::Native, (1920, 1080), 0),
             (640, 360, 3)
         );
+    }
+
+    /// Issue #221: `Ctx` must hold its window inside `GuardedWindow` so
+    /// removing the cursor-restore guard from `Ctx` fails to compile.
+    #[test]
+    fn ctx_window_is_guarded_against_cursor_trap() {
+        fn assert_guarded(ctx: &Ctx) -> &cursor::GuardedWindow<Window> {
+            &ctx.window
+        }
+        let _check: fn(&Ctx) -> &cursor::GuardedWindow<Window> = assert_guarded;
     }
 }

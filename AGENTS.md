@@ -790,7 +790,7 @@ since #122.
   `Platform::set_cursor` / `Platform::cursor` (`CursorMode::{Normal, Hidden, Locked}`,
   `Caps::cursor_control`), driven by the pure `HostedCursor` state machine in `trino-core`
   (`CursorAction`, `LockAction`). `cursor()` reports `Locked` only once the OS or browser
-  actually grants the lock; focus loss or panic (`CursorRestore<Arc<Window>>`
+  actually grants the lock; focus loss or panic (`GuardedWindow<Window>` / `CursorRestore`
   owned by `Ctx` on PC, `blur`/`visibilitychange`/panic hook on Web) always restores `Normal`.
   While locked on PC, `PcInput` drives a virtual pointer clamped to window bounds from
   `DeviceEvent::MouseMotion` (OS units, no double-counting) and restores the real OS cursor

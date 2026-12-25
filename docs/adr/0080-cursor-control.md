@@ -81,9 +81,10 @@ A locked or hidden cursor must never trap the player or lie about lock state:
     window/canvas edges and `InputState` does not yet carry an unclamped per-frame mouse
     delta, unbounded 360° free-look is deferred to issue #285 (extending `InputState`
     touches `GAME_API_VERSION`, `TREC` recordings, and `NetInput` packets).
-  - **`CursorRestore<Arc<Window>>`** is owned directly by `Ctx` in both `trino-runner-pc`
-    and `apps/pc`, so `Ctx`'s drop unconditionally restores `CursorMode::Normal` on normal
-    shutdown and during panic unwinding.
+  - **`GuardedWindow<Window>`** (pairing `Arc<Window>` with `CursorRestore<Arc<Window>>`)
+    is the window field type of `Ctx` in both `trino-runner-pc` and `apps/pc`, so `Ctx`
+    cannot hold a window without unconditionally restoring `CursorMode::Normal` on normal
+    shutdown or panic unwinding (pinned by `ctx_window_is_guarded_against_cursor_trap`).
 - **Web (`trino_platform_web`):**
   - `apply_cursor_action` applies `LockAction::{Keep, Acquire, Release}` and
     `canvas.style.cursor` (`""` or `"none"`). `requestPointerLock()` is called through

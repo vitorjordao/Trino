@@ -120,10 +120,10 @@ pub fn on_focus<W: CursorWindow + ?Sized>(
     sync(platform, window, input);
 }
 
-/// Owned RAII guard stored inside the PC window context (`Ctx` in both
+/// Owned RAII guard held by [`GuardedWindow`] inside `Ctx` (in both
 /// `trino-runner-pc` and `apps/pc`): unconditionally restores
-/// [`CursorMode::Normal`] when the context drops — both on normal exit and
-/// during panic unwinding.
+/// [`CursorMode::Normal`] when dropped — both on normal exit and during panic
+/// unwinding.
 pub struct CursorRestore<W: CursorWindow> {
     window: W,
 }
@@ -137,6 +137,37 @@ impl<W: CursorWindow> CursorRestore<W> {
 impl<W: CursorWindow> Drop for CursorRestore<W> {
     fn drop(&mut self) {
         apply(&self.window, CursorMode::Normal);
+    }
+}
+
+/// Holds a host window together with its [`CursorRestore`] guard so `Ctx`
+/// cannot hold a window without unconditionally restoring [`CursorMode::Normal`]
+/// when `Ctx` drops (normal exit or panic unwind).
+pub struct GuardedWindow<W: CursorWindow> {
+    window: Arc<W>,
+    _restore: CursorRestore<Arc<W>>,
+}
+
+impl<W: CursorWindow> GuardedWindow<W> {
+    pub fn new(window: Arc<W>) -> Self {
+        let restore = CursorRestore::new(window.clone());
+        GuardedWindow {
+            window,
+            _restore: restore,
+        }
+    }
+}
+
+impl<W: CursorWindow> core::ops::Deref for GuardedWindow<W> {
+    type Target = W;
+    fn deref(&self) -> &W {
+        &self.window
+    }
+}
+
+impl<W: CursorWindow> AsRef<W> for GuardedWindow<W> {
+    fn as_ref(&self) -> &W {
+        &self.window
     }
 }
 
@@ -281,14 +312,14 @@ mod tests {
 
         // Normal scope drop (like `Ctx` dropping on exit).
         {
-            let _ctx_restore = CursorRestore::new(w.clone());
+            let ctx_window = GuardedWindow::new(w.clone());
             p.set_cursor(CursorMode::Locked);
-            sync(&mut p, w.as_ref(), &mut input);
+            sync(&mut p, ctx_window.as_ref(), &mut input);
             assert!(!w.visible.get() && w.locked.get());
         }
         assert!(
             w.visible.get() && !w.locked.get(),
-            "normal drop of context guard must restore visible, unlocked cursor"
+            "normal drop of GuardedWindow must restore visible, unlocked cursor"
         );
 
         // Panic unwind (like a game panicking mid-frame while holding Ctx).
@@ -296,9 +327,9 @@ mod tests {
         let mut p2 = PcPlatform::new(&Caps::PC);
         let mut input2 = PcInput::new();
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _ctx_restore = CursorRestore::new(w2.clone());
+            let ctx_window = GuardedWindow::new(w2.clone());
             p2.set_cursor(CursorMode::Locked);
-            sync(&mut p2, w2.as_ref(), &mut input2);
+            sync(&mut p2, ctx_window.as_ref(), &mut input2);
             assert!(!w2.visible.get() && w2.locked.get());
             panic!("simulated game panic while cursor is locked");
         }));

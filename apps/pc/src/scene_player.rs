@@ -205,6 +205,7 @@ impl ScenePlayer {
         r.set_light(&env.core_light());
         r.set_ambient_occlusion(env.core_ao().as_ref());
         r.set_linear_light(env.core_linear_light().as_ref());
+        r.set_linear_blend(env.core_linear_blend().as_ref());
         let mut resolved = resolve_for(&self.scene, &self.lib, self.time, self.platform);
         // Graph-animated entities: their pose, carried by their root motion.
         let dt = std::mem::take(&mut self.pending);

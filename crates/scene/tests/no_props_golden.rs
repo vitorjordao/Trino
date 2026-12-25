@@ -40,7 +40,7 @@ fn golden_path(name: &str) -> std::path::PathBuf {
 
 /// What every module gained with the linear-light tier (ADR 0067).
 const LINEAR_LIGHT_USE: &str = "#[allow(unused_imports)]
-use trino_core::lit::{Ambient, AmbientSh, LinearLight, LocalFalloff};
+use trino_core::lit::{Ambient, AmbientSh, LinearBlend, LinearLight, LocalFalloff};
 ";
 
 #[test]
@@ -69,6 +69,11 @@ fn a_scene_without_props_bakes_as_it_did_before() {
         .replace(LINEAR_LIGHT_USE, "")
         .replace(
             "pub const LINEAR_LIGHT: Option<LinearLight> = None;\n\n",
+            "",
+        )
+        // ADR 0068.
+        .replace(
+            "pub const LINEAR_BLEND: Option<LinearBlend> = None;\n\n",
             "",
         )
         .replace("            submesh: 0,\n", "")

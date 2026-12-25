@@ -37,6 +37,11 @@ pub(crate) enum ShadowRun {
 }
 
 /// The three shadow pipelines for one sample count.
+///
+/// Over a scene that holds linear light ([`ShadowPipes::linear`]) a blender
+/// can't repeat the encoded sum, which depends on what the receiver shows:
+/// `blend.rs`'s `SHADOWS` picks the share of light that gives the same
+/// shadow on a receiver at 0.7 and stays near it elsewhere.
 pub(crate) struct ShadowPipes {
     pub blend: wgpu::RenderPipeline,
     pub mark: wgpu::RenderPipeline,
@@ -49,6 +54,35 @@ impl ShadowPipes {
         src: &SceneSources,
         samples: u32,
         format: wgpu::TextureFormat,
+    ) -> ShadowPipes {
+        let fragments = ["fs_shadow", "fs_shadow_mark", "fs_shadow_apply"];
+        let blend = wgpu::BlendState::ALPHA_BLENDING;
+        Self::build(device, src, samples, format, fragments, blend)
+    }
+
+    /// Over a scene of linear light, from `blend.rs`'s module.
+    pub fn linear(
+        device: &wgpu::Device,
+        src: &SceneSources,
+        samples: u32,
+        format: wgpu::TextureFormat,
+    ) -> ShadowPipes {
+        let fragments = [
+            "fs_shadow_linear",
+            "fs_shadow_mark_linear",
+            "fs_shadow_apply_linear",
+        ];
+        let blend = wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING;
+        Self::build(device, src, samples, format, fragments, blend)
+    }
+
+    fn build(
+        device: &wgpu::Device,
+        src: &SceneSources,
+        samples: u32,
+        format: wgpu::TextureFormat,
+        [fs_blend, fs_mark, fs_apply]: [&str; 3],
+        blend: wgpu::BlendState,
     ) -> ShadowPipes {
         let attrs = tri_attributes();
         let make = |label: &str, fragment: &str, blend: wgpu::BlendState, mask| {
@@ -104,13 +138,13 @@ impl ShadowPipes {
         ShadowPipes {
             blend: make(
                 "trino-shadow-blend",
-                "fs_shadow",
-                wgpu::BlendState::ALPHA_BLENDING,
+                fs_blend,
+                blend,
                 wgpu::ColorWrites::ALL,
             ),
             mark: make(
                 "trino-shadow-mark",
-                "fs_shadow_mark",
+                fs_mark,
                 wgpu::BlendState {
                     color: keep,
                     // Min takes factors of one (WebGPU's rule).
@@ -124,7 +158,7 @@ impl ShadowPipes {
             ),
             apply: make(
                 "trino-shadow-apply",
-                "fs_shadow_apply",
+                fs_apply,
                 wgpu::BlendState {
                     color: wgpu::BlendComponent {
                         src_factor: wgpu::BlendFactor::OneMinusDstAlpha,

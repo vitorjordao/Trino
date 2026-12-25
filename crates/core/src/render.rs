@@ -1075,6 +1075,23 @@ pub trait Renderer {
     /// [`Light`](crate::Light), without shadow, and counted.
     fn set_linear_light(&mut self, _light: Option<&crate::lit::LinearLight>) {}
 
+    /// Blend the next translucent draws in linear light
+    /// ([`crate::lit::LinearBlend`], issue #238, ADR 0068) where
+    /// [`Caps::linear_blend`] is true (PC native, the Web): the 3D, the 2D
+    /// layer and the text, each on its own. It applies from the call on, in
+    /// a render target as on the screen, and may change between draws; each
+    /// change between the two spaces splits the render pass, so group the
+    /// draws of one (with a post stack, `scene` asked for anywhere on the
+    /// screen is the whole 3D's: one pass, no split; a render target keeps
+    /// its own if `scene` is turned off before
+    /// [`end_target`](Self::end_target)). `None`, or never called: every
+    /// draw mixes encoded values, as always, and the frame is the old one
+    /// byte for byte.
+    /// Independent of [`set_linear_light`](Self::set_linear_light).
+    /// **Cleared at [`begin_frame`](Self::begin_frame)**. The consoles and
+    /// the PC's console profiles ignore it.
+    fn set_linear_blend(&mut self, _blend: Option<&crate::lit::LinearBlend>) {}
+
     /// The air for this frame ([`crate::atmosphere::Atmosphere`], ADR
     /// 0048): where [`Caps::atmosphere`] is true (PC native, the Web) a
     /// full-screen pass after the frame's last 3D draw (AO and the shadow

@@ -249,7 +249,7 @@ Read more: [ARCHITECTURE.md](ARCHITECTURE.md#physics-issue-66-adr-0035),
 
 ## Audio
 
-One mono WAV master per sound bakes to the codec each platform's hardware plays best;
+One WAV master per sound bakes to the codec each platform's hardware plays best;
 music streams everywhere. Mixing (master × bus × duck) is core arithmetic, so every
 backend mixes alike. `Audio::play_sound`, `play_sound_with` (positional voices),
 `play_music`, `set_bus_volume`; `assets/audio.toml` is the project's mix.
@@ -260,7 +260,8 @@ backend mixes alike. `Audio::play_sound`, `play_sound_with` (positional voices),
 | Streaming | worker thread + lock-free ring | 8192-sample chunks ≤ 1 s ahead | wav64 from the cartridge | RomFS chunks, an audio thread on the worker core |
 | Bus filters | low-pass, high-pass, band-pass | the same, as `BiquadFilterNode`s | none | none |
 | `pause_bus` | yes | yes | no | yes |
-| Music pan | yes | yes | yes | yes |
+| Stereo music (`[music.*]`) | yes | yes | averaged to mono | averaged to mono |
+| Music pan | yes (a stereo track: balance) | the same | yes | yes |
 | Pitch range | 0.25..=4 | 0.25..=4 | 0.5..=2 (at most 44.1 kHz) | 0.5..=2 |
 
 `Audio::audio_features()` says which of these a backend does. A `.ogg` master ships as it is on the

@@ -484,8 +484,9 @@ and both screens, held to the Azahar golden by `n3ds_parity`.
 
 ## Audio (issue #53)
 
-One mono WAV master per sound bakes to what each platform's hardware plays best
-([ADR 0021](adr/0021-audio-pipeline.md)): VADPCM on the N64 (the RSP decodes it in
+One WAV master per sound bakes to what each platform's hardware plays best
+([ADR 0021](adr/0021-audio-pipeline.md)), mono but for music on the PC and the Web, which
+keeps a stereo master's sides ([ADR 0074](adr/0074-stereo-music.md)): VADPCM on the N64 (the RSP decodes it in
 libdragon's mixer), DSP-ADPCM on the 3DS (the DSP decodes it, free of CPU), Ogg Vorbis on
 the PC and the Web (lewton, pure Rust, also in the wasm). The encoders are the engine's
 own (`asset_pipeline::audio`), and one `encode()` serves every bake, `cargo xtask audio`

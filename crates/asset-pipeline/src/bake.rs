@@ -323,9 +323,10 @@ fn bake_in(
                 }
                 _ => {
                     // N64 Opus has no host decode: the master at its rate.
-                    let played = enc.decoded.clone().unwrap_or_else(|| {
-                        crate::audio::resample(&master.samples, master.rate, enc.rate)
-                    });
+                    let played = enc
+                        .decoded
+                        .clone()
+                        .unwrap_or_else(|| enc.reference(&master));
                     let pcm: Vec<u8> = crate::audio::to_pcm16(&played)
                         .iter()
                         .flat_map(|s| s.to_le_bytes())
@@ -334,6 +335,7 @@ fn bake_in(
                         trino_core::SoundCodec::Pcm16,
                         &settings,
                         enc.rate,
+                        1,
                         played.len(),
                         &pcm,
                     );
@@ -1170,8 +1172,8 @@ pub fn decode_png(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
     Ok((info.width, info.height, rgba))
 }
 
-/// A sound master as the audio bake takes it: a WAV (mono or stereo —
-/// stereo is averaged) or an Ogg Vorbis file (`.ogg`, whose bytes the PC and
+/// A sound master as the audio bake takes it: a WAV (mono or stereo, both
+/// its channels and their average kept) or an Ogg Vorbis file (`.ogg`, whose bytes the PC and
 /// the Web ship as they are: [`crate::audio::encode`]).
 pub fn decode_master(path: &Path) -> Result<crate::audio::Master, String> {
     if path
@@ -1182,26 +1184,18 @@ pub fn decode_master(path: &Path) -> Result<crate::audio::Master, String> {
         return crate::audio::Master::from_ogg(bytes)
             .map_err(|e| format!("{}: {e}", path.display()));
     }
-    let (rate, samples) = decode_wav(path)?;
-    Ok(crate::audio::Master::new(rate, samples))
+    let (rate, channels, samples) = decode_wav(path)?;
+    Ok(match channels {
+        2 => crate::audio::Master::from_stereo(rate, samples),
+        _ => crate::audio::Master::new(rate, samples),
+    })
 }
 
-fn decode_wav(path: &Path) -> Result<(u32, Vec<f32>), String> {
+/// `(rate, channels, interleaved samples)` of a WAV.
+fn decode_wav(path: &Path) -> Result<(u32, u16, Vec<f32>), String> {
     let mut reader =
         hound::WavReader::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let spec = reader.spec();
-    let to_mono = |samples: Vec<f32>| -> Vec<f32> {
-        if spec.channels == 2 {
-            samples
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|&[l, r]| (l + r) * 0.5)
-                .collect()
-        } else {
-            samples
-        }
-    };
     if spec.channels > 2 {
         return Err(format!(
             "{}: {} channels not supported (mono/stereo only)",
@@ -1223,7 +1217,7 @@ fn decode_wav(path: &Path) -> Result<(u32, Vec<f32>), String> {
                 .map_err(|e| format!("{}: {e}", path.display()))?
         }
     };
-    Ok((spec.sample_rate, to_mono(samples)))
+    Ok((spec.sample_rate, spec.channels, samples))
 }
 
 /// Returns Ok(true) if the file was (re)written, Ok(false) if identical.

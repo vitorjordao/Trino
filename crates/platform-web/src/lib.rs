@@ -64,6 +64,8 @@ mod assets;
 #[cfg(target_arch = "wasm32")]
 mod audio;
 #[cfg(target_arch = "wasm32")]
+mod audio_check;
+#[cfg(target_arch = "wasm32")]
 mod groups;
 #[cfg(target_arch = "wasm32")]
 mod image;
@@ -84,6 +86,8 @@ mod runtime;
 pub use assets::{LoadReport, TextureTarget};
 #[cfg(target_arch = "wasm32")]
 pub use audio::WebAudio;
+#[cfg(target_arch = "wasm32")]
+pub use audio_check::StereoCheck;
 #[cfg(target_arch = "wasm32")]
 pub use input::WebInput;
 #[cfg(target_arch = "wasm32")]

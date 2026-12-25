@@ -635,9 +635,9 @@ pub const SOUND_HEADER_LEN: usize = 20;
 /// Codec of a baked PC/Web sound ([`SoundBlob`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SoundCodec {
-    /// 16-bit signed little-endian mono.
+    /// 16-bit signed little-endian, interleaved when stereo.
     Pcm16 = 0,
-    /// An Ogg Vorbis file (mono).
+    /// An Ogg Vorbis file.
     Vorbis = 1,
 }
 
@@ -647,16 +647,22 @@ pub enum SoundCodec {
 /// N64, the 3DS shim's header).
 ///
 /// Little-endian: `"TSN2"`, u8 codec, u8 bus, u8 flags (bit 0 loop, bit 1
-/// stream), u8 channels (1), u32 sample rate, u32 frames, u32 payload
-/// bytes, payload. `TSND` (v1: f32 mono, no flags) is still read by the
-/// PC loader.
+/// stream), u8 channels (1, or 2 for a stereo track, ADR 0074), u32 sample
+/// rate, u32 frames (per channel), u32 payload bytes, payload. `TSND` (v1:
+/// f32 mono, no flags) is still read by the PC loader.
+///
+/// `channels` is what plays: a stereo Ogg file under a mono header is
+/// averaged as it decodes (a sound effect whose source is such a file).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct SoundBlob<'a> {
     pub codec: SoundCodec,
     pub bus: Bus,
     pub looped: bool,
     pub stream: bool,
+    /// Channels it plays: 1, or 2 (left, right).
+    pub channels: u8,
     pub sample_rate: u32,
+    /// Samples per channel.
     pub frames: u32,
     pub payload: &'a [u8],
 }
@@ -675,8 +681,9 @@ impl<'a> SoundBlob<'a> {
             _ => return Err("TSN2: unknown codec"),
         };
         let bus = Bus::from_index(bytes[5] as usize).ok_or("TSN2: bad bus")?;
-        if bytes[7] != 1 {
-            return Err("TSN2: only mono");
+        let channels = bytes[7];
+        if !(1..=2).contains(&channels) {
+            return Err("TSN2: only mono and stereo");
         }
         let u32_at = |at: usize| {
             u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
@@ -686,7 +693,8 @@ impl<'a> SoundBlob<'a> {
             return Err("TSN2: bad payload length");
         }
         let frames = u32_at(12);
-        if codec == SoundCodec::Pcm16 && payload.len() != frames as usize * 2 {
+        if codec == SoundCodec::Pcm16 && payload.len() as u64 != frames as u64 * 2 * channels as u64
+        {
             return Err("TSN2: PCM length disagrees with the frame count");
         }
         Ok(SoundBlob {
@@ -694,6 +702,7 @@ impl<'a> SoundBlob<'a> {
             bus,
             looped: bytes[6] & 1 != 0,
             stream: bytes[6] & 2 != 0,
+            channels,
             sample_rate: u32_at(8),
             frames,
             payload,
@@ -707,7 +716,7 @@ impl<'a> SoundBlob<'a> {
         h[4] = self.codec as u8;
         h[5] = self.bus as u8;
         h[6] = self.looped as u8 | (self.stream as u8) << 1;
-        h[7] = 1;
+        h[7] = self.channels;
         h[8..12].copy_from_slice(&self.sample_rate.to_le_bytes());
         h[12..16].copy_from_slice(&self.frames.to_le_bytes());
         h[16..20].copy_from_slice(&(self.payload.len() as u32).to_le_bytes());
@@ -818,13 +827,17 @@ pub struct AudioFeatures {
     pub music_pause: bool,
     /// [`Audio::music_position`] reports the track's time.
     pub music_position: bool,
-    /// [`Audio::crossfade_music`] fades (else it cuts to the new track).
+    /// [`Audio::crossfade_music`] and [`Audio::crossfade_music_layers`] fade
+    /// (else they cut to the new music).
     pub crossfade: bool,
     /// Tracks [`Audio::play_music_layers`] plays together (1: the first
     /// only).
     pub music_layers: u8,
     /// [`Audio::set_music_pan`] places the music in the stereo field.
     pub music_pan: bool,
+    /// A stereo music track or stinger plays both its channels (ADR 0074);
+    /// else the bake averaged it to mono.
+    pub stereo_music: bool,
     /// [`Audio::set_bus_filter`] runs [`BusFilter::LowPass`].
     pub bus_filter: bool,
     /// [`Audio::set_bus_filter`] also runs [`BusFilter::HighPass`] and
@@ -832,6 +845,11 @@ pub struct AudioFeatures {
     pub bus_filter_high_pass: bool,
     /// [`Audio::pause_bus`] holds what plays on a bus where it is.
     pub bus_pause: bool,
+    /// [`Audio::voice_position`] and [`Audio::set_voice_position`].
+    pub voice_position: bool,
+    /// [`Audio::audio_clock`] reads, and [`Audio::schedule_voice`] and
+    /// [`Audio::schedule_music_layers`] start on its samples (else at once).
+    pub schedule: bool,
 }
 
 impl AudioFeatures {
@@ -844,9 +862,12 @@ impl AudioFeatures {
         crossfade: false,
         music_layers: 1,
         music_pan: false,
+        stereo_music: false,
         bus_filter: false,
         bus_filter_high_pass: false,
         bus_pause: false,
+        voice_position: false,
+        schedule: false,
     };
     /// The PC's and the Web's.
     pub const ALL: AudioFeatures = AudioFeatures {
@@ -858,9 +879,12 @@ impl AudioFeatures {
         crossfade: true,
         music_layers: MAX_MUSIC_LAYERS as u8,
         music_pan: true,
+        stereo_music: true,
         bus_filter: true,
         bus_filter_high_pass: true,
         bus_pause: true,
+        voice_position: true,
+        schedule: true,
     };
 
     /// `pitch` within what this backend plays (NaN plays at 1).
@@ -908,6 +932,31 @@ pub trait Audio {
         None
     }
 
+    /// The mixer's clock in seconds: how much sound this backend has made,
+    /// to the sample. It stands still while no sound is made (a lost device,
+    /// a page before its first click). What it says now is heard a device
+    /// buffer later. `None` where [`AudioFeatures::schedule`] is false: the
+    /// consoles, and a PC that has no output device at all.
+    fn audio_clock(&self) -> Option<f64> {
+        None
+    }
+
+    /// [`Audio::play_voice`] at `at` on [`Audio::audio_clock`]: two sounds
+    /// given the same time start on the same sample, whatever frame each was
+    /// asked for in. A time that has passed (or NaN) is now; an infinite one
+    /// is refused (`None`). The voice counts as playing, at position 0, from
+    /// the call. The default plays at once.
+    fn schedule_voice(
+        &mut self,
+        sound: SoundId,
+        params: &SoundParams,
+        looped: bool,
+        at: f64,
+    ) -> Option<VoiceId> {
+        let _ = at;
+        self.play_voice(sound, params, looped)
+    }
+
     fn set_voice(&mut self, voice: VoiceId, params: &SoundParams) {
         let _ = (voice, params);
     }
@@ -920,6 +969,24 @@ pub trait Audio {
     /// `stop_voice`)?
     fn voice_playing(&self, voice: VoiceId) -> bool {
         let _ = voice;
+        false
+    }
+
+    /// Seconds into the voice's sound: the sound's own time, so a voice at
+    /// pitch 2 passes two of them a second, and a loop starts again at 0.
+    /// `None` once it ended, and where [`AudioFeatures::voice_position`] is
+    /// false. `f64`: a sample is still a sample hours in.
+    fn voice_position(&self, voice: VoiceId) -> Option<f64> {
+        let _ = voice;
+        None
+    }
+
+    /// Go to `seconds` of the voice's sound (the nearest sample). A loop
+    /// wraps; a one-shot past its end is over. The sound jumps there: fade
+    /// the voice down first where that would click. False when the voice
+    /// isn't playing, `seconds` is infinite or the backend can't.
+    fn set_voice_position(&mut self, voice: VoiceId, seconds: f64) -> bool {
+        let _ = (voice, seconds);
         false
     }
 
@@ -1027,6 +1094,46 @@ pub trait Audio {
             self.play_music(first, looped);
         }
     }
+
+    /// [`Audio::play_music_layers`] without the cut: the set that plays fades
+    /// out over `fade_ms`, each layer from the gain it had, while the new
+    /// set's layer 0 fades in. With nothing playing (or the music paused)
+    /// layer 0 starts at full gain. The default cuts.
+    fn crossfade_music_layers(&mut self, layers: &[MusicId], looped: bool, fade_ms: u32) {
+        let _ = fade_ms;
+        self.play_music_layers(layers, looped);
+    }
+
+    /// [`Audio::play_music_layers`] at `at` on [`Audio::audio_clock`]: the set
+    /// that plays goes on until that sample and the new one starts on it.
+    /// From the call on, the music's controls are the new set's. One change
+    /// waits at a time: another change, scheduled or not, replaces the one
+    /// that waits, and the music goes on until the new one's time. The default
+    /// changes at once.
+    fn schedule_music_layers(&mut self, layers: &[MusicId], looped: bool, at: f64) {
+        self.schedule_music_crossfade(layers, looped, at, 0, false);
+    }
+
+    /// [`Audio::schedule_music_layers`] fading over `fade_ms` from `at` on;
+    /// with `sync` the new set starts where the old one will be then, taken at
+    /// the call. An infinite `at` is refused: nothing changes. The default
+    /// changes at once.
+    fn schedule_music_crossfade(
+        &mut self,
+        layers: &[MusicId],
+        looped: bool,
+        at: f64,
+        fade_ms: u32,
+        sync: bool,
+    ) {
+        let _ = (at, sync);
+        self.crossfade_music_layers(layers, looped, fade_ms);
+    }
+
+    /// Call off the scheduled music change that still waits for its time: the
+    /// music that plays goes on, and its controls are its own again (paused
+    /// music stays paused until it is let go). Without one, nothing.
+    fn cancel_music_change(&mut self) {}
 
     /// Ramp layer `layer`'s gain (0..=1) over `fade_ms`.
     fn set_music_layer(&mut self, layer: usize, gain: f32, fade_ms: u32) {
@@ -1432,6 +1539,7 @@ mod tests {
             bus: Bus::Ambience,
             looped: true,
             stream: false,
+            channels: 1,
             sample_rate: 22050,
             frames: 3,
             payload: &payload,
@@ -1460,6 +1568,29 @@ mod tests {
         bytes.extend_from_slice(&payload);
         let back = SoundBlob::parse(&bytes).unwrap();
         assert!(back.stream && !back.looped && back.codec == SoundCodec::Vorbis);
+
+        // Two channels (ADR 0074): frames count per channel. A mono header's
+        // bytes are what they were.
+        assert_eq!(blob.header()[7], 1);
+        let two = [1u8, 0, 2, 0, 3, 0, 4, 0];
+        let blob = SoundBlob {
+            channels: 2,
+            frames: 2,
+            payload: &two,
+            ..blob
+        };
+        let mut bytes = blob.header().to_vec();
+        bytes.extend_from_slice(&two);
+        assert_eq!(SoundBlob::parse(&bytes).unwrap(), blob);
+        for channels in [0, 1, 3, 255] {
+            let mut v = bytes.clone();
+            v[7] = channels;
+            assert!(SoundBlob::parse(&v).is_err(), "{channels} channels");
+        }
+        // A frame count whose size wraps 32 bits is refused, not multiplied.
+        let mut v = bytes.clone();
+        v[12..16].copy_from_slice(&0x4000_0002u32.to_le_bytes());
+        assert!(SoundBlob::parse(&v).is_err(), "frames past the payload");
     }
 
     #[test]

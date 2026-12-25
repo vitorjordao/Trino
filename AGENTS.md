@@ -745,6 +745,39 @@ since #122.
   - Tests: `crates/platform-pc/tests/audio_followups.rs`,
     `crates/asset-pipeline/tests/audio_ogg_masters.rs`, the PC mixer's unit tests, the `audio control`
     step.
+- **Stereo music (2026-12-25, ADR 0074, GitHub #197):** a stereo `[music.*]` master (tracks,
+  layers, stingers) keeps two channels on the PC and the Web (`AudioFeatures::stereo_music`).
+  `mono = true` on the entry averages it there too. `[sounds.*]` and the consoles take the average, the
+  same bytes as before; two equal sides bake as mono.
+  - `SoundBlob::channels` (1 or 2) is what plays; `frames` and every position count samples per
+    channel; interleaved everywhere but a Web `AudioBuffer`. A stereo Ogg under a mono header is
+    averaged.
+  - A pan is a balance: a side only turns down. On the Web a stereo playback takes
+    `Place::Balance`, never a `StereoPannerNode` (its stereo rule adds a side into the other).
+  - Tests: `crates/{platform-pc,asset-pipeline}/tests/audio_stereo.rs`,
+    `crates/platform-pc/tests/audio_stereo_memory.rs`, the browsers' `stereo music` step.
+- **The output device comes back, voice positions, fading layers (2026-12-25, ADR 0075, GitHub
+  #269):**
+  - **PC device:** `audio/output.rs` holds it on a thread of its own and opens the default one again
+    when it is lost; nothing advances in between, and the mixer keeps its rate (`Feed` resamples the
+    mix for a device at another). `PcAudio::with_device(impl OutputDevice)` is the tests' seam.
+    A one-shot asked for with no device is not born. cpal ≥ 0.18.2 (0.18.1 missed Windows' new default).
+  - **`voice_position` / `set_voice_position`** (PC, Web; `AudioFeatures::voice_position`): `f64`
+    seconds of the sound.
+  - **`crossfade_music_layers(layers, looped, fade_ms)`** (PC, Web); `play_music_layers` cuts.
+  - Tests: `crates/platform-pc/tests/audio_device.rs`, the `audio control` step.
+- **The audio clock (2026-12-25, ADR 0076, GitHub #269):** `audio_clock()` (seconds of sound made),
+  `schedule_voice(sound, params, looped, at)` and `schedule_music_layers(layers, looped, at)`: equal
+  times are equal samples (PC, Web; `AudioFeatures::schedule`; the consoles play at once). A passed
+  time is now, an infinite one refused; a waiting voice ducks nothing. `schedule_music_crossfade(.., at,
+  fade_ms, sync)`; one music change waits at a time (another replaces it) and `cancel_music_change()`
+  calls it off, paused music included. No output device: no clock, `schedule` false. Tests:
+  `crates/platform-pc/tests/audio_clock.rs`; on the Web, the backend over an `OfflineAudioContext`
+  (`platform-web/src/audio_check.rs::backend`).
+- **Decoded clips in 16 bits (2026-12-25, ADR 0077, GitHub #269):** `ClipDecoder` keeps a clip that
+  loads whole as `ClipData::Pcm16` with a scale (its peak, when a lossy decode passes 1): half the
+  memory, the mix within a 16-bit step a voice. PC only: an `AudioBuffer` is f32. `upload_sound`'s f32
+  stays f32. A new branch of the PC mixer reads samples through `Sample`, not one form.
 - **Clock, rumble, remapping, images (2026-11-24, ADR 0045, Bongo-Kart #180, #182,
   #183):** new `Platform` methods with defaults (no `GAME_API_VERSION` bump).
   - **`unix_seconds()`:** PC `SystemTime` (`TRINO_UNIX_TIME` pins it), Web `Date.now()`
@@ -2358,10 +2391,20 @@ cargo test --workspace
 - **`BiquadFilterNode.Q` is in dB for the low-pass and the high-pass** (a gain, not a quality
   factor): Butterworth is -3.01 dB. A pass-through needs no `disconnect` click: a high-pass at 0 Hz
   and a low-pass at Nyquist are unity in the spec, so glide a stage open and remove the nodes later.
+- **`play_voice`'s `None` tells a `VoicePool` to stop a lower voice and ask again** (ADR 0075): a sound
+  that is only not worth starting (a one-shot with no device) answers a voice that is already over.
+- **An audio test never counts on the machine's device**: CI has none. `PcAudio::new_offline`, or run it
+  with `ALSA_CONFIG_PATH=/dev/null` before sending.
+- **An audio buffer's length is not its frames** (ADR 0074): a clip, a ring or a chunk may hold two
+  interleaved channels. Count positions, loops and seeks in frames, multiply by the channels only
+  to index, and test with sides that differ: equal ones hide a swap and a sum.
 - **A filter that changes shape clicks unless it fades.** A direct-form biquad continues a moving
   cutoff from its own outputs, but a low-pass that becomes a high-pass, or a filter going on or off,
   steps: the PC runs the old chain beside the new one and cross-fades 5 ms
   (`BusFilterState`, `retuning_a_filter_never_clicks`).
+- **A new `Audio` method also goes in `Captioned`** (`core/src/access/captions.rs`, ADR 0075): the
+  wrapper falls back to the trait's default without an error, so with captions on crossfades cut and
+  `pause_music` did nothing. `the_caption_wrapper_forwards_the_controls` lists them: add yours.
 - **`PcAudio::render` offline fills a stream's ring once per call:** one call for seconds
   of output drains the half-second ring and the rest is silence. Render device-sized
   buffers (256–1024 frames) in tests (`audio_music.rs::render`).

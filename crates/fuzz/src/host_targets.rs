@@ -117,6 +117,7 @@ pub fn tsn2_decode(data: &[u8]) {
         trino_platform_pc::audio::decode_blob_limit(
             blob.codec,
             blob.sample_rate,
+            blob.channels as usize,
             blob.payload,
             TSN2_DECODE_SAMPLES,
         )

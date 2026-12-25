@@ -525,7 +525,9 @@ fn the_caps_say_where() {
     for caps in [Caps::N64, Caps::N64_EXPANDED, Caps::N3DS, Caps::N3DS_NEW] {
         assert!(!caps.any_scale);
     }
-    assert!(Caps::PC.any_scale && Caps::WEB.any_scale);
+    for caps in [Caps::PC, Caps::WEB] {
+        assert!(caps.any_scale);
+    }
 }
 
 /// What it costs (ADR 0081), release only:

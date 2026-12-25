@@ -39,7 +39,7 @@ pub mod curve;
 pub mod i18n;
 pub mod library;
 pub mod liquid;
-mod material;
+pub mod material;
 pub mod physics;
 pub mod platform;
 pub mod prefab;

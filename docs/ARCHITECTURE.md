@@ -399,6 +399,10 @@ backends still need no animation code. `PoseCache` keeps the per-joint work of
 transitions and additive clips across frames
 ([ADR 0039](adr/0039-animation-layers-2d-blend-inertialization.md)).
 
+`Renderer::push_joint_pose` is the other table, for a pose no clip describes: the game's own
+joint matrices, on the PC and the Web. The answer is an `AnimRef` too
+([ADR 0078](adr/0078-joint-poses.md)).
+
 For crowds, `GraphTables` decodes a graph once (or is exported as static Rust), and a
 `GraphInstance<L, I, E>` sized by the game plays it: a Solid Eleven player's instance is
 about 220 bytes on the N64. Blob and tables give the same poses, events and digests, and

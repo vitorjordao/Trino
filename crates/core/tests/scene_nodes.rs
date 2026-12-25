@@ -578,6 +578,29 @@ fn draw_nodes_with_swaps_semantic_slots_and_rings_outlined_nodes() {
     assert_eq!(ringed[0].2.emissive, Color::rgb(255, 230, 0));
     assert!(ringed[0].1.m[0][0] > 1.0, "the copy is scaled up");
     assert_eq!(ringed[1].2.palette, seen[0].2.palette);
+    // An animated node's ring plays its clip.
+    let clip = trino_core::ClipId(7);
+    let animated = SceneNode {
+        anim: Some((clip, 2.0)),
+        ..node
+    };
+    let mut r = recorder();
+    r.set_camera(&camera);
+    r.begin_frame(Color::BLACK);
+    let access = NodeAccess::new(Some(&colors), &hc, Some(&camera));
+    let root = Mat34::IDENTITY;
+    scene::draw_nodes_with(
+        &mut r,
+        &[animated],
+        &root,
+        0.5,
+        camera.eye,
+        u64::MAX,
+        &access,
+    );
+    let anim = Some(trino_core::AnimRef::new(clip, 1.0));
+    let poses: Vec<_> = r.models().iter().map(|m| m.2.anim).collect();
+    assert_eq!(poses, [anim, anim]);
     // No camera, no ring.
     assert_eq!(draw(&NodeAccess::new(Some(&colors), &hc, None)).len(), 1);
 }

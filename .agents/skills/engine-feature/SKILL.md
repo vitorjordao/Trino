@@ -101,6 +101,12 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   `trino_scene::budget` predicts the same split and a test holds the two equal
   (`xtask/tests/scene_budget.rs::pc_budget_reports_the_gpu_split`). Phase 1 of #51
   shipped exactly that, with the CPU path still drawing.
+- **Two paths that agree can share a fault** (ADR 0081): the GPU and the CPU T&L both lit a
+  stretched ball by the matrix and drew a mirrored one inside out, and every oracle passed. Hold
+  both to a third picture that skips the code in question: here, the mesh baked where the
+  matrix puts it, with the test's own arithmetic (`crates/platform-pc/tests/any_scale.rs`). Then
+  leave the comfortable shapes: a review found a 40 x 0.5 x 40 slab lit wrong, and a model gone with
+  its center behind the camera, after ten matrices on a ball at the origin had passed.
 - **A GPU path is held to the CPU path by an oracle on every golden scene, not by
   eye.** The PC's `tnl_oracle::compare` draws one frame on both paths with the same
   renderer (≤ 1/255 mean, ≤ 0.5% of pixels over 8/255) and the native goldens call
@@ -124,13 +130,15 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   grid, `models`/`tris`/`tnl`), and the mutations to try are the ones an override
   can get wrong: a copy dropped, a per-copy field ignored.
 - **A draw call that takes the game's data instead of a model** (dynamic meshes, ADR
-  0042) writes it in the format the model path already reads (`DynamicMesh::write_tmdl`
-  into a renderer-owned slot) and draws that with `draw_model_matrix`: GPU and CPU T&L,
-  translucency, water, light and shadows apply with no T&L change. Give each call of a
-  frame its own slot (the CPU jobs read the blob at the batch flush, the GPU reads its
-  stream at submit), rewrite the GPU copy with the blob or drop it, and prove the call
-  byte for byte against a baked model with the same vertices on both PC paths
-  (`crates/platform-pc/tests/dynamic_mesh.rs`), with a mutation that skips the GPU rewrite.
+  0042) goes through `draw_model_matrix` from a renderer-owned slot: GPU and CPU T&L,
+  translucency, water, light and shadows apply with no T&L change. The decision needs only
+  a layout (`MeshLayout::without_vertices`); the vertices then go straight to whoever reads
+  them (`GpuTnl::write_dynamic`), and the model format (`DynamicMesh::write_tmdl`) is
+  written only for a reader that runs after the call: a CPU job at the batch flush, a
+  planar shadow (ADR 0042 §5). Give each call of a frame its own slot, and prove the call
+  byte for byte against a baked model with the same vertices on both PC paths, its shadow
+  on every tier included (`crates/platform-pc/tests/dynamic_mesh.rs`), with a mutation
+  that skips the GPU rewrite.
 - **A utility that builds a dynamic mesh from game data is core-only** (ribbons, ADR 0058):
   a writer over the game's slices, one `&dyn Strand` entry so the geometry code exists once,
   the worst case checked against the slices and `Caps::max_dynamic_vertices` before writing

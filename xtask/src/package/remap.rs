@@ -1763,6 +1763,9 @@ mod tests {
 
             let run_probe = |apply_mode: Option<&RustflagsMode>, tdir: &str| -> Vec<String> {
                 let mut cmd = Command::new("cargo");
+                // CI sets `CARGO_TERM_COLOR=always`, and color codes would
+                // split the `Running` line this test reads.
+                cmd.env("CARGO_TERM_COLOR", "never");
                 cmd.args(["rustc", "-v", "--lib"])
                     .current_dir(&proj)
                     .env_remove("RUSTFLAGS")

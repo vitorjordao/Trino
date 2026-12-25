@@ -42,9 +42,11 @@ slot-file ceiling including the 16-byte header, and console backends already sub
 
 `trino_core::save` adds host-only slot functions (`encode_slot_v3`, `encode_host_slot`,
 `parse_host_slot`, `read_host_slot_files`, `write_host_slot_files`,
-`host_slot_files_fault`, `HostSlotStore`, `HostSlotError`). The console functions
-(`plan_write`, `read_newest_status`, `read_slot_files`, `write_slot_files`, `parse_slot`,
-`encode_slot`) are untouched, so console binaries link none of the new code.
+`host_slot_files_fault`, `HostSlotStore`, `HostSlotError`, `HostWrite`). The console
+functions (`plan_write`, `read_newest_status`, `read_slot_files`, `write_slot_files`,
+`parse_slot`, `encode_slot`) are untouched, so console save code and `.text.trino_hot.*`
+do not change (the `Platform` trait vtable adds one defaulted method entry for
+`save_corrupted_backup`).
 
 The `"T3"` header keeps the same `SLOT_HEADER = 16` bytes:
 
@@ -62,30 +64,56 @@ The `"T3"` header keeps the same `SLOT_HEADER = 16` bytes:
   small saves byte-identical to earlier builds) and `"T3"` above `u16::MAX`.
 - **Reads:** `parse_host_slot` accepts `"T3"` (version 1) and `"T2"`; `read_host_slot_files`
   also falls back to the pre-slot legacy file when no slot is intact. A `"T3"` file with an
-  unknown version byte is refused as `UnsupportedVersion` and never loaded as valid.
+  unknown version byte is refused as `UnsupportedVersion`, surfaces to the game as
+  `SaveStatus::UnsupportedVersion` (never `Ok`, even when the other slot holds an older
+  intact `"T2"` save), and is copied aside before any write overwrites that slot.
+- **What an older engine build does with a `"T3"` file:** an engine built before this ADR
+  calls `read_slot_files` / `parse_slot`, which only recognizes `"T2"` and classifies
+  `"T3"` as `SlotError::Foreign` (no sequence number). Consequently:
+  - If one slot is `"T2"` and the other is a newer `"T3"`, the older engine reads the
+    older `"T2"` with status `SaveStatus::Ok` (silently rolling back in time) and its next
+    `save_write` overwrites the `"T3"` slot without keeping a copy.
+  - If both slots are `"T3"`, the older engine reports `SaveStatus::Corrupted` (0 bytes)
+    and its next `save_write` overwrites both slots without keeping a copy.
+  This is inherent to downgrading to a build that predates `"T3"` and cannot be fixed
+  retroactively in older binaries.
 - **Tools & fuzzing:** `trino-asset-pipeline::saves` (`cargo xtask save inspect|corrupt`
-  and the editor's Saves tab) decodes `"T3"`, reports unknown versions as `"unsupported"`,
-  and lists `<save>.corrupted` as `"corrupted-backup"`. `crates/fuzz`'s `save_frame` target
-  fuzzes `parse_host_slot` and `read/write_host_slot_files` with a `"T3"` seed.
+  and the editor's Saves tab) decodes `"T3"`, reports unknown versions as `"unsupported"`
+  (`SaveStatus::UnsupportedVersion`), and lists `<save>.corrupted` as `"corrupted-backup"`.
+  `crates/fuzz`'s `save_frame` target fuzzes `parse_host_slot` and
+  `read/write_host_slot_files` with a `"T3"` seed.
 
-### 3. Damaged saves kept aside (one copy)
+### 3. Damaged saves kept aside (one copy, best effort)
 
-When `write_host_slot_files` sees `r.slot.is_none() && r.status == SaveStatus::Corrupted`,
-before writing the new save into slots A and B it picks one damaged slot (newest claimed
-`seq`, else claimed header, else larger non-empty file, else slot A) and calls
-`HostSlotStore::keep_corrupted(&bytes)`:
+`write_host_slot_files` preserves one unreadable slot aside through
+`HostSlotStore::copy_corrupted_slot` before overwriting it whenever:
+- no slot is intact and at least one slot holds unreadable bytes (whether status is
+  `Corrupted`, `UnsupportedVersion`, or `RecoveredFromBackup` because a pre-slot legacy
+  file is still present on disk), or
+- the slot about to be overwritten holds an unsupported future `"T3"` version.
 
-- **PC (`SaveFiles`):** writes `<save>.corrupted` atomically (`<save>.corrupted.tmp` →
-  `write_all` → `sync_all` → `rename`, removing `.tmp` on failure).
+Selection prefers an unsupported future version (newest `seq`), then a damaged slot with
+a claimed `seq` (newest), then the larger non-empty file (slot A on a tie):
+
+- **PC (`SaveFiles`):** copies the entire file from disk regardless of the active profile's
+  scratch size (so opening a 200 KB PC save under a 64 KB console profile preserves all
+  bytes) and writes `<save>.corrupted` atomically (`<save>.corrupted.tmp` → `write_all` →
+  `sync_all` → `rename`, removing `.tmp` on failure).
 - **Web (`Slots`):** writes `<key>.corrupted` in `localStorage` as base64 (one `setItem`).
   A 1 MiB slot is ~1.33 MiB in base64; two slots plus one `.corrupted` copy (~4.0 MiB)
   fit within the standard 5 MiB per-origin `localStorage` quota.
+- **Best effort, never a blocker:** keeping `.corrupted` never prevents the game from
+  saving. If writing `.corrupted` fails (full disk, blocked path, tight quota), the write
+  proceeds anyway and logs a warning (`HostWrite::backup_failed`). On tight storage
+  quotas (Web `localStorage`), if writing either new slot fails with `SaveError::Io`, the
+  store drops `.corrupted` (`HostSlotStore::drop_corrupted`) and retries so the live save
+  always wins over the backup.
 - **One copy, not a history:** a new corruption replaces `.corrupted`; normal writes while
   slots are intact leave `.corrupted` untouched.
 - **Visibility to the game:** `Platform::save_corrupted_backup(&self) -> bool` (default
   `false`; `true` on PC/Web when `.corrupted` exists). A game can start fresh after
-  `SaveStatus::Corrupted` and tell the player the damaged copy was preserved. Because the
-  method has a default, `GAME_API_VERSION` does not bump and console backends add no code.
+  `SaveStatus::Corrupted` / `UnsupportedVersion` and tell the player the evidence was
+  preserved. Because the method has a default, `GAME_API_VERSION` does not bump.
 
 ### 4. Atomicity guarantees
 

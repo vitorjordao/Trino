@@ -778,6 +778,14 @@ since #122.
   `pagehide`, once per disappearance (`trino_platform_web::closing::HideCalls`), and the game may go
   on: save, take nothing down. The consoles never call it. `Headless::close()` for tests;
   `WebHost::on_closing` for a host of its own; `GAME_API_VERSION` 7.
+- **Real save capacity and damaged saves kept aside (2026-12-25, ADR 0079, issue #221 items 2–3):**
+  PC and Web host slot files (`read_host_slot_files` / `write_host_slot_files`) write `"T2"` up
+  to `u16::MAX` and versioned `"T3"` (`u32` length, `SLOT_V3_VERSION = 1`) above it up to 1 MiB,
+  keeping `"T2"` and legacy files readable and console save paths untouched. Unknown `"T3"`
+  versions report `SaveStatus::UnsupportedVersion` and are copied aside before overwrite. When
+  no slot is intact and damage exists (even with a pre-slot legacy file on disk), one copy is
+  kept at `<save>.corrupted` / `<key>.corrupted` (`Platform::save_corrupted_backup`) on a
+  best-effort basis (on tight quota the backup yields so the save still succeeds).
 - **The frame time limit (2026-12-24, issue #245, ADR 0060 §5):** `RunConfig::max_dt` (PC) and
   `WebConfig::max_dt` (Web), 0.1 s by default, cut a frame's `dt`; both hosts go through
   `trino_core::frame_time::frame_dt`. `Platform::frame_seconds(dt)` is the uncut time, `dt` itself on

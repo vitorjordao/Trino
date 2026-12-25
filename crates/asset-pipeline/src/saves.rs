@@ -423,6 +423,7 @@ pub fn inspect(path: &Path, medium: bool) -> Result<Report, String> {
         let status = match (ok, line.state) {
             (Some(_), _) => SaveStatus::Ok,
             (None, "blank") => SaveStatus::Empty,
+            (None, "unsupported") => SaveStatus::UnsupportedVersion,
             _ => SaveStatus::Corrupted,
         };
         return Ok(Report {

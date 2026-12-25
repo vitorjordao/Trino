@@ -13,6 +13,7 @@ use trino_core::save::{HostSlotStore, SlotStore};
 pub trait KeyValue {
     fn get(&self, key: &str) -> Result<Option<String>, SaveError>;
     fn set(&mut self, key: &str, value: &str) -> Result<(), SaveError>;
+    fn remove(&mut self, key: &str) -> Result<(), SaveError>;
 }
 
 /// The save slots under `key` in `kv`.
@@ -79,6 +80,14 @@ impl<K: KeyValue> HostSlotStore for Slots<'_, K> {
         let key = self.corrupted_key();
         self.kv.set(&key, &crate::b64::encode(bytes))
     }
+
+    fn drop_corrupted(&mut self) -> bool {
+        if self.has_corrupted_backup() {
+            self.kv.remove(&self.corrupted_key()).is_ok()
+        } else {
+            false
+        }
+    }
 }
 
 #[cfg(test)]
@@ -97,6 +106,10 @@ mod tests {
         }
         fn set(&mut self, key: &str, value: &str) -> Result<(), SaveError> {
             self.0.insert(key.into(), value.into());
+            Ok(())
+        }
+        fn remove(&mut self, key: &str) -> Result<(), SaveError> {
+            self.0.remove(key);
             Ok(())
         }
     }
@@ -187,6 +200,10 @@ mod tests {
                     return Err(SaveError::Io);
                 }
                 self.inner.insert(key.into(), value.into());
+                Ok(())
+            }
+            fn remove(&mut self, key: &str) -> Result<(), SaveError> {
+                self.inner.remove(key);
                 Ok(())
             }
         }
@@ -323,5 +340,165 @@ mod tests {
             .filter(|k| k.contains("corrupted"))
             .collect();
         assert_eq!(corrupted_keys, ["trino-save:w.corrupted"]);
+    }
+
+    #[test]
+    fn web_tight_quota_yields_corrupted_backup_so_both_slots_still_save() {
+        /// A map with a hard character quota, like browser `localStorage`.
+        struct CappedMap {
+            inner: HashMap<String, String>,
+            max_chars: usize,
+        }
+        impl CappedMap {
+            fn used(&self) -> usize {
+                self.inner.values().map(String::len).sum()
+            }
+        }
+        impl KeyValue for CappedMap {
+            fn get(&self, key: &str) -> Result<Option<String>, SaveError> {
+                Ok(self.inner.get(key).cloned())
+            }
+            fn set(&mut self, key: &str, value: &str) -> Result<(), SaveError> {
+                let prev = self.inner.get(key).map_or(0, String::len);
+                if self.used() - prev + value.len() > self.max_chars {
+                    return Err(SaveError::Io);
+                }
+                self.inner.insert(key.into(), value.into());
+                Ok(())
+            }
+            fn remove(&mut self, key: &str) -> Result<(), SaveError> {
+                self.inner.remove(key);
+                Ok(())
+            }
+        }
+
+        // Quota fits two 100-byte saves (base64 of 116 B = 156 chars each -> 312 chars),
+        // NOT three copies (468 chars): the `.corrupted` copy must yield so saving works.
+        let mut kv = CappedMap {
+            inner: HashMap::new(),
+            max_chars: 350,
+        };
+        let mut scratch = vec![0u8; slot_file_len(256)];
+        let mut file = vec![0u8; slot_file_len(256)];
+        let mut out = vec![0u8; 256];
+
+        let data1 = [0x11u8; 100];
+        let data2 = [0x22u8; 100];
+        let data3 = [0x33u8; 100];
+        save::write_host_slot_files(
+            &mut Slots {
+                kv: &mut kv,
+                key: "trino-save:q",
+            },
+            &data1,
+            &mut scratch,
+            &mut file,
+        )
+        .unwrap();
+        save::write_host_slot_files(
+            &mut Slots {
+                kv: &mut kv,
+                key: "trino-save:q",
+            },
+            &data2,
+            &mut scratch,
+            &mut file,
+        )
+        .unwrap();
+        save::host_slot_files_fault(
+            &mut Slots {
+                kv: &mut kv,
+                key: "trino-save:q",
+            },
+            SaveFault::FlipAll,
+            &mut scratch,
+        )
+        .unwrap();
+
+        let w = save::write_host_slot_files(
+            &mut Slots {
+                kv: &mut kv,
+                key: "trino-save:q",
+            },
+            &data3,
+            &mut scratch,
+            &mut file,
+        )
+        .expect("saving must succeed even when quota cannot fit a 3rd backup key");
+        assert!(w.backup_failed, "backup yielded to quota");
+        assert!(
+            !Slots {
+                kv: &mut kv,
+                key: "trino-save:q",
+            }
+            .has_corrupted_backup()
+        );
+        let r = save::read_host_slot_files(
+            &mut Slots {
+                kv: &mut kv,
+                key: "trino-save:q",
+            },
+            &mut out,
+            &mut scratch,
+        )
+        .unwrap();
+        assert_eq!((&out[..r.len], r.status), (&data3[..], SaveStatus::Ok));
+
+        // Second case: an existing `.corrupted` copy DID fit when the slots were
+        // small, and a later larger save only fits if `.corrupted` yields space.
+        let mut kv2 = CappedMap {
+            inner: HashMap::new(),
+            max_chars: 330,
+        };
+        let small = [0x44u8; 20]; // slot file 36 B -> 48 base64 chars
+        save::write_host_slot_files(
+            &mut Slots {
+                kv: &mut kv2,
+                key: "trino-save:q2",
+            },
+            &small,
+            &mut scratch,
+            &mut file,
+        )
+        .unwrap();
+        save::host_slot_files_fault(
+            &mut Slots {
+                kv: &mut kv2,
+                key: "trino-save:q2",
+            },
+            SaveFault::FlipAll,
+            &mut scratch,
+        )
+        .unwrap();
+        // Backup of small (48 chars) fits, plus two 100 B slots (312 chars) = 360 > 330:
+        // writing the second 100 B slot must drop `.corrupted` so both slots fit (312 <= 330).
+        let w2 = save::write_host_slot_files(
+            &mut Slots {
+                kv: &mut kv2,
+                key: "trino-save:q2",
+            },
+            &data3,
+            &mut scratch,
+            &mut file,
+        )
+        .expect("dropping `.corrupted` must free quota for the larger save");
+        assert!(w2.backup_failed);
+        assert!(
+            !Slots {
+                kv: &mut kv2,
+                key: "trino-save:q2",
+            }
+            .has_corrupted_backup()
+        );
+        let r2 = save::read_host_slot_files(
+            &mut Slots {
+                kv: &mut kv2,
+                key: "trino-save:q2",
+            },
+            &mut out,
+            &mut scratch,
+        )
+        .unwrap();
+        assert_eq!((&out[..r2.len], r2.status), (&data3[..], SaveStatus::Ok));
     }
 }

@@ -834,26 +834,26 @@ fn save_capacity_web(host: &mut WebHost) -> Result<(), String> {
     {
         return Err("save_capacity() + 1 was not rejected with TooLarge".into());
     }
-    // Exactly save_capacity() bytes must round-trip through localStorage.
+    // Exactly save_capacity() bytes must round-trip through localStorage in
+    // both slots (A and B), and survive corruption with a full 1 MiB backup.
     p.save_write(&big[..cap])
-        .map_err(|e| format!("1 MiB write failed: {e:?}"))?;
+        .map_err(|e| format!("1 MiB write A failed: {e:?}"))?;
+    let mut big_b = big[..cap].to_vec();
+    big_b[0] ^= 0xFF;
+    p.save_write(&big_b)
+        .map_err(|e| format!("1 MiB write B failed: {e:?}"))?;
     let mut back = vec![0u8; cap];
     let n = p
         .save_read(&mut back)
         .map_err(|e| format!("1 MiB read failed: {e:?}"))?;
-    if n != cap || p.save_status() != SaveStatus::Ok || back != big[..cap] {
+    if n != cap || p.save_status() != SaveStatus::Ok || back != big_b {
         return Err(format!(
             "1 MiB read-back mismatch (n={n}, status={:?})",
             p.save_status()
         ));
     }
-    // Shrink both slots back to small saves before testing corruption backup.
-    p.save_write(b"web-small-1")
-        .map_err(|e| format!("shrink 1: {e:?}"))?;
-    p.save_write(b"web-small-2")
-        .map_err(|e| format!("shrink 2: {e:?}"))?;
     p.save_fault(SaveFault::FlipAll)
-        .map_err(|e| format!("fault all: {e:?}"))?;
+        .map_err(|e| format!("fault all 1 MiB: {e:?}"))?;
     let mut small = [0u8; 64];
     let n = p
         .save_read(&mut small)

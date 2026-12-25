@@ -1109,10 +1109,15 @@ pub fn save_frame(data: &[u8]) {
     let hr2 = save::read_host_slot_files(&mut host_store, &mut out, &mut scratch).unwrap();
     assert_eq!(&out[..hr2.len], b"next-host");
     assert_eq!(hr2.status, trino_core::SaveStatus::Ok);
-    if hr.slot.is_none() && hr.status == trino_core::SaveStatus::Corrupted {
+    if hr.slot.is_none()
+        && matches!(
+            hr.status,
+            trino_core::SaveStatus::Corrupted | trino_core::SaveStatus::UnsupportedVersion
+        )
+    {
         assert!(
             host_store.2.as_deref().is_some_and(|b| !b.is_empty()),
-            "a corrupted host store keeps a copy aside"
+            "a corrupted or unsupported host store keeps a copy aside"
         );
     }
     // The legacy single-frame layout.

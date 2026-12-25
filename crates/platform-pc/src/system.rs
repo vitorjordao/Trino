@@ -649,7 +649,10 @@ impl Platform for PcPlatform {
         }
         let mut scratch = vec![0u8; save::slot_file_len(self.save_capacity)];
         let mut file = vec![0u8; save::slot_file_len(data.len())];
-        save::write_host_slot_files(&mut SaveFiles(path), data, &mut scratch, &mut file)?;
+        let w = save::write_host_slot_files(&mut SaveFiles(path), data, &mut scratch, &mut file)?;
+        if w.backup_failed {
+            self.log("[trino] save: could not keep a copy of the damaged save; continuing");
+        }
         Ok(())
     }
 
@@ -897,6 +900,27 @@ impl save::SlotStore for SaveFiles<'_> {
 impl save::HostSlotStore for SaveFiles<'_> {
     fn keep_corrupted(&mut self, bytes: &[u8]) -> Result<(), SaveError> {
         Self::write_atomic(&self.corrupted_path(), bytes)
+    }
+
+    fn copy_corrupted_slot(&mut self, slot: u8, _scratch: &mut [u8]) -> Result<(), SaveError> {
+        // Copy the whole file regardless of the active profile's scratch size
+        // (e.g. a 200 KB PC save opened under a 64 KB console profile).
+        let p = self.slot_path(slot);
+        let bytes = match std::fs::read(&p) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                match std::fs::read(Self::tmp_of(&p)) {
+                    Ok(b) => b,
+                    Err(e2) if e2.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                    Err(_) => return Err(SaveError::Io),
+                }
+            }
+            Err(_) => return Err(SaveError::Io),
+        };
+        if !bytes.is_empty() {
+            self.keep_corrupted(&bytes)?;
+        }
+        Ok(())
     }
 }
 

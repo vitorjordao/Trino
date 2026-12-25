@@ -227,8 +227,10 @@ fn damaged_save_is_kept_aside_once_and_failed_writes_stay_atomic() {
         .collect();
     assert_eq!(corrupted_files.len(), 1, "one copy, not a history");
 
-    // A second corruption replaces the single `.corrupted` copy (truncated file).
-    let truncated = b"T3\x05\x00\xFF\x00\x00\x00cut-in-half".to_vec();
+    // A second corruption replaces the single `.corrupted` copy (truncated T3 v1 file).
+    let mut t3_buf = vec![0u8; trino_core::save::slot_file_len(32)];
+    let t3_len = trino_core::save::encode_slot_v3(5, &[0xABu8; 32], &mut t3_buf).unwrap();
+    let truncated = t3_buf[..t3_len / 2].to_vec();
     std::fs::write(d.join("game.sav.a"), &truncated).unwrap();
     std::fs::remove_file(d.join("game.sav.b")).unwrap();
     assert_eq!(p.save_read(&mut buf), Ok(0));
@@ -250,6 +252,72 @@ fn damaged_save_is_kept_aside_once_and_failed_writes_stay_atomic() {
     assert_eq!(
         (&buf[..7], p.save_status()),
         (&b"fresh=4"[..], SaveStatus::Ok)
+    );
+
+    // Failed rename (destination slot B is a directory, so `.tmp` writes and
+    // syncs fine via `SaveFiles::write_slot`, then `rename` fails with EISDIR):
+    // `.tmp` MUST be removed on failure and slot A stays intact.
+    std::fs::remove_file(d.join("game.sav.b")).unwrap();
+    std::fs::create_dir(d.join("game.sav.b")).unwrap();
+    assert_eq!(
+        trino_core::save::SlotStore::write_slot(
+            &mut trino_platform_pc::system::SaveFiles(&path),
+            1,
+            b"rename-fails"
+        ),
+        Err(SaveError::Io)
+    );
+    assert!(
+        !d.join("game.sav.b.tmp").exists(),
+        ".tmp must be deleted when rename fails"
+    );
+    std::fs::remove_dir(d.join("game.sav.b")).unwrap();
+    assert_eq!(p.save_read(&mut buf), Ok(7));
+    assert_eq!(
+        (&buf[..7], p.save_status()),
+        (&b"fresh=4"[..], SaveStatus::Ok)
+    );
+
+    // Best-effort backup: if `.corrupted` cannot be written (blocked by a
+    // directory), the game STILL saves after Corrupted instead of getting stuck.
+    std::fs::remove_file(d.join("game.sav.corrupted")).unwrap();
+    std::fs::create_dir(d.join("game.sav.corrupted")).unwrap();
+    p.save_fault(SaveFault::FlipAll).unwrap();
+    assert_eq!(p.save_read(&mut buf), Ok(0));
+    assert_eq!(p.save_status(), SaveStatus::Corrupted);
+    p.save_write(b"unblocked-save")
+        .expect("backup failure must not block saving");
+    assert_eq!(p.save_read(&mut buf), Ok(14));
+    assert_eq!(
+        (&buf[..14], p.save_status()),
+        (&b"unblocked-save"[..], SaveStatus::Ok)
+    );
+    std::fs::remove_dir(d.join("game.sav.corrupted")).unwrap();
+
+    // Whole-file backup across profiles (A5): a 200 KB PC save opened under
+    // the 64 KB 3DS profile is copied whole (all 200 016 bytes), not truncated.
+    let big_payload = vec![0x3Cu8; 200_000];
+    p.save_write(&big_payload).unwrap();
+    let expected_big_slot = std::fs::read(d.join("game.sav.a"))
+        .ok()
+        .filter(|b| b.len() == trino_core::save::slot_file_len(200_000))
+        .unwrap_or_else(|| std::fs::read(d.join("game.sav.b")).unwrap());
+    assert_eq!(expected_big_slot.len(), 200_016);
+    // Remove the smaller slot so the 3DS profile sees only the oversized file.
+    let other_slot = if std::fs::read(d.join("game.sav.a")).unwrap().len() == 200_016 {
+        d.join("game.sav.b")
+    } else {
+        d.join("game.sav.a")
+    };
+    let _ = std::fs::remove_file(other_slot);
+    let mut p3ds = PcPlatform::new(&Caps::N3DS).with_save_file(&path);
+    assert_eq!(p3ds.save_read(&mut buf), Ok(0));
+    assert_eq!(p3ds.save_status(), SaveStatus::Corrupted);
+    p3ds.save_write(b"3ds-save").unwrap();
+    assert_eq!(
+        std::fs::read(d.join("game.sav.corrupted")).unwrap().len(),
+        200_016,
+        "corrupted copy must not be truncated to the smaller profile's scratch"
     );
 
     let _ = std::fs::remove_dir_all(&d);

@@ -49,6 +49,11 @@ pub enum SaveStatus {
     /// Saves were found but none is intact: the read returned 0 bytes and
     /// the game starts from its defaults. The next write repairs the medium.
     Corrupted,
+    /// A host slot file carries a `"T3"` format version newer than this build
+    /// understands (issue #221, ADR 0079). The game is told so it does not
+    /// mistake the read for `Ok`, and the future-version slot is copied aside
+    /// before any write replaces it.
+    UnsupportedVersion,
 }
 
 impl SaveStatus {
@@ -59,6 +64,7 @@ impl SaveStatus {
             SaveStatus::Ok => "ok",
             SaveStatus::RecoveredFromBackup => "recovered-from-backup",
             SaveStatus::Corrupted => "corrupted",
+            SaveStatus::UnsupportedVersion => "unsupported-version",
         }
     }
 }

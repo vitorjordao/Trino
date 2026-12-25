@@ -683,27 +683,40 @@ fn corrupted_host_save_is_kept_aside_once_and_disk_full_preserves_previous() {
     // Damage both slots: status is Corrupted; first write keeps one copy of
     // the newest damaged slot before overwriting.
     assert!(save::host_slot_files_fault(&mut store, SaveFault::FlipAll, &mut scratch).unwrap());
-    let expected_evidence = store.slots[1].clone().unwrap(); // seq 3 was written to B
     let r = save::read_host_slot_files(&mut store, &mut out, &mut scratch).unwrap();
     assert_eq!((r.len, r.status), (0, SaveStatus::Corrupted));
 
-    // If keeping the corrupted copy fails (full disk), do not overwrite the damaged slots.
+    // If keeping the corrupted copy fails (full disk / blocked path), the save
+    // STILL succeeds (best-effort backup) and flags `backup_failed`.
     store.fail_next_backup_write = true;
-    assert_eq!(
-        save::write_host_slot_files(&mut store, b"fresh-1", &mut scratch, &mut file),
-        Err(SaveError::Io)
+    let w = save::write_host_slot_files(&mut store, b"fresh-0", &mut scratch, &mut file).unwrap();
+    assert!(w.backup_failed, "backup failure is reported to the host");
+    assert_eq!(store.backup_writes, 0);
+    // Both slots must be repaired after a Corrupted state.
+    assert!(
+        store.slots.iter().all(|s| s
+            .as_deref()
+            .is_some_and(|b| save::parse_host_slot(b).is_ok())),
+        "both slots repaired even when backup failed"
     );
-    assert_eq!(
-        store.slots[1].as_deref(),
-        Some(expected_evidence.as_slice())
-    );
+    let r = save::read_host_slot_files(&mut store, &mut out, &mut scratch).unwrap();
+    assert_eq!((&out[..r.len], r.status), (&b"fresh-0"[..], SaveStatus::Ok));
 
-    // Now succeed: one copy kept aside, both slots repaired, game continues fresh.
-    save::write_host_slot_files(&mut store, b"fresh-1", &mut scratch, &mut file).unwrap();
+    // Damage both slots again and succeed: one copy kept aside, both slots repaired.
+    assert!(save::host_slot_files_fault(&mut store, SaveFault::FlipAll, &mut scratch).unwrap());
+    let expected_evidence = store.slots[0].clone().unwrap(); // tie broken toward A
+    let w = save::write_host_slot_files(&mut store, b"fresh-1", &mut scratch, &mut file).unwrap();
+    assert!(!w.backup_failed);
     assert_eq!(store.backup_writes, 1);
     assert_eq!(
         store.corrupted_backup.as_deref(),
         Some(expected_evidence.as_slice())
+    );
+    assert!(
+        store.slots.iter().all(|s| s
+            .as_deref()
+            .is_some_and(|b| save::parse_host_slot(b).is_ok())),
+        "both slots repaired after Corrupted"
     );
     let r = save::read_host_slot_files(&mut store, &mut out, &mut scratch).unwrap();
     assert_eq!((&out[..r.len], r.status), (&b"fresh-1"[..], SaveStatus::Ok));
@@ -716,17 +729,138 @@ fn corrupted_host_save_is_kept_aside_once_and_disk_full_preserves_previous() {
         Some(expected_evidence.as_slice())
     );
 
-    // Unknown version in both slots is also treated as unreadable and kept aside.
+    // Unknown future T3 version: reported as UnsupportedVersion (never Ok) and
+    // copied aside before being overwritten.
     let mut future = vec![0u8; save::slot_file_len(12)];
     let n = save::encode_slot_v3(50, b"future-stuff", &mut future).unwrap();
     future.truncate(n);
     future[13] = 7; // unknown version
     store.slots = [Some(future.clone()), None];
     let r = save::read_host_slot_files(&mut store, &mut out, &mut scratch).unwrap();
-    assert_eq!((r.len, r.status), (0, SaveStatus::Corrupted));
-    save::write_host_slot_files(&mut store, b"fresh-3", &mut scratch, &mut file).unwrap();
+    assert_eq!((r.len, r.status), (0, SaveStatus::UnsupportedVersion));
+    assert_eq!(r.next_seq, 51, "next_seq advances past future slot");
+    let w = save::write_host_slot_files(&mut store, b"fresh-3", &mut scratch, &mut file).unwrap();
+    assert!(!w.backup_failed);
     assert_eq!(store.backup_writes, 2, "replaces the single backup slot");
     assert_eq!(store.corrupted_backup.as_deref(), Some(future.as_slice()));
+}
+
+#[test]
+fn legacy_save_with_two_damaged_slots_still_backs_up_and_repairs_both() {
+    let mut store = HostFiles {
+        legacy: Some(b"pre-slot-save".to_vec()),
+        ..HostFiles::default()
+    };
+    let mut scratch = vec![0u8; save::slot_file_len(256)];
+    let mut out = [0u8; 256];
+    let mut file = vec![0u8; save::slot_file_len(256)];
+
+    // Both slots exist and are damaged while the pre-slot legacy file is still on disk.
+    let mut a = vec![0u8; save::slot_file_len(16)];
+    let na = save::encode_slot(10, b"slot-a-old", &mut a).unwrap();
+    a.truncate(na);
+    a[SLOT_HEADER] ^= 0xFF;
+    let mut b = vec![0u8; save::slot_file_len(16)];
+    let nb = save::encode_slot(42, b"slot-b-new", &mut b).unwrap();
+    b.truncate(nb);
+    b[SLOT_HEADER] ^= 0xFF;
+    store.slots = [Some(a), Some(b.clone())];
+
+    let r = save::read_host_slot_files(&mut store, &mut out, &mut scratch).unwrap();
+    assert_eq!(
+        (&out[..r.len], r.status),
+        (&b"pre-slot-save"[..], SaveStatus::RecoveredFromBackup)
+    );
+    assert_eq!(
+        r.next_seq, 43,
+        "next_seq must advance past the newest damaged slot (42)"
+    );
+
+    // Writing now must STILL copy the newest damaged slot aside AND repair both slots.
+    let w =
+        save::write_host_slot_files(&mut store, b"after-legacy", &mut scratch, &mut file).unwrap();
+    assert!(!w.backup_failed);
+    assert_eq!(store.backup_writes, 1);
+    assert_eq!(store.corrupted_backup.as_deref(), Some(b.as_slice()));
+    assert!(
+        store.slots.iter().all(|s| s
+            .as_deref()
+            .is_some_and(|bytes| save::parse_host_slot(bytes).is_ok())),
+        "both damaged slots must be repaired"
+    );
+    let r = save::read_host_slot_files(&mut store, &mut out, &mut scratch).unwrap();
+    assert_eq!(
+        (&out[..r.len], r.status),
+        (&b"after-legacy"[..], SaveStatus::Ok)
+    );
+}
+
+#[test]
+fn future_version_beside_intact_t2_is_reported_and_kept_aside_before_overwrite() {
+    let mut store = HostFiles::default();
+    let mut scratch = vec![0u8; save::slot_file_len(256)];
+    let mut out = [0u8; 256];
+    let mut file = vec![0u8; save::slot_file_len(256)];
+
+    let mut good_a = vec![0u8; save::slot_file_len(16)];
+    let na = save::encode_slot(1, b"older-t2", &mut good_a).unwrap();
+    good_a.truncate(na);
+
+    let mut future_b = vec![0u8; save::slot_file_len(16)];
+    let nb = save::encode_slot_v3(2, b"newer-t3-v2", &mut future_b).unwrap();
+    future_b.truncate(nb);
+    future_b[13] = 2; // future T3 version
+
+    store.slots = [Some(good_a), Some(future_b.clone())];
+
+    // Reading tells the game UnsupportedVersion (never Ok).
+    let r = save::read_host_slot_files(&mut store, &mut out, &mut scratch).unwrap();
+    assert_eq!(
+        (&out[..r.len], r.status),
+        (&b"older-t2"[..], SaveStatus::UnsupportedVersion)
+    );
+    assert_eq!(r.next_slot, 1, "would overwrite slot B");
+    assert_eq!(r.next_seq, 3, "next_seq advances past future slot's seq 2");
+
+    // Writing overwrites slot B, so it must preserve future_b in `.corrupted` first.
+    let w = save::write_host_slot_files(&mut store, b"overwrite", &mut scratch, &mut file).unwrap();
+    assert!(!w.backup_failed);
+    assert_eq!(store.backup_writes, 1);
+    assert_eq!(store.corrupted_backup.as_deref(), Some(future_b.as_slice()));
+    let r = save::read_host_slot_files(&mut store, &mut out, &mut scratch).unwrap();
+    assert_eq!(
+        (&out[..r.len], r.status),
+        (&b"overwrite"[..], SaveStatus::Ok)
+    );
+}
+
+#[test]
+fn next_seq_advances_past_damaged_slots_so_partial_repair_reads_ok() {
+    let mut store = HostFiles::default();
+    let mut scratch = vec![0u8; save::slot_file_len(256)];
+    let mut out = [0u8; 256];
+    let mut file = vec![0u8; save::slot_file_len(256)];
+
+    let mut bad_a = vec![0u8; save::slot_file_len(16)];
+    let na = save::encode_slot(42, b"damaged-42", &mut bad_a).unwrap();
+    bad_a.truncate(na);
+    bad_a[SLOT_HEADER] ^= 0xFF;
+    store.slots = [Some(bad_a.clone()), Some(bad_a)];
+
+    let r = save::read_host_slot_files(&mut store, &mut out, &mut scratch).unwrap();
+    assert_eq!(r.status, SaveStatus::Corrupted);
+    assert_eq!(r.next_seq, 43);
+
+    // Simulate a cut between repairing slot A and slot B: slot A has seq 43,
+    // slot B still has damaged seq 42. Reading must report Ok (43 > 42), not
+    // RecoveredFromBackup (which would happen if next_seq ignored damaged slots).
+    let n = save::encode_host_slot(r.next_seq, b"new-43", &mut file).unwrap();
+    store.slots[0] = Some(file[..n].to_vec());
+    let r2 = save::read_host_slot_files(&mut store, &mut out, &mut scratch).unwrap();
+    assert_eq!(
+        (&out[..r2.len], r2.status),
+        (&b"new-43"[..], SaveStatus::Ok)
+    );
 }
 
 #[test]

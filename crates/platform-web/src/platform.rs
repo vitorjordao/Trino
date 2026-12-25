@@ -223,7 +223,10 @@ impl Platform for WebPlatform {
             kv: &mut kv,
             key: &self.save_key,
         };
-        save::write_host_slot_files(&mut slots, data, &mut scratch, &mut file)?;
+        let w = save::write_host_slot_files(&mut slots, data, &mut scratch, &mut file)?;
+        if w.backup_failed {
+            self.log("[trino] save: could not keep a copy of the damaged save; continuing");
+        }
         Ok(())
     }
 
@@ -516,5 +519,8 @@ impl crate::saves::KeyValue for LocalStorage {
         // One `setItem`: the browser replaces the value atomically (a
         // quota error leaves the old slot).
         self.0.set_item(key, value).map_err(|_| SaveError::Io)
+    }
+    fn remove(&mut self, key: &str) -> Result<(), SaveError> {
+        self.0.remove_item(key).map_err(|_| SaveError::Io)
     }
 }

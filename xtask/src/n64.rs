@@ -872,9 +872,11 @@ pub const HOT_BLOCK: [&str; 13] = [
 
 /// The hot block of the ROM's symbols (`mips64-elf-nm -S -C`): every
 /// function of [`HOT_BLOCK`] inside it, and the whole within the I-cache.
-/// `all`: each must be in the ROM (the engine's own links the graph crowd; a
-/// project without animation graphs drops them).
-pub fn check_hot_block(syms: &str, all: bool) -> Result<String, String> {
+/// `engine`: the ROM is the engine's own. Each must be in it (it links the
+/// graph crowd; a project without animation graphs drops them), and a block
+/// too large is an error; a project's flags can grow it and its author can't
+/// shrink it, so there it is a warning.
+pub fn check_hot_block(syms: &str, engine: bool) -> Result<String, String> {
     let hex = |s: &str| u64::from_str_radix(s, 16).ok();
     let edge = |name: &str| {
         syms.lines()
@@ -883,6 +885,7 @@ pub fn check_hot_block(syms: &str, all: bool) -> Result<String, String> {
             .ok_or(format!("{name}: not in the ROM's symbols"))
     };
     let (start, end) = (edge("__trino_hot_start")?, edge("__trino_hot_end")?);
+    let mut sizes = Vec::new();
     for name in HOT_BLOCK {
         let found = syms.lines().find_map(|l| {
             let mut f = l.splitn(4, ' ');
@@ -890,7 +893,7 @@ pub fn check_hot_block(syms: &str, all: bool) -> Result<String, String> {
             (sym == name).then_some((hex(at)?, hex(size)?))
         });
         match found {
-            Some((at, size)) if at >= start && at + size <= end => {}
+            Some((at, size)) if at >= start && at + size <= end => sizes.push((size, name)),
             Some((at, _)) => {
                 return Err(format!(
                     "{name} is at {at:#x}, outside the hot block {start:#x}..{end:#x}: code that \
@@ -898,7 +901,7 @@ pub fn check_hot_block(syms: &str, all: bool) -> Result<String, String> {
                      \".text.trino_hot...\"`)"
                 ));
             }
-            None if all => {
+            None if engine => {
                 return Err(format!(
                     "{name}: not in the ROM's symbols (inlined or renamed? keep it \
                      `#[inline(never)]`, or update `HOT_BLOCK`)"
@@ -909,9 +912,23 @@ pub fn check_hot_block(syms: &str, all: bool) -> Result<String, String> {
     }
     let size = end - start;
     if size > ICACHE_BYTES {
+        let past = size - ICACHE_BYTES;
+        if !engine {
+            return Ok(format!(
+                "warning: the engine's hot block is {size} bytes, {past} past the N64's \
+                 {ICACHE_BYTES}-byte I-cache with this project's flags: a crowd's animation \
+                 may cost more, and change with the program's layout"
+            ));
+        }
+        sizes.sort_unstable_by(|a, b| b.cmp(a));
+        let largest: Vec<_> = sizes
+            .iter()
+            .map(|(n, name)| format!("{n} {name}"))
+            .collect();
         return Err(format!(
-            "the hot block is {size} bytes, past the N64's {ICACHE_BYTES}-byte I-cache: move \
-             what a crowd rarely runs out of its functions"
+            "the hot block is {size} bytes, {past} past the N64's {ICACHE_BYTES}-byte I-cache: \
+             move what a crowd rarely runs out of its functions ({})",
+            largest.join(", ")
         ));
     }
     Ok(format!(
@@ -1728,7 +1745,10 @@ mod tests {
         assert!(check_hot_block(&rom(end - 4, None, None), true).is_err());
         assert!(check_hot_block(&rom(0x8000_4480, None, None), true).is_ok());
         let e = check_hot_block(&rom(0x8000_4484, None, None), true).unwrap_err();
-        assert!(e.contains("16388 bytes"), "{e}");
+        assert!(e.contains("16388 bytes, 4 past"), "{e}");
+        assert!(e.contains(HOT_BLOCK[0]), "{e}");
+        let ok = check_hot_block(&rom(0x8000_4484, None, None), false).unwrap();
+        assert!(ok.starts_with("warning") && ok.contains("4 past"), "{ok}");
         // A ROM linked with libdragon's own script has no block.
         assert!(check_hot_block("80000400 T _start\n", false).is_err());
     }

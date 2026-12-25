@@ -544,6 +544,8 @@ fn cost_per_draw() {
     for (what, model, n) in [("ball", BALL, 4000), ("robot", ROBOT, 1000)] {
         for hw in [true, false] {
             r.set_hw_tnl(hw);
+            // The CPU path pays for every vertex: fewer draws say as much.
+            let n = if hw { n } else { n / 20 };
             let mut best = [f64::MAX; 3];
             for _ in 0..40 {
                 for (k, s) in [[1.0; 3], [1.0, 3.0, 1.0], [-1.0, 1.0, 1.0]]

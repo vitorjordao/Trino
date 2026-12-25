@@ -69,7 +69,19 @@ triangles that face the light: on the native profile it takes them rewound.
 - A game that rewound its triangles by hand for a mirrored matrix, or passed a second mesh, must
   stop: it would now be wound twice. One that passes the mirrored geometry with a plain matrix is
   not affected.
-COST
+- **Cost.** Every draw of the native profile pays the check: 3 ns for a static model, about 80 ns for
+  a posed one (its joints are looked at too). Only a skewed or mirrored draw pays more, and on the CPU
+  path it is real: up to 2.3 times the draw. Measured with `cost_per_draw` (`any_scale.rs`).
+
+| CPU time per draw, before → now | plain | (1, 3, 1), turned | one axis mirrored |
+|---|---|---|---|
+| GPU path, a static ball | 204 → 207 ns | 200 → 208 ns | 204 → 209 ns |
+| GPU path, a posed robot (rigid joints) | 0.87 → 0.95 µs | 0.86 → 0.96 µs | 0.87 → 1.01 µs |
+| CPU path, one thread, the ball | 9.7 → 9.9 µs | 10.3 → 13.2 µs | 25.7 → 13.2 µs |
+| CPU path, one thread, the robot | 13.4 → 14.0 µs | 14.5 → 33.0 µs | 13.1 → 20.1 µs |
+
+One release binary, the shape check switched on and off in it, on a loaded desktop: the best of 40
+frames a run, the median of 4 or 5 runs.
 
 ## Rejected
 

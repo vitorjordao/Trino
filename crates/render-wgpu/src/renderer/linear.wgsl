@@ -73,23 +73,29 @@ struct SunMap {
 
 struct LinOut {
     @builtin(position) clip: vec4<f32>,
-    // x, y: uv; z: the detail layer's scale (0 = none).
-    @location(0) uv: vec3<f32>,
+    @location(0) uv: vec2<f32>,
     @location(1) world: vec3<f32>,
     @location(2) normal: vec3<f32>,
     // The vertex color after the palette, encoded; w: the draw's alpha.
     @location(3) base: vec4<f32>,
-    // rgb: the tint, encoded; w: gloss 0..1.
+    // rgb: the tint, encoded; w: `lin_gloss_detail`.
     @location(4) @interpolate(flat) tint: vec4<f32>,
     // rgb: the emissive times its strength, then decoded (may pass 1); w: the set |
     // light mask << 5 | receives << 13 | metal << 14 (exact in f32 up to 24
     // bits).
     @location(5) @interpolate(flat) glow: vec4<f32>,
     // What the vertex weighs the draw's surface layers with.
-    @location(6) weights: vec3<f32>,
+    @location(6) weights: vec4<f32>,
 };
 
 const LIN_RECEIVES: u32 = 8192u;
+
+// The gloss (0..1, a byte) and the detail layer's scale (a byte, 0 = none)
+// in one number: what crosses to the fragment fills six vectors, and a
+// seventh cost a scene of small triangles a seventh more.
+fn lin_gloss_detail(gloss: f32, detail: f32) -> f32 {
+    return floor(gloss * 255.0 + 0.5) + detail * 256.0;
+}
 
 fn lin_decode(v: vec3<f32>) -> vec3<f32> {
     let c = max(v, vec3<f32>(0.0));
@@ -178,9 +184,11 @@ fn lin_finish(s: u32, lit: vec3<f32>, z: f32, visible: f32) -> vec3<f32> {
 
 fn linear_color(in: LinOut) -> vec4<f32> {
     // Sampled unconditionally: textureSample requires uniform control flow.
-    let base = textureSample(t_sprite, s_sprite, in.uv.xy);
-    let detail = textureSample(t_detail, s_detail, in.uv.xy * max(in.uv.z, 1.0));
-    let surf = layered(in.uv.xy, base, in.weights);
+    let packed = u32(in.tint.w + 0.5);
+    let detail_scale = f32(packed >> 8u);
+    let base = textureSample(t_sprite, s_sprite, in.uv);
+    let detail = textureSample(t_detail, s_detail, in.uv * max(detail_scale, 1.0));
+    let surf = layered(in.uv, base, in.weights, in.world);
     let relief = layer_relief(in.normal, in.world, surf.w);
 
     let bits = u32(in.glow.w + 0.5);
@@ -188,7 +196,7 @@ fn linear_color(in: LinOut) -> vec4<f32> {
     let mask = (bits >> 5u) & 255u;
     let l = &lin_sets.sets[s];
     var texel = lin_decode(surf.rgb);
-    if in.uv.z > 0.0 {
+    if detail_scale > 0.0 {
         texel *= lin_decode(detail.rgb);
     }
     let albedo = lin_decode(in.base.rgb) * lin_decode(in.tint.rgb) * texel;
@@ -197,7 +205,7 @@ fn linear_color(in: LinOut) -> vec4<f32> {
     // ambient's, and colors its highlights.
     let metal = f32((bits >> 14u) & 255u) / 255.0;
     let z = dot((*l).depth, vec4<f32>(in.world, 1.0));
-    let alpha = in.base.a * base.a;
+    let alpha = in.base.a * base.a * liquid_whole;
     if dot(in.normal, in.normal) < 1e-8 {
         // A mesh without a normal here: the ambient's average alone
         // (`Ambient::mean`).
@@ -207,7 +215,9 @@ fn linear_color(in: LinOut) -> vec4<f32> {
     let n = normalize(relief);
     let v = normalize((*l).eye.xyz - in.world);
     let wet = (*l).sun.w * smoothstep(0.55, 0.9, n.y);
-    let gloss = max(in.tint.w, wet * 0.9);
+    let gloss = liquid_gloss(max(f32(packed & 255u) / 255.0, wet * 0.9));
+    // The normal the highlights and the mirror see.
+    let nh = liquid_normal(n);
 
     let to_sun = (*l).to_sun.xyz;
     let ndl = max(dot(n, to_sun), 0.0);
@@ -224,7 +234,7 @@ fn linear_color(in: LinOut) -> vec4<f32> {
     var diffuse = lin_ambient(s, n) + sun * ndl * keep;
     var shine = vec3<f32>(0.0);
     if gloss > 0.0 && ndl > 0.0 {
-        shine = sun * specular(n, to_sun, v, gloss);
+        shine = sun * specular(nh, to_sun, v, gloss);
     }
     let count = u32((*l).eye.w + 0.5);
     for (var i = 0u; i < count; i++) {
@@ -257,13 +267,13 @@ fn linear_color(in: LinOut) -> vec4<f32> {
         let nl = max(dot(n, dir), 0.0);
         diffuse += c * nl * keep;
         if gloss > 0.0 && nl > 0.0 {
-            shine += c * specular(n, dir, v, gloss);
+            shine += c * specular(nh, dir, v, gloss);
         }
     }
     var rgb = albedo * diffuse * ((*l).misc.z * (1.0 - 0.4 * wet))
         + shine * (1.0 + (albedo - 1.0) * metal) + emissive;
     if MIRRORS && (*l).up.w > 0.0 {
-        rgb += lin_mirror(s, n, v, 1.0 - gloss, vec3<f32>(0.04) + (albedo - 0.04) * metal);
+        rgb += lin_mirror(s, nh, v, 1.0 - gloss, vec3<f32>(0.04) + (albedo - 0.04) * metal);
         // A metal's share of the ambient stood in for it.
         rgb -= albedo * lin_ambient(s, n) * (metal * (*l).up.w * (*l).misc.z * (1.0 - 0.4 * wet));
     }

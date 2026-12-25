@@ -21,12 +21,14 @@
 //! )
 //! ```
 //!
+//! `liquid: Some((..))` makes it a stylized liquid ([`crate::liquid`]).
+//!
 //! `texture` is a sprite (logical path) sampled by meshes that carry UVs —
 //! one texture per draw, power-of-two sized; on the N64 it must fit TMEM
 //! (4 KB: 32x32 RGBA16, 64x64 CI4, ...).
 
 use serde::{Deserialize, Serialize};
-use trino_core::{Color, ModelParams, Shading};
+use trino_core::{Color, LiquidSurface, ModelParams, Shading};
 
 pub const MATERIAL_VERSION: u32 = 1;
 
@@ -103,6 +105,11 @@ pub struct MaterialDef {
     /// vertex alpha and `tint`'s alpha.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub water: Option<WaterDef>,
+    /// A stylized liquid: slime, lava, cartoon water, a fall (ADR 0073). The
+    /// PC and the Web draw it; the consoles its mean color. `texture`,
+    /// `detail` and `uv_scroll` do nothing with it. A whole model's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub liquid: Option<Box<crate::LiquidDef>>,
     /// `Add`: light added to the frame (sparks, flames, glows; ADR 0043
     /// §2); `Alpha` (the default) blends by alpha where it isn't opaque.
     #[serde(default, skip_serializing_if = "BlendDef::is_default")]
@@ -339,6 +346,7 @@ impl Default for MaterialDef {
             filter: FilterDef::Default,
             detail: None,
             water: None,
+            liquid: None,
             blend: BlendDef::Alpha,
             uv_scroll: (0.0, 0.0),
             wrap: WrapDef::Repeat,
@@ -369,6 +377,20 @@ impl MaterialDef {
     /// What's out of range, if anything (`scene check`).
     pub fn problems(&self) -> Vec<String> {
         let mut out = self.water.map_or_else(Vec::new, |w| w.problems());
+        if let Some(l) = &self.liquid {
+            out.extend(l.problems());
+            if self.water.is_some() {
+                out.push("water and liquid on one material: it is drawn as the liquid".into());
+            }
+            // (A decal does: a puddle lies on its floor as any decal.)
+            if self.texture.is_some()
+                || self.detail.is_some()
+                || !is_still(&self.uv_scroll)
+                || !self.wrap.is_default()
+            {
+                out.push("texture, detail, uv_scroll and wrap do nothing on a liquid".into());
+            }
+        }
         let s = self.emissive_strength;
         // (A NaN is in no range.)
         if !(0.0..=Self::STRENGTH_MAX).contains(&s) {
@@ -413,8 +435,28 @@ impl MaterialDef {
         crate::write_text(path, &self.to_ron())
     }
 
-    /// The engine-side surface, with an optional per-entity tint on top.
+    /// The stylized liquid it is, with an optional per-entity tint on top.
+    pub fn liquid_surface(&self, extra_tint: Option<[u8; 4]>) -> Option<LiquidSurface> {
+        let p = self.own_params(extra_tint);
+        Some(LiquidSurface {
+            liquid: self.liquid.as_ref()?.core(),
+            tint: p.tint,
+            emissive: p.emissive,
+        })
+    }
+
+    /// The engine-side surface, with an optional per-entity tint on top. A
+    /// liquid's is its plain form ([`LiquidSurface::flat`]):
+    /// [`liquid_surface`](Self::liquid_surface) has the rest.
     pub fn params(&self, extra_tint: Option<[u8; 4]>) -> ModelParams {
+        let p = self.own_params(extra_tint);
+        match self.liquid_surface(extra_tint) {
+            Some(l) => l.flat(&p),
+            None => p,
+        }
+    }
+
+    fn own_params(&self, extra_tint: Option<[u8; 4]>) -> ModelParams {
         let mul = |a: u8, b: u8| ((a as u16 * b as u16 + 127) / 255) as u8;
         let t = match extra_tint {
             Some(e) => std::array::from_fn(|i| mul(self.tint[i], e[i])),

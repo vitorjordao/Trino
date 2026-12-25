@@ -87,7 +87,7 @@ fn every_field_reaches_the_core() {
     let base = LiquidDef::default();
     assert_eq!(base.core(), Liquid::DEFAULT);
     let count = base.clone().values().len();
-    assert_eq!(count, 71, "a new number needs its line in `values`");
+    assert_eq!(count, 77, "a new number needs its line in `values`");
     let mut seen = std::collections::HashSet::new();
     for i in 0..count {
         let mut l = base.clone();

@@ -310,6 +310,17 @@ fn a_painted_border_is_torn_by_the_mask() {
     // A whole vertex stays whole under the worst texel.
     assert!(keep(1.0, 0.0, 0.0) >= -EPS);
     assert!(keep(0.0, 1.0, 1.0) <= EPS);
+    // An unpainted piece has no border, whatever its vertices say.
+    let v = LiquidVertex {
+        cut: 0.0,
+        ..LiquidVertex::PLAIN
+    };
+    let t = texels([[0.0; 3]; 4]);
+    let unpainted = Liquid {
+        painted: false,
+        ..l
+    };
+    assert_eq!(unpainted.mix(&t, &v).keep, 1.0);
 }
 
 #[test]

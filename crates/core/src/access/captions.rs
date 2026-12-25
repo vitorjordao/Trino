@@ -501,6 +501,36 @@ impl Audio for Captioned<'_> {
     }
 
     #[cfg(not(target_os = "none"))]
+    fn audio_clock(&self) -> Option<f64> {
+        self.inner.audio_clock()
+    }
+
+    /// Its caption shows at the call: a game that schedules far ahead
+    /// captions by itself.
+    #[cfg(not(target_os = "none"))]
+    fn schedule_voice(
+        &mut self,
+        sound: SoundId,
+        params: &SoundParams,
+        looped: bool,
+        at: f64,
+    ) -> Option<VoiceId> {
+        let v = self.inner.schedule_voice(sound, params, looped, at);
+        if v.is_some() {
+            self.captions.on_sound(sound.0, Some(params.pan));
+        }
+        v
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn schedule_music_layers(&mut self, layers: &[MusicId], looped: bool, at: f64) {
+        self.inner.schedule_music_layers(layers, looped, at);
+        if let Some(first) = layers.first() {
+            self.captions.on_sound(first.0, None);
+        }
+    }
+
+    #[cfg(not(target_os = "none"))]
     fn pause_music(&mut self) {
         self.inner.pause_music();
     }

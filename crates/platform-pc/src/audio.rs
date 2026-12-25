@@ -151,6 +151,11 @@ pub mod mixer {
         /// The clip it plays: what a stream is opened from again to go to
         /// another position (#269).
         pub(super) clip: Option<super::Clip>,
+        /// The mixer's frames it plays between ([`Mixer::clock`]): from the
+        /// one it was scheduled at (0: at once) up to the one a scheduled
+        /// set takes over on.
+        pub start: u64,
+        pub until: u64,
     }
 
     impl Voice {
@@ -197,6 +202,8 @@ pub mod mixer {
                 played: 0,
                 length,
                 clip: None,
+                start: 0,
+                until: u64::MAX,
             }
         }
 
@@ -652,6 +659,8 @@ pub mod mixer {
         pub voices: Vec<Voice>,
         pub buses: BusMixer,
         pub rate: u32,
+        /// Frames mixed so far.
+        pub clock: u64,
         /// Stream buffers found empty while their decoder was still going.
         pub underruns: u32,
         /// Frames the streams delivered.
@@ -670,6 +679,7 @@ pub mod mixer {
                 voices: Vec::new(),
                 buses: BusMixer::new(),
                 rate: rate.max(1),
+                clock: 0,
                 underruns: 0,
                 streamed: 0,
                 filters: std::array::from_fn(|_| None),
@@ -679,11 +689,11 @@ pub mod mixer {
         }
 
         /// The buses something plays on (not the paused: a held bus sounds
-        /// nothing, so it ducks nothing).
+        /// nothing, so it ducks nothing; nor those waiting for their time).
         pub fn sounding(&self) -> BusSet {
             let mut s = BusSet::EMPTY;
             for v in &self.voices {
-                if !v.paused && !self.buses.held(v.bus) {
+                if !v.paused && !self.buses.held(v.bus) && v.start <= self.clock {
                     s.insert(v.bus);
                 }
             }
@@ -723,6 +733,8 @@ pub mod mixer {
                 .voices
                 .iter()
                 .any(|v| v.kind == Kind::Stinger && !self.buses.held(v.bus));
+            let begin = self.clock;
+            self.clock += frames as u64;
             // Voices in their order, straight into `out` (the order and the
             // sums of before #177), except those on a filtered bus: into
             // the bus's buffer, filtered and added after.
@@ -743,6 +755,13 @@ pub mod mixer {
                 if voice.paused || self.buses.held(voice.bus) {
                     continue;
                 }
+                // The part of this buffer it plays in (all of it, unless it
+                // was scheduled to start or end inside).
+                let from = voice.start.saturating_sub(begin).min(frames as u64) as usize;
+                let to = voice.until.saturating_sub(begin).min(frames as u64) as usize;
+                if from >= to {
+                    continue;
+                }
                 let k = gains[voice.bus.index()]
                     * if voice.kind == Kind::Music && ducked {
                         DUCK
@@ -751,13 +770,18 @@ pub mod mixer {
                     };
                 let (gl, gr) = (voice.gains.0 * k, voice.gains.1 * k);
                 let k0 = voice.level.value;
-                let k1 = voice.level.advance(frames);
+                let k1 = voice.level.advance(to - from);
                 let target: &mut [f32] = if filtered[voice.bus.index()] {
                     &mut self.bus_bufs[voice.bus.index()]
                 } else {
                     out
                 };
-                let (n, under) = voice.mix_into(target, (gl, gr), (k0, k1), &mut self.scratch);
+                let (n, under) = voice.mix_into(
+                    &mut target[from * 2..to * 2],
+                    (gl, gr),
+                    (k0, k1),
+                    &mut self.scratch,
+                );
                 self.streamed += n;
                 if under {
                     self.underruns += 1;
@@ -787,7 +811,8 @@ pub mod mixer {
                     *master = None;
                 }
             }
-            self.voices.retain(|v| !v.over());
+            let clock = self.clock;
+            self.voices.retain(|v| !v.over() && v.until > clock);
             for slot in out.iter_mut() {
                 *slot = slot.clamp(-1.0, 1.0);
             }
@@ -837,6 +862,12 @@ impl Shared {
         v.clip = Some(clip);
         self.mixer.voices.push(v);
         self.mixer.voices.last_mut().expect("just pushed")
+    }
+
+    /// The frame of the mixer's clock nearest to `at` seconds, the next one
+    /// to mix when that has passed (or is no time).
+    fn frame_at(&self, at: f64) -> u64 {
+        ((at * self.mixer.rate as f64).round() as u64).max(self.mixer.clock)
     }
 
     /// Left and right gains of a music track at the music's pan.
@@ -1189,8 +1220,9 @@ impl PcAudio {
     }
 
     /// Replace the music by `layers`, the old set fading out over `fade`
-    /// frames while the new one fades in (0: a cut).
-    fn start_layers(&mut self, layers: &[MusicId], looped: bool, fade: usize) {
+    /// frames while the new one fades in (0: a cut), now or at a time of the
+    /// mixer's clock.
+    fn start_layers(&mut self, layers: &[MusicId], looped: bool, fade: usize, at: Option<f64>) {
         let mut sources = Vec::new();
         for (i, id) in layers.iter().take(MAX_MUSIC_LAYERS).enumerate() {
             let Some(clip) = self.music.get(&id.0).cloned() else {
@@ -1202,10 +1234,17 @@ impl PcAudio {
         }
         // One lock: every layer starts in the same buffer, sample-aligned.
         self.with_mixer(|s| {
+            let start = at.map_or(0, |t| s.frame_at(t));
+            if start > 0 {
+                for v in s.music() {
+                    v.leaving = true;
+                    v.until = start;
+                }
+            }
             // A held track is silent already: it has nothing to fade.
             s.mixer
                 .voices
-                .retain(|v| v.kind != Kind::Music || (fade > 0 && !v.paused));
+                .retain(|v| v.kind != Kind::Music || ((fade > 0 || start > 0) && !v.paused));
             let mut faded = false;
             for v in s.music() {
                 v.leaving = true;
@@ -1216,6 +1255,7 @@ impl PcAudio {
                 let gains = s.music_gains();
                 let v = s.push(src, looped, Kind::Music, bus, gains);
                 v.layer = i;
+                v.start = start;
                 v.level = Ramp::at(if i == 0 && !faded { 1.0 } else { 0.0 });
                 if i == 0 {
                     v.level.to(1.0, fade);
@@ -1394,6 +1434,20 @@ impl Audio for PcAudio {
         params: &SoundParams,
         looped: bool,
     ) -> Option<VoiceId> {
+        self.schedule_voice(sound, params, looped, 0.0)
+    }
+
+    fn audio_clock(&self) -> Option<f64> {
+        self.with_mixer(|s| s.mixer.clock as f64 / s.mixer.rate as f64)
+    }
+
+    fn schedule_voice(
+        &mut self,
+        sound: SoundId,
+        params: &SoundParams,
+        looped: bool,
+        at: f64,
+    ) -> Option<VoiceId> {
         let clip = self.sounds.get(&sound.0)?.clone();
         if self.with_mixer(|s| s.mixer.voices.len())? >= MAX_VOICES {
             return None;
@@ -1401,7 +1455,9 @@ impl Audio for PcAudio {
         let source = self.source(&clip, looped)?;
         let bus = params.bus.unwrap_or(clip.bus);
         self.with_mixer(|s| {
+            let start = s.frame_at(at);
             let v = s.push(source, looped, Kind::Sfx, bus, params.gains());
+            v.start = start;
             v.rate = params.rate_in(&FEATURES);
             VoiceId(v.id)
         })
@@ -1649,12 +1705,16 @@ impl Audio for PcAudio {
     }
 
     fn play_music_layers(&mut self, layers: &[MusicId], looped: bool) {
-        self.start_layers(layers, looped, 0);
+        self.start_layers(layers, looped, 0, None);
     }
 
     fn crossfade_music_layers(&mut self, layers: &[MusicId], looped: bool, fade_ms: u32) {
         let fade = frames_of(fade_ms, self.sample_rate);
-        self.start_layers(layers, looped, fade);
+        self.start_layers(layers, looped, fade, None);
+    }
+
+    fn schedule_music_layers(&mut self, layers: &[MusicId], looped: bool, at: f64) {
+        self.start_layers(layers, looped, 0, Some(at));
     }
 
     fn set_music_layer(&mut self, layer: usize, gain: f32, fade_ms: u32) {

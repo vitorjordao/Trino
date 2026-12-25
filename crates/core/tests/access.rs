@@ -1056,6 +1056,16 @@ impl Audio for Controls {
     fn voice_position(&self, _: VoiceId) -> Option<f64> {
         Some(1.5)
     }
+    fn audio_clock(&self) -> Option<f64> {
+        Some(3.5)
+    }
+    fn schedule_voice(&mut self, _: SoundId, _: &SoundParams, _: bool, _: f64) -> Option<VoiceId> {
+        self.calls.push("schedule_voice");
+        Some(VoiceId(8))
+    }
+    fn schedule_music_layers(&mut self, _: &[MusicId], _: bool, _: f64) {
+        self.calls.push("schedule_music_layers");
+    }
     fn set_voice_position(&mut self, _: VoiceId, _: f64) -> bool {
         self.calls.push("set_voice_position");
         true
@@ -1122,6 +1132,13 @@ fn the_caption_wrapper_forwards_the_controls() {
     a.set_voice_pitch(v, 2.0);
     assert_eq!(a.voice_position(v), Some(1.5));
     assert!(a.set_voice_position(v, 1.0));
+    assert_eq!(a.audio_clock(), Some(3.5));
+    let whistle = SoundId::from_path("sounds/whistle");
+    assert_eq!(
+        a.schedule_voice(whistle, &SoundParams::DEFAULT, false, 4.0),
+        Some(VoiceId(8))
+    );
+    a.schedule_music_layers(&[m], true, 4.0);
     a.pause_music();
     a.resume_music();
     assert!(a.music_paused());
@@ -1141,6 +1158,8 @@ fn the_caption_wrapper_forwards_the_controls() {
     let want = [
         "set_voice_pitch",
         "set_voice_position",
+        "schedule_voice",
+        "schedule_music_layers",
         "pause_music",
         "resume_music",
         "crossfade_music",

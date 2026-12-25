@@ -3038,6 +3038,19 @@ fn voice_position_reads_back(audio: &mut dyn trino_core::Audio) -> Result<(), &'
         there && audio.voice_position(v).is_none()
     });
     audio.resume_bus(Bus::Sfx);
+    // One a minute ahead on the mixer's clock waits at its start.
+    let at = audio.audio_clock().unwrap_or(-1.0) + 60.0;
+    let waits = at >= 60.0
+        && audio
+            .schedule_voice(AUDIO_PITCH_SOUND, &SoundParams::DEFAULT, false, at)
+            .is_some_and(|v| {
+                let ok = audio.voice_playing(v) && audio.voice_position(v) == Some(0.0);
+                audio.stop_voice(v);
+                ok
+            });
+    if !waits {
+        return Err("audio control: a scheduled voice doesn't wait for its time");
+    }
     if ok {
         Ok(())
     } else {

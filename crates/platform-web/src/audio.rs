@@ -408,6 +408,9 @@ struct Playback {
     /// `since`; paused, `since` is `None` and `offset` holds.
     offset: f64,
     since: Option<f64>,
+    /// Clock time it was scheduled at (0: at once). Held and released
+    /// before it, or sent to another position, it still starts there.
+    starts: f64,
     /// Held now (sources stopped, their place kept): by `pause_music`
     /// (`music_held`), by its bus (`bus_held`), or both.
     paused: bool,
@@ -487,7 +490,10 @@ impl Playback {
         if let Some(n) = &self.level_node {
             let g = n.gain();
             let _ = g.cancel_scheduled_values(t);
-            if secs > 0.0 {
+            if secs <= 0.0 && t > 0.0 {
+                // A step on the sample, also in the future.
+                let _ = g.set_value_at_time(to, t);
+            } else if secs > 0.0 {
                 let _ = g.set_value_at_time(from, t);
                 let _ = g.linear_ramp_to_value_at_time(to, t + secs);
             } else {
@@ -499,6 +505,7 @@ impl Playback {
     /// Go to `seconds` of its sound (within it), playing on from clock time
     /// `t`, or held there.
     fn go_to(&mut self, ctx: Option<&AudioContext>, seconds: f64, t: f64) {
+        let t = t.max(self.starts);
         if let Play::Stream(s) = &mut self.play {
             let frame = (seconds * s.dec.rate() as f64).round() as usize;
             s.seek(frame, t);
@@ -541,6 +548,7 @@ impl Playback {
             return;
         }
         self.paused = false;
+        let when = when.max(self.starts);
         let input = self.input().cloned();
         match (&mut self.play, ctx, input) {
             (Play::Stream(s), Some(ctx), Some(input)) => s.resume(ctx, &input, when),
@@ -568,7 +576,8 @@ impl Playback {
                 self.since = Some(when);
                 if !self.looped {
                     let left = (self.length - self.offset).max(0.0);
-                    self.until = Some(now() + left / self.rate as f64);
+                    let clock = ctx.map_or_else(now, |c| c.current_time());
+                    self.until = Some(now() + (when - clock).max(0.0) + left / self.rate as f64);
                 }
             }
         }
@@ -920,13 +929,15 @@ impl WebAudio {
             rate,
             play: Play::Silent,
             ended: ended.clone(),
-            until: (!looped).then(|| now() + (length - offset) / rate as f64),
+            until: (!looped)
+                .then(|| now() + (when - clock).max(0.0) + (length - offset) / rate as f64),
             looped,
             length,
             layer: 0,
             level: Level::flat(how.level),
             offset,
             since: Some(when),
+            starts: when,
             paused: false,
             music_held: false,
             bus_held: false,
@@ -1065,7 +1076,12 @@ impl WebAudio {
     fn sounding(&self) -> BusSet {
         let mut s = BusSet::EMPTY;
         // A held bus sounds nothing, so it ducks nothing.
-        for p in self.playbacks().filter(|p| !p.bus_held) {
+        // Nor does one that waits for its time.
+        let t = self.clock();
+        for p in self
+            .playbacks()
+            .filter(|p| !p.bus_held && p.starts <= t + START_DELAY)
+        {
             s.insert(p.bus);
         }
         s
@@ -1126,6 +1142,53 @@ impl WebAudio {
         }
         self.tracks.clear();
         self.leaving.clear();
+    }
+
+    /// A new set of layers from clock time `when`: what plays goes on until
+    /// then and fades over `fade` seconds (0: ends there), the new layer 0
+    /// coming in.
+    fn start_layers(&mut self, layers: &[MusicId], looped: bool, when: f64, fade: f64) {
+        let mut faded = false;
+        for mut t in std::mem::take(&mut self.tracks) {
+            // A held track is silent already: it has nothing to fade.
+            if t.paused || t.ended() {
+                t.stop();
+            } else {
+                t.ramp(when, 0.0, fade);
+                self.leaving.push((t, when + fade));
+                faded = fade > 0.0;
+            }
+        }
+        for (i, &id) in layers.iter().take(MAX_MUSIC_LAYERS).enumerate() {
+            let level = if i == 0 && !faded { 1.0 } else { 0.0 };
+            if let Some(mut t) = self.start_track(id, looped, i as u8, level, 0.0, Some(when)) {
+                if i == 0 && faded {
+                    t.ramp(when, 1.0, fade);
+                }
+                self.tracks.push(t);
+            }
+        }
+        self.apply_track_duck();
+    }
+
+    /// A steerable voice, started as `how` says.
+    fn play_voice_from(
+        &mut self,
+        sound: SoundId,
+        params: &SoundParams,
+        looped: bool,
+        how: Start,
+    ) -> Option<VoiceId> {
+        self.voices.retain(|_, v| !v.ended());
+        self.shots.retain(|v| !v.ended());
+        if self.active() >= MAX_VOICES {
+            return None;
+        }
+        let bus = params.bus.unwrap_or(self.sounds.get(&sound.0)?.bus);
+        let p = self.start_at(false, sound.0, Kind::Sfx, bus, params, looped, how)?;
+        self.next_voice = self.next_voice.wrapping_add(1).max(1);
+        self.voices.insert(self.next_voice, p);
+        Some(VoiceId(self.next_voice))
     }
 
     /// Start music `id` as layer `layer` at `level`, from `offset` seconds,
@@ -1401,16 +1464,25 @@ impl Audio for WebAudio {
         params: &SoundParams,
         looped: bool,
     ) -> Option<VoiceId> {
-        self.voices.retain(|_, v| !v.ended());
-        self.shots.retain(|v| !v.ended());
-        if self.active() >= MAX_VOICES {
-            return None;
-        }
-        let bus = params.bus.unwrap_or(self.sounds.get(&sound.0)?.bus);
-        let p = self.start(false, sound.0, Kind::Sfx, bus, params, looped)?;
-        self.next_voice = self.next_voice.wrapping_add(1).max(1);
-        self.voices.insert(self.next_voice, p);
-        Some(VoiceId(self.next_voice))
+        self.play_voice_from(sound, params, looped, Start::NOW)
+    }
+
+    fn audio_clock(&self) -> Option<f64> {
+        Some(self.clock())
+    }
+
+    fn schedule_voice(
+        &mut self,
+        sound: SoundId,
+        params: &SoundParams,
+        looped: bool,
+        at: f64,
+    ) -> Option<VoiceId> {
+        let how = Start {
+            when: Some(at.max(self.clock())),
+            ..Start::NOW
+        };
+        self.play_voice_from(sound, params, looped, how)
     }
 
     fn set_voice(&mut self, voice: VoiceId, params: &SoundParams) {
@@ -1611,31 +1683,15 @@ impl Audio for WebAudio {
     fn crossfade_music_layers(&mut self, layers: &[MusicId], looped: bool, fade_ms: u32) {
         let delay = if self.ctx.is_some() { START_DELAY } else { 0.0 };
         let when = self.clock() + delay;
-        let fade = fade_ms as f64 / 1000.0;
-        let mut faded = false;
         if fade_ms == 0 {
             self.stop_tracks();
         }
-        for mut t in std::mem::take(&mut self.tracks) {
-            // A held track is silent already: it has nothing to fade.
-            if t.paused || t.ended() {
-                t.stop();
-            } else {
-                t.ramp(when, 0.0, fade);
-                self.leaving.push((t, when + fade));
-                faded = true;
-            }
-        }
-        for (i, &id) in layers.iter().take(MAX_MUSIC_LAYERS).enumerate() {
-            let level = if i == 0 && !faded { 1.0 } else { 0.0 };
-            if let Some(mut t) = self.start_track(id, looped, i as u8, level, 0.0, Some(when)) {
-                if i == 0 && faded {
-                    t.ramp(when, 1.0, fade);
-                }
-                self.tracks.push(t);
-            }
-        }
-        self.apply_track_duck();
+        self.start_layers(layers, looped, when, fade_ms as f64 / 1000.0);
+    }
+
+    fn schedule_music_layers(&mut self, layers: &[MusicId], looped: bool, at: f64) {
+        let when = at.max(self.clock());
+        self.start_layers(layers, looped, when, 0.0);
     }
 
     fn set_music_layer(&mut self, layer: usize, gain: f32, fade_ms: u32) {

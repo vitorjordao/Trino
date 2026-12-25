@@ -847,6 +847,9 @@ pub struct AudioFeatures {
     pub bus_pause: bool,
     /// [`Audio::voice_position`] and [`Audio::set_voice_position`].
     pub voice_position: bool,
+    /// [`Audio::audio_clock`] reads, and [`Audio::schedule_voice`] and
+    /// [`Audio::schedule_music_layers`] start on its samples (else at once).
+    pub schedule: bool,
 }
 
 impl AudioFeatures {
@@ -864,6 +867,7 @@ impl AudioFeatures {
         bus_filter_high_pass: false,
         bus_pause: false,
         voice_position: false,
+        schedule: false,
     };
     /// The PC's and the Web's.
     pub const ALL: AudioFeatures = AudioFeatures {
@@ -880,6 +884,7 @@ impl AudioFeatures {
         bus_filter_high_pass: true,
         bus_pause: true,
         voice_position: true,
+        schedule: true,
     };
 
     /// `pitch` within what this backend plays (NaN plays at 1).
@@ -925,6 +930,29 @@ pub trait Audio {
     ) -> Option<VoiceId> {
         let _ = (sound, params, looped);
         None
+    }
+
+    /// The mixer's clock in seconds: how much sound this backend has made,
+    /// to the sample. It stands still while no sound is made (a lost device,
+    /// a page before its first click). What it says now is heard a device
+    /// buffer later. `None` where [`AudioFeatures::schedule`] is false.
+    fn audio_clock(&self) -> Option<f64> {
+        None
+    }
+
+    /// [`Audio::play_voice`] at `at` on [`Audio::audio_clock`]: two sounds
+    /// given the same time start on the same sample, whatever frame each was
+    /// asked for in. A time that has passed (or NaN) is now. The voice counts
+    /// as playing, at position 0, from the call. The default plays at once.
+    fn schedule_voice(
+        &mut self,
+        sound: SoundId,
+        params: &SoundParams,
+        looped: bool,
+        at: f64,
+    ) -> Option<VoiceId> {
+        let _ = at;
+        self.play_voice(sound, params, looped)
     }
 
     fn set_voice(&mut self, voice: VoiceId, params: &SoundParams) {
@@ -1071,6 +1099,15 @@ pub trait Audio {
     /// layer 0 starts at full gain. The default cuts.
     fn crossfade_music_layers(&mut self, layers: &[MusicId], looped: bool, fade_ms: u32) {
         let _ = fade_ms;
+        self.play_music_layers(layers, looped);
+    }
+
+    /// [`Audio::play_music_layers`] at `at` on [`Audio::audio_clock`]: the set
+    /// that plays goes on until that sample and the new one starts on it.
+    /// From the call on, the music's controls are the new set's. The default
+    /// changes at once.
+    fn schedule_music_layers(&mut self, layers: &[MusicId], looped: bool, at: f64) {
+        let _ = at;
         self.play_music_layers(layers, looped);
     }
 

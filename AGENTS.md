@@ -582,11 +582,11 @@ since #122.
     GPU path); numbers in ADR 0016 §10.
 - **Dynamic meshes (2026-11-21, ADR 0042):** `Renderer::draw_mesh(&DynamicMesh, &Mat34,
   &ModelParams)` draws vertices the game wrote this frame (`DynVertex`: position, normal,
-  color with alpha, UV; `u16` indices; `smooth_normals` for shared-vertex normals). The
-  core writes it as a TMDL blob (`DynamicMesh::write_tmdl`, after `check`: NaN, indices,
-  sizes) and the PC/Web renderer draws it through `draw_model_matrix` from a per-frame
-  slot (`trino/dynamic-mesh/<k>`), so every path and pass applies; the slot's blob and GPU
-  stream (`GpuTnl::write_mesh`) are rewritten in place. `Caps::max_dynamic_vertices`:
+  color with alpha, UV; `u16` indices; `smooth_normals` for shared-vertex normals). After
+  `check` (NaN, indices, sizes) the PC/Web renderer draws it through `draw_model_matrix` from
+  a per-frame slot (`trino/dynamic-mesh/<k>`), so every path and pass applies. The GPU path
+  writes its stream straight from the game's vertices (`GpuTnl::write_dynamic`); the TMDL blob
+  (`DynamicMesh::write_tmdl`) is made only for a CPU T&L job or a planar shadow (ADR 0042 §5). `Caps::max_dynamic_vertices`:
   65 536 on the PC and the Web, 0 on the consoles (the trait's default draws nothing) and
   the PC's console profiles (counted in `FrameStats::dynamic_rejected`). Tests:
   `crates/core/tests/dynamic_mesh.rs`, `crates/platform-pc/tests/dynamic_mesh.rs`
@@ -2334,10 +2334,13 @@ cargo test --workspace
 - **A GPU copy keyed by model id must follow every rewrite of its blob.** The PC
   renderer uploads a model's GPU stream at its first GPU draw and keeps it; a blob
   rewritten while the GPU path is off (`TRINO_PC_TNL=cpu`, `set_hw_tnl(false)`) and drawn
-  later on the GPU path draws the old stream. Dynamic meshes rewrite the stream with the
-  blob, or drop it when the path is off (`PcRenderer::write_dynamic`); the test that
-  catches it compares a rewritten slot with the baked model's frame
-  (`a_rewritten_mesh_shows_only_this_frames_vertices`).
+  later on the GPU path draws the old stream. A dynamic mesh rewrites its stream on every draw
+  the GPU path takes; the tests that catch it compare a slot with the baked model's frame
+  (`a_rewritten_mesh_shows_only_this_frames_vertices`,
+  `a_slot_changes_paths_with_this_frames_vertices`).
+- **A mesh laid out by `MeshLayout::without_vertices` has none to read** (ADR 0042 §5). A new
+  reader of a draw's vertices on the CPU (a shadow, a decal, a pick) must take them from the
+  `DynamicMesh` inside `draw_mesh`, or have the blob written there first; it panics otherwise.
 - **A host request kept in one `Option` slot loses the second request of a frame.** The
   PC's input requests were one slot, so `rebind_key` then `reset_bindings` in the same
   update kept only the reset (ADR 0045). Requests a game can make several of per frame

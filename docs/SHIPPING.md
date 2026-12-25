@@ -198,7 +198,8 @@ static host take. The page is the project's own when `[web] template` names one
   else the one on `PATH`. It is never installed, and a result that isn't smaller is not
   used. The report says what happened.
 - **The sizes:** every file as it is and deflated, biggest first; `--json` has them in
-  `files`, with `zip_bytes`, `bytes` and `wasm_opt`.
+  `files`, with `zip_bytes`, `bytes` and `wasm_opt`. With `--json` (any `package` target)
+  stdout is the report alone; what the build and its tools say goes to stderr.
 - **`--itch`** prints the `butler push … <target>:html5 --userversion <version>` line for
   `[itch] target`. It never runs it: uploading is yours to do. On the game's itch.io page
   mark the `html5` upload as played in the browser.

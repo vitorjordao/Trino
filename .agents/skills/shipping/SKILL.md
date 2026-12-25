@@ -45,8 +45,12 @@ cargo xtask package 3ds --cia [--selftest] --project <dir>
   `target/tools` (SHA-256 pinned). Without FUSE: `APPIMAGE_EXTRACT_AND_RUN=1`.
 - Windows and macOS packages build on their own OS (CI's `package` job). Local proof
   on Linux stops at the format writers' unit tests (`xtask/src/package/*.rs`).
-- `--json` prints one JSON document on stdout; every subprocess's stdout goes to stderr
-  there (mksquashfs's progress bar once broke the JSON).
+- `--json` prints one JSON document on stdout and nothing else: the command runs itself
+  again with its whole stdout on stderr and prints the report it left in a file
+  (`package::report_alone`), so a `println!` in a build step can't break it. It did twice
+  (mksquashfs's progress bar; "adding the wasm32 target", only on a machine without it).
+- Test what `package` does around the compiler in `xtask/tests/package_fake.rs`: a real
+  project with shell scripts as `cargo`, `rustup`, `wasm-bindgen` and `wasm-opt`, in seconds.
 
 ## Steam
 

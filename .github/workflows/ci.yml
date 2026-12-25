@@ -193,6 +193,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          # `package web`, on Linux only.
+          targets: ${{ matrix.os == 'ubuntu-24.04' && 'wasm32-unknown-unknown' || '' }}
       - uses: Swatinem/rust-cache@v2
       - name: Install Linux system deps
         if: runner.os == 'Linux'
@@ -259,6 +262,8 @@ jobs:
           test -f target/unpacked/index.html
           jq -e '.itch.push | test("trino/ci-ship:html5")' target/package-web.json
           xvfb-run -a cargo xtask test web --dir target/unpacked --project target/test-projects/ci-ship --browsers chromium
+          # A browser did open it: a run that was skipped counts as passed.
+          jq -e '[.runs[] | select(.pass and (.skippedRun | not))] | length >= 1' target/test-projects/ci-ship/target/web-test/results.json
         env:
           TRINO_SKIP_BROWSER_INSTALL: "1"
       - uses: actions/upload-artifact@v4

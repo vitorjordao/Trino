@@ -93,9 +93,10 @@ fn ensure_target() -> Result<(), String> {
     {
         return Ok(());
     }
-    println!("[web] adding the {TARGET} target (rustup target add {TARGET})");
+    eprintln!("[web] adding the {TARGET} target (rustup target add {TARGET})");
     let ok = Command::new("rustup")
         .args(["target", "add", TARGET])
+        .stdout(std::io::stderr())
         .status()
         .is_ok_and(|s| s.success());
     if ok {
@@ -162,7 +163,7 @@ fn ensure_bindgen(project: &Project) -> Result<PathBuf, String> {
     if matches(&local) {
         return Ok(local);
     }
-    println!(
+    eprintln!(
         "[web] installing wasm-bindgen-cli {version} into {} (once; about a minute)",
         tools.display()
     );
@@ -171,6 +172,7 @@ fn ensure_bindgen(project: &Project) -> Result<PathBuf, String> {
         .arg(&version)
         .arg("--root")
         .arg(&tools)
+        .stdout(std::io::stderr())
         .status()
         .is_ok_and(|s| s.success());
     if ok && matches(&local) {
@@ -379,7 +381,10 @@ pub fn build_with(
     }
     cmd.args(project.trace_features())
         .envs(opts.env.iter().map(|(k, v)| (k, v)));
-    let ok = cmd.status().is_ok_and(|s| s.success());
+    let ok = cmd
+        .stdout(std::io::stderr())
+        .status()
+        .is_ok_and(|s| s.success());
     if !ok {
         return Err(format!(
             "cargo build -p {} --target {TARGET} failed",
@@ -404,6 +409,7 @@ pub fn build_with(
         ])
         .arg(&out)
         .arg(&wasm)
+        .stdout(std::io::stderr())
         .status()
         .is_ok_and(|s| s.success());
     if !ok {

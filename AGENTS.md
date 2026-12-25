@@ -2354,7 +2354,9 @@ cargo test --workspace
   `--project`): a subcommand that needs one gets it handed back in `main.rs`
   (`package 3ds --cia --selftest` once built a non-test CIA).
 - **`--json` output must be JSON only:** route child processes' stdout to stderr
-  (`mksquashfs`'s progress bar broke `package pc --json`).
+  (`mksquashfs`'s progress bar broke `package pc --json`). The command's own messages
+  count too: `package web --json` was broken only where the wasm target had to be added
+  (CI). `package` runs the whole of itself with stdout on stderr (`report_alone`).
 - **A game that loads its save at boot changes every test that plays it.** castle64's
   save is off unless a playing host turns it on (`with_saves`/`set_saves`), and
   `reset()` turns it off; never enable a save in smoke, bot, replay, recording, perf or

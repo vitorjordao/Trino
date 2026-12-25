@@ -126,7 +126,13 @@ mod web {
         let mut net = crate::net::WebNet::from_query(&query, &host).await?;
         let smoke = query.get("frames").and_then(|f| f.parse::<u64>().ok());
         let mut frames = 0u64;
+        let game = std::rc::Rc::new(std::cell::RefCell::new(game));
+        if smoke.is_none() && !session.is_replay() {
+            let game = game.clone();
+            host.on_closing(move |host| game.borrow_mut().closing(&mut host.platform));
+        }
         run(host, move |host, dt| {
+            let game = &mut *game.borrow_mut();
             if let Some(screen) = host.sync_size() {
                 game.resize(screen);
             }
@@ -172,6 +178,7 @@ mod web {
             }
             host.pump_groups();
             game.update_with(&mut host.platform, &players.players[0], &mut host.audio, dt);
+            host.note_update();
             session.after(game.as_ref(), &players, dt);
             host.renderer
                 .apply_access(&trino_core::Platform::access(&host.platform));

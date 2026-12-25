@@ -91,6 +91,11 @@ jobs:
       - name: Smoke run (Linux, headless)
         if: runner.os == 'Linux'
         run: TRINO_SMOKE_FRAMES=60 xvfb-run -a cargo run -p trino-app-pc
+      # The runner's window loop: `max_dt`, `frame_seconds` and the last call
+      # (issues #245 and #221), live, replayed and smoke.
+      - name: Window loop (Linux, headless)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a cargo test -p trino-runner-pc --test window -- --ignored
       # Headless test mode (ADR 0050): no X server at all, no window — the
       # offscreen renderer, the offline mixer and a manual clock.
       - name: Headless run (Linux, no display)

@@ -757,6 +757,14 @@ impl Run {
             Stage::Done => {
                 js::log(&host.meter.line("selftest"));
                 js::log(&host.audio_line());
+                // The page's last call (issue #221) writes a save, as a game
+                // does: the harness leaves the page and finds one slot newer.
+                host.note_update();
+                host.on_closing(|host| {
+                    if let Err(e) = host.platform.save_write(b"written while closing") {
+                        js::log(&format!("closing: {e:?}"));
+                    }
+                });
                 match self.failed.take() {
                     None => {
                         js::log("TRINO_TEST_PASS");

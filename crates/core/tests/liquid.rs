@@ -7,7 +7,7 @@ use trino_core::liquid::{LIQUID_BYTES, LIQUID_READS, LiquidClock, LiquidMix, Liq
 use trino_core::scene::{SceneNode, node_liquid, node_surfaces};
 use trino_core::{
     Blend, Color, Cut, LayersId, Liquid, LiquidPlane, LiquidRead, LiquidSurface, LiquidSwirl,
-    ModelParams, SpriteId, SubmeshSurface, Vec2, Vec3,
+    LiquidWave, ModelParams, SpriteId, SubmeshSurface, Vec2, Vec3,
 };
 
 const EPS: f32 = 1e-5;
@@ -489,7 +489,6 @@ fn all_different() -> Liquid {
     b[4] = 0b110;
     b[20..24].copy_from_slice(&0.37f32.to_le_bytes());
     b[24..28].copy_from_slice(&(-2.25f32).to_le_bytes());
-    b[135] = 0;
     Liquid::unpack(&b)
 }
 
@@ -498,17 +497,22 @@ fn packing_keeps_every_number_in_its_steps() {
     let l = all_different();
     let b = l.pack();
     for (i, v) in b.iter().enumerate().skip(28) {
-        let want = if i == 135 { 0 } else { i as u8 + 1 };
-        assert_eq!(*v, want, "byte {i}");
+        assert_eq!(*v, i as u8 + 1, "byte {i}");
     }
     assert_eq!(Liquid::unpack(&b), l);
     assert_eq!((l.plane, l.painted), (LiquidPlane::WallXy, true));
     assert_eq!((l.repeat, l.speed), (0.37, -2.25));
-    assert_eq!(
-        l.swell_frequency,
-        i16::from_le_bytes([139, 140]) as f32 / 1000.0
-    );
-    // Written numbers of two and three decimals come back as written.
+    // The second wave is the block's last ten bytes.
+    let [.., d0, d1, c0, c1, c2, t0, t1, t2, h0, h1] = b;
+    let int = |b: [u8; 4]| i32::from_le_bytes(b) as f64;
+    let want = trino_core::LiquidWave {
+        direction: (int([d0, d1, 0, 0]) - 65536.0) as f32 / 1e4,
+        crests: ((int([c0, c1, c2, 0]) - 16777216.0) / 1e5) as f32,
+        turns: ((int([t0, t1, t2, 0]) - 16777216.0) / 1e6) as f32,
+        height: (int([h0, h1, 0, 0]) - 65536.0) as f32 / 1e4,
+    };
+    assert_eq!(l.waves[1], want);
+    // Numbers written in the steps' decimals come back as written.
     let d = Liquid::DEFAULT;
     assert_eq!(d.quantized(), d);
     // Past the steps' ends the nearest end; what is no number is 0.
@@ -517,12 +521,24 @@ fn packing_keeps_every_number_in_its_steps() {
         glow: -1.0,
         relief: f32::NAN,
         repeat: f32::INFINITY,
-        swell_height: 1e9,
+        waves: [
+            LiquidWave {
+                direction: f32::NAN,
+                crests: 1e9,
+                turns: -1e9,
+                height: 1e9,
+            },
+            d.waves[1],
+        ],
         ..d
     }
     .quantized();
     assert_eq!((odd.veins, odd.glow, odd.relief), (2.55, 0.0, 0.0));
-    assert_eq!((odd.repeat, odd.swell_height), (0.0, 32.767));
+    assert_eq!(odd.repeat, 0.0);
+    let w = odd.waves[0];
+    assert_eq!((w.direction, w.crests), (0.0, 83.88607));
+    assert_eq!((w.turns, w.height), (-8.388607, 3.2767));
+    assert_eq!(odd.waves[1], d.waves[1]);
 }
 
 #[test]
@@ -735,4 +751,165 @@ fn a_stopped_liquid_has_a_still_clock() {
     assert_eq!(c.ran, 0.0);
     let LiquidClock { base, .. } = c;
     near2(base[1], [0.25, 0.5]);
+}
+
+/// Two waves that share nothing: 0.271828 and -0.1234 turns a second.
+fn two_waves() -> Liquid {
+    Liquid {
+        waves: [
+            LiquidWave {
+                direction: 0.1,
+                crests: 0.0457,
+                turns: 0.271828,
+                height: 0.0321,
+            },
+            LiquidWave {
+                direction: -0.35,
+                crests: 0.31416,
+                turns: -0.1234,
+                height: 0.0154,
+            },
+        ],
+        ..Liquid::DEFAULT
+    }
+}
+
+#[test]
+fn two_waves_are_their_closed_form_hours_later() {
+    use std::f64::consts::TAU;
+    let l = two_waves();
+    assert_eq!(l.quantized(), l, "in the pack's steps");
+    let packed = l.pack();
+    let mut most = 0.0f64;
+    for time in [0.0f32, 1.7, 3600.25, 5.0 * 3600.0 + 0.125, 86_400.5] {
+        let waves = Liquid::unpack(&packed).swell(time);
+        for (x, z) in [(0.0f32, 0.0f32), (3.5, -2.0), (-20.25, 41.5)] {
+            let want: f64 = [
+                (0.1, 0.0457, 0.271828, 0.0321),
+                (-0.35, 0.31416, -0.1234, 0.0154),
+            ]
+            .iter()
+            .map(|&(d, k, hz, h): &(f64, f64, f64, f64)| {
+                let (s, c) = (d * TAU).sin_cos();
+                let along = c * x as f64 + s * z as f64;
+                h * ((k * along - hz * time as f64) * TAU).sin()
+            })
+            .sum();
+            let got = waves.sample(x, z).0 as f64;
+            // A tenth of a millimeter of five centimeters (the clock's own
+            // numbers are `f32`, and so is the sine).
+            assert!((got - want).abs() < 2e-4, "{time} s: {got} for {want}");
+            most = most.max(want.abs());
+        }
+    }
+    assert!(most > 0.03, "{most}");
+}
+
+#[test]
+fn each_wave_keeps_its_own_numbers() {
+    let l = two_waves();
+    let [a, b] = l.waves;
+    let swapped = Liquid { waves: [b, a], ..l };
+    assert_ne!(l.pack(), swapped.pack());
+    let (w, s) = (l.swell(2.0), swapped.swell(2.0));
+    assert_eq!((w.k, w.amp), ([a.crests, b.crests], [a.height, b.height]));
+    // 0.543656 and 1 - 0.2468.
+    near2(Vec2::new(w.phase[0], w.phase[1]), [0.543656, 0.7532]);
+    let turned = |d: f32| {
+        [
+            (d * std::f32::consts::TAU).cos(),
+            (d * std::f32::consts::TAU).sin(),
+        ]
+    };
+    near2(w.dir[0], turned(0.1));
+    near2(w.dir[1], turned(-0.35));
+    for (i, j) in [(0, 1), (1, 0)] {
+        assert_eq!((w.dir[i], w.k[i]), (s.dir[j], s.k[j]));
+        assert_eq!((w.phase[i], w.amp[i]), (s.phase[j], s.amp[j]));
+    }
+    // One of them alone is a swell; none is flat, whatever else they say.
+    let only = |i: usize| {
+        let mut l = l;
+        l.waves[i].height = 0.0;
+        l
+    };
+    assert!(!only(0).swell(2.0).is_flat() && !only(1).swell(2.0).is_flat());
+    let mut still = only(0);
+    still.waves[1].height = 0.0;
+    assert_eq!(still.swell(2.0), trino_core::water::WaveSet::FLAT);
+    assert!(Liquid::DEFAULT.swell(3.0).is_flat());
+}
+
+/// The pack's steps are a small part of any wave a game would ask for: a
+/// period good to a ten-thousandth takes hours to slip out of phase.
+#[test]
+fn packing_a_wave_keeps_its_period_its_length_and_its_height() {
+    let off = |a: f32, b: f32| (a as f64 / b as f64 - 1.0).abs();
+    for i in 1..=200 {
+        let period = i as f32 * 0.15;
+        let length = i as f32 * 0.25;
+        let height = i as f32 * 0.0025;
+        let w = LiquidWave {
+            direction: i as f32 / 401.0,
+            crests: 1.0 / length,
+            turns: 1.0 / period,
+            height,
+        };
+        let q = Liquid {
+            waves: [LiquidWave::default(), w],
+            ..Liquid::DEFAULT
+        }
+        .quantized()
+        .waves[1];
+        assert!(off(q.turns, w.turns) < 1e-4, "a period of {period} s");
+        assert!(off(q.crests, w.crests) < 3e-4, "{length} units long");
+        assert!((q.height - height).abs() < 5.1e-5, "{height} high");
+        assert!((q.direction - w.direction).abs() < 5.1e-5);
+    }
+}
+
+/// `deep_water` is the swell water has at the same height and crests.
+#[test]
+fn deep_waters_waves_are_waters_own() {
+    use trino_core::water::{Water, WaveSet};
+    // (`const`: a `static` liquid can have it.)
+    static SEA: Liquid = Liquid {
+        waves: LiquidWave::deep_water(0.2, 0.5),
+        ..Liquid::DEFAULT
+    };
+    for (height, crests) in [(0.2, 0.5), (0.05, 0.1), (1.5, 3.0)] {
+        let l = Liquid {
+            waves: LiquidWave::deep_water(height, crests),
+            ..Liquid::DEFAULT
+        };
+        let water = Water {
+            wave_amplitude: height,
+            wave_frequency: crests,
+            flow_speed: Vec2::ZERO,
+            ..Water::DEFAULT
+        };
+        for time in [0.0, 0.4, 2.5] {
+            let (got, want) = (l.swell(time), WaveSet::new(&water, time));
+            assert_eq!((got.k, got.amp), (want.k, want.amp));
+            for i in 0..2 {
+                near2(got.dir[i], [want.dir[i].x, want.dir[i].y]);
+                let d = (got.phase[i] - want.phase[i]).abs();
+                assert!(d.min(1.0 - d) < 5e-3, "{got:?} {want:?}");
+            }
+        }
+    }
+    assert_eq!(SEA.waves, LiquidWave::deep_water(0.2, 0.5));
+    // The default's two are its, flat.
+    let [a, b] = LiquidWave::deep_water(0.0, 0.1);
+    for (d, w) in Liquid::DEFAULT.waves.iter().zip([a, b]) {
+        assert!((d.direction - w.direction).abs() < 5e-5);
+        near(d.crests, w.crests);
+        assert!((d.turns - w.turns).abs() < 1e-3 && d.height == 0.0);
+    }
+    for none in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+        assert_eq!(
+            LiquidWave::deep_water(1.0, none),
+            [LiquidWave::default(); 2]
+        );
+    }
 }

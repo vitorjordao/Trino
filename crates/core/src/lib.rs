@@ -133,6 +133,7 @@ pub use light::{
 };
 pub use liquid::{
     Cut, Liquid, LiquidFoam, LiquidPlane, LiquidRead, LiquidStreaks, LiquidSurface, LiquidSwirl,
+    LiquidWave,
 };
 pub use math::{Color, Rect, Vec2, Vec3};
 pub use math3d::{EulerOrder, Mat34, Quat};

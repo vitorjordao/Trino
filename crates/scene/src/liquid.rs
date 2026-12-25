@@ -92,6 +92,43 @@ impl LiquidReadDef {
     }
 }
 
+/// Mirror of `trino_core::LiquidWave`. A field left out is the default
+/// liquid's first wave's: a tenth of a crest per unit, along x, flat.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct LiquidWaveDef {
+    pub direction: f32,
+    pub crests: f32,
+    pub turns: f32,
+    pub height: f32,
+}
+
+impl Default for LiquidWaveDef {
+    fn default() -> Self {
+        Self::of(&Liquid::DEFAULT.waves[0])
+    }
+}
+
+impl LiquidWaveDef {
+    pub fn of(w: &trino_core::LiquidWave) -> Self {
+        LiquidWaveDef {
+            direction: w.direction,
+            crests: w.crests,
+            turns: w.turns,
+            height: w.height,
+        }
+    }
+
+    fn core(&self) -> trino_core::LiquidWave {
+        trino_core::LiquidWave {
+            direction: self.direction,
+            crests: self.crests,
+            turns: self.turns,
+            height: self.height,
+        }
+    }
+}
+
 /// Mirror of `trino_core::Liquid` (its fields say what each number does).
 /// A cut is `(at, width)`.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -142,8 +179,8 @@ pub struct LiquidDef {
     pub tear: (f32, f32),
     pub relief: f32,
     pub glow: f32,
-    pub swell_height: f32,
-    pub swell_frequency: f32,
+    /// The swell's two.
+    pub waves: [LiquidWaveDef; 2],
 }
 
 fn pair(v: Vec2) -> (f32, f32) {
@@ -206,8 +243,7 @@ impl Default for LiquidDef {
             tear: two(l.tear),
             relief: l.relief,
             glow: l.glow,
-            swell_height: l.swell_height,
-            swell_frequency: l.swell_frequency,
+            waves: l.waves.each_ref().map(LiquidWaveDef::of),
         }
     }
 }
@@ -222,7 +258,11 @@ impl LiquidDef {
     pub const FACTOR: (f32, f32) = (-32.767, 32.767);
     pub const REPEAT_RANGE: (f32, f32) = (0.001, 100.0);
     pub const SPEED_RANGE: (f32, f32) = (-100.0, 100.0);
-    pub const SWELL_RANGE: (f32, f32) = (0.0, 32.767);
+    /// A wave's, up to what the core's steps hold.
+    pub const DIRECTION_RANGE: (f32, f32) = (-1.0, 1.0);
+    pub const CRESTS_RANGE: (f32, f32) = (0.0, 83.88);
+    pub const TURNS_RANGE: (f32, f32) = (-8.388, 8.388);
+    pub const HEIGHT_RANGE: (f32, f32) = (0.0, 3.276);
 
     /// Every number of it, in the file's order.
     pub fn values(&mut self) -> Vec<LiquidValue<'_>> {
@@ -311,9 +351,16 @@ impl LiquidDef {
         two(&mut out, "tear", &mut self.tear, ["streaks", "body"], share);
         out.push(("relief".into(), &mut self.relief, share));
         out.push(("glow".into(), &mut self.glow, share));
-        let swell = Self::SWELL_RANGE;
-        out.push(("swell_height".into(), &mut self.swell_height, swell));
-        out.push(("swell_frequency".into(), &mut self.swell_frequency, swell));
+        for (i, w) in self.waves.iter_mut().enumerate() {
+            for (name, v, range) in [
+                ("direction", &mut w.direction, Self::DIRECTION_RANGE),
+                ("crests", &mut w.crests, Self::CRESTS_RANGE),
+                ("turns", &mut w.turns, Self::TURNS_RANGE),
+                ("height", &mut w.height, Self::HEIGHT_RANGE),
+            ] {
+                out.push((format!("waves[{i}].{name}"), v, range));
+            }
+        }
         out
     }
 
@@ -401,8 +448,7 @@ impl LiquidDef {
             tear: two(self.tear),
             relief: self.relief,
             glow: self.glow,
-            swell_height: self.swell_height,
-            swell_frequency: self.swell_frequency,
+            waves: self.waves.each_ref().map(LiquidWaveDef::core),
         }
     }
 }

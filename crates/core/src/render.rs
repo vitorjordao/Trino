@@ -499,6 +499,12 @@ pub struct ModelParams {
     /// profiles draw the base alone. [`crate::LayersId::NONE`] = the
     /// texture as always. An id from [`Renderer::surface_layers`] (two bytes
     /// in the padding: every draw carries `ModelParams`, the set is 44).
+    ///
+    /// Or a stylized liquid ([`crate::liquid`], ADR 0073), whose id is from
+    /// [`Renderer::liquid`]: slime, lava, a waterfall. It has its own mask and
+    /// colors, so [`texture`](Self::texture) and [`detail`](Self::detail) do
+    /// nothing with it. Set it with [`crate::LiquidSurface::over`], which
+    /// also has the plain color of the targets that draw no liquid.
     pub layers: crate::layers::LayersId,
     /// Which submesh of the model this draw is (issue #177, ADR 0059): `0`
     /// draws **every** submesh, each with its own baked texture and this
@@ -1018,6 +1024,15 @@ pub trait Renderer {
     /// keep the id. The others return [`crate::LayersId::NONE`]: their draws
     /// stay as they were, byte for byte.
     fn surface_layers(&mut self, _set: &crate::layers::SurfaceLayers) -> crate::layers::LayersId {
+        crate::layers::LayersId::NONE
+    }
+
+    /// The id of a stylized liquid for [`ModelParams::layers`]
+    /// ([`crate::liquid`], ADR 0073), interned by value as
+    /// [`surface_layers`](Self::surface_layers) are. A target that draws no
+    /// liquid returns [`crate::LayersId::NONE`];
+    /// [`crate::LiquidSurface::over`] then gives the draw its mean color.
+    fn liquid(&mut self, _liquid: &crate::liquid::Liquid) -> crate::layers::LayersId {
         crate::layers::LayersId::NONE
     }
 

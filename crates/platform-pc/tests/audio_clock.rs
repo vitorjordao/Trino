@@ -1,7 +1,7 @@
 //! The mixer's clock and starts scheduled on it (issue #269, ADR 0076),
 //! rendered offline: the sample each thing begins on is counted.
 
-use trino_core::{Audio, AudioFeatures, Bus, MusicId, SoundId, SoundParams};
+use trino_core::{Audio, AudioFeatures, Bus, DuckRule, MusicId, SoundId, SoundParams};
 use trino_platform_pc::PcAudio;
 
 const RATE: u32 = 48_000;
@@ -97,7 +97,15 @@ fn a_waiting_voice_can_be_stopped() {
     let v = a
         .schedule_voice(SoundId(1), &SoundParams::DEFAULT, true, seconds(2_000))
         .unwrap();
+    a.set_duck(DuckRule {
+        trigger: Bus::Sfx,
+        target: Bus::Music,
+        level: 0.2,
+        attack_ms: 0,
+        release_ms: 0,
+    });
     render(&mut a, 1_000);
+    assert_eq!(a.bus_duck(Bus::Music), 1.0);
     a.stop_voice(v);
     assert!(render(&mut a, 4_000).iter().all(|f| *f == [0.0, 0.0]));
 }

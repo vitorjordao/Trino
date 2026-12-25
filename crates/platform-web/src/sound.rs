@@ -31,8 +31,8 @@ pub fn plane(samples: &[f32], channels: usize, c: usize) -> Vec<f32> {
 
 /// What a stereo track's balance is worth in the browser at the center. The
 /// `StereoPannerNode` a mono sound goes through is equal-power: it plays a
-/// centered sound at cos(45°) on each side, where the PC's mixer plays it at
-/// 1. A stereo track takes the same factor, so it is as loud against the
+/// centered sound at cos(45°) on each side, where the PC plays it at full
+/// gain. A stereo track takes the same factor, so it is as loud against the
 /// mono sounds in a page as it is on the PC (ADR 0074).
 pub const STEREO_CENTER: f32 = std::f32::consts::FRAC_1_SQRT_2;
 

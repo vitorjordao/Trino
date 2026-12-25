@@ -808,7 +808,9 @@ since #122.
     (`PcFrameTimes::linear_mixed`, a warning in debug builds).
   - **States:** 20 lighting states share a uniform block (WebGL2's 16 KB), 16 blocks a frame,
     each bound at a dynamic offset; past 320 a draw takes `Light`
-    (`PcFrameTimes::{linear_states, linear_refused}`), never another draw's state.
+    (`PcFrameTimes::{linear_states, linear_refused}`), never another draw's state. The base
+    tier's own table (lamps, gloss, wetness) holds 29; past it a draw is lit per vertex by its
+    `Light`, without lamps, and counts in `light_refused` (#235).
   - **Code:** `renderer/linear.rs`, `linear.wgsl` (shading), `linear_mesh.wgsl` and
     `linear_tri.wgsl` (the two T&L paths' vertex stages); pipelines built on first use.
   - **Scenes:** `environment.linear_light`, `shadow(unshadowed: true)`, codegen
@@ -3296,7 +3298,8 @@ cargo test --workspace
   (7/255 in a penumbra, ADR 0067).
 - **A full table of per-draw states must refuse, never hand out its last entry** (ADR 0067
   §7): the ninth sun of a frame lit its object with the eighth's light *and camera*, and no
-  test had more than two. Test a table at its size, one past it, and past its last block.
+  test had more than two. Test a table at its size, one past it, and past its last block; and
+  test the table a refused draw falls back to (the base one had the same fault, #235).
 - **A new field of a per-draw state is tested by states that differ in it alone, in one frame**
   (ADR 0069): a reflection dropped from the state's comparison, from the choice of pipelines, from
   the HDR frame or from the layers' relief passed every test while each drew one state a frame.

@@ -147,7 +147,7 @@ fn only_music_keeps_two_channels_and_an_ogg_ships_as_it_is() {
     std::fs::write(shared.join("two.ogg"), &ogg).unwrap();
     std::fs::write(
         dir.path().join("assets/manifest.toml"),
-        "[music.wav]\nfile = \"two.wav\"\n[music.ogg]\nfile = \"two.ogg\"\n\
+        "version = 1\n[music.wav]\nfile = \"two.wav\"\n[music.ogg]\nfile = \"two.ogg\"\n\
          [music.mono]\nfile = \"one.wav\"\n[music.jingle]\nfile = \"two.wav\"\nloop = false\n\
          stream = false\n[sounds.fx]\nfile = \"two.wav\"\n[sounds.fx_ogg]\nfile = \"two.ogg\"\n",
     )

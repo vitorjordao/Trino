@@ -516,7 +516,7 @@ fn a_strength_of_seven_tenths_takes_seventy_percent() {
     let lit = shot(&[LAMP, other], &[]);
     let whole = shot(&[LAMP, other], &[mark]);
     let most = shot(&[LAMP, other], &[mark.with_strength(0.7)]);
-    let mut umbra = 0;
+    let (mut umbra, mut sum) = (0, 0.0);
     for i in 0..whole.len() / 4 {
         let lamp = light(&lit, i).x - light(&without, i).x;
         // In the umbra, where the lamp shone enough to measure.
@@ -524,10 +524,18 @@ fn a_strength_of_seven_tenths_takes_seventy_percent() {
             continue;
         }
         umbra += 1;
-        let taken = (light(&lit, i).x - light(&most, i).x) / lamp;
-        assert!((taken - 0.7).abs() < 0.03, "pixel {i}: {taken} taken");
+        let taken = light(&lit, i).x - light(&most, i).x;
+        sum += taken / lamp;
+        // Three frames rounded to 8 bits: a step and a half of the brightest.
+        let red = lit[i * 4];
+        let step = light(&[red, 0, 0], 0).x - light(&[red - 1, 0, 0], 0).x;
+        let off = (taken - 0.7 * lamp).abs();
+        assert!(off < 1.5 * step, "pixel {i}: {} taken", taken / lamp);
     }
     assert!(umbra > 300, "{umbra} pixels in the umbra");
+    let mean = sum / umbra as f32;
+    println!("{umbra} pixels in the umbra, {mean:.4} of the lamp taken");
+    assert!((mean - 0.7).abs() < 0.005, "{mean} taken");
 }
 
 /// A frame that marks no lamp is the frame without the call, byte for byte,

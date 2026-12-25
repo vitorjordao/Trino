@@ -73,6 +73,9 @@ enum Stage {
     Groups(u32),
     GroupSoak(Box<GroupSoak>),
     Audio(Box<AudioRun>),
+    /// A stereo track's graph rendered offline by the browser (ADR 0074), and
+    /// when it began.
+    Stereo(trino_platform_web::StereoCheck, u64),
     /// `open url`'s second half: a tab opens on a new gesture. Holds when
     /// the stage began waiting (page clock, µs).
     OpenUrl(Option<u64>),
@@ -539,8 +542,24 @@ impl Run {
             }
             Stage::Audio(a) => match audio_frame(a, host, started) {
                 Ok(false) => {}
-                Ok(true) => self.stage = Stage::OpenUrl(None),
+                Ok(true) if !host.audio.has_web_audio() => self.stage = Stage::OpenUrl(None),
+                Ok(true) => {
+                    host.platform.log("TRINO_STEP:stereo music\n");
+                    let check = trino_platform_web::StereoCheck::start();
+                    self.stage = Stage::Stereo(check, started);
+                }
                 Err(e) => self.fail(e),
+            },
+            Stage::Stereo(check, since) => match check.poll() {
+                Some(Ok(())) => {
+                    js::log("TRINO_STEP:stereo music ok");
+                    self.stage = Stage::OpenUrl(None);
+                }
+                Some(Err(e)) => self.fail(format!("stereo music: {e}")),
+                None if started - *since > AUDIO_WAIT_US => {
+                    self.fail("stereo music: the offline render never ended".into());
+                }
+                None => {}
             },
             Stage::OpenUrl(since) => match open_url_frame(since, host, started) {
                 Ok(false) => {}

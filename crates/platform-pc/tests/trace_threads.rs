@@ -74,6 +74,7 @@ fn tnl_workers_and_the_audio_stream_record_on_their_own_tracks() {
     let src = StreamSource::Pcm {
         rate: 22_050,
         data: Arc::new((0..4096).map(|i| (i as f32 * 0.01).sin()).collect()),
+        channels: 1,
     };
     let (job, ring) = Job::start(&src, 48_000, true, 2048).unwrap();
     assert!(streamer.send(job).is_ok(), "the stream thread runs");

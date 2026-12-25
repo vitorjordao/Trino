@@ -332,6 +332,21 @@ fn music_control_degrades_to_the_basics() {
     dyn_a.resume_bus(Bus::Sfx);
     dyn_a.set_music_pan(0.7);
     assert_eq!(dyn_a.music_pan(), 0.0);
+    // No clock: what is scheduled plays at once (#269).
+    assert_eq!(dyn_a.audio_clock(), None);
+    dyn_a.play_music(drums, true);
+    dyn_a.schedule_music_layers(&[theme, drums], true, 9.0);
+    dyn_a.schedule_music_crossfade(&[theme, drums], true, 9.0, 100, true);
+    dyn_a.cancel_music_change();
+    assert_eq!(
+        dyn_a.schedule_voice(SoundId(1), &SoundParams::DEFAULT, false, 9.0),
+        dyn_a.play_voice(SoundId(1), &SoundParams::DEFAULT, false)
+    );
+    // A voice's position (#269).
+    assert_eq!(dyn_a.voice_position(VoiceId(1)), None);
+    assert!(!dyn_a.set_voice_position(VoiceId(1), 1.0));
+    dyn_a.play_music(drums, true);
+    dyn_a.crossfade_music_layers(&[theme, drums], true, 500);
     assert_eq!(a.music, Some((theme, true)), "the layers' first");
     a.play_music_layers(&[], true);
     assert_eq!(a.music, Some((theme, true)), "no layers: nothing changes");

@@ -187,6 +187,7 @@ fn a_synced_crossfade_seeks_a_stream() {
             codec: Codec::Vorbis,
             auto: false,
             quality: 4.0,
+            stereo: false,
             sample_rate: None,
             stream: true,
             looped: true,

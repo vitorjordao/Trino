@@ -61,9 +61,9 @@ it links libudev (`libudev-dev`), so it is opt-in there. Keys and pad buttons ca
 rebound from the game (`Platform::rebind`).
 
 Audio goes out through cpal. Sounds are `TSN2` (Ogg Vorbis by default, decoded by lewton
-in Rust): effects decode to f32 at load, music streams — a worker thread decodes into a
+in Rust): effects decode at load (16 bits, ADR 0077), music streams — a worker thread decodes into a
 half-second lock-free ring per playback, so a 10-minute track costs its Ogg bytes plus
-~320 KB, and loops are sample-exact. Six buses (master, music, sfx, voice, ambience, ui)
+~370 KB (~510 KB in stereo), and loops are sample-exact. Six buses (master, music, sfx, voice, ambience, ui)
 with mutes and duck rules start from the project's `assets/audio.toml`; the player's
 volumes persist per game in `<save_name>.audio` next to the save
 ([ADR 0021](adr/0021-audio-pipeline.md), [ASSETS.md](ASSETS.md#audio-a-codec-per-platform-streaming-buses-adr-0021)).

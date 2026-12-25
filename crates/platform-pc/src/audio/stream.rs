@@ -15,10 +15,13 @@ use std::time::Duration;
 use lewton::inside_ogg::OggStreamReader;
 use lewton::samples::InterleavedSamples;
 
-/// A single-producer single-consumer ring of mono samples. No locks: the
-/// output callback never waits for the decoder.
+/// A single-producer single-consumer ring of samples (interleaved when
+/// stereo). No locks: the output callback never waits for the decoder.
+/// Its size and every push and pop are whole frames, so the two channels
+/// never swap.
 pub struct Ring {
     data: Box<[AtomicU32]>,
+    channels: usize,
     /// Samples ever written / read (wrapping); the index is mod capacity.
     head: AtomicUsize,
     tail: AtomicUsize,
@@ -29,9 +32,18 @@ pub struct Ring {
 }
 
 impl Ring {
+    /// A mono ring of `capacity` samples.
     pub fn new(capacity: usize) -> Arc<Ring> {
+        Ring::with_channels(capacity, 1)
+    }
+
+    /// A ring of `frames` frames of `channels` samples.
+    pub fn with_channels(frames: usize, channels: usize) -> Arc<Ring> {
+        let channels = channels.max(1);
+        let len = frames.max(1) * channels;
         Arc::new(Ring {
-            data: (0..capacity.max(1)).map(|_| AtomicU32::new(0)).collect(),
+            data: (0..len).map(|_| AtomicU32::new(0)).collect(),
+            channels,
             head: AtomicUsize::new(0),
             tail: AtomicUsize::new(0),
             finished: AtomicBool::new(false),
@@ -39,8 +51,13 @@ impl Ring {
         })
     }
 
+    /// Samples it holds, every channel counted.
     pub fn capacity(&self) -> usize {
         self.data.len()
+    }
+
+    pub fn channels(&self) -> usize {
+        self.channels
     }
 
     /// Samples waiting to be read.
@@ -64,7 +81,7 @@ impl Ring {
         let h = self.head.load(Ordering::Relaxed);
         let t = self.tail.load(Ordering::Acquire);
         let free = self.capacity() - h.wrapping_sub(t);
-        let n = free.min(src.len());
+        let n = free.min(src.len()) / self.channels * self.channels;
         for (i, s) in src[..n].iter().enumerate() {
             self.data[h.wrapping_add(i) % self.capacity()].store(s.to_bits(), Ordering::Relaxed);
         }
@@ -76,7 +93,7 @@ impl Ring {
     pub fn pop(&self, dst: &mut [f32]) -> usize {
         let t = self.tail.load(Ordering::Relaxed);
         let h = self.head.load(Ordering::Acquire);
-        let n = h.wrapping_sub(t).min(dst.len());
+        let n = h.wrapping_sub(t).min(dst.len()) / self.channels * self.channels;
         for (i, d) in dst[..n].iter_mut().enumerate() {
             *d = f32::from_bits(
                 self.data[t.wrapping_add(i) % self.capacity()].load(Ordering::Relaxed),
@@ -111,11 +128,20 @@ impl Ring {
 /// Where a stream's samples come from.
 #[derive(Clone)]
 pub enum StreamSource {
-    /// An Ogg Vorbis file in memory and its length in samples (lewton
-    /// decodes the padded last block; the loop seam must not hear it).
-    Vorbis { bytes: Arc<[u8]>, frames: usize },
-    /// Mono PCM at `rate`.
-    Pcm { rate: u32, data: Arc<Vec<f32>> },
+    /// An Ogg Vorbis file in memory, its length in frames (lewton decodes
+    /// the padded last block; the loop seam must not hear it) and the
+    /// channels to play (1 averages a stereo file).
+    Vorbis {
+        bytes: Arc<[u8]>,
+        frames: usize,
+        channels: usize,
+    },
+    /// PCM at `rate`, interleaved.
+    Pcm {
+        rate: u32,
+        data: Arc<Vec<f32>>,
+        channels: usize,
+    },
 }
 
 impl StreamSource {
@@ -127,11 +153,20 @@ impl StreamSource {
         }
     }
 
-    /// Its length in samples at `out_rate` (`None` when the header doesn't
+    /// Channels it plays.
+    pub fn channels(&self) -> usize {
+        match self {
+            StreamSource::Vorbis { channels, .. } | StreamSource::Pcm { channels, .. } => {
+                (*channels).max(1)
+            }
+        }
+    }
+
+    /// Its length in frames at `out_rate` (`None` when the header doesn't
     /// say).
     pub fn output_frames(&self, out_rate: u32) -> Option<u64> {
         let (frames, rate) = match self {
-            StreamSource::Vorbis { bytes, frames } => {
+            StreamSource::Vorbis { bytes, frames, .. } => {
                 let rate =
                     lewton::inside_ogg::OggStreamReader::new(std::io::Cursor::new(&bytes[..]))
                         .ok()?
@@ -139,18 +174,19 @@ impl StreamSource {
                         .audio_sample_rate;
                 (*frames as u64, rate)
             }
-            StreamSource::Pcm { rate, data } => (data.len() as u64, *rate),
+            StreamSource::Pcm { rate, data, .. } => ((data.len() / self.channels()) as u64, *rate),
         };
         (rate > 0).then(|| frames * out_rate as u64 / rate as u64)
     }
 
     fn open(&self) -> Result<Box<dyn Decode>, String> {
         Ok(match self {
-            StreamSource::Vorbis { bytes, frames } => {
-                Box::new(VorbisDecode::open(bytes.clone(), *frames)?)
+            StreamSource::Vorbis { bytes, frames, .. } => {
+                Box::new(VorbisDecode::open(bytes.clone(), *frames, self.channels())?)
             }
-            StreamSource::Pcm { rate, data } => Box::new(PcmDecode {
+            StreamSource::Pcm { rate, data, .. } => Box::new(PcmDecode {
                 rate: *rate,
+                channels: self.channels(),
                 data: data.clone(),
                 at: 0,
             }),
@@ -158,14 +194,14 @@ impl StreamSource {
     }
 }
 
-/// A decoder a stream pulls from.
+/// A decoder a stream pulls from. Blocks are whole frames, interleaved.
 trait Decode: Send {
     fn rate(&self) -> u32;
-    /// Append the next block of mono samples to `out`; false at the end.
+    /// Append the next block of samples to `out`; false at the end.
     fn next(&mut self, out: &mut Vec<f32>) -> bool;
     /// Back to the start (loops); false if that failed.
     fn rewind(&mut self) -> bool;
-    /// Go to sample `frame` and append the samples from there to the end of
+    /// Go to frame `frame` and append the samples from there to the end of
     /// the block it falls in (a synced crossfade, Bongo-Kart #177); false
     /// past the end or on a damaged stream.
     fn seek(&mut self, frame: usize, out: &mut Vec<f32>) -> bool;
@@ -176,30 +212,36 @@ trait Decode: Send {
 /// decoder, so the target must lie past both.
 const SEEK_MARGIN: u64 = 8192;
 
-/// Mono samples of a decoded packet.
-fn mono(p: &InterleavedSamples<f32>, out: &mut Vec<f32>) {
-    if p.channel_count <= 1 {
-        out.extend_from_slice(&p.samples);
-    } else {
-        let c = p.channel_count;
-        out.extend(
-            p.samples
-                .chunks(c)
-                .map(|f| f.iter().sum::<f32>() / c as f32),
-        );
+/// A decoded packet as `channels` interleaved channels.
+fn remix(p: &InterleavedSamples<f32>, channels: usize, out: &mut Vec<f32>) {
+    remix_into(&p.samples, p.channel_count, channels, out);
+}
+
+/// `samples` (`from` interleaved channels) as `to` channels: as they are, the
+/// average on every channel otherwise (a stereo file played mono; a mono
+/// file under a stereo header, which no bake writes).
+pub(super) fn remix_into(samples: &[f32], from: usize, to: usize, out: &mut Vec<f32>) {
+    if from.max(1) == to {
+        out.extend_from_slice(samples);
+        return;
+    }
+    for f in samples.chunks(from.max(1)) {
+        let avg = f.iter().sum::<f32>() / from.max(1) as f32;
+        out.extend(std::iter::repeat_n(avg, to));
     }
 }
 
 struct VorbisDecode {
     bytes: Arc<[u8]>,
     reader: OggStreamReader<Cursor<Arc<[u8]>>>,
-    /// Samples left before the end.
+    /// Frames left before the end.
     left: usize,
     frames: usize,
+    channels: usize,
 }
 
 impl VorbisDecode {
-    fn open(bytes: Arc<[u8]>, frames: usize) -> Result<Self, String> {
+    fn open(bytes: Arc<[u8]>, frames: usize, channels: usize) -> Result<Self, String> {
         // lewton reserves what a codebook's header says first (#121).
         trino_core::vorbis::check(&bytes).map_err(|e| format!("Vorbis stream: {e:?}"))?;
         let reader = OggStreamReader::new(Cursor::new(bytes.clone()))
@@ -209,6 +251,7 @@ impl VorbisDecode {
             reader,
             left: frames,
             frames,
+            channels,
         })
     }
 }
@@ -231,9 +274,9 @@ impl Decode for VorbisDecode {
             {
                 Ok(Some(p)) if p.samples.is_empty() => continue,
                 Ok(Some(p)) => {
-                    mono(&p, out);
-                    let n = (out.len() - start).min(self.left);
-                    out.truncate(start + n);
+                    remix(&p, self.channels, out);
+                    let n = ((out.len() - start) / self.channels).min(self.left);
+                    out.truncate(start + n * self.channels);
                     self.left -= n;
                     return true;
                 }
@@ -244,7 +287,7 @@ impl Decode for VorbisDecode {
     }
 
     fn rewind(&mut self) -> bool {
-        match Self::open(self.bytes.clone(), self.frames) {
+        match Self::open(self.bytes.clone(), self.frames, self.channels) {
             Ok(fresh) => {
                 *self = fresh;
                 true
@@ -279,7 +322,7 @@ impl Decode for VorbisDecode {
 }
 
 impl VorbisDecode {
-    /// Decode and drop up to sample `frame`, then append the rest of its
+    /// Decode and drop up to frame `frame`, then append the rest of its
     /// packet. `known` is the position now when it is known (the stream's
     /// start); after a page seek it is learned once a packet ends a page
     /// (lewton's last granule: where that packet's samples end).
@@ -293,9 +336,10 @@ impl VorbisDecode {
                 Ok(Some(p)) => p,
                 Ok(None) | Err(_) => return false,
             };
-            mono(&p, &mut buf);
+            remix(&p, self.channels, &mut buf);
+            let have = buf.len() / self.channels;
             let end = match known {
-                Some(at) => at + buf.len(),
+                Some(at) => at + have,
                 None => match self.reader.get_last_absgp() {
                     // The stream's last packet: untrimmed, it can't place
                     // its samples.
@@ -307,10 +351,11 @@ impl VorbisDecode {
             if end > frame {
                 // A seek that landed past the target starts where it can
                 // (within a packet), never earlier than asked.
-                let start = end.saturating_sub(buf.len());
-                let from = frame.saturating_sub(start).min(buf.len());
-                let to = buf.len().min(self.frames.saturating_sub(start));
-                out.extend_from_slice(&buf[from..to.max(from)]);
+                let start = end.saturating_sub(have);
+                let from = frame.saturating_sub(start).min(have);
+                let to = have.min(self.frames.saturating_sub(start));
+                let c = self.channels;
+                out.extend_from_slice(&buf[from * c..to.max(from) * c]);
                 self.left = self.frames.saturating_sub(start + to.max(from));
                 return true;
             }
@@ -322,7 +367,9 @@ impl VorbisDecode {
 
 struct PcmDecode {
     rate: u32,
+    channels: usize,
     data: Arc<Vec<f32>>,
+    /// The next sample (every channel counted).
     at: usize,
 }
 
@@ -332,7 +379,7 @@ impl Decode for PcmDecode {
     }
 
     fn next(&mut self, out: &mut Vec<f32>) -> bool {
-        let end = (self.at + 4096).min(self.data.len());
+        let end = (self.at + 4096 * self.channels).min(self.data.len());
         out.extend_from_slice(&self.data[self.at..end]);
         let more = end > self.at;
         self.at = end;
@@ -345,10 +392,10 @@ impl Decode for PcmDecode {
     }
 
     fn seek(&mut self, frame: usize, out: &mut Vec<f32>) -> bool {
-        if frame >= self.data.len() {
+        if frame >= self.data.len() / self.channels {
             return false;
         }
-        self.at = frame;
+        self.at = frame * self.channels;
         self.next(out)
     }
 }
@@ -356,39 +403,47 @@ impl Decode for PcmDecode {
 /// Linear resampler that carries its phase across blocks (and across a
 /// loop's seam).
 struct Linear {
-    /// Source samples per output sample.
+    /// Source frames per output frame.
     step: f64,
-    /// Position in `buf`, in source samples.
+    /// Position in `buf`, in source frames.
     pos: f64,
+    /// Interleaved source samples.
     buf: Vec<f32>,
+    channels: usize,
 }
 
 impl Linear {
-    fn new(from: u32, to: u32) -> Self {
+    fn new(from: u32, to: u32, channels: usize) -> Self {
         Linear {
             step: from.max(1) as f64 / to.max(1) as f64,
             pos: 0.0,
             buf: Vec::new(),
+            channels,
         }
     }
 
     fn run(&mut self, input: &[f32], out: &mut Vec<f32>) {
         self.buf.extend_from_slice(input);
-        while self.pos + 1.0 < self.buf.len() as f64 {
+        let c = self.channels;
+        let frames = self.buf.len() / c;
+        while self.pos + 1.0 < frames as f64 {
             let i = self.pos as usize;
             let f = (self.pos - i as f64) as f32;
-            out.push(self.buf[i] + (self.buf[i + 1] - self.buf[i]) * f);
+            for s in i * c..(i + 1) * c {
+                out.push(self.buf[s] + (self.buf[s + c] - self.buf[s]) * f);
+            }
             self.pos += self.step;
         }
-        let used = (self.pos as usize).min(self.buf.len().saturating_sub(1));
-        self.buf.drain(..used);
+        let used = (self.pos as usize).min(frames.saturating_sub(1));
+        self.buf.drain(..used * c);
         self.pos -= used as f64;
     }
 
-    /// The last sample, held back for interpolation, at the very end.
+    /// The last frame, held back for interpolation, at the very end.
     fn flush(&mut self, out: &mut Vec<f32>) {
-        if self.pos < self.buf.len() as f64 {
-            out.push(self.buf[self.buf.len() - 1]);
+        let frames = self.buf.len() / self.channels;
+        if self.pos < frames as f64 {
+            out.extend_from_slice(&self.buf[(frames - 1) * self.channels..]);
         }
         self.buf.clear();
         self.pos = 0.0;
@@ -409,7 +464,7 @@ pub struct Job {
 
 impl Job {
     /// A job for `source` played at `out_rate`, and the ring it fills
-    /// (`capacity` samples).
+    /// (`capacity` frames).
     pub fn start(
         source: &StreamSource,
         out_rate: u32,
@@ -417,8 +472,8 @@ impl Job {
         capacity: usize,
     ) -> Result<(Job, Arc<Ring>), String> {
         let dec = source.open()?;
-        let ring = Ring::new(capacity);
-        let rs = Linear::new(dec.rate(), out_rate);
+        let ring = Ring::with_channels(capacity, source.channels());
+        let rs = Linear::new(dec.rate(), out_rate, source.channels());
         let job = Job {
             ring: ring.clone(),
             dec,
@@ -432,9 +487,9 @@ impl Job {
         Ok((job, ring))
     }
 
-    /// [`Job::start`] from output sample `skip` on (a synced crossfade):
+    /// [`Job::start`] from output frame `skip` on (a synced crossfade):
     /// the decoder seeks there (a page seek, then a few packets decoded and
-    /// dropped), so the ring's first sample is the one asked for. Past the
+    /// dropped), so the ring's first frame is the one asked for. Past the
     /// end, or where the seek fails, it starts from the top.
     pub fn start_at(
         source: &StreamSource,
@@ -581,6 +636,7 @@ mod tests {
         let src = StreamSource::Pcm {
             rate: 100,
             data: Arc::new(data.clone()),
+            channels: 1,
         };
         // Same rate, no loop: the samples, then finished.
         let (mut job, ring) = Job::start(&src, 100, false, 64).unwrap();
@@ -624,6 +680,7 @@ mod tests {
             stream: true,
             looped: false,
             bus: trino_core::Bus::Music,
+            stereo: false,
         };
         let master = Master::new(rate, samples);
         let enc = trino_asset_pipeline::audio::encode(
@@ -658,7 +715,11 @@ mod tests {
     #[test]
     fn a_vorbis_job_started_mid_way_plays_the_whole_decodes_samples_from_there() {
         let (bytes, frames) = vorbis(12);
-        let src = StreamSource::Vorbis { bytes, frames };
+        let src = StreamSource::Vorbis {
+            bytes,
+            frames,
+            channels: 1,
+        };
         assert_eq!(src.output_frames(16_000), Some(frames as u64));
         assert_eq!(src.output_frames(48_000), Some(frames as u64 * 3));
         let (job, ring) = Job::start(&src, 16_000, false, 1 << 20).unwrap();
@@ -692,6 +753,7 @@ mod tests {
         let src = StreamSource::Pcm {
             rate: 100,
             data: Arc::new(data.clone()),
+            channels: 1,
         };
         let (job, ring) = Job::start_at(&src, 100, false, 2048, 640).unwrap();
         assert_eq!(drain(job, &ring, usize::MAX), data[640..]);
@@ -705,6 +767,7 @@ mod tests {
         let src = StreamSource::Pcm {
             rate: 1000,
             data: Arc::new(data.clone()),
+            channels: 1,
         };
         let (mut job, ring) = Job::start(&src, 1000, false, 256).unwrap();
         assert!(job.fill(), "prefilled, not over");

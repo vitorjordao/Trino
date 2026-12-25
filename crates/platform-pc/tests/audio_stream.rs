@@ -62,6 +62,7 @@ fn a_ten_minute_stream_plays_with_bounded_ram() {
         codec: Codec::Vorbis,
         auto: false,
         quality: 2.0,
+        stereo: false,
         sample_rate: None,
         stream: true,
         looped: false,

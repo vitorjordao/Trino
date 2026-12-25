@@ -68,6 +68,11 @@ pub struct WebConfig {
     /// Read and store the player's key bindings in `localStorage`
     /// (`trino-input:<name>`; not in a self-test or a smoke run).
     pub keep_input: bool,
+    /// The longest `dt` a frame gets, in seconds
+    /// ([`trino_core::frame_time::MAX_DT`], 0.1, by default; the PC's
+    /// `RunConfig::max_dt`). A hidden tab gets no frames: the first one back
+    /// lasts this long. `Platform::frame_seconds` is the uncut time.
+    pub max_dt: f32,
 }
 
 impl WebConfig {
@@ -109,6 +114,7 @@ impl WebConfig {
                 .unwrap_or_default(),
             unix: query.get("unix").and_then(|v| v.trim().parse().ok()),
             keep_input: !deterministic,
+            max_dt: trino_core::frame_time::MAX_DT,
         }
     }
 }
@@ -821,7 +827,7 @@ pub enum Flow {
 }
 
 /// Call `frame(host, dt)` once per animation frame the game runs (`dt` in
-/// seconds since its last, clamped to 0.1 like the PC) until it returns
+/// seconds since its last, at most [`WebConfig::max_dt`]) until it returns
 /// [`Flow::Stop`]. The quality's calibration and frame cap take some
 /// frames ([`WebHost::frame_due`]).
 pub fn run(host: WebHost, mut frame: impl FnMut(&mut WebHost, f32) -> Flow + 'static) {
@@ -836,10 +842,16 @@ pub fn run(host: WebHost, mut frame: impl FnMut(&mut WebHost, f32) -> Flow + 'st
     *tick.borrow_mut() = Some(Closure::<dyn FnMut(f64)>::new(move |now: f64| {
         let mut h = host.borrow_mut();
         let flow = if h.frame_due(now) {
-            let dt = last
+            let elapsed = last
                 .get()
                 .map_or(1.0 / 60.0, |t| ((now - t) / 1000.0) as f32)
-                .clamp(0.0, 0.1);
+                .max(0.0);
+            let dt = trino_core::frame_time::frame_dt(elapsed, h.config.max_dt);
+            h.platform.frame_seconds = Some(elapsed);
+            // For the harness, and anyone wondering where the time went.
+            if dt < elapsed {
+                crate::js::trino_info("long_frame", &format!("{elapsed:.3} -> {dt:.3}"));
+            }
             last.set(Some(now));
             let flow = frame(&mut h, dt);
             if let Some(t) = &mut trace {
@@ -921,6 +933,7 @@ pub fn run_game<G: Game + 'static>(
                 return Flow::Continue;
             };
             if session.is_replay() {
+                host.platform.frame_seconds = None;
                 host.platform.players.publish_players(&players);
             }
             host.pump_groups();

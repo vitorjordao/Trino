@@ -768,6 +768,10 @@ since #122.
   `window.open` only inside a one-second user gesture (`platform-web/src/gesture.rs`); the consoles answer
   `Unsupported`. Tests: `crates/platform-pc/tests/host_services.rs`, `crates/platform-web/src/gesture.rs`, the
   `host services` step, and the Web harness's one-tab-on-a-click check (`tools/web-test/run.mjs`).
+- **The frame time limit (2026-12-24, issue #245, ADR 0060 §5):** `RunConfig::max_dt` (PC) and
+  `WebConfig::max_dt` (Web), 0.1 s by default, cut a frame's `dt`; both hosts go through
+  `trino_core::frame_time::frame_dt`. `Platform::frame_seconds(dt)` is the uncut time, `dt` itself on
+  the consoles, in a replay, headless and under `TRINO_FIXED_DT`. A `TREC` holds the `dt` the game got.
 - **Atmosphere (2026-12-05, ADR 0048, Bongo-Kart #84, #91):** exponential height fog lit
   by the sun over the finished 3D (aerial perspective, valley mist, the sky's halo), and
   sun shafts.

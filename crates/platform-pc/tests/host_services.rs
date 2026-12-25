@@ -148,3 +148,13 @@ fn the_default_pc_opens_addresses_through_the_system() {
     assert!(p.can_open_url());
     assert!(p.opened_urls().is_empty());
 }
+
+#[test]
+fn the_uncut_frame_time_is_the_hosts_or_the_updates_dt() {
+    let mut p = PcPlatform::new(&Caps::PC);
+    assert_eq!(p.frame_seconds(0.1), 0.1, "no host said");
+    p.set_frame_seconds(Some(0.5));
+    assert_eq!(p.frame_seconds(0.1), 0.5);
+    p.set_frame_seconds(None);
+    assert_eq!(p.frame_seconds(0.02), 0.02, "a replay, a fixed step");
+}

@@ -100,6 +100,26 @@ press; a "really open it?" dialog's own button press is a new gesture.
 - **Per-gesture timestamps from gamepads.** Browsers do not count a pad button as a gesture, so
   neither does the rule.
 
+### 5. The longest frame is the game's to choose (issue #245, December 2026)
+
+Every host cuts a frame's `dt` to 0.1 s, so a dragged window doesn't teleport anything. Below
+10 frames a second that is slow motion, and a fixed-step game with its own cap on catch-up
+never reaches it. So the PC and the Web read the limit from their configuration
+(`RunConfig::max_dt`, `WebConfig::max_dt`; 0.1 by default, a limit that is none, like 0 or
+NaN, is the default too), through one function, `trino_core::frame_time::frame_dt`. The
+consoles keep 0.1: their frames don't pause.
+
+`Platform::frame_seconds(dt)` is the time before the cut, for menus and timers outside the
+simulation. It takes the update's `dt` and gives it back where nothing else is known, so the
+consoles need no code. **It is not recorded**: a `TREC` holds the `dt` the game got, whatever
+the limit was, so old recordings play the same and a replay's `frame_seconds` is that `dt`.
+
+**Time away is one frame.** A browser stops the frames of a hidden tab, and some systems those
+of a minimized window. The first frame back lasts all the time away: the game gets `max_dt`,
+and `frame_seconds` says the rest. With a limit of 1/3 s that is 1/3 s of simulation, with an
+infinite one it is the whole absence. The hosts don't drop it, because a lost focus alone
+doesn't stop the frames, and the two would then differ.
+
 ## Tests
 
 The step `host services` is in `castle64::selftest`, the same code on the PC

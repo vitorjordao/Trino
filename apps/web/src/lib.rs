@@ -167,6 +167,7 @@ mod web {
                 return Flow::Continue;
             };
             if session.is_replay() {
+                host.platform.frame_seconds = None;
                 host.platform.players.publish_players(&players);
             }
             host.pump_groups();

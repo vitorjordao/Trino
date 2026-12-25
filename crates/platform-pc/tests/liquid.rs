@@ -45,10 +45,14 @@ fn gpu() -> std::sync::MutexGuard<'static, ()> {
 /// (CI's Linux), a few levels off in more channels than a graphics card.
 static LLVMPIPE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// The same for Windows' own (WARP, CI's Windows).
+static WARP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 fn headless(profile: SimProfile) -> Option<PcRenderer> {
     match pollster::block_on(PcRenderer::new_headless(profile)) {
         Ok(mut r) => {
             LLVMPIPE.store(r.adapter_info().contains("llvmpipe"), Relaxed);
+            WARP.store(r.adapter_info().contains("Basic Render"), Relaxed);
             if profile == SimProfile::Native {
                 r.set_internal_size(W, H);
             }
@@ -737,7 +741,11 @@ fn far_lamps_take_no_light_set_from_a_liquid() {
         for last in [&liquid as &dyn Fn(&mut PcRenderer) -> ModelParams, &model] {
             let alone = shot(0, false, last);
             let crowded = shot(SETS + 11, false, last);
-            assert!(alone.0 == crowded.0, "{what}: the last one changed");
+            same(
+                &alone.0,
+                &crowded.0,
+                &format!("{what}: the last one changed"),
+            );
             assert_eq!(crowded.1, 0, "{what}");
             if linear.is_some() {
                 assert_eq!(crowded.2, 2, "{what}: the far ones' and the near one's");
@@ -747,14 +755,28 @@ fn far_lamps_take_no_light_set_from_a_liquid() {
             // Lamps on all of them: 28 sets and the last one's, then 29.
             let alone = shot(0, true, &liquid);
             let full = shot(SETS - 1, true, &liquid);
-            assert!(alone.0 == full.0 && full.1 == 0, "{what}: the 29th set");
+            same(&alone.0, &full.0, &format!("{what}: the 29th set"));
+            assert_eq!(full.1, 0, "{what}: the 29th set");
             let past = shot(SETS, true, &liquid);
             assert_eq!(past.1, 1, "{what}: one liquid without a set");
-            assert_ne!(past.0, alone.0, "{what}");
+            assert!(diff(&past.0, &alone.0).0 > 2.0, "{what}");
             let at = |i: &[u8]| px(i, W / 2, H / 2);
-            assert_eq!(at(&past.0), at(&shot(SETS, true, &flat).0), "{what}");
+            let (a, b) = (at(&past.0), at(&shot(SETS, true, &flat).0));
+            let off = if WARP.load(Relaxed) { 2 } else { 0 };
+            assert!(
+                (0..3).all(|c| (a[c] - b[c]).abs() <= off),
+                "{what}: {a:?} {b:?}"
+            );
         }
     }
+}
+
+/// Two pictures are the same, byte for byte. On Windows' software rasterizer
+/// (CI) they were seen to differ, and get a few levels.
+fn same(a: &[u8], b: &[u8], what: &str) {
+    let (mean, max) = diff(a, b);
+    let within = WARP.load(Relaxed) && mean < 0.75 && max <= 6;
+    assert!(a == b || within, "{what}: mean {mean}, max {max}");
 }
 
 /// Mean and greatest difference of two pictures.

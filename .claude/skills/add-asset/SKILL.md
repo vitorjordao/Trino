@@ -22,7 +22,8 @@ formats = { n64 = "CI4", 3ds = "ETC1A4" }  # n64 REQUIRED: CI4, CI8, RGBA5551, I
 # min_psnr = 38                 # overrides quality; also checks an explicit format
 
 [sounds.jump]
-file = "sounds/jump.wav"        # PCM 16-bit or float, mono/stereo (stereo is averaged)
+file = "sounds/jump.wav"        # PCM 16-bit or float; stereo is averaged for sounds,
+                                # kept for [music.*] on the PC and the Web (ADR 0074)
 # loop = true                   # looping SFX (scene `sound` sources / voices); default false
 # codec = "pcm"                 # or per platform: { n64 = "vadpcm", 3ds = "dspadpcm", pc = "vorbis" }
                                 # auto (default): N64 VADPCM, 3DS DSP-ADPCM, PC/Web Vorbis;
@@ -34,6 +35,7 @@ file = "sounds/jump.wav"        # PCM 16-bit or float, mono/stereo (stereo is av
 
 [music.theme]
 file = "music/theme.wav"        # loops; streams by default (stream = false to load whole)
+# mono = true                   # a stereo master baked as mono on the PC and the Web: half the bytes
 
 [music.fanfare]
 file = "sounds/win.wav"

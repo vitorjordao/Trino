@@ -212,6 +212,7 @@ pub fn generated_host() -> Vec<(&'static str, String, Vec<u8>)> {
         codec: a::Codec::auto(trino_asset_pipeline::Platform::N3ds),
         auto: true,
         quality: 6.0,
+        stereo: false,
         sample_rate: None,
         stream: false,
         looped: true,

@@ -14,11 +14,38 @@ use lewton::inside_ogg::OggStreamReader;
 use lewton::samples::InterleavedSamples;
 use trino_core::{SoundBlob, SoundCodec};
 
-/// A sound decoded whole: mono samples (-1..1) at `rate`.
+/// A sound decoded whole: samples (-1..1, interleaved when `channels` is 2)
+/// at `rate`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Decoded {
     pub rate: u32,
+    pub channels: usize,
     pub samples: Vec<f32>,
+}
+
+/// Channel `c` of `channels` interleaved channels (what an `AudioBuffer`
+/// takes, one plane at a time).
+pub fn plane(samples: &[f32], channels: usize, c: usize) -> Vec<f32> {
+    samples.iter().skip(c).step_by(channels).copied().collect()
+}
+
+/// What a stereo track's balance is worth in the browser at the center. The
+/// `StereoPannerNode` a mono sound goes through is equal-power: it plays a
+/// centered sound at cos(45°) on each side, where the PC plays it at full
+/// gain. A stereo track takes the same factor, so it is as loud against the
+/// mono sounds in a page as it is on the PC (ADR 0074).
+pub const STEREO_CENTER: f32 = std::f32::consts::FRAC_1_SQRT_2;
+
+/// Left and right gains of a stereo track at `pan`: the PC's balance (each
+/// side only turns down, neither is moved into the other) at
+/// [`STEREO_CENTER`].
+pub fn balance(pan: f32) -> (f32, f32) {
+    let (l, r) = trino_core::SoundParams {
+        pan,
+        ..trino_core::SoundParams::DEFAULT
+    }
+    .gains();
+    (l * STEREO_CENTER, r * STEREO_CENTER)
 }
 
 /// Decode `blob` whole (cut at its frame count).
@@ -27,14 +54,30 @@ pub fn decode(blob: &SoundBlob<'_>) -> Result<Decoded, String> {
         blob.codec,
         blob.sample_rate,
         blob.frames,
+        blob.channels,
         blob.payload.into(),
     )?;
-    let mut samples = Vec::with_capacity(blob.frames as usize);
+    let mut samples = Vec::with_capacity(blob.payload.len());
     while dec.read(&mut samples, usize::MAX) > 0 {}
     Ok(Decoded {
         rate: dec.rate(),
+        channels: dec.channels(),
         samples,
     })
+}
+
+/// A decoded packet as `channels` interleaved channels: as it is, or its
+/// average on each (a stereo file played mono).
+fn remix(p: &InterleavedSamples<f32>, channels: usize, out: &mut Vec<f32>) {
+    let from = p.channel_count.max(1);
+    if from == channels {
+        out.extend_from_slice(&p.samples);
+        return;
+    }
+    for f in p.samples.chunks(from) {
+        let avg = f.iter().sum::<f32>() / from as f32;
+        out.extend(std::iter::repeat_n(avg, channels));
+    }
 }
 
 /// PCM16 little-endian bytes as f32.
@@ -52,31 +95,34 @@ const SEEK_MARGIN: u64 = 8192;
 
 enum Source {
     Vorbis(Box<OggStreamReader<Cursor<Rc<[u8]>>>>),
-    /// PCM16 bytes and the next sample.
+    /// PCM16 bytes: the next one's offset.
     Pcm(usize),
 }
 
-/// A sound's samples a block at a time, from its encoded bytes (what a
+/// A sound's samples (whole frames, interleaved) a block at a time, from its encoded bytes (what a
 /// streamed track keeps in memory): Vorbis packet by packet, PCM by slices.
 pub struct StreamDecoder {
     bytes: Rc<[u8]>,
     codec: SoundCodec,
     source: Source,
     rate: u32,
-    /// Samples the blob holds, and those not yet delivered.
+    /// Channels it gives: 1 (a stereo file averaged) or 2.
+    channels: usize,
+    /// Frames the blob holds, and those not yet delivered.
     frames: usize,
     left: usize,
-    /// Decoded samples past the last read's `max`.
+    /// Decoded samples past the last read's `max` frames.
     carry: Vec<f32>,
 }
 
 impl StreamDecoder {
-    /// A decoder over a `TSN2` payload: `codec`, the header's rate and
-    /// frame count.
+    /// A decoder over a `TSN2` payload: `codec`, the header's rate, frame
+    /// count and channels.
     pub fn open(
         codec: SoundCodec,
         rate: u32,
         frames: u32,
+        channels: u8,
         bytes: Rc<[u8]>,
     ) -> Result<Self, String> {
         let source = Self::source(codec, &bytes)?;
@@ -92,6 +138,7 @@ impl StreamDecoder {
             codec,
             source,
             rate,
+            channels: channels.max(1) as usize,
             frames: frames as usize,
             left: frames as usize,
             carry: Vec::new(),
@@ -117,7 +164,11 @@ impl StreamDecoder {
         self.rate
     }
 
-    /// Samples in the whole sound.
+    pub fn channels(&self) -> usize {
+        self.channels
+    }
+
+    /// Frames in the whole sound.
     pub fn frames(&self) -> usize {
         self.frames
     }
@@ -127,10 +178,11 @@ impl StreamDecoder {
         self.carry.len()
     }
 
-    /// Append up to `max` samples to `out`; how many (0 at the end, or on
+    /// Append up to `max` frames to `out`; how many (0 at the end, or on
     /// a damaged packet: a broken stream ends rather than the page).
     pub fn read(&mut self, out: &mut Vec<f32>, max: usize) -> usize {
-        let max = max.min(self.left);
+        let ch = self.channels;
+        let max = max.min(self.left) * ch;
         if max == 0 {
             return 0;
         }
@@ -141,7 +193,8 @@ impl StreamDecoder {
             match &mut self.source {
                 Source::Pcm(at) => {
                     let want = max - (out.len() - start);
-                    let end = (*at + want * 2).min(self.bytes.len() & !1);
+                    let whole = self.bytes.len() / (2 * ch) * (2 * ch);
+                    let end = (*at + want * 2).min(whole);
                     let before = out.len();
                     out.extend(pcm16(&self.bytes[*at..end]));
                     *at = end;
@@ -154,18 +207,15 @@ impl StreamDecoder {
                         Ok(Some(p)) => p,
                         Ok(None) | Err(_) => break,
                     };
-                    let c = packet.channel_count.max(1);
                     let want = max - (out.len() - start);
-                    let mut mono = packet
-                        .samples
-                        .chunks(c)
-                        .map(|f| f.iter().sum::<f32>() / c as f32);
-                    out.extend(mono.by_ref().take(want));
-                    self.carry.extend(mono);
+                    let before = out.len();
+                    remix(&packet, ch, out);
+                    let keep = (before + want).min(out.len());
+                    self.carry.extend(out.drain(keep..));
                 }
             }
         }
-        let n = out.len() - start;
+        let n = (out.len() - start) / ch;
         self.left -= n;
         if self.left == 0 {
             self.carry.clear();
@@ -173,7 +223,7 @@ impl StreamDecoder {
         n
     }
 
-    /// Go to sample `frame`: the next read starts there exactly (a synced
+    /// Go to frame `frame`: the next read starts there exactly (a synced
     /// crossfade, Bongo-Kart #177). Vorbis seeks by page, then decodes and
     /// drops the few packets up to it; near the start (a page seek can land
     /// on the headers) or the end (the padded last packet can't be placed)
@@ -184,7 +234,7 @@ impl StreamDecoder {
             return false;
         }
         if let Source::Pcm(at) = &mut self.source {
-            *at = frame * 2;
+            *at = frame * 2 * self.channels;
             self.left = self.frames - frame;
             return true;
         }
@@ -225,15 +275,11 @@ impl StreamDecoder {
                 Ok(Some(p)) => p,
                 Ok(None) | Err(_) => return false,
             };
-            let c = packet.channel_count.max(1);
-            buf.extend(
-                packet
-                    .samples
-                    .chunks(c)
-                    .map(|f| f.iter().sum::<f32>() / c as f32),
-            );
+            let ch = self.channels;
+            remix(&packet, ch, &mut buf);
+            let have = buf.len() / ch;
             let end = match known {
-                Some(at) => at + buf.len(),
+                Some(at) => at + have,
                 None => match reader.get_last_absgp() {
                     Some(g) if g as usize >= self.frames => return false,
                     Some(g) => g as usize,
@@ -241,11 +287,11 @@ impl StreamDecoder {
                 },
             };
             if end > frame {
-                let start = end.saturating_sub(buf.len());
-                let from = frame.saturating_sub(start).min(buf.len());
-                let to = buf.len().min(self.frames.saturating_sub(start)).max(from);
+                let start = end.saturating_sub(have);
+                let from = frame.saturating_sub(start).min(have);
+                let to = have.min(self.frames.saturating_sub(start)).max(from);
                 self.carry.clear();
-                self.carry.extend_from_slice(&buf[from..to]);
+                self.carry.extend_from_slice(&buf[from * ch..to * ch]);
                 self.left = self.frames.saturating_sub(start + from);
                 return true;
             }
@@ -262,14 +308,14 @@ impl StreamDecoder {
         Ok(())
     }
 
-    /// Fill `out` up to `want` samples, rewinding at the end when `looped`
+    /// Fill `out` up to `want` frames, rewinding at the end when `looped`
     /// (seamless: the loop's first sample follows its last in the same
     /// block). False once the sound is over (not looped, or it can't
     /// rewind).
     pub fn fill(&mut self, out: &mut Vec<f32>, want: usize, looped: bool) -> bool {
         let mut stalled = false;
-        while out.len() < want {
-            let n = self.read(out, want - out.len());
+        while out.len() / self.channels < want {
+            let n = self.read(out, want - out.len() / self.channels);
             if n > 0 {
                 stalled = false;
                 continue;
@@ -319,6 +365,7 @@ mod tests {
             bus: trino_core::Bus::Music,
             looped: true,
             stream: true,
+            channels: 1,
             sample_rate: rate,
             frames,
             payload,
@@ -343,7 +390,7 @@ mod tests {
         assert!((whole.samples[99] - 9900.0 / 32767.0).abs() < 1e-6);
 
         let mut d =
-            StreamDecoder::open(SoundCodec::Pcm16, 8000, 100, parsed.payload.into()).unwrap();
+            StreamDecoder::open(SoundCodec::Pcm16, 8000, 100, 1, parsed.payload.into()).unwrap();
         let mut out = Vec::new();
         assert!(d.fill(&mut out, 64, true));
         assert!(d.fill(&mut out, 250, true), "a loop never ends");
@@ -354,12 +401,12 @@ mod tests {
         assert_eq!(out[200], out[0]);
         let mut once = Vec::new();
         let mut d =
-            StreamDecoder::open(SoundCodec::Pcm16, 8000, 100, parsed.payload.into()).unwrap();
+            StreamDecoder::open(SoundCodec::Pcm16, 8000, 100, 1, parsed.payload.into()).unwrap();
         assert!(!d.fill(&mut once, 1000, false), "a one-shot ends");
         assert_eq!(once.len(), 100);
 
         // An empty looped sound does not spin.
-        let mut e = StreamDecoder::open(SoundCodec::Pcm16, 8000, 0, Rc::from(&[][..])).unwrap();
+        let mut e = StreamDecoder::open(SoundCodec::Pcm16, 8000, 0, 1, Rc::from(&[][..])).unwrap();
         assert!(!e.fill(&mut Vec::new(), 10, true));
     }
 
@@ -390,10 +437,50 @@ mod tests {
     #[test]
     fn damaged_vorbis_fails_to_open_or_ends_early() {
         assert!(
-            StreamDecoder::open(SoundCodec::Vorbis, 0, 10, Rc::from(&b"OggS junk"[..])).is_err()
+            StreamDecoder::open(SoundCodec::Vorbis, 0, 10, 1, Rc::from(&b"OggS junk"[..])).is_err()
         );
         let b = blob(SoundCodec::Vorbis, 22050, 10, b"not ogg at all");
         assert!(decode(&SoundBlob::parse(&b).unwrap()).is_err());
+    }
+
+    /// Stereo PCM (ADR 0074): interleaved, a loop's seam and a seek land on
+    /// whole frames, and each side is its own plane.
+    #[test]
+    fn stereo_streams_loop_and_seek_by_whole_frames() {
+        let data: Vec<i16> = (0..100).flat_map(|i| [i * 100, -i * 50]).collect();
+        let open =
+            || StreamDecoder::open(SoundCodec::Pcm16, 8000, 100, 2, pcm(&data).into()).unwrap();
+        let mut d = open();
+        let mut out = Vec::new();
+        assert!(d.fill(&mut out, 250, true));
+        assert_eq!((d.channels(), out.len()), (2, 500));
+        let (l, r) = (plane(&out, 2, 0), plane(&out, 2, 1));
+        for i in 0..250 {
+            let v = (i % 100) as f32;
+            assert!((l[i] - v * 100.0 / 32767.0).abs() < 1e-6, "left {i}");
+            assert!((r[i] + v * 50.0 / 32767.0).abs() < 1e-6, "right {i}");
+        }
+        let mut d = open();
+        assert!(d.seek(37));
+        let mut out = Vec::new();
+        d.fill(&mut out, 1, true);
+        assert!((out[0] - 3700.0 / 32767.0).abs() < 1e-6, "{out:?}");
+        assert!((out[1] + 1850.0 / 32767.0).abs() < 1e-6, "{out:?}");
+    }
+
+    /// The PC's balance, at the level a mono sound has in the browser.
+    #[test]
+    fn a_balance_only_turns_a_side_down() {
+        let c = STEREO_CENTER;
+        for (pan, l, r) in [
+            (0.0, 1.0, 1.0),
+            (-1.0, 1.0, 0.0),
+            (1.0, 0.0, 1.0),
+            (0.5, 0.5, 1.0),
+            (-7.0, 1.0, 0.0),
+        ] {
+            assert_eq!(balance(pan), (l * c, r * c), "pan {pan}");
+        }
     }
 }
 
@@ -420,6 +507,7 @@ mod vorbis_tests {
             bus: trino_core::Bus::Music,
             looped: true,
             stream: true,
+            channels: 1,
             sample_rate: rate,
             frames: frames as u32,
             payload: ogg,
@@ -446,8 +534,14 @@ mod vorbis_tests {
 
         // Streamed in 8192-sample chunks: the same samples, and a loop's
         // seam goes straight back to the first sample (no padding).
-        let mut d =
-            StreamDecoder::open(b.codec, b.sample_rate, b.frames, b.payload.into()).unwrap();
+        let mut d = StreamDecoder::open(
+            b.codec,
+            b.sample_rate,
+            b.frames,
+            b.channels,
+            b.payload.into(),
+        )
+        .unwrap();
         let mut streamed = Vec::new();
         let mut chunk = Vec::new();
         while streamed.len() < pcm.len() + 8192 {
@@ -473,8 +567,14 @@ mod vorbis_tests {
         let whole = decode(&b).unwrap().samples;
         let n = whole.len();
         for at in [1usize, 777, 8_193, 20_000, 50_000, 123_457, n - 300] {
-            let mut d =
-                StreamDecoder::open(b.codec, b.sample_rate, b.frames, b.payload.into()).unwrap();
+            let mut d = StreamDecoder::open(
+                b.codec,
+                b.sample_rate,
+                b.frames,
+                b.channels,
+                b.payload.into(),
+            )
+            .unwrap();
             assert!(d.seek(at), "{at}");
             let mut got = Vec::new();
             d.fill(&mut got, 4096, false);
@@ -487,8 +587,14 @@ mod vorbis_tests {
                 .fold(0.0f32, f32::max);
             assert!(worst < 1e-5, "{at}: off by {worst}");
         }
-        let mut d =
-            StreamDecoder::open(b.codec, b.sample_rate, b.frames, b.payload.into()).unwrap();
+        let mut d = StreamDecoder::open(
+            b.codec,
+            b.sample_rate,
+            b.frames,
+            b.channels,
+            b.payload.into(),
+        )
+        .unwrap();
         assert!(!d.seek(n));
         let mut got = Vec::new();
         d.fill(&mut got, 64, false);
@@ -500,6 +606,7 @@ mod vorbis_tests {
             bus: trino_core::Bus::Music,
             looped: false,
             stream: true,
+            channels: 1,
             sample_rate: 8000,
             frames: 1000,
             payload: &bytes,
@@ -508,12 +615,69 @@ mod vorbis_tests {
         .to_vec();
         pb.extend_from_slice(&bytes);
         let p = SoundBlob::parse(&pb).unwrap();
-        let mut d =
-            StreamDecoder::open(p.codec, p.sample_rate, p.frames, p.payload.into()).unwrap();
+        let mut d = StreamDecoder::open(
+            p.codec,
+            p.sample_rate,
+            p.frames,
+            p.channels,
+            p.payload.into(),
+        )
+        .unwrap();
         assert!(d.seek(990));
         let mut got = Vec::new();
         d.fill(&mut got, 64, false);
         assert_eq!(got.len(), 10);
         assert!((got[0] - 990.0 / 32767.0).abs() < 1e-6);
+    }
+
+    /// A stereo Ogg (ADR 0074): whole, streamed and sought, both sides are the
+    /// bake's own decode; under a mono header it plays as the average.
+    #[test]
+    fn a_stereo_ogg_streams_and_seeks_both_sides() {
+        let left = tone(16_000, 6.0);
+        let both: Vec<f32> = left
+            .iter()
+            .enumerate()
+            .flat_map(|(i, &s)| [s, 0.3 * (i as f32 * 0.05).cos()])
+            .collect();
+        let n = left.len();
+        let ogg = ap::vorbis::encode_channels(&both, 2, 16_000, 6.0, 1).unwrap();
+        let (rate, channels, bake) = ap::vorbis::decode_channels(&ogg).unwrap();
+        assert_eq!((rate, channels, bake.len()), (16_000, 2, n * 2));
+        let open = |channels| {
+            StreamDecoder::open(
+                SoundCodec::Vorbis,
+                16_000,
+                n as u32,
+                channels,
+                ogg[..].into(),
+            )
+            .unwrap()
+        };
+        let mut got = Vec::new();
+        open(2).fill(&mut got, n + 500, true);
+        assert_eq!(got[..n * 2], bake[..], "whole");
+        assert_eq!(got[n * 2..], bake[..1000], "the seam");
+        for at in [777usize, 50_001, n - 300] {
+            let mut d = open(2);
+            assert!(d.seek(at), "{at}");
+            let mut got = Vec::new();
+            d.fill(&mut got, 200, false);
+            let worst = got
+                .iter()
+                .zip(&bake[at * 2..])
+                .map(|(x, y)| (x - y).abs())
+                .fold(0.0f32, f32::max);
+            assert!(got.len() == 400 && worst < 1e-5, "{at}: off by {worst}");
+        }
+        let mut mono = Vec::new();
+        open(1).fill(&mut mono, n, false);
+        assert_eq!(mono.len(), n);
+        for (i, s) in mono.iter().enumerate() {
+            assert!(
+                (s - (bake[i * 2] + bake[i * 2 + 1]) * 0.5).abs() < 1e-6,
+                "{i}"
+            );
+        }
     }
 }

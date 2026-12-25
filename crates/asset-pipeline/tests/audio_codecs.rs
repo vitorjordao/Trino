@@ -37,6 +37,7 @@ fn settings(codec: Codec, quality: f32) -> AudioSettings {
         codec,
         auto: false,
         quality,
+        stereo: false,
         sample_rate: None,
         stream: false,
         looped: false,

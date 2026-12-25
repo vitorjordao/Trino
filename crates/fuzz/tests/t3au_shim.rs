@@ -47,6 +47,7 @@ fn baked_containers_read_the_same_in_c_and_rust() {
             codec,
             auto: false,
             quality: 6.0,
+            stereo: false,
             sample_rate: None,
             stream,
             looped: true,

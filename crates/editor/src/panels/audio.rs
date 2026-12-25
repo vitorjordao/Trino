@@ -12,7 +12,7 @@
 
 use eframe::egui::{self, Color32, RichText, Vec2};
 use trino_asset_pipeline::Platform;
-use trino_asset_pipeline::audio::{Codec, DEFAULT_QUALITY};
+use trino_asset_pipeline::audio::{Codec, DEFAULT_QUALITY, channels_name};
 use trino_core::Bus;
 
 use crate::app::{App, Cmd};
@@ -131,11 +131,12 @@ fn summary(ui: &mut egui::Ui, insp: &Inspection) {
         ui.set_width(ui.available_width());
         ui.add(egui::Label::new(RichText::new(&insp.file).color(c::TEXT)).truncate());
         let text = match &insp.master {
-            Ok((rate, pcm)) => format!(
-                "{:.2} s · {} Hz · {} frames · mono",
-                pcm.len() as f64 / (*rate).max(1) as f64,
+            Ok((rate, _)) => format!(
+                "{:.2} s · {} Hz · {} frames · {}",
+                insp.master_frames() as f64 / (*rate).max(1) as f64,
                 rate,
-                pcm.len()
+                insp.master_frames(),
+                channels_name(insp.master_channels)
             ),
             Err(e) => e.clone(),
         };
@@ -234,11 +235,14 @@ fn waveform(ui: &mut egui::Ui, insp: &Inspection, preview: &mut usize) {
         font.clone(),
         c::ERROR.gamma_multiply(0.9),
     );
-    if let Ok((rate, pcm)) = &insp.master {
+    if let Ok((rate, _)) = &insp.master {
         painter.text(
             wave_rect.right_top() + Vec2::new(-6.0, 4.0),
             egui::Align2::RIGHT_TOP,
-            format!("{:.2} s", pcm.len() as f64 / (*rate).max(1) as f64),
+            format!(
+                "{:.2} s",
+                insp.master_frames() as f64 / (*rate).max(1) as f64
+            ),
             font,
             c::TEXT_FAINT,
         );
@@ -537,9 +541,10 @@ fn grid(ui: &mut egui::Ui, insp: &Inspection, cmds: &mut Vec<Cmd>) {
                 },
             )
             .on_hover_text(format!(
-                "{} at {} Hz, {} frames{}",
+                "{} at {} Hz, {}, {} frames{}",
                 codec_name(m.settings.codec),
                 m.rate,
+                channels_name(m.channels),
                 m.frames,
                 if m.settings.stream { ", streamed" } else { "" }
             ));
@@ -643,6 +648,10 @@ fn memory_cell(p: Platform, m: &Measured) -> (String, String) {
         Platform::N3ds => (
             bytes(f.resident as u64),
             "Loaded whole into linear memory, decoded by the DSP".into(),
+        ),
+        Platform::Pc => (
+            bytes(f.resident as u64),
+            "Decoded once at load to 16 bits at the device rate (48 kHz)".into(),
         ),
         _ => (
             bytes(f.resident as u64),

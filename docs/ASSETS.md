@@ -240,8 +240,11 @@ mipmaps = true               # +33 % of its memory on the PC and the Web
 
 ## Audio: a codec per platform, streaming, buses (ADR 0021)
 
-One WAV master (16-bit or float, mono or stereo: stereo is averaged to mono) bakes to
-what each platform plays best:
+One WAV master (16-bit or float, mono or stereo) bakes to what each platform plays best.
+A stereo `[music.*]` master stays stereo on the PC and the Web
+([ADR 0074](adr/0074-stereo-music.md)), about twice a mono track's bytes, unless its entry says
+`mono = true`; on the consoles, and for every `[sounds.*]`, it is
+averaged to mono:
 
 | Platform | `auto` | Other codecs | Decoded by | Streams from |
 |---|---|---|---|---|
@@ -258,6 +261,7 @@ stream = true                  # music streams by default; sounds load whole
 codec = { n64 = "vadpcm", 3ds = "dspadpcm", pc = "vorbis" }  # or "auto" (the default)
 quality = 6                    # Vorbis quality 0..10 (default 6)
 sample_rate = { n64 = 22050 }  # resample per platform (default: the master's; N64 at most 44100)
+mono = false                   # true: a stereo track baked as mono on the PC and the Web too
 bus = "music"                  # music (default for [music.*]), sfx (sounds), voice, ambience, ui
 ```
 
@@ -287,8 +291,10 @@ frame and an Opus track ~4.6 ms (`audio inspect` quotes it), so keep Opus for lo
 where ROM space matters.
 
 **Streaming** keeps memory flat however long the track: the PC holds the encoded file and
-~320 KB while it plays (a 10-minute track: 739 KB encoded instead of 115 MB of floats), the
-Web the Ogg bytes and about 1 s of decoded chunks, the 3DS three 8 KB wave buffers, the N64
+~370 KB while it plays (a 10-minute track: 739 KB encoded instead of 115 MB of floats), the
+Web the Ogg bytes and about 1 s of decoded chunks (a stereo track holds
+a file about twice the size, ~510 KB while it plays on the PC, and two channels of chunks on the
+Web), the 3DS three 8 KB wave buffers, the N64
 ~1 KB per open `wav64` and the mixer's sample buffer per playing channel (48 KB for a
 44.1 kHz track).
 

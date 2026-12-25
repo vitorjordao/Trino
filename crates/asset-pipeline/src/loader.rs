@@ -100,6 +100,9 @@ pub struct LoadedSound {
     pub logical: String,
     pub id: u32,
     pub sample_rate: u32,
+    /// Channels it plays (2: a stereo track).
+    pub channels: u8,
+    /// Samples per channel.
     pub frames: usize,
     pub codec: trino_core::SoundCodec,
     pub bus: trino_core::Bus,
@@ -111,18 +114,21 @@ pub struct LoadedSound {
 }
 
 impl LoadedSound {
-    /// Mono samples at `sample_rate` (Vorbis decoded).
+    /// Mono samples at `sample_rate` (Vorbis decoded, stereo averaged).
     pub fn samples(&self) -> Result<Vec<f32>, String> {
         let b = trino_core::SoundBlob::parse(&self.blob).map_err(String::from)?;
         match b.codec {
-            trino_core::SoundCodec::Pcm16 => Ok(crate::audio::from_pcm16(
-                &b.payload
+            trino_core::SoundCodec::Pcm16 => {
+                let pcm: Vec<i16> = b
+                    .payload
                     .as_chunks::<2>()
                     .0
                     .iter()
                     .map(|&c| i16::from_le_bytes(c))
-                    .collect::<Vec<_>>(),
-            )),
+                    .collect();
+                let samples = crate::audio::from_pcm16(&pcm);
+                Ok(crate::audio::vorbis::average(&samples, b.channels as usize))
+            }
             trino_core::SoundCodec::Vorbis => crate::audio::vorbis::decode(b.payload).map(|d| d.1),
         }
     }
@@ -412,6 +418,7 @@ fn push_entry(
                 logical,
                 id,
                 sample_rate: b.sample_rate,
+                channels: b.channels,
                 frames: b.frames as usize,
                 codec: b.codec,
                 bus: b.bus,
@@ -678,6 +685,7 @@ fn tsnd_to_tsn2(bytes: &[u8], music: bool) -> Option<Vec<u8>> {
         },
         looped: music,
         stream: false,
+        channels: 1,
         sample_rate: rate,
         frames: count as u32,
         payload: &pcm,

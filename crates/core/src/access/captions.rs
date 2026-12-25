@@ -21,6 +21,8 @@ use core::fmt::Write as _;
 use super::data::{AccessData, CaptionInfo};
 use super::{AccessSettings, CaptionMode};
 use crate::audio::{Audio, AudioStats, Bus, DuckRule, MusicId, SoundId, SoundParams, VoiceId};
+#[cfg(not(target_os = "none"))]
+use crate::audio::{AudioFeatures, BusFilter};
 use crate::math::{Color, Rect, Vec2};
 use crate::render::{FontId, Renderer, Screen, TextAlign, TextParams};
 use crate::text::TextBuf;
@@ -472,5 +474,162 @@ impl Audio for Captioned<'_> {
 
     fn audio_stats(&self) -> AudioStats {
         self.inner.audio_stats()
+    }
+
+    // The controls, all of them (a missing one falls back to the trait's
+    // default: with captions on, a crossfade cut). Off the N64 only: it does
+    // few of them, and each one is code in its RAM.
+
+    #[cfg(not(target_os = "none"))]
+    fn audio_features(&self) -> AudioFeatures {
+        self.inner.audio_features()
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn set_voice_pitch(&mut self, voice: VoiceId, pitch: f32) {
+        self.inner.set_voice_pitch(voice, pitch);
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn voice_position(&self, voice: VoiceId) -> Option<f64> {
+        self.inner.voice_position(voice)
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn set_voice_position(&mut self, voice: VoiceId, seconds: f64) -> bool {
+        self.inner.set_voice_position(voice, seconds)
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn audio_clock(&self) -> Option<f64> {
+        self.inner.audio_clock()
+    }
+
+    /// Its caption shows at the call: a game that schedules far ahead
+    /// captions by itself.
+    #[cfg(not(target_os = "none"))]
+    fn schedule_voice(
+        &mut self,
+        sound: SoundId,
+        params: &SoundParams,
+        looped: bool,
+        at: f64,
+    ) -> Option<VoiceId> {
+        let v = self.inner.schedule_voice(sound, params, looped, at);
+        if v.is_some() {
+            self.captions.on_sound(sound.0, Some(params.pan));
+        }
+        v
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn cancel_music_change(&mut self) {
+        self.inner.cancel_music_change();
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn schedule_music_crossfade(
+        &mut self,
+        layers: &[MusicId],
+        looped: bool,
+        at: f64,
+        fade_ms: u32,
+        sync: bool,
+    ) {
+        self.inner
+            .schedule_music_crossfade(layers, looped, at, fade_ms, sync);
+        if at.is_infinite() {
+            return; // refused
+        }
+        if let Some(first) = layers.first() {
+            self.captions.on_sound(first.0, None);
+        }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn pause_music(&mut self) {
+        self.inner.pause_music();
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn resume_music(&mut self) {
+        self.inner.resume_music();
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn music_paused(&self) -> bool {
+        self.inner.music_paused()
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn music_position(&self) -> Option<f32> {
+        self.inner.music_position()
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn set_music_layer(&mut self, layer: usize, gain: f32, fade_ms: u32) {
+        self.inner.set_music_layer(layer, gain, fade_ms);
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn music_layer(&self, layer: usize) -> Option<f32> {
+        self.inner.music_layer(layer)
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn set_music_pan(&mut self, pan: f32) {
+        self.inner.set_music_pan(pan);
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn music_pan(&self) -> f32 {
+        self.inner.music_pan()
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn pause_bus(&mut self, bus: Bus) {
+        self.inner.pause_bus(bus);
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn resume_bus(&mut self, bus: Bus) {
+        self.inner.resume_bus(bus);
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn bus_paused(&self, bus: Bus) -> bool {
+        self.inner.bus_paused(bus)
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn set_bus_filter(&mut self, bus: Bus, filter: Option<BusFilter>) {
+        self.inner.set_bus_filter(bus, filter);
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn bus_filter(&self, bus: Bus) -> Option<BusFilter> {
+        self.inner.bus_filter(bus)
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn crossfade_music(&mut self, music: MusicId, looped: bool, fade_ms: u32, sync: bool) {
+        self.inner.crossfade_music(music, looped, fade_ms, sync);
+        self.captions.on_sound(music.0, None);
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn play_music_layers(&mut self, layers: &[MusicId], looped: bool) {
+        self.inner.play_music_layers(layers, looped);
+        if let Some(first) = layers.first() {
+            self.captions.on_sound(first.0, None);
+        }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn crossfade_music_layers(&mut self, layers: &[MusicId], looped: bool, fade_ms: u32) {
+        self.inner.crossfade_music_layers(layers, looped, fade_ms);
+        if let Some(first) = layers.first() {
+            self.captions.on_sound(first.0, None);
+        }
     }
 }

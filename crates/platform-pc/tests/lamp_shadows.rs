@@ -438,12 +438,17 @@ fn both_paths_draw_what_the_core_computes() {
         },
     );
     // Marked in another order than the lamps', and an unmarked one between.
+    // The floor and the wall shine: a shadow takes the highlight too.
+    let mut shiny = room();
+    for s in &mut shiny[..2] {
+        s.params.gloss = 70;
+    }
     let fill = LocalLight::point(v(2.0, 2.0, -2.0), Color::rgb(90, 60, 60), 6.0);
     hold(
         &mut r,
         "two",
         &View {
-            slabs: &slabs,
+            slabs: &shiny,
             lamps: &[LAMP, fill, SPOT],
             shadows: &[
                 LightShadow::of(&SPOT).with_strength(0.4).with_bias(0.05),
@@ -519,8 +524,9 @@ fn a_strength_of_seven_tenths_takes_seventy_percent() {
     let (mut umbra, mut sum) = (0, 0.0);
     for i in 0..whole.len() / 4 {
         let lamp = light(&lit, i).x - light(&without, i).x;
-        // In the umbra, where the lamp shone enough to measure.
-        if whole[i * 4..i * 4 + 4] != without[i * 4..i * 4 + 4] || lamp < 0.1 {
+        // In the umbra, where the lamp shone enough to measure and no more
+        // than a pixel holds.
+        if lit[i * 4] == 255 || whole[i * 4..i * 4 + 4] != without[i * 4..i * 4 + 4] || lamp < 0.1 {
             continue;
         }
         umbra += 1;
@@ -715,7 +721,8 @@ fn a_walking_character_casts_its_pose() {
     };
     let at = Transform3 {
         position: v(0.8, 0.0, 1.0),
-        ..Transform3::IDENTITY
+        rotation: Vec3::ZERO,
+        scale: Vec3::ONE,
     }
     .matrix();
     let shot = |r: &mut PcRenderer, time: f32| {

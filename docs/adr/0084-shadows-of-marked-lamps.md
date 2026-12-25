@@ -78,7 +78,20 @@ with a marked lamp some draw has. The others compile what they compiled before.
 
 ## Measured
 
-MEASURED
+On an AMD RX 7800 XT (Vulkan, RADV), a room with 205 casters, one marked point light at the default
+softness, 512 texels a face, High. Paired blocks of 60 frames at 8K, the pixel cost divided by 16:
+
+| | per 1080p frame |
+|---|---|
+| no mark | 0 (the same modules, buffers and bytes as before) |
+| map kept | +0.11 ms |
+| its six faces drawn again every frame | +0.5 ms more, whatever the picture's size |
+
+**Not measured on an integrated GPU**: the machine had none. `lamp_shadow_cost_at_1080p` prints the
+adapter and the three numbers; run it there with `TRINO_POWER=low`.
+
+Against a ray caster over the same boxes, with the core's `LampMap` as the filter: worst pixel
+1/255 on both T&L paths, away from the maps' own ties.
 
 ## Left out
 

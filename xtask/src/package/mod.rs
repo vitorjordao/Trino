@@ -604,6 +604,12 @@ fn pc(
     // 1. The executable.
     let icon = icon_of(project)?;
     let exe = build(project, &plan, &krate, &icon, &work, json)?;
+    remap::audit_binary_paths(
+        &exe,
+        &project.root,
+        &project.engine,
+        Some(&krate.target_dir),
+    )?;
 
     // 2. The game folder: executable, marker, baked assets (+ Steam's lib).
     let folder = work.join("game");
@@ -738,7 +744,13 @@ fn build(
         cmd.args(["--target", t]);
     }
     let triple = plan.triple.clone().unwrap_or_else(remap::host_triple);
-    remap::apply(&mut cmd, &project.root, &project.engine, &triple);
+    remap::apply(
+        &mut cmd,
+        &project.root,
+        &project.engine,
+        Some(&krate.target_dir),
+        &triple,
+    )?;
     cmd.env("TRINO_PACKAGED", "1")
         .env("TRINO_GAME_VERSION", &plan.version)
         .env("TRINO_GIT_COMMIT", &plan.commit)
@@ -1545,7 +1557,8 @@ fn audit_pc_dir(
         if path.is_dir() {
             if rel != "groups" {
                 return Err(format!(
-                    "PC package assets: unexpected folder `{rel}` (only `groups/` is read)"
+                    "PC package assets: unexpected folder `{rel}` (only `groups/` is read; \
+                     remove it or re-package into a clean output folder)"
                 ));
             }
             audit_pc_dir(root, &path, opts)?;
@@ -1555,7 +1568,8 @@ fn audit_pc_dir(
         if rel.starts_with("groups/") {
             if !name.ends_with(".tbnd") {
                 return Err(format!(
-                    "PC package assets: unexpected file `{rel}` in groups/ (only `.tbnd` is read)"
+                    "PC package assets: unexpected file `{rel}` in groups/ (only `.tbnd` bundles \
+                     are read; remove it or re-package cleanly)"
                 ));
             }
             let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -1566,16 +1580,21 @@ fn audit_pc_dir(
                 match e.kind {
                     K::SpritePreview3ds if !opts.preview_3ds => {
                         return Err(format!(
-                            "PC package assets: `{rel}` holds a 3DS preview entry"
+                            "PC package assets: `{rel}` holds a 3DS preview entry (re-bake with \
+                             `BakeOptions::for_pc_package` or set `[pc] profile = \"3ds\"` in trino.toml)"
                         ));
                     }
                     K::ModelGraded if !opts.console_grading => {
                         return Err(format!(
-                            "PC package assets: `{rel}` holds a console-graded model entry"
+                            "PC package assets: `{rel}` holds a console-graded model entry \
+                             (re-bake with `BakeOptions::for_pc_package` or set `[pc] profile = \"n64\"|\"3ds\"`)"
                         ));
                     }
                     K::SpriteKtx2 => {
-                        return Err(format!("PC package assets: `{rel}` holds a Web KTX2 entry"));
+                        return Err(format!(
+                            "PC package assets: `{rel}` holds a Web KTX2 entry (re-bake PC assets \
+                             cleanly; KTX2 belongs only in Web packages)"
+                        ));
                     }
                     _ => {}
                 }
@@ -1586,20 +1605,63 @@ fn audit_pc_dir(
             let text =
                 std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             if !opts.preview_3ds && text.contains("preview_3ds =") {
-                return Err("PC package assets: index.toml lists `preview_3ds`".into());
+                return Err(
+                    "PC package assets: index.toml lists `preview_3ds` (re-bake with \
+                     `BakeOptions::for_pc_package` or set `[pc] profile = \"3ds\"`)"
+                        .into(),
+                );
             }
             if !opts.console_grading && text.contains("graded =") {
-                return Err("PC package assets: index.toml lists `graded`".into());
+                return Err(
+                    "PC package assets: index.toml lists `graded` (re-bake with \
+                     `BakeOptions::for_pc_package` or set `[pc] profile = \"n64\"|\"3ds\"`)"
+                        .into(),
+                );
             }
             if !opts.n64_format && text.contains("n64_format =") {
-                return Err("PC package assets: index.toml lists `n64_format`".into());
+                return Err(
+                    "PC package assets: index.toml lists `n64_format` (re-bake with \
+                     `BakeOptions::for_pc_package` or set `[pc] profile = \"n64\"`)"
+                        .into(),
+                );
+            }
+            // Grouped assets are loaded exclusively from `groups/<g>.tbnd`;
+            // ensure no duplicate loose copies stayed behind.
+            if opts.only_boot_loose
+                && let Ok(doc) = text.parse::<toml::Table>()
+                && let Some(assets) = doc.get("asset").and_then(toml::Value::as_array)
+            {
+                for item in assets {
+                    let Some(groups) = item.get("groups").and_then(toml::Value::as_array) else {
+                        continue;
+                    };
+                    if groups.is_empty() {
+                        continue;
+                    }
+                    let logical = item
+                        .get("logical")
+                        .and_then(toml::Value::as_str)
+                        .unwrap_or("?");
+                    for field in ["file", "compressed", "preview_3ds", "graded", "ktx2"] {
+                        if let Some(f) = item.get(field).and_then(toml::Value::as_str)
+                            && root.join(f).exists()
+                        {
+                            return Err(format!(
+                                "PC package assets: grouped asset `{logical}` still has duplicate \
+                                 loose file `{f}` beside `groups/*.tbnd` (re-bake with \
+                                 `only_boot_loose` or delete the stale loose file)"
+                            ));
+                        }
+                    }
+                }
             }
             continue;
         }
         if name.ends_with(".3ds.sprite") {
             if !opts.preview_3ds {
                 return Err(format!(
-                    "PC package assets: console file `{rel}` is not read by this PC package"
+                    "PC package assets: 3DS preview `{rel}` is not read by a native PC package \
+                     (re-package cleanly, or set `[pc] profile = \"3ds\"` in trino.toml)"
                 ));
             }
             continue;
@@ -1607,7 +1669,8 @@ fn audit_pc_dir(
         if name.ends_with(".graded.model") {
             if !opts.console_grading {
                 return Err(format!(
-                    "PC package assets: console file `{rel}` is not read by this PC package"
+                    "PC package assets: console-graded model `{rel}` is not read by a native PC \
+                     package (re-package cleanly, or set `[pc] profile = \"n64\"|\"3ds\"` in trino.toml)"
                 ));
             }
             continue;
@@ -1618,7 +1681,9 @@ fn audit_pc_dir(
             .any(|a| *a == ext && *a != "toml" && *a != "tbnd");
         if !allowed {
             return Err(format!(
-                "PC package assets: unexpected file `{rel}` (not read by the PC host)"
+                "PC package assets: unexpected file `{rel}` (not read by the PC host; allowed \
+                 extensions are {}; remove it or re-package cleanly)",
+                PC_ASSET_EXTENSIONS.join(", ")
             ));
         }
     }
@@ -1726,6 +1791,30 @@ mod tests {
         std::fs::remove_file(root.join("00000001.3ds.sprite")).unwrap();
         audit_pc_assets(root, "n64").unwrap();
         std::fs::remove_file(root.join("00000002.graded.model")).unwrap();
+
+        // A duplicate loose copy of a grouped asset (even in two groups) is rejected.
+        std::fs::write(
+            root.join("index.toml"),
+            "version = 1\n\
+             [[asset]]\nlogical = \"sprites/a\"\nid = 1\nkind = \"sprite\"\nfile = \"00000001.sprite\"\nformat = \"BC1\"\ncompressed = \"00000001.bc\"\n\
+             [[asset]]\nlogical = \"sprites/shared\"\nid = 16\nkind = \"sprite\"\nfile = \"00000010.sprite\"\nformat = \"RGBA8\"\ngroups = [\"level1\", \"level2\"]\n",
+        )
+        .unwrap();
+        // Reset level1.tbnd to clean PC entries first.
+        let mut clean_b = trino_asset_pipeline::groups::BundleBuilder::new(
+            "level1",
+            trino_asset_pipeline::groups::Compression::None,
+        );
+        clean_b.add_inline(trino_core::bundle::EntryKind::Sprite, 16, None, b"s");
+        std::fs::write(root.join("groups/level1.tbnd"), clean_b.finish()).unwrap();
+        audit_pc_assets(root, "native").unwrap();
+        std::fs::write(root.join("00000010.sprite"), b"dup").unwrap();
+        let dup_err = audit_pc_assets(root, "native").unwrap_err();
+        assert!(
+            dup_err.contains("duplicate loose file") && dup_err.contains("sprites/shared"),
+            "{dup_err}"
+        );
+        std::fs::remove_file(root.join("00000010.sprite")).unwrap();
 
         // A bundle carrying a 3DS preview entry is rejected for native.
         let mut bad_b = trino_asset_pipeline::groups::BundleBuilder::new(

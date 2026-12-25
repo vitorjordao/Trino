@@ -1,17 +1,29 @@
-//! Path remapping for shipped binaries (issue #283): keep the build
-//! machine's home, cargo, rustup, toolchain, engine and project folders out
-//! of packaged PC executables and release WebAssembly modules, while
-//! preserving every rustflag already configured by `.cargo/config.toml` or
-//! the environment.
+//! Path remapping and binary-leak auditing for shipped builds (issue #283).
 //!
-//! Setting `RUSTFLAGS` wipes out `target.<triple>.rustflags` and
-//! `build.rustflags` from `.cargo/config.toml` (such as a project's wasm
-//! flags), and splits on whitespace (breaking paths with spaces or Windows
-//! drive paths). Instead, [`apply`] resolves the rustflags Cargo would use
-//! for `(cwd, triple)`, appends `--remap-path-prefix=<from>=<to>` ordered
-//! shortest-first (rustc applies the last matching prefix), and passes the
-//! combined list via `CARGO_ENCODED_RUSTFLAGS` (unit-separator `\x1f`
-//! delimited).
+//! `package pc` and `build web --release` (`package web`) must keep the build
+//! machine's home, cargo, rustup, toolchain, engine, project and target
+//! folders out of the shipped binary without losing or reordering any
+//! rustflag configured by the project or the environment.
+//!
+//! Rather than reimplementing Cargo's config/target merging, [`apply`] lets
+//! Cargo merge flags itself:
+//! - When `CARGO_ENCODED_RUSTFLAGS` or `RUSTFLAGS` is set in the environment
+//!   (which overrides Cargo config files), remap flags are appended via
+//!   `CARGO_ENCODED_RUSTFLAGS` (`\x1f`-delimited, preserving spaces and
+//!   Windows paths) and `RUSTFLAGS` is removed.
+//! - Otherwise, remap flags are passed via `--config`:
+//!   `target."cfg(not(any()))".rustflags=[...]` (which Cargo merges alongside
+//!   every `[target.<triple>]`, `[target.'cfg(...)']`, `include`, legacy
+//!   `.cargo/config` and `CARGO_TARGET_<T>_RUSTFLAGS`, in Cargo's exact order),
+//!   or `build.rustflags=[...]` when only `[build] rustflags` /
+//!   `CARGO_BUILD_RUSTFLAGS` is active. If an unmergeable string
+//!   `[build] rustflags = "..."` would conflict, [`apply`] stops with an
+//!   actionable error instead of dropping flags.
+//!
+//! After compilation, [`audit_binary_paths`] scans the produced executable or
+//! `trino.wasm` for build-machine paths and fails with the one-line
+//! `pc/src/main.rs` migration fix if any leaked (for example, an existing
+//! project still calling `env!("CARGO_MANIFEST_DIR")`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -20,6 +32,11 @@ use std::process::Command;
 
 /// Unit separator used by Cargo's `CARGO_ENCODED_RUSTFLAGS`.
 const SEP: char = '\x1f';
+
+/// Always-true Cargo target `cfg` key that does not collide with normal
+/// `[target.<triple>]` or `[target.'cfg(all())']` / `[target.'cfg(true)']`
+/// string or array tables.
+const REMAP_CFG_KEY: &str = "cfg(not(any()))";
 
 /// One `--remap-path-prefix=<from>=<to>` rule.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,22 +51,204 @@ impl Prefix {
     }
 }
 
-/// Apply path remapping for a packaged / release build on `triple`, keeping
-/// every rustflag already in effect for `project_root`.
-pub fn apply(cmd: &mut Command, project_root: &Path, engine_root: &Path, triple: &str) {
-    let encoded = encoded_rustflags(project_root, engine_root, triple);
-    cmd.env("CARGO_ENCODED_RUSTFLAGS", encoded)
-        .env_remove("RUSTFLAGS");
+/// How [`apply`] hands remap flags to `cargo`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RustflagsMode {
+    /// Set `CARGO_ENCODED_RUSTFLAGS` and unset `RUSTFLAGS`.
+    EncodedEnv(String),
+    /// Append `--config <spec>` to the `cargo` command line.
+    CargoConfig(String),
 }
 
-/// The `CARGO_ENCODED_RUSTFLAGS` string for `(project_root, engine_root, triple)`.
-fn encoded_rustflags(project_root: &Path, engine_root: &Path, triple: &str) -> String {
+/// Apply path remapping for a packaged / release build on `triple`, keeping
+/// every rustflag already in effect for `project_root`.
+pub fn apply(
+    cmd: &mut Command,
+    project_root: &Path,
+    engine_root: &Path,
+    target_dir: Option<&Path>,
+    triple: &str,
+) -> Result<(), String> {
     let env = |k: &str| std::env::var_os(k);
     let sys = sysroot();
-    let mut flags = existing_rustflags(project_root, triple, &env);
-    let prefixes = prefixes_from(project_root, engine_root, sys.as_deref(), &env, true);
-    flags.extend(prefixes.iter().map(Prefix::flag));
-    encode(&flags)
+    let prefixes = prefixes_from(
+        project_root,
+        engine_root,
+        target_dir,
+        sys.as_deref(),
+        &env,
+        true,
+    );
+    let remap_flags: Vec<String> = prefixes.iter().map(Prefix::flag).collect();
+    let mode = plan_mode(project_root, triple, &remap_flags, &env, &|| {
+        rustc_cfg_facts(triple)
+    })?;
+    match mode {
+        RustflagsMode::EncodedEnv(encoded) => {
+            cmd.env("CARGO_ENCODED_RUSTFLAGS", encoded)
+                .env_remove("RUSTFLAGS");
+        }
+        RustflagsMode::CargoConfig(spec) => {
+            cmd.args(["--config", &spec]);
+        }
+    }
+    Ok(())
+}
+
+/// Decide how to pass `remap_flags` to Cargo without losing or reordering any
+/// flag configured in the environment or `.cargo/config[.toml]`.
+pub(crate) fn plan_mode(
+    cwd: &Path,
+    triple: &str,
+    remap_flags: &[String],
+    env: &dyn Fn(&str) -> Option<OsString>,
+    cfg_facts: &dyn Fn() -> CfgFacts,
+) -> Result<RustflagsMode, String> {
+    // 1. Environment `CARGO_ENCODED_RUSTFLAGS` overrides all config files.
+    if let Some(encoded) = env("CARGO_ENCODED_RUSTFLAGS") {
+        let s = encoded.to_string_lossy();
+        let mut flags: Vec<String> = if s.is_empty() {
+            Vec::new()
+        } else {
+            s.split(SEP).map(String::from).collect()
+        };
+        flags.extend(remap_flags.iter().cloned());
+        return Ok(RustflagsMode::EncodedEnv(encode(&flags)));
+    }
+    // 2. Environment `RUSTFLAGS` overrides all config files.
+    if let Some(raw) = env("RUSTFLAGS") {
+        let mut flags: Vec<String> = raw
+            .to_string_lossy()
+            .split_whitespace()
+            .map(String::from)
+            .collect();
+        flags.extend(remap_flags.iter().cloned());
+        return Ok(RustflagsMode::EncodedEnv(encode(&flags)));
+    }
+
+    // 3. No `RUSTFLAGS` / `CARGO_ENCODED_RUSTFLAGS` in env: let Cargo merge
+    //    config files itself via `--config`. Only inspect config files to see
+    //    whether `[build] rustflags` is the active source (so our `--config`
+    //    does not shadow it) or whether a string table would clash.
+    let files = cargo_config_files(cwd, env);
+    let mut has_build_nonempty = false;
+    let mut build_string_file: Option<PathBuf> = None;
+    let mut remap_cfg_string_file: Option<PathBuf> = None;
+    let mut target_entries: Vec<(String, bool)> = Vec::new(); // (spec, non_empty)
+
+    for file in &files {
+        let Ok(text) = std::fs::read_to_string(file) else {
+            continue;
+        };
+        let Ok(doc) = text.parse::<toml::Table>() else {
+            continue;
+        };
+        if let Some(rf) = doc.get("build").and_then(|b| b.get("rustflags")) {
+            match rf {
+                toml::Value::String(s) if s.split_whitespace().next().is_some() => {
+                    has_build_nonempty = true;
+                    build_string_file = Some(file.clone());
+                }
+                toml::Value::Array(arr) if !arr.is_empty() => {
+                    has_build_nonempty = true;
+                }
+                _ => {}
+            }
+        }
+        if let Some(targets) = doc.get("target").and_then(toml::Value::as_table) {
+            for (spec, table) in targets {
+                if let Some(rf) = table.get("rustflags") {
+                    let non_empty = match rf {
+                        toml::Value::String(s) => s.split_whitespace().next().is_some(),
+                        toml::Value::Array(arr) => !arr.is_empty(),
+                        _ => false,
+                    };
+                    if spec == REMAP_CFG_KEY && matches!(rf, toml::Value::String(_)) {
+                        remap_cfg_string_file = Some(file.clone());
+                    }
+                    if non_empty {
+                        target_entries.push((spec.clone(), true));
+                    }
+                }
+            }
+        }
+    }
+
+    let target_env = format!(
+        "CARGO_TARGET_{}_RUSTFLAGS",
+        triple
+            .chars()
+            .map(|c| match c {
+                '-' | '.' => '_',
+                c => c.to_ascii_uppercase(),
+            })
+            .collect::<String>()
+    );
+    let has_target_env =
+        env(&target_env).is_some_and(|v| v.to_string_lossy().split_whitespace().next().is_some());
+    let has_build_env = env("CARGO_BUILD_RUSTFLAGS")
+        .is_some_and(|v| v.to_string_lossy().split_whitespace().next().is_some());
+    if has_build_env {
+        has_build_nonempty = true;
+    }
+
+    // Check if any active target-specific rustflags overrides `[build] rustflags`.
+    let has_active_target = if has_target_env {
+        true
+    } else if has_build_nonempty && !target_entries.is_empty() {
+        let mut facts_cache: Option<CfgFacts> = None;
+        target_entries.iter().any(|(spec, _)| {
+            if spec == triple {
+                return true;
+            }
+            if spec.starts_with("cfg(") {
+                let facts = facts_cache.get_or_insert_with(cfg_facts);
+                return facts.matches(spec);
+            }
+            false
+        })
+    } else {
+        false
+    };
+
+    if has_build_nonempty && !has_active_target {
+        if let Some(file) = build_string_file {
+            return Err(format!(
+                "{}: `[build] rustflags` is a string, so Cargo cannot merge `--remap-path-prefix` \
+                 into it without dropping your flags; write `rustflags = [...]` as an array instead",
+                file.display()
+            ));
+        }
+        return Ok(RustflagsMode::CargoConfig(format!(
+            "build.rustflags={}",
+            toml_array(remap_flags)
+        )));
+    }
+
+    if let Some(file) = remap_cfg_string_file {
+        return Err(format!(
+            "{}: `[target.'{REMAP_CFG_KEY}'] rustflags` is a string, so Cargo cannot merge \
+             `--remap-path-prefix` into it; write `rustflags = [...]` as an array instead",
+            file.display()
+        ));
+    }
+
+    Ok(RustflagsMode::CargoConfig(format!(
+        "target.\"{REMAP_CFG_KEY}\".rustflags={}",
+        toml_array(remap_flags)
+    )))
+}
+
+fn toml_array(items: &[String]) -> String {
+    let mut out = String::from("[");
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&toml::Value::String(item.clone()).to_string());
+    }
+    out.push(']');
+    out
 }
 
 /// Join rustflags with Cargo's `\x1f` separator.
@@ -119,12 +318,14 @@ fn join_path_str(base: &str, child: &str) -> String {
     format!("{base}{sep}{child}")
 }
 
-/// Collect `--remap-path-prefix` rules for cargo, rustup, the toolchain
-/// sysroot, the engine and the project, ordered shortest-first so rustc's
-/// last-match-wins rule picks the most specific prefix.
+/// Collect `--remap-path-prefix` rules for home, cargo, rustup, toolchain
+/// sysroot, `CARGO_TARGET_DIR` / `target_dir`, engine and project, ordered
+/// shortest-first so rustc's last-match-wins rule picks the most specific
+/// prefix.
 pub(crate) fn prefixes_from(
     project_root: &Path,
     engine_root: &Path,
+    target_dir: Option<&Path>,
     sysroot: Option<&Path>,
     env: &dyn Fn(&str) -> Option<OsString>,
     canonicalize: bool,
@@ -177,11 +378,20 @@ pub(crate) fn prefixes_from(
         insert(&sys.to_string_lossy(), "rustc");
     }
 
-    // 5. Engine checkout (when outside the project, or overwritten by `.`
+    // 5. Target dir (`CARGO_TARGET_DIR` and the build's target_dir, for
+    //    generated files under `OUT_DIR` when outside home/project).
+    if let Some(td) = get("CARGO_TARGET_DIR") {
+        insert(&td, "target");
+    }
+    if let Some(td) = target_dir {
+        insert(&td.to_string_lossy(), "target");
+    }
+
+    // 6. Engine checkout (when outside the project, or overwritten by `.`
     //    below when equal).
     insert(&engine_root.to_string_lossy(), "trino");
 
-    // 6. Project root (most specific: wins if equal to engine root).
+    // 7. Project root (most specific: wins if equal to engine root).
     insert(&project_root.to_string_lossy(), ".");
 
     let mut out: Vec<Prefix> = map
@@ -194,112 +404,101 @@ pub(crate) fn prefixes_from(
     out
 }
 
-/// Resolve the rustflags Cargo would pass for `(cwd, triple)` according to
-/// Cargo's configuration precedence:
-/// 1. `CARGO_ENCODED_RUSTFLAGS`
-/// 2. `RUSTFLAGS`
-/// 3. `target.<triple>.rustflags` + matching `target.<cfg>.rustflags` from
-///    `$CARGO_HOME/config[.toml]` and ancestor `.cargo/config[.toml]` files,
-///    plus `CARGO_TARGET_<TRIPLE>_RUSTFLAGS`
-/// 4. `build.rustflags` from the same config files + `CARGO_BUILD_RUSTFLAGS`
-///    (only when no target-specific rustflags were configured).
-pub(crate) fn existing_rustflags(
-    cwd: &Path,
-    triple: &str,
+/// Scan a packaged executable or release `trino.wasm` for build-machine paths
+/// (home, cargo, rustup, project, engine, target dir). Fails with the list of
+/// leaked paths and the one-line `pc/src/main.rs` migration fix.
+pub fn audit_binary_paths(
+    binary: &Path,
+    project_root: &Path,
+    engine_root: &Path,
+    target_dir: Option<&Path>,
+) -> Result<(), String> {
+    let env = |k: &str| std::env::var_os(k);
+    audit_binary_paths_with(binary, project_root, engine_root, target_dir, &env)
+}
+
+pub(crate) fn audit_binary_paths_with(
+    binary: &Path,
+    project_root: &Path,
+    engine_root: &Path,
+    target_dir: Option<&Path>,
     env: &dyn Fn(&str) -> Option<OsString>,
-) -> Vec<String> {
-    if let Some(encoded) = env("CARGO_ENCODED_RUSTFLAGS") {
-        let s = encoded.to_string_lossy();
-        if s.is_empty() {
-            return Vec::new();
-        }
-        return s.split(SEP).map(String::from).collect();
-    }
-    if let Some(raw) = env("RUSTFLAGS") {
-        return raw
-            .to_string_lossy()
-            .split_whitespace()
-            .map(String::from)
-            .collect();
-    }
-
-    let files = cargo_config_files(cwd, env);
-    let mut target_flags = Vec::new();
-    let mut has_target_flags = false;
-    let mut build_flags = Vec::new();
-
-    for file in files {
-        let Ok(text) = std::fs::read_to_string(&file) else {
-            continue;
+) -> Result<(), String> {
+    let bytes = std::fs::read(binary).map_err(|e| format!("{}: {e}", binary.display()))?;
+    let mut needles: BTreeMap<String, &'static str> = BTreeMap::new();
+    let mut add = |raw: &str, label: &'static str| {
+        let Some(norm) = normalize_prefix(raw) else {
+            return;
         };
-        let Ok(doc) = text.parse::<toml::Table>() else {
-            continue;
-        };
-        if let Some(targets) = doc.get("target").and_then(toml::Value::as_table) {
-            // Matching `cfg(...)` tables first, then the exact triple so
-            // triple-specific flags win when two flags override each other.
-            for (spec, table) in targets {
-                if spec.starts_with("cfg(")
-                    && cfg_matches(spec, triple)
-                    && let Some(rf) = table.get("rustflags")
-                {
-                    has_target_flags = true;
-                    push_rustflags_value(rf, &mut target_flags);
-                }
-            }
-            if let Some(rf) = targets.get(triple).and_then(|t| t.get("rustflags")) {
-                has_target_flags = true;
-                push_rustflags_value(rf, &mut target_flags);
+        if norm.len() >= 4 {
+            needles.entry(norm.clone()).or_insert(label);
+            if norm.contains('\\') {
+                let fwd = norm.replace('\\', "/");
+                needles.entry(fwd).or_insert(label);
             }
         }
-        if let Some(rf) = doc.get("build").and_then(|b| b.get("rustflags")) {
-            push_rustflags_value(rf, &mut build_flags);
+        if let Ok(canon) = std::fs::canonicalize(&norm)
+            && let Some(canon) = normalize_prefix(&canon.to_string_lossy())
+            && canon.len() >= 4
+        {
+            needles.entry(canon.clone()).or_insert(label);
+            if canon.contains('\\') {
+                needles.entry(canon.replace('\\', "/")).or_insert(label);
+            }
+        }
+    };
+
+    let get = |k: &str| {
+        env(k)
+            .map(|v| v.to_string_lossy().into_owned())
+            .filter(|v| !v.is_empty())
+    };
+    if let Some(h) = get("HOME") {
+        add(&h, "home");
+    }
+    if let Some(u) = get("USERPROFILE") {
+        add(&u, "home");
+    }
+    if let Some(c) = get("CARGO_HOME") {
+        add(&c, "cargo");
+    }
+    if let Some(r) = get("RUSTUP_HOME") {
+        add(&r, "rustup");
+    }
+    add(&project_root.to_string_lossy(), "project");
+    add(&engine_root.to_string_lossy(), "engine");
+    if let Some(td) = get("CARGO_TARGET_DIR") {
+        add(&td, "target_dir");
+    }
+    if let Some(td) = target_dir {
+        add(&td.to_string_lossy(), "target_dir");
+    }
+
+    let mut leaked = Vec::new();
+    for (needle, label) in &needles {
+        let b = needle.as_bytes();
+        if bytes.windows(b.len()).any(|w| w == b) {
+            leaked.push(format!("  - {label}: `{needle}`"));
         }
     }
-
-    let target_env = format!(
-        "CARGO_TARGET_{}_RUSTFLAGS",
-        triple
-            .chars()
-            .map(|c| match c {
-                '-' | '.' => '_',
-                c => c.to_ascii_uppercase(),
-            })
-            .collect::<String>()
-    );
-    if let Some(raw) = env(&target_env) {
-        has_target_flags = true;
-        target_flags.extend(raw.to_string_lossy().split_whitespace().map(String::from));
+    if leaked.is_empty() {
+        return Ok(());
     }
-
-    if has_target_flags {
-        return target_flags;
-    }
-
-    if let Some(raw) = env("CARGO_BUILD_RUSTFLAGS") {
-        build_flags.extend(raw.to_string_lossy().split_whitespace().map(String::from));
-    }
-    build_flags
+    Err(format!(
+        "packaged binary `{}` still contains build-machine path(s):\n{}\n\
+         In an existing PC host (`pc/src/main.rs`), replace:\n  \
+           let root = std::path::Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"..\");\n\
+         with:\n  \
+           let root = trino_runner_pc::project_root!();\n\
+         Also check any crate embedding `env!(\"CARGO_MANIFEST_DIR\")` or `env!(\"OUT_DIR\")` at runtime.",
+        binary.display(),
+        leaked.join("\n")
+    ))
 }
 
-fn push_rustflags_value(val: &toml::Value, out: &mut Vec<String>) {
-    match val {
-        toml::Value::Array(arr) => {
-            for item in arr {
-                if let Some(s) = item.as_str() {
-                    out.push(s.to_string());
-                }
-            }
-        }
-        toml::Value::String(s) => {
-            out.extend(s.split_whitespace().map(String::from));
-        }
-        _ => {}
-    }
-}
-
-/// Config files Cargo reads for `cwd`, ordered lowest-precedence first
-/// (`$CARGO_HOME`, then root-to-`cwd` `.cargo` directories), deduplicated.
+/// Config files Cargo reads for `cwd` (following `include = [...]` and
+/// preferring legacy `.cargo/config` over `.cargo/config.toml` in the same
+/// folder, matching Cargo's exact order), lowest-precedence first.
 fn cargo_config_files(cwd: &Path, env: &dyn Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     let cargo_home = env("CARGO_HOME")
@@ -319,110 +518,132 @@ fn cargo_config_files(cwd: &Path, env: &dyn Fn(&str) -> Option<OsString>) -> Vec
     ancestors.reverse();
     dirs.extend(ancestors);
 
-    let mut seen: BTreeSet<PathBuf> = BTreeSet::new();
-    let mut files = Vec::new();
+    let mut seen_dirs: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut seen_files: BTreeSet<PathBuf> = BTreeSet::new();
+    let mut out = Vec::new();
     for dir in dirs {
         let key = std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone());
-        if !seen.insert(key) {
+        if !seen_dirs.insert(key) {
             continue;
         }
-        let toml_path = dir.join("config.toml");
-        if toml_path.is_file() {
-            files.push(toml_path);
+        // Cargo prefers legacy `config` over `config.toml` when both exist.
+        let legacy = dir.join("config");
+        let modern = dir.join("config.toml");
+        let chosen = if legacy.is_file() {
+            Some(legacy)
+        } else if modern.is_file() {
+            Some(modern)
         } else {
-            let legacy = dir.join("config");
-            if legacy.is_file() {
-                files.push(legacy);
+            None
+        };
+        if let Some(file) = chosen {
+            collect_with_includes(&file, &mut seen_files, &mut out);
+        }
+    }
+    out
+}
+
+/// Recursively load `include`d config files before `file` (Cargo evaluates
+/// included files at lower precedence than the including file).
+fn collect_with_includes(file: &Path, seen: &mut BTreeSet<PathBuf>, out: &mut Vec<PathBuf>) {
+    let key = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    if !seen.insert(key) {
+        return;
+    }
+    if let Ok(text) = std::fs::read_to_string(file)
+        && let Ok(doc) = text.parse::<toml::Table>()
+        && let Some(inc) = doc.get("include").and_then(toml::Value::as_array)
+        && let Some(parent) = file.parent()
+    {
+        for item in inc {
+            let rel = match item {
+                toml::Value::String(s) => Some(s.as_str()),
+                toml::Value::Table(t) => t.get("path").and_then(toml::Value::as_str),
+                _ => None,
+            };
+            if let Some(rel) = rel {
+                let target = parent.join(rel);
+                if target.is_file() {
+                    collect_with_includes(&target, seen, out);
+                }
             }
         }
     }
-    files
+    out.push(file.to_path_buf());
 }
 
-/// Evaluate a Cargo `[target.'cfg(...)']` expression against a target triple.
-fn cfg_matches(spec: &str, triple: &str) -> bool {
-    let Some(inner) = spec
-        .trim()
-        .strip_prefix("cfg(")
-        .and_then(|s| s.strip_suffix(')'))
-    else {
-        return false;
-    };
-    let facts = TargetFacts::from_triple(triple);
-    eval_cfg(inner.trim(), &facts)
+/// Exact `cfg` predicates reported by `rustc --print cfg --target <triple>`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct CfgFacts {
+    flags: BTreeSet<String>,
+    kvs: BTreeSet<(String, String)>,
 }
 
-struct TargetFacts<'a> {
-    arch: &'a str,
-    os: &'a str,
-    env: &'a str,
-    family: &'a str,
-}
-
-impl<'a> TargetFacts<'a> {
-    fn from_triple(triple: &'a str) -> TargetFacts<'a> {
-        let parts: Vec<&str> = triple.split('-').collect();
-        let raw_arch = parts.first().copied().unwrap_or("");
-        let arch = match raw_arch {
-            "i386" | "i586" | "i686" => "x86",
-            a if a.starts_with("arm") && !a.starts_with("arm64") => "arm",
-            a if a.starts_with("aarch64") || a == "arm64" => "aarch64",
-            a => a,
-        };
-        let raw_os = parts.get(2).copied().unwrap_or("");
-        let os = match raw_os {
-            "darwin" => "macos",
-            o => o,
-        };
-        let env = parts.get(3).copied().unwrap_or("");
-        let family = if arch == "wasm32" || arch == "wasm64" {
-            "wasm"
-        } else if os == "windows" {
-            "windows"
-        } else if matches!(
-            os,
-            "linux" | "macos" | "ios" | "freebsd" | "netbsd" | "openbsd" | "android"
-        ) {
-            "unix"
-        } else {
-            ""
-        };
-        TargetFacts {
-            arch,
-            os,
-            env,
-            family,
+impl CfgFacts {
+    pub(crate) fn parse(stdout: &str) -> CfgFacts {
+        let mut facts = CfgFacts::default();
+        for line in stdout.lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            if let Some((k, v)) = line.split_once('=') {
+                facts
+                    .kvs
+                    .insert((k.trim().to_string(), v.trim().trim_matches('"').to_string()));
+            } else {
+                facts.flags.insert(line.to_string());
+            }
         }
+        facts
+    }
+
+    pub(crate) fn matches(&self, spec: &str) -> bool {
+        let Some(inner) = spec
+            .trim()
+            .strip_prefix("cfg(")
+            .and_then(|s| s.strip_suffix(')'))
+        else {
+            return false;
+        };
+        self.eval(inner.trim())
+    }
+
+    fn eval(&self, expr: &str) -> bool {
+        let e = expr.trim();
+        if e == "true" {
+            return true;
+        }
+        if e == "false" {
+            return false;
+        }
+        if let Some(rest) = e.strip_prefix("all(").and_then(|s| s.strip_suffix(')')) {
+            return split_cfg_args(rest).into_iter().all(|a| self.eval(a));
+        }
+        if let Some(rest) = e.strip_prefix("any(").and_then(|s| s.strip_suffix(')')) {
+            return split_cfg_args(rest).into_iter().any(|a| self.eval(a));
+        }
+        if let Some(rest) = e.strip_prefix("not(").and_then(|s| s.strip_suffix(')')) {
+            return !self.eval(rest);
+        }
+        if let Some((k, v)) = e.split_once('=') {
+            return self
+                .kvs
+                .contains(&(k.trim().to_string(), v.trim().trim_matches('"').to_string()));
+        }
+        self.flags.contains(e)
     }
 }
 
-fn eval_cfg(expr: &str, facts: &TargetFacts<'_>) -> bool {
-    let e = expr.trim();
-    if let Some(rest) = e.strip_prefix("all(").and_then(|s| s.strip_suffix(')')) {
-        return split_cfg_args(rest).into_iter().all(|a| eval_cfg(a, facts));
-    }
-    if let Some(rest) = e.strip_prefix("any(").and_then(|s| s.strip_suffix(')')) {
-        return split_cfg_args(rest).into_iter().any(|a| eval_cfg(a, facts));
-    }
-    if let Some(rest) = e.strip_prefix("not(").and_then(|s| s.strip_suffix(')')) {
-        return !eval_cfg(rest, facts);
-    }
-    if let Some((k, v)) = e.split_once('=') {
-        let k = k.trim();
-        let v = v.trim().trim_matches('"');
-        return match k {
-            "target_arch" => facts.arch == v,
-            "target_os" => facts.os == v,
-            "target_env" => facts.env == v,
-            "target_family" => facts.family == v,
-            _ => false,
-        };
-    }
-    match e {
-        "unix" => facts.family == "unix",
-        "windows" => facts.family == "windows",
-        "wasm" => facts.family == "wasm",
-        _ => false,
+/// Query `rustc --print cfg --target <triple>`.
+fn rustc_cfg_facts(triple: &str) -> CfgFacts {
+    let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
+    let out = Command::new(rustc)
+        .args(["--print", "cfg", "--target", triple])
+        .output();
+    match out {
+        Ok(o) if o.status.success() => CfgFacts::parse(&String::from_utf8_lossy(&o.stdout)),
+        _ => CfgFacts::default(),
     }
 }
 
@@ -467,15 +688,17 @@ mod tests {
     }
 
     #[test]
-    fn prefixes_cover_cargo_rustup_sysroot_engine_and_project_ordered_shortest_first() {
+    fn prefixes_cover_home_cargo_rustup_sysroot_target_engine_and_project_ordered_shortest_first() {
         let env = env_of(&[
             ("HOME", "/home/alice"),
             ("CARGO_HOME", "/home/alice/.cargo"),
             ("RUSTUP_HOME", "/home/alice/.rustup"),
+            ("CARGO_TARGET_DIR", "/var/tmp/trino-out"),
         ]);
         let prefixes = prefixes_from(
             Path::new("/home/alice/my games/cool game"),
             Path::new("/home/alice/trino"),
+            Some(Path::new("/var/tmp/trino-out")),
             Some(Path::new(
                 "/home/alice/.rustup/toolchains/stable-x86_64-unknown-linux-gnu",
             )),
@@ -491,14 +714,20 @@ mod tests {
         assert_eq!(find("/home/alice"), Some("home"));
         assert_eq!(find("/home/alice/.cargo"), Some("cargo"));
         assert_eq!(find("/home/alice/.rustup"), Some("rustup"));
+        assert_eq!(find("/var/tmp/trino-out"), Some("target"));
         assert_eq!(
             find("/home/alice/.rustup/toolchains/stable-x86_64-unknown-linux-gnu"),
             Some("rustc")
         );
         assert_eq!(find("/home/alice/trino"), Some("trino"));
         assert_eq!(find("/home/alice/my games/cool game"), Some("."));
-        // Spaces survive intact in CARGO_ENCODED_RUSTFLAGS (unit-separator delimited).
+        // Spaces survive intact in both TOML array and CARGO_ENCODED_RUSTFLAGS.
         let flags: Vec<String> = prefixes.iter().map(Prefix::flag).collect();
+        let arr = toml_array(&flags);
+        assert!(
+            arr.contains("\"--remap-path-prefix=/home/alice/my games/cool game=.\""),
+            "{arr}"
+        );
         let encoded = encode(&flags);
         assert!(
             encoded
@@ -514,6 +743,7 @@ mod tests {
         let prefixes = prefixes_from(
             Path::new(r"C:\Users\Jane Doe\My Projects\Space Game\"),
             Path::new(r"D:\Work\Trino Engine"),
+            Some(Path::new(r"E:\Build Cache\target")),
             Some(Path::new(
                 r"\\?\C:\Users\Jane Doe\.rustup\toolchains\stable-x86_64-pc-windows-msvc",
             )),
@@ -524,12 +754,23 @@ mod tests {
         assert_eq!(find(r"C:\Users\Jane Doe"), Some("home"));
         assert_eq!(find(r"C:\Users\Jane Doe\.cargo"), Some("cargo"));
         assert_eq!(find(r"C:\Users\Jane Doe\.rustup"), Some("rustup"));
+        assert_eq!(find(r"E:\Build Cache\target"), Some("target"));
         assert_eq!(
             find(r"C:\Users\Jane Doe\.rustup\toolchains\stable-x86_64-pc-windows-msvc"),
             Some("rustc")
         );
         assert_eq!(find(r"D:\Work\Trino Engine"), Some("trino"));
         assert_eq!(find(r"C:\Users\Jane Doe\My Projects\Space Game"), Some("."));
+        // TOML array escapes Windows backslashes cleanly.
+        let flags: Vec<String> = prefixes.iter().map(Prefix::flag).collect();
+        let parsed: toml::Table = format!("rf = {}", toml_array(&flags)).parse().unwrap();
+        let list: Vec<&str> = parsed["rf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert!(list.contains(&r"--remap-path-prefix=C:\Users\Jane Doe\My Projects\Space Game=."));
     }
 
     #[test]
@@ -538,6 +779,7 @@ mod tests {
         let prefixes = prefixes_from(
             Path::new("/home/dev/trino"),
             Path::new("/home/dev/trino"),
+            None,
             None,
             &env,
             false,
@@ -550,120 +792,574 @@ mod tests {
         assert_eq!(matches[0].to, ".");
     }
 
+    #[cfg(unix)]
     #[test]
-    fn existing_rustflags_preserves_target_and_cfg_and_build_config_and_env() {
+    fn canonicalize_remaps_both_symlink_and_real_target_paths() {
+        use std::os::unix::fs::symlink;
         let tmp = tempfile::tempdir().unwrap();
-        let proj = tmp.path().join("proj");
-        let cargo_home = tmp.path().join("cargo-home");
-        std::fs::create_dir_all(proj.join(".cargo")).unwrap();
-        std::fs::create_dir_all(&cargo_home).unwrap();
-        std::fs::write(
-            cargo_home.join("config.toml"),
-            r#"
-[build]
-rustflags = ["--cfg=global_build"]
-[target.wasm32-unknown-unknown]
-rustflags = ["--cfg=from_cargo_home"]
-"#,
-        )
-        .unwrap();
-        std::fs::write(
-            proj.join(".cargo/config.toml"),
-            r#"
-[target.wasm32-unknown-unknown]
-rustflags = ["--cfg", "getrandom_backend=\"wasm_js\""]
-[target.'cfg(target_arch = "wasm32")']
-rustflags = "-C target-feature=+simd128"
-[target.x86_64-unknown-linux-gnu]
-rustflags = ["--cfg=linux_only"]
-"#,
-        )
-        .unwrap();
-        let ch = cargo_home.to_string_lossy().into_owned();
-        let env = env_of(&[("CARGO_HOME", &ch)]);
-
-        // wasm32 merges cargo_home + project matching cfg + project exact triple,
-        // and does NOT take linux or build.rustflags.
-        let wasm = existing_rustflags(&proj, "wasm32-unknown-unknown", &env);
-        assert_eq!(
-            wasm,
-            [
-                "--cfg=from_cargo_home",
-                "-C",
-                "target-feature=+simd128",
-                "--cfg",
-                "getrandom_backend=\"wasm_js\"",
-            ]
+        let real = tmp.path().join("real-project");
+        let link = tmp.path().join("link-project");
+        std::fs::create_dir_all(&real).unwrap();
+        symlink(&real, &link).unwrap();
+        let env = env_of(&[]);
+        let prefixes = prefixes_from(&link, &real, None, None, &env, true);
+        let link_str = link.to_string_lossy().into_owned();
+        let real_canon = real.canonicalize().unwrap().to_string_lossy().into_owned();
+        assert!(
+            prefixes.iter().any(|p| p.from == link_str && p.to == "."),
+            "symlink path missing: {prefixes:?}"
         );
-
-        // A triple with no target.<triple> falls back to build.rustflags.
-        let mac = existing_rustflags(&proj, "aarch64-apple-darwin", &env);
-        assert_eq!(mac, ["--cfg=global_build"]);
-
-        // CARGO_TARGET_<TRIPLE>_RUSTFLAGS appends to target config.
-        let env_target = env_of(&[
-            ("CARGO_HOME", &ch),
-            (
-                "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS",
-                "-C opt-level=z",
-            ),
-        ]);
-        let wasm_env = existing_rustflags(&proj, "wasm32-unknown-unknown", &env_target);
-        assert!(wasm_env.contains(&"--cfg=from_cargo_home".to_string()));
-        assert!(wasm_env.ends_with(&["-C".to_string(), "opt-level=z".to_string()]));
-
-        // RUSTFLAGS env overrides config (matching Cargo).
-        let env_rf = env_of(&[
-            ("CARGO_HOME", &ch),
-            ("RUSTFLAGS", "--cfg=from_env -D warnings"),
-        ]);
-        assert_eq!(
-            existing_rustflags(&proj, "wasm32-unknown-unknown", &env_rf),
-            ["--cfg=from_env", "-D", "warnings"]
-        );
-
-        // CARGO_ENCODED_RUSTFLAGS overrides RUSTFLAGS and preserves spaces.
-        let env_enc = env_of(&[
-            ("CARGO_HOME", &ch),
-            ("RUSTFLAGS", "--cfg=ignored"),
-            (
-                "CARGO_ENCODED_RUSTFLAGS",
-                "--cfg=enc\x1f-L\x1f/path with space",
-            ),
-        ]);
-        assert_eq!(
-            existing_rustflags(&proj, "wasm32-unknown-unknown", &env_enc),
-            ["--cfg=enc", "-L", "/path with space"]
+        assert!(
+            prefixes.iter().any(|p| p.from == real_canon && p.to == "."),
+            "canonical path missing: {prefixes:?}"
         );
     }
 
     #[test]
-    fn cfg_matcher_handles_compound_expressions() {
-        assert!(cfg_matches(
-            r#"cfg(target_arch = "wasm32")"#,
-            "wasm32-unknown-unknown"
-        ));
-        assert!(!cfg_matches(
-            r#"cfg(target_arch = "wasm32")"#,
-            "x86_64-unknown-linux-gnu"
-        ));
-        assert!(cfg_matches(
-            r#"cfg(all(target_os = "linux", target_env = "gnu"))"#,
-            "x86_64-unknown-linux-gnu"
-        ));
-        assert!(!cfg_matches(
-            r#"cfg(all(target_os = "linux", target_env = "musl"))"#,
-            "x86_64-unknown-linux-gnu"
-        ));
-        assert!(cfg_matches(
-            r#"cfg(any(windows, target_family = "wasm"))"#,
-            "wasm32-unknown-unknown"
-        ));
-        assert!(cfg_matches(
-            r#"cfg(any(windows, target_family = "wasm"))"#,
-            "x86_64-pc-windows-msvc"
-        ));
-        assert!(cfg_matches(r#"cfg(not(windows))"#, "aarch64-apple-darwin"));
-        assert!(cfg_matches(r#"cfg(unix)"#, "aarch64-apple-darwin"));
+    fn audit_binary_paths_detects_leaks_and_prints_migration_fix() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("game");
+        let env = env_of(&[
+            ("HOME", "/home/builder"),
+            ("CARGO_TARGET_DIR", "/var/tmp/custom-target"),
+        ]);
+        std::fs::write(&bin, b"clean binary payload").unwrap();
+        audit_binary_paths_with(
+            &bin,
+            Path::new("/home/builder/my-game"),
+            Path::new("/home/builder/trino"),
+            Some(Path::new("/var/tmp/custom-target")),
+            &env,
+        )
+        .unwrap();
+
+        // Leaking an existing project's CARGO_MANIFEST_DIR fails with the exact fix.
+        std::fs::write(&bin, b"prefix /home/builder/my-game/pc suffix").unwrap();
+        let err = audit_binary_paths_with(
+            &bin,
+            Path::new("/home/builder/my-game"),
+            Path::new("/home/builder/trino"),
+            Some(Path::new("/var/tmp/custom-target")),
+            &env,
+        )
+        .unwrap_err();
+        assert!(err.contains("/home/builder/my-game"), "{err}");
+        assert!(err.contains("trino_runner_pc::project_root!()"), "{err}");
+
+        // Leaking an external CARGO_TARGET_DIR is also caught.
+        std::fs::write(&bin, b"gen /var/tmp/custom-target/out/gen.rs").unwrap();
+        let err = audit_binary_paths_with(
+            &bin,
+            Path::new("/home/builder/my-game"),
+            Path::new("/home/builder/trino"),
+            Some(Path::new("/var/tmp/custom-target")),
+            &env,
+        )
+        .unwrap_err();
+        assert!(err.contains("/var/tmp/custom-target"), "{err}");
+    }
+
+    #[test]
+    fn plan_mode_stops_loudly_on_unmergeable_string_build_rustflags() {
+        let tmp = tempfile::tempdir().unwrap();
+        let proj = tmp.path().join("proj");
+        std::fs::create_dir_all(proj.join(".cargo")).unwrap();
+        std::fs::write(
+            proj.join(".cargo/config.toml"),
+            "[build]\nrustflags = \"--cfg=from_string\"\n",
+        )
+        .unwrap();
+        let ch = tmp.path().join("empty-cargo-home");
+        std::fs::create_dir_all(&ch).unwrap();
+        let ch_str = ch.to_string_lossy().into_owned();
+        let env = env_of(&[("CARGO_HOME", &ch_str)]);
+        let err = plan_mode(
+            &proj,
+            &host_triple(),
+            &["--remap-path-prefix=/a=/b".into()],
+            &env,
+            &CfgFacts::default,
+        )
+        .unwrap_err();
+        assert!(
+            err.contains("[build] rustflags") && err.contains("array"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn cfg_facts_matches_rustc_output_including_true_not_vendor_and_debug_assertions() {
+        let host = host_triple();
+        let facts = rustc_cfg_facts(&host);
+        assert!(facts.matches("cfg(true)"));
+        assert!(!facts.matches("cfg(false)"));
+        assert!(facts.matches("cfg(all())"));
+        assert!(facts.matches("cfg(not(any()))"));
+        assert!(!facts.matches("cfg(not(debug_assertions))"));
+        if cfg!(unix) {
+            assert!(facts.matches("cfg(unix)"));
+            assert!(!facts.matches("cfg(windows)"));
+        }
+        if cfg!(target_pointer_width = "64") {
+            assert!(facts.matches("cfg(target_pointer_width = \"64\")"));
+        }
+    }
+
+    /// Parse the user-supplied rustflags out of `cargo rustc -v` stderr.
+    fn rustc_user_flags(stderr: &str) -> Vec<String> {
+        let line = stderr
+            .lines()
+            .find(|l| l.contains("Running `") && l.contains("--crate-name probe "))
+            .unwrap_or_else(|| panic!("no `Running` rustc line in:\n{stderr}"));
+        let start = line.find("Running `").unwrap() + "Running `".len();
+        let inner = line[start..].trim_end_matches('`');
+        let tokens = shell_split(inner);
+        // Keep only the test-injected flags (`--cfg=...`, `-C`, `target-cpu=...`,
+        // `--remap-path-prefix=...`) in the exact order rustc received them.
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < tokens.len() {
+            let t = &tokens[i];
+            if t.starts_with("--cfg=p_") || t.starts_with("--remap-path-prefix=") {
+                out.push(t.clone());
+            } else if t == "-C"
+                && let Some(next) = tokens.get(i + 1)
+                && next.starts_with("target-cpu=")
+            {
+                out.push(format!("-C {next}"));
+                i += 1;
+            } else if t.starts_with("-Ctarget-cpu=") {
+                out.push(format!("-C {}", &t[2..]));
+            }
+            i += 1;
+        }
+        out
+    }
+
+    /// Split a Cargo verbose `Running` command respecting single/double quotes.
+    fn shell_split(s: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut cur = String::new();
+        let mut quote: Option<char> = None;
+        for ch in s.chars() {
+            match (quote, ch) {
+                (Some(q), c) if c == q => quote = None,
+                (Some(_), c) => cur.push(c),
+                (None, '\'' | '"') => quote = Some(ch),
+                (None, c) if c.is_ascii_whitespace() => {
+                    if !cur.is_empty() {
+                        out.push(std::mem::take(&mut cur));
+                    }
+                }
+                (None, c) => cur.push(c),
+            }
+        }
+        if !cur.is_empty() {
+            out.push(cur);
+        }
+        out
+    }
+
+    /// Compare 34 real Cargo configuration & environment cases against
+    /// `cargo rustc -v`: every user flag must survive in the exact same
+    /// relative order as plain Cargo, with `--remap-path-prefix` present;
+    /// the unmergeable `[build] rustflags = "..."` string case must stop
+    /// loudly instead of dropping flags.
+    #[test]
+    fn cargo_config_parity_34_cases_match_cargo_rustc_verbose() {
+        let host = host_triple();
+        let host_env_key = format!(
+            "CARGO_TARGET_{}_RUSTFLAGS",
+            host.chars()
+                .map(|c| match c {
+                    '-' | '.' => '_',
+                    c => c.to_ascii_uppercase(),
+                })
+                .collect::<String>()
+        );
+        let facts = rustc_cfg_facts(&host);
+        let os_cfg = if cfg!(windows) { "windows" } else { "unix" };
+        let vendor = facts
+            .kvs
+            .iter()
+            .find(|(k, _)| k == "target_vendor")
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| "unknown".into());
+        let ptr_width = facts
+            .kvs
+            .iter()
+            .find(|(k, _)| k == "target_pointer_width")
+            .map(|(_, v)| v.clone())
+            .unwrap_or_else(|| "64".into());
+
+        struct Case {
+            name: &'static str,
+            files: Vec<(&'static str, String)>,
+            env: Vec<(String, String)>,
+            expect_err: bool,
+        }
+        let c = |name: &'static str,
+                 files: Vec<(&'static str, String)>,
+                 env: Vec<(String, String)>| Case {
+            name,
+            files,
+            env,
+            expect_err: false,
+        };
+
+        let cases: Vec<Case> = vec![
+            // 1. Plain project.
+            c("01 plain", vec![], vec![]),
+            // 2. [target.<host>] array.
+            c(
+                "02 target array",
+                vec![(".cargo/config.toml", format!("[target.{host}]\nrustflags = [\"--cfg=p_t\"]\n"))],
+                vec![],
+            ),
+            // 3. [target.<host>] string.
+            c(
+                "03 target string",
+                vec![(".cargo/config.toml", format!("[target.{host}]\nrustflags = \"--cfg=p_ts\"\n"))],
+                vec![],
+            ),
+            // 4. [target.'cfg(unix|windows)'] array.
+            c(
+                "04 cfg os array",
+                vec![(".cargo/config.toml", format!("[target.'cfg({os_cfg})']\nrustflags = [\"--cfg=p_os\"]\n"))],
+                vec![],
+            ),
+            // 5. [target.'cfg(unix|windows)'] string.
+            c(
+                "05 cfg os string",
+                vec![(".cargo/config.toml", format!("[target.'cfg({os_cfg})']\nrustflags = \"--cfg=p_oss\"\n"))],
+                vec![],
+            ),
+            // 6. [target.<host>] + [target.'cfg(unix|windows)'] arrays (triple before cfg!).
+            c(
+                "06 triple + cfg arrays order",
+                vec![(
+                    ".cargo/config.toml",
+                    format!(
+                        "[target.{host}]\nrustflags = [\"--cfg=p_first\", \"-C\", \"target-cpu=generic\"]\n\
+                         [target.'cfg({os_cfg})']\nrustflags = [\"--cfg=p_second\", \"-C\", \"target-cpu=native\"]\n"
+                    ),
+                )],
+                vec![],
+            ),
+            // 7. [target.<host>] + [target.'cfg(unix|windows)'] strings (triple before cfg!).
+            c(
+                "07 triple + cfg strings order",
+                vec![(
+                    ".cargo/config.toml",
+                    format!(
+                        "[target.{host}]\nrustflags = \"--cfg=p_s1\"\n\
+                         [target.'cfg({os_cfg})']\nrustflags = \"--cfg=p_s2\"\n"
+                    ),
+                )],
+                vec![],
+            ),
+            // 8. [target.<host>] array in parent + child (concatenated).
+            c(
+                "08 target array in parent + child",
+                vec![
+                    ("../.cargo/config.toml", format!("[target.{host}]\nrustflags = [\"--cfg=p_parent\"]\n")),
+                    (".cargo/config.toml", format!("[target.{host}]\nrustflags = [\"--cfg=p_child\"]\n")),
+                ],
+                vec![],
+            ),
+            // 9. [target.<host>] string in parent + child (only closest wins).
+            c(
+                "09 target string in parent + child",
+                vec![
+                    ("../.cargo/config.toml", format!("[target.{host}]\nrustflags = \"--cfg=p_parent\"\n")),
+                    (".cargo/config.toml", format!("[target.{host}]\nrustflags = \"--cfg=p_child\"\n")),
+                ],
+                vec![],
+            ),
+            // 10. include = ["extra.toml"] with target array.
+            c(
+                "10 include target array",
+                vec![
+                    (".cargo/config.toml", "include = [\"extra.toml\"]\n".into()),
+                    (".cargo/extra.toml", format!("[target.{host}]\nrustflags = [\"--cfg=p_inc\"]\n")),
+                ],
+                vec![],
+            ),
+            // 11. include = ["extra.toml"] with target string.
+            c(
+                "11 include target string",
+                vec![
+                    (".cargo/config.toml", "include = [\"extra.toml\"]\n".into()),
+                    (".cargo/extra.toml", format!("[target.{host}]\nrustflags = \"--cfg=p_incs\"\n")),
+                ],
+                vec![],
+            ),
+            // 12. include table with optional = true (present).
+            c(
+                "12 include optional table present",
+                vec![
+                    (".cargo/config.toml", "include = [{ path = \"opt.toml\", optional = true }]\n".into()),
+                    (".cargo/opt.toml", format!("[target.{host}]\nrustflags = [\"--cfg=p_opt\"]\n")),
+                ],
+                vec![],
+            ),
+            // 13. include table with optional = true (missing).
+            c(
+                "13 include optional table missing",
+                vec![(".cargo/config.toml", "include = [{ path = \"missing.toml\", optional = true }]\n".into())],
+                vec![],
+            ),
+            // 14. Both .cargo/config and .cargo/config.toml in same folder (config wins).
+            c(
+                "14 legacy config over config.toml",
+                vec![
+                    (".cargo/config", format!("[target.{host}]\nrustflags = [\"--cfg=p_legacy\"]\n")),
+                    (".cargo/config.toml", format!("[target.{host}]\nrustflags = [\"--cfg=p_modern\"]\n")),
+                ],
+                vec![],
+            ),
+            // 15. cfg(true).
+            c(
+                "15 cfg(true)",
+                vec![(".cargo/config.toml", "[target.'cfg(true)']\nrustflags = [\"--cfg=p_true\"]\n".into())],
+                vec![],
+            ),
+            // 16. cfg(false).
+            c(
+                "16 cfg(false)",
+                vec![(".cargo/config.toml", "[target.'cfg(false)']\nrustflags = [\"--cfg=p_false\"]\n".into())],
+                vec![],
+            ),
+            // 17. cfg(all()).
+            c(
+                "17 cfg(all())",
+                vec![(".cargo/config.toml", "[target.'cfg(all())']\nrustflags = [\"--cfg=p_all\"]\n".into())],
+                vec![],
+            ),
+            // 18. cfg(target_vendor = "<host vendor>").
+            c(
+                "18 cfg(target_vendor)",
+                vec![(".cargo/config.toml", format!("[target.'cfg(target_vendor = \"{vendor}\")']\nrustflags = [\"--cfg=p_vend\"]\n"))],
+                vec![],
+            ),
+            // 19. cfg(not(target_vendor = "<host vendor>")).
+            c(
+                "19 cfg(not(target_vendor))",
+                vec![(".cargo/config.toml", format!("[target.'cfg(not(target_vendor = \"{vendor}\"))']\nrustflags = [\"--cfg=p_nvend\"]\n"))],
+                vec![],
+            ),
+            // 20. cfg(target_pointer_width).
+            c(
+                "20 cfg(target_pointer_width)",
+                vec![(".cargo/config.toml", format!("[target.'cfg(target_pointer_width = \"{ptr_width}\")']\nrustflags = [\"--cfg=p_pw\"]\n"))],
+                vec![],
+            ),
+            // 21. cfg(target_has_atomic = "64").
+            c(
+                "21 cfg(target_has_atomic)",
+                vec![(".cargo/config.toml", "[target.'cfg(target_has_atomic = \"64\")']\nrustflags = [\"--cfg=p_at\"]\n".into())],
+                vec![],
+            ),
+            // 22. cfg(panic = "unwind").
+            c(
+                "22 cfg(panic)",
+                vec![(".cargo/config.toml", "[target.'cfg(panic = \"unwind\")']\nrustflags = [\"--cfg=p_pan\"]\n".into())],
+                vec![],
+            ),
+            // 23. cfg(not(debug_assertions)) must NOT apply.
+            c(
+                "23 cfg(not(debug_assertions))",
+                vec![(".cargo/config.toml", "[target.'cfg(not(debug_assertions))']\nrustflags = [\"--cfg=p_ndbg\"]\n".into())],
+                vec![],
+            ),
+            // 24. cfg(debug_assertions).
+            c(
+                "24 cfg(debug_assertions)",
+                vec![(".cargo/config.toml", "[target.'cfg(debug_assertions)']\nrustflags = [\"--cfg=p_dbg\"]\n".into())],
+                vec![],
+            ),
+            // 25. [build] rustflags array alone.
+            c(
+                "25 build array",
+                vec![(".cargo/config.toml", "[build]\nrustflags = [\"--cfg=p_b\"]\n".into())],
+                vec![],
+            ),
+            // 26. [build] rustflags array in parent + child.
+            c(
+                "26 build array parent + child",
+                vec![
+                    ("../.cargo/config.toml", "[build]\nrustflags = [\"--cfg=p_bp\"]\n".into()),
+                    (".cargo/config.toml", "[build]\nrustflags = [\"--cfg=p_bc\"]\n".into()),
+                ],
+                vec![],
+            ),
+            // 27. [build] rustflags via include.
+            c(
+                "27 build array via include",
+                vec![
+                    (".cargo/config.toml", "include = [\"b.toml\"]\n".into()),
+                    (".cargo/b.toml", "[build]\nrustflags = [\"--cfg=p_bi\"]\n".into()),
+                ],
+                vec![],
+            ),
+            // 28. [target.<host>] rustflags = [] + [build] rustflags = [...] (falls back to build!).
+            c(
+                "28 empty target array falls back to build",
+                vec![(
+                    ".cargo/config.toml",
+                    format!("[target.{host}]\nrustflags = []\n[build]\nrustflags = [\"--cfg=p_fb\"]\n"),
+                )],
+                vec![],
+            ),
+            // 29. [target.<host>] non-empty + [build] (target wins, build ignored!).
+            c(
+                "29 target overrides build",
+                vec![(
+                    ".cargo/config.toml",
+                    format!("[target.{host}]\nrustflags = [\"--cfg=p_tw\"]\n[build]\nrustflags = [\"--cfg=p_bi\"]\n"),
+                )],
+                vec![],
+            ),
+            // 30. Non-matching cfg(not(debug_assertions)) + [build] (falls back to build!).
+            c(
+                "30 non-matching cfg falls back to build",
+                vec![(
+                    ".cargo/config.toml",
+                    "[target.'cfg(not(debug_assertions))']\nrustflags = [\"--cfg=p_nd\"]\n[build]\nrustflags = [\"--cfg=p_fb2\"]\n".into(),
+                )],
+                vec![],
+            ),
+            // 31. CARGO_TARGET_<HOST>_RUSTFLAGS env.
+            c(
+                "31 CARGO_TARGET_RUSTFLAGS env",
+                vec![],
+                vec![(host_env_key.clone(), "--cfg=p_et".into())],
+            ),
+            // 32. CARGO_BUILD_RUSTFLAGS env.
+            c(
+                "32 CARGO_BUILD_RUSTFLAGS env",
+                vec![],
+                vec![("CARGO_BUILD_RUSTFLAGS".into(), "--cfg=p_eb".into())],
+            ),
+            // 33. RUSTFLAGS env overrides config.
+            c(
+                "33 RUSTFLAGS overrides config",
+                vec![(".cargo/config.toml", format!("[target.{host}]\nrustflags = [\"--cfg=p_ignored\"]\n"))],
+                vec![("RUSTFLAGS".into(), "--cfg=p_rf".into())],
+            ),
+            // 34. CARGO_ENCODED_RUSTFLAGS env overrides RUSTFLAGS and config.
+            c(
+                "34 CARGO_ENCODED_RUSTFLAGS overrides all",
+                vec![(".cargo/config.toml", format!("[target.{host}]\nrustflags = [\"--cfg=p_ignored\"]\n"))],
+                vec![
+                    ("RUSTFLAGS".into(), "--cfg=p_rf_ignored".into()),
+                    ("CARGO_ENCODED_RUSTFLAGS".into(), "--cfg=p_enc1\x1f--cfg=p_enc2".into()),
+                ],
+            ),
+            // 35. Unmergeable [build] rustflags = "..." string refuses loudly.
+            Case {
+                name: "35 build string refuses loudly",
+                files: vec![(".cargo/config.toml", "[build]\nrustflags = \"--cfg=p_bs\"\n".into())],
+                env: vec![],
+                expect_err: true,
+            },
+        ];
+
+        assert!(cases.len() >= 34);
+        let remap_flag = "--remap-path-prefix=/trino-probe-from=/trino-probe-to".to_string();
+
+        for case in &cases {
+            let tmp = tempfile::tempdir().unwrap();
+            let cargo_home = tmp.path().join("cargo-home");
+            std::fs::create_dir_all(&cargo_home).unwrap();
+            let proj = tmp.path().join("outer/proj");
+            std::fs::create_dir_all(proj.join("src")).unwrap();
+            std::fs::write(
+                proj.join("Cargo.toml"),
+                "[package]\nname = \"probe\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+            )
+            .unwrap();
+            std::fs::write(proj.join("src/lib.rs"), "").unwrap();
+            for (rel, text) in &case.files {
+                let p = proj.join(rel);
+                std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+                std::fs::write(p, text).unwrap();
+            }
+
+            let ch_str = cargo_home.to_string_lossy().into_owned();
+            let mut env_pairs: Vec<(String, String)> = vec![("CARGO_HOME".into(), ch_str.clone())];
+            env_pairs.extend(case.env.clone());
+            let env_fn = |k: &str| {
+                env_pairs
+                    .iter()
+                    .rev()
+                    .find(|(key, _)| key == k)
+                    .map(|(_, v)| OsString::from(v))
+            };
+
+            let mode = plan_mode(
+                &proj,
+                &host,
+                std::slice::from_ref(&remap_flag),
+                &env_fn,
+                &|| facts.clone(),
+            );
+            if case.expect_err {
+                assert!(mode.is_err(), "{}: expected loud refusal", case.name);
+                continue;
+            }
+            let mode = mode.unwrap_or_else(|e| panic!("{}: unexpected err: {e}", case.name));
+
+            let run_probe = |apply_mode: Option<&RustflagsMode>, tdir: &str| -> Vec<String> {
+                let mut cmd = Command::new("cargo");
+                cmd.args(["rustc", "-v", "--lib"])
+                    .current_dir(&proj)
+                    .env_remove("RUSTFLAGS")
+                    .env_remove("CARGO_ENCODED_RUSTFLAGS")
+                    .env_remove("CARGO_BUILD_RUSTFLAGS")
+                    .env_remove(&host_env_key)
+                    .env("CARGO_HOME", &cargo_home)
+                    .env("CARGO_TARGET_DIR", tmp.path().join(tdir));
+                for (k, v) in &case.env {
+                    cmd.env(k, v);
+                }
+                if let Some(m) = apply_mode {
+                    match m {
+                        RustflagsMode::EncodedEnv(enc) => {
+                            cmd.env("CARGO_ENCODED_RUSTFLAGS", enc)
+                                .env_remove("RUSTFLAGS");
+                        }
+                        RustflagsMode::CargoConfig(spec) => {
+                            cmd.args(["--config", spec]);
+                        }
+                    }
+                }
+                let out = cmd.output().unwrap();
+                let stderr = String::from_utf8_lossy(&out.stderr);
+                assert!(
+                    out.status.success(),
+                    "{} ({apply_mode:?}): cargo failed:\n{stderr}",
+                    case.name
+                );
+                rustc_user_flags(&stderr)
+            };
+
+            let base_flags = run_probe(None, "t-base");
+            let with_remap = run_probe(Some(&mode), "t-remap");
+            assert!(
+                with_remap.contains(&remap_flag),
+                "{}: remap flag missing in {with_remap:?}",
+                case.name
+            );
+            let without_remap: Vec<String> = with_remap
+                .into_iter()
+                .filter(|f| f != &remap_flag)
+                .collect();
+            assert_eq!(
+                without_remap, base_flags,
+                "{}: user flags or order differed from Cargo!",
+                case.name
+            );
+        }
     }
 }

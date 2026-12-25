@@ -102,18 +102,22 @@ Support/<Title>`, `$XDG_DATA_HOME/<Title>` (`~/.local/share/<Title>`). `TRINO_SA
 overrides it.
 
 - **No build-machine paths:** `package pc` and `build web --release` (`package web`)
-  remap the Cargo home, Rustup/toolchain sysroot, engine checkout and project root with
-  `--remap-path-prefix` via `CARGO_ENCODED_RUSTFLAGS` (preserving any `.cargo/config.toml`
-  or environment rustflags, and supporting paths with spaces and Windows paths). Panic
-  messages and stack traces keep the crate, file and line without leaking the build
-  machine's user or folder. `pc/src/main.rs` uses `trino_runner_pc::project_root!()` so
-  `CARGO_MANIFEST_DIR` is omitted when `TRINO_PACKAGED=1`. Development `cargo build` and
-  `cargo test` caches are untouched.
+  remap the user home, Cargo home, Rustup/toolchain sysroot, `CARGO_TARGET_DIR`, engine
+  checkout and project root with `--remap-path-prefix` (passed via Cargo's `--config`
+  so `.cargo/config.toml` rustflags are merged by Cargo itself, or appended to
+  `CARGO_ENCODED_RUSTFLAGS` when `RUSTFLAGS`/`CARGO_ENCODED_RUSTFLAGS` is in the
+  environment; spaces and Windows paths are preserved). Both commands then scan the
+  produced executable or `trino.wasm` and fail with the leaked path list if any remain.
+  **Upgrading an existing project:** in `pc/src/main.rs`, replace
+  `std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..")` with
+  `trino_runner_pc::project_root!()` (omitted when `TRINO_PACKAGED=1`). Development
+  `cargo build` and `cargo test` caches are untouched.
 - **Only what the target reads:** `package pc` bakes PC assets with
   `BakeOptions::for_pc_package` (omitting 3DS texture previews, console-graded model
   twins, N64 TMEM metadata and duplicate loose copies of grouped assets unless `[pc]
-  profile` explicitly selects a console look) and audits the packaged asset folder for
-  both PC and Web.
+  profile` explicitly selects `n64` or `3ds`) and audits the packaged asset folder for
+  both PC and Web. Overriding a native package at runtime with `TRINO_SIM=n64` or `3ds`
+  logs a warning that console previews are not included.
 
 `--smoke` copies the result outside the repository, runs it for 30 frames (writing the
 last frame to `dist/<stem>-smoke.png`), then runs it again with `TRINO_CRASH_AFTER=3`

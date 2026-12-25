@@ -3,7 +3,7 @@
 //!
 //! ```ignore
 //! fn main() {
-//!     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+//!     let root = trino_runner_pc::project_root!();
 //!     trino_runner_pc::run(trino_runner_pc::RunConfig::new("My game", root), |screen| {
 //!         my_game::MyGame::new(screen)
 //!     });
@@ -72,22 +72,10 @@ pub mod quality;
 pub mod steam;
 pub mod store;
 
+mod project_root;
+
 pub use package::PackageInfo;
 pub use quality::QualityHost;
-
-/// Project root for [`RunConfig::new`] in a desktop host (`pc/src/main.rs`):
-/// `<CARGO_MANIFEST_DIR>/..` during development, and an empty path when
-/// compiled by `cargo xtask package pc` (`TRINO_PACKAGED=1`) so the build
-/// machine's folder is not embedded in the shipped executable (issue #283).
-#[macro_export]
-macro_rules! project_root {
-    () => {
-        match ::core::option_env!("TRINO_PACKAGED") {
-            Some(_) => ::std::path::PathBuf::new(),
-            None => ::std::path::Path::new(::core::env!("CARGO_MANIFEST_DIR")).join(".."),
-        }
-    };
-}
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -997,6 +985,21 @@ pub fn run<G: Game + 'static>(config: RunConfig, make: impl FnOnce(Vec2) -> G + 
         .and_then(|v| SimProfile::parse(&v))
         .or(config.default_profile)
         .unwrap_or(SimProfile::N64);
+    if let Some(pkg) = &config.package
+        && pkg.profile().unwrap_or(SimProfile::Native) == SimProfile::Native
+        && matches!(profile, SimProfile::N64 | SimProfile::N3ds)
+    {
+        eprintln!(
+            "[trino] TRINO_SIM={profile:?} on a native package: console previews (.3ds.sprite, \
+             .graded.model, N64 TMEM formats) are omitted from native packages; set \
+             `[pc] profile = \"{}\"` in trino.toml and re-package to include them",
+            if profile == SimProfile::N64 {
+                "n64"
+            } else {
+                "3ds"
+            }
+        );
+    }
     let mut host = Host {
         config,
         profile,

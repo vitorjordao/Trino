@@ -402,38 +402,61 @@ fn package_passes_remap_flags_and_preserves_cargo_config_rustflags() {
         .unwrap();
     let proj = f.dir.path().canonicalize().unwrap();
 
-    // 1. `package web`: preserves wasm config rustflags + remaps project, engine, cargo, rustup.
+    // 1. `package web` without env RUSTFLAGS passes `--config target."cfg(not(any()))".rustflags=[...]`
+    //    so Cargo merges `.cargo/config.toml` natively, and leaves CARGO_ENCODED_RUSTFLAGS unset.
     let o = f.package(&["web", "--json"], "");
+    assert!(o.status.success(), "{}", json(&o));
+    let log = f.cargo_log();
+    let build_line = log.lines().find(|l| l.starts_with("build ")).expect(&log);
+    assert!(
+        build_line.contains("target.\"cfg(not(any()))\".rustflags=["),
+        "expected Cargo --config target remap: {build_line}"
+    );
+    assert!(
+        build_line.contains(&format!("--remap-path-prefix={}=.", proj.display())),
+        "project root not remapped: {build_line}"
+    );
+    assert!(
+        build_line.contains(&format!("--remap-path-prefix={}=trino", engine.display())),
+        "engine root not remapped: {build_line}"
+    );
+    assert!(
+        build_line.contains("=cargo") && build_line.contains("=rustup"),
+        "cargo/rustup not remapped: {build_line}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(f.path("target/last-encoded-rustflags"))
+            .unwrap()
+            .trim(),
+        "",
+        "CARGO_ENCODED_RUSTFLAGS should not be set when no env RUSTFLAGS is present"
+    );
+
+    // 2. When RUSTFLAGS IS set in env, `package web` merges it into CARGO_ENCODED_RUSTFLAGS
+    //    and unsets RUSTFLAGS.
+    let path = std::env::var("PATH").unwrap();
+    let o = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(["package", "web", "--json", "--project"])
+        .arg(f.dir.path())
+        .env("PATH", format!("{}:{path}", f.path("tools").display()))
+        .env("CARGO", f.path("tools/cargo"))
+        .env("TRINO_WASM_BINDGEN", f.path("tools/wasm-bindgen"))
+        .env("TRINO_WASM_OPT", f.path("tools/wasm-opt"))
+        .env("RUSTFLAGS", "--cfg=from_env_rf")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("TRINO_PROJECT")
+        .output()
+        .unwrap();
     assert!(o.status.success(), "{}", json(&o));
     let encoded = std::fs::read_to_string(f.path("target/last-encoded-rustflags")).unwrap();
     let flags: Vec<&str> = encoded.trim_end_matches('\n').split('\x1f').collect();
-    assert!(
-        flags.contains(&"--cfg=keep_wasm_from_config"),
-        "wasm config rustflag lost: {flags:?}"
-    );
+    assert!(flags.contains(&"--cfg=from_env_rf"), "{flags:?}");
     assert!(
         flags
             .iter()
             .any(|fl| *fl == format!("--remap-path-prefix={}=.", proj.display())),
-        "project root not remapped: {flags:?}"
-    );
-    assert!(
-        flags
-            .iter()
-            .any(|fl| *fl == format!("--remap-path-prefix={}=trino", engine.display())),
-        "engine root not remapped: {flags:?}"
-    );
-    assert!(
-        flags
-            .iter()
-            .any(|fl| fl.starts_with("--remap-path-prefix=") && fl.ends_with("=cargo")),
-        "cargo home not remapped: {flags:?}"
-    );
-    assert!(
-        flags
-            .iter()
-            .any(|fl| fl.starts_with("--remap-path-prefix=") && fl.ends_with("=rustup")),
-        "rustup home not remapped: {flags:?}"
+        "{flags:?}"
     );
     assert_eq!(
         std::fs::read_to_string(f.path("target/last-rustflags"))
@@ -442,8 +465,8 @@ fn package_passes_remap_flags_and_preserves_cargo_config_rustflags() {
         ""
     );
 
-    // 2. `build web` (dev, without --release) does NOT set CARGO_ENCODED_RUSTFLAGS.
-    let path = std::env::var("PATH").unwrap();
+    // 3. `build web` (dev, without --release) does NOT inject remap flags.
+    let _ = std::fs::remove_file(f.path("target/cargo.log"));
     let o = Command::new(env!("CARGO_BIN_EXE_xtask"))
         .args(["build", "web", "--project"])
         .arg(f.dir.path())
@@ -457,6 +480,7 @@ fn package_passes_remap_flags_and_preserves_cargo_config_rustflags() {
         .output()
         .unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(!f.cargo_log().contains("--remap-path-prefix="));
     assert_eq!(
         std::fs::read_to_string(f.path("target/last-encoded-rustflags"))
             .unwrap()
@@ -465,20 +489,15 @@ fn package_passes_remap_flags_and_preserves_cargo_config_rustflags() {
         "dev build web should not inject remap rustflags"
     );
 
-    // 3. `package pc`: preserves host config rustflags + remaps + sets TRINO_PACKAGED=1.
-    // Fails at AppImage if mksquashfs is missing, AFTER cargo rustc ran.
+    // 4. `package pc`: passes `--config target."cfg(not(any()))".rustflags=[...]` and TRINO_PACKAGED=1.
+    let _ = std::fs::remove_file(f.path("target/cargo.log"));
     let _ = f.package(&["pc", "--json"], "");
-    let encoded = std::fs::read_to_string(f.path("target/last-encoded-rustflags")).unwrap();
-    let flags: Vec<&str> = encoded.trim_end_matches('\n').split('\x1f').collect();
+    let log = f.cargo_log();
+    let rustc_line = log.lines().find(|l| l.starts_with("rustc ")).expect(&log);
     assert!(
-        flags.contains(&"--cfg=keep_pc_from_config"),
-        "pc config rustflag lost: {flags:?}"
-    );
-    assert!(
-        flags
-            .iter()
-            .any(|fl| *fl == format!("--remap-path-prefix={}=.", proj.display())),
-        "project root not remapped: {flags:?}"
+        rustc_line.contains("target.\"cfg(not(any()))\".rustflags=[")
+            && rustc_line.contains(&format!("--remap-path-prefix={}=.", proj.display())),
+        "{rustc_line}"
     );
     assert_eq!(
         std::fs::read_to_string(f.path("target/last-packaged"))
@@ -486,6 +505,44 @@ fn package_passes_remap_flags_and_preserves_cargo_config_rustflags() {
             .trim(),
         "1"
     );
+}
+
+#[test]
+fn package_refuses_binary_that_still_leaks_build_paths() {
+    let f = Fake::new();
+    let proj = f.dir.path().display().to_string();
+    let target = f.path("target");
+    let target = target.display();
+    f.tool(
+        "cargo",
+        &format!(
+            r#"case "$1" in
+metadata) cat <<'END'
+{{"packages":[
+ {{"name":"g-web","version":"1.2.3","features":{{}},"targets":[{{"kind":["cdylib"],"name":"g_web"}}]}},
+ {{"name":"g-pc","version":"1.2.3","features":{{}},"targets":[{{"kind":["bin"],"name":"g"}}]}}],
+ "target_directory":"{target}"}}
+END
+;;
+build) mkdir -p "{target}/wasm32-unknown-unknown/release"
+  printf 'leaked %s/web\n' "{proj}" > "{target}/wasm32-unknown-unknown/release/g_web.wasm" ;;
+rustc) mkdir -p "{target}/dist"
+  printf 'leaked %s/pc\n' "{proj}" > "{target}/dist/g" ;;
+esac"#
+        ),
+    );
+    for target_kind in ["pc", "web"] {
+        let o = f.package(&[target_kind, "--json"], "");
+        assert!(
+            !o.status.success(),
+            "{target_kind} should refuse leaked binary"
+        );
+        let err = json(&o)["error"].as_str().unwrap().to_string();
+        assert!(
+            err.contains(&proj) && err.contains("trino_runner_pc::project_root!()"),
+            "{target_kind}: {err}"
+        );
+    }
 }
 
 #[test]
@@ -514,13 +571,16 @@ fn pc_and_web_packages_hold_only_platform_assets() {
         "(shape: Box(size: (1.0, 1.0, 1.0)))",
     );
     f.png("grouped");
+    f.png("shared_two");
     f.write(
         "assets/manifest.toml",
         "version = 1\n\
          [groups.level1]\n\
+         [groups.level2]\n\
          [luts.warm]\nfile = \"warm.png\"\n\
          [sprites.logo]\nfile = \"logo.png\"\nformats = { n64 = \"CI4\", 3ds = \"ETC1\" }\n\
          [sprites.grouped]\nfile = \"grouped.png\"\nformats = { n64 = \"CI4\", 3ds = \"ETC1\" }\ngroups = [\"level1\"]\n\
+         [sprites.shared_two]\nfile = \"shared_two.png\"\nformats = { n64 = \"CI4\", 3ds = \"ETC1\" }\ngroups = [\"level1\", \"level2\"]\n\
          [models.cube]\nfile = \"cube.prim.ron\"\ngrading = \"luts/warm\"\n\
          [models.grouped_cube]\nfile = \"cube.prim.ron\"\ngrading = \"luts/warm\"\ngroups = [\"level1\"]\n",
     );
@@ -564,12 +624,24 @@ fn pc_and_web_packages_hold_only_platform_assets() {
             "unexpected PC package extension `{ext}` in {rel}"
         );
     }
-    // Grouped assets are only in `groups/level1.tbnd`, not duplicated loose.
-    let grouped_id = format!("{:08x}", trino_core::asset_id("sprites/grouped"));
-    assert!(
-        !files.iter().any(|p| p.starts_with(&grouped_id)),
-        "grouped sprite duplicated loose: {files:?}"
-    );
+    // Grouped assets (including one shared by two non-boot groups) are only
+    // in `groups/*.tbnd`, never duplicated loose.
+    for name in ["sprites/grouped", "sprites/shared_two"] {
+        let id_hex = format!("{:08x}", trino_core::asset_id(name));
+        assert!(
+            !files.iter().any(|p| p.starts_with(&id_hex)),
+            "grouped sprite `{name}` duplicated loose: {files:?}"
+        );
+    }
+    let shared_id = trino_core::asset_id("sprites/shared_two");
+    for g in ["level1", "level2"] {
+        let bytes = std::fs::read(assets_pc.join(format!("groups/{g}.tbnd"))).unwrap();
+        let b = trino_core::bundle::Bundle::parse(&bytes).unwrap();
+        assert!(
+            b.entries().any(|e| e.id == shared_id),
+            "`sprites/shared_two` missing from `{g}.tbnd`"
+        );
+    }
     let index = std::fs::read_to_string(assets_pc.join("index.toml")).unwrap();
     assert!(!index.contains("preview_3ds ="), "{index}");
     assert!(!index.contains("graded ="), "{index}");

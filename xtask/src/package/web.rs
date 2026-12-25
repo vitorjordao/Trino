@@ -73,7 +73,8 @@ pub fn web(
     say(json, &format!("[package] wasm-opt: {}", wasm_opt.line()));
 
     project.audit(&built)?;
-    audit_web_assets(&built)?;
+    let user_files = project.web_files.as_ref().map(|rel| project.root.join(rel));
+    audit_web_assets(&built, user_files.as_deref())?;
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let archive = out.join(format!("{stem}.zip"));
     zip::zip_dir(&built, "", &archive)?;
@@ -138,13 +139,36 @@ pub fn table(archive: &[u8]) -> Result<Vec<Row>, String> {
 
 /// Check that a Web package holds no 3DS, N64 or PC-only files: `assets/`
 /// contains only `.pak` and `.tbnd` (with no 3DS preview, BCn or
-/// console-graded entries inside), and no console artifacts appear anywhere
-/// in the package (issue #283).
-pub fn audit_web_assets(root: &Path) -> Result<(), String> {
-    audit_web_dir(root, root)
+/// console-graded entries inside), and no console/PC-only artifacts appear
+/// outside the project's own `[web] files` folder (issue #283).
+pub fn audit_web_assets(root: &Path, user_files: Option<&Path>) -> Result<(), String> {
+    let mut allowed_user = std::collections::BTreeSet::new();
+    if let Some(dir) = user_files
+        && dir.is_dir()
+    {
+        collect_rel_files(dir, dir, &mut allowed_user);
+    }
+    audit_web_dir(root, root, &allowed_user)
 }
 
-fn audit_web_dir(root: &Path, dir: &Path) -> Result<(), String> {
+fn collect_rel_files(base: &Path, dir: &Path, out: &mut std::collections::BTreeSet<String>) {
+    if let Ok(read) = std::fs::read_dir(dir) {
+        for e in read.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                collect_rel_files(base, &p, out);
+            } else if let Ok(rel) = p.strip_prefix(base) {
+                out.insert(rel.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+}
+
+fn audit_web_dir(
+    root: &Path,
+    dir: &Path,
+    user_files: &std::collections::BTreeSet<String>,
+) -> Result<(), String> {
     let read = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     for entry in read.flatten() {
         let path = entry.path();
@@ -154,7 +178,7 @@ fn audit_web_dir(root: &Path, dir: &Path) -> Result<(), String> {
             .to_string_lossy()
             .replace('\\', "/");
         if path.is_dir() {
-            audit_web_dir(root, &path)?;
+            audit_web_dir(root, &path, user_files)?;
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
@@ -162,7 +186,8 @@ fn audit_web_dir(root: &Path, dir: &Path) -> Result<(), String> {
             let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
             if ext != "pak" && ext != "tbnd" {
                 return Err(format!(
-                    "Web package assets: unexpected file `{rel}` (only `.pak` and `.tbnd` are read)"
+                    "Web package assets: unexpected file `{rel}` (only `.pak` and `.tbnd` are \
+                     read under `assets/`; remove it or rebuild into a clean output folder)"
                 ));
             }
             if ext == "tbnd" {
@@ -173,12 +198,17 @@ fn audit_web_dir(root: &Path, dir: &Path) -> Result<(), String> {
                     use trino_core::bundle::EntryKind as K;
                     if matches!(e.kind, K::SpritePreview3ds | K::SpriteBc | K::ModelGraded) {
                         return Err(format!(
-                            "Web package assets: `{rel}` holds non-Web entry `{}`",
+                            "Web package assets: `{rel}` holds non-Web entry `{}` (re-bake Web \
+                             assets cleanly with `Platform::Web`)",
                             e.kind.label()
                         ));
                     }
                 }
             }
+            continue;
+        }
+        // Loose files explicitly published via `[web] files` belong to the project.
+        if user_files.contains(&rel) {
             continue;
         }
         for forbidden in [
@@ -195,7 +225,9 @@ fn audit_web_dir(root: &Path, dir: &Path) -> Result<(), String> {
         ] {
             if name.ends_with(forbidden) {
                 return Err(format!(
-                    "Web package: console/PC-only file `{rel}` is not read on the Web"
+                    "Web package: console/PC-only file `{rel}` is not read on the Web \
+                     (remove it or rebuild into a clean output folder; project files belong \
+                     under `[web] files`)"
                 ));
             }
         }
@@ -277,15 +309,25 @@ mod tests {
     #[test]
     fn audit_web_assets_rejects_console_and_pc_only_files() {
         let tmp = tempfile::tempdir().unwrap();
-        let dir = tmp.path();
-        build(dir);
+        let dir = tmp.path().join("out");
+        build(&dir);
         let mut b = trino_asset_pipeline::groups::BundleBuilder::new(
             "level1",
             trino_asset_pipeline::groups::Compression::None,
         );
         b.add_inline(trino_core::bundle::EntryKind::SpriteKtx2, 1, None, b"k");
         std::fs::write(dir.join("assets/trino.level1.tbnd"), b.finish()).unwrap();
-        audit_web_assets(dir).unwrap();
+        audit_web_assets(&dir, None).unwrap();
+
+        // A file intentionally published via `[web] files` is allowed even
+        // if its extension resembles a console/PC one.
+        let user_dir = tmp.path().join("user-files");
+        std::fs::create_dir_all(&user_dir).unwrap();
+        std::fs::write(user_dir.join("note.bc"), b"custom").unwrap();
+        std::fs::write(dir.join("note.bc"), b"custom").unwrap();
+        audit_web_assets(&dir, Some(&user_dir)).unwrap();
+        assert!(audit_web_assets(&dir, None).is_err());
+        std::fs::remove_file(dir.join("note.bc")).unwrap();
 
         for bad in [
             "assets/00000001.3ds.sprite",
@@ -296,7 +338,7 @@ mod tests {
         ] {
             let p = dir.join(bad);
             std::fs::write(&p, b"x").unwrap();
-            assert!(audit_web_assets(dir).is_err(), "{bad}");
+            assert!(audit_web_assets(&dir, None).is_err(), "{bad}");
             std::fs::remove_file(&p).unwrap();
         }
 
@@ -311,6 +353,6 @@ mod tests {
             b"p",
         );
         std::fs::write(dir.join("assets/trino.level1.tbnd"), bad_b.finish()).unwrap();
-        assert!(audit_web_assets(dir).is_err());
+        assert!(audit_web_assets(&dir, None).is_err());
     }
 }

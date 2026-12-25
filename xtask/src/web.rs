@@ -376,11 +376,20 @@ pub fn build_with(
     if !project.is_engine {
         cmd.arg("--manifest-path").arg(&manifest);
     }
+    let target_dir = std::env::var("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| project.root.join("target"));
     if opts.release {
         cmd.arg("--release");
         // Keep build-machine paths out of release `trino.wasm`, preserving any
         // `.cargo/config.toml` or environment rustflags (issue #283).
-        crate::package::remap::apply(&mut cmd, &project.root, &project.engine, TARGET);
+        crate::package::remap::apply(
+            &mut cmd,
+            &project.root,
+            &project.engine,
+            Some(&target_dir),
+            TARGET,
+        )?;
     }
     cmd.args(project.trace_features())
         .args(project.profile_features(&project.web_package))
@@ -395,9 +404,6 @@ pub fn build_with(
             project.web_package
         ));
     }
-    let target_dir = std::env::var("CARGO_TARGET_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| project.root.join("target"));
     let wasm = target_dir
         .join(TARGET)
         .join(profile)
@@ -426,6 +432,14 @@ pub fn build_with(
     std::fs::rename(&bg, &dest).map_err(|e| format!("{}: {e}", bg.display()))?;
 
     finish(&dest)?;
+    if opts.release {
+        crate::package::remap::audit_binary_paths(
+            &dest,
+            &project.root,
+            &project.engine,
+            Some(&target_dir),
+        )?;
+    }
 
     // The page and the KTX2 transcoder.
     let size = std::fs::metadata(&dest).map_or(0, |m| m.len());

@@ -958,7 +958,15 @@ fn bake_in(
             .into_iter()
             .flatten()
             {
-                let _ = std::fs::remove_file(out_dir.join(f));
+                let p = out_dir.join(f);
+                if let Err(err) = std::fs::remove_file(&p)
+                    && err.kind() != std::io::ErrorKind::NotFound
+                {
+                    return Err(BakeError(vec![format!(
+                        "cannot remove duplicate loose copy {}: {err}",
+                        p.display()
+                    )]));
+                }
             }
         }
     }

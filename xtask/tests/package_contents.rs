@@ -213,8 +213,9 @@ fn packaged_pc_binary_and_release_wasm_contain_no_build_paths_and_keep_panic_loc
         .expect("run packaged binary");
     assert!(!panic_run.status.success());
     let stderr = String::from_utf8_lossy(&panic_run.stderr);
+    let stderr_norm = stderr.replace('\\', "/");
     assert!(
-        stderr.contains("external dep/src/lib.rs:3"),
+        stderr_norm.contains("external dep/src/lib.rs:3"),
         "panic lost crate/file/line:\n{stderr}"
     );
     for needle in &forbidden {
@@ -227,7 +228,23 @@ fn packaged_pc_binary_and_release_wasm_contain_no_build_paths_and_keep_panic_loc
     // 3. Real `build web --release` compilation through xtask (using a
     //    stand-in `wasm-bindgen` script that copies the real compiled `.wasm`
     //    to `trino_bg.wasm`, so this runs without installing wasm-bindgen-cli).
-    if has_wasm32_target() {
+    let require_wasm = std::env::var_os("TRINO_REQUIRE_WASM32").is_some();
+    if !has_wasm32_target() {
+        assert!(
+            !require_wasm,
+            "TRINO_REQUIRE_WASM32 is set, but wasm32-unknown-unknown target is not installed"
+        );
+        eprintln!(
+            "SKIPPED: release trino.wasm check (wasm32-unknown-unknown target is not installed; \
+             CI's Web job runs it with TRINO_REQUIRE_WASM32=1)"
+        );
+    } else if !cfg!(unix) {
+        assert!(
+            !require_wasm,
+            "TRINO_REQUIRE_WASM32 is set on non-Unix host"
+        );
+        eprintln!("SKIPPED: release trino.wasm fake-bindgen shim requires Unix shell");
+    } else {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -270,7 +287,8 @@ fn packaged_pc_binary_and_release_wasm_contain_no_build_paths_and_keep_panic_loc
                 );
             }
             assert!(
-                contains_bytes(&wasm_bytes, b"external dep/src/lib.rs"),
+                contains_bytes(&wasm_bytes, b"external dep/src/lib.rs")
+                    || contains_bytes(&wasm_bytes, br"external dep\src\lib.rs"),
                 "release trino.wasm lost panic source file path"
             );
         }
@@ -284,6 +302,148 @@ fn packaged_pc_binary_and_release_wasm_contain_no_build_paths_and_keep_panic_loc
         !dev2_err.contains("Compiling "),
         "dev build recompiled after packaging:\n{dev2_err}"
     );
+}
+
+/// An existing PC project whose `pc/src/main.rs` still calls
+/// `env!("CARGO_MANIFEST_DIR")` fails `package pc` with the leaked path and
+/// the one-line `trino_runner_pc::project_root!()` fix.
+#[test]
+fn existing_project_embedding_cargo_manifest_dir_is_caught_by_package_pc() {
+    let base = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let proj = base.path().join("legacy-proj");
+    let write = |rel: &str, text: &str| {
+        let p = proj.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    write(
+        "Cargo.toml",
+        "[workspace]\nresolver = \"2\"\nmembers = [\"pc\"]\n",
+    );
+    write(
+        "pc/Cargo.toml",
+        "[package]\nname = \"legacy-pc\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+         [[bin]]\nname = \"legacy\"\npath = \"src/main.rs\"\n",
+    );
+    write(
+        "pc/src/main.rs",
+        "fn main() {\n\
+             let root = std::path::Path::new(env!(\"CARGO_MANIFEST_DIR\")).join(\"..\");\n\
+             println!(\"{}\", root.display());\n\
+         }\n",
+    );
+    write(
+        "trino.toml",
+        "[project]\nname = \"legacy\"\ntitle = \"Legacy\"\nplatforms = [\"pc\"]\n\
+         [pc]\npackage = \"legacy-pc\"\n",
+    );
+    write("assets/manifest.toml", "version = 1\n");
+
+    let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(["package", "pc", "--project"])
+        .arg(&proj)
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("RUSTFLAGS")
+        .env_remove("TRINO_PROJECT")
+        .output()
+        .expect("xtask package pc");
+    assert!(!out.status.success(), "leaking binary should have failed");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("still contains build-machine path(s)")
+            && stderr.contains("trino_runner_pc::project_root!()"),
+        "expected leak diagnostic with migration fix:\n{stderr}"
+    );
+}
+
+/// Generated code in an external `CARGO_TARGET_DIR` (outside home and
+/// project) and a symlinked project directory are both remapped so neither
+/// the external target dir, the symlink path, nor the real target leaks.
+#[test]
+fn external_cargo_target_dir_and_symlinks_do_not_leak_into_packaged_binary() {
+    let base = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let real_proj = base.path().join("real-target-proj");
+    let ext_target = tempfile::tempdir().unwrap();
+    let write = |rel: &str, text: &str| {
+        let p = real_proj.join(rel);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    };
+    write(
+        "Cargo.toml",
+        "[workspace]\nresolver = \"2\"\nmembers = [\"pc\"]\n",
+    );
+    write(
+        "pc/Cargo.toml",
+        "[package]\nname = \"ext-pc\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
+         [[bin]]\nname = \"ext\"\npath = \"src/main.rs\"\n",
+    );
+    // `build.rs` writes generated Rust code into `OUT_DIR` (under `ext_target`)
+    // that panics, forcing rustc to embed `OUT_DIR/gen.rs` unless remapped.
+    write(
+        "pc/build.rs",
+        "fn main() {\n\
+             let out = std::path::PathBuf::from(std::env::var(\"OUT_DIR\").unwrap());\n\
+             std::fs::write(out.join(\"gen.rs\"), \"#[inline(never)] pub fn gen_boom() -> ! { panic!(\\\"gen\\\"); }\").unwrap();\n\
+         }\n",
+    );
+    write(
+        "pc/src/main.rs",
+        "include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));\n\
+         fn main() { if std::env::var_os(\"BOOM\").is_some() { gen_boom(); } }\n",
+    );
+    write(
+        "trino.toml",
+        "[project]\nname = \"ext\"\ntitle = \"Ext\"\nplatforms = [\"pc\"]\n\
+         [pc]\npackage = \"ext-pc\"\n",
+    );
+    write("assets/manifest.toml", "version = 1\n");
+
+    #[cfg(unix)]
+    let proj_arg = {
+        let link = base.path().join("symlinked-proj");
+        std::os::unix::fs::symlink(&real_proj, &link).unwrap();
+        link
+    };
+    #[cfg(not(unix))]
+    let proj_arg = real_proj.clone();
+
+    let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(["package", "pc", "--project"])
+        .arg(&proj_arg)
+        .env("CARGO_TARGET_DIR", ext_target.path())
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env_remove("RUSTFLAGS")
+        .env_remove("TRINO_PROJECT")
+        .output()
+        .expect("xtask package pc");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !stderr.contains("still contains build-machine path(s)"),
+        "binary audit found leaked paths:\n{stderr}"
+    );
+    let exe_name = if cfg!(windows) { "ext.exe" } else { "ext" };
+    let exe = ext_target.path().join("dist").join(exe_name);
+    assert!(exe.is_file(), "expected {}:\n{stderr}", exe.display());
+    let bytes = std::fs::read(&exe).unwrap();
+    for p in [
+        ext_target.path().display().to_string(),
+        ext_target
+            .path()
+            .canonicalize()
+            .unwrap()
+            .display()
+            .to_string(),
+        proj_arg.display().to_string(),
+        real_proj.canonicalize().unwrap().display().to_string(),
+    ] {
+        let p = p.strip_prefix(r"\\?\").unwrap_or(&p);
+        assert!(
+            !contains_bytes(&bytes, p.as_bytes()),
+            "packaged binary leaked `{p}`"
+        );
+    }
 }
 
 fn walk_files(root: &Path, dir: &Path, out: &mut Vec<String>) {

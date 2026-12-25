@@ -52,12 +52,15 @@ cargo xtask package 3ds --cia [--selftest] --project <dir>
 - Test what `package` does around the compiler in `xtask/tests/package_fake.rs`: a real
   project with shell scripts as `cargo`, `rustup`, `wasm-bindgen` and `wasm-opt`, in seconds.
 - **Path remapping and platform-only assets (issue #283):** `package pc` and `build web
-  --release` pass `--remap-path-prefix` via `CARGO_ENCODED_RUSTFLAGS` (merging existing
-  `.cargo/config.toml` and env rustflags, handling spaces and Windows paths) without
-  touching dev build caches. `package pc` bakes with `BakeOptions::for_pc_package` (no
-  `.3ds.sprite`, `.graded.model`, `n64_format`, or duplicate loose copies of grouped
-  assets for the default `native` profile) and audits both PC and Web packages. Proven
-  by `xtask/tests/package_contents.rs` and `package_fake.rs`.
+  --release` pass `--remap-path-prefix` (home, cargo, rustup, sysroot, `CARGO_TARGET_DIR`,
+  engine, project) via Cargo `--config` (`target."cfg(not(any()))".rustflags=[...]`, or
+  `build.rustflags=[...]` when only `[build]` is active, or `CARGO_ENCODED_RUSTFLAGS`
+  when `RUSTFLAGS`/`CARGO_ENCODED_RUSTFLAGS` is in the environment), then audit the
+  compiled binary with `remap::audit_binary_paths`. `package pc` bakes with
+  `BakeOptions::for_pc_package` (no `.3ds.sprite`, `.graded.model`, `n64_format`, or
+  duplicate loose copies of grouped assets for the default `native` profile) and audits
+  both PC and Web packages. Proven by `xtask/src/package/remap.rs` (34-case Cargo
+  parity), `xtask/tests/package_contents.rs` and `package_fake.rs`.
 
 ## Steam
 
@@ -102,10 +105,11 @@ cargo xtask package 3ds --cia [--selftest] --project <dir>
 - A packaged game must not read or embed `CARGO_MANIFEST_DIR` paths: that's the build
   machine. Use `trino_runner_pc::project_root!()` in `pc/src/main.rs` (`TRINO_PACKAGED=1`
   omits it) and `RunConfig::save_dir()` for everything per player.
-- Never pass `--remap-path-prefix` via `RUSTFLAGS`: it wipes out `.cargo/config.toml`
-  `rustflags` (such as wasm target flags) and splits paths on spaces. Use
-  `xtask/src/package/remap.rs` (`CARGO_ENCODED_RUSTFLAGS` with existing flags merged,
-  ordered shortest-first since rustc applies the last matching prefix).
+- Never pass `--remap-path-prefix` via `RUSTFLAGS` (it wipes out `.cargo/config.toml`
+  `rustflags` and splits paths on spaces) and never reimplement Cargo's config/target
+  merging by hand. Use `xtask/src/package/remap.rs`: Cargo's own `--config` merges files,
+  `include`s and `cfg(...)` tables in Cargo's exact order, falling back to
+  `CARGO_ENCODED_RUSTFLAGS` only when `RUSTFLAGS`/`CARGO_ENCODED_RUSTFLAGS` is set.
 - The issue's `[pc.package]` collides with `[pc] package` (the crate); the packaging keys
   live directly in `[pc]`.
 - `pkill -f <pattern>` from a shell whose own command line contains the pattern kills

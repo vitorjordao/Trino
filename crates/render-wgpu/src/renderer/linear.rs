@@ -601,6 +601,7 @@ impl LinearGpu {
     /// from the sun (`debug`: the shadow's debug view, in this color); bring
     /// the maps of `lamps` up to date. Before the scene's pass. Returns the
     /// bytes uploaded and the faces of lamp maps drawn.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn encode(
         &mut self,
         device: &wgpu::Device,

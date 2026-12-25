@@ -305,6 +305,10 @@ mod tests {
     }
 
     #[test]
+    #[allow(
+        clippy::arc_with_non_send_sync,
+        reason = "GuardedWindow holds winit's Arc; the fake stays on this thread"
+    )]
     fn context_cursor_restore_drops_cleanly_on_exit_and_panic() {
         let w = Arc::new(FakeWindow::new());
         let mut p = PcPlatform::new(&Caps::PC);

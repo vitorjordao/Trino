@@ -439,7 +439,9 @@ impl Castle64Game {
             if let Ok(l) = trino_core::save::load_game(self, platform, &mut buf, progress::VERSION)
             {
                 self.saves.status = l.status;
-                if l.from > progress::VERSION {
+                if l.from > progress::VERSION
+                    || l.status == trino_core::SaveStatus::UnsupportedVersion
+                {
                     self.saves.blocked = true;
                     platform.log("castle64: the save is from a newer version: not saving\n");
                 } else if let Some((p, ach)) = progress::Progress::decode(&buf[..l.len]) {
@@ -2019,13 +2021,16 @@ mod tests {
         save: Vec<u8>,
         writes: u32,
         status: trino_core::SaveStatus,
+        logs: core::cell::RefCell<Vec<String>>,
     }
 
     impl Platform for SaveHost {
         fn now_micros(&self) -> u64 {
             0
         }
-        fn log(&self, _: &str) {}
+        fn log(&self, msg: &str) {
+            self.logs.borrow_mut().push(msg.to_string());
+        }
         fn blob(&self, id: trino_core::BlobId) -> Option<&'static [u8]> {
             self.host.blob(id)
         }
@@ -2059,6 +2064,7 @@ mod tests {
             save,
             writes: 0,
             status: trino_core::SaveStatus::Ok,
+            logs: core::cell::RefCell::new(Vec::new()),
         }
     }
 
@@ -2146,6 +2152,23 @@ mod tests {
         frame(&mut g, &mut p);
         assert_eq!(p.writes, 0);
         assert_eq!(p.save, newer[..k]);
+
+        // Unsupported host container version ("T3" v2): logs and blocks saving
+        // even when no bytes could be decoded.
+        let mut p = save_host(Vec::new());
+        p.status = trino_core::SaveStatus::UnsupportedVersion;
+        let mut g = Castle64Game::new(screen).with_saves();
+        frame(&mut g, &mut p);
+        g.stars = 1;
+        frame(&mut g, &mut p);
+        assert_eq!(p.writes, 0, "unsupported version must not be overwritten");
+        assert!(
+            p.logs
+                .borrow()
+                .iter()
+                .any(|m| m.contains("newer version: not saving")),
+            "expected log message on UnsupportedVersion"
+        );
     }
 
     /// A coin reports the stat and unlocks FIRST_COIN once, with one popup;

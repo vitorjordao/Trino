@@ -1274,8 +1274,11 @@ pub struct Loaded {
 /// tag checked, older versions handed to `migrate(from, buf, len)` (which
 /// rewrites `buf[..len]` in place as the current version and returns its
 /// new length, `None` when it can't: the game starts from defaults). A save
-/// from a newer version than `current` loads nothing (an older build must
-/// not overwrite it unknowingly: check `from` before saving).
+/// from a newer version than `current` — or a host slot file from an unknown
+/// future `"T3"` container version (`SaveStatus::UnsupportedVersion`) —
+/// loads nothing and reports `from > current` (`u16::MAX` for an unsupported
+/// container), so even a game that only checks `l.from > SAVE_VERSION` blocks
+/// saving and never overwrites it unknowingly.
 /// [`Game::migrate_save`](crate::Game::migrate_save) is the hook games give.
 pub fn load_versioned(
     platform: &mut dyn crate::Platform,
@@ -1285,6 +1288,14 @@ pub fn load_versioned(
 ) -> Result<Loaded, SaveError> {
     let n = platform.save_read(buf)?.min(buf.len());
     let status = platform.save_status();
+    if status == SaveStatus::UnsupportedVersion {
+        return Ok(Loaded {
+            len: 0,
+            from: u16::MAX,
+            status,
+            migrated: false,
+        });
+    }
     if n == 0 {
         return Ok(Loaded {
             len: 0,

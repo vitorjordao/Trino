@@ -67,6 +67,17 @@ The `"T3"` header keeps the same `SLOT_HEADER = 16` bytes:
   unknown version byte is refused as `UnsupportedVersion`, surfaces to the game as
   `SaveStatus::UnsupportedVersion` (never `Ok`, even when the other slot holds an older
   intact `"T2"` save), and is copied aside before any write overwrites that slot.
+- **Protecting future saves by default (`load_versioned` / `save_blocked`):**
+  `trino_core::save::load_versioned` (and `load_game`) returns `len = 0`, `from = u16::MAX`
+  and `status = SaveStatus::UnsupportedVersion` whenever `save_status()` is
+  `SaveStatus::UnsupportedVersion`. Any game using the standard `l.from > SAVE_VERSION`
+  guard (including `templates/new-game`, `examples/castle64`, and `examples/solid-eleven`,
+  which also check `SaveStatus::UnsupportedVersion` explicitly and log a notice) therefore
+  enables `save_blocked` automatically and never overwrites a future save by accident.
+  **How a game saves anyway:** if the game asks the player to confirm starting fresh over a
+  newer save, it clears its `save_blocked` flag and calls `Platform::save_write` /
+  `Platform::save_begin` as usual — the host then copies the future-version slot aside to
+  `.corrupted` (best effort) before replacing the slots.
 - **What an older engine build does with a `"T3"` file:** an engine built before this ADR
   calls `read_slot_files` / `parse_slot`, which only recognizes `"T2"` and classifies
   `"T3"` as `SlotError::Foreign` (no sequence number). Consequently:

@@ -700,12 +700,19 @@ fn text_pad_for(pad: u32) -> (String, String) {
 /// `memset` go in one contiguous run, so no two of them share a line of the
 /// I-cache, wherever the rest of the ROM's code lands. Nothing but the boot
 /// code is ahead of it, so its address doesn't move either.
+///
+/// The constants the block reads follow it: `eval`'s jump tables and the
+/// float literals (one pool for the whole ROM, 1.6 KB). Left in `.rodata`
+/// they moved with the program's size, and on some builds shared lines of
+/// the 8 KB D-cache with the block's stack frames.
 fn hot_ld_step() -> String {
     "awk '{ print } /^ *[*][(][.]boot[)]$/ { n++; \
      print \". = ALIGN(32); __trino_hot_start = .;\"; \
      print \"*(.text.trino_hot.*)\"; \
      print \"*libc.a:*memcpy.o(.text) *libc.a:*memset.o(.text)\"; \
-     print \"__trino_hot_end = .;\" } END { exit n != 1 }' \
+     print \"__trino_hot_end = .;\"; \
+     print \". = ALIGN(16); *(.rodata.*GraphTables4eval) *(.rodata.cst4)\"; \
+     print \"__trino_hot_data_end = .;\" } END { exit n != 1 }' \
      $N64_INST/mips64-elf/lib/n64.ld > target/n64/n64-hot.ld \
      || { echo 'n64.ld has no single *(.boot) line to put the hot block after' >&2; exit 1; }\n"
         .into()
@@ -847,14 +854,16 @@ pub fn check_hot_symbols(syms: &str, trace: bool) -> Result<String, String> {
 /// The functions of the N64's hot block: an animation graph instance's
 /// `update` and `pose` over decoded tables, what a crowd runs per member.
 /// Each is `link_section = ".text.trino_hot.<name>"` and never inlined.
-pub const HOT_BLOCK: [&str; 11] = [
+pub const HOT_BLOCK: [&str; 13] = [
     "trino_core::anim::instance::update",
     "<trino_core::anim::instance::Play>::advance_layer",
     "<trino_core::anim::instance::Play>::advance",
     "<trino_core::anim::tables::GraphTables>::eval",
     "trino_core::anim::instance::shape",
     "trino_core::anim::instance::floor",
+    "trino_core::anim::instance::moves_root",
     "trino_core::anim::instance::pose",
+    "<trino_core::anim::pose::AnimPose>::empty",
     "<trino_core::anim::instance::View>::layer_contributions",
     "<trino_core::anim::instance::View>::contribute",
     "memcpy",
@@ -1707,7 +1716,7 @@ mod tests {
         };
         let end = 0x8000_0480 + 0x100 * HOT_BLOCK.len() as u64;
         let ok = check_hot_block(&rom(end, None, None), true).unwrap();
-        assert!(ok.contains("2816 bytes at 0x80000480"), "{ok}");
+        assert!(ok.contains("3328 bytes at 0x80000480"), "{ok}");
         for name in HOT_BLOCK {
             let e = check_hot_block(&rom(end, Some(name), None), false).unwrap_err();
             assert!(e.contains(name) && e.contains("outside"), "{e}");

@@ -910,6 +910,12 @@ impl<'a> AnimGraph<'a> {
         rd_u8(self.bytes, self.clips_at() + i * CLIP_BYTES + 8) != 0
     }
 
+    /// Whether clip `i` names a root motion track.
+    #[cfg_attr(target_os = "none", inline(never))]
+    pub(crate) fn clip_moves_root(&self, i: usize) -> bool {
+        rd_u32(self.bytes, self.clips_at() + i * CLIP_BYTES + 16) != NONE32
+    }
+
     /// State `i` (`i < state_count()`).
     #[inline(never)]
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]

@@ -124,6 +124,11 @@ pub trait GraphSource {
     fn clip_looping(&self, i: usize) -> bool {
         self.clip(i).looping
     }
+    /// Whether clip `i` carries root motion: what playback asks before it
+    /// leaves its hot code for the track.
+    fn clip_moves_root(&self, i: usize) -> bool {
+        self.clip(i).root.is_some()
+    }
     /// Point `p` of a 1D (or clip) state: (value, clip index).
     fn point(&self, s: &GraphState, p: usize) -> (f32, usize);
     /// Point `p` of a 2D state: (x, y, clip index).
@@ -231,6 +236,9 @@ impl GraphSource for AnimGraph<'_> {
     }
     fn clip_looping(&self, i: usize) -> bool {
         AnimGraph::clip_looping(self, i)
+    }
+    fn clip_moves_root(&self, i: usize) -> bool {
+        AnimGraph::clip_moves_root(self, i)
     }
     fn point(&self, s: &GraphState, p: usize) -> (f32, usize) {
         AnimGraph::point(self, s, p)
@@ -459,6 +467,9 @@ impl GraphSource for GraphTables<'_> {
     }
     fn clip_looping(&self, i: usize) -> bool {
         self.clips[i].looping
+    }
+    fn clip_moves_root(&self, i: usize) -> bool {
+        self.clips[i].root.frames() > 0
     }
     fn point(&self, s: &GraphState, p: usize) -> (f32, usize) {
         let x = self.points[s.points_at + p];
@@ -823,6 +834,9 @@ impl GraphSource for GraphRef<'_> {
     #[inline]
     fn clip_looping(&self, i: usize) -> bool {
         either!(self, g => GraphSource::clip_looping(*g, i))
+    }
+    fn clip_moves_root(&self, i: usize) -> bool {
+        either!(self, g => GraphSource::clip_moves_root(*g, i))
     }
     #[inline]
     fn point(&self, s: &GraphState, p: usize) -> (f32, usize) {

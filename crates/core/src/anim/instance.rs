@@ -643,6 +643,18 @@ fn cycle_of(params: &[f32; MAX_PARAMS], graph: Gr, p: &Playing) -> Option<f32> {
     })
 }
 
+/// Whether clip `clip` has root motion to read: asked in the hot block, so
+/// a crowd whose clips have none never leaves it for [`clip_root`]. One
+/// copy: inlined, it made the compiler clone [`Play::advance`]'s loop.
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".text.trino_hot.moves_root")
+)]
+#[inline(never)]
+fn moves_root(graph: Gr, clip: usize) -> bool {
+    graph.clip_moves_root(clip)
+}
+
 /// `root` followed by clip `clip`'s root motion over `t`, times `w`. Out of
 /// [`Play::advance`], and of the N64's hot block: few states move the root.
 #[inline(never)]
@@ -758,7 +770,7 @@ impl Play<'_> {
                 (c0 * duration, c1 * duration)
             };
             // The clip's tracks only where they are read.
-            if s.root_motion {
+            if s.root_motion && moves_root(graph, clip) {
                 root = clip_root(graph, clip, (t0, t1), lp, wk, root);
             }
             if fire
@@ -790,6 +802,7 @@ impl Play<'_> {
 
     /// Advance layer `l`'s clocks; fire its events (scaled by the layer's
     /// weight `lw`); its root motion.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     #[cfg_attr(
         target_os = "none",
         unsafe(link_section = ".text.trino_hot.advance_layer")
@@ -1147,11 +1160,27 @@ fn anim(v: View, graph: Gr) -> AnimRef {
     a
 }
 
+/// The clips an inertialized transition left and entered. Out of [`pose`],
+/// and of the N64's hot block: a crowd has no inertia.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+#[inline(never)]
+fn push_snaps(p: &mut crate::anim::AnimPose, li: u8, graph: Gr, i: &Inertia) {
+    use crate::anim::SampleRole;
+    for (k, x) in i.snaps[..(i.from + i.to) as usize].iter().enumerate() {
+        let role = if k < i.from as usize {
+            SampleRole::From
+        } else {
+            SampleRole::To
+        };
+        p.push(li, role, graph.clip(x.clip as usize).id, x.time, x.weight);
+    }
+}
+
 #[cfg_attr(target_os = "none", unsafe(link_section = ".text.trino_hot.pose"))]
 #[inline(never)]
 fn pose(v: View, graph: Gr) -> crate::anim::AnimPose {
     use crate::anim::{AnimPose, PoseLayer, SampleRole};
-    let mut p = AnimPose::EMPTY;
+    let mut p = AnimPose::empty();
     let layers = v.layers.min(graph.layer_count());
     for l in 0..=layers {
         let li = if l == 0 {
@@ -1186,14 +1215,7 @@ fn pose(v: View, graph: Gr) -> crate::anim::AnimPose {
         if let (Some(i), Some(decay)) = (v.inertia.get(l).filter(|i| i.on), v.inertia(l))
             && decay > 0.0
         {
-            for (k, x) in i.snaps[..(i.from + i.to) as usize].iter().enumerate() {
-                let role = if k < i.from as usize {
-                    SampleRole::From
-                } else {
-                    SampleRole::To
-                };
-                p.push(li, role, graph.clip(x.clip as usize).id, x.time, x.weight);
-            }
+            push_snaps(&mut p, li, graph, i);
             p.layers[li as usize].decay = decay;
         }
     }

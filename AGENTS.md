@@ -2887,6 +2887,10 @@ cargo test --workspace
   added 33 KB and the base console failed a 79 KB allocation in the micro scenes.
   `mips64-elf-nm -S --size-sort -C` on both ELFs, diffed by name, finds the cost (and
   duplicated monomorphizations); closures don't inherit `optimize(size)`.
+- **An N64 measure that jumps with unrelated code is a cache collision** (#267): the graph
+  crowd's pose went 33 → 103 µs. The animation graph's hot functions are one block under
+  16 KB (`.text.trino_hot.*`, `HOT_BLOCK`, checked by `build n64`); constants copied from
+  `.rodata` on such a path collide in the D-cache the same way (`animation` skill › Traps).
 - **Never fold a new per-vertex feature into `tessellate_joints`.** Even never-taken
   branches and zero-sized generics grew its static body past the N64's 16 KB I-cache
   (15.6 → 18.0 KB) and made unlit draws 10–35 % slower in ares (local lights, 2026-10-15).

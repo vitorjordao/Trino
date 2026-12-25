@@ -93,7 +93,7 @@ const blurAndFocus = () => {
 const hideAndShow = () => {
   for (const state of ["hidden", "visible"]) {
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
-    document.dispatchEvent(new Event("visibilitychange"));
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
   }
   delete document.visibilityState;
 };

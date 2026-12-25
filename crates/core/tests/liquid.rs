@@ -783,6 +783,13 @@ fn two_waves_are_their_closed_form_hours_later() {
     let mut most = 0.0f64;
     for time in [0.0f32, 1.7, 3600.25, 5.0 * 3600.0 + 0.125, 86_400.5] {
         let waves = Liquid::unpack(&packed).swell(time);
+        // The phase itself, which a product in `f32` misses by a thousandth of
+        // a turn after a day.
+        for (w, got) in l.waves.iter().zip(waves.phase) {
+            let want = (w.turns as f64 * time as f64).rem_euclid(1.0);
+            let off = (got as f64 - want).abs();
+            assert!(off.min(1.0 - off) < 1e-6, "{time} s: {got} for {want}");
+        }
         for (x, z) in [(0.0f32, 0.0f32), (3.5, -2.0), (-20.25, 41.5)] {
             let want: f64 = [
                 (0.1, 0.0457, 0.271828, 0.0321),

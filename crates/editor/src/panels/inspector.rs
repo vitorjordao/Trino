@@ -1843,7 +1843,7 @@ pub fn liquid_editor(
         "Border, shape and glow",
     ];
     for (title, values) in titles.into_iter().zip(groups) {
-        let mut rows = |ui: &mut egui::Ui| {
+        let rows = |ui: &mut egui::Ui| {
             for (name, v, (lo, hi)) in values {
                 // The name the file has, in words: `reads[0].flow.u`.
                 let label = name.replace(['_', '.', '[', ']'], " ").replace("  ", " ");

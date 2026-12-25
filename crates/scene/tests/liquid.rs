@@ -256,8 +256,8 @@ fn only_what_moves_keeps_a_view_drawing() {
         let r = trino_scene::resolve_for(&scene(), &lib(), 0.0, target);
         r.items.iter().map(|i| i.moves()).collect()
     };
-    assert_eq!(moves(Target::Pc), [true, false], "the pool, not the rock");
-    assert_eq!(moves(Target::N64), [false, false], "a flat color stands");
+    assert_eq!(moves(Target::Pc), [false, true, false], "the pool alone");
+    assert_eq!(moves(Target::N64), [false; 3], "a flat color stands");
 }
 
 #[test]

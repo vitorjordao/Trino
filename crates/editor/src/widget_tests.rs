@@ -103,9 +103,10 @@ fn liquid_editor_shows_every_number_and_edits_it() {
         "Border, shape and glow",
     ] {
         h.get_by_label(title).click();
-    }
-    for _ in 0..20 {
-        h.step();
+        // What it opens moves the next titles down.
+        for _ in 0..20 {
+            h.step();
+        }
     }
     let numbers = LiquidDef::default().values().len();
     assert_eq!(h.get_all_by_role(Role::SpinButton).count(), numbers);

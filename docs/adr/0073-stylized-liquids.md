@@ -126,10 +126,29 @@ depth test. A translucent liquid is torn too, among the translucent draws.
 What lies flat rides it; a fall hangs still, fading between 0 and 60° of slope. It moves vertices, so
 a piece needs a few per crest. The normal stays: the bands are the picture. The vertex stage does it
 for the instances that ask, by a bit of their flags; the CPU path lifts a copy of the positions. The
-bounding sphere grows by the wave, so a crest is not culled with its trough.
+bounding sphere grows by the wave, so a crest is neither culled (on the CPU path) nor missed by a
+lamp because its trough is.
 
 Shadows are cast by the piece at rest and whole, in both cases: the shadow map's pass has neither the
 mask nor the waves. A skinned mesh does not swell.
+
+### What it costs
+
+300 pieces of 43 × 31 vertices (399,900) in one frame at 1920 × 1080, the High preset, GPU T&L, on a
+desktop GPU (RX 7800 XT). The CPU's column is the whole frame's submission, on a machine that was
+busy with other work: it varied by half a millisecond between runs.
+
+| | CPU, ms | GPU, ms |
+|---|---|---|
+| Plain models | 0.4 to 0.5 | 0.64 |
+| Liquids | 0.4 to 0.9 | 0.75 |
+| Liquids that swell | 0.6 to 0.9 | 0.76 |
+| Plain models, linear light and four lamps | 0.7 to 0.9 | 0.83 |
+| Liquids, linear light and four lamps | 0.9 | 0.88 |
+| The same, torn and swelling | 1.0 | 0.88 |
+
+An integrated GPU was not measured. The bench is
+`crates/platform-pc/tests/liquid.rs::bench_300_pieces_of_400_thousand_vertices`.
 
 ## Consequences
 

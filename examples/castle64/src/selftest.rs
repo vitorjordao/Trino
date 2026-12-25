@@ -74,7 +74,7 @@ pub fn engine_checks(
     {
         platform.log("TRINO_STEP:draw 2d\n");
         if draw_2d(renderer)? {
-            platform.log("TRINO_STEP:draw 2d probed scissor and triangles\n");
+            platform.log("TRINO_STEP:draw 2d probed scissor, triangles and sprite filter\n");
         }
     }
     platform.log("TRINO_STEP:ui layout\n");
@@ -1214,8 +1214,9 @@ pub fn fill_rect(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
 }
 
 /// Glyph access, `set_scissor` and `draw_triangles_2d`: a rectangle cut on
-/// the right, above and below and a triangle, where the target has them; the
-/// whole rectangle and no triangle where its caps refuse them.
+/// the right, above and below, a triangle and a bilinear sprite, where the
+/// target has them; the whole rectangle and no triangle where its caps refuse
+/// them.
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
 pub fn draw_2d(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     let caps = *renderer.caps();
@@ -1243,6 +1244,16 @@ pub fn draw_2d_frame(renderer: &mut dyn Renderer) -> Result<(), &'static str> {
     let green = Color::rgb(0, 255, 0);
     let corner = |x: f32, y: f32| Vertex2d::new(Vec2::new(w * x, h * y), green);
     renderer.begin_frame(Color::BLACK);
+    // An atlas for `SpriteParams::filter`: red and blue halves between greens.
+    let atlas = trino_core::RenderTarget::new("targets/selftest-atlas", 16, 4);
+    if caps.sprite_filter {
+        if !renderer.begin_target(&atlas, green) {
+            return Err("draw 2d: no target for the sprite filter's atlas");
+        }
+        renderer.fill_rect(Rect::new(4.0, 0.0, 4.0, 4.0), Color::rgb(255, 0, 0));
+        renderer.fill_rect(Rect::new(8.0, 0.0, 4.0, 4.0), Color::rgb(0, 0, 255));
+        renderer.end_target();
+    }
     // Off center in Y, so a scissor applied upside down misses.
     renderer.set_scissor(Some(Rect::new(0.0, h * 0.3, w * 0.5, h * 0.15)));
     if renderer.scissor().is_some() != caps.scissor {
@@ -1268,6 +1279,18 @@ pub fn draw_2d_frame(renderer: &mut dyn Renderer) -> Result<(), &'static str> {
             ..GlyphPose::IDENTITY
         },
     );
+    if caps.sprite_filter {
+        renderer.draw_sprite(
+            atlas.sprite,
+            Vec2::new(w * 0.1, h * 0.05),
+            &SpriteParams {
+                region: Some(Rect::new(4.0, 0.0, 8.0, 4.0)),
+                scale: Vec2::new(w * 0.1, h * 0.04),
+                filter: trino_core::TexFilter::Bilinear,
+                ..SpriteParams::DEFAULT
+            },
+        );
+    }
     renderer.end_frame();
     Ok(())
 }
@@ -1301,6 +1324,23 @@ pub fn check_draw_2d(
         let close = |a: u8, b: u8| (a as i32 - b as i32).abs() <= 40;
         if !(close(got.r, want[0]) && close(got.g, want[1]) && close(got.b, want[2])) {
             return Err("draw 2d: wrong color (scissor or triangle)");
+        }
+    }
+    // The bilinear sprite: its region's own colors up to both ends, no green
+    // of the texels beside it, and the two mixed where they meet.
+    if caps.sprite_filter {
+        for (x, want) in [
+            (0.102, [255, 0, 0]),
+            (0.5, [128, 0, 128]),
+            (0.898, [0, 0, 255]),
+        ] {
+            let Some(got) = read((w * x) as u32, (h * 0.13) as u32) else {
+                return Ok(false);
+            };
+            let close = |a: u8, b: u8| (a as i32 - b as i32).abs() <= 24;
+            if !(close(got.r, want[0]) && got.g <= 2 && close(got.b, want[2])) {
+                return Err("draw 2d: wrong color (the bilinear sprite)");
+            }
         }
     }
     Ok(true)

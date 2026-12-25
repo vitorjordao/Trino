@@ -17,8 +17,8 @@ use trino_core::{
     AmbientOcclusion, Atmosphere, BillboardParams, Blend, Bloom, Camera3, Color, DynRes, DynVertex,
     DynamicMesh, Fog, GlyphPose, Light, Mat34, Material, ModelId, ModelParams, PostSettings,
     QualitySettings, Rect, RenderTarget, Renderer, Shading, ShadowCast, ShadowPlane,
-    ShadowSettings, ShadowTier, SpeedBlur, SpriteId, SpriteParams, TextFx, TextOutline, TextParams,
-    Tonemap, Vec2, Vec3, Vertex2d, Water,
+    ShadowSettings, ShadowTier, SpeedBlur, SpriteId, SpriteParams, TexFilter, TextFx, TextOutline,
+    TextParams, Tonemap, Vec2, Vec3, Vertex2d, Water,
 };
 use trino_platform_pc::{AoView, PcRenderer, SimProfile};
 
@@ -1669,6 +1669,83 @@ fn water_blends_in_linear_light() {
                     }
                 }
                 assert!(held > 200 && shown * 2 > held, "{what}: {shown} of {held}");
+            }
+        }
+    }
+}
+
+/// A translucent sprite with a bilinear filter in an atlas region
+/// (`SpriteParams::filter`, ADR 0070): the filter mixes the texels as they
+/// are stored, color and alpha, and never the region's neighbors; the
+/// blender then mixes the result in linear light. Under the 3D and over it.
+#[test]
+fn a_filtered_sprite_blends_in_linear_light() {
+    let _g = gpu();
+    let Some(mut f) = fixture("filtered") else {
+        return;
+    };
+    // A 4×4 region, two columns faint and warm and two of a stronger blue,
+    // in an atlas of opaque green.
+    const LEFT: [u8; 4] = [255, 210, 63, 60];
+    const RIGHT: [u8; 4] = [40, 90, 200, 180];
+    let texels: Vec<u8> = (0..256)
+        .flat_map(|i| match (i % 16, i / 16) {
+            (4..6, 4..8) => LEFT,
+            (6..8, 4..8) => RIGHT,
+            _ => [0, 255, 0, 255],
+        })
+        .collect();
+    f.r.upload_sprite(PANEL, 16, 16, &texels);
+    const SCALE: u32 = 16;
+    let sprite = SpriteParams {
+        region: Some(Rect::new(4.0, 4.0, 4.0, 4.0)),
+        scale: Vec2::new(SCALE as f32, SCALE as f32),
+        filter: TexFilter::Bilinear,
+        ..SpriteParams::DEFAULT
+    };
+    // The picture `x` pixels into the sprite, worked out by hand: between
+    // the centers of the second and third columns the texel is a mix.
+    let want = |x: u32, linear: bool| {
+        let t = ((x as f32 + 0.5) / SCALE as f32 - 1.5).clamp(0.0, 1.0);
+        let texel: [f32; 4] = std::array::from_fn(|c| {
+            (LEFT[c] as f32 + (RIGHT[c] as f32 - LEFT[c] as f32) * t) / 255.0
+        });
+        let a = texel[3];
+        [BG.r, BG.g, BG.b]
+            .map(|v| v as f32 / 255.0)
+            .iter()
+            .zip(texel)
+            .map(|(&b, s)| {
+                use trino_core::post::{decode, encode};
+                let v = if linear {
+                    encode(decode(s) * a + decode(b) * (1.0 - a))
+                } else {
+                    s * a + b * (1.0 - a)
+                };
+                (v * 255.0).round() as u8
+            })
+            .collect::<Vec<u8>>()
+    };
+    for w in ways().into_iter().filter(|w| w.scale == 1.0 && !w.dynres) {
+        set_way(&mut f.r, w);
+        for blend in [LinearBlend::ALL, LinearBlend::OFF] {
+            let buf = frame(&mut f, Some(blend), |r| {
+                r.set_post(w.post.then_some(&PostSettings::DEFAULT));
+                r.set_camera(&camera(H as f32));
+                r.draw_sprite(PANEL, Vec2::new(20.0, 20.0), &sprite);
+                r.draw_model_matrix(BLOCK, &at(0.0, 0.0, 0.0), Material::VertexLit, &UNLIT);
+                r.draw_sprite(PANEL, Vec2::new(20.0, 180.0), &sprite);
+            });
+            for (name, top) in [("under the 3D", 20), ("over it", 180)] {
+                for x in 0..4 * SCALE {
+                    let want = want(x, blend.is_on());
+                    // Its first and last rows show the green if anything does.
+                    for y in [0, 31, 4 * SCALE - 1] {
+                        let what = format!("{name}, {blend:?}, {w:?}: {x}, {y}");
+                        let got = px(&buf, W, 20 + x, top + y);
+                        assert_near(got, [want[0], want[1], want[2]], 2, &what);
+                    }
+                }
             }
         }
     }

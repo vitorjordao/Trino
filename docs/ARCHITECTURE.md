@@ -412,7 +412,8 @@ the `graph crowd` self-test step holds 22 players to one hash on every target
   sprite regions) draw HUDs and interfaces over the world. A 2D draw flushes the current
   model batch, so draw order is submission order. `draw_text_fx`, `set_scissor` and
   `draw_triangles_2d` add per-glyph text, a clip rectangle and free-form triangles on
-  the PC and the Web; the consoles say so in `Caps` (ADR 0062).
+  the PC and the Web; the consoles say so in `Caps` (ADR 0062). `SpriteParams::filter`
+  reads a sprite between texels there, held inside its region (ADR 0070).
 - **World space:** `draw_billboard` draws a sprite as a camera-facing quad, z-tested and
   fogged like the 3D around it. Particle systems and impostors (a model pre-rendered into
   an atlas and drawn as one billboard, chosen by the camera's angle) build on it.

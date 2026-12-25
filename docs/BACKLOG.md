@@ -359,6 +359,18 @@ cost on a phone, the twins in `Renderer::precompile`.
 
 ---
 
+## Done — a texture filter per sprite (2026-12-24, branch `feat/sprite-filter`, GitHub #249, ADR 0070)
+
+| Item | Evidence |
+|---|---|
+| `SpriteParams::filter`, `Caps::sprite_filter`; bilinear held inside the region | `platform-pc/tests/sprite_filter.rs`: against a reference worked out per pixel, and no green of the neighbors |
+| `Default` is the old draw; the console profiles ignore the filter | the same file, and every earlier golden unchanged |
+| WebGL2 and WebGPU | the `draw 2d` step on a read back in the browser self-test |
+
+Not done: a filter in UI screens and scene sprites, the N64 and the 3DS.
+
+---
+
 ## Done — the linear-light tier mirrors its surroundings (2026-12-24, branch `feat/linear-environment-reflection`, GitHub #237, ADR 0069)
 
 | Item | Evidence |

@@ -280,6 +280,11 @@ pub struct Caps {
     /// profile and the Web. `false` on the consoles (and the PC's console
     /// profiles), which draw nothing.
     pub triangles_2d: bool,
+    /// Does [`crate::SpriteParams::filter`] choose how a sprite is read
+    /// (issue #249)? The PC's native profile and the Web. `false` on the
+    /// consoles (and the PC's console profiles, and under the N64 look),
+    /// which read every sprite as they always did.
+    pub sprite_filter: bool,
     /// Most weights per vertex a skin blends: 2 on the consoles (opt-in
     /// `skinning = "smooth"`, `SKW2`), 4 on the PC and the Web
     /// (`skinning = "smooth4"`, `SKW4`). A model that asks for four bakes
@@ -426,6 +431,7 @@ impl Caps {
         text_effects: false,
         scissor: false,
         triangles_2d: false,
+        sprite_filter: false,
     };
 
     /// An N64 with the Expansion Pak: [`Caps::N64`] with 8 MiB of RDRAM.
@@ -497,6 +503,7 @@ impl Caps {
         text_effects: false,
         scissor: false,
         triangles_2d: false,
+        sprite_filter: false,
     };
 
     /// A New Nintendo 3DS (or New 2DS XL) with the speedup on: 804 MHz, the
@@ -567,6 +574,7 @@ impl Caps {
         text_effects: true,
         scissor: true,
         triangles_2d: true,
+        sprite_filter: true,
     };
 
     /// A web browser (WebGPU, or WebGL2 where there is none; issue #47):
@@ -627,6 +635,7 @@ impl Caps {
         text_effects: true,
         scissor: true,
         triangles_2d: true,
+        sprite_filter: true,
     };
 
     /// The same console's table for `tier`: [`Caps::N64`] ↔

@@ -4,7 +4,7 @@
 //! Pure code — everything here is unit-testable without a GPU.
 
 use core::ops::Range;
-use trino_core::{Rect, SpriteParams, Vec2};
+use trino_core::{Rect, SpriteParams, TexFilter, Vec2};
 
 /// A 2D draw's scissor: the edges `[x0, y0, x1, y1]` in screen pixels,
 /// whole.
@@ -64,6 +64,9 @@ pub struct DrawCommand {
     /// The scissor this draw was recorded under.
     pub clip: Option<Clip>,
     pub mode: SpriteMode,
+    /// Read between texels, inside `uv0..uv1` only
+    /// ([`SpriteParams::filter`]).
+    pub bilinear: bool,
 }
 
 /// How a sprite instance lands on the picture.
@@ -114,7 +117,9 @@ pub struct Instance {
     pub pos: [f32; 2],
     pub size: [f32; 2],
     pub rotation: f32,
-    pub _pad: f32,
+    /// 1 = [`DrawCommand::bilinear`]: the shader keeps the reads inside
+    /// `uv0..uv1`.
+    pub bilinear: f32,
     pub uv0: [f32; 2],
     pub uv1: [f32; 2],
     pub tint: [f32; 4],
@@ -291,13 +296,14 @@ pub const TRI_VERTEX_STRIDE: u64 = core::mem::size_of::<TriVertex>() as u64;
 /// A contiguous stretch of same-pipeline work, in draw order.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Segment {
-    /// Sprite instances sharing one texture, scissor and mode (one
+    /// Sprite instances sharing one texture, scissor, mode and filter (one
     /// instanced draw call).
     Sprites {
         sprite: u32,
         instances: Range<u32>,
         clip: Option<Clip>,
         mode: SpriteMode,
+        bilinear: bool,
     },
     /// Vertex range into the 2D triangle buffer, one texture and scissor.
     Triangles2d {
@@ -377,6 +383,7 @@ pub fn make_command(
         uv1: [u1, v1],
         clip: None,
         mode: SpriteMode::Blend,
+        bilinear: params.filter == TexFilter::Bilinear,
         tint: [
             params.tint.r as f32 / 255.0,
             params.tint.g as f32 / 255.0,
@@ -401,7 +408,7 @@ pub fn build_segments(commands: &[Cmd]) -> (Vec<Instance>, Vec<Segment>) {
                     pos: [cmd.pos.x, cmd.pos.y],
                     size: [cmd.size.x, cmd.size.y],
                     rotation: cmd.rotation,
-                    _pad: 0.0,
+                    bilinear: cmd.bilinear as u32 as f32,
                     uv0: cmd.uv0,
                     uv1: cmd.uv1,
                     tint: cmd.tint,
@@ -412,7 +419,12 @@ pub fn build_segments(commands: &[Cmd]) -> (Vec<Instance>, Vec<Segment>) {
                         instances,
                         clip,
                         mode,
-                    }) if *sprite == cmd.sprite && *clip == cmd.clip && *mode == cmd.mode => {
+                        bilinear,
+                    }) if *sprite == cmd.sprite
+                        && *clip == cmd.clip
+                        && *mode == cmd.mode
+                        && *bilinear == cmd.bilinear =>
+                    {
                         instances.end = index + 1;
                     }
                     _ => segments.push(Segment::Sprites {
@@ -420,6 +432,7 @@ pub fn build_segments(commands: &[Cmd]) -> (Vec<Instance>, Vec<Segment>) {
                         instances: index..index + 1,
                         clip: cmd.clip,
                         mode: cmd.mode,
+                        bilinear: cmd.bilinear,
                     }),
                 }
             }
@@ -520,19 +533,22 @@ mod tests {
                     sprite: 1,
                     instances: 0..2,
                     clip: None,
-                    mode: SpriteMode::Blend
+                    mode: SpriteMode::Blend,
+                    bilinear: false,
                 },
                 Segment::Sprites {
                     sprite: 2,
                     instances: 2..3,
                     clip: None,
-                    mode: SpriteMode::Blend
+                    mode: SpriteMode::Blend,
+                    bilinear: false,
                 },
                 Segment::Sprites {
                     sprite: 1,
                     instances: 3..4,
                     clip: None,
-                    mode: SpriteMode::Blend
+                    mode: SpriteMode::Blend,
+                    bilinear: false,
                 },
             ]
         );
@@ -606,7 +622,8 @@ mod tests {
                     sprite: 1,
                     instances: 0..1,
                     clip: None,
-                    mode: SpriteMode::Blend
+                    mode: SpriteMode::Blend,
+                    bilinear: false,
                 },
                 Segment::Tris {
                     first: 0,
@@ -618,7 +635,8 @@ mod tests {
                     sprite: 1,
                     instances: 1..2,
                     clip: None,
-                    mode: SpriteMode::Blend
+                    mode: SpriteMode::Blend,
+                    bilinear: false,
                 },
                 Segment::Tris {
                     first: 9,
@@ -671,6 +689,7 @@ mod tests {
             instances,
             clip,
             mode: SpriteMode::Blend,
+            bilinear: false,
         };
         let run = |first, count, sprite, clip| Segment::Triangles2d {
             first,
@@ -763,6 +782,42 @@ mod tests {
     }
 
     #[test]
+    fn a_filter_change_cuts_the_run_and_keeps_the_order() {
+        let with = |filter| {
+            Cmd::Sprite(make_command(
+                1,
+                Vec2::ZERO,
+                (16, 16),
+                &SpriteParams {
+                    filter,
+                    ..Default::default()
+                },
+            ))
+        };
+        let (d, p, b) = (
+            with(TexFilter::Default),
+            with(TexFilter::Point),
+            with(TexFilter::Bilinear),
+        );
+        let (instances, segments) = build_segments(&[d, p, b, b, d]);
+        let seen: Vec<_> = segments
+            .iter()
+            .map(|s| match s {
+                Segment::Sprites {
+                    instances,
+                    bilinear,
+                    ..
+                } => (instances.clone(), *bilinear),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        // Point is what Default already reads: they share a run.
+        assert_eq!(seen, [(0..2, false), (2..4, true), (4..5, false)]);
+        let flags: Vec<f32> = instances.iter().map(|i| i.bilinear).collect();
+        assert_eq!(flags, [0.0, 0.0, 1.0, 1.0, 0.0]);
+    }
+
+    #[test]
     fn scale_multiplies_native_size() {
         let params = SpriteParams {
             scale: Vec2::new(2.0, 0.5),
@@ -835,9 +890,10 @@ mod tests {
 
     #[test]
     fn instance_layout_matches_wgsl_expectations() {
-        // The WGSL shader reads: pos@0, size@8, rotation@16, uv0@24, uv1@32,
-        // tint@40, stride 56. Guard against accidental reordering.
+        // The WGSL shader reads: pos@0, size@8, rotation@16, bilinear@20,
+        // uv0@24, uv1@32, tint@40, stride 56. Guard against accidental reordering.
         assert_eq!(INSTANCE_STRIDE, 56);
+        assert_eq!(core::mem::offset_of!(Instance, bilinear), 20);
         assert_eq!(core::mem::offset_of!(Instance, uv0), 24);
         assert_eq!(core::mem::offset_of!(Instance, tint), 40);
     }

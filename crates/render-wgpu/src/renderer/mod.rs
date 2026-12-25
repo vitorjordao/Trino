@@ -91,6 +91,9 @@ impl std::error::Error for RendererError {}
 
 struct SpriteEntry {
     bind_group: wgpu::BindGroup,
+    /// `bind_group` with the linear sampler, made by the first sprite drawn
+    /// with [`trino_core::SpriteParams::filter`] bilinear.
+    bilinear: std::sync::OnceLock<wgpu::BindGroup>,
     /// Kept for the 3D (wrapping) bind group, created on first 3D use.
     /// Level 0 only: what 2D draws and the console profiles sample.
     view: wgpu::TextureView,
@@ -1655,6 +1658,11 @@ fn scene_pipelines(
             offset: 40,
             shader_location: 5,
         },
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32,
+            offset: 20,
+            shader_location: 6,
+        },
     ];
 
     let make_sprite_pipeline = |samples: u32, fragment: &str, blend, write_mask| {
@@ -2367,6 +2375,8 @@ impl PcRenderer {
             Ok("n64" | "1" | "on") => true,
             _ => profile == SimProfile::N64,
         };
+        // The look reads every sprite with its own three points.
+        caps.sprite_filter &= !n64_look;
         // Strict mode: enforce the profile's Caps at development time.
         let strict = matches!(std::env::var("TRINO_STRICT").as_deref(), Ok("1" | "true"));
 
@@ -3622,6 +3632,7 @@ impl PcRenderer {
         self.tex3d.clear();
         if self.n64_look != on {
             self.n64_look = on;
+            self.caps.sprite_filter = self.profile.caps().sprite_filter && !on;
             self.queue.write_buffer(
                 &self.globals_buf,
                 0,
@@ -4812,6 +4823,7 @@ impl PcRenderer {
             id,
             SpriteEntry {
                 bind_group,
+                bilinear: Default::default(),
                 view: view.clone(),
                 mip_view: None,
                 size,
@@ -4954,6 +4966,7 @@ impl PcRenderer {
             id.0,
             SpriteEntry {
                 bind_group,
+                bilinear: Default::default(),
                 view,
                 mip_view,
                 size: (width, height),
@@ -7419,6 +7432,7 @@ impl PcRenderer {
                     sprite,
                     instances,
                     mode,
+                    bilinear,
                     ..
                 } => {
                     if let Some(entry) = self.sprites.get(sprite) {
@@ -7431,7 +7445,19 @@ impl PcRenderer {
                         );
                         bind(0);
                         pass.set_vertex_buffer(0, self.instance_buf.slice(..));
-                        pass.set_bind_group(1, &entry.bind_group, &[]);
+                        let group = if *bilinear {
+                            entry.bilinear.get_or_init(|| {
+                                create_blit_bind_group(
+                                    &self.device,
+                                    &self.sprite_bgl,
+                                    &entry.view,
+                                    &self.clamp_linear,
+                                )
+                            })
+                        } else {
+                            &entry.bind_group
+                        };
+                        pass.set_bind_group(1, group, &[]);
                         pass.draw(0..4, instances.clone());
                         draws += 1;
                     }
@@ -8072,6 +8098,9 @@ impl Renderer for PcRenderer {
         };
         let mut cmd = make_command(sprite.0, pos, entry.size, params);
         cmd.clip = clip_at(self.scissor, self.stereo.shift_2d());
+        // The console profiles draw what the consoles draw, and the N64
+        // look filters every sprite in the shader.
+        cmd.bilinear &= self.caps.sprite_filter;
         // Texture pressure at the profile's texel size: what a console
         // must stream into texture memory for this draw (the region only —
         // sub-rect blits load just that on N64/3DS).

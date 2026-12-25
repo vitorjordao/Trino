@@ -95,12 +95,16 @@ them itself), `set_scissor` cuts the 2D draws to a rectangle, and `draw_triangle
 draws colored or textured triangles in screen space (panels of any shape, speech bubbles,
 gauges). The PC and the Web have the three (`Caps::text_effects`, `scissor`,
 `triangles_2d`); the consoles draw plain text, nothing clipped and no triangles.
+`SpriteParams::filter` smooths a sprite that is turned or drawn at another size, without
+showing its neighbors in the atlas (`Caps::sprite_filter`: the PC and the Web). Its outline is
+smooth only with a transparent texel around the shape, inside the region ([ADR 0070](adr/0070-sprite-filter.md)).
 
 | | PC | Web | N64 | 3DS |
 |---|---|---|---|---|
 | Sprites per frame (strict mode) | no limit | no limit | 512 | 4096 |
 | Largest texture side | 4096 | 4096 | 256 | 1024 |
 | Glyph effects, scissor, 2D triangles | yes | yes | no | no |
+| Filter per sprite | yes | yes | no | no (always bilinear) |
 | Second screen | simulated by the 3DS profile | — | — | the 320x240 touch screen |
 | Particle caps | `particle_scale` of the quality preset | same | the effect's N64 cap | the 3DS cap, ×2 on a New 3DS |
 

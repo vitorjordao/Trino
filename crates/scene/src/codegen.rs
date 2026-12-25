@@ -648,6 +648,12 @@ fn node_access(item: &crate::DrawItem, v3: &dyn Fn(trino_core::Vec3) -> String) 
 /// A node's `surfaces` field (issue #177): `None`, or its block built by
 /// `node_surfaces` from one surface per submesh.
 fn node_surfaces(item: &crate::DrawItem) -> String {
+    // A stylized liquid (ADR 0073): the block's bytes, as `node_liquid`
+    // makes them.
+    if let (Some(l), Some(_)) = (&item.liquid, &item.model) {
+        let block = trino_core::scene::node_liquid(l);
+        return format!("Some(&{block:?}) /* a liquid: SceneNode::liquid */");
+    }
     if item.surfaces.is_empty() || item.model.is_none() {
         return "None".into();
     }

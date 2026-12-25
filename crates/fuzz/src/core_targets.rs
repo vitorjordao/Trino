@@ -1072,9 +1072,13 @@ pub fn save_frame(data: &[u8]) {
     if let Ok(v) = save::parse_slot(data) {
         assert!(v.data.len() + save::SLOT_HEADER == data.len());
     }
+    if let Ok(v) = save::parse_host_slot(data) {
+        assert!(v.data.len() + save::SLOT_HEADER == data.len());
+    }
     let half = data.len() / 2;
     let mut store = Files(
         [Some(data[..half].to_vec()), Some(data[half..].to_vec())],
+        None,
         None,
     );
     let mut out = vec![0u8; 4096];
@@ -1091,6 +1095,31 @@ pub fn save_frame(data: &[u8]) {
         "a slot-file save written after any damage reads back"
     );
     assert_eq!(r2.status, trino_core::SaveStatus::Ok);
+    // The host slot path ("T2"/"T3" + corrupted-backup preservation).
+    let mut host_store = Files(
+        [Some(data[..half].to_vec()), Some(data[half..].to_vec())],
+        None,
+        None,
+    );
+    let hr = save::read_host_slot_files(&mut host_store, &mut out, &mut scratch)
+        .expect("a host RAM store reads");
+    assert!(hr.len <= 4096 || hr.slot.is_none());
+    save::write_host_slot_files(&mut host_store, b"next-host", &mut scratch, &mut file)
+        .expect("a host RAM store writes");
+    let hr2 = save::read_host_slot_files(&mut host_store, &mut out, &mut scratch).unwrap();
+    assert_eq!(&out[..hr2.len], b"next-host");
+    assert_eq!(hr2.status, trino_core::SaveStatus::Ok);
+    if hr.slot.is_none()
+        && matches!(
+            hr.status,
+            trino_core::SaveStatus::Corrupted | trino_core::SaveStatus::UnsupportedVersion
+        )
+    {
+        assert!(
+            host_store.2.as_deref().is_some_and(|b| !b.is_empty()),
+            "a corrupted or unsupported host store keeps a copy aside"
+        );
+    }
     // The legacy single-frame layout.
     if data.len() >= save::HEADER {
         let h: [u8; save::HEADER] = data[..save::HEADER].try_into().unwrap();
@@ -1099,8 +1128,12 @@ pub fn save_frame(data: &[u8]) {
 }
 
 /// Two slot files in RAM (the PC's files, the Web's keys, the 3DS's SD
-/// files) and a legacy one.
-pub struct Files(pub [Option<Vec<u8>>; 2], pub Option<Vec<u8>>);
+/// files), a legacy one, and the single corrupted-backup copy.
+pub struct Files(
+    pub [Option<Vec<u8>>; 2],
+    pub Option<Vec<u8>>,
+    pub Option<Vec<u8>>,
+);
 
 impl trino_core::save::SlotStore for Files {
     fn read_slot(
@@ -1124,6 +1157,13 @@ impl trino_core::save::SlotStore for Files {
             buf[..n].copy_from_slice(&f[..n]);
             f.len()
         }))
+    }
+}
+
+impl trino_core::save::HostSlotStore for Files {
+    fn keep_corrupted(&mut self, bytes: &[u8]) -> Result<(), trino_core::SaveError> {
+        self.2 = Some(bytes.to_vec());
+        Ok(())
     }
 }
 

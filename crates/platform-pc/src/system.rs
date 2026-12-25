@@ -654,7 +654,7 @@ impl Platform for PcPlatform {
     fn save_read(&mut self, buf: &mut [u8]) -> Result<usize, SaveError> {
         let path = self.save_path.as_ref().ok_or(SaveError::Unsupported)?;
         let mut scratch = vec![0u8; save::slot_file_len(self.save_capacity)];
-        let r = save::read_slot_files(&mut SaveFiles(path), buf, &mut scratch)?;
+        let r = save::read_host_slot_files(&mut SaveFiles(path), buf, &mut scratch)?;
         self.save_status = r.status;
         Ok(r.len)
     }
@@ -672,7 +672,10 @@ impl Platform for PcPlatform {
         }
         let mut scratch = vec![0u8; save::slot_file_len(self.save_capacity)];
         let mut file = vec![0u8; save::slot_file_len(data.len())];
-        save::write_slot_files(&mut SaveFiles(path), data, &mut scratch, &mut file)?;
+        let w = save::write_host_slot_files(&mut SaveFiles(path), data, &mut scratch, &mut file)?;
+        if w.backup_failed {
+            self.log("[trino] save: could not keep a copy of the damaged save; continuing");
+        }
         Ok(())
     }
 
@@ -680,10 +683,16 @@ impl Platform for PcPlatform {
         self.save_status
     }
 
+    fn save_corrupted_backup(&self) -> bool {
+        self.save_path
+            .as_ref()
+            .is_some_and(|p| SaveFiles(p).corrupted_path().is_file())
+    }
+
     fn save_fault(&mut self, fault: trino_core::SaveFault) -> Result<(), SaveError> {
         let path = self.save_path.as_ref().ok_or(SaveError::Unsupported)?;
         let mut scratch = vec![0u8; save::slot_file_len(self.save_capacity)];
-        match save::slot_files_fault(&mut SaveFiles(path), fault, &mut scratch)? {
+        match save::host_slot_files_fault(&mut SaveFiles(path), fault, &mut scratch)? {
             true => Ok(()),
             false => Err(SaveError::Io),
         }
@@ -829,10 +838,50 @@ impl SaveFiles<'_> {
         PathBuf::from(p)
     }
 
+    /// Single copy kept aside when both slots are damaged before a write
+    /// replaces them (issue #221).
+    pub fn corrupted_path(&self) -> PathBuf {
+        let mut p = self.0.as_os_str().to_owned();
+        p.push(".corrupted");
+        PathBuf::from(p)
+    }
+
     fn tmp_of(p: &std::path::Path) -> PathBuf {
         let mut t = p.as_os_str().to_owned();
         t.push(".tmp");
         PathBuf::from(t)
+    }
+
+    /// Write `bytes` to `path` via a flushed temp file and rename. Removes
+    /// the temp file on any write/sync/rename failure so a half-written file
+    /// (for instance on a full disk) never lingers behind.
+    fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), SaveError> {
+        use std::io::Write;
+        let tmp = Self::tmp_of(path);
+        let write_result = (|| -> std::io::Result<()> {
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(bytes)?;
+            f.sync_all()?;
+            Ok(())
+        })();
+        if write_result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(SaveError::Io);
+        }
+        if std::fs::rename(&tmp, path).is_err() {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(SaveError::Io);
+        }
+        // Best-effort directory sync on POSIX so the rename entry survives
+        // a sudden power loss.
+        #[cfg(unix)]
+        if let Some(dir) = path.parent()
+            && !dir.as_os_str().is_empty()
+            && let Ok(d) = std::fs::File::open(dir)
+        {
+            let _ = d.sync_all();
+        }
+        Ok(())
     }
 }
 
@@ -860,15 +909,7 @@ impl save::SlotStore for SaveFiles<'_> {
     }
 
     fn write_slot(&mut self, slot: u8, bytes: &[u8]) -> Result<(), SaveError> {
-        use std::io::Write;
-        let p = self.slot_path(slot);
-        let tmp = Self::tmp_of(&p);
-        {
-            let mut f = std::fs::File::create(&tmp).map_err(|_| SaveError::Io)?;
-            f.write_all(bytes).map_err(|_| SaveError::Io)?;
-            f.sync_all().map_err(|_| SaveError::Io)?;
-        }
-        std::fs::rename(&tmp, &p).map_err(|_| SaveError::Io)
+        Self::write_atomic(&self.slot_path(slot), bytes)
     }
 
     fn read_legacy(&mut self, buf: &mut [u8]) -> Result<Option<usize>, SaveError> {
@@ -876,6 +917,33 @@ impl save::SlotStore for SaveFiles<'_> {
             Some(n) => Ok(Some(n)),
             None => read_into(&self.0.with_extension("tmp"), buf),
         }
+    }
+}
+
+impl save::HostSlotStore for SaveFiles<'_> {
+    fn keep_corrupted(&mut self, bytes: &[u8]) -> Result<(), SaveError> {
+        Self::write_atomic(&self.corrupted_path(), bytes)
+    }
+
+    fn copy_corrupted_slot(&mut self, slot: u8, _scratch: &mut [u8]) -> Result<(), SaveError> {
+        // Copy the whole file regardless of the active profile's scratch size
+        // (e.g. a 200 KB PC save opened under a 64 KB console profile).
+        let p = self.slot_path(slot);
+        let bytes = match std::fs::read(&p) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                match std::fs::read(Self::tmp_of(&p)) {
+                    Ok(b) => b,
+                    Err(e2) if e2.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                    Err(_) => return Err(SaveError::Io),
+                }
+            }
+            Err(_) => return Err(SaveError::Io),
+        };
+        if !bytes.is_empty() {
+            self.keep_corrupted(&bytes)?;
+        }
+        Ok(())
     }
 }
 

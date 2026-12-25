@@ -325,18 +325,24 @@ fn slot_file_line(name: String, bytes: Option<&[u8]>) -> SlotLine {
         bytes: b.len(),
         ..SlotLine::default()
     };
-    match save::parse_slot(b) {
+    match save::parse_host_slot(b) {
         Ok(v) => {
             l.state = "valid";
             l.seq = Some(v.seq);
             l.stored = v.data.len();
             l.raw = v.data.len();
         }
-        Err(save::SlotError::Damaged(seq)) => {
+        Err(save::HostSlotError::Damaged(seq)) => {
             l.state = "damaged";
             l.seq = Some(seq);
         }
-        Err(save::SlotError::Foreign) => l.state = if b.is_empty() { "blank" } else { "damaged" },
+        Err(save::HostSlotError::UnsupportedVersion { seq, .. }) => {
+            l.state = "unsupported";
+            l.seq = Some(seq);
+        }
+        Err(save::HostSlotError::Foreign) => {
+            l.state = if b.is_empty() { "blank" } else { "damaged" };
+        }
     }
     l
 }
@@ -349,9 +355,14 @@ pub fn inspect(path: &Path, medium: bool) -> Result<Report, String> {
     if !medium && FileSlots::exists(path) {
         let mut store = FileSlots(path);
         let mut out = vec![0u8; MAX];
-        let mut scratch = vec![0u8; MAX];
-        let r = save::read_slot_files(&mut store, &mut out, &mut scratch)
+        let mut scratch = vec![0u8; save::slot_file_len(MAX)];
+        let r = save::read_host_slot_files(&mut store, &mut out, &mut scratch)
             .map_err(|e| format!("{e:?}"))?;
+        let corrupted_path = {
+            let mut p = path.as_os_str().to_owned();
+            p.push(".corrupted");
+            PathBuf::from(p)
+        };
         let slots = (0..2u8)
             .map(|s| {
                 let p = store.slot_path(s);
@@ -361,6 +372,12 @@ pub fn inspect(path: &Path, medium: bool) -> Result<Report, String> {
                     b.as_deref(),
                 )
             })
+            .chain(std::fs::read(&corrupted_path).ok().map(|b| SlotLine {
+                name: corrupted_path.file_name().unwrap().to_string_lossy().into(),
+                state: "corrupted-backup",
+                bytes: b.len(),
+                ..SlotLine::default()
+            }))
             .chain(std::fs::read(path).ok().map(|b| SlotLine {
                 name: path.file_name().unwrap().to_string_lossy().into(),
                 state: "legacy",
@@ -400,12 +417,13 @@ pub fn inspect(path: &Path, medium: bool) -> Result<Report, String> {
             path.file_name().unwrap().to_string_lossy().into(),
             Some(&bytes),
         );
-        let ok = save::parse_slot(&bytes).ok();
+        let ok = save::parse_host_slot(&bytes).ok();
         let data = ok.map(|v| v.data).unwrap_or(&[]);
         let (version, preview) = data_meta(data);
         let status = match (ok, line.state) {
             (Some(_), _) => SaveStatus::Ok,
             (None, "blank") => SaveStatus::Empty,
+            (None, "unsupported") => SaveStatus::UnsupportedVersion,
             _ => SaveStatus::Corrupted,
         };
         return Ok(Report {
@@ -557,8 +575,8 @@ pub fn corrupt(
             let p = store.slot_path(if slot == "a" { 0 } else { 1 });
             return raw(&p, mode, at);
         }
-        let mut scratch = vec![0u8; MAX];
-        let hit = save::slot_files_fault(&mut store, fault, &mut scratch)
+        let mut scratch = vec![0u8; save::slot_file_len(MAX)];
+        let hit = save::host_slot_files_fault(&mut store, fault, &mut scratch)
             .map_err(|e| format!("{e:?}"))?;
         return if hit {
             Ok(format!("{mode} {slot}: done ({})", path.display()))
@@ -586,7 +604,7 @@ pub fn corrupt(
 
 /// An EEPROM's size (512 B or 2 KB) and not one whole slot file that size.
 fn eeprom_sized(bytes: &[u8]) -> bool {
-    (bytes.len() == 512 || bytes.len() == 2048) && save::parse_slot(bytes).is_err()
+    (bytes.len() == 512 || bytes.len() == 2048) && save::parse_host_slot(bytes).is_err()
 }
 
 /// Flip a bit at `at` (default: the middle) or cut the file at `at`

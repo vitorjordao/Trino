@@ -1633,6 +1633,7 @@ pub fn material_editor(ui: &mut egui::Ui, def: &mut MaterialDef, textures: &[Str
         });
     }
     changed |= water_editor(ui, &mut def.water);
+    changed |= liquid_editor(ui, &mut def.liquid, textures);
     changed
 }
 
@@ -1721,6 +1722,153 @@ pub fn water_editor(ui: &mut egui::Ui, water: &mut Option<trino_scene::WaterDef>
                 .on_hover_text(tip)
                 .changed();
         });
+    }
+    changed
+}
+
+/// The material's stylized liquid (ADR 0073): on or off, its mask, plane,
+/// colors, and every number of the file, by what it is for.
+pub fn liquid_editor(
+    ui: &mut egui::Ui,
+    liquid: &mut Option<Box<trino_scene::LiquidDef>>,
+    textures: &[String],
+) -> bool {
+    use trino_scene::{LiquidDef, LiquidPlaneDef};
+    let mut changed = false;
+    // As the water's: an untick keeps the tuning until the next tick.
+    let memory = ui.id().with("liquid-last-tuning");
+    theme::prop(ui, "Liquid", |ui| {
+        let mut on = liquid.is_some();
+        if ui
+            .checkbox(&mut on, "Stylized liquid")
+            .on_hover_text(
+                "Slime, lava, cartoon water, a fall: a mask read four times and cut into \
+                 flat tones, with streaks and foam. PC and Web; the consoles draw its \
+                 mean color.",
+            )
+            .changed()
+        {
+            if on {
+                let last = ui.data(|d| d.get_temp::<LiquidDef>(memory));
+                *liquid = Some(Box::new(last.unwrap_or_default()));
+            } else if let Some(l) = liquid.take() {
+                ui.data_mut(|d| d.insert_temp(memory, *l));
+            }
+            changed = true;
+        }
+    });
+    let Some(l) = liquid else {
+        return changed;
+    };
+    theme::prop(ui, "Mask", |ui| {
+        let current = if l.mask.is_empty() {
+            "None"
+        } else {
+            l.mask.as_str()
+        };
+        egui::ComboBox::from_id_salt("liquid-mask")
+            .selected_text(current.to_owned())
+            .width(ui.available_width() - 8.0)
+            .show_ui(ui, |ui| {
+                for t in textures {
+                    let sel = l.mask == *t;
+                    if ui.selectable_label(sel, t).clicked() && !sel {
+                        l.mask = t.clone();
+                        changed = true;
+                    }
+                }
+            })
+            .response
+            .on_hover_text("A tiling texture: red veins, green body, blue streaks");
+    });
+    theme::prop(ui, "Plane", |ui| {
+        egui::ComboBox::from_id_salt("liquid-plane")
+            .selected_text(l.plane.label())
+            .width(ui.available_width() - 8.0)
+            .show_ui(ui, |ui| {
+                for p in LiquidPlaneDef::ALL {
+                    if ui.selectable_label(l.plane == p, p.label()).clicked() && l.plane != p {
+                        l.plane = p;
+                        changed = true;
+                    }
+                }
+            })
+            .response
+            .on_hover_text("Where the mask lies: the model's UVs, or the world");
+    });
+    theme::prop(ui, "Painted", |ui| {
+        changed |= ui
+            .checkbox(&mut l.painted, "By the vertex colors")
+            .on_hover_text(
+                "Red is foam, green turbulence, blue the speed (128 = this one), alpha \
+                 the cut. They tint nothing then.",
+            )
+            .changed();
+    });
+    for (label, color) in [
+        ("Deep color", &mut l.deep),
+        ("Middle color", &mut l.mid),
+        ("Light color", &mut l.light),
+        ("Streak color", &mut l.streak_color),
+        ("Foam color", &mut l.foam_color),
+    ] {
+        theme::prop(ui, label, |ui| changed |= theme::color_rgb(ui, color));
+    }
+    let group = |name: &str| match name {
+        n if n.starts_with("reads") => 1,
+        n if n.starts_with("swirl") => 1,
+        n if n.starts_with("streak") => 3,
+        "repeat" | "speed" => 0,
+        "relief" | "glow" => 5,
+        n if n.starts_with("tear") || n.starts_with("waves") => 5,
+        "veins" | "churn" => 2,
+        n if ["body", "mid_cut", "light_cut"]
+            .iter()
+            .any(|p| n.starts_with(p)) =>
+        {
+            2
+        }
+        _ => 4,
+    };
+    let mut groups: [Vec<_>; 6] = Default::default();
+    for v in l.values() {
+        groups[group(&v.0)].push(v);
+    }
+    let titles = [
+        "",
+        "Reads",
+        "Tones",
+        "Streaks",
+        "Foam",
+        "Border, shape and glow",
+    ];
+    for (title, values) in titles.into_iter().zip(groups) {
+        let rows = |ui: &mut egui::Ui| {
+            for (name, v, (lo, hi)) in values {
+                // The name the file has, in words: `reads[0].flow.u`.
+                let label = name.replace(['_', '.', '[', ']'], " ").replace("  ", " ");
+                theme::prop(ui, &label, |ui| {
+                    changed |= ui
+                        .add(
+                            egui::DragValue::new(v)
+                                .speed(0.01)
+                                .range(lo..=hi)
+                                // A hand-written value stays until it is dragged.
+                                .clamp_existing_to_range(false)
+                                .max_decimals(3),
+                        )
+                        .on_hover_text(&name)
+                        .changed();
+                });
+            }
+        };
+        if title.is_empty() {
+            rows(ui);
+        } else {
+            egui::CollapsingHeader::new(title)
+                .id_salt(("liquid", title))
+                .show(ui, rows);
+        }
     }
     changed
 }

@@ -38,7 +38,8 @@
 //!    castle64 hub — handed to the harness (`trino_frame`), which compares
 //!    them with `tests/golden/web/`. A read back of the `draw 2d` frame is
 //!    probed here, so the scissor and the triangles are checked in a
-//!    browser; so is the `linear blend` frame's, without a post stack and under one.
+//!    browser; so are the `liquid` frame, against the core, and the
+//!    `linear blend` frame's, without a post stack and under one.
 //!
 //! `TRINO_TEST_PASS` or `TRINO_TEST_FAIL:<why>` ends the run.
 
@@ -50,6 +51,8 @@ use trino_render_wgpu::PendingRead;
 const DT: f32 = 1.0 / 60.0;
 /// The read back that is probed here, not compared with a golden.
 const DRAW_2D: &str = "draw 2d";
+/// Probed here too: the stylized liquids (ADR 0073).
+const LIQUID: &str = "liquid";
 /// Probed here too: the numbers worked out by hand (ADR 0068).
 const LINEAR_BLEND: &str = "linear blend";
 /// The same frame through the post stack, whose scene holds linear light.
@@ -450,6 +453,11 @@ impl Run {
                     self.fail(format!("host services: {e}"));
                     return Flow::Continue;
                 }
+                host.platform.log("TRINO_STEP:save capacity web\n");
+                if let Err(e) = save_capacity_web(host) {
+                    self.fail(format!("save capacity web: {e}"));
+                    return Flow::Continue;
+                }
                 host.platform.log("TRINO_STEP:ktx2 transcode\n");
                 if let Err(e) = ktx2_check(host) {
                     self.fail(format!("ktx2: {e}"));
@@ -710,6 +718,11 @@ impl Run {
                         self.failed = Some(e.into());
                     }
                     reads.push((DRAW_2D, Some(host.renderer.start_read_offscreen())));
+                    // The same for the `liquid` probes.
+                    if let Err(e) = castle64::selftest::liquid_frame(&mut host.renderer) {
+                        self.failed = Some(e.into());
+                    }
+                    reads.push((LIQUID, Some(host.renderer.start_read_offscreen())));
                     for (name, post) in [(LINEAR_BLEND, false), (LINEAR_BLEND_POST, true)] {
                         castle64::selftest::linear_blend_frame(&mut host.renderer, post);
                         reads.push((name, Some(host.renderer.start_read_offscreen())));
@@ -736,11 +749,18 @@ impl Run {
                                 Ok(false) => self.failed = Some(format!("{name}: no pixels")),
                                 Err(e) => self.failed = Some(format!("{name}: {e}")),
                             }
-                        } else if *name == DRAW_2D {
+                        } else if *name == DRAW_2D || *name == LIQUID {
                             let caps = host.renderer.caps();
-                            match castle64::selftest::check_draw_2d(caps, (w, h), pixel) {
-                                Ok(true) => js::log("TRINO_STEP:draw 2d probed on a read back"),
-                                Ok(false) => self.failed = Some("draw 2d: no pixels".into()),
+                            let checked = if *name == LIQUID {
+                                castle64::selftest::check_liquid(caps, (w, h), pixel)
+                            } else {
+                                castle64::selftest::check_draw_2d(caps, (w, h), pixel)
+                            };
+                            match checked {
+                                Ok(true) => {
+                                    js::log(&format!("TRINO_STEP:{name} probed on a read back"))
+                                }
+                                Ok(false) => self.failed = Some(format!("{name}: no pixels")),
                                 Err(e) => self.failed = Some(e.into()),
                             }
                         } else {
@@ -785,6 +805,84 @@ impl Run {
 const OPEN_URL_WAIT_US: u64 = 20_000_000;
 /// Where the harness expects the tab (`tools/web-test/run.mjs` serves it).
 const OPEN_URL_PATH: &str = "/trino-open-url-test";
+
+/// Step `save capacity web` (issue #221, items 2 & 3): writes exactly
+/// `save_capacity()` bytes (1 MiB, `"T3"` slot format) into `localStorage` and
+/// reads them back byte for byte, rejects `save_capacity() + 1`, and proves a
+/// corrupted save pair is kept aside under `<key>.corrupted` before the next
+/// write replaces it.
+fn save_capacity_web(host: &mut WebHost) -> Result<(), String> {
+    use trino_core::{Caps, SaveError, SaveFault, SaveStatus};
+    let p = &mut host.platform;
+    let cap = p.save_capacity();
+    if cap != Caps::WEB.save_bytes as usize {
+        return Err(format!(
+            "expected {} B capacity, got {cap}",
+            Caps::WEB.save_bytes
+        ));
+    }
+    // One byte past the limit must fail with TooLarge.
+    let mut big = vec![0u8; cap + 1];
+    for (i, b) in big.iter_mut().enumerate() {
+        *b = (i.wrapping_mul(31).wrapping_add(7) & 0xFF) as u8;
+    }
+    if p.save_write(&big)
+        != Err(SaveError::TooLarge {
+            len: cap + 1,
+            capacity: cap,
+        })
+    {
+        return Err("save_capacity() + 1 was not rejected with TooLarge".into());
+    }
+    // Exactly save_capacity() bytes must round-trip through localStorage in
+    // both slots (A and B), and survive corruption with a full 1 MiB backup.
+    p.save_write(&big[..cap])
+        .map_err(|e| format!("1 MiB write A failed: {e:?}"))?;
+    let mut big_b = big[..cap].to_vec();
+    big_b[0] ^= 0xFF;
+    p.save_write(&big_b)
+        .map_err(|e| format!("1 MiB write B failed: {e:?}"))?;
+    let mut back = vec![0u8; cap];
+    let n = p
+        .save_read(&mut back)
+        .map_err(|e| format!("1 MiB read failed: {e:?}"))?;
+    if n != cap || p.save_status() != SaveStatus::Ok || back != big_b {
+        return Err(format!(
+            "1 MiB read-back mismatch (n={n}, status={:?})",
+            p.save_status()
+        ));
+    }
+    p.save_fault(SaveFault::FlipAll)
+        .map_err(|e| format!("fault all 1 MiB: {e:?}"))?;
+    let mut small = [0u8; 64];
+    let n = p
+        .save_read(&mut small)
+        .map_err(|e| format!("corrupted read: {e:?}"))?;
+    if n != 0 || p.save_status() != SaveStatus::Corrupted {
+        return Err(format!(
+            "expected Corrupted after FlipAll, got n={n} status={:?}",
+            p.save_status()
+        ));
+    }
+    p.save_write(b"web-after-corrupt")
+        .map_err(|e| format!("write after corrupt: {e:?}"))?;
+    if !p.save_corrupted_backup() {
+        return Err("save_corrupted_backup() is false after overwriting a corrupted save".into());
+    }
+    let n = p
+        .save_read(&mut small)
+        .map_err(|e| format!("read after corrupt: {e:?}"))?;
+    if &small[..n] != b"web-after-corrupt" || p.save_status() != SaveStatus::Ok {
+        return Err("save after corruption did not read back intact".into());
+    }
+    // Leave an intact small save in both slots for the rest of the harness.
+    p.save_write(b"trino-save-v1")
+        .map_err(|e| format!("restore save: {e:?}"))?;
+    if !p.save_corrupted_backup() {
+        return Err("a later normal save lost the corrupted backup".into());
+    }
+    Ok(())
+}
 
 /// Step `host services`, the half a page can check alone (#200): the
 /// display density is the browser's `devicePixelRatio`; a page can't quit but

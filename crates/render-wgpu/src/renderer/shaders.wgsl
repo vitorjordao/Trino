@@ -331,7 +331,7 @@ fn tri_color(in: TriOut) -> vec4<f32> {
     // The draw's surface layers over its texture (layers.wgsl; the base
     // alone without them, and always on the console looks).
     let base = textureSample(t_sprite, s_sprite, in.uv);
-    let surf = layered(in.uv, base, in.weights);
+    let surf = layered(in.uv, base, vec4<f32>(in.weights, 1.0), vec3<f32>(0.0));
     let plain = vec4<f32>(surf.rgb, base.a) * in.color * detail;
     if globals.look == 1u {
         let mode = u32(in.tex.x + 0.5);
@@ -460,7 +460,7 @@ struct LitOut {
     @location(4) base: vec4<f32>,
     @location(5) @interpolate(flat) params: vec2<f32>,
     @location(6) @interpolate(flat) tex: vec2<f32>,
-    @location(7) weights: vec3<f32>,
+    @location(7) weights: vec4<f32>,
 };
 
 @vertex
@@ -480,7 +480,7 @@ fn vs_tri_lit(in: LitIn) -> LitOut {
     out.base = in.base;
     out.params = vec2<f32>(in.gloss, in.light_set);
     out.tex = vec2<f32>(in.tex);
-    out.weights = in.weights.rgb;
+    out.weights = in.weights;
     return out;
 }
 
@@ -513,7 +513,9 @@ fn shade_lit(in: LitOut, texel: vec4<f32>, nr: vec3<f32>, gain: f32) -> vec4<f32
     let v = normalize((*lset).eye.xyz - in.world);
     // Wet: surfaces facing up darken and turn glossy.
     let wet = (*lset).sun_color.w * smoothstep(0.55, 0.9, n.y);
-    var gloss = max(in.params.x, wet * 0.9);
+    let gloss = liquid_gloss(max(in.params.x, wet * 0.9));
+    // The normal the highlights see.
+    let nh = liquid_normal(n);
     var rgb = c.rgb * (1.0 - 0.4 * wet);
     // A metal's highlights take its color, and the lights' diffuse fades
     // (`trino_core::surface`; both factors are exactly 1 without metal).
@@ -522,7 +524,7 @@ fn shade_lit(in: LitOut, texel: vec4<f32>, nr: vec3<f32>, gain: f32) -> vec4<f32
     // The global light's highlight (its diffuse is in the vertex color).
     let ls = -normalize((*lset).sun_dir.xyz);
     if gloss > 0.0 && dot(n, ls) > 0.0 {
-        rgb += (*lset).sun_color.rgb * specular(n, ls, v, gloss) * (1.0 - (*lset).sun_dir.w) * shine;
+        rgb += (*lset).sun_color.rgb * specular(nh, ls, v, gloss) * (1.0 - (*lset).sun_dir.w) * shine;
     }
     let count = u32((*lset).eye.w + 0.5);
     for (var i = 0u; i < count; i++) {
@@ -549,7 +551,7 @@ fn shade_lit(in: LitOut, texel: vec4<f32>, nr: vec3<f32>, gain: f32) -> vec4<f32
         let ndl = max(dot(n, l), 0.0);
         rgb += alb * cs.rgb * att * ndl;
         if gloss > 0.0 && ndl > 0.0 {
-            rgb += cs.rgb * att * specular(n, l, v, gloss) * shine;
+            rgb += cs.rgb * att * specular(nh, l, v, gloss) * shine;
         }
     }
     return vec4<f32>(rgb, c.a);
@@ -559,8 +561,8 @@ fn shade_lit(in: LitOut, texel: vec4<f32>, nr: vec3<f32>, gain: f32) -> vec4<f32
 fn fs_tri_lit(in: LitOut) -> @location(0) vec4<f32> {
     // Sampled unconditionally: textureSample requires uniform control flow.
     let base = textureSample(t_sprite, s_sprite, in.uv);
-    let surf = layered(in.uv, base, in.weights);
-    let texel = vec4<f32>(surf.rgb, base.a) * detail_texel(in.uv, in.tex);
+    let surf = layered(in.uv, base, in.weights, in.world);
+    let texel = vec4<f32>(surf.rgb, base.a * liquid_whole) * detail_texel(in.uv, in.tex);
     // The relief (derivatives: uniform control flow too).
     let nr = layer_relief(in.normal, in.world, surf.w);
     let packed = u32(in.params.y + 0.5);

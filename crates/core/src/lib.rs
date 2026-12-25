@@ -45,6 +45,7 @@ pub mod impostor;
 pub mod input;
 pub mod layers;
 pub mod light;
+pub mod liquid;
 pub mod lit;
 pub mod lockstep;
 pub mod lz4;
@@ -129,6 +130,10 @@ pub use layers::{LayerBlend, LayersId, SurfaceLayer, SurfaceLayers};
 pub use light::{
     GroundPool, LightKind, LightList, LightTier, LocalLight, MAX_LOCAL_LIGHTS, MAX_VERTEX_LIGHTS,
     ground_pool,
+};
+pub use liquid::{
+    Cut, Liquid, LiquidFoam, LiquidPlane, LiquidRead, LiquidStreaks, LiquidSurface, LiquidSwirl,
+    LiquidWave,
 };
 pub use math::{Color, Rect, Vec2, Vec3};
 pub use math3d::{EulerOrder, Mat34, Quat};

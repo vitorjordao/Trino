@@ -48,7 +48,7 @@ pub const RIPPLE_LIFE: f32 = 2.2;
 /// Gravity of the swell's dispersion (deep water: a crest at spatial
 /// frequency `k` cycles per unit moves at `sqrt(g k / 2π)` cycles per
 /// second).
-const GRAVITY: f32 = 9.81;
+pub(crate) const GRAVITY: f32 = 9.81;
 const TAU: f32 = core::f32::consts::TAU;
 
 /// How a target draws water ([`crate::Caps::water_tier`], ADR 0015).

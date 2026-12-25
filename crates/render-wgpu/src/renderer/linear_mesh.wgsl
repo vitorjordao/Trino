@@ -7,14 +7,14 @@ fn vs_mesh_linear(v: MeshIn, inst: InstIn) -> LinOut {
     let flags = inst.misc.z;
     var out: LinOut;
     out.clip = m.out.clip;
-    out.uv = vec3<f32>(m.out.uv, m.out.params.y);
+    out.uv = m.out.uv;
     out.world = m.world;
     // A mesh's zero normal stays zero (`normalize` made it anything).
     out.normal = select(vec3<f32>(0.0), m.normal, m.normal_len2 > 0.0);
     out.base = vec4<f32>(m.raw, m.out.color.a);
     out.tint = vec4<f32>(
         vec3<f32>(unpack(inst.misc.x).rgb) / 255.0,
-        f32((flags >> 8u) & 255u) / 255.0,
+        lin_gloss_detail(f32((flags >> 8u) & 255u) / 255.0, m.out.params.y),
     );
     // `LitDraw::flags`: the set's low bits at 16 and its high ones at 28,
     // the light mask at 19, whether it receives at 27; as `glow` wants them.
@@ -29,6 +29,6 @@ fn vs_mesh_linear(v: MeshIn, inst: InstIn) -> LinOut {
         lin_decode(vec3<f32>(e.rgb) / 255.0 * (f32(e.a) / f32(STRENGTH_ONE))),
         f32(bits | (metal << 14u)),
     );
-    out.weights = m.out.weights;
+    out.weights = m.weights;
     return out;
 }

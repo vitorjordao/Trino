@@ -579,7 +579,12 @@ fn new_standalone_scaffolds_a_complete_project() {
         )
     }) {
         let text = std::fs::read_to_string(f).unwrap();
-        assert!(!text.contains("{{"), "{} keeps a placeholder", f.display());
+        // The Web page's markers are `build web`'s to fill in.
+        assert!(
+            f.ends_with("web/index.html") || !text.contains("{{"),
+            "{} keeps a placeholder",
+            f.display()
+        );
         assert!(
             !f.to_string_lossy().ends_with(".tmpl"),
             "{} kept its .tmpl suffix",

@@ -477,6 +477,7 @@ pub fn cia(
     } else {
         crate::n3ds::build_steps(project, selftest)?;
     }
+    project.audit(&project.root.join("target/3ds/romfs"))?;
     let work = project.root.join("target/3ds/cia");
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
     let banner_png = match &project.cia.banner {
@@ -514,7 +515,7 @@ pub fn cia(
     .map_err(|e| e.to_string())?;
     let out_dir = out.unwrap_or_else(|| project.root.join("dist"));
     std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
-    let cia = out_dir.join(format!("{}.cia", project.name));
+    let cia = out_dir.join(format!("{}{}.cia", project.name, project.profile_suffix()));
     let smdh = project
         .root
         .join(format!("target/3ds/{}.smdh", project.name));
@@ -534,7 +535,7 @@ pub fn cia(
     )?;
     // The same NCCH as a .cxi: what an emulator boots directly
     // (`TRINO_3DS_APP=<file> cargo xtask test 3ds --no-build`).
-    let cxi = out_dir.join(format!("{}.cxi", project.name));
+    let cxi = out_dir.join(format!("{}{}.cxi", project.name, project.profile_suffix()));
     run(
         Command::new(&makerom)
             .args(["-f", "cxi", "-o"])
@@ -587,6 +588,7 @@ pub fn cia(
         "bytes": size,
         "product_code": product_code(project),
         "unique_id": unique_id(project),
+        "profile": project.active.as_ref().map(|a| a.json()),
         "verified_by_ctrtool": verified.is_some(),
     }))
 }

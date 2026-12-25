@@ -593,6 +593,7 @@ fn cargo_build(p: &Project, dkp: &Path) -> Result<(), String> {
             &p.n3ds_package,
         ])
         .args(p.trace_features())
+        .args(p.profile_features(&p.n3ds_package))
         .args(entity_layout_feature(p))
         .current_dir(&p.root)
         .env("PATH", path)

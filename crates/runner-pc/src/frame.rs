@@ -19,6 +19,15 @@ use trino_platform_pc::{FrameMeter, PcAudio, PcPlatform, PcRenderer};
 
 use crate::GroupLoader;
 
+/// What a frame that took `elapsed` seconds is to the game: the update's
+/// `dt` (cut at `max_dt`, or `TRINO_FIXED_DT`'s `fixed`) and the uncut time
+/// for `PcPlatform::set_frame_seconds`: `None` under a fixed step and in a
+/// replay, whose frames don't last what this machine's clock says.
+pub fn clock(elapsed: f32, max_dt: f32, fixed: Option<f32>, replay: bool) -> (f32, Option<f32>) {
+    let dt = fixed.unwrap_or_else(|| trino_core::frame_time::frame_dt(elapsed, max_dt));
+    (dt, (fixed.is_none() && !replay).then_some(elapsed))
+}
+
 /// The host's clocks for one [`game_frame`]: µs of update and of render.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GameTimes {

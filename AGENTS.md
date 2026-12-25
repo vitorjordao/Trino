@@ -768,10 +768,20 @@ since #122.
   `window.open` only inside a one-second user gesture (`platform-web/src/gesture.rs`); the consoles answer
   `Unsupported`. Tests: `crates/platform-pc/tests/host_services.rs`, `crates/platform-web/src/gesture.rs`, the
   `host services` step, and the Web harness's one-tab-on-a-click check (`tools/web-test/run.mjs`).
+- **The last call before closing (2026-12-24, ADR 0072, issue #221 item 1):**
+  `Game::closing(&mut dyn Platform)`, a no-op by default, writes what changed since the last save.
+  The PC calls it once from the window's end (`exiting`: the close button, `request_quit`), after the
+  recording is written and under `trino_runner_pc::closing::LIMIT` (3 s, then the process exits with
+  70); never after a smoke run, a replay or a bot, and on every host never before the game's first
+  update with a save to read (online ones don't count: `Neutral` has none), or it would write an
+  empty state over the player's (`closing::due`, `WebHost::note_update`). The Web calls it on `visibilitychange` (hidden) and
+  `pagehide`, once per disappearance (`trino_platform_web::closing::HideCalls`), and the game may go
+  on: save, take nothing down. The consoles never call it. `Headless::close()` for tests;
+  `WebHost::on_closing` for a host of its own; `GAME_API_VERSION` 7.
 - **The frame time limit (2026-12-24, issue #245, ADR 0060 §5):** `RunConfig::max_dt` (PC) and
   `WebConfig::max_dt` (Web), 0.1 s by default, cut a frame's `dt`; both hosts go through
   `trino_core::frame_time::frame_dt`. `Platform::frame_seconds(dt)` is the uncut time, `dt` itself on
-  the consoles, in a replay, headless and under `TRINO_FIXED_DT`. A `TREC` holds the `dt` the game got.
+  the consoles, online, in a replay, headless and under `TRINO_FIXED_DT`. A `TREC` holds the `dt` the game got.
 - **Atmosphere (2026-12-05, ADR 0048, Bongo-Kart #84, #91):** exponential height fog lit
   by the sun over the finished 3D (aerial perspective, valley mist, the sky's halo), and
   sun shafts.
@@ -960,6 +970,20 @@ since #122.
     budget lines (`WebCalls`, measured calls and pipeline switches), Run in Browser and
     Export Web Package.
   - **CI:** one `web` job: Chromium (WebGL2 + WebGPU), Firefox and WebKit from one build.
+- **A project's own Web page (2026-12-24, ADR 0071, issue #201):** `[web] template =
+  "web/index.html"` (and `files`, a folder copied beside it) instead of the engine's
+  developer page, filled in by `xtask/src/web_page.rs`: `{{TITLE}}` and `{{CANVAS_ID}}`
+  required, `{{DESCRIPTION}}`, `{{WASM_BYTES}}`, `{{PACK_BYTES}}` optional, an unknown one
+  is an error. The runtime tells any page how the load goes: a `trino-loading` event with
+  `{ phase, loaded, total, error }` (`download`, `prepare`, `ready`, `failed`), kept in
+  `__trino.loading`; `platform-web/src/progress.rs` counts. New projects ship a page with a
+  bar, a rotate prompt, fullscreen and texts per language. `test web` checks it
+  (`run.mjs --own-page`). `cargo xtask package web [--itch]` zips a clean release build
+  (`xtask/src/package/web.rs`), with `wasm-opt` only where the machine has it.
+  **Content profiles:** `[package.<name>] groups`, `features` and `package … --profile <name>`
+  ship `boot` and those groups (`asset-pipeline/src/profile.rs`, applied in `Manifest::load`);
+  `xtask/src/package/profile.rs` reads the packaged files back; a missing group is named, and
+  panics under `TRINO_STRICT=1` or `?strict`.
 - **Console hardware tiers (2026-10-18, ADR 0020, GitHub #54):** one ROM / `.3dsx`
   serves both variants of each console.
   - **Core:** `HwTier { Base, Expanded }`; `Caps::N64_EXPANDED` (8 MB) and
@@ -1945,6 +1969,9 @@ cargo xtask i18n stats | fonts [--platform n64] | list [--json]     # words per 
 cargo xtask services check|lock|list [--json]      # achievements: ids, stats, icons, strings, the shipped bit order
 cargo xtask services export steam [--out dir]      # Steamworks files: CSV, loc VDF, rich presence, Steam Input, icons
 cargo xtask package pc [--target os] [--steam] [--itch] [--smoke] [--json] --project <dir>   # a game as players get it
+cargo xtask package web [--itch] [--json] --project <dir>   # the browser game as a zip (index.html at its root) + every file's size; butler's line is printed, never run
+cargo xtask package pc|web|3ds --cia --profile demo   # only boot and [package.demo]'s groups; reports what was left out
+cargo xtask test web --dir <folder> --project <dir>   # the browser test on an unpacked package
 cargo xtask package config [set key=value ..]      # trino.toml's packaging keys, edited in place
 cargo xtask package 3ds --cia [--selftest]         # the installable 3DS title (+ its .cxi for Azahar)
 cargo xtask deck check [--json]                    # the Steam Deck Verified checklist
@@ -2078,6 +2105,17 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A compressed answer's `Content-Length` is no total for `fetch`** (ADR 0071): it counts the
+  compressed bytes, the page reads the decoded ones. `Progress::new` drops it; a page divides by
+  the sizes the build wrote (`{{WASM_BYTES}}`, `{{PACK_BYTES}}`).
+- **A content profile checks only what files say** (ADR 0071 §5): a name in game code isn't
+  seen, and a cut group stays `Failed`, so code that waits for `Ready` waits forever. A new file
+  kind that names assets joins `Profile::check_needs`.
+- **A page's event sent before `ready` reaches nobody** (ADR 0071): the starter page's `blur` under
+  "turn your device" was lost, and the game played behind it. Send state again on `ready` and
+  after whatever gives the focus back (a tab's return, `canvas.focus()`).
+  Such a page listener is added at `ready`, not before: the engine's own `focus` listener ran
+  after it and undid its `blur`. A made-up `visibilitychange` needs `bubbles: true`, like the real one.
 - **WGSL: parenthesize a shift beside `|` or `&`, a mask beside `!=`, and `&&` beside `||`.**
   naga accepts the mix, Chrome's WebGPU rejects the module (`crates/render-wgpu/tests/wgsl_grammar.rs`).
 - **A ribbon is built in the space it is drawn in.** `Alignment::View { eye }` takes the
@@ -2387,7 +2425,9 @@ cargo test --workspace
   `--project`): a subcommand that needs one gets it handed back in `main.rs`
   (`package 3ds --cia --selftest` once built a non-test CIA).
 - **`--json` output must be JSON only:** route child processes' stdout to stderr
-  (`mksquashfs`'s progress bar broke `package pc --json`).
+  (`mksquashfs`'s progress bar broke `package pc --json`). The command's own messages
+  count too: `package web --json` was broken only where the wasm target had to be added
+  (CI). `package` runs the whole of itself with stdout on stderr (`report_alone`).
 - **A game that loads its save at boot changes every test that plays it.** castle64's
   save is off unless a playing host turns it on (`with_saves`/`set_saves`), and
   `reset()` turns it off; never enable a save in smoke, bot, replay, recording, perf or
@@ -2864,6 +2904,10 @@ cargo test --workspace
   added 33 KB and the base console failed a 79 KB allocation in the micro scenes.
   `mips64-elf-nm -S --size-sort -C` on both ELFs, diffed by name, finds the cost (and
   duplicated monomorphizations); closures don't inherit `optimize(size)`.
+- **An N64 measure that jumps with unrelated code is a cache collision** (#267): the graph
+  crowd's pose went 33 → 103 µs. The animation graph's hot functions are one block under
+  16 KB (`.text.trino_hot.*`, `HOT_BLOCK`, checked by `build n64`); constants copied from
+  `.rodata` on such a path collide in the D-cache the same way (`animation` skill › Traps).
 - **Never fold a new per-vertex feature into `tessellate_joints`.** Even never-taken
   branches and zero-sized generics grew its static body past the N64's 16 KB I-cache
   (15.6 → 18.0 KB) and made unlit draws 10–35 % slower in ares (local lights, 2026-10-15).

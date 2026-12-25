@@ -53,8 +53,9 @@ sprite brought all of it back.
   moved** (#234), the lock file is not known and the program's own identity stands in: each rebuilt
   program bakes everything once, and xtask and the game don't keep each other's record. Two checks
   find it out:
-  - `build.rs` sees `CARGO_TARGET_DIR` and its kin, a `target-dir` or `build-dir` in a cargo
-    configuration above the target folder, and a target folder with no lock file beside it;
+  - `build.rs` sees `CARGO_TARGET_DIR` and its kin, the key `build.target-dir` or `build.build-dir`
+    in a cargo configuration above the target folder (not the words: an alias with `--target-dir`
+    moves only its own command's), and a target folder with no lock file beside it;
   - a project's own configuration, or `--target-dir`, can name the target folder of *another*
     project, whose lock file is then the one beside it, and cargo doesn't tell a build script
     whose build it runs in. So the program looks when it bakes (`record/program.rs`): cargo writes

@@ -520,16 +520,52 @@ fn audit_binary_paths_impl(
     ))
 }
 
-/// Characters that continue a path before a prefix (so `/rustc/.../src/...`
-/// is not mistaken for a root path `/src`).
+/// Characters that continue a path before a single-component root.
 fn is_path_prefix_char(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'/' | b'\\' | b'.' | b'-' | b'_')
 }
 
-/// Characters that continue a single path component after a prefix (so
-/// `/gamepad.rs` is not mistaken for `/game`, nor `/home/alice` for `/home/a`).
+/// Characters that continue a single path component after a prefix.
 fn is_path_component_cont(b: u8) -> bool {
     b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')
+}
+
+/// Whether `bytes[..pos]` ends in a path-char run that already contains a
+/// separator (e.g. `/rustc/.../src/...` or `crates/core/src/...`). Glued
+/// non-path text without a separator (e.g. `ver TMDL/src/...`, `CARGO/src/...`,
+/// `value/src/...`) returns `false` so leaks glued in `.rodata` are still caught.
+fn preceded_by_parent_path(bytes: &[u8], pos: usize) -> bool {
+    let mut i = pos;
+    while i > 0 && is_path_prefix_char(bytes[i - 1]) {
+        i -= 1;
+        if matches!(bytes[i], b'/' | b'\\') {
+            return true;
+        }
+    }
+    false
+}
+
+/// Whether the component continuation at `end` names a distinct existing
+/// sibling directory on disk (e.g. `HOME=/home/a` seeing `/home/alice` when
+/// `/home/alice` actually exists). When in doubt, returns `false` so leaks
+/// glued to following text (`.../proj..called`, `.../projcalled`) are flagged.
+fn sibling_dir_exists(
+    bytes: &[u8],
+    pos: usize,
+    end: usize,
+    path_exists: &dyn Fn(&Path) -> bool,
+) -> bool {
+    let mut stop = end;
+    while stop < bytes.len() && is_path_component_cont(bytes[stop]) {
+        stop += 1;
+    }
+    if stop == end {
+        return false;
+    }
+    let Ok(cand) = std::str::from_utf8(&bytes[pos..stop]) else {
+        return false;
+    };
+    path_exists(Path::new(cand))
 }
 
 /// Whether `norm` is a single-component root such as `/src`, `/game`,
@@ -552,10 +588,15 @@ fn is_single_component_root(norm: &str) -> bool {
     !rest.is_empty() && !rest.contains(['/', '\\'])
 }
 
-/// Check whether `bytes` contains `needle` at genuine path boundaries.
-/// For single-component roots (e.g. `/src`, `/work`, `/game`, `/trino`),
-/// also require that a subpath follows and actually exists on disk so game
-/// data or unrelated strings cannot cause false positives.
+/// Check whether `bytes` leaks `needle`:
+/// - Multi-component prefixes (`/home/user/proj`, `/home/a`, `C:\Users\x\proj`):
+///   any substring occurrence counts, even when `.rodata` packs `&str`
+///   literals with no separator (`ver TMDL/home/.../xtask..called`); only
+///   ignored if the continuation proves a distinct existing sibling folder.
+/// - Single-component roots (`/src`, `/work`, `/game`, `/trino`, ...): ignore
+///   nested paths (`preceded_by_parent_path`), require a following separator,
+///   and require some ancestor of the cited path below the root to exist on
+///   disk (handling glued tails like `.../xtask..called` or `.../main.rscalled`).
 fn binary_leaks_path(bytes: &[u8], needle: &str, path_exists: &dyn Fn(&Path) -> bool) -> bool {
     let b = needle.as_bytes();
     if b.is_empty() || bytes.len() < b.len() {
@@ -571,17 +612,21 @@ fn binary_leaks_path(bytes: &[u8], needle: &str, path_exists: &dyn Fn(&Path) -> 
         let end = pos + b.len();
         start = pos + 1;
 
-        if pos > 0 && is_path_prefix_char(bytes[pos - 1]) {
-            continue;
-        }
-        if end < bytes.len() && is_path_component_cont(bytes[end]) {
-            continue;
-        }
         if !single {
+            if end < bytes.len()
+                && is_path_component_cont(bytes[end])
+                && sibling_dir_exists(bytes, pos, end, path_exists)
+            {
+                continue;
+            }
             return true;
         }
-        // Single-component root: must be followed by a separator and a
-        // subpath that actually exists on disk.
+
+        if preceded_by_parent_path(bytes, pos) {
+            continue;
+        }
+        // Single-component root: must be followed by a separator (so
+        // `/gamepad.rs` is not `/game`) and a cited subpath/ancestor on disk.
         if end >= bytes.len() || !matches!(bytes[end], b'/' | b'\\') {
             continue;
         }
@@ -592,9 +637,35 @@ fn binary_leaks_path(bytes: &[u8], needle: &str, path_exists: &dyn Fn(&Path) -> 
     false
 }
 
+/// Whether `s` or any of its path ancestors strictly below `root_len` exists.
+fn any_ancestor_exists(mut s: &str, root_len: usize, path_exists: &dyn Fn(&Path) -> bool) -> bool {
+    loop {
+        let trimmed = s.trim_end_matches(['/', '\\']);
+        if trimmed.len() <= root_len {
+            return false;
+        }
+        if path_exists(Path::new(trimmed)) {
+            return true;
+        }
+        if let Some(no_dot) = trimmed.strip_suffix('.')
+            && no_dot.trim_end_matches(['/', '\\']).len() > root_len
+            && path_exists(Path::new(no_dot))
+        {
+            return true;
+        }
+        let Some(sep) = trimmed.rfind(['/', '\\']) else {
+            return false;
+        };
+        if sep <= root_len {
+            return false;
+        }
+        s = &trimmed[..sep];
+    }
+}
+
 /// Extract the candidate path starting at `pos` (known to start with a
 /// `root_len`-byte single-component root + separator) and check whether the
-/// cited file or directory actually exists on disk.
+/// cited file/directory or any ancestor below the root exists on disk.
 fn cited_subpath_exists(
     bytes: &[u8],
     pos: usize,
@@ -633,16 +704,17 @@ fn cited_subpath_exists(
     };
     let mut cand = span.trim_end_matches([' ', '\t']);
     loop {
-        let trimmed = cand.trim_end_matches(['/', '\\']);
-        if trimmed.len() <= root_len {
+        if cand.trim_end_matches(['/', '\\']).len() <= root_len {
             return false;
         }
-        if path_exists(Path::new(trimmed)) {
+        if any_ancestor_exists(cand, root_len, path_exists) {
             return true;
         }
-        if let Some(no_dot) = trimmed.strip_suffix('.')
-            && no_dot.trim_end_matches(['/', '\\']).len() > root_len
-            && path_exists(Path::new(no_dot))
+        // `.rodata` frequently glues `env!("CARGO_MANIFEST_DIR")` directly to
+        // `.join("..")` (`.../xtask..called` or `.../xtask../scenes/...`).
+        if let Some(dotdot) = cand.find("..")
+            && dotdot > root_len
+            && any_ancestor_exists(&cand[..dotdot], root_len, path_exists)
         {
             return true;
         }
@@ -1055,7 +1127,7 @@ mod tests {
             } else {
                 (Path::new(root), Path::new("/opt/trino-engine"))
             };
-            let exists = |p: &Path| p == Path::new(real_file);
+            let exists = |p: &Path| p == Path::new(real_file) || p == Path::new("/home/alice");
 
             // 1. Clean binary (with all false positives + nonexistent subpaths) passes.
             std::fs::write(&bin, clean_payload).unwrap();
@@ -1074,7 +1146,29 @@ mod tests {
             );
         }
 
-        // Multi-component home `/home/a` ignores `/home/alice/saves` but catches `/home/a/my-game`.
+        // Multi-component home `/home/a` ignores `/home/alice/saves` only when
+        // `/home/alice` is proven to exist on disk; when in doubt, flags it.
+        std::fs::write(&bin, b"prefix /home/alice/saves suffix").unwrap();
+        audit_binary_paths_impl(
+            &bin,
+            Path::new("/opt/my-project"),
+            Path::new("/opt/trino-engine"),
+            None,
+            &env,
+            &|p| p == Path::new("/home/alice"),
+        )
+        .unwrap();
+        let err = audit_binary_paths_impl(
+            &bin,
+            Path::new("/opt/my-project"),
+            Path::new("/opt/trino-engine"),
+            None,
+            &env,
+            &|_| false,
+        )
+        .unwrap_err();
+        assert!(err.contains("/home/a"), "{err}");
+
         std::fs::write(&bin, b"prefix /home/a/my-game/pc suffix").unwrap();
         let err = audit_binary_paths_impl(
             &bin,
@@ -1086,6 +1180,77 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("/home/a"), "{err}");
+    }
+
+    #[test]
+    fn audit_binary_paths_catches_glued_rodata_strings_for_long_and_short_roots() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("game");
+        let env = env_of(&[("HOME", "/home/builder")]);
+
+        // Real LLVM `.rodata` packs `&str` literals with no separator: a letter
+        // immediately before the path and `..` or a letter immediately after.
+        let long_proj = "/home/builder/my-project";
+        let long_cases = [
+            format!("...ver TMDL{long_proj}/xtask../scenes/showc..."),
+            format!("...and save again)\nCARGO{long_proj}/xtask..called `Result::unwrap()`"),
+            format!("...and save again)\nCARGO{long_proj}..called `Result::unwrap()`"),
+            format!("...ver TMDL{long_proj}called"),
+        ];
+        for payload in &long_cases {
+            std::fs::write(&bin, payload.as_bytes()).unwrap();
+            let err = audit_binary_paths_impl(
+                &bin,
+                Path::new(long_proj),
+                Path::new("/opt/trino-engine"),
+                None,
+                &env,
+                &|_| false,
+            )
+            .expect_err(&format!("missed glued long-prefix leak:\n{payload}"));
+            assert!(
+                err.contains(long_proj) && err.contains("trino_runner_pc::project_root!()"),
+                "{err}"
+            );
+        }
+
+        // All seven single-component roots with both glued patterns + glued
+        // filename tail (`value/<root>/pc/src/main.rscalled` -> `<root>/pc/src` exists).
+        let seven: [(&str, bool); 7] = [
+            ("/src", false),
+            ("/work", false),
+            ("/build", false),
+            ("/game", false),
+            ("/code", false),
+            ("/data", false),
+            ("/trino", true),
+        ];
+        for &(root, is_engine) in &seven {
+            let (proj, eng) = if is_engine {
+                (Path::new("/opt/my-project"), Path::new(root))
+            } else {
+                (Path::new(root), Path::new("/opt/trino-engine"))
+            };
+            let existing_xtask = format!("{root}/xtask");
+            let existing_pc_src = format!("{root}/pc/src");
+            let exists =
+                |p: &Path| p == Path::new(&existing_xtask) || p == Path::new(&existing_pc_src);
+
+            let glued_cases = [
+                format!("...ver TMDL{root}/xtask../scenes/showc..."),
+                format!("...and save again)\nCARGO{root}/xtask..called `Result::unwrap()`"),
+                format!("value{root}/pc/src/main.rscalled"),
+            ];
+            for payload in &glued_cases {
+                std::fs::write(&bin, payload.as_bytes()).unwrap();
+                let err = audit_binary_paths_impl(&bin, proj, eng, None, &env, &exists)
+                    .expect_err(&format!("missed glued leak for `{root}`:\n{payload}"));
+                assert!(
+                    err.contains(root) && err.contains("trino_runner_pc::project_root!()"),
+                    "root `{root}`:\n{err}"
+                );
+            }
+        }
     }
 
     #[test]

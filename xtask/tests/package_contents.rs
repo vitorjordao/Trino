@@ -325,6 +325,7 @@ fn existing_project_embedding_cargo_manifest_dir_is_caught_by_package_pc() {
         "[package]\nname = \"legacy-pc\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\
          [[bin]]\nname = \"legacy\"\npath = \"src/main.rs\"\n",
     );
+    // 1. Classic `pc/src/main.rs` calling `Path::new(env!("CARGO_MANIFEST_DIR")).join("..")`.
     write(
         "pc/src/main.rs",
         "fn main() {\n\
@@ -339,21 +340,47 @@ fn existing_project_embedding_cargo_manifest_dir_is_caught_by_package_pc() {
     );
     write("assets/manifest.toml", "version = 1\n");
 
-    let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
-        .args(["package", "pc", "--project"])
-        .arg(&proj)
-        .env_remove("CARGO_TARGET_DIR")
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
-        .env_remove("RUSTFLAGS")
-        .env_remove("TRINO_PROJECT")
-        .output()
-        .expect("xtask package pc");
+    let run_pkg = || {
+        Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["package", "pc", "--project"])
+            .arg(&proj)
+            .env_remove("CARGO_TARGET_DIR")
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
+            .env_remove("RUSTFLAGS")
+            .env_remove("TRINO_PROJECT")
+            .output()
+            .expect("xtask package pc")
+    };
+
+    let out = run_pkg();
     assert!(!out.status.success(), "leaking binary should have failed");
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         stderr.contains("still contains build-machine path(s)")
             && stderr.contains("trino_runner_pc::project_root!()"),
         "expected leak diagnostic with migration fix:\n{stderr}"
+    );
+
+    // 2. Compiled binary whose only occurrence of `env!("CARGO_MANIFEST_DIR")`
+    //    is glued directly to adjacent ASCII text (as LLVM `.rodata` packs
+    //    `&str` literals in larger binaries: `...CARGO/home/.../pc..called...`).
+    write(
+        "pc/src/main.rs",
+        "fn main() {\n\
+             let s = concat!(\"CARGO\", env!(\"CARGO_MANIFEST_DIR\"), \"..called\");\n\
+             println!(\"{s}\");\n\
+         }\n",
+    );
+    let out2 = run_pkg();
+    assert!(
+        !out2.status.success(),
+        "glued CARGO_MANIFEST_DIR binary should have failed"
+    );
+    let stderr2 = String::from_utf8_lossy(&out2.stderr);
+    assert!(
+        stderr2.contains("still contains build-machine path(s)")
+            && stderr2.contains("trino_runner_pc::project_root!()"),
+        "expected leak diagnostic on glued binary:\n{stderr2}"
     );
 }
 

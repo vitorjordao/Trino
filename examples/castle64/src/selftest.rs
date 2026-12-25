@@ -1618,9 +1618,9 @@ pub fn check_liquid(
 }
 
 /// Glyph access, `set_scissor` and `draw_triangles_2d`: a rectangle cut on
-/// the right, above and below, a triangle and a bilinear sprite, where the
-/// target has them; the whole rectangle and no triangle where its caps refuse
-/// them.
+/// the right, above and below, a triangle, a bilinear sprite and a turned card
+/// drawn with each filter, where the target has them; the whole rectangle and
+/// no triangle where its caps refuse them.
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
 pub fn draw_2d(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     let caps = *renderer.caps();
@@ -1638,6 +1638,23 @@ pub fn draw_2d(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     check_draw_2d(&caps, size, |x, y| renderer.read_pixel(x, y))
 }
 
+/// The turned cards of the `draw 2d` step (issue #249): 10 x 10 white texels
+/// inside a ring of black ones, the background's color (a render target has
+/// no alpha), `scale` pixels a texel; the bilinear one's corner first, the
+/// nearest one's second.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn turned_cards(w: f32, h: f32) -> (f32, [Vec2; 2]) {
+    let scale = (w * 0.008).min(h * 0.012);
+    (
+        scale,
+        [Vec2::new(w * 0.05, h * 0.55), Vec2::new(w * 0.85, h * 0.45)],
+    )
+}
+
+/// The cards' turn: their left edge moves this many pixels a row.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const CARD_TURN: f32 = 0.07;
+
 /// One frame of the `draw 2d` step, for a caller that reads it back itself
 /// (a browser can't wait for the GPU in place).
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
@@ -1650,12 +1667,18 @@ pub fn draw_2d_frame(renderer: &mut dyn Renderer) -> Result<(), &'static str> {
     renderer.begin_frame(Color::BLACK);
     // An atlas for `SpriteParams::filter`: red and blue halves between greens.
     let atlas = trino_core::RenderTarget::new("targets/selftest-atlas", 16, 4);
+    let card = trino_core::RenderTarget::new("targets/selftest-card", 12, 12);
     if caps.sprite_filter {
         if !renderer.begin_target(&atlas, green) {
             return Err("draw 2d: no target for the sprite filter's atlas");
         }
         renderer.fill_rect(Rect::new(4.0, 0.0, 4.0, 4.0), Color::rgb(255, 0, 0));
         renderer.fill_rect(Rect::new(8.0, 0.0, 4.0, 4.0), Color::rgb(0, 0, 255));
+        renderer.end_target();
+        if !renderer.begin_target(&card, Color::BLACK) {
+            return Err("draw 2d: no target for the turned cards");
+        }
+        renderer.fill_rect(Rect::new(1.0, 1.0, 10.0, 10.0), Color::WHITE);
         renderer.end_target();
     }
     // Off center in Y, so a scissor applied upside down misses.
@@ -1694,6 +1717,22 @@ pub fn draw_2d_frame(renderer: &mut dyn Renderer) -> Result<(), &'static str> {
                 ..SpriteParams::DEFAULT
             },
         );
+        let (scale, corners) = turned_cards(w, h);
+        for (at, filter) in corners.into_iter().zip([
+            trino_core::TexFilter::Bilinear,
+            trino_core::TexFilter::Default,
+        ]) {
+            renderer.draw_sprite(
+                card.sprite,
+                at,
+                &SpriteParams {
+                    scale: Vec2::new(scale, scale),
+                    rotation: CARD_TURN,
+                    filter,
+                    ..SpriteParams::DEFAULT
+                },
+            );
+        }
     }
     renderer.end_frame();
     Ok(())
@@ -1744,6 +1783,50 @@ pub fn check_draw_2d(
             let close = |a: u8, b: u8| (a as i32 - b as i32).abs() <= 24;
             if !(close(got.r, want[0]) && got.g <= 2 && close(got.b, want[2])) {
                 return Err("draw 2d: wrong color (the bilinear sprite)");
+            }
+        }
+        // The turned cards' left edge, over rows enough for it to move a
+        // whole pixel: by the slope a row with `Bilinear`, in one step with
+        // `Default`. Where it is in a row comes from the light across it.
+        const ROWS: u32 = 18;
+        let (scale, corners) = turned_cards(w, h);
+        for (at, smooth) in corners.into_iter().zip([true, false]) {
+            let center = at + Vec2::new(6.0, 6.0) * scale;
+            let edge = center.x - 5.0 * scale;
+            let reach = scale * 0.5 + 3.0;
+            let (from, to) = ((edge - reach) as u32, (edge + reach) as u32);
+            let (mut last, mut widest, mut moved) = (None, 0.0f32, 0.0f32);
+            let (mut black, mut white, mut between) = (0, 0, 0);
+            for row in 0..ROWS {
+                let y = center.y as u32 - ROWS / 2 + row;
+                let mut light = 0.0;
+                for x in from..to {
+                    let Some(got) = read(x, y) else {
+                        return Ok(false);
+                    };
+                    match got.g {
+                        0..=7 => black += 1,
+                        248..=255 => white += 1,
+                        _ => between += 1,
+                    }
+                    light += got.g as f32 / 255.0;
+                }
+                if let Some(last) = last.replace(light) {
+                    widest = widest.max((light - last).abs());
+                    moved += light - last;
+                }
+            }
+            if black < ROWS || white < ROWS {
+                return Err("draw 2d: no edge where the turned card's is");
+            }
+            if (moved - CARD_TURN * (ROWS - 1) as f32).abs() > 0.9 || moved < 0.8 {
+                return Err("draw 2d: the card is not turned");
+            }
+            if smooth && (between < ROWS || widest > 0.3) {
+                return Err("draw 2d: the bilinear card's edge moves in steps");
+            }
+            if !smooth && (between > 0 || widest < 0.99) {
+                return Err("draw 2d: the nearest card's edge is not a hard one");
             }
         }
     }

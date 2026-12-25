@@ -987,7 +987,8 @@ since #122.
   only. PC native and Web (`Caps::sprite_filter`); the consoles and the PC's console profiles
   ignore it. The filter is in `Segment::Sprites`' key; no pipeline of its own. The quad's edge is
   still a hard cut: art needs a transparent texel, in its own color, inside the region. Tests:
-  `crates/platform-pc/tests/sprite_filter.rs`, the `draw 2d` step.
+  `crates/platform-pc/tests/sprite_filter.rs`, the `draw 2d` step (a turned card with each filter,
+  probed on a read back in the browsers, golden `tests/golden/web/draw_2d.png`).
 - **Render targets (2026-11-24, ADR 0046, Bongo-Kart #184):** a small scene drawn into a
   texture that a sprite or a model then samples (mirrors, monitors, stadium screens).
   - **API:** `RenderTarget::new("targets/mirror", w, h)` names it, and its `sprite` handle

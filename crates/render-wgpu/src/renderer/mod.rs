@@ -7,6 +7,7 @@
 //!   with [`PcRenderer::read_offscreen`]. This is also the path the editor
 //!   viewport reuses in Fase 3 (render-to-texture).
 
+mod affine;
 mod ao;
 mod atmosphere;
 mod batch;
@@ -5809,6 +5810,16 @@ impl PcRenderer {
             .with_poses(&self.poses)
             .with_pose_cache(self.pose_cache.entries());
         let sphere = sh::caster_sphere(mesh.bounds(), matrix);
+        // A mirrored caster flattens from the faces it shows (the console
+        // profiles draw it as their console does).
+        let rewound = (plan == ShadowPlan::Planar
+            && self.caps.any_scale
+            && affine::Shape::of(&mesh, matrix, params.anim).mirrored)
+            .then(|| affine::rewound(&mesh));
+        let mesh = rewound
+            .as_ref()
+            .and_then(|i| mesh.with_indices(i))
+            .unwrap_or(mesh);
         match plan {
             ShadowPlan::None => {}
             ShadowPlan::Blob { radius } => {

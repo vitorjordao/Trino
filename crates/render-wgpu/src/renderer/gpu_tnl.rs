@@ -42,6 +42,7 @@ use trino_core::render3d::{Mesh, TnlContext};
 use trino_core::{Color, Mat34, ModelParams, Shading};
 
 use super::OFFSCREEN_FORMAT;
+use super::affine;
 use super::batch::TexKey;
 use super::linear;
 
@@ -148,6 +149,12 @@ const FLAG_WHOLE: u32 = 1 << 30;
 
 /// The draw rides its liquid's swell ([`swelling_instance`]).
 const FLAG_SWELL: u32 = 1 << 31;
+
+/// In the detail scale's word, below the exponent (a power of two has no
+/// mantissa): the normals go along the inverse transpose, and the matrix
+/// mirrors (`affine.rs`).
+const FLAG_SKEWED: u32 = 1 << 16;
+const FLAG_MIRRORED: u32 = 1 << 17;
 
 /// What a per-pixel lit draw adds to its instance: the light set it reads
 /// (`lights::LightSets::index`, 0..29, or the linear tier's `Slot::set`,
@@ -298,6 +305,17 @@ pub fn scrolled_instance(mut inst: GpuInstance, offset: [u16; 2]) -> GpuInstance
     inst
 }
 
+/// The copy of a draw with what its matrix and pose do to it.
+fn shaped_instance(mut inst: GpuInstance, shape: affine::Shape) -> GpuInstance {
+    if shape.skewed {
+        inst.misc[3] |= FLAG_SKEWED;
+    }
+    if shape.mirrored {
+        inst.misc[3] |= FLAG_MIRRORED;
+    }
+    inst
+}
+
 /// A water draw's copy: [`instance`] naming its water set (`water.rs`,
 /// 0..8) in the bits a lit draw uses for its light set.
 pub fn water_instance(mut inst: GpuInstance, set: u32) -> GpuInstance {
@@ -436,6 +454,8 @@ struct GpuDraw {
     lit: bool,
     linear: Option<u8>,
     cutout: bool,
+    /// Its triangles are wound the other way (`affine::Shape::mirrored`).
+    mirrored: bool,
     pass: MeshPass,
     depth: f32,
     first: u32,
@@ -454,6 +474,7 @@ impl GpuDraw {
             && self.lit == o.lit
             && self.linear == o.linear
             && self.cutout == o.cutout
+            && self.mirrored == o.mirrored
             && self.pass == o.pass
     }
 }
@@ -474,6 +495,8 @@ pub struct GpuBatch {
     pub linear: Option<u8>,
     /// The cutout pipelines.
     pub cutout: bool,
+    /// Drawn with each triangle's corners in the other order.
+    mirrored: bool,
     pub pass: MeshPass,
     pub instances: Range<u32>,
 }
@@ -522,6 +545,9 @@ pub struct GpuTnl {
     ctx_buf: wgpu::Buffer,
     joint_buf: wgpu::Buffer,
     inst_buf: wgpu::Buffer,
+    /// The corners of any mesh's stream with every triangle wound the other
+    /// way (0 2 1, 3 5 4, ..), for the mirrored draws; made for the first.
+    rewound: Option<wgpu::Buffer>,
     bg: wgpu::BindGroup,
     /// The frame's contexts (deduplicated against the last one), joint
     /// blocks (0 = identity, for static meshes), instances in draw-call
@@ -726,6 +752,7 @@ impl GpuTnl {
             ctx_buf,
             joint_buf,
             inst_buf,
+            rewound: None,
             bg,
             ctxs: Vec::new(),
             last_ctx: None,
@@ -901,6 +928,7 @@ impl GpuTnl {
             self.ctxs.push(c);
             self.last_ctx = Some(c);
         }
+        let mut pose = affine::Pose::STILL;
         let joints = if key.mesh.joint_count() == 0 {
             0
         } else {
@@ -914,6 +942,7 @@ impl GpuTnl {
                 self.joint_rows.extend_from_slice(&m.m);
             }
             self.joint_last = (at * 16) as u32;
+            pose = affine::Pose::of(key.mesh, &self.skin[..n]);
             self.joint_last
         };
         let draw = GpuDraw {
@@ -925,25 +954,43 @@ impl GpuTnl {
             lit: key.lit,
             linear: key.linear,
             cutout: key.cutout && key.pass == MeshPass::Opaque,
+            mirrored: false,
             pass: key.pass,
             depth: 0.0,
             first: self.pending_inst.len() as u32,
-            count: instances.len() as u32,
+            count: 0,
         };
-        if key.pass == MeshPass::Opaque {
-            self.pending.push(draw);
-            self.pending_inst.extend_from_slice(instances);
-            return;
-        }
+        // A run of opaque copies wound the same way is one item, so is every
+        // copy of a sorted draw.
+        let mut run = draw;
         for inst in instances {
+            let shape = pose.under(key.mesh, &Mat34 { m: inst.model });
+            let at = self.pending_inst.len() as u32;
+            self.pending_inst.push(shaped_instance(*inst, shape));
+            if key.pass == MeshPass::Opaque {
+                if run.mirrored != shape.mirrored && run.count > 0 {
+                    self.pending.push(run);
+                    run = GpuDraw {
+                        first: at,
+                        count: 0,
+                        ..run
+                    };
+                }
+                run.mirrored = shape.mirrored;
+                run.count += 1;
+                continue;
+            }
             let mv = Mat34 { m: inst.model_view };
             self.pending.push(GpuDraw {
                 depth: trino_core::render3d::pc_sort_depth(key.mesh, &mv, ctx.near()),
-                first: self.pending_inst.len() as u32,
+                mirrored: shape.mirrored,
+                first: at,
                 count: 1,
                 ..draw
             });
-            self.pending_inst.push(*inst);
+        }
+        if run.count > 0 {
+            self.pending.push(run);
         }
     }
 
@@ -983,6 +1030,7 @@ impl GpuTnl {
                 d.lit,
                 d.linear,
                 d.double_sided,
+                d.mirrored,
                 d.texture.map_or(0, |t| t.group() + 1),
                 d.model,
                 d.ctx,
@@ -1074,6 +1122,7 @@ impl GpuTnl {
                     lit: head.lit,
                     linear: head.linear,
                     cutout: head.cutout,
+                    mirrored: head.mirrored,
                     pass: head.pass,
                     instances: instances.clone(),
                 });
@@ -1103,6 +1152,7 @@ impl GpuTnl {
             );
             grown = true;
         }
+        self.rewind(device, queue);
         let joint_bytes: &[u8] = bytemuck::cast_slice(&self.joint_rows);
         // The last block's whole binding window must lie in the buffer,
         // though a narrow pose writes only the start of it.
@@ -1127,6 +1177,32 @@ impl GpuTnl {
         queue.write_buffer(&self.joint_buf, 0, joint_bytes);
         queue.write_buffer(&self.inst_buf, 0, inst_bytes);
         (ctx_bytes.len() + joint_bytes.len() + inst_bytes.len()) as u32
+    }
+
+    /// Room in [`GpuTnl::rewound`] for the longest mirrored mesh of the frame
+    /// (nothing when none is).
+    fn rewind(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let verts = |b: &GpuBatch| self.meshes.get(&b.model).map_or(0, |m| m.verts);
+        let need = self.batches.iter().filter(|b| b.mirrored).map(verts).max();
+        let Some(need) = need.filter(|&n| n > 0) else {
+            return;
+        };
+        let have = self.rewound.as_ref().map_or(0, |b| b.size());
+        if have >= need as u64 * 4 {
+            return;
+        }
+        let tris = (need / 3).next_power_of_two();
+        let corners: Vec<u32> = (0..tris)
+            .flat_map(|t| [3 * t, 3 * t + 2, 3 * t + 1])
+            .collect();
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("trino-tnl-rewound"),
+            size: corners.len() as u64 * 4,
+            usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&buf, 0, bytemuck::cast_slice(&corners));
+        self.rewound = Some(buf);
     }
 
     /// Whether any draw call of `range` is lit (its pass needs the light
@@ -1201,7 +1277,12 @@ impl GpuTnl {
                 &[(b.ctx as u64 * self.ctx_stride) as u32, b.joints],
             );
             pass.set_vertex_buffer(0, mesh.buf.slice(..));
-            pass.draw(0..mesh.verts, b.instances.clone());
+            if let Some(corners) = self.rewound.as_ref().filter(|_| b.mirrored) {
+                pass.set_index_buffer(corners.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..mesh.verts, 0, b.instances.clone());
+            } else {
+                pass.draw(0..mesh.verts, b.instances.clone());
+            }
             calls += 1;
         }
         calls

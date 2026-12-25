@@ -38,8 +38,8 @@
 //!    castle64 hub — handed to the harness (`trino_frame`), which compares
 //!    them with `tests/golden/web/`. A read back of the `draw 2d` frame is
 //!    probed here, so the scissor and the triangles are checked in a
-//!    browser; so are the `liquid` frame, against the core, and the
-//!    `linear blend` frame's, without a post stack and under one.
+//!    browser; so are the `liquid` frame, against the core, the `any
+//!    scale` frame's and the `linear blend` frame's, without a post stack and under one.
 //!
 //! `TRINO_TEST_PASS` or `TRINO_TEST_FAIL:<why>` ends the run.
 
@@ -53,6 +53,8 @@ const DT: f32 = 1.0 / 60.0;
 const DRAW_2D: &str = "draw 2d";
 /// Probed here too: the stylized liquids (ADR 0073).
 const LIQUID: &str = "liquid";
+/// And the stretched and mirrored sheets (ADR 0081).
+const ANY_SCALE: &str = "any scale";
 /// Probed here too: the numbers worked out by hand (ADR 0068).
 const LINEAR_BLEND: &str = "linear blend";
 /// The same frame through the post stack, whose scene holds linear light.
@@ -718,6 +720,8 @@ impl Run {
                         self.failed = Some(e.into());
                     }
                     reads.push((LIQUID, Some(host.renderer.start_read_offscreen())));
+                    castle64::selftest::any_scale_frame(&mut host.renderer);
+                    reads.push((ANY_SCALE, Some(host.renderer.start_read_offscreen())));
                     for (name, post) in [(LINEAR_BLEND, false), (LINEAR_BLEND_POST, true)] {
                         castle64::selftest::linear_blend_frame(&mut host.renderer, post);
                         reads.push((name, Some(host.renderer.start_read_offscreen())));
@@ -744,10 +748,12 @@ impl Run {
                                 Ok(false) => self.failed = Some(format!("{name}: no pixels")),
                                 Err(e) => self.failed = Some(format!("{name}: {e}")),
                             }
-                        } else if *name == DRAW_2D || *name == LIQUID {
+                        } else if [DRAW_2D, LIQUID, ANY_SCALE].contains(name) {
                             let caps = host.renderer.caps();
                             let checked = if *name == LIQUID {
                                 castle64::selftest::check_liquid(caps, (w, h), pixel)
+                            } else if *name == ANY_SCALE {
+                                castle64::selftest::check_any_scale(caps, (w, h), pixel)
                             } else {
                                 castle64::selftest::check_draw_2d(caps, (w, h), pixel)
                             };

@@ -23,6 +23,7 @@ use trino_core::{
     Caps, Color, EmissiveStrength, Mat34, Mesh, ModelParams, Shading, Vec3, surface, trace,
 };
 
+use super::affine::{Placed, Pose};
 use super::batch::TexKey;
 use super::{LinearTri, NO_SURFACE, SurfTri};
 
@@ -94,6 +95,10 @@ pub struct Scratch {
     white: Vec<[u8; 4]>,
     /// A swelling job's vertices, lifted.
     lifted: Vec<[u8; 12]>,
+    /// A stretched or mirrored job's vertices, in the world.
+    placed: Placed,
+    /// Its pose.
+    skin: Box<[Mat34; trino_core::POSE_JOINTS]>,
 }
 
 impl Scratch {
@@ -103,6 +108,8 @@ impl Scratch {
             surf: Box::new(SurfaceScratch::new()),
             white: Vec::new(),
             lifted: Vec::new(),
+            placed: Placed::default(),
+            skin: Box::new([Mat34::IDENTITY; trino_core::POSE_JOINTS]),
         }
     }
 }
@@ -293,6 +300,19 @@ fn run_job(
         .with_submesh(job.params.submesh)
         .with_poses(poses)
         .with_pose_cache(cache);
+    // Stretched or mirrored: from here on a still mesh in the world.
+    let mut job = *job;
+    let joints = mesh.pose(job.params.anim, &mut scratch.skin[..]);
+    let joints = &scratch.skin[..joints];
+    let shape = Pose::of(&mesh, joints).under(&mesh, &job.matrix);
+    let mesh = if shape.plain() {
+        mesh
+    } else {
+        let placed = scratch.placed.mesh(mesh, &job.matrix, joints, shape);
+        job.matrix = Mat34::IDENTITY;
+        placed
+    };
+    let job = &job;
     let mesh = match &job.swell {
         Some(waves) => lifted(mesh, &job.matrix, waves, job.whole, &mut scratch.lifted),
         None => mesh,

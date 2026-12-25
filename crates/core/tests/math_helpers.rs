@@ -532,3 +532,85 @@ fn clamp_magnitude_shortens_only_what_is_too_long() {
     assert_eq!(v.clamp_magnitude(-3.0), Vec3::ZERO);
     assert_eq!(Vec3::ZERO.clamp_magnitude(2.0), Vec3::ZERO);
 }
+
+/// A normal stays square to its surface under any matrix (issue #222): the
+/// plane x + y = 1 stretched three times along Y is x + y/3 = 1, whose normal
+/// is (3, 1, 0)/√10; the sheet y = z with x mirrored keeps its normal.
+#[test]
+fn normals_follow_the_surface_and_not_the_matrix() {
+    let scale = |x, y, z| {
+        Mat34::from_trs(
+            Vec3::new(5.0, -2.0, 1.0),
+            Quat::IDENTITY,
+            Vec3::new(x, y, z),
+        )
+    };
+    let tall = scale(1.0, 3.0, 1.0);
+    let n = tall.transform_normal(Vec3::new(1.0, 1.0, 0.0)).normalized();
+    near_v(
+        n,
+        Vec3::new(3.0, 1.0, 0.0) * (1.0 / 10f32.sqrt()),
+        1e-4,
+        "tall",
+    );
+    // Sheared by y += 2x, the plane x = 1 is still x = 1; the ground y = 0
+    // becomes y = 2x, square to (-2, 1, 0).
+    let mut shear = Mat34::IDENTITY;
+    shear.m[1][0] = 2.0;
+    near_v(shear.transform_normal(X).normalized(), X, 1e-4, "wall");
+    near_v(
+        shear.transform_normal(Y).normalized(),
+        Vec3::new(-2.0, 1.0, 0.0) * (1.0 / 5f32.sqrt()),
+        1e-4,
+        "ground",
+    );
+    // A mirror turns the normal with the surface, never inward.
+    let v = Vec3::new(1.0, 1.0, 0.0);
+    near_v(
+        scale(-1.0, 1.0, 1.0).transform_normal(v),
+        Vec3::new(-1.0, 1.0, 0.0),
+        1e-3,
+        "mirror",
+    );
+    near_v(
+        scale(-1.0, -1.0, -1.0).transform_normal(v),
+        v * -1.0,
+        1e-3,
+        "three mirrors",
+    );
+    // Flattened: along the axis that is left, not NaN.
+    let flat = scale(1.0, 0.0, 1.0);
+    near_v(flat.transform_normal(Y + X).normalized(), Y, 1e-4, "flat");
+    assert_eq!(scale(0.0, 0.0, 0.0).transform_normal(X), Vec3::ZERO);
+}
+
+#[test]
+fn a_matrix_says_whether_it_mirrors_and_keeps_shapes() {
+    let turn = Quat::from_euler(Vec3::new(0.4, 1.1, -0.7), EulerOrder::Zxy);
+    let m = |x, y, z| Mat34::from_trs(Vec3::ONE, turn, Vec3::new(x, y, z));
+    for (s, mirrors, uniform) in [
+        ([1.0, 1.0, 1.0], false, true),
+        ([-1.0, 1.0, 1.0], true, true),
+        ([-1.0, -1.0, 1.0], false, true),
+        ([-2.0, -2.0, -2.0], true, true),
+        ([1.0, 3.0, 1.0], false, false),
+        ([1.0, 3.0, -1.0], true, false),
+        ([1.0, 1.05, 1.0], false, false),
+        ([0.0, 1.0, 1.0], false, false),
+    ] {
+        let m = m(s[0], s[1], s[2]);
+        assert_eq!(m.mirrors(), mirrors, "{s:?}");
+        assert_eq!(m.is_uniform(), uniform, "{s:?}");
+        assert_eq!(m.is_orthogonal(), s[0] != 0.0, "{s:?}");
+    }
+    let mut shear = Mat34::IDENTITY;
+    shear.m[0][1] = 0.1;
+    assert!(!shear.is_orthogonal() && !shear.is_uniform());
+    // The core's own rotations, coarse as its `sin` is, count as rotations.
+    for k in 0..200 {
+        let a = k as f32 * 0.31;
+        let r = Vec3::new(a, a * 0.7, -a * 1.3);
+        let m = Mat34::from_rotation_scale_translation(r, Vec3::ONE * 1.7, Vec3::ZERO);
+        assert!(m.is_uniform() && !m.mirrors(), "{r:?}");
+    }
+}

@@ -894,6 +894,16 @@ since #122.
   Tests: `crates/core/tests/liquid.rs`, `crates/scene/tests/liquid.rs`,
   `crates/platform-pc/tests/liquid.rs` (a ray per pixel against the core), the self-test's `liquid`
   step (the browsers too).
+- **Any scale and any mirror (2026-12-25, ADR 0081, issue #222 items 2 and 3):** on the PC native
+  profile and the Web (`Caps::any_scale`) a draw under a matrix that stretches, shears or mirrors is
+  the picture of the mesh baked that way: models, instances, dynamic meshes, skins, both T&L paths.
+  `Mat34::transform_normal` is the reference; `Mesh::skewed_by` decides who needs it (a box
+  stretched along its axes doesn't, and keeps its bytes). `renderer/affine.rs`: the GPU path flags
+  the copy in the detail scale's empty mantissa (`FLAG_SKEWED`, `FLAG_MIRRORED`) and draws a mirrored
+  one through one shared index buffer; the CPU path places the mesh in the world first, so the
+  core's T&L is untouched. The consoles and their profiles keep the old picture: bake the mesh at
+  its size there. Tests: `crates/platform-pc/tests/any_scale.rs`, the self-test's `any scale` step
+  (the browsers too).
 - **Filter per sprite (2026-12-24, ADR 0070, issue #249):** `SpriteParams::filter`
   (`TexFilter`; `Default` and `Point` = the nearest texel, as always). `Bilinear` is held half a
   texel inside `region` in `fs_sprite` (`sprite_uv`), so an atlas neighbor never shows; level 0
@@ -2118,6 +2128,12 @@ cargo test --workspace
   after it and undid its `blur`. A made-up `visibilitychange` needs `bubbles: true`, like the real one.
 - **WGSL: parenthesize a shift beside `|` or `&`, a mask beside `!=`, and `&&` beside `||`.**
   naga accepts the mix, Chrome's WebGPU rejects the module (`crates/render-wgpu/tests/wgsl_grammar.rs`).
+- **Don't rewind the triangles of a draw whose matrix mirrors** (ADR 0081): the PC and the Web do
+  it now, and twice is inside out again. Vertices mirrored by the game itself, under a plain
+  matrix, still need it.
+- **A new draw path that reads a mesh's normals or its winding asks `affine::Shape`** (ADR 0081), or
+  a mirrored model comes out inside out on that path alone. Compare it with the mesh baked under
+  the matrix (`any_scale.rs`), never with the other path: both once had the same fault.
 - **A ribbon is built in the space it is drawn in.** `Alignment::View { eye }` takes the
   eye in the mesh's own space: build in world space and draw with `Mat34::IDENTITY`, or
   bring the eye into the model's space. A corner sharper than `miter_limit` folds its quad

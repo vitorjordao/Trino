@@ -101,6 +101,10 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   `trino_scene::budget` predicts the same split and a test holds the two equal
   (`xtask/tests/scene_budget.rs::pc_budget_reports_the_gpu_split`). Phase 1 of #51
   shipped exactly that, with the CPU path still drawing.
+- **Two paths that agree can share a fault** (ADR 0081): the GPU and the CPU T&L both lit a
+  stretched ball by the matrix and drew a mirrored one inside out, and every oracle passed. Hold
+  both to a third picture that skips the code in question: here, the mesh baked where the
+  matrix puts it, with the test's own arithmetic (`crates/platform-pc/tests/any_scale.rs`).
 - **A GPU path is held to the CPU path by an oracle on every golden scene, not by
   eye.** The PC's `tnl_oracle::compare` draws one frame on both paths with the same
   renderer (≤ 1/255 mean, ≤ 0.5% of pixels over 8/255) and the native goldens call

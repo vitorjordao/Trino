@@ -1182,6 +1182,56 @@ impl<'a> Mesh<'a> {
         })
     }
 
+    /// Whether a draw with `matrix` needs its normals along the inverse
+    /// transpose ([`Mat34::transform_normal`]): the matrix scales unevenly or
+    /// shears, and the normals aren't all along the axes of an unsheared one
+    /// (a stretched box, whose normals the matrix itself turns right).
+    pub fn skewed_by(&self, matrix: &Mat34) -> bool {
+        !(matrix.is_uniform() || self.axis_normals && matrix.is_orthogonal())
+    }
+
+    /// This mesh, without its skeleton, with its vertices at `positions` and
+    /// `normals` (three little-endian `f32` each) and inside the sphere
+    /// `bounds`. `None` when they are not one per vertex. The PC's CPU T&L
+    /// draws a stretched or mirrored mesh from where its vertices are in the
+    /// world.
+    pub fn with_geometry<'b>(
+        self,
+        positions: &'b [[u8; 12]],
+        normals: &'b [[u8; 12]],
+        bounds: Option<(Vec3, f32)>,
+    ) -> Option<Mesh<'b>>
+    where
+        'a: 'b,
+    {
+        let n = self.positions.len();
+        (positions.len() == n && normals.len() == n).then_some(Mesh {
+            positions,
+            normals,
+            bounds,
+            skeleton: None,
+            blend: None,
+            wide: None,
+            unit_normals: false,
+            axis_normals: false,
+            ..self
+        })
+    }
+
+    /// This mesh with its triangles' corners named by `indices` (little-endian)
+    /// in place of its own: the same triangles wound the other way. `None`
+    /// when they are not as many or one names no vertex.
+    pub fn with_indices<'b>(self, indices: &'b [[u8; 2]]) -> Option<Mesh<'b>>
+    where
+        'a: 'b,
+    {
+        let fits = indices.len() == self.indices.len()
+            && indices
+                .iter()
+                .all(|&i| (u16::from_le_bytes(i) as usize) < self.positions.len());
+        fits.then_some(Mesh { indices, ..self })
+    }
+
     /// This mesh with a bounding sphere `by` larger: what draws it moves its
     /// vertices up to that far.
     pub fn reaching(self, by: f32) -> Mesh<'a> {

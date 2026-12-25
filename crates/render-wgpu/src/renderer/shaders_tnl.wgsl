@@ -92,8 +92,8 @@ struct InstIn {
     @location(12) mv2: vec4<f32>,
     // x: tint (RGBA8 packed), y: emissive (RGB8, its strength in 1/16 in
     // the top byte), z: flags, w: the detail layer's UV scale (f32 bits,
-    // 0 = none; a power of two) and the texture scroll's u in the low 16
-    // bits, in 1/65536 of a repeat.
+    // 0 = none; a power of two), the shape flags in its empty mantissa and
+    // the texture scroll's u in the low 16 bits, in 1/65536 of a repeat.
     @location(13) misc: vec4<u32>,
     // The palette's four colors (RGB8 packed; white = unchanged). The top
     // byte of x is the draw's metal, those of y and z the scroll's v.
@@ -119,6 +119,10 @@ const FLAG_WHOLE: u32 = 1073741824u;
 const FLAG_SWELL: u32 = 2147483648u;
 // The draw lies on another surface: `surface::decal_z` for this target.
 const FLAG_DECAL: u32 = 128u;
+// Of `GpuInstance::misc.w`: the matrix scales unevenly or shears
+// (`xform_normal`), and it mirrors.
+const FLAG_SKEWED: u32 = 65536u;
+const FLAG_MIRRORED: u32 = 131072u;
 // `Caps::depth_step` of the PC and the Web.
 const DEPTH_STEP: f32 = 1.0 / 4194304.0;
 // A weight byte's step (`Mesh::influences`' `1 / 255`).
@@ -154,6 +158,22 @@ fn xform_dir(r0: vec4<f32>, r1: vec4<f32>, r2: vec4<f32>, d: vec3<f32>) -> vec3<
     return vec3<f32>(dot(r0.xyz, d), dot(r1.xyz, d), dot(r2.xyz, d));
 }
 
+// `Mat34::transform_normal`: along the inverse transpose (the cofactors, by
+// the determinant's sign), as long as `xform_dir` leaves it.
+fn xform_normal(r0: vec4<f32>, r1: vec4<f32>, r2: vec4<f32>, n: vec3<f32>) -> vec3<f32> {
+    let x = vec3<f32>(r0.x, r1.x, r2.x);
+    let y = vec3<f32>(r0.y, r1.y, r2.y);
+    let z = vec3<f32>(r0.z, r1.z, r2.z);
+    let along = cross(y, z) * n.x + cross(z, x) * n.y + cross(x, y) * n.z;
+    let moved = xform_dir(r0, r1, r2, n);
+    let len2 = dot(along, along);
+    if len2 <= 0.0 {
+        return moved;
+    }
+    let k = sqrt(dot(moved, moved) / len2);
+    return along * select(k, -k, dot(cross(x, y), z) < 0.0);
+}
+
 // Row `a` of a 3x4 product `A * B` (`Mat34::mul`), B's rows given.
 fn mul_row(a: vec4<f32>, b0: vec4<f32>, b1: vec4<f32>, b2: vec4<f32>) -> vec4<f32> {
     return a.x * b0 + a.y * b1 + a.z * b2 + vec4<f32>(0.0, 0.0, 0.0, a.w);
@@ -181,7 +201,11 @@ fn posed(j: u32, inst: InstIn, pos: vec3<f32>, n: vec3<f32>) -> Posed {
     let w1 = mul_row(inst.m1, s0, s1, s2);
     let w2 = mul_row(inst.m2, s0, s1, s2);
     out.world = xform_point(w0, w1, w2, pos);
-    out.normal = xform_dir(w0, w1, w2, n);
+    if (inst.misc.w & FLAG_SKEWED) != 0u {
+        out.normal = xform_normal(w0, w1, w2, n);
+    } else {
+        out.normal = xform_dir(w0, w1, w2, n);
+    }
     return out;
 }
 
@@ -242,7 +266,11 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
     } else {
         p = xform_point(inst.mv0, inst.mv1, inst.mv2, v.pos);
         world = xform_point(inst.m0, inst.m1, inst.m2, v.pos);
-        n = xform_dir(inst.m0, inst.m1, inst.m2, v.normal);
+        if (inst.misc.w & FLAG_SKEWED) != 0u {
+            n = xform_normal(inst.m0, inst.m1, inst.m2, v.normal);
+        } else {
+            n = xform_dir(inst.m0, inst.m1, inst.m2, v.normal);
+        }
         if (flags & FLAG_SWELL) != 0u {
             // A liquid's swell, up in the world.
             // (Only a painted liquid is whole: red is its foam.)
@@ -260,6 +288,9 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
         let c1 = vec3<f32>(inst.m0.y, inst.m1.y, inst.m2.y);
         let c2 = vec3<f32>(inst.m0.z, inst.m1.z, inst.m2.z);
         n = cross(c1, c2) * v.face.x + cross(c2, c0) * v.face.y + cross(c0, c1) * v.face.z;
+        if (inst.misc.w & FLAG_MIRRORED) != 0u {
+            n = -n; // wound the other way
+        }
     }
 
     // Light factors (`Setup::shade_with`).
@@ -369,7 +400,7 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
     out.view_z = p.z;
     out.params = vec2<f32>(
         select(0.0, 1.0, (flags & FLAG_AFFINE) != 0u),
-        bitcast<f32>(inst.misc.w & 0xFFFF0000u),
+        bitcast<f32>(inst.misc.w & 0xFF800000u),
     );
     out.weights = weights;
     var mv: MeshVert;

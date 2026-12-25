@@ -211,6 +211,61 @@ impl Mat34 {
         )
     }
 
+    /// The three axes as this matrix places them.
+    fn axes(&self) -> [Vec3; 3] {
+        [0, 1, 2].map(|c| Vec3::new(self.m[0][c], self.m[1][c], self.m[2][c]))
+    }
+
+    /// Whether this matrix mirrors (a negative determinant: a scale negative
+    /// on one axis, or on all three): what is drawn with it has its triangles
+    /// wound the other way. One that flattens (determinant 0) doesn't.
+    pub fn mirrors(&self) -> bool {
+        let [x, y, z] = self.axes();
+        x.cross(y).dot(z) < 0.0
+    }
+
+    /// Whether the axes stay at right angles, to within what the core's
+    /// `sin`/`cos` leave of a rotation (no shear, no axis flattened).
+    pub fn is_orthogonal(&self) -> bool {
+        let [x, y, z] = self.axes();
+        let (a, b, c) = (x.dot(x), y.dot(y), z.dot(z));
+        let tol = a.max(b).max(c) * 3e-3;
+        a.min(b).min(c) > 0.0
+            && x.dot(y).abs() <= tol
+            && x.dot(z).abs() <= tol
+            && y.dot(z).abs() <= tol
+    }
+
+    /// Whether this matrix keeps shapes: a rotation, a scale equal on every
+    /// axis and perhaps a mirror. [`transform_dir`](Self::transform_dir) then
+    /// turns normals right; under any other they need
+    /// [`transform_normal`](Self::transform_normal).
+    pub fn is_uniform(&self) -> bool {
+        let s = self.axis_scales_sq();
+        let tol = s.x.max(s.y).max(s.z) * 3e-3;
+        self.is_orthogonal() && (s.x - s.y).abs() <= tol && (s.x - s.z).abs() <= tol
+    }
+
+    /// A surface's normal under this matrix: along the inverse transpose, so
+    /// it stays square to the surface whatever the scale, shear or mirror, and
+    /// as long as [`transform_dir`](Self::transform_dir) would leave it (the
+    /// weight it has where joints blend). Under a matrix that
+    /// [`is_uniform`](Self::is_uniform) the two agree.
+    ///
+    /// Computed from the cofactors (the determinant times the inverse
+    /// transpose), which also answer for a matrix that flattens.
+    pub fn transform_normal(&self, n: Vec3) -> Vec3 {
+        let [x, y, z] = self.axes();
+        let along = y.cross(z) * n.x + z.cross(x) * n.y + x.cross(y) * n.z;
+        let moved = self.transform_dir(n);
+        let len2 = along.dot(along);
+        if len2 <= 0.0 {
+            return moved;
+        }
+        let k = sqrt(moved.dot(moved) / len2);
+        along * if self.mirrors() { -k } else { k }
+    }
+
     /// self * rhs (apply rhs first).
     pub fn mul(&self, rhs: &Mat34) -> Mat34 {
         let mut out = [[0.0f32; 4]; 3];

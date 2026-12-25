@@ -49,7 +49,8 @@ The rotation goes from the quaternion to Euler degrees with `R = Rz·Ry·Rx`
 ([MIGRATING.md §3.1](MIGRATING.md#31-coordinates)). When the Y angle is 90 degrees X and Z
 turn about the same axis: Z is written as 0 and X carries the turn, and the report names
 the entity. A negative scale (it mirrors) and a non-uniform scale under a rotated parent
-(it shears) are reported by name.
+(it shears) are reported by name: the PC and the Web draw both right, the N64 and the 3DS
+don't ([ADR 0081](../adr/0081-any-scale-and-mirror.md)), so bake those meshes for a console.
 
 ### The audit
 

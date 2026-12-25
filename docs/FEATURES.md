@@ -68,6 +68,11 @@ front of it, and `world_to_screen_visible` for on-picture only. [ADR 0059](adr/0
 side by side with ImageMagick. The real console frames, from ares and Azahar, are in the
 [README](../README.md#one-scene-three-machines).*
 
+A draw takes any matrix. One that stretches unevenly, shears or mirrors is lit and culled as
+the mesh baked that way on the PC and the Web (`Caps::any_scale`,
+[ADR 0081](adr/0081-any-scale-and-mirror.md)). The N64 and the 3DS light a stretched curve by
+the matrix and show a mirrored model's inside: bake those at their size.
+
 Read more: [ARCHITECTURE.md](ARCHITECTURE.md#rendering), ADRs
 [0003](adr/0003-software-tnl-3d.md) (software T&L), [0007](adr/0007-n64-rsp-tnl.md) and
 [0018](adr/0018-n64-rsp-coverage-and-water.md) (N64 RSP),

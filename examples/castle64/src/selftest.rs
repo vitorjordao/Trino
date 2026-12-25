@@ -80,6 +80,10 @@ pub fn engine_checks(
         if liquid(renderer)? {
             platform.log("TRINO_STEP:liquid probed\n");
         }
+        platform.log("TRINO_STEP:any scale\n");
+        if any_scale(renderer)? {
+            platform.log("TRINO_STEP:any scale probed\n");
+        }
     }
     platform.log("TRINO_STEP:ui layout\n");
     if ui_layout(renderer, platform)? {
@@ -1212,6 +1216,90 @@ pub fn fill_rect(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
         let close = |a: u8, b: u8| (a as i32 - b as i32).abs() <= 40;
         if !(close(got.r, want[0]) && close(got.g, want[1]) && close(got.b, want[2])) {
             return Err("fill_rect: wrong color (opaque, blended or outside)");
+        }
+    }
+    Ok(true)
+}
+
+/// The `any scale` step (ADR 0081): sheets under a matrix that stretches or
+/// mirrors, lit square to their surface and showing the face they have.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn any_scale(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    let caps = *renderer.caps();
+    for _ in 0..3 {
+        any_scale_frame(renderer);
+    }
+    let size = (caps.screen_width.into(), caps.screen_height.into());
+    check_any_scale(&caps, size, |x, y| renderer.read_pixel(x, y))
+}
+
+/// The sheets of the `any scale` step, from top to bottom: which way the
+/// mesh faces (along Z) and its scale.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const SCALED_SHEETS: [(f32, [f32; 3]); 3] = [
+    (-1.0, [3.0, 1.0, 1.0]),
+    (-1.0, [3.0, -1.0, 1.0]),
+    (1.0, [-3.0, -1.0, -1.0]),
+];
+
+/// One frame of the `any scale` step, for a caller that reads it back itself.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn any_scale_frame(renderer: &mut dyn Renderer) {
+    use trino_core::{DynVertex, DynamicMesh, Mat34};
+    renderer.begin_frame(Color::rgb(0, 0, 90));
+    renderer.set_camera(&trino_core::render3d::Camera3 {
+        eye: Vec3::new(0.0, 0.0, -4.0),
+        target: Vec3::ZERO,
+        fov_y: core::f32::consts::FRAC_PI_2,
+        ..trino_core::render3d::Camera3::DEFAULT
+    });
+    renderer.set_light(&trino_core::Light {
+        dir: Vec3::new(0.0, 0.0, 1.0),
+        ambient: 0.0,
+        ..trino_core::render3d::DEFAULT_LIGHT
+    });
+    for (i, (facing, s)) in SCALED_SHEETS.into_iter().enumerate() {
+        // The plane z = x, square to (1, 0, -1), or its back.
+        let n = Vec3::new(-facing, 0.0, facing).normalized();
+        let v = [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)]
+            .map(|(x, y)| DynVertex::new(Vec3::new(x, y, x), n, Color::WHITE));
+        let front = [0, 1, 2, 0, 2, 3];
+        let back = [0, 2, 1, 0, 3, 2];
+        let mesh = DynamicMesh::new(&v, if facing < 0.0 { &front } else { &back });
+        let m = Mat34::from_rotation_scale_translation(
+            Vec3::ZERO,
+            Vec3::new(s[0], s[1], s[2]),
+            Vec3::new(0.0, 1.6 - 1.6 * i as f32, 0.0),
+        );
+        renderer.draw_mesh(&mesh, &m, &ModelParams::DEFAULT);
+    }
+    renderer.end_frame();
+}
+
+/// The pixels of an [`any_scale_frame`] drawn at `size`, `read` giving one:
+/// `Ok(false)` where it can't, or the target doesn't promise it.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_any_scale(
+    caps: &trino_core::Caps,
+    size: (u32, u32),
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    if !caps.any_scale {
+        return Ok(false);
+    }
+    for i in 0..3 {
+        let Some(got) = read(size.0 / 2, size.1 * (3 + 2 * i) / 10) else {
+            return Ok(false);
+        };
+        // Each is the plane z = ±x/3 now, square to (±1, 0, -3)/√10: the
+        // light along Z gives 3/√10 of white, 242. (By the matrix itself it
+        // would be 1/√10, 81; inside out, the background.)
+        if got.r.abs_diff(242) > 4 || got.b.abs_diff(242) > 4 {
+            return Err(match i {
+                0 => "any scale: a stretched sheet is lit wrong",
+                1 => "any scale: a sheet mirrored on one axis",
+                _ => "any scale: a sheet mirrored on three axes",
+            });
         }
     }
     Ok(true)

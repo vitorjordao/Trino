@@ -1360,3 +1360,24 @@ fn physics_steps_pin_the_turned_venue_and_casts_on_pc() {
         casts.yaw_hits
     );
 }
+
+/// The liquids' probes where there are liquids: the PC and the Web profile,
+/// on the renderer a browser runs too (`?selftest` probes the same frame
+/// there, on WebGL2 and WebGPU).
+#[test]
+fn the_liquid_probes_pass_on_the_pc_and_the_web_profile() {
+    for profile in [SimProfile::Native, SimProfile::Web] {
+        let save_dir = tempfile::tempdir().unwrap();
+        let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        for hw in [true, false] {
+            renderer.set_hw_tnl(hw);
+            assert_eq!(
+                castle64::selftest::liquid(&mut renderer),
+                Ok(true),
+                "{profile:?}, gpu {hw}"
+            );
+        }
+    }
+}

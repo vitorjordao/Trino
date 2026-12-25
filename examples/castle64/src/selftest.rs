@@ -76,6 +76,10 @@ pub fn engine_checks(
         if draw_2d(renderer)? {
             platform.log("TRINO_STEP:draw 2d probed scissor, triangles and sprite filter\n");
         }
+        platform.log("TRINO_STEP:liquid\n");
+        if liquid(renderer)? {
+            platform.log("TRINO_STEP:liquid probed\n");
+        }
     }
     platform.log("TRINO_STEP:ui layout\n");
     if ui_layout(renderer, platform)? {
@@ -1201,6 +1205,233 @@ pub fn fill_rect(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
         let close = |a: u8, b: u8| (a as i32 - b as i32).abs() <= 40;
         if !(close(got.r, want[0]) && close(got.g, want[1]) && close(got.b, want[2])) {
             return Err("fill_rect: wrong color (opaque, blended or outside)");
+        }
+    }
+    Ok(true)
+}
+
+/// The stylized liquids' step (ADR 0073): three pieces of one liquid, each
+/// pixel probed against `trino_core::liquid`.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn liquid(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    let caps = *renderer.caps();
+    for _ in 0..3 {
+        liquid_frame(renderer)?;
+    }
+    let size = (caps.screen_width.into(), caps.screen_height.into());
+    check_liquid(&caps, size, |x, y| renderer.read_pixel(x, y))
+}
+
+/// The pieces of the `liquid` step, side by side: calm, painted, and shaded
+/// by the linear tier (its tones meet in linear light). What each vertex of
+/// a piece says: foam, turbulence, speed, cut.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const LIQUID_PIECES: [(f32, [u8; 4]); 3] = [
+    (-0.85, [255; 4]),
+    (0.0, [150, 200, 160, 255]),
+    (0.85, [255; 4]),
+];
+/// Half a piece's width and height, 1 m from the eye.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const LIQUID_HALF: Vec2 = Vec2::new(0.4, 0.8);
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const LIQUID_TIME: f32 = 2.6;
+/// The mask: 4 x 4 cells of 16 pixels.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const LIQUID_MASK: trino_core::RenderTarget =
+    trino_core::RenderTarget::new("targets/selftest-liquid", 64, 64);
+
+/// The flat color of a cell of the mask.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const fn liquid_cell(x: i32, y: i32) -> Color {
+    let v = (x.rem_euclid(4) + y.rem_euclid(4) * 4) as u32;
+    Color::rgb(
+        (v * 7 % 16 * 17) as u8,
+        (v * 11 % 16 * 17) as u8,
+        (v * 5 % 16 * 17) as u8,
+    )
+}
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn liquid_of(piece: usize) -> trino_core::Liquid {
+    use trino_core::{Cut, Liquid, LiquidStreaks};
+    let l = Liquid::DEFAULT;
+    Liquid {
+        mask: LIQUID_MASK.sprite,
+        painted: piece == 1,
+        speed: 0.37,
+        deep: Color::rgb(60, 10, 40),
+        mid: Color::rgb(200, 70, 20),
+        light: Color::rgb(250, 210, 90),
+        body: [0.6, 0.5],
+        veins: 0.4,
+        churn: 0.2,
+        cuts: [Cut::new(0.2, 0.4), Cut::new(0.6, 0.5)],
+        streaks: LiquidStreaks {
+            color: Color::rgb(90, 220, 250),
+            amount: 0.7,
+            cut: Cut::new(0.2, 0.7),
+            gate: Cut::new(0.1, 0.8),
+        },
+        ..l
+    }
+}
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const LIQUID_CAMERA: trino_core::render3d::Camera3 = trino_core::render3d::Camera3 {
+    eye: Vec3::new(0.0, 0.0, 1.0),
+    target: Vec3::ZERO,
+    fov_y: core::f32::consts::FRAC_PI_2,
+    ..trino_core::render3d::Camera3::DEFAULT
+};
+
+/// One frame of the `liquid` step, for a caller that reads it back itself.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn liquid_frame(renderer: &mut dyn Renderer) -> Result<(), &'static str> {
+    use trino_core::lit::{Ambient, LinearLight};
+    use trino_core::{DynVertex, DynamicMesh, LiquidSurface, Shading};
+    let caps = *renderer.caps();
+    if !caps.surface_layers {
+        let none = renderer.liquid(&liquid_of(0)).is_none();
+        return none.then_some(()).ok_or("liquid: an id without the caps");
+    }
+    renderer.begin_frame(Color::BLACK);
+    if !renderer.begin_target(&LIQUID_MASK, Color::BLACK) {
+        return Err("liquid: no target for the mask");
+    }
+    for i in 0..16 {
+        let (x, y) = (i % 4, i / 4);
+        let at = Rect::new(x as f32 * 16.0, y as f32 * 16.0, 16.0, 16.0);
+        renderer.fill_rect(at, liquid_cell(x, y));
+    }
+    renderer.end_target();
+    renderer.set_camera(&LIQUID_CAMERA);
+    renderer.set_water(LIQUID_TIME, &[]);
+    // White light from everywhere: the picture is the liquid's own colors.
+    renderer.set_linear_light(Some(&LinearLight {
+        sun: Vec3::ZERO,
+        ambient: Ambient::Flat(Vec3::ONE),
+        ..LinearLight::DEFAULT
+    }));
+    for (i, (x, paint)) in LIQUID_PIECES.into_iter().enumerate() {
+        let corner = |u: f32, v: f32| DynVertex {
+            uv: Vec2::new(u, v),
+            ..DynVertex::new(
+                Vec3::new(
+                    x + (u * 2.0 - 1.0) * LIQUID_HALF.x,
+                    (1.0 - v * 2.0) * LIQUID_HALF.y,
+                    0.0,
+                ),
+                Vec3::new(0.0, 0.0, 1.0),
+                Color::rgba(paint[0], paint[1], paint[2], paint[3]),
+            )
+        };
+        let vertices = [
+            corner(0.0, 0.0),
+            corner(1.0, 0.0),
+            corner(1.0, 1.0),
+            corner(0.0, 1.0),
+        ];
+        let base = ModelParams {
+            shading: if i == 2 {
+                Shading::Gouraud
+            } else {
+                Shading::Unlit
+            },
+            ..ModelParams::DEFAULT
+        };
+        let params = LiquidSurface {
+            liquid: liquid_of(i),
+            tint: Color::WHITE,
+            emissive: Color::BLACK,
+        }
+        .over(renderer, &base);
+        // Either winding faces the camera: the pieces are flat.
+        for indices in [[0, 2, 1, 0, 3, 2], [0, 1, 2, 0, 2, 3]] {
+            let mesh = DynamicMesh {
+                uvs: true,
+                ..DynamicMesh::new(&vertices, &indices)
+            };
+            renderer.draw_mesh(&mesh, &trino_core::Mat34::IDENTITY, &params);
+        }
+    }
+    renderer.end_frame();
+    renderer.set_linear_light(None);
+    Ok(())
+}
+
+/// The pixels of a [`liquid_frame`] drawn at `size`, `read` giving one:
+/// `Ok(false)` where it can't, or the target draws no liquid.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_liquid(
+    caps: &trino_core::Caps,
+    size: (u32, u32),
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    use trino_core::layers::Texel;
+    use trino_core::liquid::LiquidVertex;
+    if !caps.surface_layers {
+        return Ok(false);
+    }
+    let (w, h) = (size.0 as f32, size.1 as f32);
+    let view = LIQUID_CAMERA.view();
+    let across = |i: usize| Vec3::new(view.m[i][0], view.m[i][1], view.m[i][2]);
+    for (i, (x, paint)) in LIQUID_PIECES.into_iter().enumerate() {
+        let l = liquid_of(i).quantized();
+        let clock = l.clock(LIQUID_TIME);
+        let v = if l.painted {
+            LiquidVertex::of(paint.map(|c| c as f32 / 255.0))
+        } else {
+            LiquidVertex::PLAIN
+        };
+        let mut probed = 0;
+        for k in 0..400 {
+            let u = Vec2::new(
+                (k % 20) as f32 / 20.0 + 0.025,
+                (k / 20) as f32 / 20.0 + 0.025,
+            );
+            let world = Vec3::new(
+                x + (u.x * 2.0 - 1.0) * LIQUID_HALF.x,
+                (1.0 - u.y * 2.0) * LIQUID_HALF.y,
+                0.0,
+            ) - LIQUID_CAMERA.eye;
+            let depth = world.dot(across(2));
+            let px = (w * 0.5 + world.dot(across(0)) / depth * h * 0.5) as u32;
+            let py = (h * 0.5 - world.dot(across(1)) / depth * h * 0.5) as u32;
+            let at = l.coords(&clock, u, &v);
+            // Only where every read is well inside a cell, so that no filter
+            // and no rounding matters.
+            let inside = |c: f32| (0.2..0.8).contains(&(c * 4.0 - (c * 4.0).floor()));
+            if !at.iter().all(|c| inside(c.x) && inside(c.y)) {
+                continue;
+            }
+            let texels = at.map(|c| {
+                let c = liquid_cell((c.x * 4.0).floor() as i32, (c.y * 4.0).floor() as i32);
+                let f = |c: u8| c as f32 / 255.0;
+                Texel::new(f(c.r), f(c.g), f(c.b), 1.0)
+            });
+            let c = l.color(&l.mix(&texels, &v), i == 2);
+            let want = if i == 2 {
+                trino_core::lit::display(Vec3::new(c[0], c[1], c[2]))
+            } else {
+                let b = |c: f32| (c * 255.0 + 0.5) as u8;
+                Color::rgb(b(c[0]), b(c[1]), b(c[2]))
+            };
+            let Some(got) = read(px, py) else {
+                return Ok(false);
+            };
+            let close = |a: u8, b: u8| a.abs_diff(b) <= 3;
+            if !(close(got.r, want.r) && close(got.g, want.g) && close(got.b, want.b)) {
+                return Err(match i {
+                    0 => "liquid: wrong color (the calm piece)",
+                    1 => "liquid: wrong color (the painted piece)",
+                    _ => "liquid: wrong color (in linear light)",
+                });
+            }
+            probed += 1;
+        }
+        if probed < 8 {
+            return Err("liquid: too few points to probe");
         }
     }
     Ok(true)

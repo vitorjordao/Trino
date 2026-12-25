@@ -12,13 +12,13 @@ use std::path::PathBuf;
 
 use trino_core::layers::Texel;
 use trino_core::liquid::LiquidVertex;
-use trino_core::lit::{self, Ambient, LinearLight, LinearScene, LinearSurface};
+use trino_core::lit::{self, Ambient, LinearLight, LinearScene, LinearSurface, Reflection};
 use trino_core::math3d;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
     Color, Cut, DEFAULT_LIGHT, DynVertex, DynamicMesh, Fog, Instance, LayersId, Liquid, LiquidFoam,
     LiquidPlane, LiquidStreaks, LiquidSurface, LocalLight, Mat34, Material, ModelId, ModelParams,
-    Renderer, Shading, ShadowCast, ShadowSettings, SpriteId, Transform3, Vec2, Vec3,
+    Renderer, Shading, ShadowCast, ShadowSettings, SpriteId, Vec2, Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -330,7 +330,12 @@ impl Case {
             let c = Vec3::new(c[0], c[1], c[2]);
             let byte = |v: f32| (v * 255.0 + 0.5) as u8;
             let vertex = lit::linear(Color::rgb(byte(own.x), byte(own.y), byte(own.z)));
-            let shade = |normal: Vec3, gloss: f32| {
+            // The surroundings belong to the highlights' share.
+            let matte = LinearLight {
+                reflection: Reflection::OFF,
+                ..*linear
+            };
+            let shade = |normal: Vec3, gloss: f32, linear: &LinearLight| {
                 lit::shade_linear(
                     &LinearSurface {
                         pos: p,
@@ -352,7 +357,7 @@ impl Case {
             };
             // The diffuse keeps the piece's normal, the highlights take the
             // relief's.
-            let sum = shade(n, 0.0) + shade(nh, gloss) - shade(nh, 0.0);
+            let sum = shade(n, 0.0, &matte) + shade(nh, gloss, linear) - shade(nh, 0.0, &matte);
             let c = lit::display(lit::fog_linear(sum, &self.light.fog, z));
             return Some([c.r, c.g, c.b].map(|v| v as f32));
         }
@@ -400,14 +405,19 @@ impl Case {
         Some([out.x, out.y, out.z].map(|v| v.clamp(0.0, 1.0) * 255.0))
     }
 
-    /// The whole picture against the core, `visible` of the sun everywhere.
+    /// The whole picture against the core, in full sun.
     fn check(&self, img: &[u8], path: &str, tolerance: f32) {
+        self.check_in(img, path, tolerance, 1.0);
+    }
+
+    /// The same with `visible` of the sun everywhere.
+    fn check_in(&self, img: &[u8], path: &str, tolerance: f32, visible: f32) {
         let m = mask();
         let (mut n, mut sum, mut worst) = (0u32, 0.0f32, (0.0f32, String::new()));
         let (mut lo, mut hi) = ([255.0f32; 3], [0.0f32; 3]);
         for y in 0..H {
             for x in 0..W {
-                let Some(want) = self.pixel(&m, x, y, 1.0) else {
+                let Some(want) = self.pixel(&m, x, y, visible) else {
                     continue;
                 };
                 let i = ((y * W + x) * 4) as usize;
@@ -435,15 +445,18 @@ impl Case {
             worst.0 <= tolerance && mean < 0.75,
             "{} ({path}): mean {mean}, max {} at {}",
             self.name,
-            worst.0, worst.1
+            worst.0,
+            worst.1
         );
     }
 }
 
 fn save(name: &str, rgba: &[u8]) {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/evidence/liquid")
-        .join(format!("{name}.png"));
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/evidence/liquid");
+    write_png(&dir.join(format!("{name}.png")), rgba);
+}
+
+fn write_png(path: &std::path::Path, rgba: &[u8]) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     let mut e = png::Encoder::new(std::fs::File::create(path).unwrap(), W, H);
     e.set_color(png::ColorType::Rgba);
@@ -552,6 +565,18 @@ fn cases() -> Vec<Case> {
                 painted,
             ))
         },
+        Case {
+            linear: Some(LinearLight {
+                reflection: Reflection {
+                    sky: Vec3::new(0.2, 0.5, 1.0),
+                    horizon: Vec3::new(0.9, 0.7, 0.4),
+                    ground: Vec3::new(0.1, 0.05, 0.0),
+                    strength: 1.0,
+                },
+                ..LINEAR
+            }),
+            ..shiny(Case::new("mirrored surroundings", floor(PAINT), painted))
+        },
     ]
 }
 
@@ -572,4 +597,558 @@ fn both_paths_draw_what_the_core_computes() {
             case.check(&img, if hw { "gpu" } else { "cpu" }, 2.0);
         }
     }
+}
+
+fn px(img: &[u8], x: u32, y: u32) -> [i32; 3] {
+    let i = ((y * W + x) * 4) as usize;
+    [img[i], img[i + 1], img[i + 2]].map(i32::from)
+}
+
+/// Mean and greatest difference of two pictures.
+fn diff(a: &[u8], b: &[u8]) -> (f32, i32) {
+    assert_eq!(a.len(), b.len());
+    let d = || a.iter().zip(b).map(|(a, b)| a.abs_diff(*b) as i32);
+    (
+        d().sum::<i32>() as f32 / a.len() as f32,
+        d().max().unwrap_or(0),
+    )
+}
+
+fn moved(position: Vec3) -> Mat34 {
+    let mut m = Mat34::IDENTITY;
+    m.m[0][3] = position.x;
+    m.m[1][3] = position.y;
+    m.m[2][3] = position.z;
+    m
+}
+
+fn painted_floor() -> Case {
+    Case {
+        shading: Shading::Gouraud,
+        ..Case::new(
+            "a floor",
+            floor(PAINT),
+            Liquid {
+                painted: true,
+                ..busy()
+            },
+        )
+    }
+}
+
+/// `case` under a roof that keeps the sun off all of it.
+fn under_a_roof(case: &Case, r: &mut PcRenderer, color: Color) -> Vec<u8> {
+    let roof = Piece {
+        o: Vec3::new(-6.0, 3.0, -6.0),
+        u: Vec3::new(12.0, 0.0, 0.0),
+        v: Vec3::new(0.0, 0.0, 12.0),
+        paint: WHITE,
+    };
+    r.upload_mesh(ROOF, roof.mesh(false));
+    case.begin(r);
+    r.set_shadows(Some(&ShadowSettings {
+        map_size: 1024,
+        distance: 24.0,
+        color,
+        ..ShadowSettings::DEFAULT
+    }));
+    let p = case.params(r);
+    r.draw_model_matrix(PIECE, &Mat34::IDENTITY, Material::VertexLit, &p);
+    let roof = ModelParams {
+        shadow: ShadowCast::Mesh,
+        ..ModelParams::DEFAULT
+    };
+    r.draw_model_matrix(ROOF, &Mat34::IDENTITY, Material::VertexLit, &roof);
+    r.end_frame();
+    let img = r.read_offscreen();
+    r.set_shadows(None);
+    img
+}
+
+#[test]
+fn a_shadow_takes_the_sun_from_a_liquid_as_from_any_model() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let linear = Case {
+        name: "in the shade, in linear light",
+        linear: Some(LINEAR),
+        gloss: 150,
+        ..painted_floor()
+    };
+    let base = painted_floor();
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let path = if hw { "gpu" } else { "cpu" };
+        let img = under_a_roof(&linear, &mut r, Color::BLACK);
+        linear.check_in(&img, path, 2.0, 0.0);
+        // The base light's shadow darkens what is drawn, by its alpha.
+        let sunny = base.draw(&mut r);
+        let img = under_a_roof(&base, &mut r, Color::rgba(0, 0, 0, 128));
+        for (x, y) in [(160, 90), (120, 60), (200, 120)] {
+            let (a, b) = (px(&sunny, x, y), px(&img, x, y));
+            for c in 0..3 {
+                let want = a[c] as f32 * (1.0 - 128.0 / 255.0);
+                assert!(
+                    (b[c] as f32 - want).abs() <= 2.0,
+                    "{path} ({x}, {y}): {b:?} of {a:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_tints_alpha_is_the_opacity_and_the_paints_is_not() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let opaque = painted_floor();
+    let glass = Case {
+        tint: Color::rgba(255, 255, 255, 100),
+        ..opaque.clone()
+    };
+    let clear = [CLEAR.r, CLEAR.g, CLEAR.b].map(f32::from);
+    for linear in [None, Some(LINEAR)] {
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            let with = |c: &Case| Case {
+                linear,
+                ..c.clone()
+            };
+            let (a, b) = (with(&opaque).draw(&mut r), with(&glass).draw(&mut r));
+            let mut n = 0;
+            for y in (0..H).step_by(5) {
+                for x in (0..W).step_by(5) {
+                    let (a, b) = (px(&a, x, y), px(&b, x, y));
+                    n += 1;
+                    for c in 0..3 {
+                        let want = clear[c] + (a[c] as f32 - clear[c]) * 100.0 / 255.0;
+                        assert!(
+                            (b[c] as f32 - want).abs() <= 2.0,
+                            "gpu {hw} ({x}, {y}): {b:?} over {clear:?}, {a:?} alone"
+                        );
+                    }
+                }
+            }
+            assert!(n > 1000);
+        }
+    }
+}
+
+#[test]
+fn copies_draw_what_as_many_draws_do() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let at = |x: f32, y: f32, tint: Color| Instance {
+        tint,
+        ..Instance::new(moved(Vec3::new(x, y, 0.0)))
+    };
+    let copies = [
+        at(-1.0, 0.0, Color::WHITE),
+        at(0.9, 0.2, Color::rgb(255, 120, 160)),
+        at(0.3, 0.4, Color::rgba(200, 255, 200, 140)),
+    ];
+    for linear in [None, Some(LINEAR)] {
+        for (plane, repeat) in [(LiquidPlane::Uv, 0.9), (LiquidPlane::Ground, 0.35)] {
+            let case = Case {
+                linear,
+                liquid: Liquid {
+                    plane,
+                    repeat,
+                    ..painted_floor().liquid
+                },
+                ..painted_floor()
+            };
+            let mut shot = |hw: bool, one_call: bool| {
+                r.set_hw_tnl(hw);
+                case.begin(&mut r);
+                let p = case.params(&mut r);
+                if one_call {
+                    r.draw_model_instances(PIECE, &copies, &p);
+                } else {
+                    for i in &copies {
+                        let p = i.params(&p, &[]);
+                        r.draw_model_matrix(PIECE, &i.matrix, Material::VertexLit, &p);
+                    }
+                }
+                r.end_frame();
+                r.read_offscreen()
+            };
+            let one_by_one = shot(true, false);
+            assert!(diff(&one_by_one, &shot(true, true)).1 <= 1, "{plane:?}");
+            let cpu = shot(false, true);
+            let (mean, max) = diff(&one_by_one, &cpu);
+            assert!(mean < 0.5 && max <= 8, "{plane:?}: {mean} {max}");
+        }
+    }
+}
+
+#[test]
+fn without_its_mask_a_liquid_is_its_mean_color() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let case = Case {
+        shading: Shading::Unlit,
+        liquid: Liquid {
+            mask: SpriteId(0x25FF),
+            ..busy()
+        },
+        ..painted_floor()
+    };
+    let m = case.liquid.quantized().mean();
+    let case = Case {
+        piece: floor(WHITE),
+        ..case
+    };
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let got = px(&case.draw(&mut r), W / 2, H / 2);
+        assert_eq!(got, [m.r, m.g, m.b].map(i32::from), "gpu {hw}");
+    }
+}
+
+#[test]
+fn console_profiles_draw_the_mean_color() {
+    let _g = gpu();
+    for profile in [SimProfile::N64, SimProfile::N3ds] {
+        let Some(mut r) = headless(profile) else {
+            return;
+        };
+        assert_eq!(r.liquid(&busy()), LayersId::NONE, "{profile:?}");
+        let shot = |r: &mut PcRenderer, p: &ModelParams| {
+            r.upload_mesh(PIECE, floor(WHITE).mesh(true));
+            r.begin_frame(CLEAR);
+            r.set_camera(&camera(&floor(WHITE)));
+            r.draw_model_matrix(PIECE, &Mat34::IDENTITY, Material::VertexLit, p);
+            r.end_frame();
+            r.read_offscreen()
+        };
+        let base = ModelParams::DEFAULT;
+        let liquid = LiquidSurface {
+            liquid: busy(),
+            tint: Color::WHITE,
+            emissive: Color::BLACK,
+        };
+        let drawn = liquid.over(&mut r, &base);
+        let plain = ModelParams {
+            tint: busy().mean(),
+            ..base
+        };
+        assert_eq!(shot(&mut r, &drawn), shot(&mut r, &plain), "{profile:?}");
+    }
+}
+
+#[test]
+fn the_renderer_interns_liquids_by_value() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let a = r.liquid(&busy());
+    assert_eq!(a, r.liquid(&busy()));
+    // A difference below a step is the same liquid.
+    let near = Liquid {
+        veins: busy().veins + 0.001,
+        ..busy()
+    };
+    assert_eq!(a, r.liquid(&near));
+    let other = Liquid {
+        veins: busy().veins + 0.1,
+        ..busy()
+    };
+    let b = r.liquid(&other);
+    assert_ne!(a, b);
+    assert!(a.liquid().is_some() && b.liquid().is_some());
+    // An id this renderer never handed out draws the plain params.
+    let case = Case::new("a stranger", floor(WHITE), busy());
+    case.begin(&mut r);
+    let p = ModelParams {
+        layers: LayersId::of_liquid(900),
+        tint: Color::rgb(9, 200, 90),
+        shading: Shading::Unlit,
+        ..ModelParams::DEFAULT
+    };
+    r.draw_model_matrix(PIECE, &Mat34::IDENTITY, Material::VertexLit, &p);
+    r.end_frame();
+    let img = r.read_offscreen();
+    assert_eq!(px(&img, W / 2, H / 2), [9, 200, 90]);
+}
+
+/// Two liquids and a plain piece in one frame, and the next frame at another
+/// time: each keeps its own.
+#[test]
+fn a_frame_mixes_liquids_and_each_frame_has_its_moment() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let one = Case::new("one", floor(WHITE), busy());
+    let other = Case {
+        liquid: Liquid {
+            deep: Color::rgb(0, 60, 0),
+            speed: -0.7,
+            ..busy()
+        },
+        ..one.clone()
+    };
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        for time in [0.0, 0.9, 0.9, 41.5] {
+            let at = |c: &Case| Case { time, ..c.clone() };
+            // The other one is wholly hidden under the first.
+            let (a, b) = (at(&one), at(&other));
+            a.begin(&mut r);
+            for (c, y) in [(&a, 0.0), (&b, -0.5)] {
+                let p = c.params(&mut r);
+                let m = moved(Vec3::new(0.0, y, 0.0));
+                r.draw_model_matrix(PIECE, &m, Material::VertexLit, &p);
+            }
+            r.end_frame();
+            let img = r.read_offscreen();
+            a.check(&img, if hw { "gpu" } else { "cpu" }, 2.0);
+        }
+    }
+}
+
+// --- goldens ---------------------------------------------------------------
+
+/// Slime: round bubbles (G) between thin veins (R), and long drops (B).
+fn slime_mask() -> Vec<u8> {
+    const N: u32 = 128;
+    let rnd = |x: i32, y: i32, k: u32| {
+        let h = (x as u32)
+            .wrapping_mul(0x9E37_79B1)
+            .wrapping_add((y as u32).wrapping_mul(0x85EB_CA77))
+            .wrapping_add(k.wrapping_mul(0xC2B2_AE3D));
+        let h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
+        ((h ^ (h >> 12)) & 0xFFFF) as f32 / 65535.0
+    };
+    // The nearest two points of a grid of one per cell, repeating.
+    let near = |u: f32, v: f32, nx: i32, ny: i32, k: u32| {
+        let (x, y) = (u * nx as f32, v * ny as f32);
+        let mut best = [9.0f32; 2];
+        for j in -1..=1 {
+            for i in -1..=1 {
+                let (cx, cy) = (x.floor() as i32 + i, y.floor() as i32 + j);
+                let (wx, wy) = (cx.rem_euclid(nx), cy.rem_euclid(ny));
+                let px = cx as f32 + 0.2 + 0.6 * rnd(wx, wy, k);
+                let py = cy as f32 + 0.2 + 0.6 * rnd(wx, wy, k + 1);
+                let d = (px - x).hypot(py - y);
+                if d < best[0] {
+                    best = [d, best[0]];
+                } else if d < best[1] {
+                    best[1] = d;
+                }
+            }
+        }
+        best
+    };
+    (0..N * N)
+        .flat_map(|i| {
+            let (u, v) = ((i % N) as f32 / N as f32, (i / N) as f32 / N as f32);
+            let [a, b] = near(u, v, 5, 5, 1);
+            let [c, _] = near(u, v, 16, 3, 7);
+            let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            [
+                q(1.0 - (b - a) * 3.5),
+                q(1.1 - a * 1.3),
+                q(1.2 - c * 1.8),
+                255,
+            ]
+        })
+        .collect()
+}
+
+const SLIME: SpriteId = SpriteId(0x2594);
+const POOL: ModelId = ModelId(0x2595);
+
+fn slime() -> Liquid {
+    Liquid {
+        mask: SLIME,
+        painted: true,
+        repeat: 1.0,
+        speed: 0.25,
+        deep: Color::rgb(28, 92, 34),
+        mid: Color::rgb(66, 150, 40),
+        light: Color::rgb(150, 210, 60),
+        veins: 0.35,
+        cuts: [Cut::new(0.42, 0.03), Cut::new(0.78, 0.03)],
+        streaks: LiquidStreaks {
+            color: Color::rgb(170, 225, 90),
+            amount: 0.0,
+            ..Liquid::DEFAULT.streaks
+        },
+        foam: LiquidFoam {
+            color: Color::rgb(225, 245, 170),
+            ..Liquid::DEFAULT.foam
+        },
+        relief: 0.5,
+        ..Liquid::DEFAULT
+    }
+}
+
+/// A grid of `nx` × `ny` cells over a corner and two sides, painted by its
+/// place along them.
+fn grid(o: Vec3, u: Vec3, v: Vec3, n: [u16; 2], paint: impl Fn(f32, f32) -> [f32; 4]) -> Vec<u8> {
+    let normal = v.cross(u).normalized();
+    let q = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    let mut vertices = Vec::new();
+    for j in 0..=n[1] {
+        for i in 0..=n[0] {
+            let (s, t) = (i as f32 / n[0] as f32, j as f32 / n[1] as f32);
+            let [r, g, b, a] = paint(s, t).map(q);
+            vertices.push(DynVertex {
+                uv: Vec2::new(s * u.dot(u).sqrt(), t * v.dot(v).sqrt()),
+                ..DynVertex::new(o + u * s + v * t, normal, Color::rgba(r, g, b, a))
+            });
+        }
+    }
+    let mut indices = Vec::new();
+    for j in 0..n[1] {
+        for i in 0..n[0] {
+            let a = j * (n[0] + 1) + i;
+            let (b, c, d) = (a + 1, a + n[0] + 2, a + n[0] + 1);
+            indices.extend([a, c, b, a, d, c]);
+        }
+    }
+    let mesh = DynamicMesh {
+        uvs: true,
+        ..DynamicMesh::new(&vertices, &indices)
+    };
+    let mut blob = vec![0; mesh.tmdl_len().unwrap()];
+    mesh.write_tmdl(&mut blob).unwrap();
+    blob
+}
+
+/// The speed the liquid runs at, unchanged by the paint.
+const OWN: f32 = 128.0 / 255.0;
+
+/// `mesh` alone in a golden's frame, lit, both T&L paths against the file.
+fn golden(name: &str, mesh: Vec<u8>, liquid: Liquid, cam: Camera3, gloss: u8) {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    r.upload_sprite(SLIME, 128, 128, &slime_mask());
+    r.upload_mesh(POOL, mesh);
+    let light = Light {
+        dir: Vec3::new(0.35, -0.8, -0.3),
+        ambient: 0.45,
+        ..DEFAULT_LIGHT
+    };
+    let lamp = LocalLight::point(Vec3::new(-1.4, 0.8, 0.6), Color::rgb(255, 170, 90), 2.4);
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let mut shot = |lamps: &[LocalLight]| {
+            r.begin_frame(CLEAR);
+            r.set_camera(&cam);
+            r.set_light(&light);
+            r.set_local_lights(lamps);
+            r.set_water(4.0, &[]);
+            let base = ModelParams {
+                gloss,
+                ..ModelParams::DEFAULT
+            };
+            let p = LiquidSurface {
+                liquid,
+                tint: Color::WHITE,
+                emissive: Color::BLACK,
+            }
+            .over(&mut r, &base);
+            r.draw_model_matrix(POOL, &Mat34::IDENTITY, Material::VertexLit, &p);
+            r.end_frame();
+            r.read_offscreen()
+        };
+        let img = shot(&[lamp]);
+        assert!(diff(&img, &shot(&[])).0 > 0.5, "the lamp reaches it");
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/golden/pc")
+            .join(format!("{name}.png"));
+        if std::env::var("TRINO_BLESS").is_ok() {
+            if hw {
+                write_png(&path, &img);
+            }
+            continue;
+        }
+        save(name, &img);
+        let mut reader = png::Decoder::new(std::io::BufReader::new(
+            std::fs::File::open(&path).expect("the golden: run with TRINO_BLESS=1"),
+        ))
+        .read_info()
+        .unwrap();
+        let mut want = vec![0; reader.output_buffer_size().unwrap()];
+        reader.next_frame(&mut want).unwrap();
+        assert_eq!(want.len(), img.len());
+        // A hard tone's edge falls a pixel aside on another GPU.
+        let bad = img
+            .iter()
+            .zip(&want)
+            .filter(|(a, b)| a.abs_diff(**b) > 6)
+            .count();
+        assert!(
+            bad < img.len() / 200,
+            "{name} (gpu {hw}): {bad} channels off; see target/evidence/liquid"
+        );
+    }
+}
+
+#[test]
+fn a_pool_matches_its_golden() {
+    // Foam where the pool meets its rim, stirred in the middle.
+    let mesh = grid(
+        Vec3::new(-2.0, 0.0, -1.5),
+        Vec3::new(4.0, 0.0, 0.0),
+        Vec3::new(0.0, 0.0, 3.0),
+        [24, 18],
+        |s, t| {
+            let edge = s.min(1.0 - s) * 4.0;
+            let edge = edge.min(t.min(1.0 - t) * 3.0);
+            let mid = (s - 0.62).hypot(t - 0.55);
+            [1.0 - edge / 0.35, 1.0 - mid / 0.22, OWN, 1.0]
+        },
+    );
+    let cam = Camera3 {
+        eye: Vec3::new(0.0, 2.6, 2.7),
+        target: Vec3::new(0.0, -0.2, 0.0),
+        fov_y: 50f32.to_radians(),
+        ..Camera3::DEFAULT
+    };
+    golden("liquid_pool", mesh, slime(), cam, 170);
+}
+
+#[test]
+fn a_chute_that_speeds_up_matches_its_golden() {
+    // Calm at the top, twice the liquid's speed at the bottom.
+    let mesh = grid(
+        Vec3::new(-1.6, 1.2, -1.4),
+        Vec3::new(3.2, 0.0, 0.0),
+        Vec3::new(0.0, -1.6, 2.6),
+        [12, 24],
+        |s, t| {
+            let edge = s.min(1.0 - s) * 3.2;
+            [1.0 - edge / 0.3, t * 0.5, OWN * (0.4 + 1.5 * t), 1.0]
+        },
+    );
+    let liquid = Liquid {
+        streaks: LiquidStreaks {
+            amount: 0.9,
+            ..slime().streaks
+        },
+        speed: -0.4,
+        ..slime()
+    };
+    let cam = Camera3 {
+        eye: Vec3::new(0.3, 2.0, 3.2),
+        target: Vec3::new(0.0, 0.2, -0.1),
+        fov_y: 50f32.to_radians(),
+        ..Camera3::DEFAULT
+    };
+    golden("liquid_chute", mesh, liquid, cam, 90);
 }

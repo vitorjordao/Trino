@@ -184,8 +184,8 @@ zones need `TIMESTAMP_QUERY`: none on WebGL2.
   OPERATION`): `renderer/depth_blit.rs` draws it.
 - **WebGL2 texture arrays:** wgpu's GL backend makes a square texture with a multiple of six layers a
   cube and one with a single layer a plain texture; an array view of either reads 0, silently
-  (`lamp_map::array_layers` asks for one more). `WGPU_BACKEND=gl cargo test -p trino-platform-pc
-  --test lamp_shadows` draws a headless test on that backend natively, without a browser.
+  (`lamp_map::array_layers` asks for one more). Only the browsers show it: the renderer takes its
+  WebGL2 path on wasm alone, so a native renderer forced to GL stops at its first pipeline.
 - **No MSAA on WebGL2** (no `sampler2DMS` to read the multisampled depth): `set_msaa` keeps
   one sample there; the goldens are single-sampled anyway.
 - **No synchronous read-back in a browser:** `read_pixel` is `None` (probes `skipped`);

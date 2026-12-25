@@ -13,9 +13,9 @@ use trino_core::lit::{self, Ambient, LinearLight, LinearScene, LinearSurface, Lo
 use trino_core::math3d;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
-    Color, DEFAULT_LIGHT, DrawFlags, DynVertex, DynamicMesh, LightShadow, LocalLight, Mat34,
-    Material, ModelId, ModelParams, RenderTarget, Renderer, ShadowCast, ShadowSettings, Transform3,
-    Vec3,
+    AnimRef, ClipId, Color, DEFAULT_LIGHT, DrawFlags, DynVertex, DynamicMesh, LightShadow,
+    LocalLight, Mat34, Material, ModelId, ModelParams, RenderTarget, Renderer, ShadowCast,
+    ShadowSettings, Transform3, Vec3,
 };
 use trino_platform_pc::renderer::ShadowView;
 use trino_platform_pc::{PcRenderer, SimProfile};
@@ -687,6 +687,54 @@ fn a_rewritten_mesh_casts_its_new_shape() {
     let (big, drawn) = with(0.5);
     assert!(drawn > 0 && small != big);
     assert!(with(0.2).0 == small);
+}
+
+/// A character's map follows its pose, not only its matrix: a clip at
+/// another time casts what a renderer that never saw the first one draws,
+/// and the same moment again draws nothing.
+#[test]
+fn a_walking_character_casts_its_pose() {
+    use trino_asset_pipeline::rig::{Binding, chain};
+    const COLUMN: ModelId = ModelId(0x8402);
+    let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let (Some(mut r), Some(mut fresh)) =
+        (headless(SimProfile::Native), headless(SimProfile::Native))
+    else {
+        return;
+    };
+    let rig = chain(8, 40, 8, 2.0, Binding::Two, 20).encode().unwrap();
+    r.upload_mesh(COLUMN, rig.clone());
+    fresh.upload_mesh(COLUMN, rig);
+    let slabs = room();
+    let shadows = [LightShadow::of(&LAMP)];
+    let f = View {
+        slabs: &slabs[..2],
+        lamps: &[LAMP],
+        shadows: &shadows,
+        linear: DIM,
+    };
+    let at = Transform3 {
+        position: v(0.8, 0.0, 1.0),
+        ..Transform3::IDENTITY
+    }
+    .matrix();
+    let shot = |r: &mut PcRenderer, time: f32| {
+        start(r, &f);
+        draw(r, f.slabs);
+        let params = ModelParams {
+            shadow: ShadowCast::Mesh,
+            anim: Some(AnimRef::new(ClipId::from_name("sway"), time)),
+            ..ModelParams::DEFAULT
+        };
+        r.draw_model_matrix(COLUMN, &at, Material::VertexLit, &params);
+        r.end_frame();
+        (r.read_offscreen(), faces_drawn(r))
+    };
+    let (first, _) = shot(&mut r, 0.1);
+    assert_eq!(shot(&mut r, 0.1).1, 0, "the same pose");
+    let (later, faces) = shot(&mut r, 0.6);
+    assert!(faces > 0 && later != first);
+    assert!(later == shot(&mut fresh, 0.6).0, "a stale pose");
 }
 
 /// The sun's shadow and a lamp's in one frame each take their own light;

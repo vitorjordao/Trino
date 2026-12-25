@@ -3208,6 +3208,12 @@ impl PcRenderer {
         self.gpu.as_ref().map_or(0, |g| g.buffers_created())
     }
 
+    /// Vertices of this frame's dynamic meshes kept for the shadow map: a
+    /// frame's own, never the ones before it (a leak shows in no picture).
+    pub fn mapped_dynamic_vertices(&self) -> usize {
+        self.map_own.0.len()
+    }
+
     /// The frame's next dynamic slot and its key.
     fn dynamic_slot(&mut self) -> (usize, u32) {
         let k = self.dyn_used;

@@ -378,6 +378,9 @@ pub fn build_with(
     }
     if opts.release {
         cmd.arg("--release");
+        // Keep build-machine paths out of release `trino.wasm`, preserving any
+        // `.cargo/config.toml` or environment rustflags (issue #283).
+        crate::package::remap::apply(&mut cmd, &project.root, &project.engine, TARGET);
     }
     cmd.args(project.trace_features())
         .args(project.profile_features(&project.web_package))

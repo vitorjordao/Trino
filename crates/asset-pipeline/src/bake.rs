@@ -143,6 +143,58 @@ pub fn bake_all(
     )
 }
 
+/// Extra outputs of a PC bake besides the platform's own assets (issue #283).
+///
+/// Development bakes (`bake_all`, `bake_for_run`, the editor) turn every
+/// preview on so console simulation profiles and strict mode work from the
+/// same baked folder. Packaging ([`BakeOptions::for_pc_package`]) turns on
+/// only what the packaged profile actually reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BakeOptions {
+    pub threads: u32,
+    /// Write `<id>.3ds.sprite` previews (and pack `SpritePreview3ds` in
+    /// bundles) for the PC's 3DS simulation profile.
+    pub preview_3ds: bool,
+    /// Write `<id>.graded.model` console-graded twins (and pack
+    /// `ModelGraded` in bundles) for the PC's N64/3DS simulation profiles.
+    pub console_grading: bool,
+    /// Record each sprite's `n64_format` in `index.toml` (reading N64
+    /// sprite overrides) for strict-mode TMEM checks on the N64 profile.
+    pub n64_format: bool,
+    /// Remove loose copies of non-boot assets after packing them into
+    /// `groups/<name>.tbnd`: a packaged PC host reads boot from loose
+    /// files and non-boot groups only from their bundles.
+    pub only_boot_loose: bool,
+}
+
+impl BakeOptions {
+    /// Development bake: every console preview kept for local simulation.
+    pub fn dev(threads: u32) -> BakeOptions {
+        BakeOptions {
+            threads,
+            preview_3ds: true,
+            console_grading: true,
+            n64_format: true,
+            only_boot_loose: false,
+        }
+    }
+
+    /// Packaged PC bake for `[pc] profile` (`"native"` by default): only the
+    /// files that profile reads at runtime.
+    pub fn for_pc_package(profile: &str, threads: u32) -> BakeOptions {
+        let sim = profile.trim();
+        let is_3ds = sim.eq_ignore_ascii_case("3ds") || sim.eq_ignore_ascii_case("n3ds");
+        let is_n64 = sim.eq_ignore_ascii_case("n64");
+        BakeOptions {
+            threads,
+            preview_3ds: is_3ds,
+            console_grading: is_3ds || is_n64,
+            n64_format: is_n64,
+            only_boot_loose: true,
+        }
+    }
+}
+
 /// [`bake_all`] on `threads` workers (issue #101): sprites, sounds and
 /// models bake in parallel; the files, the report and the errors are the
 /// same, in the same order, for any count.
@@ -152,8 +204,19 @@ pub fn bake_all_with(
     out_dir: &Path,
     threads: u32,
 ) -> Result<BakeReport, BakeError> {
+    bake_with_options(assets_root, platform, out_dir, BakeOptions::dev(threads))
+}
+
+/// [`bake_all_with`] with explicit [`BakeOptions`] (used by `package pc` to
+/// omit console-only previews and duplicate loose copies of grouped assets).
+pub fn bake_with_options(
+    assets_root: &Path,
+    platform: Platform,
+    out_dir: &Path,
+    opts: BakeOptions,
+) -> Result<BakeReport, BakeError> {
     let session = Session::off(assets_root, platform, out_dir);
-    bake_in(&session, assets_root, platform, out_dir, threads)
+    bake_in(&session, assets_root, platform, out_dir, opts)
 }
 
 /// [`bake_all_with`] over the bake record (issue #224, [`crate::record`]):
@@ -168,7 +231,13 @@ pub fn bake_recorded(
     mode: BakeMode,
 ) -> Result<BakeReport, BakeError> {
     let session = Session::open(assets_root, platform, out_dir, mode);
-    let result = bake_in(&session, assets_root, platform, out_dir, threads);
+    let result = bake_in(
+        &session,
+        assets_root,
+        platform,
+        out_dir,
+        BakeOptions::dev(threads),
+    );
     if result.is_ok() {
         session.sweep();
     }
@@ -181,8 +250,9 @@ fn bake_in(
     assets_root: &Path,
     platform: Platform,
     out_dir: &Path,
-    threads: u32,
+    opts: BakeOptions,
 ) -> Result<BakeReport, BakeError> {
+    let threads = opts.threads;
     let manifest =
         Manifest::load(&assets_root.join("manifest.toml")).map_err(|e| BakeError(vec![e]))?;
 
@@ -214,7 +284,7 @@ fn bake_in(
         let inputs = || {
             let mut files = chain(assets_root, platform, &decl.file)?;
             // The PC's bake decides the N64's format from the N64's master.
-            if platform == Platform::Pc {
+            if platform == Platform::Pc && opts.n64_format {
                 files.extend(chain(assets_root, Platform::N64, &decl.file)?);
             }
             Some(files)
@@ -230,16 +300,16 @@ fn bake_in(
                 ));
             }
             // The PC keeps the master (tools and the console profiles draw
-            // it) plus its own BCn and the 3DS preview; a console bake here
-            // only decides the format (their bakers convert:
-            // `xtask/src/{n64,n3ds}.rs`).
+            // it) plus its own BCn and, when requested, the 3DS preview; a
+            // console bake here only decides the format (their bakers
+            // convert: `xtask/src/{n64,n3ds}.rs`).
             let file = format!("{id:08x}.sprite");
             let master = tspr_chain(w, h, &rgba, decl.chain());
             let changed = session.write(&file, &master)?;
             // The N64's own master when it overrides this one (its format is
             // chosen from what the N64 build stages).
-            let n64 = match platform {
-                Platform::Pc => {
+            let n64 = match (platform, opts.n64_format) {
+                (Platform::Pc, true) => {
                     let n64 = resolve_source(assets_root, Platform::N64, &decl.file)?;
                     if n64 == source {
                         None
@@ -253,7 +323,7 @@ fn bake_in(
                 session,
                 id,
                 &logical,
-                platform,
+                (platform, opts),
                 (crate::texture::Source::Sprite, decl.chain()),
                 &|p| decl.settings(p),
                 (
@@ -580,20 +650,20 @@ fn bake_in(
             // A console's bake here (tools) grades like the console's own,
             // and holds the console's skeleton budget (issue #178).
             let short = logical.strip_prefix("models/").unwrap_or(&logical);
-            let mut opts = decl.options_for(platform, short);
-            opts.grading =
+            let mut model_opts = decl.options_for(platform, short);
+            model_opts.grading =
                 manifest.console_grading(assets_root, platform, decl.grading.as_deref())?;
-            let blob = crate::model::bake_model(&source, &opts)?;
+            let blob = crate::model::bake_model(&source, &model_opts)?;
             let bounds = crate::model::tmdl_bounds(&blob);
             let file = format!("{id:08x}.model");
             let mut changed = session.write(&file, &blob)?;
             // The consoles' graded colors, for the PC's console profiles
             // (issue #64); the PC itself grades the frame.
-            let graded = match (&decl.grading, platform) {
-                (Some(g), Platform::Pc) => {
-                    let mut opts = decl.options_for(platform, short);
-                    opts.grading = Some(manifest.lut_blob(assets_root, Platform::N64, g)?);
-                    let twin = crate::model::bake_model(&source, &opts)?;
+            let graded = match (&decl.grading, platform, opts.console_grading) {
+                (Some(g), Platform::Pc, true) => {
+                    let mut graded_opts = decl.options_for(platform, short);
+                    graded_opts.grading = Some(manifest.lut_blob(assets_root, Platform::N64, g)?);
+                    let twin = crate::model::bake_model(&source, &graded_opts)?;
                     let file = format!("{id:08x}.graded.model");
                     changed |= session.write(&file, &twin)?;
                     Some(file)
@@ -663,7 +733,7 @@ fn bake_in(
                 session,
                 id,
                 &logical,
-                platform,
+                (platform, opts),
                 (crate::texture::Source::FontAtlas, None),
                 &|p| decl.settings(p),
                 (font.width, font.height, &font.rgba, None),
@@ -873,6 +943,26 @@ fn bake_in(
     write_bundles(&manifest, platform, out_dir, &report, session)
         .map_err(|e| BakeError(vec![e]))?;
 
+    if opts.only_boot_loose {
+        // Non-boot assets are loaded exclusively from `groups/<name>.tbnd`;
+        // drop the loose copies this bake wrote so the package does not ship
+        // every grouped asset twice.
+        for e in report.entries.iter().filter(|e| !e.groups.is_empty()) {
+            for f in [
+                Some(&e.file),
+                e.preview_3ds.as_ref(),
+                e.compressed.as_ref(),
+                e.ktx2.as_ref(),
+                e.graded.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let _ = std::fs::remove_file(out_dir.join(f));
+            }
+        }
+    }
+
     // A sprite whose N64 format changed with no new byte (a manifest edit)
     // still counts as changed: a running PC host re-uploads it and learns
     // the format its strict mode checks (GitHub #125).
@@ -1053,7 +1143,7 @@ fn bake_texture(
     session: &Session,
     id: u32,
     logical: &str,
-    platform: Platform,
+    (platform, opts): (Platform, BakeOptions),
     // What the texture is, and its mipmap chain (Bongo-Kart #178): the
     // BCn file and the KTX2 then carry the chain (the consoles ignore it).
     (source, chain): (crate::texture::Source, Option<MipAlpha>),
@@ -1091,18 +1181,20 @@ fn bake_texture(
     // The N64's format too (GitHub #125): strict mode on the N64 profile
     // checks TMEM by it. A texture the N64 can't take has none (strict
     // mode then assumes 16-bit texels, as before).
-    let (nw, nh, npx) = n64.unwrap_or((w, h, rgba));
-    t.n64_format = crate::texture::choose(
-        Platform::N64,
-        logical,
-        source,
-        &settings(Platform::N64),
-        nw,
-        nh,
-        npx,
-    )
-    .ok()
-    .map(|c| c.format);
+    if opts.n64_format {
+        let (nw, nh, npx) = n64.unwrap_or((w, h, rgba));
+        t.n64_format = crate::texture::choose(
+            Platform::N64,
+            logical,
+            source,
+            &settings(Platform::N64),
+            nw,
+            nh,
+            npx,
+        )
+        .ok()
+        .map(|c| c.format);
+    }
     if let Some(bc) = crate::texture::BcFormat::parse(&t.format) {
         let file = format!("{id:08x}.bc");
         let mut blob = b"TBCN".to_vec();
@@ -1118,12 +1210,14 @@ fn bake_texture(
     }
     // The 3DS format is decided on the PC too, so a bad one fails here
     // before a console build, and the 3DS profile draws its result.
-    let n3ds =
-        crate::texture::N3dsFormat::parse(&choose(Platform::N3ds)?.format).expect("a 3DS format");
-    if n3ds != crate::texture::N3dsFormat::Rgba8 {
-        let file = format!("{id:08x}.3ds.sprite");
-        t.changed |= session.write(&file, &tspr(w, h, &n3ds.preview(w, h, rgba)))?;
-        t.preview_3ds = Some(file);
+    if opts.preview_3ds {
+        let n3ds = crate::texture::N3dsFormat::parse(&choose(Platform::N3ds)?.format)
+            .expect("a 3DS format");
+        if n3ds != crate::texture::N3dsFormat::Rgba8 {
+            let file = format!("{id:08x}.3ds.sprite");
+            t.changed |= session.write(&file, &tspr(w, h, &n3ds.preview(w, h, rgba)))?;
+            t.preview_3ds = Some(file);
+        }
     }
     Ok(t)
 }

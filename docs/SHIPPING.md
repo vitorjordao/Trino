@@ -101,6 +101,20 @@ reports go to the player's data folder — `%APPDATA%\<Title>`, `~/Library/Appli
 Support/<Title>`, `$XDG_DATA_HOME/<Title>` (`~/.local/share/<Title>`). `TRINO_SAVE_DIR`
 overrides it.
 
+- **No build-machine paths:** `package pc` and `build web --release` (`package web`)
+  remap the Cargo home, Rustup/toolchain sysroot, engine checkout and project root with
+  `--remap-path-prefix` via `CARGO_ENCODED_RUSTFLAGS` (preserving any `.cargo/config.toml`
+  or environment rustflags, and supporting paths with spaces and Windows paths). Panic
+  messages and stack traces keep the crate, file and line without leaking the build
+  machine's user or folder. `pc/src/main.rs` uses `trino_runner_pc::project_root!()` so
+  `CARGO_MANIFEST_DIR` is omitted when `TRINO_PACKAGED=1`. Development `cargo build` and
+  `cargo test` caches are untouched.
+- **Only what the target reads:** `package pc` bakes PC assets with
+  `BakeOptions::for_pc_package` (omitting 3DS texture previews, console-graded model
+  twins, N64 TMEM metadata and duplicate loose copies of grouped assets unless `[pc]
+  profile` explicitly selects a console look) and audits the packaged asset folder for
+  both PC and Web.
+
 `--smoke` copies the result outside the repository, runs it for 30 frames (writing the
 last frame to `dist/<stem>-smoke.png`), then runs it again with `TRINO_CRASH_AFTER=3`
 and checks that the deliberate panic left a crash report and its input tail (`crash-*.trec`, #67) in the save folder.

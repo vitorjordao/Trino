@@ -30,6 +30,7 @@
 
 pub mod icon;
 pub mod profile;
+pub mod remap;
 mod web;
 pub mod winres;
 pub mod zip;
@@ -621,13 +622,19 @@ fn pc(
     let exe_name = os.exe(&plan.bin);
     std::fs::copy(&exe, exe_dir.join(&exe_name)).map_err(|e| format!("{}: {e}", exe.display()))?;
     make_executable(&exe_dir.join(&exe_name))?;
-    trino_asset_pipeline::bake_all(
+    let bake_opts = trino_asset_pipeline::BakeOptions::for_pc_package(
+        &project.ship.profile,
+        crate::threads::build(),
+    );
+    trino_asset_pipeline::bake_with_options(
         &project.root.join("assets"),
         trino_asset_pipeline::Platform::Pc,
         &game_dir.join(assets_rel),
+        bake_opts,
     )
     .map_err(|e| format!("asset bake: {e}"))?;
     project.audit(&game_dir.join(assets_rel))?;
+    audit_pc_assets(&game_dir.join(assets_rel), &project.ship.profile)?;
     write(
         &game_dir.join("trino-package.txt"),
         marker(project, &plan, assets_rel),
@@ -730,7 +737,10 @@ fn build(
     if let Some(t) = &plan.triple {
         cmd.args(["--target", t]);
     }
-    cmd.env("TRINO_GAME_VERSION", &plan.version)
+    let triple = plan.triple.clone().unwrap_or_else(remap::host_triple);
+    remap::apply(&mut cmd, &project.root, &project.engine, &triple);
+    cmd.env("TRINO_PACKAGED", "1")
+        .env("TRINO_GAME_VERSION", &plan.version)
         .env("TRINO_GIT_COMMIT", &plan.commit)
         .env("TRINO_BUILD_DATE", &plan.date);
     let mut link: Vec<String> = Vec::new();
@@ -1506,6 +1516,115 @@ fn config_set(project: &Project, pairs: &[&str]) -> Result<serde_json::Value, St
     Ok(json!(null))
 }
 
+/// Check that the baked PC asset folder holds only files the packaged PC
+/// profile actually reads — no 3DS previews, no console-graded models, no
+/// N64 or Web artifacts (issue #283).
+pub fn audit_pc_assets(dir: &Path, profile: &str) -> Result<(), String> {
+    let opts = trino_asset_pipeline::BakeOptions::for_pc_package(profile, 1);
+    audit_pc_dir(dir, dir, opts)
+}
+
+/// Allowed file extensions under a native PC package's `assets/pc` folder.
+pub const PC_ASSET_EXTENSIONS: [&str; 9] = [
+    "toml", "sprite", "bc", "model", "sound", "mixer", "font", "blob", "tbnd",
+];
+
+fn audit_pc_dir(
+    root: &Path,
+    dir: &Path,
+    opts: trino_asset_pipeline::BakeOptions,
+) -> Result<(), String> {
+    let read = std::fs::read_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    for entry in read.flatten() {
+        let path = entry.path();
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if path.is_dir() {
+            if rel != "groups" {
+                return Err(format!(
+                    "PC package assets: unexpected folder `{rel}` (only `groups/` is read)"
+                ));
+            }
+            audit_pc_dir(root, &path, opts)?;
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if rel.starts_with("groups/") {
+            if !name.ends_with(".tbnd") {
+                return Err(format!(
+                    "PC package assets: unexpected file `{rel}` in groups/ (only `.tbnd` is read)"
+                ));
+            }
+            let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let bundle =
+                trino_core::bundle::Bundle::parse(&bytes).map_err(|e| format!("{rel}: {e:?}"))?;
+            for e in bundle.entries() {
+                use trino_core::bundle::EntryKind as K;
+                match e.kind {
+                    K::SpritePreview3ds if !opts.preview_3ds => {
+                        return Err(format!(
+                            "PC package assets: `{rel}` holds a 3DS preview entry"
+                        ));
+                    }
+                    K::ModelGraded if !opts.console_grading => {
+                        return Err(format!(
+                            "PC package assets: `{rel}` holds a console-graded model entry"
+                        ));
+                    }
+                    K::SpriteKtx2 => {
+                        return Err(format!("PC package assets: `{rel}` holds a Web KTX2 entry"));
+                    }
+                    _ => {}
+                }
+            }
+            continue;
+        }
+        if name == "index.toml" {
+            let text =
+                std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            if !opts.preview_3ds && text.contains("preview_3ds =") {
+                return Err("PC package assets: index.toml lists `preview_3ds`".into());
+            }
+            if !opts.console_grading && text.contains("graded =") {
+                return Err("PC package assets: index.toml lists `graded`".into());
+            }
+            if !opts.n64_format && text.contains("n64_format =") {
+                return Err("PC package assets: index.toml lists `n64_format`".into());
+            }
+            continue;
+        }
+        if name.ends_with(".3ds.sprite") {
+            if !opts.preview_3ds {
+                return Err(format!(
+                    "PC package assets: console file `{rel}` is not read by this PC package"
+                ));
+            }
+            continue;
+        }
+        if name.ends_with(".graded.model") {
+            if !opts.console_grading {
+                return Err(format!(
+                    "PC package assets: console file `{rel}` is not read by this PC package"
+                ));
+            }
+            continue;
+        }
+        let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let allowed = PC_ASSET_EXTENSIONS
+            .iter()
+            .any(|a| *a == ext && *a != "toml" && *a != "tbnd");
+        if !allowed {
+            return Err(format!(
+                "PC package assets: unexpected file `{rel}` (not read by the PC host)"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// `package 3ds --cia`: see [`cia`](crate::package::cia).
 pub fn cia(
     project: &Project,
@@ -1553,5 +1672,73 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn audit_pc_assets_allows_pc_files_and_rejects_console_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("groups")).unwrap();
+        std::fs::write(
+            root.join("index.toml"),
+            "version = 1\n[[asset]]\nlogical = \"sprites/a\"\nid = 1\nkind = \"sprite\"\nfile = \"00000001.sprite\"\nformat = \"BC1\"\ncompressed = \"00000001.bc\"\n",
+        )
+        .unwrap();
+        for f in [
+            "00000001.sprite",
+            "00000001.bc",
+            "00000002.model",
+            "00000003.sound",
+            "00000004.mixer",
+            "00000005.font",
+            "00000006.blob",
+        ] {
+            std::fs::write(root.join(f), b"x").unwrap();
+        }
+        let mut b = trino_asset_pipeline::groups::BundleBuilder::new(
+            "level1",
+            trino_asset_pipeline::groups::Compression::None,
+        );
+        b.add_inline(trino_core::bundle::EntryKind::Sprite, 1, None, b"s");
+        b.add_inline(trino_core::bundle::EntryKind::SpriteBc, 1, None, b"b");
+        std::fs::write(root.join("groups/level1.tbnd"), b.finish()).unwrap();
+        audit_pc_assets(root, "native").unwrap();
+
+        // Console files are rejected for a native PC package.
+        for bad in [
+            "00000001.3ds.sprite",
+            "00000002.graded.model",
+            "00000001.t3x",
+            "00000003.wav64",
+            "00000001.ktx2",
+        ] {
+            let p = root.join(bad);
+            std::fs::write(&p, b"x").unwrap();
+            assert!(audit_pc_assets(root, "native").is_err(), "{bad}");
+            std::fs::remove_file(&p).unwrap();
+        }
+
+        // 3DS profile allows `.3ds.sprite` and `.graded.model`, still rejects `.t3x`.
+        std::fs::write(root.join("00000001.3ds.sprite"), b"x").unwrap();
+        std::fs::write(root.join("00000002.graded.model"), b"x").unwrap();
+        audit_pc_assets(root, "3ds").unwrap();
+        assert!(audit_pc_assets(root, "n64").is_err());
+        std::fs::remove_file(root.join("00000001.3ds.sprite")).unwrap();
+        audit_pc_assets(root, "n64").unwrap();
+        std::fs::remove_file(root.join("00000002.graded.model")).unwrap();
+
+        // A bundle carrying a 3DS preview entry is rejected for native.
+        let mut bad_b = trino_asset_pipeline::groups::BundleBuilder::new(
+            "level1",
+            trino_asset_pipeline::groups::Compression::None,
+        );
+        bad_b.add_inline(
+            trino_core::bundle::EntryKind::SpritePreview3ds,
+            1,
+            None,
+            b"p",
+        );
+        std::fs::write(root.join("groups/level1.tbnd"), bad_b.finish()).unwrap();
+        assert!(audit_pc_assets(root, "native").is_err());
     }
 }

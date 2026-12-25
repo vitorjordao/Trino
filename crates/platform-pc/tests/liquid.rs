@@ -389,7 +389,7 @@ impl Case {
             };
             if gloss > 0.0 {
                 let s = shine(to_sun) * (1.0 - self.light.ambient);
-                out = out + Vec3::new(s, s, s);
+                out += Vec3::new(s, s, s);
             }
             for lamp in &self.lamps {
                 let to = lamp.pos - p;

@@ -12,13 +12,15 @@ use std::path::PathBuf;
 
 use trino_core::layers::Texel;
 use trino_core::liquid::LiquidVertex;
-use trino_core::lit::{self, Ambient, LinearLight, LinearScene, LinearSurface, Reflection};
+use trino_core::lit::{
+    self, Ambient, LinearBlend, LinearLight, LinearScene, LinearSurface, Reflection,
+};
 use trino_core::math3d;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
-    Color, Cut, DEFAULT_LIGHT, DynVertex, DynamicMesh, Fog, Instance, LayersId, LinearBlend,
-    Liquid, LiquidFoam, LiquidPlane, LiquidStreaks, LiquidSurface, LocalLight, Mat34, Material,
-    ModelId, ModelParams, Renderer, Shading, ShadowCast, ShadowSettings, SpriteId, Vec2, Vec3,
+    Color, Cut, DEFAULT_LIGHT, DynVertex, DynamicMesh, Fog, Instance, LayersId, Liquid, LiquidFoam,
+    LiquidPlane, LiquidStreaks, LiquidSurface, LocalLight, Mat34, Material, ModelId, ModelParams,
+    Renderer, Shading, ShadowCast, ShadowSettings, SpriteId, Vec2, Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -775,11 +777,7 @@ fn a_translucent_liquid_blends_in_linear_light_when_asked() {
             for y in (0..H).step_by(5) {
                 for x in (0..W).step_by(5) {
                     let [red, green, blue] = px(&opaque, x, y).map(|v| v as u8);
-                    let want = lit::display(lit::over(
-                        lit::linear(Color::rgb(red, green, blue)),
-                        100.0 / 255.0,
-                        lit::linear(CLEAR),
-                    ));
+                    let want = lit::over(CLEAR, Color::rgba(red, green, blue, 100));
                     let got = px(&glass, x, y);
                     for (a, b) in got.into_iter().zip([want.r, want.g, want.b]) {
                         assert!(

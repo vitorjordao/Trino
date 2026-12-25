@@ -685,7 +685,7 @@ fn far_lamps_take_no_light_set_from_a_liquid() {
         let mut shot = |lists: usize, lit: bool, last: &dyn Fn(&mut PcRenderer) -> ModelParams| {
             case.begin(&mut r);
             let p = case.params(&mut r);
-            let mut draw = |r: &mut PcRenderer, at: Mat34, p: &ModelParams| {
+            let draw = |r: &mut PcRenderer, at: Mat34, p: &ModelParams| {
                 if copies {
                     r.draw_model_instances(PIECE, &[Instance::new(at)], p);
                 } else {

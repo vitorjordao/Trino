@@ -514,11 +514,12 @@ fn a_target_without_liquids_draws_the_mean_color() {
         water: Some(trino_core::Water::DEFAULT),
         ..ModelParams::DEFAULT
     };
-    // (0 + 200 + 200) / 4 = 100, (0 + 80 + 0) / 4 = 20 by half, 100; and
-    // half of that given off over the emissive.
+    // (0 + 200 + 200) / 4 = 100, (0 + 80 + 0) / 4 = 20 by half, 100.
+    // Given off: half the tint over the emissive, (129, 66, 255), times those
+    // colors, as the emissive of any draw is times its texture: 50.6, 5.2, 100.
     let flat = s.over(&mut Table(false), &base);
     assert_eq!(flat.tint, Color::rgba(100, 10, 100, 90));
-    assert_eq!(flat.emissive, Color::rgb(51, 7, 255));
+    assert_eq!(flat.emissive, Color::rgb(51, 5, 100));
     assert_eq!((flat.texture, flat.water), (None, None));
     assert!(flat.layers.is_none());
     assert_eq!((flat.gloss, flat.blend), (77, Blend::Add));

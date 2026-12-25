@@ -321,6 +321,9 @@ impl Game for DynGame {
     fn render(&mut self, renderer: &mut dyn trino_core::Renderer) {
         self.0.render(renderer)
     }
+    fn closing(&mut self, platform: &mut dyn trino_core::Platform) {
+        self.0.closing(platform)
+    }
     fn state_hash(&self) -> Option<u64> {
         self.0.state_hash()
     }
@@ -393,6 +396,7 @@ impl<G: Game> Headless<G> {
         }
         platform.set_manual_clock(0);
         platform.pin_clock(cfg.unix_time);
+        platform.set_strict_groups(cfg.strict);
         // Nobody's browser opens from a test run: addresses are accepted
         // and logged (`PcPlatform::opened_urls`), nothing more.
         platform.set_url_opener(Some(Box::new(trino_platform_pc::url::NullOpener)));
@@ -492,6 +496,16 @@ impl<G: Game> Headless<G> {
     /// env-driven run ([`run_from_env`]) stops at once.
     pub fn quit_requested(&self) -> bool {
         self.quit
+    }
+
+    /// Tell the game it is ending ([`Game::closing`], issue #221), as a
+    /// window does when it closes, with no time limit; nothing before the
+    /// first step ([`crate::closing::due`]). The run is the caller's: it may
+    /// go on, as a browser's page does.
+    pub fn close(&mut self) {
+        if crate::closing::due(self.steps, false, false) {
+            self.game.closing(&mut self.platform);
+        }
     }
 
     /// The addresses the game opened through `Platform::open_url`, oldest
@@ -1199,7 +1213,8 @@ pub const DEFAULT_FRAMES: u64 = 60;
 /// (PNG frames), `TRINO_CAPTURE_VIDEO=<x.gif|dir|x.mp4>` (an mp4 through
 /// `ffmpeg` when it is on the `PATH`: [`mux_ffmpeg`]),
 /// `TRINO_CAPTURE_AUDIO=<x.wav>`, `TRINO_SCREENSHOT` (the last frame),
-/// `TRINO_STRICT`, `TRINO_LANG`, `TRINO_ACCESS`. Prints the
+/// `TRINO_STRICT`, `TRINO_LANG`, `TRINO_ACCESS`. The game gets its last call
+/// ([`Game::closing`]) at the end, except after a replay. Prints the
 /// `TRINO_TEXTURES:`, `TRINO_AUDIO:` and `TRINO_HEADLESS:` lines and
 /// `TRINO_RUN_OK frames=N`; `Err` on a setup error or a replay that
 /// diverged.
@@ -1368,6 +1383,12 @@ pub fn run_from_env<G: Game>(env: EnvRun, make: impl FnOnce(Vec2) -> G) -> Resul
         last.hash(),
         t0.elapsed().as_millis()
     );
+    // The game's last call, with every output written and its state hashed.
+    // However the run ended: it keeps no save, so its frame count (a smoke
+    // run in a window) is no reason to leave the game out.
+    if crate::closing::due(h.steps(), false, session.is_replay()) {
+        crate::closing::last_call(|| h.close());
+    }
     if let Some(line) = verdict
         && line.contains("diverged")
     {

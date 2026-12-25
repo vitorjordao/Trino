@@ -49,6 +49,8 @@
 //! package = "my-game-web" # cdylib host crate (default <name>-web)
 //! canvas_id = "trino-canvas"
 //! page_title = "My Game"  # the page's <title> (default: title)
+//! template = "web/index.html" # the project's own page (default: the engine's)
+//! files = "web/files"     # a folder copied beside the page (default: none)
 //!
 //! [threads]             # optional (issue #101): `auto` = all CPUs − 1, `N`, `-N`
 //! build = "auto"          # bakes, cargo jobs, RSP/picasso assembly (`--threads`)
@@ -170,6 +172,14 @@ pub struct Project {
     pub web_package: String,
     pub web_canvas_id: String,
     pub web_title: String,
+    /// The project's own page and the folder of loose files that go beside
+    /// it (`[web] template`, `files`; `crate::web_page`), from its root.
+    pub web_template: Option<PathBuf>,
+    pub web_files: Option<PathBuf>,
+    /// `[package.<name>]`: content profiles for `cargo xtask package`.
+    pub package_profiles: BTreeMap<String, PackageProfile>,
+    /// The profile `package --profile` picked (`crate::package::profile`).
+    pub active: Option<crate::package::profile::Active>,
     pub test: TestConfig,
     pub watch: Vec<String>,
     /// How `cargo xtask package pc` ships the desktop game (`[pc]`'s
@@ -249,6 +259,19 @@ fn nightly_from(env: Option<String>, pinned: Option<String>) -> String {
         .unwrap_or_else(|| "nightly".into())
 }
 
+/// `[package.<name>]` (issue #201): a content profile, picked with `cargo
+/// xtask package <target> --profile <name>`.
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PackageProfile {
+    /// The asset groups the package takes besides `boot`.
+    #[serde(default)]
+    pub groups: Vec<String>,
+    /// Cargo features of the packaged host crate, besides its own.
+    #[serde(default)]
+    pub features: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TestConfig {
@@ -286,6 +309,8 @@ struct File {
     steam: Option<SteamSection>,
     #[serde(default)]
     itch: Option<ItchSection>,
+    #[serde(default)]
+    package: BTreeMap<String, PackageProfile>,
     #[serde(default)]
     threads: ThreadsSection,
     /// `[players]` and `[net]` (issue #67): validated by
@@ -479,6 +504,10 @@ struct WebSection {
     canvas_id: Option<String>,
     #[serde(default)]
     page_title: Option<String>,
+    #[serde(default)]
+    template: Option<String>,
+    #[serde(default)]
+    files: Option<String>,
 }
 
 /// The page's canvas id unless `[web] canvas_id` says otherwise.
@@ -558,6 +587,31 @@ impl Project {
         }
     }
 
+    /// `--features` of the package's profile, on the host crate `package`.
+    pub fn profile_features(&self, package: &str) -> Vec<String> {
+        let Some(a) = self.active.as_ref().filter(|a| !a.features.is_empty()) else {
+            return Vec::new();
+        };
+        let all: Vec<_> = a
+            .features
+            .iter()
+            .map(|f| format!("{package}/{f}"))
+            .collect();
+        vec!["--features".into(), all.join(",")]
+    }
+
+    /// `-<profile>` in a package's file names; nothing without a profile.
+    pub fn profile_suffix(&self) -> String {
+        self.active
+            .as_ref()
+            .map_or(String::new(), |a| format!("-{}", a.name))
+    }
+
+    /// The packaged files hold nothing the profile leaves out.
+    pub fn audit(&self, dir: &Path) -> Result<(), String> {
+        self.active.as_ref().map_or(Ok(()), |a| a.audit(dir))
+    }
+
     /// The cargo arguments of a `--trace` build: the engine's zones compiled
     /// in through `trino-core`'s feature (every game and host links it).
     pub fn trace_features(&self) -> Vec<String> {
@@ -601,6 +655,10 @@ impl Project {
             web_package: "trino-app-web".into(),
             web_canvas_id: DEFAULT_CANVAS_ID.into(),
             web_title: "Trino".into(),
+            web_template: None,
+            web_files: None,
+            package_profiles: BTreeMap::new(),
+            active: None,
             test: TestConfig::default(),
             ship: PcShip {
                 identifier: "org.trino.castle64".into(),
@@ -643,7 +701,7 @@ impl Project {
         Ok(p)
     }
 
-    fn parse(text: &str, root: PathBuf, engine: PathBuf) -> Result<Self, String> {
+    pub(crate) fn parse(text: &str, root: PathBuf, engine: PathBuf) -> Result<Self, String> {
         let f: File = toml::from_str(text).map_err(|e| e.to_string())?;
         trino_asset_pipeline::quality::ProjectQuality::parse(text)?;
         trino_asset_pipeline::net::ProjectNet::parse(text)?;
@@ -716,6 +774,13 @@ impl Project {
             .package
             .unwrap_or_else(|| format!("{}-web", f.project.name));
         let web_canvas_id = web.canvas_id.unwrap_or_else(|| DEFAULT_CANVAS_ID.into());
+        let inside = |key, value: Option<String>| {
+            value
+                .map(|v| crate::web_page::inside_project(key, v))
+                .transpose()
+        };
+        let web_template = inside("template", web.template)?;
+        let web_files = inside("files", web.files)?;
         let web_title = web.page_title.unwrap_or_else(|| f.project.title.clone());
         let watch = f.test.watch.clone().unwrap_or_else(|| {
             ["game", "n64", "n3ds", "3ds", "assets", "ui"]
@@ -819,6 +884,10 @@ impl Project {
             web_package,
             web_canvas_id,
             web_title,
+            web_template,
+            web_files,
+            package_profiles: f.package,
+            active: None,
             test: f.test,
             watch,
             root,

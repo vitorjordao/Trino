@@ -276,6 +276,23 @@ impl AnimPose {
         slope: FootSlope::FLAT,
     };
 
+    /// [`EMPTY`](Self::EMPTY), stored from registers. Copying the constant
+    /// reads 256 bytes of the ROM's data, whose place in the N64's 8 KB
+    /// direct-mapped D-cache moves with every change of the program's size:
+    /// on some builds each line read evicted the line being written.
+    /// `black_box` keeps the compiler from folding this back into the copy.
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".text.trino_hot.empty"))]
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    #[inline(never)]
+    pub(crate) fn empty() -> AnimPose {
+        use core::hint::black_box;
+        AnimPose {
+            layers: [black_box(PoseLayer::BASE); MAX_POSE_LAYERS],
+            samples: [black_box(PoseSample::NONE); MAX_POSE_SAMPLES],
+            ..AnimPose::EMPTY
+        }
+    }
+
     /// One clip at `time`.
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn clip(clip: ClipId, time: f32) -> AnimPose {
@@ -571,6 +588,11 @@ mod tests {
 
     fn c(n: &str) -> ClipId {
         ClipId::from_name(n)
+    }
+
+    #[test]
+    fn an_empty_pose_built_in_code_is_the_constant() {
+        assert_eq!(AnimPose::empty(), AnimPose::EMPTY);
     }
 
     #[test]

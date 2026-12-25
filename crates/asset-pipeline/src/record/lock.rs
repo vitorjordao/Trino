@@ -155,6 +155,46 @@ pub fn in_folders(lock: &str) -> HashMap<String, bool> {
     out
 }
 
+/// Whether a cargo configuration moves the target folder: it has the key
+/// `build.target-dir` or `build.build-dir`. The same words in a comment, in
+/// an alias (`--target-dir` there is of that command alone) or in another
+/// table move nothing. With the words in it, what this doesn't read (a
+/// string of many lines, an escape in a name) may move it.
+fn moves_the_target(config: &str) -> bool {
+    const KEYS: [&str; 2] = ["target-dir", "build-dir"];
+    if !KEYS.iter().any(|k| config.contains(k)) {
+        return false;
+    }
+    if ["\"\"\"", "'''"].iter().any(|q| config.contains(q)) {
+        return true;
+    }
+    let plain = |name: &str| name.replace(['"', '\'', ' ', '\t'], "");
+    let mut table = String::new();
+    for line in config.lines().map(str::trim) {
+        if line.starts_with('#') {
+            continue;
+        }
+        let name = if let Some(header) = line.strip_prefix('[') {
+            let Some((name, _)) = header.split_once(']') else {
+                return true;
+            };
+            table = plain(name);
+            table.clone()
+        } else if let Some((key, _)) = line.split_once('=') {
+            let dot = if table.is_empty() { "" } else { "." };
+            format!("{table}{dot}{}", plain(key))
+        } else {
+            continue;
+        };
+        let inline = name == "build" && !line.starts_with('[');
+        let key = name.strip_prefix("build.");
+        if inline || name.contains('\\') || key.is_some_and(|k| KEYS.contains(&k)) {
+            return true;
+        }
+    }
+    false
+}
+
 /// The lock of the workspace whose build writes into `out_dir` (cargo's
 /// `OUT_DIR`): the `Cargo.lock` beside the `target` folder it is in. `None`
 /// when that may be another workspace's: `redirected` (the environment
@@ -169,9 +209,7 @@ pub fn of_build(out_dir: &Path, redirected: bool) -> Option<PathBuf> {
     let root = target.parent()?;
     for dir in root.ancestors() {
         for config in [".cargo/config.toml", ".cargo/config"] {
-            if let Ok(text) = std::fs::read_to_string(dir.join(config))
-                && ["target-dir", "build-dir"].iter().any(|k| text.contains(k))
-            {
+            if std::fs::read_to_string(dir.join(config)).is_ok_and(|text| moves_the_target(&text)) {
                 return None;
             }
         }
@@ -366,6 +404,38 @@ name = "not a package"
         }
     }
 
+    /// A command of the project's own (an alias of the engine's tool, built
+    /// apart) names the option without moving the project's target folder.
+    #[test]
+    fn a_configuration_moves_the_target_folder_by_its_keys_alone() {
+        for moved in [
+            "[build]\ntarget-dir = \"out\"\n",
+            "[build]\njobs = 2\nbuild-dir = \"out\"\n",
+            "build.target-dir = \"out\"\n",
+            "build = { \"target-dir\" = \"out\" }\n",
+            "[ build ] # ours\n'build-dir' = 'out'\n",
+            "[build]\r\ntarget-dir=\"out\"\r\n",
+            "[alias]\nt = \"test\"\n[build]\ntarget-dir = \"out\"\n",
+            // Not read: it may.
+            "[build\ntarget-dir = \"out\"\n",
+            "[\"b\\u0075ild\"]\ntarget-dir = \"out\"\n",
+            "[env]\nNOTE = \"\"\"\n[build]\nbuild-dir = 1\n\"\"\"\n",
+        ] {
+            assert!(moves_the_target(moved), "{moved}");
+        }
+        for still in [
+            "",
+            "[build]\njobs = 2\n",
+            "[build]\n# target-dir = \"out\"\n",
+            "[alias]\ntool = \"run --target-dir target/tool -p tool --\"\n",
+            "[alias]\ntarget-dir = \"run -p tool\"\n",
+            "[alias]\ntool = [\n  \"run\",\n  \"--target-dir=target/tool\",\n]\n",
+            "[build]\njobs = 2\n[env]\ntarget-dir = \"x\"\n",
+        ] {
+            assert!(!moves_the_target(still), "{still}");
+        }
+    }
+
     /// The engine as a submodule: the game's build writes into the game's
     /// `target`, xtask's into the engine's.
     #[test]
@@ -395,6 +465,10 @@ name = "not a package"
         assert_eq!(of_build(&out(&game), true), None, "by the environment");
         assert_eq!(of_build(&dir.path().join("cache/debug/out"), false), None);
         std::fs::create_dir_all(game.join(".cargo")).unwrap();
+        let tool = "# --target-dir: apart\n[alias]\ntool = \"run --target-dir target/tool\"\n";
+        std::fs::write(game.join(".cargo/config.toml"), tool).unwrap();
+        assert_eq!(of(&game), Some(game.join("Cargo.lock")), "an alias");
+        assert_eq!(of(&engine), Some(engine.join("Cargo.lock")));
         let moved = "[build]\ntarget-dir = \"engine/target\"\n";
         std::fs::write(game.join(".cargo/config.toml"), moved).unwrap();
         assert_eq!(of(&engine), None, "by the game's configuration");

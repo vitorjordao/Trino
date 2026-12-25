@@ -23,6 +23,7 @@ import { chromium, firefox, webkit } from "playwright";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import zlib from "node:zlib";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => {
@@ -36,6 +37,9 @@ const headed = args.includes("--headed");
 // --smoke: a project without the engine's self-test (`?frames=N` runs its
 // game and stops): no save or golden checks, the rest the same.
 const smoke = args.includes("--smoke");
+// --own-page: the project has its own page (`[web] template`): nothing of the
+// engine's developer page may show in it.
+const own_page = args.includes("--own-page");
 // --page "?game=castle64&replay=x.trec": open that page instead of the
 // self-test, wait for its verdict (`__trino.done`), save the console and,
 // with --shot <png>, the canvas (`cargo xtask replay run --platform web`,
@@ -89,17 +93,153 @@ const blurAndFocus = () => {
 const hideAndShow = () => {
   for (const state of ["hidden", "visible"]) {
     Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
-    document.dispatchEvent(new Event("visibilitychange"));
+    document.dispatchEvent(new Event("visibilitychange", { bubbles: true }));
   }
   delete document.visibilityState;
 };
+
+// What the page is told while it loads (`trino-loading`, issue #201), and
+// whether its `#loading` element, if it has one, shows meanwhile (`visible` is
+// null without one).
+const recordLoading = () => {
+  const log = (globalThis.__loading = []);
+  window.addEventListener("trino-loading", (e) => {
+    const el = document.getElementById("loading");
+    log.push({ ...e.detail, visible: el && el.getClientRects().length > 0 });
+  });
+};
+// Bytes that only grow, a last one that is all of them, then ready. Returns
+// what went wrong.
+function loadingBad(log) {
+  const bad = [];
+  const down = log.filter((l) => l.phase === "download");
+  const last = down[down.length - 1];
+  if (!last) return ["the page was told of no download"];
+  if (down.some((l, i) => i && l.loaded < down[i - 1].loaded)) bad.push("the bytes went back");
+  if (down.some((l) => l.total !== null && l.loaded > l.total)) bad.push("more bytes than the total");
+  if (!last.loaded || last.loaded !== last.total) bad.push(`it ended at ${last.loaded} of ${last.total} bytes`);
+  const after = log.slice(log.indexOf(last) + 1).map((l) => l.phase).join(",");
+  if (after !== "prepare,ready") bad.push(`after the download came "${after}"`);
+  if (down.some((l) => l.visible === false)) bad.push("#loading was not on the page during the download");
+  return bad;
+}
+// The project's own page (`--own-page`): no developer toolbar or log, a
+// compressed pack, and a pack that isn't there. What the page was told is read
+// from `__trino.loading`: how it shows it is its own. A page that kept the
+// starter's `#loading`, `#failed` or `#rotate` is held to what they do there.
+// Returns what went wrong.
+async function ownPageCheck(browser, url) {
+  const bad = [];
+  const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
+  await context.addInitScript(recordLoading);
+  const page = await context.newPage();
+  // The same build behind a server that compresses the pack, as hosts do (the
+  // length it gives is then the compressed one), or has lost it.
+  let lost = false;
+  const host = http.createServer(async (request, response) => {
+    const pack = request.url.endsWith("/trino.pak");
+    if (pack && lost) return response.writeHead(404).end();
+    const answer = await fetch(new URL(request.url, url));
+    let body = Buffer.from(await answer.arrayBuffer());
+    const headers = { "content-type": answer.headers.get("content-type") };
+    if (pack) {
+      body = zlib.gzipSync(body);
+      headers["content-encoding"] = "gzip";
+    }
+    response.writeHead(answer.status, { ...headers, "content-length": body.length }).end(body);
+  });
+  await new Promise((listening) => host.listen(0, "127.0.0.1", listening));
+  const address = `http://127.0.0.1:${host.address().port}/${new URL(url).search}`;
+  const phase = (want) =>
+    page.waitForFunction((want) => globalThis.__loading.some((l) => l.phase === want), want, { timeout: 60000 });
+  await page.goto(address);
+  await phase("ready");
+  bad.push(...loadingBad(await page.evaluate(() => globalThis.__loading)).map((b) => `a compressed pack: ${b}`));
+  const told = () => page.evaluate(() => globalThis.__trino.loading);
+  if ((await told()).phase !== "ready") bad.push(`__trino.loading is ${JSON.stringify(await told())} on a running game`);
+  const shown = await page.evaluate(() => {
+    const visible = (el) => el && el.getClientRects().length > 0;
+    return ["toolbar", "btn-lock", "btn-full", "trino-log", "loading"].filter((id) => visible(document.getElementById(id)));
+  });
+  if (shown.length) bad.push(`#${shown.join(", #")} on the running game's page`);
+  lost = true;
+  await page.goto(address);
+  await phase("failed");
+  const { phase: last, error } = await told();
+  if (last !== "failed" || !/HTTP 404/.test(error || "")) bad.push(`a missing pack told the page "${last}: ${error}"`);
+  const message = () =>
+    page.evaluate(() => {
+      const el = document.getElementById("failed");
+      return el && (el.getClientRects().length > 0 ? el.innerText : "");
+    });
+  const start = await message();
+  if (start === "") bad.push("#failed is not on the page after a missing pack");
+  lost = false;
+  bad.push(...(await uprightCheck(page, address, phase)));
+  // A failure of a running game, as the engine tells it.
+  if (start && (await page.evaluate(() => !!document.querySelector("#failed [data-text=failed]")))) {
+    await page.evaluate((error) => {
+      const detail = { phase: "failed", loaded: 1, total: 1, error };
+      window.dispatchEvent(new CustomEvent("trino-loading", { detail }));
+    }, error);
+    const crash = await message();
+    if (!crash || crash === start) bad.push(`a crash of the running game shows "${crash}"`);
+  }
+  host.closeAllConnections();
+  host.close();
+  await context.close();
+  return bad;
+}
+
+// A phone held upright while the game loads: the game under the starter's
+// `#rotate` message reads no focus, also after a trip to another tab, and has
+// it back once turned. Leaves the page on a running game.
+async function uprightCheck(page, address, phase) {
+  const bad = [];
+  // This machine's pointer is a mouse: only the shape of the window counts.
+  await page.addInitScript(() => {
+    const real = globalThis.matchMedia.bind(globalThis);
+    globalThis.matchMedia = (query) => real(query.replace(/ and \(pointer: coarse\)/, ""));
+  });
+  await page.setViewportSize({ width: 400, height: 800 });
+  await page.goto(address);
+  await phase("ready");
+  const reads = async (pattern, what) => {
+    try {
+      await page.waitForFunction((p) => new RegExp(p).test(globalThis.__trino.info.input || ""), pattern.source, {
+        timeout: 15000,
+        polling: 50,
+      });
+      // It stays so.
+      await page.waitForTimeout(300);
+      const input = await page.evaluate(() => globalThis.__trino.info.input);
+      if (!pattern.test(input)) bad.push(`${what}: then "${input}"`);
+    } catch {
+      bad.push(`${what}: "${await page.evaluate(() => globalThis.__trino.info.input)}"`);
+    }
+  };
+  const prompt = await page.evaluate(() => {
+    const el = document.getElementById("rotate");
+    return !!el && el.getClientRects().length > 0;
+  });
+  if (prompt) {
+    await reads(/ unfocused$/, "loaded upright, the game plays behind #rotate");
+    await page.evaluate(hideAndShow);
+    await reads(/ unfocused$/, "back on the tab upright, the game plays behind #rotate");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await reads(/ unfocused$/, "a focus while upright, the game plays behind #rotate");
+  }
+  await page.setViewportSize({ width: 800, height: 400 });
+  await reads(/pointer=[^ ]*$/, "turned sideways, the game has no focus");
+  return bad;
+}
 
 // A game embedded in another site's page, touched with a finger (issue
 // #199): the frame starts without the keyboard, and the game must read it
 // back, or a game that pauses on a lost focus never resumes. The mouse too:
 // Firefox gives a frame the focus back on the document alone. Returns what
 // went wrong.
-async function frameCheck(browser, url) {
+async function frameCheck(browser, url, fingers) {
   const bad = [];
   const context = await browser.newContext({ viewport: { width: 800, height: 600 }, hasTouch: true });
   // A real server for the outer page, under the other loopback name: another
@@ -126,10 +266,12 @@ async function frameCheck(browser, url) {
     if (!(await until(frame, "input", pattern))) bad.push(what);
   };
   const box = await page.locator("iframe").boundingBox();
-  for (const [how, press] of [
+  const presses = [
     ["a finger", () => page.touchscreen.tap(box.x + 200, box.y + 150)],
     ["the mouse", () => page.mouse.click(box.x + 200, box.y + 150)],
-  ]) {
+  ];
+  if (!fingers) presses.shift();
+  for (const [how, press] of presses) {
     await watch(frame, "input");
     await page.click("#out");
     await reads(/ unfocused$/, `the frame kept the focus before ${how}`);
@@ -395,6 +537,11 @@ for (const run of plan) {
       // Chromium: audio waits for a gesture, as on a real page.
       args: run.browser === "chromium" ? [...run.args, "--autoplay-policy=user-gesture-required"] : [],
       channel: run.channel,
+      // TRINO_WEB_FIREFOX=/usr/bin/firefox: the system's own Firefox over
+      // WebDriver BiDi, where Playwright's build of it isn't installed.
+      ...(run.browser === "firefox" && process.env.TRINO_WEB_FIREFOX
+        ? { channel: "moz-firefox", executablePath: process.env.TRINO_WEB_FIREFOX }
+        : {}),
       firefoxUserPrefs:
         run.browser === "firefox"
           ? { "webgl.force-enabled": true, "media.autoplay.default": 1 }
@@ -413,6 +560,7 @@ for (const run of plan) {
       route.fulfill({ contentType: "text/html", body: "<title>trino open_url</title>" }),
     );
 
+    await context.addInitScript(recordLoading);
     // What the page asks `fetch` for, and with which cache mode: only the
     // browser sees the option (a failed group's next download, issue #236).
     await context.addInitScript(() => {
@@ -517,6 +665,18 @@ for (const run of plan) {
       }
     }
 
+    if (r.pass) {
+      const log = await page.evaluate(() => globalThis.__loading);
+      const first = log.slice(0, log.findIndex((l) => l.phase === "ready") + 1 || undefined);
+      const bad = smoke ? loadingBad(first) : [];
+      r.loading = { events: log.length, last: first.filter((l) => l.phase === "download").pop() };
+      if (own_page) bad.push(...(await ownPageCheck(browser, `${base}?backend=${run.backend}`)));
+      if (bad.length) {
+        r.pass = false;
+        r.error = `loading: ${bad.join("; ")}`;
+      }
+    }
+
     if (r.pass && !smoke) {
       // `asset groups` (#236): the self-test's first download fails, and the
       // next one must go past the browser's cache.
@@ -544,7 +704,13 @@ for (const run of plan) {
         timeout: 120000,
       });
       const after = await page.evaluate(slots);
-      r.save_persisted = smoke || (saved !== "|" && saved === after);
+      // Leaving the page made the self-test's last call write one more save
+      // (issue #221), into the older slot: once, though the browser tells of
+      // it twice (hidden, then left).
+      const [was, is] = [saved.split("|"), after.split("|")];
+      const written = is.filter((s, i) => s !== was[i]).length;
+      r.save_persisted = smoke || (saved !== "|" && written < 2);
+      r.save_on_leaving = smoke || written === 1;
 
       // 3) Audio: suspended until a gesture, running after a click.
       r.audio_before = await page.evaluate(() => globalThis.__trino.info.audio);
@@ -569,6 +735,7 @@ for (const run of plan) {
 
       const extra = [];
       if (!r.save_persisted) extra.push("the save did not survive a reload");
+      if (!r.save_on_leaving) extra.push(`leaving the page wrote ${written} save slot(s), not 1`);
       if (r.audio_before === "none") {
         // A browser build without Web Audio (Playwright's WebKit on
         // Windows): the backend runs silent, which the self-test covered.
@@ -611,6 +778,38 @@ for (const run of plan) {
         if (!(await until(page, "input", / unfocused$/))) extra.push(`focus: ${what} between two frames never read`);
         await focusState("^ stick=0,0 pointer=[0-9,a-z]+$");
       }
+      // Hidden, then left: one last call for the game; back and hidden
+      // again: another (issue #221).
+      const closings = () => page.evaluate(() => Number(globalThis.__trino.info.closing || 0));
+      for (let i = 0; i < 2; i++) {
+        const [calls, frames] = [await closings(), await page.evaluate(() => Number(globalThis.__trino.info.frames))];
+        await page.evaluate(hideAndShow);
+        await page.evaluate(() => window.dispatchEvent(new Event("pagehide")));
+        const told = (await closings()) - calls;
+        const ran = (await page.evaluate(() => Number(globalThis.__trino.info.frames))) - frames;
+        // A frame between the two events makes the second one news.
+        if (told < 1 || told > 1 + Math.min(ran, 1)) extra.push(`closing: ${told} calls for one hidden page (${ran} frames)`);
+        await page.waitForFunction((f) => Number(globalThis.__trino.info.frames) > f + 1, frames, { timeout: 15000 });
+      }
+      // A tab opened in the background and closed unseen: loaded, not one
+      // frame, so its game has not read its save and must not write one.
+      const unseen = await context.newPage();
+      await unseen.addInitScript(() => {
+        globalThis.__held = 0;
+        globalThis.requestAnimationFrame = () => ++globalThis.__held;
+      });
+      await unseen.goto(`${base}?game=castle64&backend=${run.backend}&size=640x480`);
+      // The host listens for the end before it asks for its first frame.
+      const waits = await unseen
+        .waitForFunction(() => globalThis.__held > 0, null, { timeout: 60000, polling: 100 })
+        .catch(() => null);
+      if (!waits) extra.push("closing: a page with no frames never asked for one");
+      const unseenCalls = await unseen.evaluate(() => {
+        window.dispatchEvent(new Event("pagehide"));
+        return Number(((globalThis.__trino || {}).info || {}).closing || 0);
+      });
+      if (unseenCalls !== 0) extra.push(`closing: ${unseenCalls} calls before the first update`);
+      await unseen.close();
       // A held mouse button is cancelled, not released.
       await page.mouse.down();
       await page.waitForTimeout(200);
@@ -631,7 +830,15 @@ for (const run of plan) {
       }
 
       // 6) The focus of a game in another page's frame.
-      extra.push(...(await frameCheck(browser, `${base}?${game}backend=${run.backend}`)));
+      // Playwright sends no touch to the system's own Firefox (its WebDriver
+      // BiDi `touchscreen.tap` does nothing, on any page): there the finger is
+      // skipped, and said. CI runs Playwright's Firefox and does check it.
+      const fingers = !(run.browser === "firefox" && process.env.TRINO_WEB_FIREFOX);
+      if (!fingers) {
+        r.touch_note = "a finger in a frame: skipped, Playwright sends no touch to TRINO_WEB_FIREFOX";
+        console.log(`[web-test] ${run.name}: ${r.touch_note}`);
+      }
+      extra.push(...(await frameCheck(browser, `${base}?${game}backend=${run.backend}`, fingers)));
 
       // 7) Several fingers at once.
       if (run.browser !== "firefox") {

@@ -1,6 +1,6 @@
 ---
 name: shipping
-description: Ship a Trino game to players — achievements, stats, rich presence and cloud saves through `Platform` on every target (`assets/achievements.ron`, `cargo xtask services check|lock|list|export steam`), PC packages per OS (`cargo xtask package pc`: AppImage, zip with the .exe's icon and version, .app/.dmg, SteamPipe and butler layouts, signing), the Steam backend (`steam` feature), crash reports with consent, the version stamp (`build_info!`), `deck check`, and the 3DS `.cia`. Use for "achievements", "Steam", "itch.io", "package/release/distribute the game", "installer", "AppImage", "sign/notarize", "crash report", "version number", "Steam Deck", "Steam Cloud", ".cia".
+description: Ship a Trino game to players — achievements, stats, rich presence and cloud saves through `Platform` on every target (`assets/achievements.ron`, `cargo xtask services check|lock|list|export steam`), PC packages per OS (`cargo xtask package pc`: AppImage, zip with the .exe's icon and version, .app/.dmg, SteamPipe and butler layouts, signing; `package web`: a zip for itch.io; `--profile`: a demo with some asset groups), the Steam backend (`steam` feature), crash reports with consent, the version stamp (`build_info!`), `deck check`, and the 3DS `.cia`. Use for "achievements", "Steam", "itch.io", "package/release/distribute the game", "installer", "AppImage", "sign/notarize", "crash report", "version number", "Steam Deck", "Steam Cloud", ".cia".
 ---
 
 # shipping: from a project to players
@@ -45,8 +45,12 @@ cargo xtask package 3ds --cia [--selftest] --project <dir>
   `target/tools` (SHA-256 pinned). Without FUSE: `APPIMAGE_EXTRACT_AND_RUN=1`.
 - Windows and macOS packages build on their own OS (CI's `package` job). Local proof
   on Linux stops at the format writers' unit tests (`xtask/src/package/*.rs`).
-- `--json` prints one JSON document on stdout; every subprocess's stdout goes to stderr
-  there (mksquashfs's progress bar once broke the JSON).
+- `--json` prints one JSON document on stdout and nothing else: the command runs itself
+  again with its whole stdout on stderr and prints the report it left in a file
+  (`package::report_alone`), so a `println!` in a build step can't break it. It did twice
+  (mksquashfs's progress bar; "adding the wasm32 target", only on a machine without it).
+- Test what `package` does around the compiler in `xtask/tests/package_fake.rs`: a real
+  project with shell scripts as `cargo`, `rustup`, `wasm-bindgen` and `wasm-opt`, in seconds.
 
 ## Steam
 
@@ -100,3 +104,17 @@ cargo xtask package 3ds --cia [--selftest] --project <dir>
 - Cargo 1.100+ stores build-script outputs under `build/<pkg>/<hash>/out/` instead of
   `build/<pkg>-<hash>/out/`; `find_steam_lib` checks both layouts when copying
   `libsteam_api` / `steam_api64.dll`.
+
+## A demo: content profiles (issue #201)
+
+`[package.demo] groups = ["level1"]` in `trino.toml`, then `cargo xtask package pc|web|3ds --cia
+--profile demo`. `boot` is always in, so move a level's assets to a group first (`cargo xtask
+assets group`). Read the report's left-out list, then play the package with `TRINO_STRICT=1`
+(`?strict` on the Web): a load of a group that isn't there panics with its name instead of
+reading `Failed`. `docs/SHIPPING.md` › Content profiles.
+
+- A cut group is `Failed` for good: a loading screen that only waits for `Ready` hangs.
+- A new kind of file that names an asset (or a new manifest key that does) goes in
+  `Profile::check_needs` (`crates/asset-pipeline/src/profile.rs`), and a new blob derived
+  from an asset in `LeftOut::derived`, or a demo ships without what it draws and says nothing.
+- `xtask/tests/package_fake.rs` proves the refusals through `package pc` and `package web`.

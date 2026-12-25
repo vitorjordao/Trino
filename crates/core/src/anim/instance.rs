@@ -19,7 +19,7 @@
 //! code is RAM. The per-update path (advance, shape, transitions, pose) is
 //! compiled for speed on the consoles, the rest for size.
 
-use super::clip::{EventBuf, RootDelta, floor};
+use super::clip::{EventBuf, RootDelta};
 use super::graph::{
     Fnv, GraphLayer, GraphState, MAX_CONTRIBUTIONS, MAX_LAYERS, MAX_PARAMS, NONE16, ParamKind,
 };
@@ -464,6 +464,14 @@ fn init(params: &mut [f32; MAX_PARAMS], play: &mut [LayerPlay], graph: Gr) -> us
     layers
 }
 
+/// `clip::floor`, one copy for the whole playback: inlined at every use it
+/// was over 1 KB of the N64's hot block.
+#[cfg_attr(target_os = "none", unsafe(link_section = ".text.trino_hot.floor"))]
+#[inline(never)]
+fn floor(x: f32) -> f32 {
+    super::clip::floor(x)
+}
+
 /// A layer's weight now: its constant times its parameter (0..1).
 fn layer_weight(params: &[f32; MAX_PARAMS], g: &GraphLayer) -> f32 {
     let p = g.weight_param.map_or(1.0, |i| params[i].clamp(0.0, 1.0));
@@ -506,6 +514,7 @@ fn blend_pair(graph: Gr, s: &GraphState, v: f32) -> (usize, usize, f32) {
 /// baked triangle holding it, else of the nearest point on the triangles'
 /// edges (outside the hull). Continuous across edges.
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+#[inline(never)]
 fn blend_tri(graph: Gr, s: &GraphState, x: f32, y: f32) -> ([usize; 3], [f32; 3], usize) {
     let pt = |i: usize| graph.point2(s, i);
     if s.triangles == 0 {
@@ -547,6 +556,8 @@ fn blend_tri(graph: Gr, s: &GraphState, x: f32, y: f32) -> ([usize; 3], [f32; 3]
 }
 
 /// A state's clips now, their weights and its cycle length in seconds.
+#[cfg_attr(target_os = "none", unsafe(link_section = ".text.trino_hot.shape"))]
+#[inline(never)]
 fn shape(params: &[f32; MAX_PARAMS], graph: Gr, s: &GraphState) -> Shape {
     let dur = |c: usize| graph.clip_duration(c);
     if let (Some(px), Some(py)) = (s.param, s.param_y) {
@@ -632,11 +643,66 @@ fn cycle_of(params: &[f32; MAX_PARAMS], graph: Gr, p: &Playing) -> Option<f32> {
     })
 }
 
+/// Whether clip `clip` has root motion to read: asked in the hot block, so
+/// a crowd whose clips have none never leaves it for [`clip_root`]. One
+/// copy: inlined, it made the compiler clone [`Play::advance`]'s loop.
+#[cfg_attr(
+    target_os = "none",
+    unsafe(link_section = ".text.trino_hot.moves_root")
+)]
+#[inline(never)]
+fn moves_root(graph: Gr, clip: usize) -> bool {
+    graph.clip_moves_root(clip)
+}
+
+/// `root` followed by clip `clip`'s root motion over `t`, times `w`. Out of
+/// [`Play::advance`], and of the N64's hot block: few states move the root.
+#[inline(never)]
+fn clip_root(
+    graph: Gr,
+    clip: usize,
+    t: (f32, f32),
+    looping: bool,
+    w: f32,
+    root: RootDelta,
+) -> RootDelta {
+    let c = graph.clip(clip);
+    match c.root {
+        Some(track) => root.then(track.delta(t.0, t.1, c.duration, looping).scaled(w)),
+        None => root,
+    }
+}
+
+/// Fire the events of clip `clip` and of a clip state over `t`. Out of
+/// [`Play::advance`], and of the N64's hot block: a crowd has no buffer.
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn fire_events(
+    graph: Gr,
+    s: &GraphState,
+    clip: usize,
+    t: (f32, f32),
+    first: bool,
+    looping: bool,
+    weight: f32,
+    out: &mut EventBuf,
+) {
+    let c = graph.clip(clip);
+    c.events
+        .fire(t.0, t.1, first, c.duration, looping, c.id, weight, out);
+    if s.param.is_none() {
+        s.events
+            .fire(t.0, t.1, first, c.duration, looping, c.id, weight, out);
+    }
+}
+
 impl Play<'_> {
     /// Advance one playing state by `dt` (or, `sync`, to that fraction of
     /// its cycle, forward); fire its events when `fire` (and there is a
     /// buffer), and return its root motion.
     #[allow(clippy::too_many_arguments)]
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".text.trino_hot.advance"))]
+    #[inline(never)]
     fn advance(
         &mut self,
         graph: Gr,
@@ -704,23 +770,14 @@ impl Play<'_> {
                 (c0 * duration, c1 * duration)
             };
             // The clip's tracks only where they are read.
-            if s.root_motion
-                && let Some(track) = graph.clip(clip).root
-            {
-                root = root.then(track.delta(t0, t1, duration, lp).scaled(wk));
+            if s.root_motion && moves_root(graph, clip) {
+                root = clip_root(graph, clip, (t0, t1), lp, wk, root);
             }
             if fire
                 && k == heavy
                 && let Some(events) = self.events.as_deref_mut()
             {
-                let c = graph.clip(clip);
-                let ew = weight * wk;
-                c.events
-                    .fire(t0, t1, p.first, c.duration, lp, c.id, ew, events);
-                if s.param.is_none() {
-                    s.events
-                        .fire(t0, t1, p.first, c.duration, lp, c.id, ew, events);
-                }
+                fire_events(graph, &s, clip, (t0, t1), p.first, lp, weight * wk, events);
             }
         }
         // Cycles done (`Finished`).
@@ -745,6 +802,12 @@ impl Play<'_> {
 
     /// Advance layer `l`'s clocks; fire its events (scaled by the layer's
     /// weight `lw`); its root motion.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".text.trino_hot.advance_layer")
+    )]
+    #[inline(never)]
     fn advance_layer(
         &mut self,
         graph: Gr,
@@ -798,6 +861,7 @@ impl Play<'_> {
     }
 
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    #[inline(never)]
     fn start_transition(&mut self, graph: Gr, l: usize, to: usize, blend: f32, inertial: bool) {
         if inertial && blend > 0.0 && l < self.inertia.len() {
             let mut snaps = [Snap::NONE; 6];
@@ -870,6 +934,7 @@ impl Play<'_> {
     }
 }
 
+#[cfg_attr(target_os = "none", unsafe(link_section = ".text.trino_hot.update"))]
 #[inline(never)]
 fn update(v: &mut Play, graph: Gr, dt: f32) {
     if let Some(e) = v.events.as_deref_mut() {
@@ -948,6 +1013,10 @@ impl View<'_> {
         self.layers > 0 || self.inertia.iter().any(|i| i.on)
     }
 
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".text.trino_hot.contributions")
+    )]
     #[inline(never)]
     fn layer_contributions(&self, graph: Gr, l: usize, out: &mut [Contribution]) -> usize {
         let Some(lp) = self.play.get(l) else {
@@ -955,25 +1024,41 @@ impl View<'_> {
         };
         let mut n = 0;
         let k = if lp.fading { lp.fade_k() } else { 1.0 };
-        let mut push = |p: &Playing, scale: f32| {
-            let s = graph.state(p.state as usize);
-            let sh = shape(self.params, graph, &s);
-            for i in 0..sh.n {
-                let weight = sh.w[i] * scale;
-                if weight > 0.0 && n < out.len() {
-                    out[n] = Contribution {
-                        clip: sh.clip[i],
-                        time: clip_time(graph, &s, sh.clip[i], p.phase),
-                        weight,
-                    };
-                    n += 1;
-                }
-            }
-        };
         if let Some(prev) = lp.prev() {
-            push(prev, 1.0 - k);
+            n = self.contribute(graph, prev, 1.0 - k, out, n);
         }
-        push(&lp.cur, k);
+        self.contribute(graph, &lp.cur, k, out, n)
+    }
+
+    /// One playing state's clips, their weights times `scale`, written to
+    /// `out` from `n`: the next free place.
+    #[cfg_attr(
+        target_os = "none",
+        unsafe(link_section = ".text.trino_hot.contribute")
+    )]
+    #[inline(never)]
+    #[cfg_attr(target_os = "none", optimize(size))]
+    fn contribute(
+        &self,
+        graph: Gr,
+        p: &Playing,
+        scale: f32,
+        out: &mut [Contribution],
+        mut n: usize,
+    ) -> usize {
+        let s = graph.state(p.state as usize);
+        let sh = shape(self.params, graph, &s);
+        for i in 0..sh.n {
+            let weight = sh.w[i] * scale;
+            if weight > 0.0 && n < out.len() {
+                out[n] = Contribution {
+                    clip: sh.clip[i],
+                    time: clip_time(graph, &s, sh.clip[i], p.phase),
+                    weight,
+                };
+                n += 1;
+            }
+        }
         n
     }
 
@@ -1075,10 +1160,27 @@ fn anim(v: View, graph: Gr) -> AnimRef {
     a
 }
 
+/// The clips an inertialized transition left and entered. Out of [`pose`],
+/// and of the N64's hot block: a crowd has no inertia.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+#[inline(never)]
+fn push_snaps(p: &mut crate::anim::AnimPose, li: u8, graph: Gr, i: &Inertia) {
+    use crate::anim::SampleRole;
+    for (k, x) in i.snaps[..(i.from + i.to) as usize].iter().enumerate() {
+        let role = if k < i.from as usize {
+            SampleRole::From
+        } else {
+            SampleRole::To
+        };
+        p.push(li, role, graph.clip(x.clip as usize).id, x.time, x.weight);
+    }
+}
+
+#[cfg_attr(target_os = "none", unsafe(link_section = ".text.trino_hot.pose"))]
 #[inline(never)]
 fn pose(v: View, graph: Gr) -> crate::anim::AnimPose {
     use crate::anim::{AnimPose, PoseLayer, SampleRole};
-    let mut p = AnimPose::EMPTY;
+    let mut p = AnimPose::empty();
     let layers = v.layers.min(graph.layer_count());
     for l in 0..=layers {
         let li = if l == 0 {
@@ -1113,14 +1215,7 @@ fn pose(v: View, graph: Gr) -> crate::anim::AnimPose {
         if let (Some(i), Some(decay)) = (v.inertia.get(l).filter(|i| i.on), v.inertia(l))
             && decay > 0.0
         {
-            for (k, x) in i.snaps[..(i.from + i.to) as usize].iter().enumerate() {
-                let role = if k < i.from as usize {
-                    SampleRole::From
-                } else {
-                    SampleRole::To
-                };
-                p.push(li, role, graph.clip(x.clip as usize).id, x.time, x.weight);
-            }
+            push_snaps(&mut p, li, graph, i);
             p.layers[li as usize].decay = decay;
         }
     }

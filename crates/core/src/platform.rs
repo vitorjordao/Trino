@@ -332,8 +332,9 @@ pub trait Platform {
     /// ([`crate::frame_time`]). For time that must follow the clock (a menu's
     /// fade, a cooldown outside the simulation), not for the simulation: it
     /// is **not in a recording**. It is `dt` itself where nothing else is
-    /// known: the consoles (they keep the cut), a replay, a headless run and a
-    /// fixed step (`TRINO_FIXED_DT`).
+    /// known: the consoles (they keep the cut), online play (the game runs on
+    /// [`Neutral`](crate::replay::Neutral), at the session's step), a replay,
+    /// a headless run and a fixed step (`TRINO_FIXED_DT`).
     ///
     /// The first frame after the tab was hidden (or the window minimized,
     /// where the system stops drawing it) lasts all the time away.
@@ -368,8 +369,8 @@ pub trait Platform {
 
     /// Ask the host to end the game, as the window's close button does. The
     /// host finishes the frame, writes what it persists (settings, saves
-    /// already written stay) and exits; the game doesn't get another
-    /// update. A documented no-op where [`can_quit`](Self::can_quit) is
+    /// already written stay) and exits; the game gets
+    /// [`Game::closing`](crate::Game::closing) and no other update. A documented no-op where [`can_quit`](Self::can_quit) is
     /// `false` (the default), so a game may call it everywhere.
     fn request_quit(&mut self) {}
 

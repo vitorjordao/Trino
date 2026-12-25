@@ -695,6 +695,7 @@ fn run_web(
         &crate::web::BuildOptions {
             release: true,
             out: Some(web.clone()),
+            ..Default::default()
         },
     )?;
     std::fs::copy(file, web.join("replay.trec")).map_err(|e| format!("{}: {e}", file.display()))?;

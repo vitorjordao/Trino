@@ -20,7 +20,8 @@ exists? [FEATURES.md](FEATURES.md).
 [fixed step](#run-a-simulation-at-a-fixed-step) · [timers and sequences](#timers-and-sequences-as-data-what-a-coroutine-becomes) ·
 [checkpoints](#a-checkpoint-is-a-copy-of-plain-state) ·
 [a curve and a gradient](#shape-a-value-over-time-with-a-curve-and-a-gradient) ·
-[a trail, a line or a rope](#draw-a-trail-a-line-or-a-rope)
+[a trail, a line or a rope](#draw-a-trail-a-line-or-a-rope) ·
+[the Web build's page](#give-the-web-build-its-own-page)
 
 ---
 
@@ -89,6 +90,7 @@ exists? [FEATURES.md](FEATURES.md).
 | replays and online play | `Game::state_hash`, `save_state`, `load_state` | `TREC` replays and ggrs rollback use them |
 | a touch target the same physical size on every screen | `density::picture_px(44.0, platform.display_density(), pixel_scale)` | density is 1 on the consoles, the window's scale or `devicePixelRatio` elsewhere |
 | a Quit entry or a link to a form | show it only if `platform.can_quit()` / `can_open_url()`; `request_quit()`, `open_url("https://…")` in the update that sees the press | a browser opens a tab only for a click, key or tap; the consoles do nothing |
+| a loading bar, a rotate prompt, an icon on the Web | the project's own page: `[web] template = "web/index.html"` | [the recipe](#give-the-web-build-its-own-page); without it, the engine's developer page |
 | timings | `zone!("name")` and `cargo xtask trace` | compiled out unless `trino-core/trace` is on |
 
 ---
@@ -1137,3 +1139,87 @@ and the eye too; a translucent gradient wants `Shading::Unlit`, and `double_side
 the ribbon can be seen from behind (a `Local` one can). Step a rope from the
 [fixed step](#run-a-simulation-at-a-fixed-step) for the same bits at any frame rate. See
 [ADR 0058](adr/0058-ribbons.md).
+
+### Give the Web build its own page
+
+`cargo xtask build web` writes the engine's page: a "Loading…", a toolbar and a log for
+whoever develops the game. A game for players brings its own
+([ADR 0071](adr/0071-web-as-a-product.md)):
+
+```toml
+[web]
+template = "web/index.html"  # the page
+files = "web/files"          # optional: a folder copied beside it (icons, pictures)
+```
+
+A new project already has one, `web/index.html`. An older one copies it from
+`templates/standalone/web/index.html`. Both paths stay inside the project: a link that
+leads out of it stops the build. Names that start with a dot (`.env`, `.git`) are never
+copied from `files`; the build prints each one it left out.
+
+**What the build fills in:**
+
+| Marker | Value |
+|---|---|
+| `{{TITLE}}` (required) | `[web] page_title`, else `[project] title` |
+| `{{CANVAS_ID}}` (required) | `[web] canvas_id`, `trino-canvas` by default; another one also goes in `WebConfig::canvas_id` in the `web` crate |
+| `{{DESCRIPTION}}` | `[project] description` |
+| `{{WASM_BYTES}}`, `{{PACK_BYTES}}` | the sizes of `trino.wasm` and `assets/trino.pak` |
+
+A required marker that is missing, or one that doesn't exist, stops the build with its
+name. The title and the description are escaped for text and for attributes, not for
+scripts: a script reads `document.title`.
+
+**What the page is told.** `window` gets a `trino-loading` event, and
+`__trino.loading` keeps the last one:
+
+```js
+window.addEventListener("trino-loading", ({ detail }) => {
+  // detail = { phase, loaded, total, error }
+});
+```
+
+| `phase` | Meaning |
+|---|---|
+| `download` | `loaded` bytes of the asset pack, of `total`; `total` is `null` while the server gives no usable size (none, or that of a compressed answer). The last one always has `loaded === total` |
+| `prepare` | the pack is here; textures and sounds are going up. The page can't animate now |
+| `ready` | the game drew its first frame: hide the loading screen |
+| `failed` | `error` says why; also a crash later on |
+
+Those are the pack's bytes. `trino.wasm` comes before it and is often the bigger one:
+the starter page counts it itself, and uses the two size markers so its bar has a real
+total on any server.
+
+**What a phone needs**, all in the starter page:
+
+- **Sideways.** `screen.orientation.lock("landscape")` works only in fullscreen, and not
+  in Safari. Ask for it after `requestFullscreen()`, expect a refusal, and show a "turn
+  your device" message by `matchMedia("(orientation: portrait) and (pointer: coarse)")`.
+  Sending `blur` to the window while the message covers the game makes
+  `Platform::focused()` false, so the game can pause. Send it again on `ready` (before it
+  the engine isn't listening) and whenever the focus or the tab comes back under the
+  message (`covered()` in the starter page).
+- **Fullscreen** needs a tap. Take the whole page (`document.documentElement`), not the
+  canvas: only what is inside the fullscreen element is drawn, so the messages would be
+  gone. `Platform::set_display` takes the canvas alone.
+- **The notch.** `viewport-fit=cover` lets the canvas run under it. The game's UI keeps
+  clear by itself (`Renderer::safe_area`); the page's own buttons use
+  `env(safe-area-inset-*)`.
+- **No zoom, scroll or long-press menu:** `touch-action: none`, `overscroll-behavior:
+  none`, `-webkit-touch-callout: none`, `user-select: none`, and `gesturestart`
+  prevented (Safari ignores `user-scalable=no`). The engine already stops the canvas's
+  own context menu.
+- **Sharpness.** Size the canvas with CSS only. The engine sets its `width` and `height`
+  from the element's size and `devicePixelRatio`, and follows every change.
+- **Languages.** The page's few texts are its own (`navigator.language`, or the `?lang=`
+  the game reads); the game's come from its string tables.
+- **Nothing from another site**: no fonts, no scripts. They delay the page, and a page
+  under `Cross-Origin-Embedder-Policy` may not load them at all.
+
+`cargo xtask test web` on a project with a page checks it in each browser: the bytes only
+grow and end complete, also behind a server that compresses the pack; `__trino.loading`
+says `ready` on a running game and `failed`, with the reason, when the pack is missing;
+nothing of the developer page is left. How your page shows that is yours. Where it keeps
+the starter's elements, they are checked too: `#loading` shows during the download and is
+gone after, `#failed` shows a failure (another text once the game was running), `#rotate`
+keeps the focus from the game.

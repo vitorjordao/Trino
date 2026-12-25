@@ -507,10 +507,21 @@ decide whether to show the entry; the calls themselves are safe everywhere.
 | `request_quit` | ends the run after the frame | no-op (`can_quit` is false: a page can't close its tab) | no-op | no-op |
 | `open_url` | the default browser, through the OS launcher with no shell | a new tab, only on a click, key or tap (`NeedsGesture` otherwise) | `Unsupported` | `Unsupported` |
 
+**The last call** (issue #221): `Game::closing(platform)` runs before the game ends, to write
+what changed since the last `save_write`.
+
+| | PC | Web | N64, 3DS |
+|---|---|---|---|
+| `Game::closing` | the close button, `request_quit`; once, at most three seconds | the page hidden or left, best effort; the game may go on and get it again | never |
+
+Never before the game's first update (it reads its save there), online, in a replay or after a
+smoke run. The game may go on after it on the Web: change nothing that enters `state_hash`.
+[ADR 0072](adr/0072-closing-call.md), with what a host of your own must add.
+
 **The frame time limit** (issue #245): a frame's `dt` is cut to 0.1 s. A game that bounds its
 own catch-up sets `RunConfig::max_dt` (PC) or `WebConfig::max_dt` (Web), for example to
 `1.0 / 3.0`; `Platform::frame_seconds(dt)` is the uncut time, for menus and timers outside
-the simulation (not recorded; `dt` itself on the consoles and in a replay). The first frame
+the simulation (not recorded; `dt` itself on the consoles, online and in a replay). The first frame
 after a hidden tab or a minimized window lasts all the time away, so it reaches the game as
 one frame of `max_dt`.
 

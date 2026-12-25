@@ -21,6 +21,12 @@ platforms = ["pc", "n64", "3ds", "web"]
 # profile = "native"                     # or n64 / 3ds: the look it starts in
 # crash_upload = "https://crash.example.com/report"   # only with the player's yes
 
+# The browser build: the page players see, yours to change (docs/COOKBOOK.md,
+# "Give the Web build its own page").
+[web]
+template = "web/index.html"
+# files = "web/files"        # a folder copied beside the page: icons, pictures
+
 # Steam (`cargo trino package pc --steam`, `cargo trino services export steam`,
 # the pc crate's `steam` feature): achievements, stats, Cloud, rich presence.
 # [steam]

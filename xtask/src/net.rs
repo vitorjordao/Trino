@@ -513,6 +513,7 @@ fn web(project: &Project, args: &[&str]) -> Result<bool, String> {
             &crate::web::BuildOptions {
                 release: true,
                 out: Some(web.clone()),
+                ..Default::default()
             },
         )?;
     }

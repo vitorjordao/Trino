@@ -56,6 +56,7 @@ mod ui_render;
 mod unity;
 mod unity_import;
 mod web;
+mod web_page;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -239,8 +240,15 @@ commands:
                        the version stamped, assets baked in, AppImage | zip
                        with icon + version info | .app/.dmg; SteamPipe and
                        butler layouts; signing when its secrets are set
+  package web [--itch] [--out <dir>] [--json]
+                       the browser game as a zip, index.html at its root:
+                       release build, wasm-opt when the machine has it, every
+                       file's size; prints butler's line, never runs it
   package 3ds --cia [--out <dir>] [--json]
                        the 3DS build as an installable .cia (makerom)
+  package pc|web|3ds --cia --profile <name>
+                       only boot and the asset groups of trino.toml's
+                       [package.<name>] (a demo); says what it left out
   deck check [--json]   the Steam Deck Verified checklist: controller, glyphs,
                        Steam Input, text >= 9 px at 1280x800, resolution,
                        default settings, launcher, suspend
@@ -527,6 +535,7 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
+        ..web::BuildOptions::default()
     };
     let web_port: u16 = match web::take_value(&mut args, "--port") {
         Ok(Some(p)) => match p.parse() {
@@ -546,7 +555,21 @@ fn main() -> ExitCode {
         .ok()
         .flatten()
         .unwrap_or_default();
+    let web_dir = match (
+        args.first().map(String::as_str),
+        args.get(1).map(String::as_str),
+    ) {
+        (Some("test"), Some("web")) => match web::take_value(&mut args, "--dir") {
+            Ok(d) => d.map(std::path::PathBuf::from),
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::FAILURE;
+            }
+        },
+        _ => None,
+    };
     let web_test = web::TestOptions {
+        dir: web_dir,
         build: !no_build,
         bless,
         headed: web::take_flag(&mut args, "--headed"),

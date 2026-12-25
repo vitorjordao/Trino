@@ -35,7 +35,9 @@
 /// `trino_game_state_hash`, `trino_game_state_size`, `trino_game_save_state`,
 /// `trino_game_load_state`.
 /// 6: `InputState` gained the touches and the pointer's source (issue #199).
-pub const GAME_API_VERSION: u32 = 6;
+/// 7: `trino_game_closing`, the last call before the window closes (issue
+/// #221).
+pub const GAME_API_VERSION: u32 = 7;
 
 /// Generates the hot-reload exports for a game state type implementing
 /// `trino_core::Game`:
@@ -47,7 +49,7 @@ pub const GAME_API_VERSION: u32 = 6;
 /// ```
 ///
 /// Exports: `trino_game_api_version`, `trino_game_update`,
-/// `trino_game_render`, and the state a recording checks and a rollback
+/// `trino_game_render`, `trino_game_closing`, and the state a recording checks and a rollback
 /// session snapshots (`trino_game_state_hash`, `trino_game_state_size`,
 /// `trino_game_save_state`, `trino_game_load_state`).
 #[macro_export]
@@ -77,6 +79,11 @@ macro_rules! export_game {
         #[unsafe(no_mangle)]
         pub fn trino_game_render(state: &mut $state, renderer: &mut dyn ::trino_core::Renderer) {
             ::trino_core::Game::render(state, renderer)
+        }
+
+        #[unsafe(no_mangle)]
+        pub fn trino_game_closing(state: &mut $state, platform: &mut dyn ::trino_core::Platform) {
+            ::trino_core::Game::closing(state, platform)
         }
 
         #[unsafe(no_mangle)]

@@ -23,7 +23,11 @@ platforms = ["pc", "n64", "3ds", "web"]
 # presets = "assets/quality.ron"
 
 # The browser build (`cargo trino build|run|test web`): every key optional.
-# [web]
+[web]
+# The page players see, yours to change (docs/COOKBOOK.md, "Give the Web build
+# its own page"); without the line, the engine's developer page.
+template = "web/index.html"
+# files = "web/files"        # a folder copied beside the page: icons, pictures
 # package = "{{name}}-web"   # the wasm host crate (default <name>-web)
 # canvas_id = "trino-canvas"
 # page_title = "{{name}}"
@@ -47,7 +51,11 @@ platforms = ["pc", "n64", "3ds", "web"]
 # app_id = 480                            # 480 = Spacewar, Valve's test app
 # depots = { windows = 481, linux = 482, macos = 483 }
 
-# itch.io (`cargo trino package pc --itch`): butler's channels.
+# A demo (`cargo trino package web --profile demo`): boot and these asset groups only.
+# [package.demo]
+# groups = ["level1"]
+
+# itch.io (`cargo trino package pc --itch`, `package web --itch`): butler's channels.
 # [itch]
 # target = "user/{{name}}"
 

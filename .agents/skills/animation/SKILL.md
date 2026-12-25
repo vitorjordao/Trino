@@ -371,6 +371,23 @@ ares, Azahar and the browsers.
   (init, digest, transitions' setup, decode) stays `size`. The recursive
   condition evaluator cost ~400 cycles an edge: leaves under `And`/`Or` are
   now read in the loop.
+- **On the N64 that path is one block** (#267): unrelated code used to move the
+  crowd's `pose_us` from 33 to 103 µs, when `pose` and the function it calls per
+  layer landed on the same lines of the 16 KB direct-mapped I-cache. The functions
+  of `xtask/src/n64.rs::HOT_BLOCK` sit in `.text.trino_hot.<name>` sections that
+  the linker script puts together right after the boot code, under 16 KB;
+  `build n64` prints the block and fails when a function leaves it or it outgrows
+  the cache. A new function on the path gets `#[cfg_attr(target_os = "none",
+  unsafe(link_section = ".text.trino_hot.<name>"))]`, `#[inline(never)]` and a
+  line in `HOT_BLOCK`; to make room, move what a crowd doesn't run out
+  (`#[inline(never)]`, no section). Ask *inside* the block whether a cold
+  function has work (`moves_root`): called for nothing, `clip_root` cost up to
+  25 µs an update.
+- **A constant copied on that path is a D-cache bet** (8 KB, direct mapped): `let mut p
+  = AnimPose::EMPTY` is a `memcpy` from `.rodata`, which moves with the program's
+  size, to the stack, which doesn't. Where they share an index each read evicts the
+  line being written: +17 µs a pose. Build such values from registers
+  (`AnimPose::empty`, `black_box` keeps the compiler from folding it back).
 - **Never keep a float-carrying `Option<ClipSample>` in a hot pose path**
   (#136): LLVM hoisted `f0 as f32 + k` of an absent blend above its test,
   and the unset `k` (a denormal) trapped the VR4300 — "Generic floating

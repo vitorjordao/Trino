@@ -885,8 +885,12 @@ since #122.
   target hands out `NONE` (the consoles, the PC's console profiles) or has no light set left. The
   reference is `Liquid::{clock, coords, mix, color}`; the shader is `liquid_color` in `layers.wgsl`,
   behind `layered()`, always on the lit pipelines (it needs the pixel's place in the world), its
-  clock in `LayerPhases`. Materials say `liquid: Some((..))`; a node keeps it in its surfaces block (TSCN v15, PC
-  and Web only). A speed that changes along a piece shears the picture more every second (ADR §3).
+  clock in `LayerPhases`. A torn border (`Liquid::tears`) draws with `TORN_SPRITE`, a white texture
+  marked as a mask, which picks the cutout pipelines (CPU path: blended); the swell is
+  `liquid_lift` in the vertex stage (`FLAG_SWELL`) and `cpu_tnl::lifted`. Neither reaches the
+  shadow map. Materials say `liquid: Some((..))`; a node keeps it in its surfaces block (TSCN v15, PC
+  and Web only). A speed that changes over a piece shears the picture from the clock's zero, within
+  seconds (ADR §3). Impostors keep the plain form.
   Tests: `crates/core/tests/liquid.rs`, `crates/scene/tests/liquid.rs`,
   `crates/platform-pc/tests/liquid.rs` (a ray per pixel against the core), the self-test's `liquid`
   step (the browsers too).

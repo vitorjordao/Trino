@@ -558,7 +558,10 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   mask's R, G and B are veins, body and streaks; the material sets how its four reads run and where
   their sum is cut. `painted: true` gives the mesh's vertex color fixed meanings: foam, turbulence,
   speed (128 = the material's), cut. PC and Web, with the light, fog, shadows and mirrors
-  of any model; `glow` gives light off. The consoles draw the liquid's mean color with the vertex
+  of any model; `glow` gives light off, `tear` frays the border that the vertex alpha
+  draws (the end of a fall) and `waves` lift what lies flat (two, each with its direction,
+  length, period and height), less where the paint is foam. The Inspector's material section
+  has all of it. The consoles draw the liquid's mean color with the vertex
   color and the light, so give them a mesh with its own colors where the PC's is painted.
 - **Impostors:** the engine renders a model from N angles into an atlas (its own T&L and
   a CPU rasterizer, so the bytes are deterministic) for a far LOD level drawn as one

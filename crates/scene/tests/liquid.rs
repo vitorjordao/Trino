@@ -340,6 +340,16 @@ fn a_scene_draws_the_liquid_where_there_is_one_and_its_color_elsewhere() {
 }
 
 #[test]
+fn only_what_moves_keeps_a_view_drawing() {
+    let moves = |target| -> Vec<bool> {
+        let r = trino_scene::resolve_for(&scene(), &lib(), 0.0, target);
+        r.items.iter().map(|i| i.moves()).collect()
+    };
+    assert_eq!(moves(Target::Pc), [false, true, false], "the pool alone");
+    assert_eq!(moves(Target::N64), [false; 3], "a flat color stands");
+}
+
+#[test]
 fn a_liquid_on_a_submesh_is_its_color_and_says_so() {
     let mut s = scene();
     s.entities[1].model.as_mut().unwrap().materials = vec!["materials/slime".into(), "".into()];

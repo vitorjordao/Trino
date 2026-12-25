@@ -2578,7 +2578,8 @@ impl PcRenderer {
                 sampler_entry(8),
                 wgpu::BindGroupLayoutEntry {
                     binding: 9,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    // The vertex stage lifts a liquid by its swell.
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
                         has_dynamic_offset: false,
@@ -7718,6 +7719,12 @@ impl PcRenderer {
             return Some((flat, None));
         }
         self.ensure_white_sprite();
+        if !self.sprites.contains_key(&TORN_SPRITE.0) {
+            self.upload_sprite(TORN_SPRITE, 1, 1, &[255; 4]);
+            if let Some(e) = self.sprites.get_mut(&TORN_SPRITE.0) {
+                (e.alpha, e.cutout) = (true, true);
+            }
+        }
         let own = ModelParams {
             texture: None,
             detail: None,
@@ -7729,6 +7736,8 @@ impl PcRenderer {
             mask: l.mask,
             painted: l.painted,
             linear,
+            tears: [l.tears(false), l.tears(true)],
+            swell: Some(l.swell(self.water_state.time)).filter(|w| !w.is_flat()),
             lamps,
         };
         Some((own, Some(draw)))
@@ -7754,7 +7763,15 @@ impl PcRenderer {
             return false;
         };
         let mesh = Mesh::from_layout(tmdl, layout).with_submesh(params.submesh);
-        at.any(|m| lights::reach_mask(&mesh, m, self.locals.as_slice()) != 0)
+        let waves = liquid_of(&self.liquids, params.layers.0)
+            .filter(|_| mesh.joint_count() == 0)
+            .map_or(trino_core::water::WaveSet::FLAT, |l| {
+                l.swell(self.water_state.time)
+            });
+        at.any(|m| {
+            let mesh = swelling(mesh, &waves, m);
+            lights::reach_mask(&mesh, m, self.locals.as_slice()) != 0
+        })
     }
 
     /// One instanced GPU T&L draw of `model` (`draw_model_instances` on
@@ -8012,8 +8029,46 @@ struct LiquidDraw {
     painted: bool,
     /// Its tones meet in linear light (the linear tier shades the draw).
     linear: bool,
+    /// Whether it may lose pixels at its border (`Liquid::tears`): with a
+    /// vertex that says so, and without.
+    tears: [bool; 2],
+    /// The swell its vertices ride.
+    swell: Option<trino_core::water::WaveSet>,
     /// A lamp reaches it: without one its light set names none.
     lamps: bool,
+}
+
+impl LiquidDraw {
+    /// The white texture it draws with: a mask's where its border tears, so
+    /// that the draw is cut (or, on the CPU path, blended) as one with a
+    /// masked texture is.
+    fn texture(&self, mesh: &Mesh) -> SpriteId {
+        if self.tears[mesh.opaque_colors() as usize] {
+            TORN_SPRITE
+        } else {
+            FILL_SPRITE
+        }
+    }
+
+    /// `mesh` as it is drawn: a painted one's alpha is no opacity, and the
+    /// swell moves it about.
+    fn mesh<'a>(&self, mesh: Mesh<'a>, matrix: &Mat34) -> Mesh<'a> {
+        let mesh = if self.painted { mesh.as_opaque() } else { mesh };
+        match &self.swell {
+            Some(w) if mesh.joint_count() == 0 => swelling(mesh, w, matrix),
+            _ => mesh,
+        }
+    }
+}
+
+/// `mesh` with the sphere of all the places `waves` lift it to. Who reads a
+/// sphere takes it by the matrix's longest axis, so by that one the waves'
+/// height, the world's, comes to the mesh.
+fn swelling<'a>(mesh: Mesh<'a>, waves: &trino_core::water::WaveSet, matrix: &Mat34) -> Mesh<'a> {
+    let s = matrix.axis_scales_sq();
+    let longest = s.x.max(s.y).max(s.z).sqrt();
+    let height = waves.amp[0].abs() + waves.amp[1].abs();
+    mesh.reaching(height / longest.max(1e-6))
 }
 
 /// The lamps a draw's light set names: the frame's, or none where the draw
@@ -8734,19 +8789,15 @@ impl Renderer for PcRenderer {
             // A submesh the model does not have: nothing to draw.
             return;
         }
-        let mesh = if liquid.is_some_and(|l| l.painted) {
-            mesh.as_opaque()
-        } else {
-            mesh
-        };
         self.frame_stats.models += 1;
         // A liquid's texture is its mask, which `layers.wgsl` reads.
         let texture = match liquid {
-            Some(_) => Some(FILL_SPRITE),
+            Some(l) => Some(l.texture(&mesh)),
             None => mesh
                 .texture_for(params)
                 .filter(|t| self.sprites.contains_key(&t.0)),
         };
+        let mesh = liquid.map_or(mesh, |l| l.mesh(mesh, matrix));
         if let Some(t) = liquid.map(|l| l.mask).or(texture) {
             texture_budget(
                 TextureBudget {
@@ -8920,6 +8971,7 @@ impl Renderer for PcRenderer {
                     tris: (mesh.index_count / 3) as u32,
                     painted: false,
                     whole: false,
+                    swell: None,
                     offset: [0, 0],
                 });
                 return;
@@ -9005,6 +9057,9 @@ impl Renderer for PcRenderer {
         // The mesh's colors weigh the layers instead of tinting.
         let whole = liquid.is_some_and(|l| l.painted);
         let painted = whole || layers.is_some_and(|l| l.vertex_weights);
+        let swell = liquid
+            .and_then(|l| l.swell)
+            .filter(|_| mesh.joint_count() == 0);
         if native && trino_core::render3d::pc_offscreen(&ctx, &mesh, matrix) {
             // Wholly outside the view: nothing to draw on either path (a CPU
             // job would still transform every vertex to cull them).
@@ -9084,6 +9139,7 @@ impl Renderer for PcRenderer {
                 );
                 let inst = gpu_tnl::painted_instance(inst, painted);
                 let inst = gpu_tnl::whole_instance(inst, whole);
+                let inst = gpu_tnl::swelling_instance(inst, swell.is_some());
                 let inst = gpu_tnl::scrolled_instance(inst, offset);
                 let _pipes = pipes::scope(&self.pipe_entry);
                 let gpu = self.gpu.get_or_insert_with(|| {
@@ -9165,6 +9221,7 @@ impl Renderer for PcRenderer {
                 tris: (mesh.index_count / 3) as u32,
                 painted,
                 whole,
+                swell,
                 offset,
             });
             return;
@@ -9367,7 +9424,8 @@ impl Renderer for PcRenderer {
                     None => (i.params(params, palettes), None, false),
                 };
                 let whole = liquid.is_some_and(|l| l.painted);
-                let mesh = if whole { mesh.as_opaque() } else { mesh };
+                let own_colors = mesh;
+                let mesh = liquid.map_or(mesh, |l| l.mesh(mesh, &i.matrix));
                 let unlit = p.shading == trino_core::Shading::Unlit;
                 let reach = if per_pixel && !unlit && !self.locals.is_empty() {
                     lights::reach_mask(&mesh, &i.matrix, self.locals.as_slice())
@@ -9375,7 +9433,7 @@ impl Renderer for PcRenderer {
                     0
                 };
                 let texture = match liquid {
-                    Some(_) => Some(FILL_SPRITE),
+                    Some(l) => Some(l.texture(&own_colors)),
                     None => mesh
                         .texture_for(&p)
                         .filter(|t| self.sprites.contains_key(&t.0)),
@@ -9450,6 +9508,9 @@ impl Renderer for PcRenderer {
                     let inst =
                         gpu_tnl::instance(&ctx, &mesh, &i.matrix, &p, affine, detail, lit_draw);
                     let inst = gpu_tnl::whole_instance(inst, whole);
+                    let swells =
+                        mesh.joint_count() == 0 && liquid.is_some_and(|l| l.swell.is_some());
+                    let inst = gpu_tnl::swelling_instance(inst, swells);
                     let time = self.water_state.time;
                     let phase = match liquid {
                         Some(l) => self.layer_phases.liquid(p.layers, time, l.linear),
@@ -9560,6 +9621,7 @@ impl Renderer for PcRenderer {
                 tris: 2,
                 painted: false,
                 whole: false,
+                swell: None,
                 offset: [0, 0],
             });
             return;
@@ -9908,6 +9970,8 @@ fn unpad_rows(data: &[u8], size: (u32, u32), padded: u32) -> Vec<u8> {
 /// The texel `fill_rect` stretches (a handle no asset path hashes to in
 /// practice: fnv1a of a reserved name).
 const FILL_SPRITE: SpriteId = SpriteId::from_path("\0trino/fill");
+/// The same, treated as a masked texture is (`LiquidDraw::texture`).
+const TORN_SPRITE: SpriteId = SpriteId::from_path("\0trino/torn");
 
 /// The scissor a 2D draw is recorded under, moved with the draw (stereo's
 /// layer depth shifts 2D sideways).

@@ -146,6 +146,9 @@ const FLAG_DECAL: u32 = 128;
 /// A painted draw's alpha is no opacity ([`whole_instance`]).
 const FLAG_WHOLE: u32 = 1 << 30;
 
+/// The draw rides its liquid's swell ([`swelling_instance`]).
+const FLAG_SWELL: u32 = 1 << 31;
+
 /// What a per-pixel lit draw adds to its instance: the light set it reads
 /// (`lights::LightSets::index`, 0..29, or the linear tier's `Slot::set`,
 /// 0..20), the lights that reach it (one bit
@@ -316,6 +319,15 @@ pub fn painted_instance(mut inst: GpuInstance, painted: bool) -> GpuInstance {
 pub fn whole_instance(mut inst: GpuInstance, whole: bool) -> GpuInstance {
     if whole {
         inst.misc[2] |= FLAG_WHOLE;
+    }
+    inst
+}
+
+/// The copy of a liquid whose vertices ride its swell
+/// (`trino_core::Liquid::lift`).
+pub fn swelling_instance(mut inst: GpuInstance, swells: bool) -> GpuInstance {
+    if swells {
+        inst.misc[2] |= FLAG_SWELL;
     }
     inst
 }

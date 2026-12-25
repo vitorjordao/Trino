@@ -1169,6 +1169,28 @@ impl<'a> Mesh<'a> {
         same.then_some(Mesh { colors, ..self })
     }
 
+    /// This mesh with its vertices at `positions` (three little-endian `f32`
+    /// each, as the blob has them), none farther than `reach` from its own.
+    /// `None` when they are not one per vertex.
+    pub fn with_positions<'b>(self, positions: &'b [[u8; 12]], reach: f32) -> Option<Mesh<'b>>
+    where
+        'a: 'b,
+    {
+        (positions.len() == self.positions.len()).then_some(Mesh {
+            positions,
+            ..self.reaching(reach)
+        })
+    }
+
+    /// This mesh with a bounding sphere `by` larger: what draws it moves its
+    /// vertices up to that far.
+    pub fn reaching(self, by: f32) -> Mesh<'a> {
+        Mesh {
+            bounds: self.bounds.map(|(c, r)| (c, r + by)),
+            ..self
+        }
+    }
+
     /// This mesh drawn as if its vertices were opaque: a painted liquid's
     /// alpha ([`crate::LiquidVertex::cut`]) is no opacity.
     pub fn as_opaque(self) -> Mesh<'a> {

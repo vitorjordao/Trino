@@ -12,8 +12,8 @@
 //!   streaks' and 3 says where streaks show. 2 and 3 are not read without
 //!   streaks.
 //! - **The vertex color, when [`Liquid::painted`]**, has fixed meanings too
-//!   ([`LiquidVertex`]): R = foam (a wall, the foot of a fall), G =
-//!   turbulence, B = speed (128 = the liquid's own), A = where the piece ends
+//!   ([`LiquidVertex`]): R = foam (a wall, the foot of a fall), which also
+//!   holds the swell still, G = turbulence, B = speed (128 = the liquid's own), A = where the piece ends
 //!   (255 = whole, falling to 0 = gone, with a torn edge between).
 //!
 //! **A draw names its liquid by a [`LayersId`]** in
@@ -367,7 +367,8 @@ pub struct Liquid {
 /// What the vertices of a [`painted`](Liquid::painted) piece say at a point.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct LiquidVertex {
-    /// R: how close to a foamy border, 0..=1.
+    /// R: how close to a foamy border, 0..=1. The swell fades with it, down
+    /// to none at 1 ([`Liquid::lift`]).
     pub foam: f32,
     /// G: how turbulent, 0..=1.
     pub churn: f32,
@@ -933,6 +934,22 @@ impl Liquid {
             phase: [phase(a), phase(b)],
             amp: [a.height, b.height],
         }
+    }
+
+    /// How far up `waves` move the vertex at world `p` whose unit normal is
+    /// `n` and whose paint is `v` ([`LiquidVertex::PLAIN`] unpainted): what
+    /// lies flat rides the swell, a fall hangs still, and so does a foamy
+    /// border, which would slide up and down the wall it touches. The normal
+    /// stays: the bands of color are the picture, not the shape's shading.
+    pub fn lift(waves: &WaveSet, p: Vec3, n: Vec3, v: &LiquidVertex) -> f32 {
+        waves.sample(p.x, p.z).0 * flatness(n) * (1.0 - v.foam)
+    }
+
+    /// May a [`painted`](Self::painted) piece lose pixels at its border?
+    /// `whole`: every vertex says 1 ([`LiquidVertex::cut`]).
+    pub fn tears(&self, whole: bool) -> bool {
+        // The reads take away half the sum at most, and 1 leaves half.
+        self.painted && (!whole || self.tear[0] + self.tear[1] > 1.0)
     }
 
     /// The draw's gloss where the foam is `m.foam`: foam is matte.

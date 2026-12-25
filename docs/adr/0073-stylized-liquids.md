@@ -132,6 +132,57 @@ at most 2/255 off, 0.3 on average.
 
 The PC's console profiles hand out no liquid, so they show what the consoles draw.
 
+### 7. A torn border is cut per pixel, and a swell moves vertices
+
+**The border.** With `painted`, the vertex alpha says where the piece ends (255 whole, 0 gone) and
+`tear` lets the streaks and the body fray it: a pixel goes where `alpha + (streaks − ½) · tear.0 +
+(body − ½) · tear.1` falls below ½. A piece that can lose pixels draws as one with a masked texture
+does (`SpriteAlpha::Cutout`): on the GPU path by the pipelines that discard, so it is opaque and
+writes depth where it is, and on the CPU path among the blended triangles. One that cannot, because
+its alphas are all 255 and `tear` adds up to 1 at most, keeps the plain pipelines and their early
+depth test. A translucent liquid is torn too, among the translucent draws.
+
+**The swell.** The liquid's two waves (§3) lift a vertex by its place in the world, on the clock of
+`set_water`. What lies flat rides them; a fall hangs still, fading between 0 and 60° of slope. So does
+a painted border, by `1 − foam` (vertex red): where the piece touches a wall, an edge that slid up and
+down would open a gap at the trough and cut into the wall at the crest. It moves vertices, so
+a piece needs a few per crest. The normal stays: the bands are the picture. The vertex stage does it
+for the instances that ask, by a bit of their flags; the CPU path lifts a copy of the positions. The
+bounding sphere grows by the wave, so a crest is neither culled (on the CPU path) nor missed by a
+lamp because its trough is.
+
+Shadows are cast by the piece at rest and whole, in both cases: the shadow map's pass has neither the
+mask nor the waves. A skinned mesh does not swell. On the CPU path a torn piece is drawn with the
+blended triangles, so under the base light it takes no shadow of the sun either.
+
+Under `Shading::Flat` the two paths differ on a swell: the CPU path takes the face's normal from the
+lifted vertices and the GPU path from the piece at rest, so the face tilts with the wave on one and not
+on the other. The gap grows with the wave: 2 to 3/255 on average at 3 cm of height, 7 to 16 at 20 cm.
+
+### What it costs
+
+300 pieces of 43 × 31 vertices (399,900) in one frame at 1920 × 1080, the High preset, GPU T&L, on a
+desktop GPU (RX 7800 XT). The CPU's column is the whole frame's submission, on a machine that was
+busy with other work: it varied by half a millisecond between runs.
+
+| | CPU, ms | GPU, ms |
+|---|---|---|
+| Plain models | 0.4 to 0.9 | 0.64 |
+| The same, before there were liquids | 0.4 to 0.7 | 0.64 |
+| Liquids | 0.4 to 0.9 | 0.74 |
+| Liquids that swell | 0.5 to 0.9 | 0.75 |
+| Plain models, linear light and four lamps | 0.5 to 0.9 | 0.73 |
+| The same, before there were liquids | 0.9 | 0.73 |
+| Liquids, linear light and four lamps | 0.7 to 0.9 | 0.81 |
+| The same, torn and swelling | 0.7 to 1.0 | 0.80 |
+
+Under linear light a plain draw first cost 0.83 ms: the painted alpha was the 25th number to cross
+from the vertices to the pixels, and opened a seventh vector for every draw. The gloss and the detail
+layer's scale, a byte each, now share one number, and it is back at six.
+
+An integrated GPU was not measured. The bench is
+`crates/platform-pc/tests/liquid.rs::bench_300_pieces_of_400_thousand_vertices`.
+
 ## Consequences
 
 - The consoles, and every draw without a liquid, are as they were.

@@ -576,3 +576,53 @@ fn a_stopped_liquid_has_a_still_clock() {
     let LiquidClock { base, .. } = c;
     near2(base[1], [0.25, 0.5]);
 }
+
+#[test]
+fn the_swell_rides_flat_ground_and_leaves_a_wall() {
+    let l = Liquid {
+        swell_height: 0.2,
+        swell_frequency: 0.5,
+        ..Liquid::DEFAULT
+    };
+    assert!(Liquid::DEFAULT.swell(3.0).is_flat());
+    // At time 0 the waves are sines of the place: the first along x, half a
+    // crest per unit, the second 0.45 as high, 1.7 times as many, 70 degrees
+    // off. At x = 1/2 the first is at its quarter turn: 0.2; the second at
+    // 0.85 * 0.5 * cos 70 = 0.14535 turns: 0.09 * sin(52.33 deg) = 0.0712.
+    let waves = l.swell(0.0);
+    let p = Vec3::new(0.5, 7.0, 0.0);
+    let up = Vec3::new(0.0, 1.0, 0.0);
+    let h = Liquid::lift(&waves, p, up);
+    assert!((h - 0.2712).abs() < 2e-3, "{h}");
+    // The height of the place does not matter, its slope does: 45 degrees
+    // rides 0.414 of it, 60 and a wall nothing.
+    let s = 0.5f32.sqrt();
+    let slope = Liquid::lift(&waves, p, Vec3::new(s, s, 0.0));
+    assert!((slope - h * 0.4142).abs() < 1e-3, "{slope}");
+    for n in [
+        Vec3::new(0.8661, 0.4999, 0.0),
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(0.0, -1.0, 0.0),
+    ] {
+        assert_eq!(Liquid::lift(&waves, p, n), 0.0, "{n:?}");
+    }
+}
+
+#[test]
+fn only_what_can_lose_pixels_tears() {
+    let l = |painted, tear| Liquid {
+        painted,
+        tear,
+        ..Liquid::DEFAULT
+    };
+    // (Paint that says less than whole, all whole.)
+    let tears = |l: Liquid| (l.tears(false), l.tears(true));
+    assert_eq!(tears(l(false, [2.0, 2.0])), (false, false), "unpainted");
+    assert_eq!(tears(l(true, [0.0, 0.0])), (true, false));
+    assert_eq!(tears(l(true, [0.5, 0.5])), (true, false));
+    assert_eq!(tears(l(true, [0.7, 0.5])), (true, true));
+    // What it says is what the mix does: the darkest reads take the most.
+    let dark = [Texel::new(0.0, 0.0, 0.0, 1.0); 4];
+    let keep = |tear| l(true, tear).mix(&dark, &LiquidVertex::PLAIN).keep;
+    assert!(keep([0.5, 0.5]) >= 0.0 && keep([0.7, 0.5]) < 0.0);
+}

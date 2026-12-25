@@ -387,7 +387,10 @@ optional and a misspelt one is an error. The mask tiles and holds data: R thin v
 relief around 0.5, B long streaks along u. `repeat` is per unit of UV (or of world, with `plane:
 Ground`), so UVs in meters make it repeats per meter. `painted: true` reads the vertex color as
 foam, turbulence, speed (128 = 1) and cut: the consoles, which draw the mean color, then need a mesh
-with its own colors.
+with its own colors. For the end of a fall, bring the vertex alpha down to 0 over the last part and
+set `tear: (0.9, 0.35)`: the streaks fray it, pixel by pixel. `swell_height` and `swell_frequency`
+move vertices, so give a pool a few per crest; shadows are cast by the piece at rest, whole. The
+game calls `set_water(time, &[])` every frame, or the liquid stands still.
 
 **Water** (ADR 0015): add `water: Some((flow_speed: (0.0, -0.3), detail_flow: (0.04, -0.55),
 wave_amplitude: 0.04, wave_frequency: 0.55, ripple_responsiveness: 1.0))` (every field

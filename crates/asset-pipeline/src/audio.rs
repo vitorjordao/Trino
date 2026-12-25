@@ -776,6 +776,12 @@ pub const PC_STREAM_BYTES: usize = 384 * 1024;
 /// What a stereo stream holds on top of it: the second channel's half of
 /// the ring and of the decoder's state (508 kB in all).
 pub const PC_STREAM_STEREO_BYTES: usize = 160 * 1024;
+
+/// Bytes a decoded sample stays in memory as: 16 bits in the PC's mixer
+/// (ADR 0077), f32 in a browser's `AudioBuffer`.
+pub fn decoded_bytes(platform: Platform) -> usize {
+    if platform == Platform::Pc { 2 } else { 4 }
+}
 /// The 3DS streams through three wave buffers of [`N3DS_CHUNK_FRAMES`].
 pub const N3DS_STREAM_BUFFERS: usize = 3;
 /// RDRAM an open `wav64` holds (its header and state; the samples stay on
@@ -801,8 +807,8 @@ pub struct Footprint {
 }
 
 impl Encoded {
-    /// The PC and the Web decode a sound that loads whole to f32 at the
-    /// device rate ([`OUTPUT_RATE`]) and keep a stream's encoded file plus a
+    /// The PC and the Web decode a sound that loads whole at the device rate
+    /// ([`OUTPUT_RATE`], [`decoded_bytes`] a sample) and keep a stream's encoded file plus a
     /// ring; the 3DS keeps a whole `T3AU`'s data in linear memory and three
     /// chunks of a stream; every N64 wav64 plays from the cartridge.
     pub fn footprint(&self) -> Footprint {
@@ -814,7 +820,9 @@ impl Encoded {
                 PC_STREAM_BYTES + (self.channels - 1) * PC_STREAM_STEREO_BYTES,
             ),
             Platform::Pc | Platform::Web => (
-                self.frames * OUTPUT_RATE as usize / self.rate.max(1) as usize * 4 * self.channels,
+                self.frames * OUTPUT_RATE as usize / self.rate.max(1) as usize
+                    * decoded_bytes(self.platform)
+                    * self.channels,
                 0,
             ),
             Platform::N3ds if stream => {

@@ -2,15 +2,18 @@
 //! memory (`OfflineAudioContext`) and read back sample by sample: what the
 //! browser self-test's `stereo music` step runs (issue #197, ADR 0074). It
 //! uses the nodes a playing track uses ([`Place`]), so a swapped or summed
-//! side fails in every browser without a loudspeaker.
+//! side fails in every browser without a loudspeaker; then the backend itself
+//! over such a context ([`backend`]), for the sample its starts fall on.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use wasm_bindgen::JsCast;
-use web_sys::{AudioBuffer, BaseAudioContext, OfflineAudioContext};
+use web_sys::{AudioBuffer, AudioParam, BaseAudioContext, OfflineAudioContext};
 
-use crate::audio::{Place, audio_buffer};
+use trino_core::{Audio, Bus, MusicId, SoundBlob, SoundCodec, SoundId, SoundParams};
+
+use crate::audio::{Level, Place, WebAudio, audio_buffer};
 use crate::sound::{STEREO_CENTER, balance};
 
 const FRAMES: usize = 512;
@@ -82,7 +85,97 @@ async fn run() -> Result<(), String> {
             ));
         }
     }
+    levels().await?;
+    backend().await
+}
+
+/// A music level's changes ahead of time (ADR 0076), each on a gain that is
+/// still ramping, against the curve they should draw.
+async fn levels() -> Result<(), String> {
+    type Case = (&'static str, fn(&AudioParam), fn(usize) -> f32);
+    // Every case starts with a ramp from 0 to 1 over 400 samples.
+    fn ramp(g: &AudioParam) -> Level {
+        Level::flat(0.0).ramp(Some(g), 0.0, 1.0, 400.0 / RATE as f64)
+    }
+    const T: f64 = 200.0 / RATE as f64;
+    let cases: [Case; 4] = [
+        (
+            "cut",
+            |g| {
+                ramp(g).ramp(Some(g), T, 0.0, 0.0);
+            },
+            |i| if i < 200 { i as f32 / 400.0 } else { 0.0 },
+        ),
+        (
+            "fade",
+            |g| {
+                ramp(g).ramp(Some(g), T, 0.0, T);
+            },
+            |i| match i {
+                0..200 => i as f32 / 400.0,
+                200..400 => 0.5 - (i - 200) as f32 / 400.0,
+                _ => 0.0,
+            },
+        ),
+        (
+            "called off",
+            |g| {
+                let was = ramp(g);
+                was.ramp(Some(g), T, 0.0, 0.0);
+                was.restore(Some(g), T / 2.0);
+            },
+            |i| (i as f32 / 400.0).min(1.0),
+        ),
+        (
+            "called off before it began",
+            |g| {
+                let was = Level::flat(0.5).ramp(Some(g), T, 1.0, T);
+                was.ramp(Some(g), 1.5 * T, 0.0, 0.0);
+                was.restore(Some(g), T / 2.0);
+            },
+            |i| 0.5 + (i.clamp(200, 400) - 200) as f32 / 400.0,
+        ),
+    ];
+    for (name, set, want) in cases {
+        let js = |e: wasm_bindgen::JsValue| format!("{e:?}");
+        let ctx = OfflineAudioContext::new_with_number_of_channels_and_length_and_sample_rate(
+            1,
+            FRAMES as u32,
+            RATE as f32,
+        )
+        .map_err(js)?;
+        let base: &BaseAudioContext = &ctx;
+        let buf = audio_buffer(base, RATE, 1, &[1.0; FRAMES]).ok_or("no audio buffer")?;
+        let source = base.create_buffer_source().map_err(js)?;
+        source.set_buffer(Some(&buf));
+        let gain = base.create_gain().map_err(js)?;
+        gain.gain().set_value(want(0));
+        set(&gain.gain());
+        source.connect_with_audio_node(&gain).map_err(js)?;
+        gain.connect_with_audio_node(&base.destination())
+            .map_err(js)?;
+        source.start().map_err(js)?;
+        let got = rendered(&ctx).await?.get_channel_data(0).map_err(js)?;
+        // The sample of a change itself may fall on either side of it.
+        for (i, g) in got.iter().enumerate().filter(|(i, _)| i % 100 != 0) {
+            if (g - want(i)).abs() > 1e-3 {
+                return Err(format!(
+                    "a level's {name}, sample {i}: {g}, not {}",
+                    want(i)
+                ));
+            }
+        }
+    }
     Ok(())
+}
+
+async fn rendered(ctx: &OfflineAudioContext) -> Result<AudioBuffer, String> {
+    let js = |e: wasm_bindgen::JsValue| format!("{e:?}");
+    let promise = ctx.start_rendering().map_err(js)?;
+    Ok(wasm_bindgen_futures::JsFuture::from(promise)
+        .await
+        .map_err(js)?
+        .unchecked_into())
 }
 
 /// What `samples` sound like at `pan`: (left, right).
@@ -105,13 +198,180 @@ async fn render(
     let _place = Place::new(base, &source, &base.destination(), channels, pan)
         .ok_or("the graph was refused")?;
     source.start().map_err(js)?;
-    let promise = ctx.start_rendering().map_err(js)?;
-    let done: AudioBuffer = wasm_bindgen_futures::JsFuture::from(promise)
-        .await
-        .map_err(js)?
-        .unchecked_into();
+    let done = rendered(&ctx).await?;
     Ok((
         done.get_channel_data(0).map_err(js)?,
         done.get_channel_data(1).map_err(js)?,
     ))
+}
+
+const K: f32 = STEREO_CENTER;
+/// Three constant tracks: what sounds says which play.
+const TRACKS: [f32; 3] = [0.5, 0.25, 0.125];
+const SOFT: usize = 4_800;
+
+/// `samples` as a streamed PCM blob, which opens a decoder per playback.
+fn streamed(samples: &[f32]) -> Vec<u8> {
+    let payload: Vec<u8> = samples
+        .iter()
+        .flat_map(|s| ((s * 32_768.0) as i16).to_le_bytes())
+        .collect();
+    let blob = SoundBlob {
+        codec: SoundCodec::Pcm16,
+        bus: Bus::Music,
+        looped: true,
+        stream: true,
+        channels: 1,
+        sample_rate: RATE,
+        frames: samples.len() as u32,
+        payload: &payload,
+    };
+    [&blob.header()[..], &payload].concat()
+}
+
+/// What the backend plays over an offline context after `set`, whose calls
+/// all come at its clock's 0: the left side's first `2 * SOFT` samples.
+async fn played(set: impl FnOnce(&mut WebAudio) -> Result<(), String>) -> Result<Vec<f32>, String> {
+    let js = |e: wasm_bindgen::JsValue| format!("{e:?}");
+    let ctx = OfflineAudioContext::new_with_number_of_channels_and_length_and_sample_rate(
+        2,
+        2 * SOFT as u32,
+        RATE as f32,
+    )
+    .map_err(js)?;
+    // The backend calls only what every context has.
+    let mut a = WebAudio::over(Some(ctx.clone().unchecked_into()));
+    for (i, v) in TRACKS.iter().enumerate() {
+        a.upload_music(MusicId(i as u32), RATE, &[*v; SOFT]);
+    }
+    a.upload_music_blob(MusicId(9), &streamed(&[TRACKS[1]; SOFT]))?;
+    let rise: Vec<f32> = (0..SOFT).map(|i| i as f32 / SOFT as f32).collect();
+    a.upload_sound(SoundId(1), RATE, &rise);
+    set(&mut a)?;
+    let got = rendered(&ctx).await?.get_channel_data(0).map_err(js)?;
+    // Until here: its nodes and their callbacks are the backend's.
+    drop(a);
+    Ok(got)
+}
+
+/// `got` against `want` a sample at a time, but for the sample on either side
+/// of each of `edges`, where a time in seconds may round.
+fn hold(
+    what: &str,
+    got: &[f32],
+    edges: &[usize],
+    want: impl Fn(usize) -> f32,
+) -> Result<(), String> {
+    for (i, g) in got.iter().enumerate() {
+        if !edges.iter().any(|e| e.abs_diff(i) <= 1) && (g - want(i)).abs() > 1e-3 {
+            return Err(format!("{what}, sample {i}: {g}, not {}", want(i)));
+        }
+    }
+    Ok(())
+}
+
+/// The backend's own starts, ramps, pauses and moved voices (ADR 0075 and
+/// 0076), by the sample they fall on.
+async fn backend() -> Result<(), String> {
+    let [a, b, c] = [MusicId(0), MusicId(1), MusicId(2)];
+    let stream = MusicId(9);
+    let at = |i: usize| i as f64 / RATE as f64;
+    // What starts now starts 30 ms ahead.
+    let soon = 1_440;
+
+    // Layers in memory and streamed start on one sample, a time that passed
+    // or comes too soon included.
+    for (time, start) in [
+        (-1.0, soon),
+        (f64::NAN, soon),
+        (0.0, soon),
+        (at(480), soon),
+        (at(1_400), soon),
+        (at(2_400), 2_400),
+    ] {
+        let got = played(|w| {
+            w.schedule_music_layers(&[a, stream, c], true, time);
+            w.set_music_layer(1, 1.0, 0);
+            w.set_music_layer(2, 1.0, 0);
+            Ok(())
+        })
+        .await?;
+        hold(&format!("layers at {time}"), &got, &[start], |i| {
+            if i < start { 0.0 } else { K * 0.875 }
+        })?;
+    }
+
+    // A layer brought in while its set waits ramps from the set's start.
+    let got = played(|w| {
+        w.schedule_music_layers(&[a, b], true, at(2_400));
+        w.set_music_layer(1, 1.0, 50);
+        Ok(())
+    })
+    .await?;
+    hold("a waiting layer's ramp", &got, &[2_400], |i| match i {
+        0..2_400 => 0.0,
+        _ => K * (0.5 + 0.25 * ((i - 2_400) as f32 / 2_400.0).min(1.0)),
+    })?;
+
+    // A voice goes where it is sent, and no infinite place stops it.
+    let got = played(|w| {
+        let v = w
+            .play_voice(SoundId(1), &SoundParams::DEFAULT, true)
+            .ok_or("no voice")?;
+        if !w.set_voice_position(v, at(SOFT / 2)) {
+            return Err("a voice's position was refused".into());
+        }
+        for s in [f64::INFINITY, f64::NEG_INFINITY] {
+            if w.set_voice_position(v, s) || !w.voice_playing(v) {
+                return Err(format!("a voice was sent to {s}"));
+            }
+        }
+        Ok(())
+    })
+    .await?;
+    let wraps = [0, SOFT / 2, SOFT / 2 + SOFT];
+    hold("a voice sent on", &got, &wraps, |i| {
+        K * ((i + SOFT / 2) % SOFT) as f32 / SOFT as f32
+    })?;
+
+    // Held music comes back from a change called off, and plays to one that
+    // isn't, whether the change or the pause came first.
+    for (bus, first, cancel) in [
+        (false, false, true),
+        (false, true, true),
+        (false, false, false),
+        (false, true, false),
+        (true, false, true),
+        (true, false, false),
+    ] {
+        let got = played(|w| {
+            w.play_music(a, true);
+            if first {
+                w.schedule_music_layers(&[b], true, at(4_000));
+            }
+            if bus {
+                w.pause_bus(Bus::Music);
+            } else {
+                w.pause_music();
+            }
+            w.schedule_music_layers(&[c], true, at(3_000));
+            if cancel {
+                w.cancel_music_change();
+            }
+            if bus {
+                w.resume_bus(Bus::Music);
+            } else {
+                w.resume_music();
+            }
+            Ok(())
+        })
+        .await?;
+        let what = format!("held music (bus {bus}, first {first}, called off {cancel})");
+        hold(&what, &got, &[soon, 3_000], |i| match i {
+            _ if i < soon => 0.0,
+            _ if cancel || i < 3_000 => K * TRACKS[0],
+            _ => K * TRACKS[2],
+        })?;
+    }
+    Ok(())
 }

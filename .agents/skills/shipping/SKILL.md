@@ -54,9 +54,10 @@ cargo xtask package 3ds --cia [--selftest] --project <dir>
 - **Path remapping and platform-only assets (issue #283):** `package pc` and `build web
   --release` pass `--remap-path-prefix` (home, cargo, rustup, sysroot, `CARGO_TARGET_DIR`,
   engine, project) via Cargo `--config` (`target."cfg(not(any()))".rustflags=[...]`, or
-  `build.rustflags=[...]` when only `[build]` is active, or `CARGO_ENCODED_RUSTFLAGS`
-  when `RUSTFLAGS`/`CARGO_ENCODED_RUSTFLAGS` is in the environment), then audit the
-  compiled binary with `remap::audit_binary_paths`. `package pc` bakes with
+  `build.rustflags=[...]` when only array `[build]` is active, or `CARGO_ENCODED_RUSTFLAGS`
+  when `RUSTFLAGS`/`CARGO_ENCODED_RUSTFLAGS` or string `[build] rustflags = "..."` is
+  active), then audit the compiled binary with `remap::audit_binary_paths` (path-boundary
+  matched, and disk-verified for single-component roots like `/src` or `/trino`). `package pc` bakes with
   `BakeOptions::for_pc_package` (no `.3ds.sprite`, `.graded.model`, `n64_format`, or
   duplicate loose copies of grouped assets for the default `native` profile) and audits
   both PC and Web packages. Proven by `xtask/src/package/remap.rs` (34-case Cargo

@@ -357,10 +357,11 @@ jobs:
         run: npm ci && npx playwright install --with-deps chromium firefox webkit
       - name: Build (wasm, release)
         run: cargo xtask build web --release
-      # Verify release `trino.wasm` and PC package path remapping with wasm32
-      # required (issue #283: the Test job skips the wasm half without wasm32).
-      - name: Package & release wasm path-remap tests
-        run: cargo test -p xtask --test package_contents
+      # Verify release `trino.wasm` path remapping with wasm32 required
+      # (issue #283: the Test job skips the wasm half without wasm32, and runs
+      # the castle64 PC GPU test where Mesa Vulkan is installed).
+      - name: Release wasm path-remap test
+        run: cargo test -p xtask --test package_contents -- packaged_pc_binary_and_release_wasm
         env:
           TRINO_REQUIRE_WASM32: "1"
       # TRINO_TEST_PASS, the KTX2 transcode, saves across a reload, audio

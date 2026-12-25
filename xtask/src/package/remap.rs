@@ -15,10 +15,11 @@
 //!   `target."cfg(not(any()))".rustflags=[...]` (which Cargo merges alongside
 //!   every `[target.<triple>]`, `[target.'cfg(...)']`, `include`, legacy
 //!   `.cargo/config` and `CARGO_TARGET_<T>_RUSTFLAGS`, in Cargo's exact order),
-//!   or `build.rustflags=[...]` when only `[build] rustflags` /
-//!   `CARGO_BUILD_RUSTFLAGS` is active. If an unmergeable string
-//!   `[build] rustflags = "..."` would conflict, [`apply`] stops with an
-//!   actionable error instead of dropping flags.
+//!   or `build.rustflags=[...]` when only array `[build] rustflags` /
+//!   `CARGO_BUILD_RUSTFLAGS` is active. When `[build] rustflags = "..."` is
+//!   configured as a string (and no active `target.*` table overrides it), its
+//!   whitespace-split tokens are combined with `CARGO_BUILD_RUSTFLAGS` and the
+//!   remap flags via `CARGO_ENCODED_RUSTFLAGS`.
 //!
 //! After compilation, [`audit_binary_paths`] scans the produced executable or
 //! `trino.wasm` for build-machine paths and fails with the one-line
@@ -129,10 +130,12 @@ pub(crate) fn plan_mode(
     // 3. No `RUSTFLAGS` / `CARGO_ENCODED_RUSTFLAGS` in env: let Cargo merge
     //    config files itself via `--config`. Only inspect config files to see
     //    whether `[build] rustflags` is the active source (so our `--config`
-    //    does not shadow it) or whether a string table would clash.
+    //    does not shadow it) or whether a string `[build] rustflags = "..."`
+    //    must be combined via `CARGO_ENCODED_RUSTFLAGS`.
     let files = cargo_config_files(cwd, env);
-    let mut has_build_nonempty = false;
-    let mut build_string_file: Option<PathBuf> = None;
+    let mut build_is_string = false;
+    let mut build_string_flags: Vec<String> = Vec::new();
+    let mut build_array_nonempty = false;
     let mut remap_cfg_string_file: Option<PathBuf> = None;
     let mut target_entries: Vec<(String, bool)> = Vec::new(); // (spec, non_empty)
 
@@ -145,12 +148,14 @@ pub(crate) fn plan_mode(
         };
         if let Some(rf) = doc.get("build").and_then(|b| b.get("rustflags")) {
             match rf {
-                toml::Value::String(s) if s.split_whitespace().next().is_some() => {
-                    has_build_nonempty = true;
-                    build_string_file = Some(file.clone());
+                toml::Value::String(s) => {
+                    // In Cargo, a closer string `[build] rustflags` replaces
+                    // any lower-precedence string value (including empty `""`).
+                    build_is_string = true;
+                    build_string_flags = s.split_whitespace().map(String::from).collect();
                 }
                 toml::Value::Array(arr) if !arr.is_empty() => {
-                    has_build_nonempty = true;
+                    build_array_nonempty = true;
                 }
                 _ => {}
             }
@@ -186,11 +191,19 @@ pub(crate) fn plan_mode(
     );
     let has_target_env =
         env(&target_env).is_some_and(|v| v.to_string_lossy().split_whitespace().next().is_some());
-    let has_build_env = env("CARGO_BUILD_RUSTFLAGS")
-        .is_some_and(|v| v.to_string_lossy().split_whitespace().next().is_some());
-    if has_build_env {
-        has_build_nonempty = true;
-    }
+    let build_env_flags: Vec<String> = env("CARGO_BUILD_RUSTFLAGS")
+        .map(|v| {
+            v.to_string_lossy()
+                .split_whitespace()
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default();
+    let has_build_nonempty = if build_is_string {
+        !build_string_flags.is_empty() || !build_env_flags.is_empty()
+    } else {
+        build_array_nonempty || !build_env_flags.is_empty()
+    };
 
     // Check if any active target-specific rustflags overrides `[build] rustflags`.
     let has_active_target = if has_target_env {
@@ -212,12 +225,11 @@ pub(crate) fn plan_mode(
     };
 
     if has_build_nonempty && !has_active_target {
-        if let Some(file) = build_string_file {
-            return Err(format!(
-                "{}: `[build] rustflags` is a string, so Cargo cannot merge `--remap-path-prefix` \
-                 into it without dropping your flags; write `rustflags = [...]` as an array instead",
-                file.display()
-            ));
+        if build_is_string && !build_array_nonempty {
+            let mut flags = build_string_flags;
+            flags.extend(build_env_flags);
+            flags.extend(remap_flags.iter().cloned());
+            return Ok(RustflagsMode::EncodedEnv(encode(&flags)));
         }
         return Ok(RustflagsMode::CargoConfig(format!(
             "build.rustflags={}",
@@ -424,13 +436,26 @@ pub(crate) fn audit_binary_paths_with(
     target_dir: Option<&Path>,
     env: &dyn Fn(&str) -> Option<OsString>,
 ) -> Result<(), String> {
+    audit_binary_paths_impl(binary, project_root, engine_root, target_dir, env, &|p| {
+        p.exists()
+    })
+}
+
+fn audit_binary_paths_impl(
+    binary: &Path,
+    project_root: &Path,
+    engine_root: &Path,
+    target_dir: Option<&Path>,
+    env: &dyn Fn(&str) -> Option<OsString>,
+    path_exists: &dyn Fn(&Path) -> bool,
+) -> Result<(), String> {
     let bytes = std::fs::read(binary).map_err(|e| format!("{}: {e}", binary.display()))?;
     let mut needles: BTreeMap<String, &'static str> = BTreeMap::new();
     let mut add = |raw: &str, label: &'static str| {
         let Some(norm) = normalize_prefix(raw) else {
             return;
         };
-        if norm.len() >= 4 {
+        if norm.len() >= 2 {
             needles.entry(norm.clone()).or_insert(label);
             if norm.contains('\\') {
                 let fwd = norm.replace('\\', "/");
@@ -439,7 +464,7 @@ pub(crate) fn audit_binary_paths_with(
         }
         if let Ok(canon) = std::fs::canonicalize(&norm)
             && let Some(canon) = normalize_prefix(&canon.to_string_lossy())
-            && canon.len() >= 4
+            && canon.len() >= 2
         {
             needles.entry(canon.clone()).or_insert(label);
             if canon.contains('\\') {
@@ -476,8 +501,7 @@ pub(crate) fn audit_binary_paths_with(
 
     let mut leaked = Vec::new();
     for (needle, label) in &needles {
-        let b = needle.as_bytes();
-        if bytes.windows(b.len()).any(|w| w == b) {
+        if binary_leaks_path(&bytes, needle, path_exists) {
             leaked.push(format!("  - {label}: `{needle}`"));
         }
     }
@@ -494,6 +518,141 @@ pub(crate) fn audit_binary_paths_with(
         binary.display(),
         leaked.join("\n")
     ))
+}
+
+/// Characters that continue a path before a prefix (so `/rustc/.../src/...`
+/// is not mistaken for a root path `/src`).
+fn is_path_prefix_char(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'/' | b'\\' | b'.' | b'-' | b'_')
+}
+
+/// Characters that continue a single path component after a prefix (so
+/// `/gamepad.rs` is not mistaken for `/game`, nor `/home/alice` for `/home/a`).
+fn is_path_component_cont(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')
+}
+
+/// Whether `norm` is a single-component root such as `/src`, `/game`,
+/// `/trino`, `/root`, or `C:\src`.
+fn is_single_component_root(norm: &str) -> bool {
+    let rest = if let Some(r) = norm.strip_prefix('/') {
+        r
+    } else {
+        let bytes = norm.as_bytes();
+        if bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'/' | b'\\')
+        {
+            &norm[3..]
+        } else {
+            return false;
+        }
+    };
+    !rest.is_empty() && !rest.contains(['/', '\\'])
+}
+
+/// Check whether `bytes` contains `needle` at genuine path boundaries.
+/// For single-component roots (e.g. `/src`, `/work`, `/game`, `/trino`),
+/// also require that a subpath follows and actually exists on disk so game
+/// data or unrelated strings cannot cause false positives.
+fn binary_leaks_path(bytes: &[u8], needle: &str, path_exists: &dyn Fn(&Path) -> bool) -> bool {
+    let b = needle.as_bytes();
+    if b.is_empty() || bytes.len() < b.len() {
+        return false;
+    }
+    let single = is_single_component_root(needle);
+    let mut start = 0;
+    while start + b.len() <= bytes.len() {
+        let Some(rel) = bytes[start..].windows(b.len()).position(|w| w == b) else {
+            break;
+        };
+        let pos = start + rel;
+        let end = pos + b.len();
+        start = pos + 1;
+
+        if pos > 0 && is_path_prefix_char(bytes[pos - 1]) {
+            continue;
+        }
+        if end < bytes.len() && is_path_component_cont(bytes[end]) {
+            continue;
+        }
+        if !single {
+            return true;
+        }
+        // Single-component root: must be followed by a separator and a
+        // subpath that actually exists on disk.
+        if end >= bytes.len() || !matches!(bytes[end], b'/' | b'\\') {
+            continue;
+        }
+        if cited_subpath_exists(bytes, pos, needle.len(), path_exists) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Extract the candidate path starting at `pos` (known to start with a
+/// `root_len`-byte single-component root + separator) and check whether the
+/// cited file or directory actually exists on disk.
+fn cited_subpath_exists(
+    bytes: &[u8],
+    pos: usize,
+    root_len: usize,
+    path_exists: &dyn Fn(&Path) -> bool,
+) -> bool {
+    let mut stop = pos + root_len + 1;
+    while stop < bytes.len() {
+        let ch = bytes[stop];
+        if !(0x20..0x7f).contains(&ch)
+            || matches!(
+                ch,
+                b'"' | b'\''
+                    | b'<'
+                    | b'>'
+                    | b'|'
+                    | b'*'
+                    | b'?'
+                    | b','
+                    | b';'
+                    | b'('
+                    | b')'
+                    | b'['
+                    | b']'
+                    | b'{'
+                    | b'}'
+            )
+            || (ch == b':' && stop > pos + 2)
+        {
+            break;
+        }
+        stop += 1;
+    }
+    let Ok(span) = std::str::from_utf8(&bytes[pos..stop]) else {
+        return false;
+    };
+    let mut cand = span.trim_end_matches([' ', '\t']);
+    loop {
+        let trimmed = cand.trim_end_matches(['/', '\\']);
+        if trimmed.len() <= root_len {
+            return false;
+        }
+        if path_exists(Path::new(trimmed)) {
+            return true;
+        }
+        if let Some(no_dot) = trimmed.strip_suffix('.')
+            && no_dot.trim_end_matches(['/', '\\']).len() > root_len
+            && path_exists(Path::new(no_dot))
+        {
+            return true;
+        }
+        // Also try progressively shorter prefixes before whitespace, so
+        // `prefix /src/my game/main.rs suffix` still matches `/src/my game/main.rs`.
+        let Some(ws) = cand.rfind([' ', '\t']) else {
+            return false;
+        };
+        cand = cand[..ws].trim_end_matches([' ', '\t']);
+    }
 }
 
 /// Config files Cargo reads for `cwd` (following `include = [...]` and
@@ -860,30 +1019,129 @@ mod tests {
     }
 
     #[test]
-    fn plan_mode_stops_loudly_on_unmergeable_string_build_rustflags() {
+    fn audit_binary_paths_handles_short_single_component_roots_without_false_positives() {
         let tmp = tempfile::tempdir().unwrap();
-        let proj = tmp.path().join("proj");
-        std::fs::create_dir_all(proj.join(".cargo")).unwrap();
+        let bin = tmp.path().join("game");
+        let env = env_of(&[("HOME", "/home/a")]);
+
+        // Clean binary containing every common container-root false positive
+        // (nested `/src`, `/gamepad.rs`, `/home/alice`, bare roots, and
+        // non-existent virtual paths under single-component roots).
+        let clean_payload = b"\0/rustc/deadbeef/library/core/src/panicking.rs\0\
+            wgpu-29.0.4/src/lib.rs\0\
+            crates/platform-pc/src/gamepad.rs\0\
+            /gamepad.rs\0\
+            /home/alice/saves/slot1\0\
+            foo/work/bar\0foo/build/bar\0foo/code/bar\0foo/data/bar\0\
+            crates/trino/src/lib.rs\0\
+            \"/src\" \"/work\" \"/build\" \"/game\" \"/code\" \"/data\" \"/trino\"\0\
+            \"/src/virtual\" \"/work/virtual\" \"/build/virtual\" \"/game/hud\" \
+            \"/code/virtual\" \"/data/ui/title.png\" \"/trino/virtual\"\0";
+        std::fs::write(&bin, clean_payload).unwrap();
+
+        let seven: [(&str, bool, &str); 7] = [
+            ("/src", false, "/src/pc/src/main.rs"),
+            ("/work", false, "/work/my game/main.rs"),
+            ("/build", false, "/build/Cargo.toml"),
+            ("/game", false, "/game/pc"),
+            ("/code", false, "/code/src/lib.rs"),
+            ("/data", false, "/data/assets/hero.png"),
+            ("/trino", true, "/trino/crates/core/src/lib.rs"),
+        ];
+
+        for &(root, is_engine, real_file) in &seven {
+            let (proj, eng) = if is_engine {
+                (Path::new("/opt/my-project"), Path::new(root))
+            } else {
+                (Path::new(root), Path::new("/opt/trino-engine"))
+            };
+            let exists = |p: &Path| p == Path::new(real_file);
+
+            // 1. Clean binary (with all false positives + nonexistent subpaths) passes.
+            std::fs::write(&bin, clean_payload).unwrap();
+            audit_binary_paths_impl(&bin, proj, eng, None, &env, &exists)
+                .unwrap_or_else(|e| panic!("false positive for root `{root}`:\n{e}"));
+
+            // 2. Real leaked file under that root (in a panic string or embedded literal)
+            //    is caught when the cited file exists on disk.
+            let leaked_payload = format!("panicked at {real_file}:42:5 trailing text");
+            std::fs::write(&bin, leaked_payload.as_bytes()).unwrap();
+            let err = audit_binary_paths_impl(&bin, proj, eng, None, &env, &exists)
+                .expect_err(&format!("missed true leak `{real_file}` for root `{root}`"));
+            assert!(
+                err.contains(root) && err.contains("trino_runner_pc::project_root!()"),
+                "root `{root}` error:\n{err}"
+            );
+        }
+
+        // Multi-component home `/home/a` ignores `/home/alice/saves` but catches `/home/a/my-game`.
+        std::fs::write(&bin, b"prefix /home/a/my-game/pc suffix").unwrap();
+        let err = audit_binary_paths_impl(
+            &bin,
+            Path::new("/opt/my-project"),
+            Path::new("/opt/trino-engine"),
+            None,
+            &env,
+            &|_| false,
+        )
+        .unwrap_err();
+        assert!(err.contains("/home/a"), "{err}");
+    }
+
+    #[test]
+    fn plan_mode_accepts_string_build_rustflags_via_encoded_env() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ch = tmp.path().join("cargo-home");
+        std::fs::create_dir_all(&ch).unwrap();
         std::fs::write(
-            proj.join(".cargo/config.toml"),
-            "[build]\nrustflags = \"--cfg=from_string\"\n",
+            ch.join("config.toml"),
+            "[build]\nrustflags = \"--cfg=from_home\"\n",
         )
         .unwrap();
-        let ch = tmp.path().join("empty-cargo-home");
-        std::fs::create_dir_all(&ch).unwrap();
+        let proj = tmp.path().join("proj");
+        std::fs::create_dir_all(&proj).unwrap();
         let ch_str = ch.to_string_lossy().into_owned();
         let env = env_of(&[("CARGO_HOME", &ch_str)]);
-        let err = plan_mode(
+
+        // String `[build] rustflags` in `~/.cargo/config.toml` is accepted via CARGO_ENCODED_RUSTFLAGS.
+        let mode = plan_mode(
             &proj,
             &host_triple(),
             &["--remap-path-prefix=/a=/b".into()],
             &env,
             &CfgFacts::default,
         )
-        .unwrap_err();
-        assert!(
-            err.contains("[build] rustflags") && err.contains("array"),
-            "{err}"
+        .unwrap();
+        assert_eq!(
+            mode,
+            RustflagsMode::EncodedEnv("--cfg=from_home\x1f--remap-path-prefix=/a=/b".into())
+        );
+
+        // Project string `[build] rustflags` overrides home string, and CARGO_BUILD_RUSTFLAGS appends.
+        std::fs::create_dir_all(proj.join(".cargo")).unwrap();
+        std::fs::write(
+            proj.join(".cargo/config.toml"),
+            "[build]\nrustflags = \"--cfg=from_proj --cfg=second\"\n",
+        )
+        .unwrap();
+        let env2 = env_of(&[
+            ("CARGO_HOME", &ch_str),
+            ("CARGO_BUILD_RUSTFLAGS", "--cfg=from_env"),
+        ]);
+        let mode2 = plan_mode(
+            &proj,
+            &host_triple(),
+            &["--remap-path-prefix=/a=/b".into()],
+            &env2,
+            &CfgFacts::default,
+        )
+        .unwrap();
+        assert_eq!(
+            mode2,
+            RustflagsMode::EncodedEnv(
+                "--cfg=from_proj\x1f--cfg=second\x1f--cfg=from_env\x1f--remap-path-prefix=/a=/b"
+                    .into()
+            )
         );
     }
 
@@ -960,11 +1218,10 @@ mod tests {
         out
     }
 
-    /// Compare 34 real Cargo configuration & environment cases against
-    /// `cargo rustc -v`: every user flag must survive in the exact same
-    /// relative order as plain Cargo, with `--remap-path-prefix` present;
-    /// the unmergeable `[build] rustflags = "..."` string case must stop
-    /// loudly instead of dropping flags.
+    /// Compare real Cargo configuration & environment cases (34+ cases)
+    /// against `cargo rustc -v`: every user flag must survive in the exact
+    /// same relative order as plain Cargo, with `--remap-path-prefix` present
+    /// (including string `[build] rustflags = "..."` in project or `$CARGO_HOME`).
     #[test]
     fn cargo_config_parity_34_cases_match_cargo_rustc_verbose() {
         let host = host_triple();
@@ -995,16 +1252,16 @@ mod tests {
         struct Case {
             name: &'static str,
             files: Vec<(&'static str, String)>,
+            cargo_home_config: Option<String>,
             env: Vec<(String, String)>,
-            expect_err: bool,
         }
         let c = |name: &'static str,
                  files: Vec<(&'static str, String)>,
                  env: Vec<(String, String)>| Case {
             name,
             files,
+            cargo_home_config: None,
             env,
-            expect_err: false,
         };
 
         let cases: Vec<Case> = vec![
@@ -1256,13 +1513,43 @@ mod tests {
                     ("CARGO_ENCODED_RUSTFLAGS".into(), "--cfg=p_enc1\x1f--cfg=p_enc2".into()),
                 ],
             ),
-            // 35. Unmergeable [build] rustflags = "..." string refuses loudly.
+            // 35. [build] rustflags = "..." string in project config.
+            c(
+                "35 build string",
+                vec![(".cargo/config.toml", "[build]\nrustflags = \"--cfg=p_bs1 --cfg=p_bs2\"\n".into())],
+                vec![],
+            ),
+            // 36. [build] rustflags = "..." string in parent + child (child replaces parent).
+            c(
+                "36 build string parent + child",
+                vec![
+                    ("../.cargo/config.toml", "[build]\nrustflags = \"--cfg=p_bsp\"\n".into()),
+                    (".cargo/config.toml", "[build]\nrustflags = \"--cfg=p_bsc\"\n".into()),
+                ],
+                vec![],
+            ),
+            // 37. [build] rustflags = "..." string + CARGO_BUILD_RUSTFLAGS env.
+            c(
+                "37 build string + CARGO_BUILD_RUSTFLAGS",
+                vec![(".cargo/config.toml", "[build]\nrustflags = \"--cfg=p_bs\"\n".into())],
+                vec![("CARGO_BUILD_RUSTFLAGS".into(), "--cfg=p_eb".into())],
+            ),
+            // 38. [build] rustflags = "..." string in $CARGO_HOME/config.toml.
             Case {
-                name: "35 build string refuses loudly",
-                files: vec![(".cargo/config.toml", "[build]\nrustflags = \"--cfg=p_bs\"\n".into())],
+                name: "38 build string in CARGO_HOME",
+                files: vec![],
+                cargo_home_config: Some("[build]\nrustflags = \"--cfg=p_home_bs\"\n".into()),
                 env: vec![],
-                expect_err: true,
             },
+            // 39. [build] rustflags = "..." in parent overridden by empty "" in child.
+            c(
+                "39 build string parent + empty child",
+                vec![
+                    ("../.cargo/config.toml", "[build]\nrustflags = \"--cfg=p_bsp\"\n".into()),
+                    (".cargo/config.toml", "[build]\nrustflags = \"\"\n".into()),
+                ],
+                vec![],
+            ),
         ];
 
         assert!(cases.len() >= 34);
@@ -1272,6 +1559,9 @@ mod tests {
             let tmp = tempfile::tempdir().unwrap();
             let cargo_home = tmp.path().join("cargo-home");
             std::fs::create_dir_all(&cargo_home).unwrap();
+            if let Some(cfg) = &case.cargo_home_config {
+                std::fs::write(cargo_home.join("config.toml"), cfg).unwrap();
+            }
             let proj = tmp.path().join("outer/proj");
             std::fs::create_dir_all(proj.join("src")).unwrap();
             std::fs::write(
@@ -1303,12 +1593,8 @@ mod tests {
                 std::slice::from_ref(&remap_flag),
                 &env_fn,
                 &|| facts.clone(),
-            );
-            if case.expect_err {
-                assert!(mode.is_err(), "{}: expected loud refusal", case.name);
-                continue;
-            }
-            let mode = mode.unwrap_or_else(|e| panic!("{}: unexpected err: {e}", case.name));
+            )
+            .unwrap_or_else(|e| panic!("{}: unexpected err: {e}", case.name));
 
             let run_probe = |apply_mode: Option<&RustflagsMode>, tdir: &str| -> Vec<String> {
                 let mut cmd = Command::new("cargo");

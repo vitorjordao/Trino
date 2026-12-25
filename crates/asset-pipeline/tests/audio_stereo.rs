@@ -101,13 +101,15 @@ fn a_stereo_track_keeps_its_sides_on_the_pc_and_the_web() {
         let got = e.decoded.as_ref().unwrap();
         assert_eq!((e.rate, e.channels), (11_025, 2));
         assert_eq!(got.len(), e.frames * 2);
-        let src = stereo();
-        let step = |i: usize| {
-            (got[i * 2] - src[i * 4])
-                .abs()
-                .max((got[i * 2 + 1] - src[i * 4 + 1]).abs())
-        };
-        assert!((0..1000).map(step).fold(0.0, f32::max) < 1e-3);
+        for side in 0..2 {
+            let one = |s: &[f32]| -> Vec<f32> { s.iter().skip(side).step_by(2).copied().collect() };
+            let want = audio::from_pcm16(&audio::to_pcm16(&audio::resample(
+                &one(&stereo()),
+                RATE,
+                11_025,
+            )));
+            assert_eq!(one(got), want, "side {side}");
+        }
     }
 }
 

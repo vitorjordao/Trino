@@ -289,9 +289,10 @@ frame and an Opus track ~4.6 ms (`audio inspect` quotes it), so keep Opus for lo
 where ROM space matters.
 
 **Streaming** keeps memory flat however long the track: the PC holds the encoded file and
-~320 KB while it plays (a 10-minute track: 739 KB encoded instead of 115 MB of floats), the
-Web the Ogg bytes and about 1 s of decoded chunks (a stereo track: half as much again on the
-PC, two channels of chunks on the Web), the 3DS three 8 KB wave buffers, the N64
+~370 KB while it plays (a 10-minute track: 739 KB encoded instead of 115 MB of floats), the
+Web the Ogg bytes and about 1 s of decoded chunks (a stereo track holds
+a file about twice the size, ~510 KB while it plays on the PC, and two channels of chunks on the
+Web), the 3DS three 8 KB wave buffers, the N64
 ~1 KB per open `wav64` and the mixer's sample buffer per playing channel (48 KB for a
 44.1 kHz track).
 

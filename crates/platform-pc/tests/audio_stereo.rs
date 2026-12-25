@@ -75,7 +75,8 @@ fn worst(got: &[[f32; 2]], want: impl Fn(usize) -> [f32; 2]) -> f32 {
 }
 
 /// The issue's acceptance: a track panned hard in its file plays on that side
-/// only — loaded and streamed, PCM and Vorbis, a WAV and an Ogg source.
+/// only — loaded and streamed, PCM and Vorbis, a WAV and an Ogg source, on a
+/// device at the file's rate and at another (the resamplers).
 #[test]
 fn a_hard_panned_track_plays_on_its_side_only() {
     for side in [0, 1] {
@@ -87,8 +88,8 @@ fn a_hard_panned_track_plays_on_its_side_only() {
             ("wav as vorbis", &wav, Codec::Vorbis, true),
             ("the ogg file", &ogg, Codec::Vorbis, true),
         ] {
-            for stream in [false, true] {
-                let mut a = PcAudio::new_offline(RATE);
+            for (stream, rate) in [(false, RATE), (true, RATE), (false, 11_025), (true, 11_025)] {
+                let mut a = PcAudio::new_offline(rate);
                 a.upload_music_blob(MusicId(1), &bake(master, codec, auto, stream))
                     .unwrap();
                 a.play_music(MusicId(1), true);
@@ -96,10 +97,29 @@ fn a_hard_panned_track_plays_on_its_side_only() {
                 let (on, off) = (peak(&got, side), peak(&got, 1 - side));
                 assert!(
                     on > 0.38 && off < 2e-3,
-                    "side {side}, {name}, stream {stream}: on {on}, off {off}"
+                    "side {side}, {name}, stream {stream}, {rate} Hz: on {on}, off {off}"
                 );
             }
         }
+    }
+}
+
+/// A stereo file under a mono header (a sound effect shipped as its Ogg)
+/// plays the average of its sides on both, loaded and streamed.
+#[test]
+fn a_stereo_file_under_a_mono_header_plays_its_average() {
+    let master = Master::from_stereo(RATE, one_side(1, N));
+    for stream in [false, true] {
+        let mut blob = bake(&master, Codec::Vorbis, false, stream);
+        assert_eq!(blob[7], 2);
+        blob[7] = 1;
+        let mut a = PcAudio::new_offline(RATE);
+        a.upload_music_blob(MusicId(1), &blob).unwrap();
+        a.play_music(MusicId(1), true);
+        let got = render(&mut a, N / 2);
+        assert!(got.iter().all(|f| f[0] == f[1]));
+        let p = peak(&got, 0);
+        assert!((p - 0.2).abs() < 0.01, "stream {stream}: {p}");
     }
 }
 

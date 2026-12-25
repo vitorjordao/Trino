@@ -116,7 +116,7 @@ fn the_reported_footprint_holds_what_a_stereo_track_takes() {
     let one = Master::new(RATE, two.samples.clone());
     for master in [&one, &two] {
         let channels = if master.stereo.is_some() { 2 } else { 1 };
-        let c = cost(master, true, 4);
+        let c = cost(master, true, 2);
         let f = c.enc.footprint();
         assert_eq!(c.enc.channels, channels);
         assert!(c.resident <= f.resident, "{} {}", c.resident, f.resident);

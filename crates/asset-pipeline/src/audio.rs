@@ -766,12 +766,13 @@ pub fn resample_channels(samples: &[f32], channels: usize, from: u32, to: u32) -
 /// The output rate the PC and the Web mix at, for decoded-size estimates
 /// (cpal's and Web Audio's usual default).
 pub const OUTPUT_RATE: u32 = 48_000;
-/// RAM a PC stream holds while it plays: half a second of f32 ring at
-/// [`OUTPUT_RATE`] (96 000 B) and lewton's decoder state; the peak the
-/// 10-minute test measures (`platform-pc/tests/audio_stream.rs`) rounded up.
-pub const PC_STREAM_BYTES: usize = 320 * 1024;
+/// RAM a mono PC stream holds while it plays: half a second of f32 ring at
+/// [`OUTPUT_RATE`] (96 000 B) and lewton's decoder state, rounded up from the
+/// peak at 44.1 kHz (369 kB; `platform-pc/tests/audio_stereo_memory.rs`).
+/// For the moment a loop starts again a second decoder is open beside it.
+pub const PC_STREAM_BYTES: usize = 384 * 1024;
 /// What a stereo stream holds on top of it: the second channel's half of
-/// the ring and of the decoder's state.
+/// the ring and of the decoder's state (508 kB in all).
 pub const PC_STREAM_STEREO_BYTES: usize = 160 * 1024;
 /// The 3DS streams through three wave buffers of [`N3DS_CHUNK_FRAMES`].
 pub const N3DS_STREAM_BUFFERS: usize = 3;

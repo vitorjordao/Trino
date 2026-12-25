@@ -71,9 +71,16 @@ sounds as it is on the PC.
 Two minutes at 44.1 kHz, Vorbis quality 6, measured on the PC (`audio_stereo_memory`, a synthetic
 mix whose sides share a bass and differ in the rest):
 
-@TABLE@
+| | mono | stereo |
+|---|---|---|
+| in the package (the encoded file) | 1.44 MB | 3.02 MB |
+| resident, streamed (the default for music) | 1.44 MB | 3.02 MB |
+| more while it plays | 0.37 MB | 0.51 MB |
+| resident with `stream = false` (f32 at 48 kHz) | 23.0 MB | 46.1 MB |
+| the same as PCM16, for scale | 10.6 MB | 21.2 MB |
 
-- **Package:** Vorbis codes the sides jointly, so two channels cost less than twice one.
+- **Package:** about twice the mono file, since Vorbis at a quality spends bits per channel. A
+  project short on download size lowers `quality`, or gives a mono master.
 - **A streamed track** (the default for music) holds its encoded file and, while it plays, the ring
   and the decoder: the extra is the second channel's share, however long the track.
 - **A track with `stream = false`** is decoded whole and doubles. Stream long tracks.

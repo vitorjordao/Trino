@@ -982,7 +982,7 @@ pub trait Audio {
     /// Go to `seconds` of the voice's sound (the nearest sample). A loop
     /// wraps; a one-shot past its end is over. The sound jumps there: fade
     /// the voice down first where that would click. False when the voice
-    /// isn't playing or the backend can't.
+    /// isn't playing, `seconds` is infinite or the backend can't.
     fn set_voice_position(&mut self, voice: VoiceId, seconds: f64) -> bool {
         let _ = (voice, seconds);
         false

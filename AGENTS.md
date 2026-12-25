@@ -751,6 +751,7 @@ since #122.
   - **PC device:** `audio/output.rs` holds it on a thread of its own and opens the default one again
     when it is lost; nothing advances in between, and the mixer keeps its rate (`Feed` resamples the
     mix for a device at another). `PcAudio::with_device(impl OutputDevice)` is the tests' seam.
+    A one-shot asked for with no device is not born. cpal ≥ 0.18.2 (0.18.1 missed Windows' new default).
   - **`voice_position` / `set_voice_position`** (PC, Web; `AudioFeatures::voice_position`): `f64`
     seconds of the sound.
   - **`crossfade_music_layers(layers, looped, fade_ms)`** (PC, Web); `play_music_layers` cuts.

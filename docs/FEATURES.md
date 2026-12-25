@@ -509,7 +509,7 @@ decide whether to show the entry; the calls themselves are safe everywhere.
 | `display_density` | the window's scale factor | `devicePixelRatio`, read every frame | 1 | 1 |
 | `request_quit` | ends the run after the frame | no-op (`can_quit` is false: a page can't close its tab) | no-op | no-op |
 | `open_url` | the default browser, through the OS launcher with no shell | a new tab, only on a click, key or tap (`NeedsGesture` otherwise) | `Unsupported` | `Unsupported` |
-| `set_cursor` (`Caps::cursor_control`) | `Normal`, `Hidden`, `Locked` (`Locked`→`Confined` fallback); restored on focus loss and panic | CSS `cursor` + Pointer Lock; restored on `blur`/hidden/Escape/panic | no-op (`false`) | no-op (`false`) |
+| `set_cursor` (`Caps::cursor_control`) | `Normal`, `Hidden`, `Locked` (`Locked`→`Confined` on X11; clamped virtual pointer from `DeviceEvent::MouseMotion`, real OS pointer restored on unlock; unbounded 360° delta in #285); restored on focus loss and panic | CSS `cursor` + Pointer Lock (clamped virtual pointer, external locks left alone); restored on `blur`/hidden/Escape/panic | no-op (`false`) | no-op (`false`) |
 
 **The last call** (issue #221): `Game::closing(platform)` runs before the game ends, to write
 what changed since the last `save_write`.

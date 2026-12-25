@@ -790,13 +790,16 @@ since #122.
   `Platform::set_cursor` / `Platform::cursor` (`CursorMode::{Normal, Hidden, Locked}`,
   `Caps::cursor_control`), driven by the pure `HostedCursor` state machine in `trino-core`
   (`CursorAction`, `LockAction`). `cursor()` reports `Locked` only once the OS or browser
-  actually grants the lock; focus loss or panic (`CursorRestore<Arc<Window>>` owned by `Ctx`
-  on PC, `blur`/`visibilitychange`/panic hook on Web) always restores `Normal`. While locked on
-  PC, `PcInput` drives a virtual pointer from `DeviceEvent::MouseMotion` in physical window
-  pixels and ignores `CursorMoved` (no double-counting). On Web, denied locks stay visible and
-  retry on the next user gesture, `Locked` -> `Hidden` stays hidden across `pointerlockchange`,
-  and late `pointerlockchange(true)` releases immediately. No-op on consoles; rollback netplay
-  (`Neutral`) does not forward `set_cursor`.
+  actually grants the lock; focus loss or panic (`CursorRestore<Arc<Window>>`
+  owned by `Ctx` on PC, `blur`/`visibilitychange`/panic hook on Web) always restores `Normal`.
+  While locked on PC, `PcInput` drives a virtual pointer clamped to window bounds from
+  `DeviceEvent::MouseMotion` (OS units, no double-counting) and restores the real OS cursor
+  position on unlock; refused grabs retry on the next click/key. Unbounded 360° free-look
+  pointer delta is tracked in issue #285. On Web, denied locks stay visible and retry on the
+  next user gesture, `Locked` -> `Hidden` stays hidden across `pointerlockchange`, late
+  game-initiated `pointerlockchange(true)` releases immediately, and external locks (page
+  toolbar button) are left untouched. No-op on consoles; rollback netplay (`Neutral`) does not
+  forward `set_cursor`.
 - **The frame time limit (2026-12-24, issue #245, ADR 0060 §5):** `RunConfig::max_dt` (PC) and
   `WebConfig::max_dt` (Web), 0.1 s by default, cut a frame's `dt`; both hosts go through
   `trino_core::frame_time::frame_dt`. `Platform::frame_seconds(dt)` is the uncut time, `dt` itself on

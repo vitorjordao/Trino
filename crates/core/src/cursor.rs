@@ -23,8 +23,10 @@ pub enum CursorMode {
     Normal,
     /// Cursor hidden while over the window/canvas, but free to leave it.
     Hidden,
-    /// Cursor hidden and locked to the window/canvas (3D look / aim; Pointer
-    /// Lock on the Web). Released automatically on focus loss or panic.
+    /// Cursor hidden and locked to the window/canvas (Pointer Lock on the
+    /// Web). Moves a virtual pointer clamped to the window/canvas edges;
+    /// unbounded 360° free-look requires an unclamped per-frame pointer delta
+    /// (tracked in issue #285). Released automatically on focus loss or panic.
     Locked,
 }
 

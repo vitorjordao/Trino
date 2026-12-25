@@ -53,11 +53,14 @@ A locked or hidden cursor must never trap the player or lie about lock state:
     suppressing repeated `Acquire` attempts (so a game calling `set_cursor(Locked)` every
     frame does not spam requests); the next `on_user_gesture()` (click, key or touch)
     retries `Acquire`.
-  - **Async browser races**: switching `Locked` -> `Hidden` emits `Release` with
-    `visible: false`, and the later `pointerlockchange(false)` leaves `Hidden` intact.
-    Switching `Locked` -> `Normal` (or losing focus) before a pending
-    `requestPointerLock()` resolves causes the late `pointerlockchange(true)` to emit an
-    immediate `LockAction::Release`.
+  - **Async browser races & external locks**: switching `Locked` -> `Hidden` emits
+    `Release` with `visible: false`, and the later `pointerlockchange(false)` leaves
+    `Hidden` intact. Switching `Locked` -> `Normal` (or losing focus) before a pending
+    `requestPointerLock()` resolves remembers the cancelled in-flight request so the late
+    `pointerlockchange(true)` emits an immediate `LockAction::Release`. Pointer locks
+    acquired outside `Platform::set_cursor` (such as the Web page toolbar's Lock mouse
+    button in `apps/web/index.html` or `WebHost::request_pointer_lock`) are left alone
+    when the game never asked to lock.
 - **PC (`trino_runner_pc::cursor`, `trino_platform_pc::input`, `apps/pc`):**
   - `WindowEvent::Focused(focused)` updates focus and restores `Normal` on the winit
     window immediately without waiting for the next redraw.
@@ -65,12 +68,19 @@ A locked or hidden cursor must never trap the player or lie about lock state:
     `CursorGrabMode::Confined` on X11 (which refuses `Locked`); Wayland, Windows and
     macOS accept `Locked` (macOS has no `Confined`). Its boolean result is fed back via
     `PcPlatform::on_cursor_lock_result` so a refusal keeps the cursor visible and
-    `cursor()` at `Normal`.
+    `cursor()` at `Normal`, retrying automatically on the next click or key press
+    (`PcInput::take_cursor_gesture` -> `PcPlatform::on_cursor_user_gesture`).
   - **Locked mouse motion (`DeviceEvent::MouseMotion`):** while `CursorMode::Locked` is
-    active, `PcInput` ignores `WindowEvent::CursorMoved` and advances a virtual pointer
-    from `DeviceEvent::MouseMotion` in physical window pixels (clamped to window bounds
-    and mapped via `PcRenderer::window_to_pointer`), matching normal cursor units without
-    double-counting when an OS delivers both events.
+    active, `PcInput` keeps `WindowEvent::CursorMoved` from moving the virtual pointer
+    (preventing double-counting when an OS delivers both events) and advances a virtual
+    pointer from `DeviceEvent::MouseMotion` deltas (OS-defined raw motion units, not
+    guaranteed identical to physical window pixels across compositors), clamped to the
+    window bounds and mapped via `PcRenderer::window_to_pointer`. Unlocking immediately
+    restores `InputState::pointer` to the real OS cursor position so a click before the
+    next mouse movement hits the right target. Because the virtual pointer clamps at the
+    window/canvas edges and `InputState` does not yet carry an unclamped per-frame mouse
+    delta, unbounded 360° free-look is deferred to issue #285 (extending `InputState`
+    touches `GAME_API_VERSION`, `TREC` recordings, and `NetInput` packets).
   - **`CursorRestore<Arc<Window>>`** is owned directly by `Ctx` in both `trino-runner-pc`
     and `apps/pc`, so `Ctx`'s drop unconditionally restores `CursorMode::Normal` on normal
     shutdown and during panic unwinding.

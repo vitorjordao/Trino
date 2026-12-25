@@ -210,7 +210,8 @@ jobs:
           printf '\n[steam]\napp_id = 480\n\n[itch]\ntarget = "trino/ci-ship"\n' >> target/test-projects/ci-ship/trino.toml
       - name: Package, smoke-run and crash-check (Linux, headless)
         if: runner.os == 'Linux'
-        run: xvfb-run -a cargo xtask package pc --project target/test-projects/ci-ship --steam --itch --smoke --json > target/package.json
+        # xvfb-run puts stderr into stdout: the report is written inside it.
+        run: xvfb-run -a bash -c 'cargo xtask package pc --project target/test-projects/ci-ship --steam --itch --smoke --json > target/package.json'
         env:
           TRINO_REQUIRE_GPU: "1"
       - name: Package, smoke-run and crash-check
@@ -246,7 +247,8 @@ jobs:
           cp assets/shared/sprites/hero.png "$game/assets/shared/ci_level2.png"
           printf '\n[groups.ci-level2]\n[sprites.ci_level2]\nfile = "ci_level2.png"\ngroups = ["ci-level2"]\nformats = { n64 = "RGBA5551" }\n' >> "$game/assets/manifest.toml"
           printf '\n[package.demo]\ngroups = []\n' >> "$game/trino.toml"
-          xvfb-run -a cargo xtask package pc --project "$game" --profile demo --smoke --json > target/package-demo.json
+          export game
+          xvfb-run -a bash -c 'cargo xtask package pc --project "$game" --profile demo --smoke --json > target/package-demo.json'
           jq -e '.profile.name == "demo" and .profile.groups == ["boot"] and (.artifacts | all(test("ci-ship-demo-")))' target/package-demo.json
           jq -e '.profile.left_out | .groups == ["ci-level2"] and .assets == ["sprites/ci_level2"]' target/package-demo.json
           test ! -e "$(jq -r .folder target/package-demo.json)/assets/pc/groups/ci-level2.tbnd"

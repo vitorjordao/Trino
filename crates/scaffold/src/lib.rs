@@ -701,6 +701,7 @@ mod tests {
                 "n3ds/src/main.rs",
                 "web/Cargo.toml",
                 "web/src/lib.rs",
+                "web/index.html",
                 "assets/manifest.toml",
                 "assets/shared/sprites/hero.png",
                 "assets/shared/fonts/trino5x7.png",
@@ -717,6 +718,9 @@ mod tests {
                 assert!(dest.join(f).is_file(), "{}: {f}", template.key());
             }
             for f in files(&dest) {
+                if f == Path::new("web/index.html") {
+                    continue; // its markers are `build web`'s to fill in
+                }
                 let Ok(text) = std::fs::read_to_string(dest.join(&f)) else {
                     continue; // binary assets
                 };

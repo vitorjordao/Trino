@@ -134,6 +134,12 @@ be half-written: a link failing with `undefined hidden symbol: anon.…` is that
   side passes `Caps::max_3d_us_per_frame` (50 ms);
   `strict_mode_rejects_3d_over_the_n64_time_ceiling` covers it.
 - Blender toolkit, on machines with Blender: `cargo xtask blender smoke`.
+- The runner's window loop with a real window (`max_dt`, `frame_seconds`, the last call;
+  live, replayed, smoke): `xvfb-run -a cargo test -p trino-runner-pc --test window --
+  --ignored`. A rule of the loop goes in a function with its own test (`frame::clock`,
+  `closing::due`); only this test sees the loop stop asking it. Without `xvfb-run`,
+  `kwin_wayland --virtual --exit-with-session <script>` with its own `XDG_RUNTIME_DIR` and
+  no `DBUS_SESSION_BUS_ADDRESS` does.
 - Quality presets (#55), as CI's desktop job: `for q in low medium high ultra; do
   TRINO_SIM=native TRINO_QUALITY=$q TRINO_SMOKE_FRAMES=60 xvfb-run -a cargo run -p
   trino-app-pc | grep "TRINO_FRAME.*quality=$q "; done`, then `cargo xtask quality

@@ -29,6 +29,8 @@
 //!   (`trino_core::MixerConfig`), logical path `audio/mixer`.
 //! - `<hash>.blob`, logical path `net/config` (PC and Web, issue #67):
 //!   `trino.toml`'s `[players]` and `[net]` as `key = value` lines.
+//! - `<hash>.blob`, logical path `package/left_out` (PC and Web, issue #201):
+//!   in a package with a content profile, the groups it left out.
 //! - `<hash>.blob`, logical path `quality/presets` (PC and Web): the
 //!   project's quality presets (`crate::quality`), `key=value` text.
 //!
@@ -435,6 +437,34 @@ fn bake_in(
         match result {
             Ok(Some(entry)) => report.entries.push(entry),
             Ok(None) => {}
+            Err(e) => errors.push(e),
+        }
+    }
+
+    // A package's content profile (issue #201): what it left out, so a host
+    // can name a group the game asks for in vain.
+    if matches!(platform, Platform::Pc | Platform::Web)
+        && let Some(profile) = crate::profile::selected()
+        && !manifest.left_out.groups.is_empty()
+    {
+        let logical = trino_core::group::LEFT_OUT.to_string();
+        let id = asset_id(&logical);
+        let file = format!("{id:08x}.blob");
+        match session.write(&file, &profile.blob(&manifest.left_out.groups)) {
+            Ok(changed) => report.entries.push(BakedEntry {
+                logical,
+                id,
+                kind: "blob",
+                file,
+                format: "TEXT".into(),
+                preview_3ds: None,
+                n64_format: None,
+                compressed: None,
+                ktx2: None,
+                graded: None,
+                changed,
+                groups: Vec::new(),
+            }),
             Err(e) => errors.push(e),
         }
     }

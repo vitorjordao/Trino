@@ -41,6 +41,20 @@ pub struct BuildOptions {
     pub release: bool,
     /// Where the page goes (default `<project>/target/web`).
     pub out: Option<PathBuf>,
+    /// Variables for the game's compilation (`package web`: its version).
+    pub env: Vec<(String, String)>,
+    /// Report on stderr: stdout is a command's `--json`.
+    pub quiet: bool,
+}
+
+impl BuildOptions {
+    fn say(&self, line: &str) {
+        if self.quiet {
+            eprintln!("{line}");
+        } else {
+            println!("{line}");
+        }
+    }
 }
 
 /// Parse `--release`, `--out <dir>`, `--port N`, `--headed`, `--browsers
@@ -79,9 +93,10 @@ fn ensure_target() -> Result<(), String> {
     {
         return Ok(());
     }
-    println!("[web] adding the {TARGET} target (rustup target add {TARGET})");
+    eprintln!("[web] adding the {TARGET} target (rustup target add {TARGET})");
     let ok = Command::new("rustup")
         .args(["target", "add", TARGET])
+        .stdout(std::io::stderr())
         .status()
         .is_ok_and(|s| s.success());
     if ok {
@@ -148,7 +163,7 @@ fn ensure_bindgen(project: &Project) -> Result<PathBuf, String> {
     if matches(&local) {
         return Ok(local);
     }
-    println!(
+    eprintln!(
         "[web] installing wasm-bindgen-cli {version} into {} (once; about a minute)",
         tools.display()
     );
@@ -157,6 +172,7 @@ fn ensure_bindgen(project: &Project) -> Result<PathBuf, String> {
         .arg(&version)
         .arg("--root")
         .arg(&tools)
+        .stdout(std::io::stderr())
         .status()
         .is_ok_and(|s| s.success());
     if ok && matches(&local) {
@@ -221,7 +237,7 @@ pub fn pack_assets(assets: &Path, baked: &Path, pak: &Path, fixtures: bool) -> R
         let to = PathBuf::from(pack::bundle_url(&pak.to_string_lossy(), &name));
         std::fs::copy(&from, &to).map_err(|e| format!("{}: {e}", from.display()))?;
         let size = std::fs::metadata(&to).map_or(0, |m| m.len());
-        println!("[web] {}: {size} bytes", to.display());
+        eprintln!("[web] {}: {size} bytes", to.display());
     }
     Ok(bytes.len() as u64)
 }
@@ -312,6 +328,18 @@ pub fn build(project: &Project, opts: &BuildOptions) -> ExitCode {
 }
 
 pub fn build_inner(project: &Project, opts: &BuildOptions) -> Result<PathBuf, String> {
+    build_with(project, opts, |_| Ok(()))
+}
+
+/// The build, with `finish` run on `trino.wasm` before its size goes in the
+/// page.
+pub fn build_with(
+    project: &Project,
+    opts: &BuildOptions,
+    finish: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<PathBuf, String> {
+    // A mistake in the project's page shows before the long build.
+    crate::web_page::render(project, &Default::default())?;
     ensure_target()?;
     let bindgen = ensure_bindgen(project)?;
     let out = opts
@@ -321,13 +349,13 @@ pub fn build_inner(project: &Project, opts: &BuildOptions) -> Result<PathBuf, St
     std::fs::create_dir_all(out.join("assets")).map_err(|e| format!("{}: {e}", out.display()))?;
 
     // Assets: the project's, plus Solid Eleven's own for the engine.
-    let bytes = pack_assets(
+    let pack_bytes = pack_assets(
         &project.root.join("assets"),
         &project.root.join("target/assets/web"),
         &out.join("assets/trino.pak"),
         project.is_engine,
     )?;
-    println!("[web] assets/trino.pak: {bytes} bytes");
+    opts.say(&format!("[web] assets/trino.pak: {pack_bytes} bytes"));
     if project.is_engine {
         let se = project.root.join("examples/solid-eleven");
         let bytes = pack_assets(
@@ -336,7 +364,7 @@ pub fn build_inner(project: &Project, opts: &BuildOptions) -> Result<PathBuf, St
             &out.join("assets/solid-eleven.pak"),
             false,
         )?;
-        println!("[web] assets/solid-eleven.pak: {bytes} bytes");
+        opts.say(&format!("[web] assets/solid-eleven.pak: {bytes} bytes"));
     }
 
     // The wasm module.
@@ -351,8 +379,13 @@ pub fn build_inner(project: &Project, opts: &BuildOptions) -> Result<PathBuf, St
     if opts.release {
         cmd.arg("--release");
     }
-    cmd.args(project.trace_features());
-    let ok = cmd.status().is_ok_and(|s| s.success());
+    cmd.args(project.trace_features())
+        .args(project.profile_features(&project.web_package))
+        .envs(opts.env.iter().map(|(k, v)| (k, v)));
+    let ok = cmd
+        .stdout(std::io::stderr())
+        .status()
+        .is_ok_and(|s| s.success());
     if !ok {
         return Err(format!(
             "cargo build -p {} --target {TARGET} failed",
@@ -377,6 +410,7 @@ pub fn build_inner(project: &Project, opts: &BuildOptions) -> Result<PathBuf, St
         ])
         .arg(&out)
         .arg(&wasm)
+        .stdout(std::io::stderr())
         .status()
         .is_ok_and(|s| s.success());
     if !ok {
@@ -388,13 +422,22 @@ pub fn build_inner(project: &Project, opts: &BuildOptions) -> Result<PathBuf, St
     let dest = out.join("trino.wasm");
     std::fs::rename(&bg, &dest).map_err(|e| format!("{}: {e}", bg.display()))?;
 
+    finish(&dest)?;
+
     // The page and the KTX2 transcoder.
-    let template = std::fs::read_to_string(project.engine.join("apps/web/index.html"))
-        .map_err(|e| format!("apps/web/index.html: {e}"))?;
-    let page = template
-        .replace("{{TITLE}}", &html_escape(&project.web_title))
-        .replace("{{CANVAS_ID}}", &project.web_canvas_id);
+    let size = std::fs::metadata(&dest).map_or(0, |m| m.len());
+    let facts = crate::web_page::Facts {
+        wasm_bytes: size,
+        pack_bytes,
+    };
+    let page = crate::web_page::render(project, &facts)?;
     std::fs::write(out.join("index.html"), page).map_err(|e| e.to_string())?;
+    for f in crate::web_page::copy_files(project, &out)? {
+        eprintln!(
+            "[web] {}: left out of the build (a hidden name)",
+            f.display()
+        );
+    }
     let basis = out.join("basis");
     std::fs::create_dir_all(&basis).map_err(|e| e.to_string())?;
     for f in ["basis_transcoder.js", "basis_transcoder.wasm"] {
@@ -404,15 +447,91 @@ pub fn build_inner(project: &Project, opts: &BuildOptions) -> Result<PathBuf, St
         )
         .map_err(|e| format!("vendor/basis/{f}: {e}"))?;
     }
-    let size = std::fs::metadata(&dest).map_or(0, |m| m.len());
-    println!("[web] trino.wasm: {size} bytes ({profile})");
+    opts.say(&format!("[web] trino.wasm: {size} bytes ({profile})"));
     Ok(out)
 }
 
-fn html_escape(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+/// What `wasm-opt` did to a module.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WasmOpt {
+    /// The machine has none: the module is the compiler's.
+    NotFound,
+    /// It made nothing smaller, or failed: the module is the compiler's.
+    Kept(String),
+    Shrunk {
+        before: u64,
+        after: u64,
+    },
+}
+
+impl WasmOpt {
+    pub fn line(&self) -> String {
+        match self {
+            WasmOpt::NotFound => "not on this machine, the module is as compiled".into(),
+            WasmOpt::Kept(why) => format!("{why}, the module is as compiled"),
+            WasmOpt::Shrunk { before, after } => format!("{before} -> {after} bytes"),
+        }
+    }
+
+    pub fn json(&self) -> serde_json::Value {
+        match self {
+            WasmOpt::NotFound => serde_json::json!({ "ran": false }),
+            WasmOpt::Kept(why) => serde_json::json!({ "ran": true, "kept": why }),
+            WasmOpt::Shrunk { before, after } => {
+                serde_json::json!({ "ran": true, "before": before, "after": after })
+            }
+        }
+    }
+}
+
+/// Shrink `wasm` in place with Binaryen's `wasm-opt`: `$TRINO_WASM_OPT` (an
+/// error when it doesn't start), else the one on `PATH`, else nothing.
+pub fn wasm_opt(wasm: &Path) -> Result<WasmOpt, String> {
+    let named = std::env::var_os("TRINO_WASM_OPT").map(PathBuf::from);
+    let tool = named.clone().unwrap_or_else(|| "wasm-opt".into());
+    let starts = Command::new(&tool)
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success());
+    match (starts, named) {
+        (true, _) => optimize(&tool, wasm),
+        (false, Some(t)) => Err(format!("$TRINO_WASM_OPT ({}) does not run", t.display())),
+        (false, None) => Ok(WasmOpt::NotFound),
+    }
+}
+
+fn optimize(tool: &Path, wasm: &Path) -> Result<WasmOpt, String> {
+    let size = |p: &Path| std::fs::metadata(p).map_or(0, |m| m.len());
+    let small = wasm.with_extension("opt.wasm");
+    // What rustc's and wasm-bindgen's modules use, and no more: a feature a
+    // browser lacks would stop the game there.
+    let run = Command::new(tool)
+        .args([
+            "-O3",
+            "--enable-bulk-memory",
+            "--enable-multivalue",
+            "--enable-mutable-globals",
+            "--enable-nontrapping-float-to-int",
+            "--enable-reference-types",
+            "--enable-sign-ext",
+            "-o",
+        ])
+        .arg(&small)
+        .arg(wasm)
+        .output()
+        .map_err(|e| format!("{}: {e}", tool.display()))?;
+    let (before, after) = (size(wasm), size(&small));
+    let result = if !run.status.success() || after == 0 {
+        let why = String::from_utf8_lossy(&run.stderr);
+        WasmOpt::Kept(format!("failed ({})", why.lines().next().unwrap_or("")))
+    } else if after >= before {
+        WasmOpt::Kept("made nothing smaller".into())
+    } else {
+        std::fs::rename(&small, wasm).map_err(|e| format!("{}: {e}", small.display()))?;
+        WasmOpt::Shrunk { before, after }
+    };
+    let _ = std::fs::remove_file(&small);
+    Ok(result)
 }
 
 /// A file's MIME type by extension (`application/wasm` matters: browsers
@@ -425,6 +544,10 @@ pub fn mime(path: &Path) -> &'static str {
         "json" => "application/json",
         "css" => "text/css",
         "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "ico" => "image/x-icon",
         "ktx2" => "image/ktx2",
         // Asset group bundles and packs: bytes.
         _ => "application/octet-stream",
@@ -558,6 +681,9 @@ pub fn run(project: &Project, opts: &BuildOptions, port: u16, query: &str) -> Ex
 #[derive(Clone, Debug)]
 pub struct TestOptions {
     pub build: bool,
+    /// An unpacked build to serve instead of `target/web` (`--dir`, what
+    /// `package web` zipped); it is not built.
+    pub dir: Option<PathBuf>,
     pub bless: bool,
     pub headed: bool,
     pub browsers: Vec<String>,
@@ -583,13 +709,17 @@ pub fn test(project: &Project, opts: &TestOptions) -> ExitCode {
 }
 
 fn test_inner(project: &Project, opts: &TestOptions) -> Result<(), String> {
-    let web = project.root.join("target/web");
-    if opts.build {
+    let web = match &opts.dir {
+        Some(d) => d.clone(),
+        None => project.root.join("target/web"),
+    };
+    if opts.build && opts.dir.is_none() {
         build_inner(
             project,
             &BuildOptions {
                 release: true,
                 out: Some(web.clone()),
+                ..BuildOptions::default()
             },
         )?;
     } else if !web.join("trino.wasm").is_file() {
@@ -615,6 +745,9 @@ fn test_inner(project: &Project, opts: &TestOptions) -> Result<(), String> {
     // and the engine's goldens don't apply.
     if !project.is_engine {
         cmd.arg("--smoke");
+    }
+    if project.web_template.is_some() {
+        cmd.arg("--own-page");
     }
     let harness_ok = cmd.status().is_ok_and(|s| s.success());
 
@@ -805,6 +938,42 @@ mod tests {
             "{env:?}"
         );
         assert_eq!(cmd.get_program(), "node");
+    }
+
+    /// A stand-in for `wasm-opt` that writes `$2`'s first `keep` bytes.
+    #[cfg(unix)]
+    #[test]
+    fn wasm_opt_replaces_the_module_only_with_a_smaller_one() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let wasm = dir.path().join("trino.wasm");
+        let run = |script: &str| {
+            std::fs::write(&wasm, [1u8; 100]).unwrap();
+            let tool = dir.path().join("opt.sh");
+            // The module is the last argument, the output the one before.
+            let head = "#!/bin/sh\nfor a; do o=$i; i=$a; done\n";
+            std::fs::write(&tool, format!("{head}{script}\n")).unwrap();
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let r = optimize(&tool, &wasm).unwrap();
+            assert!(!dir.path().join("trino.opt.wasm").exists(), "left behind");
+            (r, std::fs::metadata(&wasm).unwrap().len())
+        };
+        let (r, len) = run("head -c 40 $i > $o");
+        assert_eq!(
+            (r, len),
+            (
+                WasmOpt::Shrunk {
+                    before: 100,
+                    after: 40
+                },
+                40
+            )
+        );
+        let (r, len) = run("cat $i $i > $o");
+        assert!(matches!(r, WasmOpt::Kept(_)) && len == 100);
+        let (r, len) = run("echo bad module >&2; exit 1");
+        assert_eq!(r, WasmOpt::Kept("failed (bad module)".into()));
+        assert_eq!(len, 100);
     }
 
     #[test]

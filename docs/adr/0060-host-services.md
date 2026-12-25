@@ -112,7 +112,8 @@ consoles keep 0.1: their frames don't pause.
 `Platform::frame_seconds(dt)` is the time before the cut, for menus and timers outside the
 simulation. It takes the update's `dt` and gives it back where nothing else is known, so the
 consoles need no code. **It is not recorded**: a `TREC` holds the `dt` the game got, whatever
-the limit was, so old recordings play the same and a replay's `frame_seconds` is that `dt`.
+the limit was, so old recordings play the same and a replay's `frame_seconds` is that `dt`. Online it is
+the session's `dt` too: the game plays on `Neutral`.
 
 **Time away is one frame.** A browser stops the frames of a hidden tab, and some systems those
 of a minimized window. The first frame back lasts all the time away: the game gets `max_dt`,

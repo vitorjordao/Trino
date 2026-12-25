@@ -74,9 +74,11 @@ pub fn bake(
     def: &AnimGraphDef,
 ) -> Result<Option<Vec<u8>>, String> {
     let Some(clips) = model_clips(root, manifest, platform, &def.model_path())? else {
-        if manifest
-            .models
-            .contains_key(def.model_path().trim_start_matches("models/"))
+        // A package's content profile takes a graph out with its model.
+        if manifest.left_out.holds(&def.model_path())
+            || manifest
+                .models
+                .contains_key(def.model_path().trim_start_matches("models/"))
         {
             return Ok(None);
         }
@@ -98,9 +100,10 @@ pub fn bake(
     {
         for path in def.model_paths() {
             let Some(c) = model_clips(root, manifest, platform, &path)? else {
-                if manifest
-                    .models
-                    .contains_key(path.trim_start_matches("models/"))
+                if manifest.left_out.holds(&path)
+                    || manifest
+                        .models
+                        .contains_key(path.trim_start_matches("models/"))
                 {
                     continue;
                 }

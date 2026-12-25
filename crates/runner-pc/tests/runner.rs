@@ -41,6 +41,20 @@ fn run_config_lays_out_the_project() {
     );
 }
 
+/// What the window loop gives the game for a frame (issue #245): the
+/// project's limit, not the default; and nothing of this machine's clock
+/// under a fixed step or in a replay.
+#[test]
+fn a_frames_clock_follows_the_projects_limit() {
+    let mut c = RunConfig::new("Demo", "/work/demo");
+    assert_eq!(c.frame_clock(0.2, None, false), (0.1, Some(0.2)));
+    c.max_dt = 1.0 / 3.0;
+    assert_eq!(c.frame_clock(0.2, None, false), (0.2, Some(0.2)));
+    assert_eq!(c.frame_clock(0.9, None, false), (1.0 / 3.0, Some(0.9)));
+    assert_eq!(c.frame_clock(0.2, None, true), (0.2, None));
+    assert_eq!(c.frame_clock(0.2, Some(0.01), false), (0.01, None));
+}
+
 /// The player's bus volumes (`<save>.audio`): loaded at start over the
 /// project's mix, written only when the game changed them, and read back by
 /// the next run.

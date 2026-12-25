@@ -49,11 +49,13 @@
 
 pub mod b64;
 pub mod bundles;
+pub mod closing;
 pub mod device;
 pub mod gesture;
 pub mod keys;
 pub mod language;
 pub mod pack;
+pub mod progress;
 pub mod saves;
 pub mod sound;
 

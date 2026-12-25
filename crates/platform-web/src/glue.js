@@ -162,3 +162,25 @@ export function trino_error_overlay(text) {
     el.hidden = false;
   }
 }
+
+// How the load goes, for the page's own loading bar (issue #201). `phase`:
+//   "download"  the pack is arriving: `loaded` bytes of `total` (null when
+//               the server gave no usable size; the last one is complete)
+//   "prepare"   it is here; textures, sounds and models are going up
+//   "ready"     the game drew its first frame
+//   "failed"    `error` says why (also a crash later on)
+// Kept in `__trino.loading` for a page that looks late, and sent as a
+// `trino-loading` event on `window` with the same object as its `detail`.
+// The first frame is the end of it: only a failure comes after `ready`.
+export function trino_loading(phase, loaded, total, error) {
+  const before = state.loading;
+  if (before && (before.phase === "failed" || (before.phase === "ready" && phase !== "failed"))) return;
+  const detail = {
+    phase,
+    loaded: phase === "download" || !before ? loaded : before.loaded,
+    total: phase === "download" || !before ? (Number.isNaN(total) ? null : total) : before.total,
+    error: error ?? null,
+  };
+  state.loading = detail;
+  window.dispatchEvent(new CustomEvent("trino-loading", { detail }));
+}

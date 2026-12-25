@@ -183,6 +183,10 @@ pub struct Manifest {
     /// languages, glyph subsetting, per-language font atlases.
     #[serde(default)]
     pub i18n: Option<crate::i18n::I18nDecl>,
+    /// What a package's content profile left out (`crate::profile`); empty
+    /// without one.
+    #[serde(skip)]
+    pub left_out: crate::profile::LeftOut,
 }
 
 #[derive(Debug, Deserialize)]
@@ -668,6 +672,9 @@ impl Manifest {
                     ));
                 }
             }
+        }
+        if let Some(profile) = crate::profile::selected() {
+            profile.apply(&mut manifest, path.parent().unwrap_or(Path::new("")))?;
         }
         Ok(manifest)
     }

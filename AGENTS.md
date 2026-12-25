@@ -759,7 +759,9 @@ since #122.
 - **The audio clock (2026-12-25, ADR 0076, GitHub #269):** `audio_clock()` (seconds of sound made),
   `schedule_voice(sound, params, looped, at)` and `schedule_music_layers(layers, looped, at)`: equal
   times are equal samples (PC, Web; `AudioFeatures::schedule`; the consoles play at once). A passed
-  time is now; a waiting voice ducks nothing. Tests: `crates/platform-pc/tests/audio_clock.rs`.
+  time is now, an infinite one refused; a waiting voice ducks nothing. `schedule_music_crossfade(.., at,
+  fade_ms, sync)`; one music change waits at a time (another replaces it) and `cancel_music_change()`
+  calls it off. No output device: no clock, `schedule` false. Tests: `crates/platform-pc/tests/audio_clock.rs`.
 - **Clock, rumble, remapping, images (2026-11-24, ADR 0045, Bongo-Kart #180, #182,
   #183):** new `Platform` methods with defaults (no `GAME_API_VERSION` bump).
   - **`unix_seconds()`:** PC `SystemTime` (`TRINO_UNIX_TIME` pins it), Web `Date.now()`

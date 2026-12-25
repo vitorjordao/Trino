@@ -1059,12 +1059,15 @@ impl Audio for Controls {
     fn audio_clock(&self) -> Option<f64> {
         Some(3.5)
     }
-    fn schedule_voice(&mut self, _: SoundId, _: &SoundParams, _: bool, _: f64) -> Option<VoiceId> {
+    fn schedule_voice(&mut self, _: SoundId, _: &SoundParams, _: bool, at: f64) -> Option<VoiceId> {
         self.calls.push("schedule_voice");
-        Some(VoiceId(8))
+        at.is_finite().then_some(VoiceId(8))
     }
-    fn schedule_music_layers(&mut self, _: &[MusicId], _: bool, _: f64) {
-        self.calls.push("schedule_music_layers");
+    fn schedule_music_crossfade(&mut self, _: &[MusicId], _: bool, _: f64, _: u32, _: bool) {
+        self.calls.push("schedule_music_crossfade");
+    }
+    fn cancel_music_change(&mut self) {
+        self.calls.push("cancel_music_change");
     }
     fn set_voice_position(&mut self, _: VoiceId, _: f64) -> bool {
         self.calls.push("set_voice_position");
@@ -1139,6 +1142,8 @@ fn the_caption_wrapper_forwards_the_controls() {
         Some(VoiceId(8))
     );
     a.schedule_music_layers(&[m], true, 4.0);
+    a.schedule_music_crossfade(&[m], true, 4.0, 100, true);
+    a.cancel_music_change();
     a.pause_music();
     a.resume_music();
     assert!(a.music_paused());
@@ -1159,7 +1164,9 @@ fn the_caption_wrapper_forwards_the_controls() {
         "set_voice_pitch",
         "set_voice_position",
         "schedule_voice",
-        "schedule_music_layers",
+        "schedule_music_crossfade",
+        "schedule_music_crossfade",
+        "cancel_music_change",
         "pause_music",
         "resume_music",
         "crossfade_music",
@@ -1172,4 +1179,45 @@ fn the_caption_wrapper_forwards_the_controls() {
         "set_bus_filter",
     ];
     assert_eq!(spy.calls, want);
+}
+
+/// What starts shows its caption, by any of the ways music and voices start;
+/// what the backend refuses shows none (ADR 0076).
+#[test]
+fn only_what_starts_is_captioned() {
+    let data: &'static AccessData<'static> = Box::leak(Box::new(
+        AccessData::parse(Box::leak(sample().into_boxed_slice())).unwrap(),
+    ));
+    let whistle = SoundId::from_path("sounds/whistle");
+    let m = MusicId(whistle.0);
+    type Start = fn(&mut dyn Audio, SoundId, MusicId);
+    let starts: [(Start, bool); 7] = [
+        (|a, _, m| a.crossfade_music(m, true, 100, false), true),
+        (|a, _, m| a.play_music_layers(&[m], true), true),
+        (|a, _, m| a.crossfade_music_layers(&[m], true, 100), true),
+        (|a, _, m| a.schedule_music_layers(&[m], true, 4.0), true),
+        (
+            |a, _, m| a.schedule_music_layers(&[m], true, f64::INFINITY),
+            false,
+        ),
+        (
+            |a, s, _| {
+                a.schedule_voice(s, &SoundParams::DEFAULT, false, 4.0);
+            },
+            true,
+        ),
+        (
+            |a, s, _| {
+                a.schedule_voice(s, &SoundParams::DEFAULT, false, f64::INFINITY);
+            },
+            false,
+        ),
+    ];
+    for (i, (start, shown)) in starts.into_iter().enumerate() {
+        let mut caps = Captions::new();
+        caps.configure(Some(data), &settings(CaptionMode::All));
+        let mut spy = Controls::default();
+        start(&mut caps.wrap(&mut spy), whistle, m);
+        assert_eq!(caps.len(), shown as usize, "way {i}");
+    }
 }

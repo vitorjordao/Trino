@@ -1,4 +1,4 @@
-# ADR 0073: real save capacity and damaged saves kept aside
+# ADR 0079: real save capacity and damaged saves kept aside
 
 Status: accepted (December 2026). Issue #221, items 2 and 3. A new `"T3"` slot-file
 header for host saves past `u16::MAX` bytes, one preserved copy of a corrupted save on

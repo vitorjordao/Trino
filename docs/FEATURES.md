@@ -456,7 +456,7 @@ and every crash reproducer on each PR, libFuzzer with ASan runs nightly with Mir
 versions forward. On the PC and the Web, saves past 64 KB use the versioned `"T3"` slot
 header up to the full 1 MiB capacity, and when both slots are unreadable one copy is kept
 aside (`<save>.corrupted` / `<key>.corrupted`, reported by `Platform::save_corrupted_backup`)
-before the next write replaces them (ADR 0073).
+before the next write replaces them (ADR 0079).
 
 | Save medium (`Caps::save_bytes`) | PC | Web | N64 | 3DS |
 |---|---|---|---|---|
@@ -464,7 +464,7 @@ before the next write replaces them (ADR 0073).
 
 Read more: [ARCHITECTURE.md](ARCHITECTURE.md#robustness-fuzzing-and-saves-issue-68-adr-0037),
 [ADR 0037](adr/0037-robustness-fuzzing-and-save-recovery.md),
-[ADR 0073](adr/0073-save-capacity-and-backup.md); skill
+[ADR 0079](adr/0079-save-capacity-and-backup.md); skill
 [`robustness`](../.agents/skills/robustness/SKILL.md).
 
 ## Fingers, focus and mobile

@@ -460,7 +460,7 @@ What a browser changes:
   `localStorage` (`trino-quality:<game>`). A frame cap skips animation frames; dynamic
   resolution follows the frame intervals. The self-test and `?frames=` runs use High.
 - **Saves** go to `localStorage` as two slots (`trino-save:<game>.a` and `.b`, base64
-  slot files, issue #68 and ADR 0073; up to `Caps::WEB.save_bytes` = 1 MiB using `"T2"` up
+  slot files, issue #68 and ADR 0079; up to `Caps::WEB.save_bytes` = 1 MiB using `"T2"` up
   to 65 535 B and versioned `"T3"` above it): one `setItem` per slot, never over the
   newest intact one. When both slots are unreadable (`SaveStatus::Corrupted`), one copy is
   kept under `trino-save:<game>.corrupted` (`Platform::save_corrupted_backup`) before the

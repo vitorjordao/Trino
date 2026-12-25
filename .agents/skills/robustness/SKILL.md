@@ -193,7 +193,7 @@ own target or bound it. Under ASan + `-a` expect ~10x the native time.
   `<save>.b` (`trino_platform_pc::system::SaveFiles`). Web: `<key>.a` / `<key>.b`
   (`trino_platform_web::saves`). Consoles use `save::SlotStore` + `read_slot_files` /
   `write_slot_files` (untouched for RAM/ROM budget). PC and Web use `save::HostSlotStore` +
-  `read_host_slot_files` / `write_host_slot_files` (ADR 0073): `"T2"` up to `u16::MAX` and
+  `read_host_slot_files` / `write_host_slot_files` (ADR 0079): `"T2"` up to `u16::MAX` and
   versioned `"T3"` (`u32` length, `SLOT_V3_VERSION = 1`) above it up to 1 MiB; when both
   slots are damaged (`SaveStatus::Corrupted`), one copy is kept at `<save>.corrupted` /
   `<key>.corrupted` (`Platform::save_corrupted_backup`) before the next write replaces them.

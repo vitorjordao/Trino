@@ -24,6 +24,8 @@ const FLOOR: ModelId = ModelId(13);
 const SAME: ModelId = ModelId(14);
 const SAME2: ModelId = ModelId(15);
 const CHECKER: SpriteId = SpriteId(21);
+/// Half see-through: a draw the GPU path leaves to the CPU T&L.
+const PANE: SpriteId = SpriteId(22);
 
 /// One GPU test at a time (parallel headless devices crash some drivers).
 fn gpu() -> std::sync::MutexGuard<'static, ()> {
@@ -229,7 +231,10 @@ fn surfaces() -> Vec<(Mat34, ModelParams)> {
 /// A dynamic mesh draws what a baked model with its vertices draws: the
 /// primitives' own bakes and a rippled, fading, partly translucent sheet,
 /// under every surface (lit, flat, tinted, translucent, textured, water),
-/// on the GPU path and on the CPU path, byte for byte.
+/// on the GPU path and on the CPU path, byte for byte. Among them a sheet
+/// whose only texture is the call's, and a see-through texture: the GPU path
+/// refuses that draw after the call decided it, and the vertices are written
+/// for the CPU T&L only then.
 #[test]
 fn a_dynamic_mesh_draws_the_pixels_of_the_baked_model() {
     let _gpu = gpu();
@@ -259,20 +264,41 @@ fn a_dynamic_mesh_draws_the_pixels_of_the_baked_model() {
         Color::rgba(30, 90, 200, 120),
     );
     let sheet_mesh = DynamicMesh::new(&sv, &si).textured(CHECKER);
+    // UVs and no texture of its own.
+    let bare_mesh = DynamicMesh {
+        texture: None,
+        ..sheet_mesh
+    };
     r.upload_mesh(BALL, ball.clone());
     r.upload_mesh(BOX, boxy.clone());
     r.upload_mesh(FLOOR, floor);
     r.upload_mesh(SAME, blob(&sheet_mesh));
+    r.upload_mesh(SAME2, blob(&bare_mesh));
     r.upload_sprite(CHECKER, 16, 16, &checker());
+    let mut pane = checker();
+    for (k, p) in pane.chunks_mut(4).enumerate() {
+        p[3] = 90 + (k % 16) as u8 * 8;
+    }
+    r.upload_sprite(PANE, 16, 16, &pane);
     let (bv, bi) = vertices_of(&ball);
     let (xv, xi) = vertices_of(&boxy);
     let dynamic = [
         DynamicMesh::new(&bv, &bi),
         DynamicMesh::new(&xv, &xi),
         sheet_mesh,
+        bare_mesh,
     ];
-    let baked = [BALL, BOX, SAME];
-    let surfaces = surfaces();
+    let baked = [BALL, BOX, SAME, SAME2];
+    let mut surfaces = surfaces();
+    surfaces.push((
+        at(0.3, 1.4, -1.0, 0.1),
+        ModelParams {
+            texture: Some(PANE),
+            ..ModelParams::DEFAULT
+        },
+    ));
+    // The two meshes with UVs under the see-through texture.
+    let late = 2;
     let frame = |r: &mut PcRenderer, dyn_draws: bool| {
         begin(r);
         r.draw_model_matrix(
@@ -323,9 +349,10 @@ fn a_dynamic_mesh_draws_the_pixels_of_the_baked_model() {
         );
         assert_eq!(s.dynamic_rejected, 0, "{name}");
         if gpu_path {
-            assert!(
-                s.tnl.pc_gpu_draws as usize > dynamic.len() * surfaces.len(),
-                "{name}: on the GPU path"
+            assert_eq!(
+                s.tnl.pc_gpu_draws as usize,
+                1 + dynamic.len() * surfaces.len() - late,
+                "{name}: on the GPU path, but the see-through texture's"
             );
         }
         let differ = want.iter().zip(&got).filter(|(a, b)| a != b).count();
@@ -409,6 +436,12 @@ fn a_dynamic_mesh_casts_the_shadow_of_the_baked_model() {
                 assert!(want == got, "{what}: not the baked model's shadow");
                 assert!(got != none, "{what}: no shadow drawn");
                 assert_eq!(stats, own, "{what}");
+                // Kept for the map's pass: this frame's casters, not the
+                // frames' before it.
+                let kept = (map && cast == ShadowCast::Mesh) as usize * places.len() * v.len();
+                frame(true, cast);
+                frame(true, cast);
+                assert_eq!(r.mapped_dynamic_vertices(), kept, "{what}");
                 if cast == ShadowCast::Mesh {
                     assert_eq!((own.mapped > 0, own.planar > 0), (map, !map), "{what}");
                 }

@@ -148,6 +148,9 @@ fn access_file() -> PathBuf {
 
 struct Ctx {
     window: Arc<Window>,
+    /// Unconditionally restores [`trino_core::CursorMode::Normal`] when `Ctx`
+    /// drops on normal exit or panic unwind (issue #221, ADR 0080).
+    _cursor_restore: trino_runner_pc::cursor::CursorRestore<Arc<Window>>,
     renderer: PcRenderer,
     audio: PcAudio,
     input: PcInput,
@@ -177,12 +180,6 @@ struct Ctx {
     asset_events: std::sync::mpsc::Receiver<Vec<u32>>,
     #[cfg(feature = "reload")]
     _asset_watcher: Box<dyn std::any::Any>,
-}
-
-impl Drop for Ctx {
-    fn drop(&mut self) {
-        trino_runner_pc::cursor::apply(self.window.as_ref(), trino_core::CursorMode::Normal);
-    }
 }
 
 struct App {
@@ -347,12 +344,17 @@ impl App {
         );
 
         platform.set_display_density(window.scale_factor() as f32);
+        let out = window.inner_size();
+        let mut input = PcInput::new();
+        input.window_resized(out.width, out.height);
         window.request_redraw();
+        let cursor_restore = trino_runner_pc::cursor::CursorRestore::new(window.clone());
         Ctx {
             window,
+            _cursor_restore: cursor_restore,
             renderer,
             audio,
-            input: PcInput::new(),
+            input,
             platform,
             quality,
             groups,
@@ -415,6 +417,19 @@ impl ApplicationHandler for App {
         }
     }
 
+    fn device_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        _device_id: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        if let winit::event::DeviceEvent::MouseMotion { delta: (dx, dy) } = event
+            && let Some(ctx) = self.ctx.as_mut()
+        {
+            ctx.input.handle_mouse_motion(dx, dy, &ctx.renderer);
+        }
+    }
+
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -438,7 +453,12 @@ impl ApplicationHandler for App {
             WindowEvent::Focused(focused) => {
                 ctx.input
                     .handle_window_event(&WindowEvent::Focused(focused), &ctx.renderer);
-                trino_runner_pc::cursor::on_focus(&mut ctx.platform, ctx.window.as_ref(), focused);
+                trino_runner_pc::cursor::on_focus(
+                    &mut ctx.platform,
+                    ctx.window.as_ref(),
+                    &mut ctx.input,
+                    focused,
+                );
             }
             ref e if ctx.input.handle_window_event(e, &ctx.renderer) => {}
             WindowEvent::RedrawRequested => {
@@ -475,10 +495,12 @@ impl ApplicationHandler for App {
                     ctx.input.seats_mut().apply(r);
                 }
                 let mut live = ctx.input.poll_players();
+                let focused = ctx.input.take_focused();
                 trino_runner_pc::cursor::on_focus(
                     &mut ctx.platform,
                     ctx.window.as_ref(),
-                    ctx.input.take_focused(),
+                    &mut ctx.input,
+                    focused,
                 );
                 ctx.platform.set_touch_screen(ctx.input.has_touch());
                 ctx.platform.players.publish(ctx.input.seats());
@@ -558,7 +580,11 @@ impl ApplicationHandler for App {
                 }
 
                 // The frame's rumble to the pads (Bongo-Kart #180) and cursor mode (#221).
-                trino_runner_pc::cursor::sync(&mut ctx.platform, ctx.window.as_ref());
+                trino_runner_pc::cursor::sync(
+                    &mut ctx.platform,
+                    ctx.window.as_ref(),
+                    &mut ctx.input,
+                );
                 ctx.platform.publish_rumble(&mut ctx.input);
                 trino_runner_pc::save_access_settings(
                     &mut ctx.platform,

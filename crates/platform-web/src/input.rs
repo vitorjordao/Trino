@@ -52,11 +52,17 @@ pub(crate) struct Shared {
     /// It was lost and the game hasn't been told yet (no frame runs while
     /// the page is hidden, and the focus is often back before the next).
     focus_lost: bool,
-    /// The browser exited Pointer Lock (Escape, focus loss, etc.) since the
-    /// last frame.
-    pointer_lock_lost: bool,
+    /// Pending `pointerlockchange` states (`true` = locked to canvas,
+    /// `false` = unlocked) since the last frame (issue #221).
+    pointer_lock_events: Vec<bool>,
+    /// A `pointerlockerror` or rejected `requestPointerLock()` promise since
+    /// the last frame (issue #221).
+    pointer_lock_denied: bool,
     /// A gesture happened (the runtime resumes audio on it).
     pub(crate) gesture: bool,
+    /// A gesture happened since the last cursor sync (retries a denied
+    /// `Locked` request on the next click or key, issue #221).
+    cursor_gesture: bool,
     /// The page clock (µs) at the last gesture: what `open_url`'s freshness
     /// rule reads ([`crate::gesture`]).
     pub(crate) gesture_at_us: Option<u64>,
@@ -84,6 +90,7 @@ impl Shared {
     /// A click, key or tap just happened.
     fn mark_gesture(&mut self) {
         self.gesture = true;
+        self.cursor_gesture = true;
         self.gesture_at_us = page_micros();
     }
 }
@@ -111,6 +118,9 @@ pub struct WebInput {
     pad_family: Option<PadFamily>,
     /// The keyboard and each pad as devices with seats (issue #67).
     pub(crate) seats: Seats,
+    /// Reusable rejection handler for Promise-returning `requestPointerLock()`
+    /// calls so denials are never unhandled rejections (issue #221).
+    on_lock_reject: Closure<dyn FnMut(JsValue)>,
     _listeners: Vec<Listener>,
 }
 
@@ -241,15 +251,34 @@ impl WebInput {
             ));
             let s = shared.clone();
             let c = canvas.clone();
+            let d = document.clone();
             listeners.push(listen(
                 document.as_ref(),
                 "pointerlockchange",
                 true,
                 move |_: web_sys::Event| {
-                    if !locked_to(&c) {
-                        s.borrow_mut().pointer_lock_lost = true;
-                        let _ = c.style().set_property("cursor", "");
+                    let locked = locked_to(&c);
+                    let mut s = s.borrow_mut();
+                    // If focus was lost while a lock request was in flight,
+                    // release it immediately even while rAF is paused (B4).
+                    if locked && s.unfocused {
+                        d.exit_pointer_lock();
                     }
+                    // Do NOT clear `canvas.style.cursor` here: `HostedCursor`
+                    // decides visibility on `pointerlockchange` so `Locked` ->
+                    // `Hidden` keeps `cursor: none` (B1).
+                    if s.pointer_lock_events.len() < 16 {
+                        s.pointer_lock_events.push(locked);
+                    }
+                },
+            ));
+            let s = shared.clone();
+            listeners.push(listen(
+                document.as_ref(),
+                "pointerlockerror",
+                true,
+                move |_: web_sys::Event| {
+                    s.borrow_mut().pointer_lock_denied = true;
                 },
             ));
             let s = shared.clone();
@@ -394,6 +423,11 @@ impl WebInput {
             }));
         }
 
+        let s = shared.clone();
+        let on_lock_reject = Closure::<dyn FnMut(JsValue)>::new(move |_: JsValue| {
+            s.borrow_mut().pointer_lock_denied = true;
+        });
+
         WebInput {
             shared,
             pointer: None,
@@ -404,6 +438,7 @@ impl WebInput {
             pad_name: None,
             pad_family: None,
             seats: Seats::new(),
+            on_lock_reject,
             _listeners: listeners,
         }
     }
@@ -448,9 +483,45 @@ impl WebInput {
         std::mem::take(&mut self.shared.borrow_mut().gesture)
     }
 
-    /// Did the browser exit Pointer Lock since the last call?
-    pub fn take_pointer_lock_lost(&mut self) -> bool {
-        std::mem::take(&mut self.shared.borrow_mut().pointer_lock_lost)
+    /// Pending `pointerlockchange` states (`true` = locked to canvas,
+    /// `false` = unlocked) since the last call.
+    pub fn take_pointer_lock_events(&mut self) -> Vec<bool> {
+        std::mem::take(&mut self.shared.borrow_mut().pointer_lock_events)
+    }
+
+    /// Did the browser refuse Pointer Lock (`pointerlockerror` or rejected
+    /// promise) since the last call?
+    pub fn take_pointer_lock_denied(&mut self) -> bool {
+        std::mem::take(&mut self.shared.borrow_mut().pointer_lock_denied)
+    }
+
+    /// Did a user click, key press or touch happen since the last cursor sync?
+    pub fn take_cursor_gesture(&mut self) -> bool {
+        std::mem::take(&mut self.shared.borrow_mut().cursor_gesture)
+    }
+
+    /// Request Pointer Lock on `canvas`, attaching the reusable rejection
+    /// handler when the browser returns a Promise so denied requests (e.g.
+    /// without a user gesture) are never unhandled and feed `on_lock_denied`.
+    pub(crate) fn request_pointer_lock(&self, canvas: &HtmlCanvasElement) {
+        let Ok(func) = js_sys::Reflect::get(canvas, &"requestPointerLock".into()) else {
+            self.shared.borrow_mut().pointer_lock_denied = true;
+            return;
+        };
+        let Ok(func) = func.dyn_into::<js_sys::Function>() else {
+            self.shared.borrow_mut().pointer_lock_denied = true;
+            return;
+        };
+        match func.call0(canvas) {
+            Ok(val) => {
+                if let Ok(promise) = val.dyn_into::<js_sys::Promise>() {
+                    let _ = promise.catch(&self.on_lock_reject);
+                }
+            }
+            Err(_) => {
+                self.shared.borrow_mut().pointer_lock_denied = true;
+            }
+        }
     }
 
     /// The gamepads: none seen yet, or connected.

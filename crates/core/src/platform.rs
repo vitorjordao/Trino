@@ -347,10 +347,15 @@ pub trait Platform {
     /// the Web (`Caps::cursor_control`); a documented no-op on the consoles
     /// (the default). When the window loses focus or the game panics, the
     /// host restores [`CursorMode::Normal`] so the player is never trapped.
+    /// Note: rollback netplay runs updates on `Neutral`, which does not
+    /// forward `set_cursor`; games should restore [`CursorMode::Normal`]
+    /// before entering an online session or manage cursor state outside the
+    /// rollback step.
     fn set_cursor(&mut self, _mode: crate::CursorMode) {}
 
     /// The cursor mode currently in effect ([`crate::CursorMode::Normal`] by
-    /// default, on consoles, and whenever focus is lost).
+    /// default, on consoles, whenever focus is lost, and while a
+    /// [`CursorMode::Locked`] request is pending or refused by the OS/browser).
     fn cursor(&self) -> crate::CursorMode {
         crate::CursorMode::Normal
     }

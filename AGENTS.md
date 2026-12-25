@@ -786,6 +786,17 @@ since #122.
   no slot is intact and damage exists (even with a pre-slot legacy file on disk), one copy is
   kept at `<save>.corrupted` / `<key>.corrupted` (`Platform::save_corrupted_backup`) on a
   best-effort basis (on tight quota the backup yields so the save still succeeds).
+- **Mouse cursor control (2026-12-25, ADR 0080, issue #221 item 4):**
+  `Platform::set_cursor` / `Platform::cursor` (`CursorMode::{Normal, Hidden, Locked}`,
+  `Caps::cursor_control`), driven by the pure `HostedCursor` state machine in `trino-core`
+  (`CursorAction`, `LockAction`). `cursor()` reports `Locked` only once the OS or browser
+  actually grants the lock; focus loss or panic (`CursorRestore<Arc<Window>>` owned by `Ctx`
+  on PC, `blur`/`visibilitychange`/panic hook on Web) always restores `Normal`. While locked on
+  PC, `PcInput` drives a virtual pointer from `DeviceEvent::MouseMotion` in physical window
+  pixels and ignores `CursorMoved` (no double-counting). On Web, denied locks stay visible and
+  retry on the next user gesture, `Locked` -> `Hidden` stays hidden across `pointerlockchange`,
+  and late `pointerlockchange(true)` releases immediately. No-op on consoles; rollback netplay
+  (`Neutral`) does not forward `set_cursor`.
 - **The frame time limit (2026-12-24, issue #245, ADR 0060 §5):** `RunConfig::max_dt` (PC) and
   `WebConfig::max_dt` (Web), 0.1 s by default, cut a frame's `dt`; both hosts go through
   `trino_core::frame_time::frame_dt`. `Platform::frame_seconds(dt)` is the uncut time, `dt` itself on

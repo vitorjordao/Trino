@@ -116,7 +116,7 @@ pub use audio::{
 pub use caps::{Caps, CapsError, Family, HwTier, TexelFormat};
 pub use clock::{Civil, PinnedClock};
 pub use collide::{MoveResult, move_and_collide};
-pub use cursor::{CursorMode, HostedCursor};
+pub use cursor::{CursorAction, CursorMode, HostedCursor, LockAction};
 pub use curve::{Curve, CurveError, CurveKey, Wrap};
 pub use dynamic_mesh::{DynVertex, DynamicMesh, DynamicMeshError, smooth_normals};
 pub use entity::{Entity, EntityId, EntityStore};

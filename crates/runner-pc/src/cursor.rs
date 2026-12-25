@@ -2,12 +2,14 @@
 //! ADR 0080), and restoring it on focus loss or panic so the player is never
 //! trapped without a cursor.
 
-use trino_core::CursorMode;
-use trino_platform_pc::PcPlatform;
+use std::sync::Arc;
+
+use trino_core::{CursorAction, CursorMode, LockAction, Platform};
+use trino_platform_pc::{PcInput, PcPlatform};
 use winit::window::{CursorGrabMode, Window};
 
 /// The two operations a PC window exposes for cursor control, abstracted so
-/// focus-loss and panic-recovery tests run without a display server.
+/// focus-loss, grab-refusal and drop/panic tests run without a display server.
 pub trait CursorWindow {
     fn set_visible(&self, visible: bool);
     fn set_locked(&self, locked: bool) -> bool;
@@ -20,7 +22,8 @@ impl CursorWindow for Window {
 
     fn set_locked(&self, locked: bool) -> bool {
         if locked {
-            // Wayland and Windows may refuse `Locked`; fall back to `Confined`.
+            // X11 refuses `Locked` and falls back to `Confined`; Wayland,
+            // Windows and macOS accept `Locked` (macOS has no `Confined`).
             self.set_cursor_grab(CursorGrabMode::Locked)
                 .or_else(|_| self.set_cursor_grab(CursorGrabMode::Confined))
                 .is_ok()
@@ -30,7 +33,17 @@ impl CursorWindow for Window {
     }
 }
 
-/// Apply `mode` to `window` immediately.
+impl<W: CursorWindow + ?Sized> CursorWindow for Arc<W> {
+    fn set_visible(&self, visible: bool) {
+        (**self).set_visible(visible);
+    }
+
+    fn set_locked(&self, locked: bool) -> bool {
+        (**self).set_locked(locked)
+    }
+}
+
+/// Apply `mode` unconditionally to `window` (used on window exit / drop).
 pub fn apply<W: CursorWindow + ?Sized>(window: &W, mode: CursorMode) {
     match mode {
         CursorMode::Normal => {
@@ -42,41 +55,85 @@ pub fn apply<W: CursorWindow + ?Sized>(window: &W, mode: CursorMode) {
             window.set_visible(false);
         }
         CursorMode::Locked => {
-            let _ = window.set_locked(true);
-            window.set_visible(false);
+            if window.set_locked(true) {
+                window.set_visible(false);
+            } else {
+                window.set_visible(true);
+            }
         }
     }
 }
 
-/// Apply any pending cursor mode change from `platform` to `window`.
-pub fn sync<W: CursorWindow + ?Sized>(platform: &mut PcPlatform, window: &W) {
-    if let Some(mode) = platform.take_cursor_change() {
-        apply(window, mode);
+/// Apply one [`CursorAction`] to `window`, reporting synchronous lock grab
+/// success or refusal back into `platform` so [`Platform::cursor`] tells the
+/// truth and a refused grab never hides the cursor (B5).
+fn apply_action<W: CursorWindow + ?Sized>(
+    platform: &mut PcPlatform,
+    window: &W,
+    action: CursorAction,
+) {
+    match action.lock {
+        LockAction::Keep => {
+            window.set_visible(action.visible);
+        }
+        LockAction::Release => {
+            let _ = window.set_locked(false);
+            window.set_visible(action.visible);
+        }
+        LockAction::Acquire => {
+            let acquired = window.set_locked(true);
+            platform.on_cursor_lock_result(acquired);
+            if !acquired {
+                window.set_visible(true);
+            }
+        }
     }
 }
 
-/// Handle a window focus change right away: updates `platform`'s focus state
-/// and immediately unlocks and shows the cursor when focus is lost.
-pub fn on_focus<W: CursorWindow + ?Sized>(platform: &mut PcPlatform, window: &W, focused: bool) {
+/// Apply any pending cursor actions from `platform` to `window` and keep
+/// `input`'s locked-motion mode (`DeviceEvent::MouseMotion`) synchronized.
+pub fn sync<W: CursorWindow + ?Sized>(platform: &mut PcPlatform, window: &W, input: &mut PcInput) {
+    // At most two iterations: `Acquire` -> `on_cursor_lock_result(true)` ->
+    // `visible: false`.
+    for _ in 0..4 {
+        let Some(action) = platform.take_cursor_action() else {
+            break;
+        };
+        apply_action(platform, window, action);
+    }
+    input.set_cursor_locked(platform.cursor() == CursorMode::Locked);
+}
+
+/// Handle a window focus change right away: updates `platform`'s focus state,
+/// immediately unlocks and shows the cursor when focus is lost, and updates
+/// `input`'s locked-motion mode.
+pub fn on_focus<W: CursorWindow + ?Sized>(
+    platform: &mut PcPlatform,
+    window: &W,
+    input: &mut PcInput,
+    focused: bool,
+) {
     platform.set_focused(focused);
-    sync(platform, window);
+    sync(platform, window, input);
 }
 
-/// RAII guard that unconditionally restores [`CursorMode::Normal`] on drop —
-/// including when a game panics mid-frame and unwinds the stack.
-pub struct CursorGuard<'a, W: CursorWindow + ?Sized> {
-    window: &'a W,
+/// Owned RAII guard stored inside the PC window context (`Ctx` in both
+/// `trino-runner-pc` and `apps/pc`): unconditionally restores
+/// [`CursorMode::Normal`] when the context drops — both on normal exit and
+/// during panic unwinding.
+pub struct CursorRestore<W: CursorWindow> {
+    window: W,
 }
 
-impl<'a, W: CursorWindow + ?Sized> CursorGuard<'a, W> {
-    pub fn new(window: &'a W) -> Self {
-        CursorGuard { window }
+impl<W: CursorWindow> CursorRestore<W> {
+    pub fn new(window: W) -> Self {
+        CursorRestore { window }
     }
 }
 
-impl<W: CursorWindow + ?Sized> Drop for CursorGuard<'_, W> {
+impl<W: CursorWindow> Drop for CursorRestore<W> {
     fn drop(&mut self) {
-        apply(self.window, CursorMode::Normal);
+        apply(&self.window, CursorMode::Normal);
     }
 }
 
@@ -84,11 +141,12 @@ impl<W: CursorWindow + ?Sized> Drop for CursorGuard<'_, W> {
 mod tests {
     use super::*;
     use std::cell::Cell;
-    use trino_core::{Caps, Platform};
+    use trino_core::Caps;
 
     struct FakeWindow {
         visible: Cell<bool>,
         locked: Cell<bool>,
+        allow_lock: Cell<bool>,
         calls: Cell<usize>,
     }
 
@@ -97,6 +155,7 @@ mod tests {
             FakeWindow {
                 visible: Cell::new(true),
                 locked: Cell::new(false),
+                allow_lock: Cell::new(true),
                 calls: Cell::new(0),
             }
         }
@@ -107,65 +166,128 @@ mod tests {
             self.visible.set(visible);
             self.calls.set(self.calls.get() + 1);
         }
+
         fn set_locked(&self, locked: bool) -> bool {
-            self.locked.set(locked);
             self.calls.set(self.calls.get() + 1);
+            if locked && !self.allow_lock.get() {
+                self.locked.set(false);
+                return false;
+            }
+            self.locked.set(locked);
             true
         }
     }
 
     #[test]
-    fn show_hide_lock_and_restore_on_focus_loss() {
+    fn show_hide_lock_unlock_to_hidden_and_restore_on_focus_loss() {
         let w = FakeWindow::new();
         let mut p = PcPlatform::new(&Caps::PC);
+        let mut input = PcInput::new();
         assert_eq!(p.cursor(), CursorMode::Normal);
+        assert!(!input.is_cursor_locked());
 
         // Hide cursor.
         p.set_cursor(CursorMode::Hidden);
-        sync(&mut p, &w);
+        sync(&mut p, &w, &mut input);
         assert!(!w.visible.get() && !w.locked.get());
         assert_eq!(p.cursor(), CursorMode::Hidden);
+        assert!(!input.is_cursor_locked());
 
         // Lock cursor.
         p.set_cursor(CursorMode::Locked);
-        sync(&mut p, &w);
+        sync(&mut p, &w, &mut input);
         assert!(!w.visible.get() && w.locked.get());
         assert_eq!(p.cursor(), CursorMode::Locked);
+        assert!(input.is_cursor_locked());
 
-        // Focus lost while locked: cursor immediately becomes visible and unlocked.
-        on_focus(&mut p, &w, false);
+        // Locked -> Hidden MUST release the grab while staying invisible.
+        p.set_cursor(CursorMode::Hidden);
+        sync(&mut p, &w, &mut input);
+        assert!(!w.visible.get() && !w.locked.get());
+        assert_eq!(p.cursor(), CursorMode::Hidden);
+        assert!(!input.is_cursor_locked());
+
+        // Re-lock, then lose focus: immediately visible, unlocked, Normal.
+        p.set_cursor(CursorMode::Locked);
+        sync(&mut p, &w, &mut input);
+        assert!(!w.visible.get() && w.locked.get());
+        on_focus(&mut p, &w, &mut input, false);
         assert!(w.visible.get() && !w.locked.get());
         assert_eq!(p.cursor(), CursorMode::Normal);
+        assert!(!input.is_cursor_locked());
 
         // Focus regained: stays Normal until the game asks to lock again.
-        on_focus(&mut p, &w, true);
+        on_focus(&mut p, &w, &mut input, true);
         assert!(w.visible.get() && !w.locked.get());
         assert_eq!(p.cursor(), CursorMode::Normal);
 
         // Hidden cursor shows while unfocused and hides again on focus return.
         p.set_cursor(CursorMode::Hidden);
-        sync(&mut p, &w);
+        sync(&mut p, &w, &mut input);
         assert!(!w.visible.get());
-        on_focus(&mut p, &w, false);
+        on_focus(&mut p, &w, &mut input, false);
         assert!(w.visible.get() && !w.locked.get());
-        on_focus(&mut p, &w, true);
+        on_focus(&mut p, &w, &mut input, true);
         assert!(!w.visible.get() && !w.locked.get());
     }
 
     #[test]
-    fn panic_with_locked_cursor_restores_visible_and_unlocked() {
+    fn refused_pc_lock_keeps_cursor_visible_and_reports_normal() {
         let w = FakeWindow::new();
+        w.allow_lock.set(false);
         let mut p = PcPlatform::new(&Caps::PC);
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _guard = CursorGuard::new(&w);
+        let mut input = PcInput::new();
+
+        // Even starting from Hidden, a refused lock must restore visibility
+        // rather than leaving an invisible unlocked cursor.
+        p.set_cursor(CursorMode::Hidden);
+        sync(&mut p, &w, &mut input);
+        assert!(!w.visible.get());
+
+        p.set_cursor(CursorMode::Locked);
+        sync(&mut p, &w, &mut input);
+        assert!(w.visible.get(), "refused lock must keep cursor visible");
+        assert!(!w.locked.get(), "window must remain unlocked");
+        assert_eq!(
+            p.cursor(),
+            CursorMode::Normal,
+            "cursor() must report Normal when OS refuses grab"
+        );
+        assert!(!input.is_cursor_locked());
+    }
+
+    #[test]
+    fn context_cursor_restore_drops_cleanly_on_exit_and_panic() {
+        let w = Arc::new(FakeWindow::new());
+        let mut p = PcPlatform::new(&Caps::PC);
+        let mut input = PcInput::new();
+
+        // Normal scope drop (like `Ctx` dropping on exit).
+        {
+            let _ctx_restore = CursorRestore::new(w.clone());
             p.set_cursor(CursorMode::Locked);
-            sync(&mut p, &w);
+            sync(&mut p, w.as_ref(), &mut input);
             assert!(!w.visible.get() && w.locked.get());
+        }
+        assert!(
+            w.visible.get() && !w.locked.get(),
+            "normal drop of context guard must restore visible, unlocked cursor"
+        );
+
+        // Panic unwind (like a game panicking mid-frame while holding Ctx).
+        let w2 = Arc::new(FakeWindow::new());
+        let mut p2 = PcPlatform::new(&Caps::PC);
+        let mut input2 = PcInput::new();
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ctx_restore = CursorRestore::new(w2.clone());
+            p2.set_cursor(CursorMode::Locked);
+            sync(&mut p2, w2.as_ref(), &mut input2);
+            assert!(!w2.visible.get() && w2.locked.get());
             panic!("simulated game panic while cursor is locked");
         }));
         assert!(outcome.is_err(), "panic occurred");
         assert!(
-            w.visible.get() && !w.locked.get(),
+            w2.visible.get() && !w2.locked.get(),
             "cursor must be visible and unlocked after panic unwind"
         );
     }
@@ -176,9 +298,11 @@ mod tests {
             assert!(!caps.cursor_control);
             let w = FakeWindow::new();
             let mut p = PcPlatform::new(&caps);
+            let mut input = PcInput::new();
             p.set_cursor(CursorMode::Locked);
-            sync(&mut p, &w);
+            sync(&mut p, &w, &mut input);
             assert_eq!(p.cursor(), CursorMode::Normal);
+            assert!(!input.is_cursor_locked());
             assert_eq!(w.calls.get(), 0);
         }
     }

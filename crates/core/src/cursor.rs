@@ -6,10 +6,13 @@
 //! documented no-op there and [`crate::Platform::cursor`] stays
 //! [`CursorMode::Normal`].
 //!
-//! [`HostedCursor`] holds the state shared by the PC and Web backends:
-//! whenever focus is lost, the effective mode immediately falls back to
-//! [`CursorMode::Normal`] and any [`CursorMode::Locked`] request is released
-//! so the player is never trapped.
+//! [`HostedCursor`] is a pure state machine shared by the PC and Web backends:
+//! it consumes game requests, focus changes, OS/browser lock outcomes and user
+//! gestures, and emits explicit [`CursorAction`] commands (`visible` plus
+//! [`LockAction`]). [`HostedCursor::effective`] always tells the truth: it
+//! reports [`CursorMode::Locked`] only once the host has actually acquired the
+//! lock, and never leaves the cursor hidden and unlocked when a lock request
+//! fails or is still awaiting a browser user gesture.
 
 /// How the host displays and constrains the mouse cursor
 /// ([`crate::Platform::set_cursor`]).
@@ -37,17 +40,41 @@ impl CursorMode {
     }
 }
 
+/// Lock transition emitted by [`HostedCursor::take_action`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum LockAction {
+    /// Leave the OS/browser lock state unchanged.
+    Keep,
+    /// Ask the OS/browser to acquire pointer lock.
+    Acquire,
+    /// Ask the OS/browser to release pointer lock.
+    Release,
+}
+
+/// Concrete host operation emitted by [`HostedCursor::take_action`].
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct CursorAction {
+    /// Whether the system/canvas cursor should be visible.
+    pub visible: bool,
+    /// Whether to acquire, release, or leave pointer lock unchanged.
+    pub lock: LockAction,
+}
+
 /// Host-side cursor state machine shared by the PC and the Web.
 ///
 /// Tracks whether the target supports cursor control, what the game last asked
-/// for, whether the window/page has focus, and what was last applied to the
-/// OS window or browser canvas.
+/// for, whether the window/page has focus, whether the OS/browser currently
+/// holds the pointer lock, whether a lock request is in flight or awaiting a
+/// user gesture after refusal, and what visibility was last applied.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct HostedCursor {
     supported: bool,
     requested: CursorMode,
     focused: bool,
-    applied: CursorMode,
+    os_locked: bool,
+    lock_requested: bool,
+    awaiting_gesture: bool,
+    applied_visible: bool,
 }
 
 impl HostedCursor {
@@ -58,7 +85,10 @@ impl HostedCursor {
             supported,
             requested: CursorMode::Normal,
             focused: true,
-            applied: CursorMode::Normal,
+            os_locked: false,
+            lock_requested: false,
+            awaiting_gesture: false,
+            applied_visible: true,
         }
     }
 
@@ -67,11 +97,17 @@ impl HostedCursor {
         self.supported
     }
 
-    /// Record what the game asked for (no-op when unsupported).
+    /// Record what the game asked for (no-op when unsupported or unchanged).
+    ///
+    /// Repeating the same mode while a denied `Locked` request is waiting for
+    /// a user gesture does not clear that wait, so a game that calls
+    /// `set_cursor(Locked)` every frame does not spam lock requests.
     pub fn set(&mut self, mode: CursorMode) {
-        if self.supported {
-            self.requested = mode;
+        if !self.supported || self.requested == mode {
+            return;
         }
+        self.requested = mode;
+        self.awaiting_gesture = false;
     }
 
     /// Update whether the window/page has focus. Losing focus immediately
@@ -83,46 +119,137 @@ impl HostedCursor {
         self.focused = focused;
         if !focused && self.requested == CursorMode::Locked {
             self.requested = CursorMode::Normal;
+            self.awaiting_gesture = false;
         }
     }
 
-    /// The OS or browser released the lock on its own (for example Escape or
-    /// `pointerlockchange` on the Web).
-    pub fn on_lock_lost(&mut self) {
-        if self.requested == CursorMode::Locked {
-            self.requested = CursorMode::Normal;
+    /// The OS or browser granted pointer lock (synchronous `true` from winit's
+    /// grab on PC, or `pointerlockchange` with the canvas locked on the Web).
+    pub fn on_lock_acquired(&mut self) {
+        if !self.supported {
+            return;
         }
-        if self.applied == CursorMode::Locked {
-            self.applied = CursorMode::Normal;
+        self.os_locked = true;
+        self.lock_requested = false;
+        self.awaiting_gesture = false;
+    }
+
+    /// The OS or browser refused pointer lock (synchronous `false` from
+    /// winit's grab on PC, or `pointerlockerror` / rejected Promise on the
+    /// Web). Keeps a `Locked` request armed so [`on_user_gesture`](Self::on_user_gesture)
+    /// can retry on the next click or key, while [`effective`](Self::effective)
+    /// truthfully reports [`CursorMode::Normal`] and keeps the cursor visible.
+    pub fn on_lock_denied(&mut self) {
+        if !self.supported {
+            return;
+        }
+        self.os_locked = false;
+        self.lock_requested = false;
+        self.awaiting_gesture = self.requested == CursorMode::Locked;
+    }
+
+    /// The browser reported `pointerlockchange` (`locked == true` when locked
+    /// to the canvas, `false` when unlocked).
+    ///
+    /// - `true`: marks the lock acquired; if the game already switched away
+    ///   from `Locked` or focus was lost in the meantime, the next
+    ///   [`take_action`](Self::take_action) immediately emits
+    ///   [`LockAction::Release`].
+    /// - `false` while the lock was held for `Locked` (e.g. player pressed
+    ///   Escape): resets the request to [`CursorMode::Normal`].
+    /// - `false` after our own `Locked` -> `Hidden` or `Normal` release:
+    ///   leaves `requested` untouched so `Hidden` stays hidden.
+    /// - `false` while a lock request was still in flight without ever being
+    ///   acquired: treated as a denial so the next user gesture retries.
+    pub fn on_pointer_lock_change(&mut self, locked: bool) {
+        if !self.supported {
+            return;
+        }
+        if locked {
+            self.on_lock_acquired();
+        } else if self.os_locked {
+            self.os_locked = false;
+            self.lock_requested = false;
+            self.awaiting_gesture = false;
+            if self.requested == CursorMode::Locked {
+                self.requested = CursorMode::Normal;
+            }
+        } else if self.lock_requested && self.requested == CursorMode::Locked {
+            self.on_lock_denied();
+        }
+    }
+
+    /// A click, key press or touch happened: if a `Locked` request was refused
+    /// for lacking a user gesture, re-arm it so the next
+    /// [`take_action`](Self::take_action) retries [`LockAction::Acquire`].
+    pub fn on_user_gesture(&mut self) {
+        if self.supported && self.focused && self.requested == CursorMode::Locked && !self.os_locked
+        {
+            self.awaiting_gesture = false;
         }
     }
 
     /// Force the cursor back to [`CursorMode::Normal`] (shutdown / panic).
-    pub fn reset(&mut self) -> Option<CursorMode> {
+    pub fn reset(&mut self) -> Option<CursorAction> {
         self.requested = CursorMode::Normal;
-        self.take_change()
+        self.awaiting_gesture = false;
+        self.take_action()
     }
 
-    /// The mode currently in effect: always [`CursorMode::Normal`] when
-    /// unsupported or unfocused.
+    /// The mode currently in effect:
+    /// - [`CursorMode::Normal`] when unsupported or unfocused;
+    /// - [`CursorMode::Hidden`] when `Hidden` is requested and focused;
+    /// - [`CursorMode::Locked`] only when `Locked` is requested, focused, and
+    ///   the OS/browser actually holds the lock (otherwise [`CursorMode::Normal`]).
     pub const fn effective(&self) -> CursorMode {
         if !self.supported || !self.focused {
-            CursorMode::Normal
-        } else {
-            self.requested
+            return CursorMode::Normal;
+        }
+        match self.requested {
+            CursorMode::Normal => CursorMode::Normal,
+            CursorMode::Hidden => CursorMode::Hidden,
+            CursorMode::Locked => {
+                if self.os_locked {
+                    CursorMode::Locked
+                } else {
+                    CursorMode::Normal
+                }
+            }
         }
     }
 
-    /// Returns the new mode to apply to the OS window / browser canvas when
-    /// [`effective`](Self::effective) differs from what was last applied.
-    pub fn take_change(&mut self) -> Option<CursorMode> {
-        let want = self.effective();
-        if want != self.applied {
-            self.applied = want;
-            Some(want)
-        } else {
-            None
+    /// Compute the next concrete [`CursorAction`] to apply to the OS window or
+    /// browser canvas, or `None` when the host already matches the state.
+    pub fn take_action(&mut self) -> Option<CursorAction> {
+        if !self.supported {
+            return None;
         }
+        let wants_lock = self.focused && self.requested == CursorMode::Locked;
+        let lock = if wants_lock {
+            if !self.os_locked && !self.lock_requested && !self.awaiting_gesture {
+                self.lock_requested = true;
+                LockAction::Acquire
+            } else {
+                LockAction::Keep
+            }
+        } else if self.os_locked || self.lock_requested {
+            self.os_locked = false;
+            self.lock_requested = false;
+            LockAction::Release
+        } else {
+            LockAction::Keep
+        };
+
+        // Visible whenever `effective()` is `Normal` (including while a
+        // `Locked` request is still pending or denied, so a refused lock never
+        // leaves an invisible unlocked cursor).
+        let visible = self.effective() == CursorMode::Normal;
+        let vis_changed = visible != self.applied_visible;
+        if lock == LockAction::Keep && !vis_changed {
+            return None;
+        }
+        self.applied_visible = visible;
+        Some(CursorAction { visible, lock })
     }
 }
 
@@ -130,62 +257,320 @@ impl HostedCursor {
 mod tests {
     use super::*;
 
+    #[derive(Clone, Copy, Debug)]
+    enum Ev {
+        Set(CursorMode),
+        Focus(bool),
+        LockAcquired,
+        LockDenied,
+        Plc(bool),
+        Gesture,
+        Reset,
+    }
+
+    struct Step {
+        ev: Ev,
+        action: Option<CursorAction>,
+        effective: CursorMode,
+    }
+
+    fn run_table(name: &str, steps: &[Step]) {
+        let mut c = HostedCursor::new(true);
+        for (i, s) in steps.iter().enumerate() {
+            let act = match s.ev {
+                Ev::Set(m) => {
+                    c.set(m);
+                    c.take_action()
+                }
+                Ev::Focus(f) => {
+                    c.set_focused(f);
+                    c.take_action()
+                }
+                Ev::LockAcquired => {
+                    c.on_lock_acquired();
+                    c.take_action()
+                }
+                Ev::LockDenied => {
+                    c.on_lock_denied();
+                    c.take_action()
+                }
+                Ev::Plc(locked) => {
+                    c.on_pointer_lock_change(locked);
+                    c.take_action()
+                }
+                Ev::Gesture => {
+                    c.on_user_gesture();
+                    c.take_action()
+                }
+                Ev::Reset => c.reset(),
+            };
+            assert_eq!(
+                act, s.action,
+                "{name} step {i} ({:?}): unexpected action",
+                s.ev
+            );
+            assert_eq!(
+                c.effective(),
+                s.effective,
+                "{name} step {i} ({:?}): unexpected effective mode",
+                s.ev
+            );
+        }
+    }
+
+    const fn act(visible: bool, lock: LockAction) -> Option<CursorAction> {
+        Some(CursorAction { visible, lock })
+    }
+
     #[test]
     fn unsupported_target_is_always_normal() {
         let mut c = HostedCursor::new(false);
         assert!(!c.is_supported());
         c.set(CursorMode::Hidden);
         assert_eq!(c.effective(), CursorMode::Normal);
-        assert_eq!(c.take_change(), None);
+        assert_eq!(c.take_action(), None);
         c.set(CursorMode::Locked);
         assert_eq!(c.effective(), CursorMode::Normal);
-        assert_eq!(c.take_change(), None);
+        assert_eq!(c.take_action(), None);
+        c.on_pointer_lock_change(true);
+        assert_eq!(c.effective(), CursorMode::Normal);
+        assert_eq!(c.take_action(), None);
+    }
+
+    #[test]
+    fn b1_locked_to_hidden_stays_hidden_after_late_pointerlockchange_false() {
+        run_table(
+            "B1 Locked->Hidden",
+            &[
+                Step {
+                    ev: Ev::Set(CursorMode::Locked),
+                    action: act(true, LockAction::Acquire),
+                    effective: CursorMode::Normal,
+                },
+                Step {
+                    ev: Ev::Plc(true),
+                    action: act(false, LockAction::Keep),
+                    effective: CursorMode::Locked,
+                },
+                Step {
+                    ev: Ev::Set(CursorMode::Hidden),
+                    action: act(false, LockAction::Release),
+                    effective: CursorMode::Hidden,
+                },
+                // Trailing pointerlockchange(false) arrives 600 ms later:
+                // must NOT restore Normal or flip visibility back to true.
+                Step {
+                    ev: Ev::Plc(false),
+                    action: None,
+                    effective: CursorMode::Hidden,
+                },
+                // And returning to Normal later restores visibility cleanly.
+                Step {
+                    ev: Ev::Set(CursorMode::Normal),
+                    action: act(true, LockAction::Keep),
+                    effective: CursorMode::Normal,
+                },
+            ],
+        );
+    }
+
+    #[test]
+    fn b2_denied_lock_stays_visible_truthful_and_retries_on_user_gesture() {
+        run_table(
+            "B2 denied lock + gesture retry",
+            &[
+                // Start from Hidden so we also prove denial never leaves the
+                // cursor stuck invisible.
+                Step {
+                    ev: Ev::Set(CursorMode::Hidden),
+                    action: act(false, LockAction::Keep),
+                    effective: CursorMode::Hidden,
+                },
+                Step {
+                    ev: Ev::Set(CursorMode::Locked),
+                    action: act(true, LockAction::Acquire),
+                    effective: CursorMode::Normal,
+                },
+                Step {
+                    ev: Ev::LockDenied,
+                    action: None,
+                    effective: CursorMode::Normal,
+                },
+                // Repeating set(Locked) every frame does not spam Acquire or
+                // hide the cursor while waiting for a gesture.
+                Step {
+                    ev: Ev::Set(CursorMode::Locked),
+                    action: None,
+                    effective: CursorMode::Normal,
+                },
+                // Next click or key re-arms Acquire.
+                Step {
+                    ev: Ev::Gesture,
+                    action: act(true, LockAction::Acquire),
+                    effective: CursorMode::Normal,
+                },
+                // This time the browser grants Pointer Lock.
+                Step {
+                    ev: Ev::Plc(true),
+                    action: act(false, LockAction::Keep),
+                    effective: CursorMode::Locked,
+                },
+            ],
+        );
+    }
+
+    #[test]
+    fn b4_locked_then_normal_releases_even_when_lock_resolves_late() {
+        // Case 1: Locked then Normal in the same frame — never emits Acquire.
+        let mut c = HostedCursor::new(true);
+        c.set(CursorMode::Locked);
+        c.set(CursorMode::Normal);
+        assert_eq!(c.take_action(), None);
+        assert_eq!(c.effective(), CursorMode::Normal);
+
+        // Case 2: Locked emitted Acquire, then game switches to Normal (or
+        // loses focus) before the browser resolves the pending promise.
+        run_table(
+            "B4 late promise after Normal",
+            &[
+                Step {
+                    ev: Ev::Set(CursorMode::Locked),
+                    action: act(true, LockAction::Acquire),
+                    effective: CursorMode::Normal,
+                },
+                Step {
+                    ev: Ev::Set(CursorMode::Normal),
+                    action: act(true, LockAction::Release),
+                    effective: CursorMode::Normal,
+                },
+                // Pending requestPointerLock() resolves late: must Release at once.
+                Step {
+                    ev: Ev::Plc(true),
+                    action: act(true, LockAction::Release),
+                    effective: CursorMode::Normal,
+                },
+                Step {
+                    ev: Ev::Plc(false),
+                    action: None,
+                    effective: CursorMode::Normal,
+                },
+            ],
+        );
+
+        run_table(
+            "B4 late promise after blur",
+            &[
+                Step {
+                    ev: Ev::Set(CursorMode::Locked),
+                    action: act(true, LockAction::Acquire),
+                    effective: CursorMode::Normal,
+                },
+                Step {
+                    ev: Ev::Focus(false),
+                    action: act(true, LockAction::Release),
+                    effective: CursorMode::Normal,
+                },
+                Step {
+                    ev: Ev::Plc(true),
+                    action: act(true, LockAction::Release),
+                    effective: CursorMode::Normal,
+                },
+                Step {
+                    ev: Ev::Focus(true),
+                    action: None,
+                    effective: CursorMode::Normal,
+                },
+            ],
+        );
     }
 
     #[test]
     fn focus_loss_releases_locked_cursor_and_shows_hidden_one() {
-        let mut c = HostedCursor::new(true);
-        assert_eq!(c.effective(), CursorMode::Normal);
-        assert_eq!(c.take_change(), None);
-
-        // Lock cursor during play.
-        c.set(CursorMode::Locked);
-        assert_eq!(c.effective(), CursorMode::Locked);
-        assert_eq!(c.take_change(), Some(CursorMode::Locked));
-        assert_eq!(c.take_change(), None);
-
-        // Focus lost: cursor must become Normal immediately and stay Normal on
-        // return until the game explicitly locks again.
-        c.set_focused(false);
-        assert_eq!(c.effective(), CursorMode::Normal);
-        assert_eq!(c.take_change(), Some(CursorMode::Normal));
-        c.set_focused(true);
-        assert_eq!(c.effective(), CursorMode::Normal);
-        assert_eq!(c.take_change(), None);
-
-        // Hidden cursor shows while unfocused and hides again on return.
-        c.set(CursorMode::Hidden);
-        assert_eq!(c.take_change(), Some(CursorMode::Hidden));
-        c.set_focused(false);
-        assert_eq!(c.effective(), CursorMode::Normal);
-        assert_eq!(c.take_change(), Some(CursorMode::Normal));
-        c.set_focused(true);
-        assert_eq!(c.effective(), CursorMode::Hidden);
-        assert_eq!(c.take_change(), Some(CursorMode::Hidden));
+        run_table(
+            "focus loss",
+            &[
+                Step {
+                    ev: Ev::Set(CursorMode::Locked),
+                    action: act(true, LockAction::Acquire),
+                    effective: CursorMode::Normal,
+                },
+                Step {
+                    ev: Ev::LockAcquired,
+                    action: act(false, LockAction::Keep),
+                    effective: CursorMode::Locked,
+                },
+                // Focus lost while locked: unlocks and shows immediately, and
+                // stays Normal when focus returns.
+                Step {
+                    ev: Ev::Focus(false),
+                    action: act(true, LockAction::Release),
+                    effective: CursorMode::Normal,
+                },
+                Step {
+                    ev: Ev::Focus(true),
+                    action: None,
+                    effective: CursorMode::Normal,
+                },
+                // Hidden shows while unfocused and hides again on focus return.
+                Step {
+                    ev: Ev::Set(CursorMode::Hidden),
+                    action: act(false, LockAction::Keep),
+                    effective: CursorMode::Hidden,
+                },
+                Step {
+                    ev: Ev::Focus(false),
+                    action: act(true, LockAction::Keep),
+                    effective: CursorMode::Normal,
+                },
+                Step {
+                    ev: Ev::Focus(true),
+                    action: act(false, LockAction::Keep),
+                    effective: CursorMode::Hidden,
+                },
+            ],
+        );
     }
 
     #[test]
-    fn browser_lock_exit_and_reset_return_to_normal() {
-        let mut c = HostedCursor::new(true);
-        c.set(CursorMode::Locked);
-        assert_eq!(c.take_change(), Some(CursorMode::Locked));
-        c.on_lock_lost();
-        assert_eq!(c.effective(), CursorMode::Normal);
-        assert_eq!(c.take_change(), None);
-
-        c.set(CursorMode::Hidden);
-        assert_eq!(c.take_change(), Some(CursorMode::Hidden));
-        assert_eq!(c.reset(), Some(CursorMode::Normal));
-        assert_eq!(c.effective(), CursorMode::Normal);
+    fn escape_exit_and_reset_return_to_normal() {
+        run_table(
+            "Escape exit and reset",
+            &[
+                Step {
+                    ev: Ev::Set(CursorMode::Locked),
+                    action: act(true, LockAction::Acquire),
+                    effective: CursorMode::Normal,
+                },
+                Step {
+                    ev: Ev::Plc(true),
+                    action: act(false, LockAction::Keep),
+                    effective: CursorMode::Locked,
+                },
+                // Player presses Escape: lock lost externally -> Normal + visible.
+                Step {
+                    ev: Ev::Plc(false),
+                    action: act(true, LockAction::Keep),
+                    effective: CursorMode::Normal,
+                },
+                // A subsequent click does NOT re-lock because Escape returned
+                // the requested mode to Normal.
+                Step {
+                    ev: Ev::Gesture,
+                    action: None,
+                    effective: CursorMode::Normal,
+                },
+                // Reset from Hidden restores visibility.
+                Step {
+                    ev: Ev::Set(CursorMode::Hidden),
+                    action: act(false, LockAction::Keep),
+                    effective: CursorMode::Hidden,
+                },
+                Step {
+                    ev: Ev::Reset,
+                    action: act(true, LockAction::Keep),
+                    effective: CursorMode::Normal,
+                },
+            ],
+        );
     }
 }

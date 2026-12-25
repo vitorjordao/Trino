@@ -2,7 +2,8 @@
 
 Status: accepted (December 2026). Issue #221, item 4. Two defaulted `Platform` methods
 (`set_cursor`, `cursor`), a `CursorMode` enum, a `Caps::cursor_control` flag, and a
-shared `HostedCursor` state machine. Zero changes to console backends.
+shared pure `HostedCursor` state machine (`CursorAction`, `LockAction`). Zero changes to
+console backends.
 
 ## Context
 
@@ -23,36 +24,65 @@ under game control.
   combination, which browser Pointer Lock cannot represent.
 - **`Platform::set_cursor(&mut self, mode: CursorMode)`** and **`Platform::cursor(&self) -> CursorMode`**:
   defaulted no-op and `CursorMode::Normal`. Because both have defaults, `GAME_API_VERSION`
-  does not bump and console crates add zero code.
+  does not bump and console crates add zero code (only the `Platform` trait vtable gains
+  the two defaulted entries).
+- **Online netplay (`Neutral`):** rollback sessions run `Game::update_with` on `Neutral`,
+  which does not forward `set_cursor` (just as it does not forward saves or URL opening).
+  A game should restore `CursorMode::Normal` before entering an online session or manage
+  cursor mode outside the rollback step.
 
-### 2. Focus loss and panic safety
+### 2. Pure state machine (`HostedCursor`), focus loss and panic safety
 
-A locked or hidden cursor must never trap the player:
+A locked or hidden cursor must never trap the player or lie about lock state:
 
-- **`HostedCursor` (`trino_core::cursor`)** holds the state machine shared by `PcPlatform`
-  and `WebPlatform`.
-  - When unsupported (`!caps.cursor_control`) or unfocused (`!focused`), `effective()` is
-    always `CursorMode::Normal`.
-  - Losing focus releases a `Locked` request back to `Normal`, so returning focus does not
-    unexpectedly re-trap the player (matching the browser's Pointer Lock rule, which
-    requires a fresh user gesture anyway). A `Hidden` request shows `Normal` while
+- **`HostedCursor` (`trino_core::cursor`)** is a pure state machine shared by `PcPlatform`
+  and `WebPlatform`. It takes game requests (`set`), focus transitions (`set_focused`),
+  OS/browser lock outcomes (`on_lock_acquired`, `on_lock_denied`,
+  `on_pointer_lock_change`), user gestures (`on_user_gesture`) and `reset`, and emits
+  concrete `CursorAction { visible, lock: LockAction::{Keep, Acquire, Release} }`
+  commands.
+  - **Truthful `effective()`**: returns `CursorMode::Normal` when unsupported or
+    unfocused, `Hidden` when hidden and focused, and `Locked` **only** once the OS or
+    browser has actually granted the lock (`os_locked == true`). While a lock request is
+    pending or after refusal, `effective()` is `Normal` and `visible` stays `true`, so a
+    refused lock never leaves an invisible unlocked cursor.
+  - **Focus loss**: releases a `Locked` request back to `Normal` immediately so returning
+    focus never unexpectedly re-traps the player. A `Hidden` request shows `Normal` while
     unfocused and hides again when focus returns.
-  - `on_lock_lost()` handles an external Pointer Lock exit (Escape on the Web) by resetting
-    `Locked` to `Normal`.
-- **PC (`trino_runner_pc::cursor`, `apps/pc`):**
-  - `WindowEvent::Focused(focused)` updates focus and applies `Normal` to the winit window
-    immediately without waiting for the next redraw.
-  - `CursorWindow::set_locked(true)` requests `CursorGrabMode::Locked` with fallback to
-    `CursorGrabMode::Confined` on platforms where `Locked` is unsupported.
-  - `Drop for Ctx` (and `CursorGuard` RAII) unconditionally restores `CursorMode::Normal`
-    both on normal exit and during panic unwinding.
+  - **Refusal and retry**: `on_lock_denied()` keeps a `Locked` request armed while
+    suppressing repeated `Acquire` attempts (so a game calling `set_cursor(Locked)` every
+    frame does not spam requests); the next `on_user_gesture()` (click, key or touch)
+    retries `Acquire`.
+  - **Async browser races**: switching `Locked` -> `Hidden` emits `Release` with
+    `visible: false`, and the later `pointerlockchange(false)` leaves `Hidden` intact.
+    Switching `Locked` -> `Normal` (or losing focus) before a pending
+    `requestPointerLock()` resolves causes the late `pointerlockchange(true)` to emit an
+    immediate `LockAction::Release`.
+- **PC (`trino_runner_pc::cursor`, `trino_platform_pc::input`, `apps/pc`):**
+  - `WindowEvent::Focused(focused)` updates focus and restores `Normal` on the winit
+    window immediately without waiting for the next redraw.
+  - `CursorWindow::set_locked(true)` requests `CursorGrabMode::Locked`, falling back to
+    `CursorGrabMode::Confined` on X11 (which refuses `Locked`); Wayland, Windows and
+    macOS accept `Locked` (macOS has no `Confined`). Its boolean result is fed back via
+    `PcPlatform::on_cursor_lock_result` so a refusal keeps the cursor visible and
+    `cursor()` at `Normal`.
+  - **Locked mouse motion (`DeviceEvent::MouseMotion`):** while `CursorMode::Locked` is
+    active, `PcInput` ignores `WindowEvent::CursorMoved` and advances a virtual pointer
+    from `DeviceEvent::MouseMotion` in physical window pixels (clamped to window bounds
+    and mapped via `PcRenderer::window_to_pointer`), matching normal cursor units without
+    double-counting when an OS delivers both events.
+  - **`CursorRestore<Arc<Window>>`** is owned directly by `Ctx` in both `trino-runner-pc`
+    and `apps/pc`, so `Ctx`'s drop unconditionally restores `CursorMode::Normal` on normal
+    shutdown and during panic unwinding.
 - **Web (`trino_platform_web`):**
-  - `Normal`: `document.exitPointerLock()` + `canvas.style.cursor = ""`.
-  - `Hidden`: `document.exitPointerLock()` + `canvas.style.cursor = "none"`.
-  - `Locked`: `canvas.style.cursor = "none"` + `canvas.requestPointerLock()`.
-  - `blur` and `visibilitychange` (hidden) listeners restore the canvas cursor and exit
-    Pointer Lock immediately; `pointerlockchange` notifies `on_lock_lost()` when the
-    browser leaves Pointer Lock (e.g. Escape).
+  - `apply_cursor_action` applies `LockAction::{Keep, Acquire, Release}` and
+    `canvas.style.cursor` (`""` or `"none"`). `requestPointerLock()` is called through
+    `js_sys::Reflect` with a reusable Promise rejection handler, and `document` listens
+    to both `pointerlockchange` and `pointerlockerror` without unconditionally clearing
+    `canvas.style.cursor`.
+  - `blur` and `visibilitychange` (hidden) restore the canvas cursor and exit Pointer
+    Lock immediately; a late `pointerlockchange(true)` while unfocused exits immediately
+    even while `requestAnimationFrame` is paused.
   - `install_panic_hook()` exits Pointer Lock and clears `canvas.style.cursor` before
     displaying the error overlay.
 

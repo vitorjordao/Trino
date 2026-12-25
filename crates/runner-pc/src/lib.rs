@@ -1010,6 +1010,9 @@ type MakeGame = Box<dyn FnOnce(Vec2) -> Box<dyn Game>>;
 
 struct Ctx {
     window: Arc<Window>,
+    /// Unconditionally restores [`trino_core::CursorMode::Normal`] when `Ctx`
+    /// drops on normal exit or panic unwind (issue #221, ADR 0080).
+    _cursor_restore: cursor::CursorRestore<Arc<Window>>,
     settings: DisplaySettings,
     monitor: (u32, u32),
     renderer: PcRenderer,
@@ -1046,14 +1049,6 @@ struct Ctx {
     asset_events: std::sync::mpsc::Receiver<Vec<u32>>,
     #[cfg(feature = "watch")]
     _asset_watcher: Box<dyn std::any::Any>,
-}
-
-impl Drop for Ctx {
-    fn drop(&mut self) {
-        // Restore the cursor on normal shutdown and on panic unwind so the
-        // player is never left without a visible, unlocked cursor (issue #221).
-        cursor::apply(self.window.as_ref(), trino_core::CursorMode::Normal);
-    }
 }
 
 struct Host {
@@ -1301,6 +1296,7 @@ impl Host {
         session.start(game.as_ref());
         window.request_redraw();
         let mut input = PcInput::new();
+        input.window_resized(out.width, out.height);
         if let Ok(t) = std::fs::read_to_string(cfg.input_file()) {
             input.set_all_bindings(trino_platform_pc::input::players_bindings_from_text(&t));
         }
@@ -1310,8 +1306,10 @@ impl Host {
                 .set_setup(trino_core::PlayerSetup::up_to(max_players));
         }
         platform.publish_input(&input);
+        let cursor_restore = cursor::CursorRestore::new(window.clone());
         let mut ctx = Ctx {
             window,
+            _cursor_restore: cursor_restore,
             settings,
             monitor,
             renderer,
@@ -1469,6 +1467,19 @@ impl ApplicationHandler for Host {
         }
     }
 
+    fn device_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        _device_id: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        if let winit::event::DeviceEvent::MouseMotion { delta: (dx, dy) } = event
+            && let Some(ctx) = self.ctx.as_mut()
+        {
+            ctx.input.handle_mouse_motion(dx, dy, &ctx.renderer);
+        }
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         let Some(ctx) = self.ctx.as_mut() else {
             return;
@@ -1490,7 +1501,12 @@ impl ApplicationHandler for Host {
             WindowEvent::Focused(focused) => {
                 ctx.input
                     .handle_window_event(&WindowEvent::Focused(focused), &ctx.renderer);
-                cursor::on_focus(&mut ctx.platform, ctx.window.as_ref(), focused);
+                cursor::on_focus(
+                    &mut ctx.platform,
+                    ctx.window.as_ref(),
+                    &mut ctx.input,
+                    focused,
+                );
             }
             ref e if ctx.input.handle_window_event(e, &ctx.renderer) => {}
             WindowEvent::RedrawRequested => {
@@ -1523,10 +1539,12 @@ impl ApplicationHandler for Host {
                     ctx.input.seats_mut().apply(r);
                 }
                 let mut live = ctx.input.poll_players();
+                let focused = ctx.input.take_focused();
                 cursor::on_focus(
                     &mut ctx.platform,
                     ctx.window.as_ref(),
-                    ctx.input.take_focused(),
+                    &mut ctx.input,
+                    focused,
                 );
                 ctx.platform.set_touch_screen(ctx.input.has_touch());
                 if let Some(s) = &mut ctx.store {
@@ -1589,7 +1607,7 @@ impl ApplicationHandler for Host {
                 if let Some(s) = ctx.platform.take_display_request() {
                     apply_display(ctx, self.profile, &self.config.display_file(), s);
                 }
-                cursor::sync(&mut ctx.platform, ctx.window.as_ref());
+                cursor::sync(&mut ctx.platform, ctx.window.as_ref(), &mut ctx.input);
                 apply_input(ctx, &self.config.input_file());
                 save_audio_settings(&ctx.audio, &self.config.audio_file(), &mut ctx.audio_saved);
                 save_access_settings(

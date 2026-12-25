@@ -628,6 +628,13 @@ pub struct PcInput {
     from_touch: bool,
     /// The window's size as last told ([`PcInput::window_resized`]).
     window_size: Option<(u32, u32)>,
+    /// Last pointer position in physical window pixels (for virtual-pointer
+    /// deltas while the cursor is locked, issue #221).
+    pointer_px: Option<(f64, f64)>,
+    /// True while the host holds the cursor locked (`CursorMode::Locked`):
+    /// `CursorMoved` is ignored and `DeviceEvent::MouseMotion` drives the
+    /// virtual pointer in the same physical-pixel units without double-counting.
+    cursor_locked: bool,
     /// The window said it lost the keyboard.
     unfocused: bool,
     /// The focus was lost and the game hasn't been told yet.
@@ -1080,11 +1087,21 @@ impl PcInput {
                     },
                 ..
             } => self.handle_key(*code, *state == ElementState::Pressed),
-            WindowEvent::CursorMoved { position, .. } => match pointer(position.x, position.y) {
-                Some((p, screen)) => self.handle_pointer_on(Some(p), screen),
-                None => self.handle_pointer(None),
-            },
-            WindowEvent::CursorLeft { .. } => self.handle_pointer(None),
+            WindowEvent::CursorMoved { position, .. } => {
+                if !self.cursor_locked {
+                    self.pointer_px = Some((position.x, position.y));
+                    match pointer(position.x, position.y) {
+                        Some((p, screen)) => self.handle_pointer_on(Some(p), screen),
+                        None => self.handle_pointer(None),
+                    }
+                }
+            }
+            WindowEvent::CursorLeft { .. } => {
+                if !self.cursor_locked {
+                    self.pointer_px = None;
+                    self.handle_pointer(None);
+                }
+            }
             WindowEvent::MouseInput { state, button, .. } => {
                 self.handle_mouse_button(*button, *state == ElementState::Pressed);
             }
@@ -1098,6 +1115,7 @@ impl PcInput {
                 self.unfocused = !focused;
                 if !focused {
                     self.focus_lost = true;
+                    self.cursor_locked = false;
                     self.release_all();
                 }
                 return false;
@@ -1197,6 +1215,60 @@ impl PcInput {
         {
             self.cancel_touches();
         }
+    }
+
+    /// Whether the host currently holds the cursor locked (`CursorMode::Locked`,
+    /// issue #221). While locked, `CursorMoved` is ignored and
+    /// [`handle_mouse_motion`](Self::handle_mouse_motion) drives the virtual
+    /// pointer in the same physical-pixel units, preventing double-counting.
+    pub fn set_cursor_locked(&mut self, locked: bool) {
+        self.cursor_locked = locked;
+    }
+
+    /// Whether [`PcInput`] is currently reading `DeviceEvent::MouseMotion`
+    /// instead of `WindowEvent::CursorMoved`.
+    pub fn is_cursor_locked(&self) -> bool {
+        self.cursor_locked
+    }
+
+    /// Feed a winit `DeviceEvent::MouseMotion` delta while the cursor is
+    /// locked (issue #221). Ignored while unlocked so `CursorMoved` is the
+    /// sole source of pointer motion and deltas are never counted twice.
+    pub fn handle_mouse_motion(&mut self, dx: f64, dy: f64, renderer: &crate::PcRenderer) -> bool {
+        self.handle_mouse_motion_in(dx, dy, |x, y| renderer.window_to_pointer(x, y))
+    }
+
+    /// [`handle_mouse_motion`](Self::handle_mouse_motion) with a custom
+    /// physical-pixel → `(game pixel, screen)` mapper (for window-less tests).
+    pub fn handle_mouse_motion_in(
+        &mut self,
+        dx: f64,
+        dy: f64,
+        pointer: impl FnOnce(f64, f64) -> Option<(Vec2, u8)>,
+    ) -> bool {
+        if !self.cursor_locked || !dx.is_finite() || !dy.is_finite() {
+            return false;
+        }
+        let (x, y) = match self.window_size {
+            Some((w, h)) if w > 0 && h > 0 => {
+                let (w, h) = (w as f64, h as f64);
+                let (px, py) = self.pointer_px.unwrap_or((w / 2.0, h / 2.0));
+                (
+                    (px + dx).clamp(0.0, (w - 1.0).max(0.0)),
+                    (py + dy).clamp(0.0, (h - 1.0).max(0.0)),
+                )
+            }
+            _ => {
+                let (px, py) = self.pointer_px.unwrap_or((0.0, 0.0));
+                (px + dx, py + dy)
+            }
+        };
+        self.pointer_px = Some((x, y));
+        match pointer(x, y) {
+            Some((p, screen)) => self.handle_pointer_on(Some(p), screen),
+            None => self.handle_pointer(None),
+        }
+        true
     }
 
     /// Mouse moved: `pos` in game pixels, `None` outside the picture.
@@ -1806,5 +1878,52 @@ mod tests {
         assert!(!input.poll().pointer_cancelled());
         assert!(!input.take_focused());
         assert!(input.take_focused());
+    }
+
+    /// Issue #221 (B3): when locked, `DeviceEvent::MouseMotion` moves the
+    /// virtual pointer in the exact same physical-pixel units as `CursorMoved`,
+    /// without double-counting when the OS emits both events.
+    #[test]
+    fn locked_mouse_motion_matches_cursor_moved_units_without_double_counting() {
+        // 2× upscale: 640×480 window showing a 320×240 picture.
+        let map = |x: f64, y: f64| Some((Vec2::new((x / 2.0) as f32, (y / 2.0) as f32), 0));
+        let cursor_moved = |x: f64, y: f64| WindowEvent::CursorMoved {
+            device_id: winit::event::DeviceId::dummy(),
+            position: winit::dpi::PhysicalPosition::new(x, y),
+        };
+
+        let mut input = PcInput::new();
+        input.window_resized(640, 480);
+
+        // Unlocked: CursorMoved moves pointer; MouseMotion is ignored so
+        // motion is never double-counted.
+        input.handle_window_event_in(&cursor_moved(100.0, 80.0), map, |_, _, _| None);
+        assert!(!input.handle_mouse_motion_in(40.0, -20.0, map));
+        assert_eq!(input.poll().pointer, Some(Vec2::new(50.0, 40.0)));
+
+        // Move unlocked by (+20, -10) physical px → (+10, -5) game px.
+        input.handle_window_event_in(&cursor_moved(120.0, 70.0), map, |_, _, _| None);
+        let unlocked_after = input.poll().pointer.unwrap();
+        assert_eq!(unlocked_after, Vec2::new(60.0, 35.0));
+
+        // Lock cursor at (120, 70): MouseMotion by (+20, -10) must advance by
+        // the exact same (+10, -5) game px, and simultaneous CursorMoved must
+        // be ignored (no double-counting).
+        input.set_cursor_locked(true);
+        assert!(input.handle_mouse_motion_in(20.0, -10.0, map));
+        input.handle_window_event_in(&cursor_moved(140.0, 60.0), map, |_, _, _| None);
+        input.handle_window_event_in(&cursor_moved(0.0, 0.0), map, |_, _, _| None);
+        assert_eq!(input.poll().pointer, Some(Vec2::new(70.0, 30.0)));
+
+        // Virtual pointer clamps to window bounds [0..w-1, 0..h-1].
+        assert!(input.handle_mouse_motion_in(10_000.0, -10_000.0, map));
+        assert_eq!(input.poll().pointer, Some(Vec2::new(639.0 / 2.0, 0.0)));
+
+        // Losing focus releases locked mode immediately so CursorMoved works again.
+        input.handle_window_event_in(&WindowEvent::Focused(false), map, |_, _, _| None);
+        assert!(!input.is_cursor_locked());
+        assert!(!input.handle_mouse_motion_in(10.0, 10.0, map));
+        input.handle_window_event_in(&cursor_moved(200.0, 100.0), map, |_, _, _| None);
+        assert_eq!(input.poll().pointer, Some(Vec2::new(100.0, 50.0)));
     }
 }

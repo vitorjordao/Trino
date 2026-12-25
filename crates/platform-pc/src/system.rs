@@ -368,14 +368,19 @@ impl PcPlatform {
         self.cursor.set_focused(focused);
     }
 
-    /// Pending cursor mode change to apply to the OS window (issue #221).
-    pub fn take_cursor_change(&mut self) -> Option<trino_core::CursorMode> {
-        self.cursor.take_change()
+    /// Next cursor action to apply to the OS window (issue #221).
+    pub fn take_cursor_action(&mut self) -> Option<trino_core::CursorAction> {
+        self.cursor.take_action()
     }
 
-    /// Reset the cursor back to [`CursorMode::Normal`](trino_core::CursorMode::Normal).
-    pub fn reset_cursor(&mut self) -> Option<trino_core::CursorMode> {
-        self.cursor.reset()
+    /// Record whether the OS window granted a [`trino_core::LockAction::Acquire`]
+    /// request so [`Platform::cursor`] tells the truth (issue #221).
+    pub fn on_cursor_lock_result(&mut self, acquired: bool) {
+        if acquired {
+            self.cursor.on_lock_acquired();
+        } else {
+            self.cursor.on_lock_denied();
+        }
     }
 
     /// For [`Platform::has_touch_screen`]: a host says it each frame

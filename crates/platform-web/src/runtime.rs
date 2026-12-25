@@ -156,9 +156,22 @@ impl Query {
     }
 }
 
-/// Log panics to the console and the page, and end a harness run.
+/// Log panics to the console and the page, restore the cursor, and end a
+/// harness run.
 pub fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
+        // Restore the cursor so a trapped Pointer Lock or hidden cursor never
+        // blocks the player after a panic (issue #221).
+        if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+            if doc.pointer_lock_element().is_some() {
+                doc.exit_pointer_lock();
+            }
+            if let Ok(Some(el)) = doc.query_selector("canvas")
+                && let Ok(html) = el.dyn_into::<web_sys::HtmlElement>()
+            {
+                let _ = html.style().set_property("cursor", "");
+            }
+        }
         let msg = format!("panicked: {info}");
         crate::js::log(&msg);
         crate::js::trino_error_overlay(&msg);
@@ -603,7 +616,31 @@ impl WebHost {
     /// Hide the cursor and move a virtual pointer by the mouse's deltas
     /// (3D navigation); Escape gives the cursor back (the browser's rule).
     pub fn request_pointer_lock(&self) {
-        self.canvas.request_pointer_lock();
+        self.input.request_pointer_lock(&self.canvas);
+    }
+
+    /// Apply a [`trino_core::CursorAction`] to the browser canvas.
+    fn apply_cursor_action(&self, action: trino_core::CursorAction) {
+        use trino_core::LockAction;
+        let style_val = if action.visible { "" } else { "none" };
+        match action.lock {
+            LockAction::Keep => {
+                let _ = self.canvas.style().set_property("cursor", style_val);
+            }
+            LockAction::Release => {
+                if crate::input::locked_to(&self.canvas)
+                    && let Some(d) = web_sys::window().and_then(|w| w.document())
+                {
+                    d.exit_pointer_lock();
+                }
+                let _ = self.canvas.style().set_property("cursor", style_val);
+            }
+            LockAction::Acquire => {
+                let _ = self.canvas.style().set_property("cursor", style_val);
+                self.input.request_pointer_lock(&self.canvas);
+            }
+        }
+        crate::js::trino_info("cursor", self.platform.cursor.effective().label());
     }
 
     /// What the game reads through `Platform` and the page owns: the
@@ -617,6 +654,19 @@ impl WebHost {
         let at = self.input.shared.borrow().gesture_at_us;
         self.platform.gesture.note(at);
         self.platform.focused = self.input.take_focused();
+        self.platform.cursor.set_focused(self.platform.focused);
+        for locked in self.input.take_pointer_lock_events() {
+            self.platform.cursor.on_pointer_lock_change(locked);
+        }
+        if self.input.take_pointer_lock_denied() {
+            self.platform.cursor.on_lock_denied();
+        }
+        if self.input.take_cursor_gesture() {
+            self.platform.cursor.on_user_gesture();
+        }
+        if let Some(action) = self.platform.cursor.take_action() {
+            self.apply_cursor_action(action);
+        }
         self.platform.touch_screen |= self.input.has_touch();
     }
 
@@ -814,6 +864,9 @@ impl WebHost {
         crate::js::trino_info("frames", &self.frames.to_string());
         if let Some(req) = self.platform.take_display_request() {
             self.set_fullscreen(req.fullscreen);
+        }
+        if let Some(action) = self.platform.cursor.take_action() {
+            self.apply_cursor_action(action);
         }
         self.quality
             .end_frame(&mut self.renderer, &mut self.platform);

@@ -290,6 +290,11 @@ pub struct Caps {
     /// (`skinning = "smooth4"`, `SKW4`). A model that asks for four bakes
     /// its two strongest for a console.
     pub max_skin_weights: u8,
+    /// Can [`crate::Platform::set_cursor`] show, hide or lock the mouse
+    /// cursor (issue #221, ADR 0080)? `true` on the PC and the Web; `false`
+    /// on the consoles (and the PC's console profiles), where the call is a
+    /// documented no-op.
+    pub cursor_control: bool,
 }
 
 /// How a texture's texels sit in texture memory: the N64 formats the
@@ -432,6 +437,7 @@ impl Caps {
         scissor: false,
         triangles_2d: false,
         sprite_filter: false,
+        cursor_control: false,
     };
 
     /// An N64 with the Expansion Pak: [`Caps::N64`] with 8 MiB of RDRAM.
@@ -504,6 +510,7 @@ impl Caps {
         scissor: false,
         triangles_2d: false,
         sprite_filter: false,
+        cursor_control: false,
     };
 
     /// A New Nintendo 3DS (or New 2DS XL) with the speedup on: 804 MHz, the
@@ -575,6 +582,7 @@ impl Caps {
         scissor: true,
         triangles_2d: true,
         sprite_filter: true,
+        cursor_control: true,
     };
 
     /// A web browser (WebGPU, or WebGL2 where there is none; issue #47):
@@ -636,6 +644,7 @@ impl Caps {
         scissor: true,
         triangles_2d: true,
         sprite_filter: true,
+        cursor_control: true,
     };
 
     /// The same console's table for `tier`: [`Caps::N64`] ↔

@@ -49,6 +49,11 @@ pub enum SaveStatus {
     /// Saves were found but none is intact: the read returned 0 bytes and
     /// the game starts from its defaults. The next write repairs the medium.
     Corrupted,
+    /// A host slot file carries a `"T3"` format version newer than this build
+    /// understands (issue #221, ADR 0079). The game is told so it does not
+    /// mistake the read for `Ok`, and the future-version slot is copied aside
+    /// before any write replaces it.
+    UnsupportedVersion,
 }
 
 impl SaveStatus {
@@ -59,6 +64,7 @@ impl SaveStatus {
             SaveStatus::Ok => "ok",
             SaveStatus::RecoveredFromBackup => "recovered-from-backup",
             SaveStatus::Corrupted => "corrupted",
+            SaveStatus::UnsupportedVersion => "unsupported-version",
         }
     }
 }
@@ -219,6 +225,15 @@ pub trait Platform {
         SaveStatus::Unknown
     }
 
+    /// Whether a copy of an unreadable save was kept aside before the next
+    /// write replaced it (`<save>.corrupted` on the PC, `<key>.corrupted` on
+    /// the Web; issue #221). The game can tell the player the evidence is
+    /// still on disk while starting over from defaults. Always `false` on
+    /// the consoles and by default.
+    fn save_corrupted_backup(&self) -> bool {
+        false
+    }
+
     /// Damage the save medium on purpose ([`SaveFault`]) — for recovery
     /// tests only (the self-test's `save recovery` step). The default has
     /// no medium to damage: [`SaveError::Unsupported`].
@@ -325,6 +340,24 @@ pub trait Platform {
     /// the simulation does.
     fn focused(&self) -> bool {
         true
+    }
+
+    /// Ask the host to show, hide or lock the mouse cursor
+    /// ([`crate::CursorMode`], issue #221, ADR 0080). Applied on the PC and
+    /// the Web (`Caps::cursor_control`); a documented no-op on the consoles
+    /// (the default). When the window loses focus or the game panics, the
+    /// host restores [`CursorMode::Normal`] so the player is never trapped.
+    /// Note: rollback netplay runs updates on `Neutral`, which does not
+    /// forward `set_cursor`; games should restore [`CursorMode::Normal`]
+    /// before entering an online session or manage cursor state outside the
+    /// rollback step.
+    fn set_cursor(&mut self, _mode: crate::CursorMode) {}
+
+    /// The cursor mode currently in effect ([`crate::CursorMode::Normal`] by
+    /// default, on consoles, whenever focus is lost, and while a
+    /// [`CursorMode::Locked`] request is pending or refused by the OS/browser).
+    fn cursor(&self) -> crate::CursorMode {
+        crate::CursorMode::Normal
     }
 
     /// How long the frame really took, in seconds, when the update got `dt`:

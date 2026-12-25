@@ -40,6 +40,8 @@ pub fn generated() -> Vec<(&'static str, String, Vec<u8>)> {
     let mut slot = vec![0u8; 256];
     let n = save::encode_slot(5, b"slot file save", &mut slot).unwrap();
     put("save_frame", "slot-file", slot[..n].to_vec());
+    let n3 = save::encode_slot_v3(6, b"slot file v3 save", &mut slot).unwrap();
+    put("save_frame", "slot-file-v3", slot[..n3].to_vec());
 
     // The save compressor.
     let mut lz = save::Lz::default();

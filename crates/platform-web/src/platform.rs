@@ -63,6 +63,9 @@ pub struct WebPlatform {
     pub frame_seconds: Option<f32>,
     /// [`Platform::focused`], as the page last was.
     pub(crate) focused: bool,
+    /// Mouse cursor visibility/lock state ([`Platform::set_cursor`], issue
+    /// #221).
+    pub(crate) cursor: trino_core::HostedCursor,
     /// [`Platform::has_touch_screen`]: the browser counts touch points, or a
     /// finger has landed.
     pub(crate) touch_screen: bool,
@@ -116,6 +119,7 @@ impl WebPlatform {
             density: trino_core::density::DEFAULT,
             frame_seconds: None,
             focused: true,
+            cursor: trino_core::HostedCursor::new(caps.cursor_control),
             touch_screen: web_sys::window().is_some_and(|w| w.navigator().max_touch_points() > 0),
             mobile: crate::quality::mobile(),
             gesture: crate::gesture::GestureWindow::new(),
@@ -204,7 +208,7 @@ impl Platform for WebPlatform {
             kv: &mut kv,
             key: &self.save_key,
         };
-        let r = save::read_slot_files(&mut slots, buf, &mut scratch)?;
+        let r = save::read_host_slot_files(&mut slots, buf, &mut scratch)?;
         self.save_status = r.status;
         Ok(r.len)
     }
@@ -223,12 +227,27 @@ impl Platform for WebPlatform {
             kv: &mut kv,
             key: &self.save_key,
         };
-        save::write_slot_files(&mut slots, data, &mut scratch, &mut file)?;
+        let w = save::write_host_slot_files(&mut slots, data, &mut scratch, &mut file)?;
+        if w.backup_failed {
+            self.log("[trino] save: could not keep a copy of the damaged save; continuing");
+        }
         Ok(())
     }
 
     fn save_status(&self) -> trino_core::SaveStatus {
         self.save_status
+    }
+
+    fn save_corrupted_backup(&self) -> bool {
+        let Ok(storage) = Self::storage() else {
+            return false;
+        };
+        let mut kv = LocalStorage(storage);
+        crate::saves::Slots {
+            kv: &mut kv,
+            key: &self.save_key,
+        }
+        .has_corrupted_backup()
     }
 
     fn save_fault(&mut self, fault: trino_core::SaveFault) -> Result<(), SaveError> {
@@ -238,7 +257,7 @@ impl Platform for WebPlatform {
             kv: &mut kv,
             key: &self.save_key,
         };
-        match save::slot_files_fault(&mut slots, fault, &mut scratch)? {
+        match save::host_slot_files_fault(&mut slots, fault, &mut scratch)? {
             true => Ok(()),
             false => Err(SaveError::Io),
         }
@@ -418,6 +437,14 @@ impl Platform for WebPlatform {
         self.focused
     }
 
+    fn set_cursor(&mut self, mode: trino_core::CursorMode) {
+        self.cursor.set(mode);
+    }
+
+    fn cursor(&self) -> trino_core::CursorMode {
+        self.cursor.effective()
+    }
+
     fn has_touch_screen(&self) -> bool {
         self.touch_screen
     }
@@ -504,5 +531,8 @@ impl crate::saves::KeyValue for LocalStorage {
         // One `setItem`: the browser replaces the value atomically (a
         // quota error leaves the old slot).
         self.0.set_item(key, value).map_err(|_| SaveError::Io)
+    }
+    fn remove(&mut self, key: &str) -> Result<(), SaveError> {
+        self.0.remove_item(key).map_err(|_| SaveError::Io)
     }
 }

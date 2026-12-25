@@ -25,13 +25,16 @@ struct Cart {
     writes: u32,
     /// What the medium reports after a read (`Platform::save_status`).
     status: trino_core::SaveStatus,
+    logs: core::cell::RefCell<std::vec::Vec<std::string::String>>,
 }
 
 impl Platform for Cart {
     fn now_micros(&self) -> u64 {
         0
     }
-    fn log(&self, _: &str) {}
+    fn log(&self, msg: &str) {
+        self.logs.borrow_mut().push(std::string::String::from(msg));
+    }
     fn save_capacity(&self) -> usize {
         2_032
     }
@@ -1032,6 +1035,30 @@ fn a_save_from_a_newer_version_is_never_overwritten() {
     d.idle(4);
     assert_eq!(d.g.scene, Scene::Club);
     assert_eq!(d.cart.save, tagged);
+    assert_eq!(d.cart.writes, 0);
+
+    // Unsupported host container version ("T3" v2): also sets save_blocked,
+    // logs, shows SaveNewer, and refuses to overwrite.
+    let mut d = Driver::new(Cart {
+        save: std::vec::Vec::new(),
+        status: trino_core::SaveStatus::UnsupportedVersion,
+        ..Cart::default()
+    });
+    d.idle(1);
+    assert!(d.g.save_blocked);
+    assert_eq!(d.g.toast.map(|t| t.text), Some(S::SaveNewer));
+    assert!(
+        d.cart
+            .logs
+            .borrow()
+            .iter()
+            .any(|m| m.contains("newer version: not saving"))
+    );
+    d.idle(150);
+    d.press(Button::DpadDown);
+    d.press(Button::A);
+    d.press(Button::A);
+    d.idle(4);
     assert_eq!(d.cart.writes, 0);
 }
 

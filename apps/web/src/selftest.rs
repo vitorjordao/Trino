@@ -456,6 +456,11 @@ impl Run {
                     self.fail(format!("host services: {e}"));
                     return Flow::Continue;
                 }
+                host.platform.log("TRINO_STEP:save capacity web\n");
+                if let Err(e) = save_capacity_web(host) {
+                    self.fail(format!("save capacity web: {e}"));
+                    return Flow::Continue;
+                }
                 host.platform.log("TRINO_STEP:ktx2 transcode\n");
                 if let Err(e) = ktx2_check(host) {
                     self.fail(format!("ktx2: {e}"));
@@ -820,6 +825,84 @@ const OPEN_URL_WAIT_US: u64 = 20_000_000;
 /// Where the harness expects the tab (`tools/web-test/run.mjs` serves it).
 const OPEN_URL_PATH: &str = "/trino-open-url-test";
 
+/// Step `save capacity web` (issue #221, items 2 & 3): writes exactly
+/// `save_capacity()` bytes (1 MiB, `"T3"` slot format) into `localStorage` and
+/// reads them back byte for byte, rejects `save_capacity() + 1`, and proves a
+/// corrupted save pair is kept aside under `<key>.corrupted` before the next
+/// write replaces it.
+fn save_capacity_web(host: &mut WebHost) -> Result<(), String> {
+    use trino_core::{Caps, SaveError, SaveFault, SaveStatus};
+    let p = &mut host.platform;
+    let cap = p.save_capacity();
+    if cap != Caps::WEB.save_bytes as usize {
+        return Err(format!(
+            "expected {} B capacity, got {cap}",
+            Caps::WEB.save_bytes
+        ));
+    }
+    // One byte past the limit must fail with TooLarge.
+    let mut big = vec![0u8; cap + 1];
+    for (i, b) in big.iter_mut().enumerate() {
+        *b = (i.wrapping_mul(31).wrapping_add(7) & 0xFF) as u8;
+    }
+    if p.save_write(&big)
+        != Err(SaveError::TooLarge {
+            len: cap + 1,
+            capacity: cap,
+        })
+    {
+        return Err("save_capacity() + 1 was not rejected with TooLarge".into());
+    }
+    // Exactly save_capacity() bytes must round-trip through localStorage in
+    // both slots (A and B), and survive corruption with a full 1 MiB backup.
+    p.save_write(&big[..cap])
+        .map_err(|e| format!("1 MiB write A failed: {e:?}"))?;
+    let mut big_b = big[..cap].to_vec();
+    big_b[0] ^= 0xFF;
+    p.save_write(&big_b)
+        .map_err(|e| format!("1 MiB write B failed: {e:?}"))?;
+    let mut back = vec![0u8; cap];
+    let n = p
+        .save_read(&mut back)
+        .map_err(|e| format!("1 MiB read failed: {e:?}"))?;
+    if n != cap || p.save_status() != SaveStatus::Ok || back != big_b {
+        return Err(format!(
+            "1 MiB read-back mismatch (n={n}, status={:?})",
+            p.save_status()
+        ));
+    }
+    p.save_fault(SaveFault::FlipAll)
+        .map_err(|e| format!("fault all 1 MiB: {e:?}"))?;
+    let mut small = [0u8; 64];
+    let n = p
+        .save_read(&mut small)
+        .map_err(|e| format!("corrupted read: {e:?}"))?;
+    if n != 0 || p.save_status() != SaveStatus::Corrupted {
+        return Err(format!(
+            "expected Corrupted after FlipAll, got n={n} status={:?}",
+            p.save_status()
+        ));
+    }
+    p.save_write(b"web-after-corrupt")
+        .map_err(|e| format!("write after corrupt: {e:?}"))?;
+    if !p.save_corrupted_backup() {
+        return Err("save_corrupted_backup() is false after overwriting a corrupted save".into());
+    }
+    let n = p
+        .save_read(&mut small)
+        .map_err(|e| format!("read after corrupt: {e:?}"))?;
+    if &small[..n] != b"web-after-corrupt" || p.save_status() != SaveStatus::Ok {
+        return Err("save after corruption did not read back intact".into());
+    }
+    // Leave an intact small save in both slots for the rest of the harness.
+    p.save_write(b"trino-save-v1")
+        .map_err(|e| format!("restore save: {e:?}"))?;
+    if !p.save_corrupted_backup() {
+        return Err("a later normal save lost the corrupted backup".into());
+    }
+    Ok(())
+}
+
 /// Step `host services`, the half a page can check alone (#200): the
 /// display density is the browser's `devicePixelRatio`; a page can't quit but
 /// can open addresses; a bad address is `Invalid` whatever the gesture; and
@@ -837,6 +920,27 @@ fn host_services_refusals(host: &mut WebHost) -> Result<(), String> {
     p.request_quit(); // a no-op: the page is still here on the next line
     if !p.can_open_url() {
         return Err("a page can't open addresses".into());
+    }
+    // Cursor control (issue #221, item 4): supported on Web, defaults to
+    // Normal, switches cleanly through Hidden and back to Normal, and reports
+    // Normal while a Locked request has not been granted by the browser.
+    if !host.renderer.caps().cursor_control {
+        return Err("Caps::WEB.cursor_control is false".into());
+    }
+    if p.cursor() != trino_core::CursorMode::Normal {
+        return Err("cursor did not start Normal".into());
+    }
+    p.set_cursor(trino_core::CursorMode::Hidden);
+    if p.cursor() != trino_core::CursorMode::Hidden {
+        return Err("cursor did not become Hidden".into());
+    }
+    p.set_cursor(trino_core::CursorMode::Locked);
+    if p.cursor() != trino_core::CursorMode::Normal {
+        return Err("ungranted Locked must still report Normal".into());
+    }
+    p.set_cursor(trino_core::CursorMode::Normal);
+    if p.cursor() != trino_core::CursorMode::Normal {
+        return Err("cursor did not return to Normal".into());
     }
     for bad in [
         "",

@@ -63,6 +63,7 @@
 
 pub mod closing;
 pub mod crash;
+pub mod cursor;
 pub mod frame;
 pub mod headless;
 pub mod net;
@@ -1008,7 +1009,10 @@ pub fn run<G: Game + 'static>(config: RunConfig, make: impl FnOnce(Vec2) -> G + 
 type MakeGame = Box<dyn FnOnce(Vec2) -> Box<dyn Game>>;
 
 struct Ctx {
-    window: Arc<Window>,
+    /// Window paired with its RAII cursor-restore guard so dropping `Ctx`
+    /// (normal exit or panic unwind) always restores [`trino_core::CursorMode::Normal`]
+    /// (issue #221, ADR 0080).
+    window: cursor::GuardedWindow<Window>,
     settings: DisplaySettings,
     monitor: (u32, u32),
     renderer: PcRenderer,
@@ -1292,6 +1296,7 @@ impl Host {
         session.start(game.as_ref());
         window.request_redraw();
         let mut input = PcInput::new();
+        input.window_resized(out.width, out.height);
         if let Ok(t) = std::fs::read_to_string(cfg.input_file()) {
             input.set_all_bindings(trino_platform_pc::input::players_bindings_from_text(&t));
         }
@@ -1302,7 +1307,7 @@ impl Host {
         }
         platform.publish_input(&input);
         let mut ctx = Ctx {
-            window,
+            window: cursor::GuardedWindow::new(window),
             settings,
             monitor,
             renderer,
@@ -1426,6 +1431,7 @@ impl ApplicationHandler for Host {
         }
         // A recording is written (a replay reported) when the window closes.
         if let Some(ctx) = &mut self.ctx {
+            cursor::apply(ctx.window.as_ref(), trino_core::CursorMode::Normal);
             ctx.session.finish();
             if let Some(n) = &ctx.net {
                 println!("{}", n.line());
@@ -1459,6 +1465,19 @@ impl ApplicationHandler for Host {
         }
     }
 
+    fn device_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        _device_id: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        if let winit::event::DeviceEvent::MouseMotion { delta: (dx, dy) } = event
+            && let Some(ctx) = self.ctx.as_mut()
+        {
+            ctx.input.handle_mouse_motion(dx, dy, &ctx.renderer);
+        }
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         let Some(ctx) = self.ctx.as_mut() else {
             return;
@@ -1477,6 +1496,16 @@ impl ApplicationHandler for Host {
             }
             // Dragged to another monitor, or the system's scale changed.
             WindowEvent::ScaleFactorChanged { .. } => publish(ctx, self.profile),
+            WindowEvent::Focused(focused) => {
+                ctx.input
+                    .handle_window_event(&WindowEvent::Focused(focused), &ctx.renderer);
+                cursor::on_focus(
+                    &mut ctx.platform,
+                    ctx.window.as_ref(),
+                    &mut ctx.input,
+                    focused,
+                );
+            }
             ref e if ctx.input.handle_window_event(e, &ctx.renderer) => {}
             WindowEvent::RedrawRequested => {
                 #[cfg(feature = "watch")]
@@ -1508,7 +1537,13 @@ impl ApplicationHandler for Host {
                     ctx.input.seats_mut().apply(r);
                 }
                 let mut live = ctx.input.poll_players();
-                ctx.platform.set_focused(ctx.input.take_focused());
+                let focused = ctx.input.take_focused();
+                cursor::on_focus(
+                    &mut ctx.platform,
+                    ctx.window.as_ref(),
+                    &mut ctx.input,
+                    focused,
+                );
                 ctx.platform.set_touch_screen(ctx.input.has_touch());
                 if let Some(s) = &mut ctx.store {
                     s.input(&mut live.players[0], &mut ctx.platform);
@@ -1570,6 +1605,7 @@ impl ApplicationHandler for Host {
                 if let Some(s) = ctx.platform.take_display_request() {
                     apply_display(ctx, self.profile, &self.config.display_file(), s);
                 }
+                cursor::sync(&mut ctx.platform, ctx.window.as_ref(), &mut ctx.input);
                 apply_input(ctx, &self.config.input_file());
                 save_audio_settings(&ctx.audio, &self.config.audio_file(), &mut ctx.audio_saved);
                 save_access_settings(
@@ -1867,5 +1903,15 @@ mod tests {
             picture_for(SimProfile::Native, (1920, 1080), 0),
             (640, 360, 3)
         );
+    }
+
+    /// Issue #221: `Ctx` must hold its window inside `GuardedWindow` so
+    /// removing the cursor-restore guard from `Ctx` fails to compile.
+    #[test]
+    fn ctx_window_is_guarded_against_cursor_trap() {
+        fn assert_guarded(ctx: &Ctx) -> &cursor::GuardedWindow<Window> {
+            &ctx.window
+        }
+        let _check: fn(&Ctx) -> &cursor::GuardedWindow<Window> = assert_guarded;
     }
 }

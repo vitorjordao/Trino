@@ -102,8 +102,9 @@ impl DrawItem {
         if access.high_contrast
             && let (Some(camera), Some(o)) = (access.camera, &self.outline)
         {
+            let material = trino_core::Material::VertexLit;
             o.at(matrix)
-                .draw(r, camera, model, matrix, trino_core::Material::VertexLit);
+                .draw_posed(r, camera, model, matrix, material, params.anim);
         }
         let liquid = self.liquid.map(|l| l.over(r, params));
         let params = liquid.as_ref().unwrap_or(params);

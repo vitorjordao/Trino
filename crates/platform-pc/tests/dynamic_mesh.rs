@@ -24,6 +24,8 @@ const FLOOR: ModelId = ModelId(13);
 const SAME: ModelId = ModelId(14);
 const SAME2: ModelId = ModelId(15);
 const CHECKER: SpriteId = SpriteId(21);
+/// Half see-through: a draw the GPU path leaves to the CPU T&L.
+const PANE: SpriteId = SpriteId(22);
 
 /// One GPU test at a time (parallel headless devices crash some drivers).
 fn gpu() -> std::sync::MutexGuard<'static, ()> {
@@ -229,7 +231,10 @@ fn surfaces() -> Vec<(Mat34, ModelParams)> {
 /// A dynamic mesh draws what a baked model with its vertices draws: the
 /// primitives' own bakes and a rippled, fading, partly translucent sheet,
 /// under every surface (lit, flat, tinted, translucent, textured, water),
-/// on the GPU path and on the CPU path, byte for byte.
+/// on the GPU path and on the CPU path, byte for byte. Among them a sheet
+/// whose only texture is the call's, and a see-through texture: the GPU path
+/// refuses that draw after the call decided it, and the vertices are written
+/// for the CPU T&L only then.
 #[test]
 fn a_dynamic_mesh_draws_the_pixels_of_the_baked_model() {
     let _gpu = gpu();
@@ -259,11 +264,22 @@ fn a_dynamic_mesh_draws_the_pixels_of_the_baked_model() {
         Color::rgba(30, 90, 200, 120),
     );
     let sheet_mesh = DynamicMesh::new(&sv, &si).textured(CHECKER);
+    // UVs and no texture of its own.
+    let bare_mesh = DynamicMesh {
+        texture: None,
+        ..sheet_mesh
+    };
     r.upload_mesh(BALL, ball.clone());
     r.upload_mesh(BOX, boxy.clone());
     r.upload_mesh(FLOOR, floor);
     r.upload_mesh(SAME, blob(&sheet_mesh));
+    r.upload_mesh(SAME2, blob(&bare_mesh));
     r.upload_sprite(CHECKER, 16, 16, &checker());
+    let mut pane = checker();
+    for (k, p) in pane.chunks_mut(4).enumerate() {
+        p[3] = 90 + (k % 16) as u8 * 8;
+    }
+    r.upload_sprite(PANE, 16, 16, &pane);
     let (bv, bi) = vertices_of(&ball);
     let (xv, xi) = vertices_of(&boxy);
     let dynamic = [
@@ -273,6 +289,14 @@ fn a_dynamic_mesh_draws_the_pixels_of_the_baked_model() {
     ];
     let baked = [BALL, BOX, SAME];
     let surfaces = surfaces();
+    // In front of them, side by side: the call's texture over UVs that came
+    // without one, and the see-through texture over both sheets.
+    let front = [
+        (bare_mesh, SAME2, CHECKER, -1.6),
+        (bare_mesh, SAME2, PANE, 0.0),
+        (sheet_mesh, SAME, PANE, 1.6),
+    ];
+    let draws = dynamic.len() * surfaces.len() + front.len();
     let frame = |r: &mut PcRenderer, dyn_draws: bool| {
         begin(r);
         r.draw_model_matrix(
@@ -290,6 +314,18 @@ fn a_dynamic_mesh_draws_the_pixels_of_the_baked_model() {
                 } else {
                     r.draw_model_matrix(b, &m, Material::VertexLit, p);
                 }
+            }
+        }
+        for (d, b, texture, x) in &front {
+            let m = at(*x, 0.4, -3.6, 0.0);
+            let p = ModelParams {
+                texture: Some(*texture),
+                ..ModelParams::DEFAULT
+            };
+            if dyn_draws {
+                r.draw_mesh(d, &m, &p);
+            } else {
+                r.draw_model_matrix(*b, &m, Material::VertexLit, &p);
             }
         }
         r.end_frame();
@@ -316,16 +352,13 @@ fn a_dynamic_mesh_draws_the_pixels_of_the_baked_model() {
             &side,
         );
         assert_eq!(s.models, models, "{name}: one model draw per dynamic mesh");
-        assert_eq!(
-            s.dynamic_meshes as usize,
-            dynamic.len() * surfaces.len(),
-            "{name}"
-        );
+        assert_eq!(s.dynamic_meshes as usize, draws, "{name}");
         assert_eq!(s.dynamic_rejected, 0, "{name}");
         if gpu_path {
-            assert!(
-                s.tnl.pc_gpu_draws as usize > dynamic.len() * surfaces.len(),
-                "{name}: on the GPU path"
+            assert_eq!(
+                s.tnl.pc_gpu_draws as usize,
+                1 + draws - 2,
+                "{name}: on the GPU path, but the see-through texture's"
             );
         }
         let differ = want.iter().zip(&got).filter(|(a, b)| a != b).count();
@@ -337,6 +370,130 @@ fn a_dynamic_mesh_draws_the_pixels_of_the_baked_model() {
             want.chunks(4).any(|p| p[2] > 180 && p[0] < 120),
             "{name}: nothing blue drawn"
         );
+    }
+}
+
+/// The shadow of a dynamic mesh is the baked model's, byte for byte: on
+/// the map (the native tier), as a planar shadow (what a player's `Off`
+/// leaves) and as a blob, for a mesh in the view and one outside it that
+/// still darkens the floor, on both paths. The frame differs from the one
+/// without shadows.
+#[test]
+fn a_dynamic_mesh_casts_the_shadow_of_the_baked_model() {
+    use trino_core::quality::{QualitySettings, ShadowSetting};
+    use trino_core::shadow::{ShadowCast, ShadowPlane, ShadowSettings};
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let ball = prim(Shape::Sphere { radius: 0.6 }, [90, 170, 230, 255], 12);
+    let slab = Shape::Box {
+        size: [14.0, 0.2, 14.0],
+    };
+    r.upload_mesh(BALL, ball.clone());
+    r.upload_mesh(FLOOR, prim(slab, [120, 150, 90, 255], 1));
+    let (v, i) = vertices_of(&ball);
+    let mesh = DynamicMesh::new(&v, &i);
+    let places = [at(-1.0, 0.8, 0.0, 0.3), at(1.2, 0.5, 1.0, 0.0), {
+        // Over the camera's head: out of the picture, its shadow in it.
+        at(0.4, 5.5, -2.0, 0.0)
+    }];
+    for map in [true, false] {
+        r.apply_quality(&QualitySettings {
+            shadows: if map {
+                ShadowSetting::High
+            } else {
+                ShadowSetting::Off
+            },
+            ..QualitySettings::HIGH
+        });
+        r.set_internal_size(480, 270);
+        for cast in [ShadowCast::Mesh, ShadowCast::Blob { radius: 0.6 }] {
+            for gpu_path in [true, false] {
+                r.set_hw_tnl(gpu_path);
+                let mut frame = |dynamic: bool, cast: ShadowCast| {
+                    begin(&mut r);
+                    r.set_shadows(Some(&ShadowSettings::DEFAULT));
+                    r.set_shadow_receivers(&[ShadowPlane::ground(-0.1)]);
+                    r.draw_model_matrix(
+                        FLOOR,
+                        &at(0.0, -0.3, 2.0, 0.0),
+                        Material::VertexLit,
+                        &ModelParams::DEFAULT,
+                    );
+                    let p = ModelParams {
+                        shadow: cast,
+                        ..ModelParams::DEFAULT
+                    };
+                    for m in &places {
+                        if dynamic {
+                            r.draw_mesh(&mesh, m, &p);
+                        } else {
+                            r.draw_model_matrix(BALL, m, Material::VertexLit, &p);
+                        }
+                    }
+                    r.end_frame();
+                    (r.read_offscreen(), r.stats().shadows)
+                };
+                let what = format!("map {map}, {cast:?}, GPU {gpu_path}");
+                let (want, stats) = frame(false, cast);
+                let (got, own) = frame(true, cast);
+                let (none, _) = frame(true, ShadowCast::None);
+                assert!(want == got, "{what}: not the baked model's shadow");
+                assert!(got != none, "{what}: no shadow drawn");
+                assert_eq!(stats, own, "{what}");
+                // Kept for the map's pass: this frame's casters, not the
+                // frames' before it.
+                let kept = (map && cast == ShadowCast::Mesh) as usize * places.len() * v.len();
+                frame(true, cast);
+                frame(true, cast);
+                assert_eq!(r.mapped_dynamic_vertices(), kept, "{what}");
+                if cast == ShadowCast::Mesh {
+                    assert_eq!((own.mapped > 0, own.planar > 0), (map, !map), "{what}");
+                }
+            }
+        }
+    }
+}
+
+/// A slot goes from path to path and the frame is always this frame's: GPU,
+/// CPU, GPU again with other vertices, a masked draw between them. And the
+/// slot is no model a game can draw by name once the frame moved on.
+#[test]
+fn a_slot_changes_paths_with_this_frames_vertices() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let shapes: Vec<_> = (0..4)
+        .map(|k| {
+            let c = Color::rgb(40 + k * 60, 110, 230 - k * 50);
+            sheet(6 + 5 * k as usize, 3.0, k as f32, Color::WHITE, c)
+        })
+        .collect();
+    let m = at(0.0, 0.2, 0.0, 0.3);
+    let p = ModelParams::DEFAULT;
+    for (k, (v, i)) in shapes.iter().enumerate() {
+        let mesh = DynamicMesh::new(v, i);
+        r.upload_mesh(SAME, blob(&mesh));
+        for gpu_path in [k % 2 == 0, k % 2 == 1] {
+            r.set_hw_tnl(gpu_path);
+            begin(&mut r);
+            r.draw_model_matrix(SAME, &m, Material::VertexLit, &p);
+            r.end_frame();
+            let want = r.read_offscreen();
+            begin(&mut r);
+            r.draw_mesh(&mesh, &m, &p);
+            r.end_frame();
+            assert!(
+                r.read_offscreen() == want,
+                "shape {k}, GPU {gpu_path}: another frame's vertices"
+            );
+            if gpu_path {
+                let slot = ModelId::from_path("trino/dynamic-mesh/0");
+                assert!(!r.inspect_model(slot, &mut |_| ()), "no mesh to read");
+            }
+        }
     }
 }
 

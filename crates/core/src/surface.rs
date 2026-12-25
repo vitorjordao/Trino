@@ -167,8 +167,10 @@ pub fn uv_shift(offset: [u16; 2]) -> [f32; 2] {
     [offset[0] as f32 / 65536.0, offset[1] as f32 / 65536.0]
 }
 
-/// Marks of a draw that are a yes or no ([`crate::ModelParams::flags`]).
-/// One byte for them all: every draw and entity carries it.
+/// Marks of a draw that are a yes or no ([`crate::ModelParams::flags`]), and
+/// its place among the translucent ones ([`DrawFlags::order`]). One byte for
+/// them all: every draw and entity carries it, and
+/// [`crate::ModelParams`] has none to spare.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub struct DrawFlags(pub u8);
 
@@ -191,16 +193,58 @@ impl DrawFlags {
     /// out. It still casts by [`crate::ModelParams::shadow`].
     pub const NO_SHADOW_RECEIVE: DrawFlags = DrawFlags(4);
 
+    /// The draw blends whatever its alpha (issue #266, ADR 0082): it goes
+    /// with the translucent draws, is depth tested, writes no depth and is
+    /// sorted among them, at full alpha too. Without it a draw whose tint
+    /// and vertices are at 255 is opaque. Where [`crate::Caps::draw_order`]
+    /// says so (the PC's native profile and the Web); elsewhere the alpha
+    /// alone decides, as always. Water ignores it.
+    pub const BLEND: DrawFlags = DrawFlags(8);
+
+    /// The bits of [`order`](Self::order).
+    const ORDER: u8 = 0xF0;
+    /// The lowest [`order`](Self::order): under every other.
+    pub const ORDER_MIN: i8 = -8;
+    /// The highest [`order`](Self::order): over every other.
+    pub const ORDER_MAX: i8 = 7;
+
+    /// These marks with the draw's place among the translucent and additive
+    /// draws of its batch, from [`ORDER_MIN`](Self::ORDER_MIN) to
+    /// [`ORDER_MAX`](Self::ORDER_MAX) (clamped): a lower one is drawn
+    /// first, under the others, however near it is. Draws of one order (0
+    /// unless set) go by distance (issue #222, ADR 0082).
+    pub const fn with_order(self, order: i8) -> DrawFlags {
+        let o = if order < Self::ORDER_MIN {
+            Self::ORDER_MIN
+        } else if order > Self::ORDER_MAX {
+            Self::ORDER_MAX
+        } else {
+            order
+        };
+        DrawFlags(self.0 & !Self::ORDER | (o as u8) << 4)
+    }
+
+    /// The place [`with_order`](Self::with_order) set; 0 without one.
+    pub const fn order(self) -> i8 {
+        self.0 as i8 >> 4
+    }
+
     /// The marks a material sets, which differ from a submesh to the next.
     pub const fn material(self) -> DrawFlags {
-        DrawFlags(self.0 & (Self::DECAL.0 | Self::CLAMP.0))
+        DrawFlags(self.0 & (Self::DECAL.0 | Self::CLAMP.0 | Self::BLEND.0))
     }
 
     /// The marks of the draw itself: a [`crate::SubmeshSurface`] has none.
     pub const fn draw(self) -> DrawFlags {
-        DrawFlags(self.0 & Self::NO_SHADOW_RECEIVE.0)
+        DrawFlags(self.0 & (Self::NO_SHADOW_RECEIVE.0 | Self::ORDER))
     }
 
+    pub const fn blend(self) -> bool {
+        self.has(Self::BLEND)
+    }
+
+    /// Both draws' marks. (Orders don't add up: give one of the two an
+    /// order, or set it last with [`with_order`](Self::with_order).)
     pub const fn with(self, other: DrawFlags) -> DrawFlags {
         DrawFlags(self.0 | other.0)
     }
@@ -312,6 +356,23 @@ pub fn place(caps: &Caps, params: &ModelParams, offset: [u16; 2], tris: &mut [Sc
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_order_lives_beside_the_marks() {
+        let marks = DrawFlags::BLEND.with(DrawFlags::CLAMP);
+        for order in i8::MIN..=i8::MAX {
+            let f = marks.with_order(-5).with_order(order);
+            assert_eq!(
+                f.order(),
+                order.clamp(DrawFlags::ORDER_MIN, DrawFlags::ORDER_MAX)
+            );
+            assert!(f.blend() && f.clamp() && !f.decal() && !f.no_shadow_receive());
+            assert_eq!(f.material(), marks);
+            assert_eq!(f.draw(), DrawFlags::NONE.with_order(order));
+        }
+        assert_eq!(DrawFlags(0x0F).order(), 0);
+        assert_eq!(DrawFlags::NONE.with_order(0), DrawFlags::NONE);
+    }
 
     #[test]
     fn strength_is_sixteenths_clamped() {

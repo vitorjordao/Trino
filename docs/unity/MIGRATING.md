@@ -157,6 +157,20 @@ Unity and Trino use the same frame: **Y up, metres, +Z forward, +X right, left-h
 
 - **Positions and scales copy.** No axis swap, no sign change. Keep the hierarchy: both
   engines compose `T·R·S` down the tree, so a non-uniform parent gives the same shear.
+- **Negative scales (triangles inside out, winding).** Unity flips the culling of a mirrored
+  object by itself. So do the PC and the Web (`Caps::any_scale`,
+  [ADR 0081](../adr/0081-any-scale-and-mirror.md)): remove any winding fix the port carries for
+  them (two indices swapped under a negative determinant, a second reversed mesh), or the model is
+  wound twice and shows its inside. The N64, the 3DS and the PC's console profiles don't: there
+  the game **still** reverses it by hand. One code for both:
+
+  ```rust
+  let by_hand = m.mirrors() && !r.caps().any_scale;
+  let model = if by_hand { DOOR_REVERSED } else { DOOR };
+  r.draw_model_matrix(model, &m, Material::VertexLit, &params);
+  ```
+
+  Vertices your code mirrors itself and draws with a plain matrix need reversing everywhere.
 - **Rotations change representation.** Unity stores a quaternion and shows Euler angles
   applied Z, then X, then Y. A scene's `rot` is Euler degrees with `R = Rz·Ry·Rx`. Never
   copy Unity's Euler angles: they match only for a rotation about one axis. From Unity's
@@ -326,11 +340,26 @@ This is where a URP game differs most, so measure it first.
   the scene's `linear_blend` (`Renderer::set_linear_blend`, ADR 0068): 3D, 2D and text have a
   switch each. Keep the alphas as they were in Unity. The consoles ignore it, so a faint panel
   needs a stronger alpha there.
+- **Render queues and full alpha.** A material that is transparent by its state (`ZWrite Off`,
+  queue 3000) and full in alpha gets `DrawFlags::BLEND`; no more clamping to 254. Its queue or
+  sorting order becomes `ModelParams::with_order(-8..=7)`, compared before the distance as
+  Unity does, but **only inside one batch**, not over the whole camera. Three calls between two
+  draws end the batch, and the second is then over the first whatever their orders:
+  - any 2D draw (`fill_rect`, a sprite, text);
+  - any `set_camera`, even with the camera already set;
+  - a `set_linear_blend` that changes `scene`.
+
+  Set the camera and the blend once, draw all the translucent 3D, then the 2D. A change of light,
+  lamps or scissor is fine. (So are a change of screen and a render target, which are pictures of
+  their own.) PC and Web ([ADR 0082](../adr/0082-blend-and-order.md)); set in code, not yet in
+  material files.
 - **Environment reflections.** `reflection: 1.0` under `linear_light` mirrors a sky of three
   colors (ADR 0069). Read them from the source's skybox straight up, at the horizon and
   straight down, in linear light, multiply by its reflection intensity and write them as
   `surroundings: Gradient(..)`. A material's smoothness is its `gloss`, its metallic its
-  `metal`; the importer writes both. There are no cube maps and no reflection probes.
+  `metal`; the importer writes both. Add `grazing: 1.0` and `metal_shine: 1.0` for rims and
+  metal highlights closer to the source's (ADR 0083).
+  There are no cube maps and no reflection probes.
 - **Ambient.** Unity's gradient ambient has three colors; `linear_light`'s
   `ambient: Trilight(..)` takes them (the base `light` has two, sky and ground). Unity
   turns the three colors into harmonics first, with a projection of its own: measure it

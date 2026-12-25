@@ -80,6 +80,14 @@ pub fn engine_checks(
         if liquid(renderer)? {
             platform.log("TRINO_STEP:liquid probed\n");
         }
+        platform.log("TRINO_STEP:any scale\n");
+        if any_scale(renderer)? {
+            platform.log("TRINO_STEP:any scale probed\n");
+        }
+        platform.log("TRINO_STEP:draw order\n");
+        if draw_order(renderer)? {
+            platform.log("TRINO_STEP:draw order probed\n");
+        }
     }
     platform.log("TRINO_STEP:ui layout\n");
     if ui_layout(renderer, platform)? {
@@ -1220,6 +1228,171 @@ pub fn fill_rect(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
         if !(close(got.r, want[0]) && close(got.g, want[1]) && close(got.b, want[2])) {
             return Err("fill_rect: wrong color (opaque, blended or outside)");
         }
+    }
+    Ok(true)
+}
+
+/// The `any scale` step (ADR 0081): sheets under a matrix that stretches or
+/// mirrors, lit square to their surface and showing the face they have.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn any_scale(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    let caps = *renderer.caps();
+    // A console profile draws no dynamic mesh, and strict mode refuses one.
+    if !caps.any_scale {
+        return Ok(false);
+    }
+    for _ in 0..3 {
+        any_scale_frame(renderer);
+    }
+    let size = (caps.screen_width.into(), caps.screen_height.into());
+    check_any_scale(&caps, size, |x, y| renderer.read_pixel(x, y))
+}
+
+/// The sheets of the `any scale` step, from top to bottom: which way the
+/// mesh faces (along Z) and its scale.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const SCALED_SHEETS: [(f32, [f32; 3]); 3] = [
+    (-1.0, [3.0, 1.0, 1.0]),
+    (-1.0, [3.0, -1.0, 1.0]),
+    (1.0, [-3.0, -1.0, -1.0]),
+];
+
+/// One frame of the `any scale` step, for a caller that reads it back itself.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn any_scale_frame(renderer: &mut dyn Renderer) {
+    use trino_core::{DynVertex, DynamicMesh, Mat34};
+    renderer.begin_frame(Color::rgb(0, 0, 90));
+    renderer.set_camera(&trino_core::render3d::Camera3 {
+        eye: Vec3::new(0.0, 0.0, -4.0),
+        target: Vec3::ZERO,
+        fov_y: core::f32::consts::FRAC_PI_2,
+        ..trino_core::render3d::Camera3::DEFAULT
+    });
+    renderer.set_light(&trino_core::Light {
+        dir: Vec3::new(0.0, 0.0, 1.0),
+        ambient: 0.0,
+        ..trino_core::render3d::DEFAULT_LIGHT
+    });
+    for (i, (facing, s)) in SCALED_SHEETS.into_iter().enumerate() {
+        // The plane z = x, square to (1, 0, -1), or its back.
+        let n = Vec3::new(-facing, 0.0, facing).normalized();
+        let v = [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)]
+            .map(|(x, y)| DynVertex::new(Vec3::new(x, y, x), n, Color::WHITE));
+        let front = [0, 1, 2, 0, 2, 3];
+        let back = [0, 2, 1, 0, 3, 2];
+        let mesh = DynamicMesh::new(&v, if facing < 0.0 { &front } else { &back });
+        let m = Mat34::from_rotation_scale_translation(
+            Vec3::ZERO,
+            Vec3::new(s[0], s[1], s[2]),
+            Vec3::new(0.0, 1.6 - 1.6 * i as f32, 0.0),
+        );
+        renderer.draw_mesh(&mesh, &m, &ModelParams::DEFAULT);
+    }
+    renderer.end_frame();
+}
+
+/// The pixels of an [`any_scale_frame`] drawn at `size`, `read` giving one:
+/// `Ok(false)` where it can't, or the target doesn't promise it.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_any_scale(
+    caps: &trino_core::Caps,
+    size: (u32, u32),
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    if !caps.any_scale {
+        return Ok(false);
+    }
+    for i in 0..3 {
+        let Some(got) = read(size.0 / 2, size.1 * (3 + 2 * i) / 10) else {
+            return Ok(false);
+        };
+        // Each is the plane z = ±x/3 now, square to (±1, 0, -3)/√10: the
+        // light along Z gives 3/√10 of white, 242. (By the matrix itself it
+        // would be 1/√10, 81; inside out, the background.)
+        if got.r.abs_diff(242) > 4 || got.b.abs_diff(242) > 4 {
+            return Err(match i {
+                0 => "any scale: a stretched sheet is lit wrong",
+                1 => "any scale: a sheet mirrored on one axis",
+                _ => "any scale: a sheet mirrored on three axes",
+            });
+        }
+    }
+    Ok(true)
+}
+
+/// The `draw order` step (ADR 0082): a far veil over near ink that blends at
+/// full alpha, and the frame's limit of dynamic meshes.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn draw_order(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    let caps = *renderer.caps();
+    let asked = renderer.set_dynamic_mesh_limit(1);
+    if asked != (caps.max_dynamic_vertices > 0) as u32 {
+        return Err("draw order: the limit granted");
+    }
+    if asked == 0 {
+        return Ok(false);
+    }
+    draw_order_frame(renderer);
+    let left_out = renderer.dropped_meshes().len();
+    renderer.set_dynamic_mesh_limit(trino_core::dynamic_mesh::DEFAULT_MESHES_PER_FRAME);
+    if left_out != 1 {
+        return Err("draw order: the meshes left out");
+    }
+    for _ in 0..3 {
+        draw_order_frame(renderer);
+    }
+    let size = (caps.screen_width.into(), caps.screen_height.into());
+    check_draw_order(&caps, size, |x, y| renderer.read_pixel(x, y))
+}
+
+/// One frame of the `draw order` step, for a caller that reads it back itself.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn draw_order_frame(renderer: &mut dyn Renderer) {
+    use trino_core::{DrawFlags, DynVertex, DynamicMesh, Mat34, Shading};
+    renderer.begin_frame(Color::rgb(0, 0, 90));
+    renderer.set_camera(&trino_core::render3d::Camera3 {
+        eye: Vec3::new(0.0, 0.0, -4.0),
+        target: Vec3::ZERO,
+        fov_y: core::f32::consts::FRAC_PI_2,
+        ..trino_core::render3d::Camera3::DEFAULT
+    });
+    let n = Vec3::new(0.0, 0.0, -1.0);
+    let ink = ModelParams {
+        flags: DrawFlags::BLEND,
+        ..ModelParams::tinted(Color::rgb(16, 16, 18))
+    };
+    let veil = ModelParams::tinted(Color::rgba(200, 40, 20, 128)).with_order(1);
+    for (z, params) in [(0.0, ink), (1.0, veil)] {
+        let v = [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)]
+            .map(|(x, y)| DynVertex::new(Vec3::new(x, y, z), n, Color::WHITE));
+        let params = ModelParams {
+            shading: Shading::Unlit,
+            ..params
+        };
+        let mesh = DynamicMesh::new(&v, &[0, 1, 2, 0, 2, 3]);
+        renderer.draw_mesh(&mesh, &Mat34::IDENTITY, &params);
+    }
+    renderer.end_frame();
+}
+
+/// The middle pixel of a [`draw_order_frame`] drawn at `size`, `read` giving
+/// it: `Ok(false)` where it can't, or the target has no such order.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_draw_order(
+    caps: &trino_core::Caps,
+    size: (u32, u32),
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    if !caps.draw_order {
+        return Ok(false);
+    }
+    let Some(got) = read(size.0 / 2, size.1 / 2) else {
+        return Ok(false);
+    };
+    // Half the veil over the ink. Without the mark the ink's depth hides the
+    // veil; without the order the ink, nearer, covers it.
+    if got.r.abs_diff(108) > 3 || got.g.abs_diff(28) > 3 || got.b.abs_diff(19) > 3 {
+        return Err("draw order: the far veil isn't over the near ink");
     }
     Ok(true)
 }
@@ -3773,6 +3946,7 @@ pub fn linear_light(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
         horizon: Vec3::new(0.7, 0.6, 0.5),
         ground: Vec3::new(0.1, 0.08, 0.05),
         strength: 1.0,
+        grazing: 1.0,
     };
     for (falloff, reflection, gloss, metal) in [
         (LocalFalloff::Smooth, Reflection::OFF, 0, 0),
@@ -3787,6 +3961,8 @@ pub fn linear_light(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
             },
             falloff,
             reflection,
+            // Read by the second frame's metal alone (ADR 0083).
+            metal_shine: 0.5,
             ..LinearLight::DEFAULT
         };
         renderer.begin_frame(Color::BLACK);

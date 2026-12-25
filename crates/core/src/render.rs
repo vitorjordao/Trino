@@ -389,6 +389,8 @@ pub struct AnimRef {
     /// pose table this frame ([`Renderer::push_pose`]), which the backend
     /// draws instead of the three clips above (they are the pose folded to
     /// the base N64's tier: what a backend without the table draws). 0: none.
+    /// From [`AnimRef::JOINTS`] up: a pose the game gave as matrices
+    /// ([`Renderer::push_joint_pose`]).
     pub pose: u16,
 }
 
@@ -411,6 +413,9 @@ impl AnimBlend {
 }
 
 impl AnimRef {
+    /// The first [`pose`](AnimRef::pose) slot of the table of joint matrices.
+    pub const JOINTS: u16 = 0x8000;
+
     /// Play `clip` at `time` seconds.
     pub const fn new(clip: ClipId, time: f32) -> Self {
         AnimRef {
@@ -533,7 +538,10 @@ pub struct ModelParams {
     /// another surface, [`DrawFlags::CLAMP`](crate::DrawFlags::CLAMP) for a
     /// texture that stops at its edges, on every target and ignored by
     /// water; [`DrawFlags::NO_SHADOW_RECEIVE`](crate::DrawFlags::NO_SHADOW_RECEIVE)
-    /// for a draw the sun's mapped shadow leaves alone.
+    /// for a draw the sun's mapped shadow leaves alone;
+    /// [`DrawFlags::BLEND`](crate::DrawFlags::BLEND) for one that blends at
+    /// full alpha too. Its place among the translucent draws is here as well
+    /// ([`with_order`](Self::with_order)).
     pub flags: crate::surface::DrawFlags,
     /// How fast the texture moves over the draw, in repeats per second
     /// (issue #186, ADR 0066): conveyor belts, waterfalls, energy fields.
@@ -713,6 +721,32 @@ impl DetailTexture {
 pub type Palette = [Color; 4];
 
 impl ModelParams {
+    /// These params at `order` among the batch's translucent and additive
+    /// draws, -8 to 7 (clamped): the lower is drawn first, under the others,
+    /// and distance decides only between equal orders
+    /// ([`DrawFlags::with_order`](crate::DrawFlags::with_order), issue #222,
+    /// ADR 0082). It moves no opaque draw and no water.
+    ///
+    /// **One batch only.** These end it, and what comes after is over it
+    /// whatever its order: any 2D draw ([`Renderer::fill_rect`], a sprite,
+    /// text), any [`Renderer::set_camera`], with the camera already set too,
+    /// a [`Renderer::set_linear_blend`] that changes `scene`, and a change of
+    /// screen or of render target. A light, lamps or a scissor don't.
+    ///
+    /// Where [`crate::Caps::draw_order`] says so.
+    pub const fn with_order(self, order: i8) -> Self {
+        ModelParams {
+            flags: self.flags.with_order(order),
+            ..self
+        }
+    }
+
+    /// The draw's place among the translucent ones
+    /// ([`with_order`](Self::with_order)).
+    pub const fn order(&self) -> i8 {
+        self.flags.order()
+    }
+
     pub const DEFAULT: ModelParams = ModelParams {
         tint: Color::WHITE,
         emissive: Color::BLACK,
@@ -918,6 +952,39 @@ pub trait Renderer {
     /// for bit). The default keeps no table: the folded `AnimRef`.
     fn push_pose(&mut self, pose: &crate::anim::AnimPose) -> AnimRef {
         pose.to_ref()
+    }
+
+    /// A pose the game made itself for the next draws (issue #179, ADR
+    /// 0078): one model-space matrix per joint of `model`, in its joint
+    /// order (where each joint **is**, as [`pose_joints`](Self::pose_joints)
+    /// gives them for a clip; the backend applies the inverse bind matrices).
+    /// Any affine matrix does: non-uniform scale, a squashed or flattened
+    /// joint, a mirrored body. (A draw has one winding, that of most of its
+    /// joints: where only a limb mirrors, one or three negative scales, that
+    /// limb shows its inside. Bake it mirrored, or draw the pose with
+    /// [`ModelParams::double_sided`].) The answer goes in
+    /// [`ModelParams::anim`] of any draw of that model (whole, by submesh, instanced): the shadow, the lights, the
+    /// layers and the markers follow the pose like a clip's. The matrices
+    /// are read during the call. The table is **cleared at `begin_frame`**:
+    /// push again every frame, and never keep the answer. One kept, or put on
+    /// another model, draws the rest pose, with one warning per model.
+    ///
+    /// `bounds` is a model-space box `(min, max)` around the posed mesh, for
+    /// the view's cull, the sorting and the shadow; `None` works one out
+    /// from the joints. One too small makes the model vanish at the edge of
+    /// the view.
+    ///
+    /// `None`, and nothing drawn or kept, when the model is not loaded or has
+    /// no skeleton, `joints` is not one per joint, a number is NaN or
+    /// infinite, or the target takes no such pose: the consoles, where this
+    /// default answers, and the PC's console profiles.
+    fn push_joint_pose(
+        &mut self,
+        _model: ModelId,
+        _joints: &[crate::math3d::Mat34],
+        _bounds: Option<(crate::math::Vec3, crate::math::Vec3)>,
+    ) -> Option<AnimRef> {
+        None
     }
 
     /// The model-space joint matrices this backend draws `model` with for
@@ -1321,6 +1388,25 @@ pub trait Renderer {
         _matrix: &Mat34,
         _params: &ModelParams,
     ) {
+    }
+
+    /// Ask for `meshes` [`draw_mesh`](Self::draw_mesh) calls a frame, from
+    /// the next call on, until it is set again (issue #222, ADR 0082).
+    /// Returns what the target grants: at most
+    /// [`crate::dynamic_mesh::MAX_MESHES_PER_FRAME`], 0 where it draws none
+    /// (the consoles). Unasked, the PC and the Web draw
+    /// [`crate::dynamic_mesh::DEFAULT_MESHES_PER_FRAME`]. Each mesh of the
+    /// fullest frame keeps its buffers.
+    fn set_dynamic_mesh_limit(&mut self, _meshes: u32) -> u32 {
+        0
+    }
+
+    /// The [`draw_mesh`](Self::draw_mesh) calls of this frame (the last one,
+    /// before [`begin_frame`](Self::begin_frame)) that drew nothing, in
+    /// order, and why: at most [`crate::dynamic_mesh::MAX_DROPS_LISTED`];
+    /// [`FrameStats::dynamic_rejected`] counts them all.
+    fn dropped_meshes(&self) -> &[crate::dynamic_mesh::DroppedMesh] {
+        &[]
     }
 
     fn end_frame(&mut self);

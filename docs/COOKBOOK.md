@@ -44,6 +44,7 @@ exists? [FEATURES.md](FEATURES.md).
 | a sprite that faces the camera in the world (coins, smoke) | `draw_billboard`, `ParticleSystem` | z-tested and fogged; on the N64 a billboard is far cheaper than a 3D mesh |
 | a far object at almost no cost | a LOD chain ending in an impostor (`model.lod`) | one billboard per view, baked by the engine |
 | geometry the game writes every frame | `draw_mesh` (`DynamicMesh`) | PC and Web only for now (`Caps::max_dynamic_vertices` is 0 on the consoles) |
+| a character posed by your own code (no clip, a solver, squash and stretch) | `push_joint_pose` with one matrix per joint, its answer in `ModelParams::anim` | the GPU moves the vertices, and shadow, lights, submeshes and instances follow; PC and Web (`None` on the consoles) |
 | a sword swipe, a comet tail, a rope, a laser (`LineRenderer`, `TrailRenderer`) | `RibbonWriter` + `Trail` / `Rope`, then `draw_mesh` | a width curve and a gradient along the strand, camera-facing or flat, round corners and ends, no allocation per frame; PC and Web only, like every dynamic mesh |
 | a mirror or a stadium screen | `begin_target` / `end_target` | PC and Web only for now (`Caps::max_targets`) |
 | bloom, a tonemap, a grading LUT | `set_post` (+ `grading` on assets for the consoles) | the Full tier on the PC and the Web, baked into colors on the consoles |
@@ -51,6 +52,7 @@ exists? [FEATURES.md](FEATURES.md).
 | the look of a linear, HDR scene (a bright sun, a three-color ambient, a shadow that takes only the sun) | `set_linear_light` (a scene's `linear_light`) + `set_post` with a tonemap | per pixel on the PC and the Web; the consoles keep `Light`, so set both |
 | faint panels, glows and glass that look as in a linear renderer | `set_linear_blend(Some(&LinearBlend::ALL))` (a scene's `linear_blend`), or one class of it | PC and Web; without post, group draws of one space (each change splits the pass); with post, draw the HUD after the 3D (one drawn before the last 3D in view changes when that model leaves it) or use all three; the consoles need their own alpha |
 | metals that show the sky, and a sheen on faces seen edge-on | `LinearLight::reflection` (a scene's `linear_light` with `reflection: 1.0`) + `gloss` and `metal` in the material | the PC and the Web, under the linear light only |
+| a stronger rim, and metals with the highlights of the glTF model | `linear_light` with `grazing: 1.0` (under a `reflection`) and `metal_shine: 1.0` | the PC and the Web, under the linear light only |
 | a torch or a lamp whose light a wall stops | `Renderer::set_light_shadows(&[LightShadow::of(&torch)])` beside `set_local_lights`, `ModelParams::shadow: ShadowCast::Mesh` on what casts | the PC and the Web, under the linear light only, two lamps at once |
 | a shadow under a character | `ModelParams::shadow = ShadowCast::Auto { .. }` + `set_shadow_receivers` | a map, a planar shadow or a blob, by tier; blobs need a receiver |
 

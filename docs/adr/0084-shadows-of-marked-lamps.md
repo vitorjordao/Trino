@@ -63,6 +63,10 @@ for bit: its matrix and, for each caster whose sphere it sees, the mesh, how man
 was written, the matrix and the posed joints. The same again: the face is kept. A walking
 character redraws the faces it crosses, a moved lamp all of its own.
 
+A mesh drawn by `draw_mesh` is new every frame, so the faces that see one that casts are drawn every
+frame; its triangles are the copy the sun's map keeps too (ADR 0042 §5). A pose given as matrices
+(ADR 0078) is compared as any other.
+
 It compares the data, not a hash: a collision would be a wrong shadow nobody could explain.
 
 ### 5. The casters are the sun's

@@ -340,7 +340,9 @@ the lamps with either falloff. `trino_core::lit::shade_linear` is the reference 
 scales each fragment's own sun term, so the composite that darkens the finished frame does
 not run. The consoles keep `set_light`. Details in [ADR 0067](adr/0067-linear-light-tier.md).
 `LinearLight::reflection` adds what surfaces mirror of a three-color surroundings
-(`trino_core::reflection`, [ADR 0069](adr/0069-linear-environment-reflection.md)).
+(`trino_core::reflection`, [ADR 0069](adr/0069-linear-environment-reflection.md)); `Reflection::grazing` and
+`LinearLight::metal_shine` strengthen its rim and give metals GGX highlights
+([ADR 0083](adr/0083-measured-rim-and-metal-highlights.md)).
 
 `Renderer::set_light_shadows` marks up to two of the lamps (`Caps::max_shadowed_lights`): each gets
 a depth map (six faces a point light, one a narrow spot, `renderer/lamp_map.rs`) that scales its own
@@ -401,6 +403,10 @@ and the 3DS, four on the New 3DS, the PC and the Web) and hands back an `AnimRef
 backends still need no animation code. `PoseCache` keeps the per-joint work of
 transitions and additive clips across frames
 ([ADR 0039](adr/0039-animation-layers-2d-blend-inertialization.md)).
+
+`Renderer::push_joint_pose` is the other table, for a pose no clip describes: the game's own
+joint matrices, on the PC and the Web. The answer is an `AnimRef` too
+([ADR 0078](adr/0078-joint-poses.md)).
 
 For crowds, `GraphTables` decodes a graph once (or is exported as static Rust), and a
 `GraphInstance<L, I, E>` sized by the game plays it: a Solid Eleven player's instance is

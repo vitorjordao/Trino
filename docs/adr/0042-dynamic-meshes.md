@@ -5,7 +5,7 @@ Status: accepted (November 2026). Implemented in `trino-core` (`dynamic_mesh`: `
 `smooth_normals`, `MAX_DYNAMIC_VERTICES`, `MAX_DYNAMIC_INDICES`; `Renderer::draw_mesh` with a
 default that draws nothing; `Caps::max_dynamic_vertices`; `FrameStats::{dynamic_meshes,
 dynamic_rejected}`), `trino-render-wgpu` (`PcRenderer::draw_mesh`, its slots,
-`GpuTnl::write_mesh`, `PcRenderer::mesh_buffers_created`, `MAX_DYNAMIC_DRAWS`) and
+`GpuTnl::write_dynamic`, `PcRenderer::mesh_buffers_created`, the frame's limit) and
 castle64's self-test (`dynamic mesh`).
 
 ## Context
@@ -55,15 +55,13 @@ sorted with the batch (ADR 0016 §13), the lit per-pixel pipelines, water, shado
 draw report and the stereo recording. Nothing in the T&L knows dynamic meshes exist.
 
 - **Slots.** The k-th `draw_mesh` of a frame takes slot k: a model key of its own
-  (`ModelId::from_path("trino/dynamic-mesh/k")`) whose blob in the renderer's mesh table is
-  rewritten in place (the `Vec` keeps its capacity) and whose GPU stream is rewritten in its
-  buffer (`GpuTnl::write_mesh`: reused while it fits, else replaced by one of the next power
-  of two). Each draw of a frame has its own slot, so a frame may draw any number of
-  different dynamic meshes (up to `MAX_DYNAMIC_DRAWS`, 256), and nothing allocates once a
+  (`ModelId::from_path("trino/dynamic-mesh/k")`) whose GPU stream is rewritten in its buffer
+  (`GpuTnl::write_dynamic`: reused while it fits, else replaced by one of the next power of
+  two), or whose blob is rewritten in place (the `Vec` keeps its capacity; §5 says which). Each draw of a frame has its own slot, so a frame may draw any number of
+  different dynamic meshes (up to 256, or what `set_dynamic_mesh_limit` was asked: ADR 0082), and nothing allocates once a
   slot has held a mesh that big (`mesh_buffers_created` stays put).
-- **The GPU copy never lags.** The slot's GPU stream is rewritten with its blob while the
-  GPU path is on, and dropped while it is off, so a later GPU draw re-uploads it rather than
-  draw an older frame's.
+- **The GPU copy never lags.** Every draw the GPU path takes rewrites the slot's stream
+  from the call's own vertices, whatever path the slot's last draw took.
 
 ### 3. Guards
 
@@ -86,6 +84,28 @@ the batch is drawn (the N64's RSP reads meshes by DMA after the call returns, an
 GPU path reads vertex buffers later too). That needs the N64 code-size and heap checks of a
 T&L change, so it is a follow-up (BACKLOG).
 
+### 5. The vertices go straight to whoever reads them (December 2026)
+
+A game whose characters are posed by an animator of its own draws a crowd of dynamic meshes,
+and the detour through the blob cost it milliseconds of its main thread: written as TMDL,
+parsed back with every check, expanded to a stream, copied to the upload memory. What decides
+a draw (path, pass, depth order, lights, culling) needs none of the vertices, only the counts,
+the sphere, the texture and whether every color is opaque. So:
+
+- `MeshLayout::without_vertices(&DynamicMesh)` is that much of a layout, over no bytes, and
+  `draw_model_matrix` decides the draw with it, as for any model.
+- **GPU path:** `GpuTnl::write_dynamic` writes the stream from the game's vertices into the
+  queue's own upload memory (`write_buffer_with`), 64 triangles at a time: that memory may not
+  be cached, so a chunk is built on the stack and copied whole. The blob is not made.
+- **CPU path:** a draw that became a CPU T&L job writes the blob then: the job runs at the
+  batch's flush, after the call returned, so it needs a copy. A planar shadow (a player's
+  shadow level `Off`) reads vertices too and also makes it.
+- **The shadow map** reads triangles at the frame's end. The cast keeps the vertices' world
+  positions and the indices (`PcRenderer::map_own`), each vertex transformed once.
+- A mesh without vertices never outlives its `draw_mesh` call in the mesh table.
+
+A draw outside the view now writes nothing at all (its shadow aside).
+
 ## Consequences
 
 - **The same pixels as a baked model** with the same vertices, on both PC T&L paths, byte
@@ -99,5 +119,20 @@ T&L change, so it is a follow-up (BACKLOG).
   upload); the same surface as one
   instance of a triangle per triangle costs 0.6 ms on the GPU path and 1.6 ms on the CPU
   path, and has no gradient.
-- The blob is written and read back every call: cheap next to the T&L of the same
-  triangles, and the price of having one draw path.
+- Those were the blob's numbers, for both paths. Since §5 the GPU path makes none. Measured by
+  `dynamic_mesh_bench` (20 characters of 3 000 vertices and 5 900 triangles, rewritten every
+  frame; a Radeon RX 7800 XT, the thread's CPU time, the two builds run in turn on a machine
+  shared with other work, so read the ratio), per frame:
+
+  | | `draw_mesh` before | after | the whole frame before | after |
+  |---|---|---|---|---|
+  | GPU path | 3.6 ms | 1.4 ms | 3.9 ms | 1.6 ms |
+  | GPU path, sun shadow | 3.6 ms | 1.5 ms | 4.7 ms | 2.2 ms |
+  | CPU path | 1.0 ms | 1.2 ms | 6.6 ms | 6.6 ms |
+  | CPU path, sun shadow | 0.9 ms | 1.3 ms | 7.5 ms | 7.4 ms |
+
+  Allocations hardly move, 188 → 182 a frame: the old scratch buffers were already kept
+  between frames, and what is left is wgpu's own (a staging buffer per write).
+- **The first version was slower than the blob** (7.6 ms, then 6.1 in chunks): `array::map` in
+  the loop compiled to a call per corner. The pixels were right in all of them; only the
+  measure showed it.

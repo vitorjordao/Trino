@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use trino_core::lamp_shadow::LampMap;
 use trino_core::lit::{self, Ambient, LinearLight, LinearScene, LinearSurface, LocalFalloff};
 use trino_core::math3d;
+use trino_core::reflection::Reflection;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
     AnimRef, ClipId, Color, DEFAULT_LIGHT, DrawFlags, DynVertex, DynamicMesh, LightShadow,
@@ -469,6 +470,33 @@ fn both_paths_draw_what_the_core_computes() {
             linear: DIM,
         },
     );
+    // The modules of ADR 0069 and ADR 0083: what mirrors its surroundings,
+    // and metals whose own highlight the shadow takes too.
+    for (i, s) in shiny.iter_mut().enumerate() {
+        (s.params.gloss, s.params.metal) = (110, if i == 0 { 255 } else { 130 });
+    }
+    for (name, grazing, metal_shine) in [("mirrors", 0.0, 0.0), ("measured", 1.0, 1.0)] {
+        hold(
+            &mut r,
+            name,
+            &View {
+                slabs: &shiny,
+                lamps: &[LAMP],
+                shadows: &[LightShadow::of(&LAMP).with_strength(0.8)],
+                linear: LinearLight {
+                    metal_shine,
+                    reflection: Reflection {
+                        sky: v(0.10, 0.14, 0.22),
+                        horizon: v(0.12, 0.10, 0.08),
+                        ground: v(0.05, 0.04, 0.03),
+                        strength: 1.0,
+                        grazing,
+                    },
+                    ..DIM
+                },
+            },
+        );
+    }
 }
 
 fn golden(r: &PcRenderer, img: &[u8], name: &str) {
@@ -695,6 +723,79 @@ fn a_rewritten_mesh_casts_its_new_shape() {
     assert!(with(0.2).0 == small);
 }
 
+/// A mesh the game writes each frame casts what the same mesh baked does, on
+/// both T&L paths, beside the sun's map or alone, and with another one
+/// before it in the frame's buffers.
+#[test]
+fn a_dynamic_mesh_casts_as_the_baked_one() {
+    const BAKED: ModelId = ModelId(0x8403);
+    let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let n = v(0.0, 0.0, -1.0);
+    let quad = |at: Vec3, s: f32| {
+        [(-s, -s), (-s, s), (s, s), (s, -s)]
+            .map(|(x, y)| DynVertex::new(at + v(x, y, 0.0), n, Color::WHITE))
+    };
+    let (small, big) = (quad(v(1.6, 0.8, 0.9), 0.2), quad(v(-0.2, 0.7, 0.7), 0.4));
+    let idx = [0, 1, 2, 0, 2, 3];
+    let meshes = [DynamicMesh::new(&small, &idx), DynamicMesh::new(&big, &idx)];
+    for (i, m) in meshes.iter().enumerate() {
+        let mut blob = vec![0; m.tmdl_len().unwrap()];
+        m.write_tmdl(&mut blob).unwrap();
+        r.upload_mesh(ModelId(BAKED.0 + i as u32), blob);
+    }
+    let slabs = room();
+    let mark = [LightShadow::of(&LAMP)];
+    let sun = ShadowSettings::DEFAULT;
+    // Leaning and stretched: the caster's place is its matrix's.
+    let mut lean = Transform3 {
+        position: v(0.1, 0.1, 0.0),
+        rotation: Vec3::ZERO,
+        scale: v(1.0, 1.5, 1.0),
+    }
+    .matrix();
+    lean.m[0][1] = 0.4;
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        for sun in [None, Some(&sun)] {
+            let mut shot = |dynamic: bool, shadow: ShadowCast| {
+                let f = View {
+                    slabs: &slabs[..2],
+                    lamps: &[LAMP],
+                    shadows: &mark,
+                    linear: LinearLight {
+                        sun: Vec3::ONE * 0.3,
+                        ..DIM
+                    },
+                };
+                start(&mut r, &f);
+                r.set_shadows(sun);
+                draw(&mut r, f.slabs);
+                let params = ModelParams {
+                    shadow,
+                    ..ModelParams::DEFAULT
+                };
+                for (i, m) in meshes.iter().enumerate() {
+                    if dynamic {
+                        r.draw_mesh(m, &lean, &params);
+                    } else {
+                        let id = ModelId(BAKED.0 + i as u32);
+                        r.draw_model_matrix(id, &lean, Material::VertexLit, &params);
+                    }
+                }
+                r.end_frame();
+                r.read_offscreen()
+            };
+            let baked = shot(false, ShadowCast::Mesh);
+            assert!(baked != shot(false, ShadowCast::None), "no shadow, {hw}");
+            let what = format!("hw {hw}, sun {}", sun.is_some());
+            assert!(shot(true, ShadowCast::Mesh) == baked, "{what}");
+        }
+    }
+}
+
 /// A character's map follows its pose, not only its matrix: a clip at
 /// another time casts what a renderer that never saw the first one draws,
 /// and the same moment again draws nothing.
@@ -742,6 +843,32 @@ fn a_walking_character_casts_its_pose() {
     let (later, faces) = shot(&mut r, 0.6);
     assert!(faces > 0 && later != first);
     assert!(later == shot(&mut fresh, 0.6).0, "a stale pose");
+    // The same poses as matrices (`push_joint_pose`): the same shadows, and
+    // a map kept while they stay.
+    let mut given = |time: f32| {
+        let mut joints = [Mat34::IDENTITY; trino_core::POSE_JOINTS];
+        let clip = AnimRef::new(ClipId::from_name("sway"), time);
+        let n = r.pose_joints(COLUMN, &clip, &mut joints);
+        start(&mut r, &f);
+        draw(&mut r, f.slabs);
+        let anim = r.push_joint_pose(COLUMN, &joints[..n], None);
+        assert!(anim.is_some());
+        let params = ModelParams {
+            shadow: ShadowCast::Mesh,
+            anim,
+            ..ModelParams::DEFAULT
+        };
+        r.draw_model_matrix(COLUMN, &at, Material::VertexLit, &params);
+        r.end_frame();
+        (r.read_offscreen(), faces_drawn(&r))
+    };
+    let far = |a: &[u8], b: &[u8]| a.iter().zip(b).filter(|(a, b)| a.abs_diff(**b) > 1).count();
+    let one = given(0.1);
+    assert!(far(&one.0, &first) < 40, "{} values", far(&one.0, &first));
+    assert_eq!(given(0.1).1, 0, "the same joints");
+    let two = given(0.6);
+    assert!(two.1 > 0, "another pose, a kept map");
+    assert!(far(&two.0, &later) < 40, "{} values", far(&two.0, &later));
 }
 
 /// The sun's shadow and a lamp's in one frame each take their own light;

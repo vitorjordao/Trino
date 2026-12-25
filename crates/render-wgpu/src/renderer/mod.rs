@@ -664,6 +664,8 @@ pub struct PcRenderer {
     /// The mapped dynamic meshes: world positions and indices, back to back.
     map_own: (Vec<[f32; 3]>, Vec<u16>),
     map_verts: Vec<[f32; 3]>,
+    /// One caster's vertices in the world (scratch).
+    map_world: Vec<[f32; 3]>,
     shadow_map: Option<shadow_map::MapPass>,
     shadow_map_ms: Option<shadow_map::MapPass>,
     /// This frame's water clock and ripples (`set_water`, cleared at
@@ -2982,6 +2984,7 @@ impl PcRenderer {
             map_own: Default::default(),
             joint_poses: Default::default(),
             map_verts: Vec::new(),
+            map_world: Vec::new(),
             shadow_map: None,
             shadow_map_ms: None,
             blob_softness: None,
@@ -5964,6 +5967,7 @@ impl PcRenderer {
             &spheres,
         )?;
         let mut verts = std::mem::take(&mut self.map_verts);
+        let mut world = std::mem::take(&mut self.map_world);
         verts.clear();
         let mut joints = [Mat34::IDENTITY; trino_core::POSE_JOINTS];
         for c in &self.map_casters {
@@ -5987,8 +5991,9 @@ impl PcRenderer {
                 .with_pose_cache(self.pose_cache.entries());
             let mesh = self.joint_poses.pose(mesh, c.model, c.anim);
             let n = mesh.pose(c.anim, &mut joints);
-            verts.extend((0..mesh.index_count).map(|k| {
-                let i = mesh.index(k) as usize;
+            // Each vertex once: a triangle list names one about six times.
+            world.clear();
+            world.extend((0..mesh.vertex_count).map(|i| {
                 let p = if n > 0 {
                     mesh.posed_position(i, &joints, n)
                 } else {
@@ -5997,8 +6002,10 @@ impl PcRenderer {
                 let w = c.matrix.transform_point(p);
                 [w.x, w.y, w.z]
             }));
+            verts.extend((0..mesh.index_count).map(|k| world[mesh.index(k) as usize]));
         }
         self.map_verts = verts;
+        self.map_world = world;
         let fog = self.light.fog;
         Some(shadow_map::MapUniform {
             size,

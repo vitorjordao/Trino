@@ -694,6 +694,23 @@ fn text_pad_for(pad: u32) -> (String, String) {
     )
 }
 
+/// The link step that writes `target/n64/n64-hot.ld`: libdragon's `n64.ld`
+/// with the hot block right after the boot code. The functions of
+/// [`HOT_BLOCK`] (`.text.trino_hot.*` in the core) and newlib's `memcpy` and
+/// `memset` go in one contiguous run, so no two of them share a line of the
+/// I-cache, wherever the rest of the ROM's code lands. Nothing but the boot
+/// code is ahead of it, so its address doesn't move either.
+fn hot_ld_step() -> String {
+    "awk '{ print } /^ *[*][(][.]boot[)]$/ { n++; \
+     print \". = ALIGN(32); __trino_hot_start = .;\"; \
+     print \"*(.text.trino_hot.*)\"; \
+     print \"*libc.a:*memcpy.o(.text) *libc.a:*memset.o(.text)\"; \
+     print \"__trino_hot_end = .;\" } END { exit n != 1 }' \
+     $N64_INST/mips64-elf/lib/n64.ld > target/n64/n64-hot.ld \
+     || { echo 'n64.ld has no single *(.boot) line to put the hot block after' >&2; exit 1; }\n"
+        .into()
+}
+
 /// The homebrew ROM header's clock and controller accessories beyond the
 /// save type (`[n64] rtc`, `[n64] pak`; Bongo-Kart #180, #182): what
 /// emulators (ares) and flash carts read to give the game a Joybus clock and
@@ -733,14 +750,16 @@ fn pack_rom(p: &Project, test_mode: bool) -> Result<(), String> {
     // An instrumented build (`--trace`, `--prof`) links the shim that counts
     // (issue #79); every other build the plain one, unchanged.
     let shim = if p.trace { "shim_prof.o" } else { "shim.o" };
+    let hot_ld = hot_ld_step();
     let script = format!(
         "set -e\n\
          {pad_step}\
+         {hot_ld}\
          mips64-elf-g++ -o target/n64/{name}.elf /engine/target/n64/{shim} /engine/target/n64/rsp_trino.o {pad_obj} \
          -Wl,-u,memcpy -Wl,-u,memset -Wl,-u,memmove -Wl,-u,memcmp -Wl,-lc \
          -Wl,-u,__ctzdi2 -Wl,-u,__clzdi2 -Wl,-lgcc \
          {staticlib} {opus_obj} -lc -mabi=o64 -Wl,-g -Wl,-L$N64_INST/mips64-elf/lib \
-         -Wl,-ldragon -Wl,-lm -Wl,-ldragonsys -Wl,-Tn64.ld \
+         -Wl,-ldragon -Wl,-lm -Wl,-ldragonsys -Wl,-Ttarget/n64/n64-hot.ld \
          -Wl,--gc-sections -Wl,--no-warn-mismatch \
          -Wl,--wrap -Wl,__do_global_ctors \
          -Wl,--cref -Wl,-Map=target/n64/{name}.map\n\
@@ -769,15 +788,17 @@ fn pack_rom(p: &Project, test_mode: bool) -> Result<(), String> {
     let syms =
         std::fs::read_to_string(&syms_path).map_err(|e| format!("{}: {e}", syms_path.display()))?;
     println!("[n64] {}", check_hot_symbols(&syms, p.trace)?);
+    println!("[n64] {}", check_hot_block(&syms, p.is_engine)?);
     println!("[n64] ROM: {}", p.rom().display());
     Ok(())
 }
 
-/// The N64's direct-mapped I-cache is 16 KB: the unlit, unskinned T&L body
-/// (`tessellate_joints::<false, false, false>`, the one most CPU draws run) must
-/// fit in it (AGENTS.md pitfall: 15.6 → 18.0 KB made every unlit draw
+/// The N64's direct-mapped I-cache is 16 KB. The hot block must fit in it
+/// ([`check_hot_block`]), and so must the unlit, unskinned T&L body
+/// (`tessellate_joints::<false, false, false>`, the one most CPU draws run:
+/// AGENTS.md pitfall: 15.6 → 18.0 KB made every unlit draw
 /// 10–35 % slower).
-pub const TNL_ICACHE_BYTES: u64 = 16 * 1024;
+pub const ICACHE_BYTES: u64 = 16 * 1024;
 
 /// The ROM's symbols (`mips64-elf-nm -S -C`): the hot T&L body within the
 /// I-cache, and — unless the build is `--trace` — none of the trace
@@ -793,9 +814,9 @@ pub fn check_hot_symbols(syms: &str, trace: bool) -> Result<String, String> {
     };
     let tnl = "trino_core::render3d::tessellate_joints::<false, false, false>";
     let size = size_of(tnl).ok_or(format!("{tnl}: not in the ROM's symbols"))?;
-    if size > TNL_ICACHE_BYTES {
+    if size > ICACHE_BYTES {
         return Err(format!(
-            "{tnl} is {size} bytes, past the N64's {TNL_ICACHE_BYTES}-byte I-cache \
+            "{tnl} is {size} bytes, past the N64's {ICACHE_BYTES}-byte I-cache \
              (keep new per-vertex work out of it: AGENTS.md pitfalls)"
         ));
     }
@@ -818,8 +839,74 @@ pub fn check_hot_symbols(syms: &str, trace: bool) -> Result<String, String> {
         return Err("a --trace build without the trace recorder (trino-core/trace off?)".into());
     }
     Ok(format!(
-        "hot code: {tnl} {size} bytes (I-cache {TNL_ICACHE_BYTES}); trace recorder {}",
+        "hot code: {tnl} {size} bytes (I-cache {ICACHE_BYTES}); trace recorder {}",
         if trace { "linked (--trace)" } else { "absent" }
+    ))
+}
+
+/// The functions of the N64's hot block: an animation graph instance's
+/// `update` and `pose` over decoded tables, what a crowd runs per member.
+/// Each is `link_section = ".text.trino_hot.<name>"` and never inlined.
+pub const HOT_BLOCK: [&str; 11] = [
+    "trino_core::anim::instance::update",
+    "<trino_core::anim::instance::Play>::advance_layer",
+    "<trino_core::anim::instance::Play>::advance",
+    "<trino_core::anim::tables::GraphTables>::eval",
+    "trino_core::anim::instance::shape",
+    "trino_core::anim::instance::floor",
+    "trino_core::anim::instance::pose",
+    "<trino_core::anim::instance::View>::layer_contributions",
+    "<trino_core::anim::instance::View>::contribute",
+    "memcpy",
+    "memset",
+];
+
+/// The hot block of the ROM's symbols (`mips64-elf-nm -S -C`): every
+/// function of [`HOT_BLOCK`] inside it, and the whole within the I-cache.
+/// `all`: each must be in the ROM (the engine's own links the graph crowd; a
+/// project without animation graphs drops them).
+pub fn check_hot_block(syms: &str, all: bool) -> Result<String, String> {
+    let hex = |s: &str| u64::from_str_radix(s, 16).ok();
+    let edge = |name: &str| {
+        syms.lines()
+            .find(|l| l.split(' ').next_back() == Some(name))
+            .and_then(|l| hex(l.split(' ').next()?))
+            .ok_or(format!("{name}: not in the ROM's symbols"))
+    };
+    let (start, end) = (edge("__trino_hot_start")?, edge("__trino_hot_end")?);
+    for name in HOT_BLOCK {
+        let found = syms.lines().find_map(|l| {
+            let mut f = l.splitn(4, ' ');
+            let (at, size, _, sym) = (f.next()?, f.next()?, f.next()?, f.next()?);
+            (sym == name).then_some((hex(at)?, hex(size)?))
+        });
+        match found {
+            Some((at, size)) if at >= start && at + size <= end => {}
+            Some((at, _)) => {
+                return Err(format!(
+                    "{name} is at {at:#x}, outside the hot block {start:#x}..{end:#x}: code that \
+                     has nothing to do with it moves its cost again (keep its `link_section = \
+                     \".text.trino_hot...\"`)"
+                ));
+            }
+            None if all => {
+                return Err(format!(
+                    "{name}: not in the ROM's symbols (inlined or renamed? keep it \
+                     `#[inline(never)]`, or update `HOT_BLOCK`)"
+                ));
+            }
+            None => {}
+        }
+    }
+    let size = end - start;
+    if size > ICACHE_BYTES {
+        return Err(format!(
+            "the hot block is {size} bytes, past the N64's {ICACHE_BYTES}-byte I-cache: move \
+             what a crowd rarely runs out of its functions"
+        ));
+    }
+    Ok(format!(
+        "hot block: {size} bytes at {start:#x} (I-cache {ICACHE_BYTES})"
     ))
 }
 
@@ -1600,6 +1687,41 @@ mod tests {
                 .contains("I-cache")
         );
         assert!(check_hot_symbols("", false).is_err());
+    }
+
+    #[test]
+    fn the_hot_block_holds_its_functions_and_fits_the_icache() {
+        let rom = |end: u64, moved: Option<&str>, gone: Option<&str>| {
+            let mut s = format!("80000480 T __trino_hot_start\n{end:08x} T __trino_hot_end\n");
+            for (i, name) in HOT_BLOCK.iter().enumerate() {
+                let at = if moved == Some(name) {
+                    0x8007_0000
+                } else {
+                    0x8000_0480 + i * 0x100
+                };
+                if gone != Some(name) {
+                    s.push_str(&format!("{at:08x} 00000100 t {name}\n"));
+                }
+            }
+            s
+        };
+        let end = 0x8000_0480 + 0x100 * HOT_BLOCK.len() as u64;
+        let ok = check_hot_block(&rom(end, None, None), true).unwrap();
+        assert!(ok.contains("2816 bytes at 0x80000480"), "{ok}");
+        for name in HOT_BLOCK {
+            let e = check_hot_block(&rom(end, Some(name), None), false).unwrap_err();
+            assert!(e.contains(name) && e.contains("outside"), "{e}");
+            let e = check_hot_block(&rom(end, None, Some(name)), true).unwrap_err();
+            assert!(e.contains(name) && e.contains("inlined"), "{e}");
+            assert!(check_hot_block(&rom(end, None, Some(name)), false).is_ok());
+        }
+        // One that straddles the end is outside.
+        assert!(check_hot_block(&rom(end - 4, None, None), true).is_err());
+        assert!(check_hot_block(&rom(0x8000_4480, None, None), true).is_ok());
+        let e = check_hot_block(&rom(0x8000_4484, None, None), true).unwrap_err();
+        assert!(e.contains("16388 bytes"), "{e}");
+        // A ROM linked with libdragon's own script has no block.
+        assert!(check_hot_block("80000400 T _start\n", false).is_err());
     }
 
     #[test]

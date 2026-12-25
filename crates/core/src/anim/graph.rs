@@ -899,11 +899,13 @@ impl<'a> AnimGraph<'a> {
     }
 
     /// Clip `i`'s seconds.
+    #[cfg_attr(target_os = "none", inline(never))]
     pub fn clip_duration(&self, i: usize) -> f32 {
         rd_f32(self.bytes, self.clips_at() + i * CLIP_BYTES + 4)
     }
 
     /// Whether clip `i` loops.
+    #[cfg_attr(target_os = "none", inline(never))]
     pub fn clip_looping(&self, i: usize) -> bool {
         rd_u8(self.bytes, self.clips_at() + i * CLIP_BYTES + 8) != 0
     }
@@ -950,6 +952,7 @@ impl<'a> AnimGraph<'a> {
     }
 
     /// Point `p` of state `s`: (value, clip index).
+    #[cfg_attr(target_os = "none", inline(never))]
     pub fn point(&self, s: &GraphState, p: usize) -> (f32, usize) {
         let at = s.points_at + p * POINT_BYTES;
         (rd_f32(self.bytes, at), rd_u16(self.bytes, at + 4) as usize)

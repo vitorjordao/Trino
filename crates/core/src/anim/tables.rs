@@ -216,6 +216,7 @@ impl GraphSource for AnimGraph<'_> {
     fn states_of(&self, l: usize) -> (usize, usize) {
         AnimGraph::states_of(self, l)
     }
+    #[cfg_attr(target_os = "none", inline(never))]
     fn transitions_of(&self, l: usize) -> (usize, usize) {
         AnimGraph::transitions_of(self, l)
     }
@@ -240,6 +241,7 @@ impl GraphSource for AnimGraph<'_> {
     fn triangle(&self, s: &GraphState, t: usize) -> [usize; 3] {
         AnimGraph::triangle(self, s, t)
     }
+    #[cfg_attr(target_os = "none", inline(never))]
     fn edge(&self, t: usize) -> Edge {
         let (from, to, blend, cond) = AnimGraph::transition(self, t);
         Edge {
@@ -252,6 +254,7 @@ impl GraphSource for AnimGraph<'_> {
             cond: cond as u16,
         }
     }
+    #[cfg_attr(target_os = "none", inline(never))]
     fn holds(
         &self,
         t: usize,
@@ -294,6 +297,8 @@ impl GraphTables<'_> {
     /// Whether node `i` holds (the blob's evaluation, with `And`/`Or`
     /// skipping what can't change the result or the triggers consumed).
     /// Leaves under an `And`/`Or` are read in its loop, not by a call.
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".text.trino_hot.eval"))]
+    #[inline(never)]
     fn eval(&self, i: usize, ctx: &Ctx, used: &mut u16) -> bool {
         let Some(n) = self.conds.get(i) else {
             return false;
@@ -469,6 +474,7 @@ impl GraphSource for GraphTables<'_> {
     fn edge(&self, t: usize) -> Edge {
         self.edges[t]
     }
+    #[inline]
     fn holds(
         &self,
         t: usize,

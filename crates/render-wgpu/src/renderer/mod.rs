@@ -8714,6 +8714,7 @@ impl Renderer for PcRenderer {
             self.cast_shadow(model, matrix, params);
         }
         let lamps = self.lamps_reach(model, params, std::iter::once(matrix));
+        let refused = self.times.light_refused;
         let (own, liquid) = match self.liquid_draw(params, lamps) {
             Some((p, l)) => (p, l),
             None => (*params, None),
@@ -9045,7 +9046,9 @@ impl Renderer for PcRenderer {
                     locals,
                     self.wetness,
                 ));
-                self.times.light_refused += set.is_none() as u32;
+                // (Once for a liquid that found none and is drawn plain.)
+                let counted = self.times.light_refused != refused;
+                self.times.light_refused += (set.is_none() && !counted) as u32;
                 set
             }
             None => None,
@@ -9329,7 +9332,9 @@ impl Renderer for PcRenderer {
             let lamps = self.lamps_reach(model, params, instances.iter().map(|i| &i.matrix));
             for i in instances {
                 let p = i.params(params, palettes);
-                liquid_copies.push(self.liquid_draw(&p, lamps).unwrap_or((p, None)));
+                let refused = self.times.light_refused;
+                let (p, liquid) = self.liquid_draw(&p, lamps).unwrap_or((p, None));
+                liquid_copies.push((p, liquid, self.times.light_refused != refused));
             }
         }
         {
@@ -9356,9 +9361,10 @@ impl Renderer for PcRenderer {
             );
             let per_pixel = self.caps.light_tier == LightTier::PerPixel;
             for (k, i) in instances.iter().enumerate() {
-                let (p, liquid) = match liquid_copies.get(k) {
+                // `counted`: it found no light set, and that is in the count.
+                let (p, liquid, counted) = match liquid_copies.get(k) {
                     Some(c) => *c,
-                    None => (i.params(params, palettes), None),
+                    None => (i.params(params, palettes), None, false),
                 };
                 let whole = liquid.is_some_and(|l| l.painted);
                 let mesh = if whole { mesh.as_opaque() } else { mesh };
@@ -9425,7 +9431,7 @@ impl Renderer for PcRenderer {
                                 locals,
                                 self.wetness,
                             ));
-                            self.times.light_refused += set.is_none() as u32;
+                            self.times.light_refused += (set.is_none() && !counted) as u32;
                             set
                         }
                         None => None,
@@ -9459,6 +9465,8 @@ impl Renderer for PcRenderer {
                         gpu_tnl::MeshPass::of(&mesh, &p),
                     ));
                 } else {
+                    // (Its own draw counts it.)
+                    self.times.light_refused -= counted as u32;
                     rest.push((i.matrix, i.params(params, palettes)));
                 }
             }

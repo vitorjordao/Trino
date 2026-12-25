@@ -32,7 +32,7 @@ runs the code it ran.**
 
 Considered:
 
-- **A field of its own** (`Option<Liquid>`, a reference or an id): 140, 8 or 4 bytes per draw.
+- **A field of its own** (`Option<Liquid>`, a reference or an id): 155, 8 or 4 bytes per draw.
 - **A table set every frame**, as the lights are: a scene's liquids and a game's own would need to
   agree on the places in it. Interning by value needs no agreement.
 - **A draw call of its own**: every wrapper (instances, submeshes, stereo, targets) would need its
@@ -77,17 +77,26 @@ fast middle) cannot, since the two sides part for ever whatever the coordinates 
 plane has no coordinates to change. Reading the mask at two phases and fading between them would
 bound both for twice the reads; it is left out until something needs it.
 
+**The swell's two waves are the game's.** `Liquid::waves` are two, each with a direction, crests per
+unit, turns per second and a height; `Liquid::swell` gives them their phase, reduced in `f64` as the
+reads are. Water (ADR 0015) derives all of it from one height and one frequency, by the speed deep
+water carries a wave at. A thick liquid is slower than that whatever the length of its waves, so
+nothing ties the two here. Water's pair is one call away: `LiquidWave::deep_water(height, crests)`, or
+in a file `turns` = 1.25 · √`crests`.
+
 ### 4. Quantized, so that it can be a key
 
-`Liquid::pack` is 140 bytes: weights and cuts in hundredths, the reads' factors in thousandths, the
-scale and the speed as they are. The renderer's table keys on it and draws what it unpacks to, so a
+`Liquid::pack` is 155 bytes: weights and cuts in hundredths, the reads' factors in thousandths, the
+scale and the speed as they are. A wave of the swell is ten: its period and its length have three
+each (a millionth of a turn a second, a hundred-thousandth of a crest), because an error there adds up
+with time and distance, where one in a weight does not. The renderer's table keys on it and draws what it unpacks to, so a
 liquid from code, from a material file and from a baked scene is the same one.
 
 ### 5. Scenes store it where submesh surfaces are
 
 A node of a baked or exported scene has a 164-byte block for the surfaces of its submeshes (ADR
 0059), by reference. A liquid is a whole model's, so it takes the same block, marked by its first
-byte. `SceneNode` does not grow. Such a scene is TSCN **v15**: an older reader would call the block
+byte. It fills the block to the last one. `SceneNode` does not grow. Such a scene is TSCN **v15**: an older reader would call the block
 damaged, and the version tells it that the scene is newer than it is.
 
 `SceneNode::params` holds the plain form, so what doesn't know about liquids draws the mean color

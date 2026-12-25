@@ -50,7 +50,7 @@ pub mod steam;
 pub mod ui;
 
 pub use library::{Library, ModelBounds};
-pub use liquid::{LiquidDef, LiquidPlaneDef, LiquidReadDef};
+pub use liquid::{LiquidDef, LiquidPlaneDef, LiquidReadDef, LiquidWaveDef};
 pub use material::{BlendDef, DetailDef, FilterDef, MaterialDef, ShadingDef, WaterDef, WrapDef};
 pub use platform::{PlatformVariants, Target, Variant};
 pub use prefab::{Override, Prefab, PrefabInstance};

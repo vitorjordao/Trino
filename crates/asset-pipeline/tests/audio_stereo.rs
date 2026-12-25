@@ -176,7 +176,7 @@ fn only_music_keeps_two_channels_and_an_ogg_ships_as_it_is() {
             "{platform:?}"
         );
         for s in &assets.music {
-            assert_eq!(s.frames as usize, FRAMES, "{}", s.logical);
+            assert_eq!(s.frames, FRAMES, "{}", s.logical);
             if s.logical == "music/ogg" {
                 assert_eq!(SoundBlob::parse(&s.blob).unwrap().payload, ogg);
             }

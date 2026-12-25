@@ -263,3 +263,19 @@ fn a_liquid_on_a_submesh_is_its_color_and_says_so() {
     assert!(r.items[1].liquid.is_none());
     assert_eq!(r.items[1].surfaces[0].tint, Color::rgba(40, 110, 25, 200));
 }
+
+/// `TRINO_WRITE_SEED=<dir>` writes the fuzz seed `tscn` starts from for v15:
+/// `fuzz/seeds/tscn/liquid_v15`.
+#[test]
+fn the_fuzz_seed_is_a_v15_scene() {
+    let blob = bake::to_tscn(&scene(), &lib()).0;
+    if let Ok(dir) = std::env::var("TRINO_WRITE_SEED") {
+        std::fs::write(std::path::Path::new(&dir).join("liquid_v15"), &blob).unwrap();
+        return;
+    }
+    let seed = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fuzz/seeds/tscn/liquid_v15"
+    );
+    assert!(std::fs::read(seed).unwrap() == blob, "{seed} is stale");
+}

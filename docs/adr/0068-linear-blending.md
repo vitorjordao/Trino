@@ -181,7 +181,7 @@ each panel is a full-screen translucent rectangle.
 
 ### An integrated GPU, and the design it changed
 
-AMD Renoir (Vulkan, RADV), of the first version, which copied under the post stack too:
+An integrated GPU, of the first version, which copied under the post stack too:
 
 | MSAA | Post | Panels | Encoded frame, ms | View adds, ms | Copy adds, ms | Extra memory, view / copy |
 |---|---|---|---|---|---|---|

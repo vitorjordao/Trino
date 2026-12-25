@@ -350,7 +350,7 @@ shipping a 3D game first**, then by cost:
 | `Renderer::set_linear_blend` (`LinearBlend`: 3D, 2D, text), `lit::{over, add, over_premultiplied, straight}` | `core/tests/linear_blend.rs`: sums worked out by hand |
 | Post stack: the float scene holds linear light under `scene`, no copies; shadow map, occlusion, atmosphere, fog, bloom and the rest keep their picture | same file: `linear_blend_copies` is 0, each effect within 1/255, multisampled edges by hand |
 | sRGB view or copy; render scale, MSAA, render targets, both T&L paths | `platform-pc/tests/linear_blend.rs`: the same numbers within 1/255 in every combination; without the call, the old frame and nothing built |
-| Cost on an integrated GPU (AMD Renoir, RADV, 1080p, 4× MSAA, post): −0.03 ms with one panel, −0.02 with eight; +1.1 ms with a shadow map, occlusion and an atmosphere (the first version's copies: +25.5 / +55.9 ms) | ADR 0068 › Measured, `linear_blend_cost_at_1080p` |
+| Cost on an integrated GPU (1080p, 4× MSAA, post): −0.03 ms with one panel, −0.02 with eight; +1.1 ms with a shadow map, occlusion and an atmosphere (the first version's copies: +25.5 / +55.9 ms) | ADR 0068 › Measured, `linear_blend_cost_at_1080p` |
 | Browsers | `apps/web`: the `linear blend` frame read back and probed on WebGL2 and WebGPU |
 | Scenes `linear_blend`, codegen, scene settings › Linear Light | `scene/tests/linear_light.rs`, `editor/src/ui_tests.rs` |
 

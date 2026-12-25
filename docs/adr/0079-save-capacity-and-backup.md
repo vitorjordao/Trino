@@ -67,6 +67,17 @@ The `"T3"` header keeps the same `SLOT_HEADER = 16` bytes:
   unknown version byte is refused as `UnsupportedVersion`, surfaces to the game as
   `SaveStatus::UnsupportedVersion` (never `Ok`, even when the other slot holds an older
   intact `"T2"` save), and is copied aside before any write overwrites that slot.
+- **Protecting future saves by default (`load_versioned` / `save_blocked`):**
+  `trino_core::save::load_versioned` (and `load_game`) returns `len = 0`, `from = u16::MAX`
+  and `status = SaveStatus::UnsupportedVersion` whenever `save_status()` is
+  `SaveStatus::UnsupportedVersion`. Any game using the standard `l.from > SAVE_VERSION`
+  guard (including `templates/new-game`, `examples/castle64`, and `examples/solid-eleven`,
+  which also check `SaveStatus::UnsupportedVersion` explicitly and log a notice) therefore
+  enables `save_blocked` automatically and never overwrites a future save by accident.
+  **How a game saves anyway:** if the game asks the player to confirm starting fresh over a
+  newer save, it clears its `save_blocked` flag and calls `Platform::save_write` /
+  `Platform::save_begin` as usual — the host then copies the future-version slot aside to
+  `.corrupted` (best effort) before replacing the slots.
 - **What an older engine build does with a `"T3"` file:** an engine built before this ADR
   calls `read_slot_files` / `parse_slot`, which only recognizes `"T2"` and classifies
   `"T3"` as `SlotError::Foreign` (no sequence number). Consequently:
@@ -105,9 +116,12 @@ a claimed `seq` (newest), then the larger non-empty file (slot A on a tie):
 - **Best effort, never a blocker:** keeping `.corrupted` never prevents the game from
   saving. If writing `.corrupted` fails (full disk, blocked path, tight quota), the write
   proceeds anyway and logs a warning (`HostWrite::backup_failed`). On tight storage
-  quotas (Web `localStorage`), if writing either new slot fails with `SaveError::Io`, the
-  store drops `.corrupted` (`HostSlotStore::drop_corrupted`) and retries so the live save
-  always wins over the backup.
+  quotas (Web `localStorage`), if writing a new slot fails with `SaveError::Io`,
+  `write_host_slot_files` reads the existing `.corrupted` bytes into its scratch buffer in
+  memory, drops `.corrupted` (`HostSlotStore::drop_corrupted`), and retries the slot
+  write; if the retry succeeds, the live save wins over the backup, and if the retry also
+  fails, the backup bytes are restored in place so neither the backup nor the old intact
+  slots are lost.
 - **One copy, not a history:** a new corruption replaces `.corrupted`; normal writes while
   slots are intact leave `.corrupted` untouched.
 - **Visibility to the game:** `Platform::save_corrupted_backup(&self) -> bool` (default

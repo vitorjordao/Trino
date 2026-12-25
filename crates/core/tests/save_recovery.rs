@@ -908,3 +908,105 @@ fn console_eeprom_and_3ds_capacities_accept_exact_limit_and_reject_plus_one() {
         })
     );
 }
+
+#[test]
+fn failed_retry_after_dropping_corrupted_restores_backup_bytes() {
+    struct AlwaysFailWriteStore {
+        corrupted: Option<Vec<u8>>,
+        drops: usize,
+        writes: usize,
+    }
+    impl SlotStore for AlwaysFailWriteStore {
+        fn read_slot(&mut self, _: u8, _: &mut [u8]) -> Result<Option<usize>, SaveError> {
+            Ok(None)
+        }
+        fn write_slot(&mut self, _: u8, _: &[u8]) -> Result<(), SaveError> {
+            self.writes += 1;
+            Err(SaveError::Io)
+        }
+        fn read_legacy(&mut self, _: &mut [u8]) -> Result<Option<usize>, SaveError> {
+            Ok(None)
+        }
+    }
+    impl save::HostSlotStore for AlwaysFailWriteStore {
+        fn keep_corrupted(&mut self, bytes: &[u8]) -> Result<(), SaveError> {
+            self.corrupted = Some(bytes.to_vec());
+            Ok(())
+        }
+        fn read_corrupted(&mut self, buf: &mut [u8]) -> Result<Option<usize>, SaveError> {
+            Ok(self.corrupted.as_ref().map(|b| {
+                let n = b.len().min(buf.len());
+                buf[..n].copy_from_slice(&b[..n]);
+                b.len()
+            }))
+        }
+        fn drop_corrupted(&mut self) -> bool {
+            if self.corrupted.take().is_some() {
+                self.drops += 1;
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    let original = b"preserved-damaged-slot-bytes".to_vec();
+    let mut store = AlwaysFailWriteStore {
+        corrupted: Some(original.clone()),
+        drops: 0,
+        writes: 0,
+    };
+    let mut scratch = vec![0u8; save::slot_file_len(128)];
+    let mut file = vec![0u8; save::slot_file_len(128)];
+    let res = save::write_host_slot_files(&mut store, b"new-save", &mut scratch, &mut file);
+    assert_eq!(res, Err(SaveError::Io));
+    assert_eq!(store.writes, 2, "must try once, drop backup, then retry");
+    assert_eq!(store.drops, 1);
+    assert_eq!(
+        store.corrupted.as_deref(),
+        Some(original.as_slice()),
+        "failed retry must restore the dropped `.corrupted` bytes from memory"
+    );
+}
+
+#[test]
+fn load_versioned_blocks_saving_on_unsupported_slot_version() {
+    struct FutureStatusPlatform {
+        data: Vec<u8>,
+    }
+    impl trino_core::Platform for FutureStatusPlatform {
+        fn now_micros(&self) -> u64 {
+            0
+        }
+        fn log(&self, _: &str) {}
+        fn save_capacity(&self) -> usize {
+            256
+        }
+        fn save_read(&mut self, buf: &mut [u8]) -> Result<usize, SaveError> {
+            let n = self.data.len().min(buf.len());
+            buf[..n].copy_from_slice(&self.data[..n]);
+            Ok(n)
+        }
+        fn save_status(&self) -> SaveStatus {
+            SaveStatus::UnsupportedVersion
+        }
+    }
+
+    // Both when no readable slot exists (0 bytes) and when an older intact T2
+    // slot sits beside a future T3 slot, load_versioned reports len == 0 and
+    // from > current so callers checking `l.from > SAVE_VERSION` turn on
+    // `save_blocked` without overwriting the future save.
+    let mut v1 = [0u8; 32];
+    let n1 = save::write_versioned(1, b"older-t2-payload", &mut v1).unwrap();
+    for data in [Vec::new(), v1[..n1].to_vec()] {
+        let mut p = FutureStatusPlatform { data };
+        let mut buf = [0u8; 64];
+        let l = save::load_versioned(&mut p, &mut buf, 1, &mut |_, _, _| {
+            panic!("unsupported container version must not run migration")
+        })
+        .unwrap();
+        assert_eq!(l.len, 0);
+        assert!(l.from > 1, "from ({}) must exceed current version", l.from);
+        assert_eq!(l.status, SaveStatus::UnsupportedVersion);
+    }
+}

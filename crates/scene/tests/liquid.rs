@@ -123,7 +123,10 @@ fn scene_check_names_what_is_wrong() {
     };
     assert!(m(slime()).problems().is_empty());
     let p = m(LiquidDef::default()).problems();
-    assert!(p.len() == 1 && p[0].contains("mask"), "{p:?}");
+    assert!(
+        p.len() == 1 && p[0].contains("mask") && p[0].contains("mean color"),
+        "{p:?}"
+    );
     let mut odd = slime();
     odd.reads[2].flow.1 = f32::NAN;
     odd.foam_rim = 3.0;
@@ -138,6 +141,60 @@ fn scene_check_names_what_is_wrong() {
     let p = both.problems();
     assert!(p.iter().any(|p| p.contains("water and liquid")), "{p:?}");
     assert!(p.iter().any(|p| p.contains("texture, detail")), "{p:?}");
+    let clamped = MaterialDef {
+        wrap: trino_scene::WrapDef::Clamp,
+        ..m(slime())
+    };
+    let p = clamped.problems();
+    assert!(p.len() == 1 && p[0].contains("wrap"), "{p:?}");
+    // A puddle on a floor is a decal, and drawn as one.
+    let puddle = MaterialDef {
+        decal: true,
+        ..m(slime())
+    };
+    assert!(puddle.problems().is_empty());
+}
+
+/// `scene check` speaks where the mix breaks what the vertices say, and only
+/// there: the same numbers, asked of the core.
+#[test]
+fn scene_check_names_sums_that_break_the_border() {
+    use trino_core::layers::Texel;
+    use trino_core::liquid::LiquidVertex;
+    for (body, tear, word) in [
+        ((0.5, 0.5), (0.3, 0.3), None),
+        ((0.5, 0.5), (0.7, 0.3), None),
+        // More than 1, but `tear` leaves it room.
+        ((0.6, 0.45), (0.3, 0.3), None),
+        ((1.0, 1.0), (0.3, 0.3), Some("body adds up to 2")),
+        ((0.5, 0.5), (0.9, 0.35), Some("tear adds up to 1.25")),
+    ] {
+        let l = LiquidDef {
+            body,
+            tear,
+            ..slime()
+        };
+        let keep = |cut: f32, texel: f32| {
+            let v = LiquidVertex {
+                cut,
+                ..LiquidVertex::PLAIN
+            };
+            l.core()
+                .mix(&[Texel::new(texel, texel, texel, 1.0); 4], &v)
+                .keep
+        };
+        let breaks = keep(1.0, 0.0) < -1e-4 || keep(0.0, 1.0) > 1e-4;
+        assert_eq!(breaks, word.is_some(), "{body:?} {tear:?}");
+        let p = l.problems();
+        assert_eq!(p.len(), breaks as usize, "{p:?}");
+        assert!(p.iter().all(|p| p.contains(word.unwrap())), "{p:?}");
+        // Without a border there is nothing to break.
+        let whole = LiquidDef {
+            painted: false,
+            ..l
+        };
+        assert!(whole.problems().is_empty());
+    }
 }
 
 #[test]
@@ -272,6 +329,23 @@ fn a_liquid_on_a_submesh_is_its_color_and_says_so() {
     );
     assert!(r.items[1].liquid.is_none());
     assert_eq!(r.items[1].surfaces[0].tint, Color::rgba(40, 110, 25, 200));
+
+    // The model's own material is lost to the list as well, whatever is in it.
+    for list in [vec!["".into()], vec!["".into(), "materials/rock".into()]] {
+        s.entities[1].model.as_mut().unwrap().materials = list;
+        let mut lib = lib();
+        lib.materials
+            .insert("materials/rock".into(), MaterialDef::default());
+        let r = resolve(&s, &lib, 0.0);
+        assert!(
+            r.warnings.len() == 1
+                && r.warnings[0].contains("materials/slime")
+                && r.warnings[0].contains("whole model's"),
+            "{:?}",
+            r.warnings
+        );
+        assert!(r.items[1].liquid.is_none());
+    }
 }
 
 /// `TRINO_WRITE_SEED=<dir>` writes the fuzz seed `tscn` starts from for v15:

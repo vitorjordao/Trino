@@ -80,7 +80,7 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     // Both sit in v12's layout.
     let v12 = surfaces.is_some() || material || texture;
     // A liquid (v15, issue #259, ADR 0073) is a block of the surfaces
-    // section that an older reader would take for no surfaces.
+    // section that an older reader would call damaged.
     let liquid = items.iter().any(|it| has_liquid(it));
 
     let mut out = Vec::new();

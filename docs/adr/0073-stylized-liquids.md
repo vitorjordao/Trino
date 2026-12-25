@@ -60,12 +60,22 @@ without liquids give such a mesh a platform variant with its own colors.
 `Liquid::clock` works out each read's offset in `f64`, once per draw, and drops whole repeats. A
 piece at speed 1 is therefore as sharp after hours as at the start.
 
-A vertex speed other than 1 takes its share of everything that ran. Where the speed **changes
-along** a piece, neighbouring points drift apart a little more every second: the picture shears
-without end. That is what a per-vertex speed means, not a rounding error. Pieces that stay on the
-screen for minutes should put the change in their texture coordinates, which stretch once. Reading
-the mask at two phases and fading between them would bound it for twice the reads; it is left out
-until something needs it.
+A vertex speed other than 1 takes its share of everything that ran. Where the speed **changes** over
+a piece, neighbouring points drift apart more every second: the picture shears without end. That is
+what a per-vertex speed means, not a rounding error.
+
+- **It counts from the zero of the clock** (`set_water`), not from when the piece appears: one first
+  seen in the tenth minute is born sheared.
+- **Its scale is seconds.** Along the current the picture is `1 − speed · time · (change per unit)` of
+  its scale. A river of 0.5 units a second that changes by 25 % over 10 units is stretched without
+  end at 80 s; then it turns over, and shrinks from there on (6.5 times at ten minutes).
+
+So paint a speed that changes only where the clock starts again, and one speed over the whole piece
+elsewhere. A change **along** the current can go into the texture coordinates instead: space them by
+the inverse of the speed, and they stretch once and stay. One **from side to side** (slow banks, a
+fast middle) cannot, since the two sides part for ever whatever the coordinates are, and a world
+plane has no coordinates to change. Reading the mask at two phases and fading between them would
+bound both for twice the reads; it is left out until something needs it.
 
 ### 4. Quantized, so that it can be a key
 
@@ -77,8 +87,8 @@ liquid from code, from a material file and from a baked scene is the same one.
 
 A node of a baked or exported scene has a 164-byte block for the surfaces of its submeshes (ADR
 0059), by reference. A liquid is a whole model's, so it takes the same block, marked by its first
-byte. `SceneNode` does not grow. Such a scene is TSCN **v15**: an older reader would take the block
-for an empty list and draw nothing.
+byte. `SceneNode` does not grow. Such a scene is TSCN **v15**: an older reader would call the block
+damaged, and the version tells it that the scene is newer than it is.
 
 `SceneNode::params` holds the plain form, so what doesn't know about liquids draws the mean color
 rather than nothing. The consoles' bakes and exports store only that, and `draw_nodes` has no code
@@ -161,4 +171,5 @@ An integrated GPU was not measured. The bench is
 - The consoles, and every draw without a liquid, are as they were.
 - `LayersId` is 15 bits of layers and 15 of liquids.
 - A game that draws nodes itself (an `EntityStore`) asks for the id once:
-  `node.liquid().map(|l| l.over(renderer, &node.params))`.
+  `node.liquid().map(|l| l.over(renderer, &node.params))`. That is for its models: an impostor reads
+  no liquid and is drawn with `node.params`, the plain form, as `draw_nodes` does.

@@ -141,6 +141,72 @@ fn the_clock_does_not_drift_after_hours() {
 }
 
 #[test]
+fn a_time_that_f32_cannot_multiply_stays_exact() {
+    // Ten hours and 0.3 s, which an f32 holds as 36000.30078125; 0.1 and 0.12
+    // are 0.1 + 1.4901e-9 and 0.12 - 2.6822e-9. The products are
+    // 3600.0301318 and 4320.0359972. In f32, whose steps are 0.00024 and
+    // 0.00049 there, both miss by more than 0.0001.
+    let mut l = still();
+    (l.repeat, l.speed) = (1.0, 0.1);
+    l.swirl.rate = Vec2::new(0.12, 0.1);
+    let c = l.clock(36_000.3);
+    near2(c.base[0], [1.0 - 0.030_131_8, 0.0]);
+    near2(c.base[1], [0.25, 0.5 + 0.015_065_9]);
+    near2(c.swirl, [0.035_997_2, 0.030_131_8]);
+}
+
+#[test]
+fn a_reads_picture_moves_at_its_flow_over_its_scale() {
+    // What stands at u = 1 at the start is found again at u = 1 + d.
+    let mut l = still();
+    (l.repeat, l.speed) = (1.0, 0.1);
+    let zero = Vec2::new(0.0, 0.0);
+    for (scale, flow) in [(1.0, 1.0), (2.0, 2.0), (2.0, 1.0), (0.5, 1.0)] {
+        l.reads[0].scale = Vec2::new(scale, 1.0);
+        l.reads[0].flow = Vec2::new(flow, 0.0);
+        let u = |t: f32, u: f32| {
+            l.coords(&l.clock(t), zero + Vec2::new(u, 0.0), &LiquidVertex::PLAIN)[0].x
+        };
+        let d = 0.1 * 3.0 * flow / scale;
+        let apart = u(3.0, 1.0 + d) - u(0.0, 1.0);
+        near(apart, apart.round());
+    }
+}
+
+#[test]
+fn a_speed_that_changes_along_the_current_stretches_the_picture_without_end() {
+    // Half a unit a second that grows by a quarter over 10 units: 1 - 0.0125 t
+    // of its scale, from the zero of the clock. (ADR 0073 §3's numbers.)
+    let mut l = still();
+    (l.repeat, l.speed) = (1.0, 0.5);
+    let scale = |t: f32| {
+        let u = |at: f32, speed: f32| {
+            let v = LiquidVertex {
+                speed,
+                ..LiquidVertex::PLAIN
+            };
+            l.coords(&l.clock(t), Vec2::new(at, 0.0), &v)[0].x
+        };
+        (u(10.0, 1.25) - u(0.0, 1.0)) / 10.0
+    };
+    for (t, want) in [(0.0, 1.0), (60.0, 0.25), (80.0, 0.0), (600.0, -6.5)] {
+        assert!((scale(t) - want).abs() < 1e-4, "{t} s: {}", scale(t));
+    }
+}
+
+#[test]
+fn each_axis_sways_in_its_own_waves() {
+    let mut l = still();
+    l.swirl.amount = 0.1;
+    l.swirl.waves = Vec2::new(0.5, 2.0);
+    l.reads[0].swirl = 1.0;
+    // (0.125, 0.5) repeats. Along u: half a wave per repeat over v, a quarter
+    // turn, sine 1. Along v: two over u, a quarter turn, cosine 0.
+    let c = l.coords(&l.clock(0.0), Vec2::new(0.25, 1.0), &LiquidVertex::PLAIN);
+    near2(c[0], [0.125 + 0.1, 0.5]);
+}
+
+#[test]
 fn the_swirl_sways_each_read_by_its_share_and_more_in_turbulence() {
     let mut l = still();
     l.swirl.amount = 0.1;
@@ -275,6 +341,15 @@ fn foam_is_the_strongest_of_its_four_sources() {
     near(foam(&l, at(0.35, 0.0)), 0.35);
     near(foam(&l, at(0.55, 0.0)), 0.35);
     near(foam(&l, at(0.7, 0.0)), 0.0);
+    // Two bodies that differ, 0.2 and 0.8 (0.35 together). The edge is torn
+    // by read 1's: 0.4 x (1 + 0.3 + 0.8) = 0.84, t = 0.7, 0.784. The body
+    // draws the rim back by 0.15: half way in at 0.5, not yet at 0.3.
+    let two = texels([[0.6, 0.2, 0.5], [0.4, 0.8, 0.0], [0.0; 3], [0.0; 3]]);
+    let mut edge = base;
+    edge.foam.edge = 1.0;
+    near(edge.mix(&two, &at(0.4, 0.0)).foam, 0.784);
+    near(l.mix(&two, &at(0.5, 0.0)).foam, 0.35);
+    near(l.mix(&two, &at(0.3, 0.0)).foam, 0.0);
     // Boiling: 0.3 + 0.1 + 0.4 x 0.5 = 0.6: half, times the 0.4.
     let mut l = base;
     l.foam.churn = 1.0;
@@ -307,6 +382,14 @@ fn a_painted_border_is_torn_by_the_mask() {
     near(keep(0.5, 0.5, 0.5), 0.0);
     near(keep(0.5, 0.8, 0.7), 0.24);
     near(keep(0.5, 0.2, 0.3), -0.24);
+    // The body is the one the tones have, 0.9 x 0.75 + 0.1 x 0.25 = 0.7, and
+    // the streaks read 0's.
+    let t = texels([[0.0, 0.9, 0.8], [0.0, 0.1, 0.0], [0.0; 3], [0.0; 3]]);
+    let half = LiquidVertex {
+        cut: 0.5,
+        ..LiquidVertex::PLAIN
+    };
+    near(l.mix(&t, &half).keep, 0.24);
     // A whole vertex stays whole under the worst texel.
     assert!(keep(1.0, 0.0, 0.0) >= -EPS);
     assert!(keep(0.0, 1.0, 1.0) <= EPS);
@@ -512,6 +595,8 @@ fn a_target_without_liquids_draws_the_mean_color() {
         blend: Blend::Add,
         texture: Some(SpriteId(5)),
         water: Some(trino_core::Water::DEFAULT),
+        detail: Some(trino_core::DetailTexture::new(SpriteId(6), 1)),
+        uv_scroll: trino_core::UvScroll::new(0.5, -0.25),
         ..ModelParams::DEFAULT
     };
     // (0 + 200 + 200) / 4 = 100, (0 + 80 + 0) / 4 = 20 by half, 100.
@@ -520,27 +605,89 @@ fn a_target_without_liquids_draws_the_mean_color() {
     let flat = s.over(&mut Table(false), &base);
     assert_eq!(flat.tint, Color::rgba(100, 10, 100, 90));
     assert_eq!(flat.emissive, Color::rgb(51, 5, 100));
-    assert_eq!((flat.texture, flat.water), (None, None));
+    assert_eq!((flat.texture, flat.water, flat.detail), (None, None, None));
+    assert!(flat.uv_scroll.is_none(), "a still color");
     assert!(flat.layers.is_none());
     assert_eq!((flat.gloss, flat.blend), (77, Blend::Add));
     // Where liquids are drawn: the id, over the material's own colors.
-    let drawn = s.over(&mut Table(true), &flat);
+    let drawn = s.over(&mut Table(true), &base);
+    assert!(drawn.uv_scroll.is_none() && drawn.water.is_none() && drawn.detail.is_none());
     assert_eq!(drawn.layers.liquid(), Some(4));
     assert_eq!((drawn.tint, drawn.emissive), (s.tint, s.emissive));
     assert_eq!((drawn.gloss, drawn.texture), (77, None));
 }
 
+/// A target that draws liquids and keeps the tints it is given.
+#[derive(Default)]
+struct Tints {
+    models: Vec<Color>,
+    impostors: Vec<Color>,
+}
+
+impl trino_core::Renderer for Tints {
+    fn caps(&self) -> &trino_core::Caps {
+        &trino_core::Caps::PC
+    }
+    fn begin_frame(&mut self, _: Color) {}
+    fn end_frame(&mut self) {}
+    fn draw_sprite(&mut self, _: SpriteId, _: Vec2, _: &trino_core::SpriteParams) {}
+    fn draw_model(
+        &mut self,
+        _: trino_core::ModelId,
+        _: &trino_core::Transform3,
+        _: trino_core::Material,
+        p: &ModelParams,
+    ) {
+        assert!(p.layers.liquid().is_some());
+        self.models.push(p.tint);
+    }
+    fn draw_billboard(&mut self, _: SpriteId, _: Vec3, p: &trino_core::BillboardParams) {
+        self.impostors.push(p.tint);
+    }
+    fn liquid(&mut self, _: &Liquid) -> LayersId {
+        LayersId::of_liquid(0)
+    }
+}
+
 #[test]
-fn a_node_holds_a_liquid_or_surfaces() {
-    static SURFACE: LiquidSurface = LiquidSurface {
-        tint: Color::rgba(1, 2, 3, 4),
-        emissive: Color::rgb(5, 6, 7),
-        liquid: Liquid::DEFAULT,
+fn an_impostor_of_a_liquid_keeps_the_mean_color() {
+    // It is a picture of the model: nothing in it reads a liquid.
+    static LAVA: LiquidSurface = LiquidSurface {
+        tint: Color::rgba(255, 255, 255, 200),
+        ..LiquidSurface::new(Liquid::DEFAULT)
     };
-    static LIQUID: [u8; trino_core::scene::NODE_SURFACES_BYTES] = node_liquid(&SURFACE);
-    static PARTS: [u8; trino_core::scene::NODE_SURFACES_BYTES] =
-        node_surfaces(&[SubmeshSurface::of(&ModelParams::DEFAULT)]);
-    let node = |surfaces| SceneNode {
+    static BLOCK: [u8; trino_core::scene::NODE_SURFACES_BYTES] = node_liquid(&LAVA);
+    static FAR: [trino_core::LodLevel; 1] = [trino_core::LodLevel::impostor(
+        10.0,
+        trino_core::Impostor {
+            sprite: SpriteId(9),
+            views: 1,
+            cols: 1,
+            tile: 16,
+            size: 2.0,
+            center: Vec3::ZERO,
+        },
+    )];
+    let plain = LAVA.flat(&ModelParams::DEFAULT);
+    let node = SceneNode {
+        model: Some(trino_core::ModelId(3)),
+        params: plain,
+        lod: trino_core::Lods::List(&FAR),
+        ..bare(Some(&BLOCK))
+    };
+    let mut r = Tints::default();
+    for z in [5.0, 50.0] {
+        let eye = Vec3::new(0.0, 0.0, z);
+        trino_core::scene::draw_nodes(&mut r, &[node], &trino_core::Mat34::IDENTITY, 0.0, eye);
+    }
+    assert_eq!(r.models, [LAVA.tint]);
+    assert_eq!(r.impostors, [plain.tint]);
+    assert_ne!(plain.tint, LAVA.tint);
+}
+
+/// A node with nothing but its surfaces block.
+fn bare(surfaces: Option<&'static [u8; trino_core::scene::NODE_SURFACES_BYTES]>) -> SceneNode {
+    SceneNode {
         name: "pool",
         tags: trino_core::Tags::List(&[]),
         matrix: trino_core::Mat34::IDENTITY,
@@ -556,14 +703,26 @@ fn a_node_holds_a_liquid_or_surfaces() {
         character: None,
         access: None,
         surfaces,
+    }
+}
+
+#[test]
+fn a_node_holds_a_liquid_or_surfaces() {
+    static SURFACE: LiquidSurface = LiquidSurface {
+        tint: Color::rgba(1, 2, 3, 4),
+        emissive: Color::rgb(5, 6, 7),
+        liquid: Liquid::DEFAULT,
     };
-    let l = node(Some(&LIQUID));
+    static LIQUID: [u8; trino_core::scene::NODE_SURFACES_BYTES] = node_liquid(&SURFACE);
+    static PARTS: [u8; trino_core::scene::NODE_SURFACES_BYTES] =
+        node_surfaces(&[SubmeshSurface::of(&ModelParams::DEFAULT)]);
+    let l = bare(Some(&LIQUID));
     assert_eq!(l.liquid(), Some(SURFACE));
     assert!(l.submesh_surfaces().is_none(), "no empty list of surfaces");
-    let p = node(Some(&PARTS));
+    let p = bare(Some(&PARTS));
     assert_eq!(p.liquid(), None);
     assert_eq!(p.submesh_surfaces().unwrap().as_slice().len(), 1);
-    assert_eq!(node(None).liquid(), None);
+    assert_eq!(bare(None).liquid(), None);
 }
 
 #[test]

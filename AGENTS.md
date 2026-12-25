@@ -879,7 +879,8 @@ since #122.
   marked as a mask, which picks the cutout pipelines (CPU path: blended); the swell is
   `liquid_lift` in the vertex stage (`FLAG_SWELL`) and `cpu_tnl::lifted`. Neither reaches the
   shadow map. Materials say `liquid: Some((..))`; a node keeps it in its surfaces block (TSCN v15, PC
-  and Web only). A speed that changes along a piece shears the picture more every second (ADR §3).
+  and Web only). A speed that changes over a piece shears the picture from the clock's zero, within
+  seconds (ADR §3). Impostors keep the plain form.
   Tests: `crates/core/tests/liquid.rs`, `crates/scene/tests/liquid.rs`,
   `crates/platform-pc/tests/liquid.rs` (a ray per pixel against the core), the self-test's `liquid`
   step (the browsers too).

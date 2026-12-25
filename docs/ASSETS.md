@@ -557,9 +557,9 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   in a material, [ADR 0073](adr/0073-stylized-liquids.md)): slime, lava, cartoon water, a fall. The
   mask's R, G and B are veins, body and streaks; the material sets how its four reads run and where
   their sum is cut. `painted: true` gives the mesh's vertex color fixed meanings: foam, turbulence,
-  speed (128 = the material's), cut. Today every target draws the liquid's mean color with the
-  vertex color and the light; the PC's and the Web's own path comes next, the consoles stay so (give
-  them a mesh with its own colors where the PC's is painted).
+  speed (128 = the material's), cut. PC and Web, with the light, fog, shadows and mirrors
+  of any model; `glow` gives light off. The consoles draw the liquid's mean color with the vertex
+  color and the light, so give them a mesh with its own colors where the PC's is painted.
 - **Impostors:** the engine renders a model from N angles into an atlas (its own T&L and
   a CPU rasterizer, so the bytes are deterministic) for a far LOD level drawn as one
   billboard. `cargo xtask impostor new|bake|check|list`, or the editor's Model › Impostor.

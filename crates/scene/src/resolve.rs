@@ -68,6 +68,10 @@ pub struct DrawItem {
     /// for the usual single-surface model. Only the model's own draw uses
     /// them (a LOD level draws with `params`).
     pub surfaces: Vec<trino_core::SubmeshSurface>,
+    /// The stylized liquid its model is (a material's `liquid`, ADR 0073),
+    /// on the platforms that draw liquids; `params` is its plain form. Then
+    /// `surfaces` is empty.
+    pub liquid: Option<trino_core::LiquidSurface>,
 }
 
 impl DrawItem {
@@ -95,6 +99,8 @@ impl DrawItem {
             o.at(matrix)
                 .draw(r, camera, model, matrix, trino_core::Material::VertexLit);
         }
+        let liquid = self.liquid.map(|l| l.over(r, params));
+        let params = liquid.as_ref().unwrap_or(params);
         match &self.model {
             Some((own, _)) if *own == model && !self.surfaces.is_empty() => r.draw_model_submeshes(
                 model,
@@ -579,10 +585,21 @@ fn visit(
     let mut params = ModelParams::DEFAULT;
     let mut material = None;
     let mut surfaces: Vec<trino_core::SubmeshSurface> = Vec::new();
+    let mut liquid = None;
+    let mut own_liquid = false;
     let model = model_c.map(|m| {
         params = match &m.material {
             Some(path) => match ctx.lib.materials.get(path) {
-                Some(def) => def.params(m.tint),
+                Some(def) => {
+                    own_liquid = def.liquid.is_some();
+                    // The consoles' is `params` alone: their scenes store no
+                    // liquid.
+                    let draws = matches!(ctx.target, crate::Target::Pc | crate::Target::Web);
+                    if draws && m.materials.is_empty() {
+                        liquid = def.liquid_surface(m.tint);
+                    }
+                    def.params(m.tint)
+                }
                 None => {
                     ctx.out
                         .warnings
@@ -622,6 +639,12 @@ fn visit(
                      model's, it is ignored on a submesh"
                 ));
             }
+            if def.liquid.is_some() {
+                ctx.out.warnings.push(format!(
+                    "{name}: material `{path}` is a liquid — a liquid is a whole model's, \
+                     its mean color is drawn on a submesh"
+                ));
+            }
             if def.uv_scroll != (0.0, 0.0) {
                 ctx.out.warnings.push(format!(
                     "{name}: material `{path}` scrolls its texture — a scroll is a whole \
@@ -629,6 +652,18 @@ fn visit(
                 ));
             }
             surfaces.push(trino_core::SubmeshSurface::of(&def.params(m.tint)));
+        }
+        // (A liquid in the list has said so itself.)
+        let listed = m.materials.iter().take(trino_core::MAX_SUBMESHES);
+        let listed = listed
+            .filter_map(|p| ctx.lib.materials.get(p))
+            .any(|d| d.liquid.is_some());
+        if own_liquid && !m.materials.is_empty() && !listed {
+            ctx.out.warnings.push(format!(
+                "{name}: material `{}` is a liquid — a liquid is a whole model's, with \
+                 `materials` per submesh its mean color is drawn",
+                m.material.as_deref().unwrap_or_default()
+            ));
         }
         // One entry per submesh: a range with none is not drawn. Checked
         // where the model's submeshes are known (`Library::model_submeshes`, filled with the bounds).
@@ -895,6 +930,7 @@ fn visit(
         outline,
         props,
         surfaces,
+        liquid,
     });
 
     if let Some(inst) = &e.prefab {

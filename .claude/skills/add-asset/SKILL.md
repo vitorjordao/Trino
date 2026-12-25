@@ -381,6 +381,14 @@ A metal without `gloss` is only darker.
 - **Clamp** a picture that fills its quad; UVs past 0..1 then smear its edge texel. Not with
   `uv_scroll` (`scene check` says so).
 
+**A stylized liquid** (ADR 0073; slime, lava, cartoon water, a fall): `liquid: Some((mask:
+"sprites/cells", deep: (0, 40, 0), mid: (20, 100, 20), light: (120, 200, 60)))`; every field is
+optional and a misspelt one is an error. The mask tiles and holds data: R thin veins, G a soft
+relief around 0.5, B long streaks along u. `repeat` is per unit of UV (or of world, with `plane:
+Ground`), so UVs in meters make it repeats per meter. `painted: true` reads the vertex color as
+foam, turbulence, speed (128 = 1) and cut: the consoles, which draw the mean color, then need a mesh
+with its own colors.
+
 **Water** (ADR 0015): add `water: Some((flow_speed: (0.0, -0.3), detail_flow: (0.04, -0.55),
 wave_amplitude: 0.04, wave_frequency: 0.55, ripple_responsiveness: 1.0))` (every field
 optional). The `detail` texture is the second flowing layer, blended 50/50 with the

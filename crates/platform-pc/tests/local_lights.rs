@@ -605,3 +605,117 @@ fn draws_past_the_linear_states_keep_their_own_lamps() {
         }
     }
 }
+
+/// Every lamp of a full list lights the one object they all reach, whichever
+/// light set it reads (the first or the last: the lamps' bits sit beside the
+/// set's number), on both T&L paths and in copies. Under each lamp the floor
+/// is as with that lamp alone.
+#[test]
+fn all_eight_lamps_light_the_same_object() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    const N: usize = trino_core::MAX_LOCAL_LIGHTS;
+    let spot = |i: usize| Vec3::new((i % 4) as f32 * 2.0 - 3.0, 0.0, (i / 4) as f32 * 2.4 - 1.2);
+    let lamps: [LocalLight; N] = core::array::from_fn(|i| {
+        let c = |n: usize| (100 + (i * n) % 150) as u8;
+        // No lamp reaches the ground under another.
+        LocalLight::point(
+            spot(i) + Vec3::new(0.0, 0.6, 0.0),
+            Color::rgb(c(83), c(47), c(131)),
+            1.1,
+        )
+    });
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        for instanced in [false, true] {
+            for before in [0, LIGHT_STATES - 1] {
+                let mut draw = |lamps: &[LocalLight]| {
+                    r.begin_frame(Color::BLACK);
+                    r.set_camera(&CAMERA);
+                    r.set_light(&NIGHT);
+                    // Other states first, behind the floor.
+                    for k in 0..before {
+                        r.set_wetness(0.01 * (k + 1) as f32);
+                        let m = Transform3 {
+                            position: Vec3::new(k as f32 * 0.2 - 3.0, 0.0, 7.0),
+                            scale: Vec3::ONE * 0.1,
+                            ..Default::default()
+                        };
+                        let m = m.matrix();
+                        r.draw_model_matrix(CRATE, &m, Material::VertexLit, &ModelParams::DEFAULT);
+                    }
+                    r.set_wetness(0.0);
+                    r.set_local_lights(lamps);
+                    let (m, p) = (Transform3::default().matrix(), ModelParams::DEFAULT);
+                    if instanced {
+                        r.draw_model_instances(FLOOR, &[trino_core::Instance::new(m)], &p);
+                    } else {
+                        r.draw_model_matrix(FLOOR, &m, Material::VertexLit, &p);
+                    }
+                    r.end_frame();
+                    assert_eq!(r.frame_times().light_refused, 0);
+                    let img = r.read_offscreen();
+                    core::array::from_fn::<_, N, _>(|i| px(&r, &img, spot(i)))
+                };
+                let dark = draw(&[]);
+                let all = draw(&lamps);
+                for i in 0..N {
+                    let what = format!("lamp {i}, set {before}, gpu {hw}, instanced {instanced}");
+                    let alone = draw(&lamps[i..i + 1])[i];
+                    assert_ne!(alone, dark[i], "{what}: it lights nothing");
+                    assert_eq!(all[i], alone, "{what}");
+                }
+            }
+        }
+    }
+}
+
+/// The child of the next test: `TRINO_TEST_LIGHT_STATES` states a frame.
+#[test]
+#[ignore = "run by a_full_light_table_is_said_once"]
+fn child_fills_the_light_table() {
+    let Some(n) = std::env::var("TRINO_TEST_LIGHT_STATES")
+        .ok()
+        .and_then(|n| n.parse::<usize>().ok())
+    else {
+        return;
+    };
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    for _ in 0..3 {
+        r.begin_frame(Color::BLACK);
+        state_boxes(&mut r, 0..n, false, false);
+        r.end_frame();
+    }
+    println!("REFUSED {}", r.frame_times().light_refused);
+}
+
+/// A game past the light table is told on stderr: once, not per draw or per
+/// frame, and not while it fits.
+#[test]
+fn a_full_light_table_is_said_once() {
+    let _gpu = gpu();
+    if headless(SimProfile::Native).is_none() {
+        return;
+    }
+    for (states, refused, lines) in [(LIGHT_STATES, 0, 0), (LIGHT_STATES + 3, 3, 1)] {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "child_fills_the_light_table"])
+            .args(["--ignored", "--nocapture"])
+            .env("TRINO_TEST_LIGHT_STATES", states.to_string())
+            .output()
+            .unwrap();
+        let (text, err) = (
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+        assert!(text.contains(&format!("REFUSED {refused}")), "{text}{err}");
+        let said = err.matches("[trino] lights: more than 29").count();
+        assert_eq!(said, lines, "{states} states: {err}");
+    }
+}

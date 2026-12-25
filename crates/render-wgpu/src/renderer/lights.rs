@@ -145,6 +145,8 @@ pub fn reach_mask(
 #[derive(Default)]
 pub struct LightSets {
     keys: Vec<SetKey>,
+    /// The game was told that a frame passed [`MAX_SETS`] (once a run).
+    warned: bool,
 }
 
 impl LightSets {
@@ -156,12 +158,20 @@ impl LightSets {
     /// switches between two lighting states shares two sets), a new one
     /// otherwise. `None` once [`MAX_SETS`] others are in use, never another
     /// state's set: the draw then goes without the per-pixel light, lit per
-    /// vertex by its own `Light`.
+    /// vertex by its own `Light`. The caller counts it; it is said once.
     pub fn index(&mut self, key: SetKey) -> Option<u32> {
         if let Some(i) = self.keys.iter().position(|k| *k == key) {
             return Some(i as u32);
         }
         if self.keys.len() == MAX_SETS {
+            if !self.warned {
+                self.warned = true;
+                eprintln!(
+                    "[trino] lights: more than {MAX_SETS} lighting states in a frame; the draws \
+                     past them are lit per vertex by their own light, without lamps, gloss, \
+                     wetness or relief. A state is a camera, a light, a lamp list and a wetness."
+                );
+            }
             return None;
         }
         self.keys.push(key);

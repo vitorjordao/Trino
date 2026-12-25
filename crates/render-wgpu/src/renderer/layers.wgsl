@@ -30,7 +30,7 @@ struct LayerParams {
     // The same: xy: the control's, zw: the untiled base sample's.
     shift: vec4<f32>,
     // A stylized liquid (`head.x` = 3, below): its rows.
-    liquid: array<vec4<f32>, 24>,
+    liquid: array<vec4<f32>, 27>,
 };
 
 @group(1) @binding(4) var t_layer0: texture_2d<f32>;
@@ -75,17 +75,18 @@ fn layer_over(under: vec4<f32>, t: vec4<f32>, w0: f32, a: vec4<f32>, b: vec4<f32
 }
 
 // The base texel `base` at `uv` through the draw's layers: rgb, and the
-// blended height in w (the base's luma without layers). `vertex`: the
+// blended height in w (the base's luma without layers). `weights`: the
 // interpolated vertex color of a draw whose vertices weigh its layers. Call it where
 // control flow is uniform (top of a fragment), as `textureSample` asks.
 // `world`: the point, for a liquid on a world plane.
-fn layered(uv: vec2<f32>, base: vec4<f32>, vertex: vec3<f32>, world: vec3<f32>) -> vec4<f32> {
+fn layered(uv: vec2<f32>, base: vec4<f32>, weights: vec4<f32>, world: vec3<f32>) -> vec4<f32> {
     if layer_params.head.x < 0.5 {
         return vec4<f32>(base.rgb, layer_luma(base.rgb));
     }
     if layer_params.head.x > 2.5 {
-        return vec4<f32>(liquid_color(uv, vertex, world), 0.0);
+        return vec4<f32>(liquid_color(uv, weights, world), 0.0);
     }
+    let vertex = weights.rgb;
     let m = textureSample(t_layer_mask, s_layer, uv * layer_params.head.y + layer_params.shift.xy);
     // The untiled second sample: turned 95/256 of a turn, scaled, shifted
     // (`SurfaceLayers::untile_uv`).
@@ -169,6 +170,8 @@ fn layer_relief_gain(n: vec3<f32>, nr: vec3<f32>, to_sun: vec3<f32>, amb: f32) -
 // What the light takes from the liquid at this pixel: the highlights'
 // tilt along x and z, the foam, and 1 for a liquid (0 for any other draw).
 var<private> liquid_at: vec4<f32>;
+// The opacity's factor: 0 past a liquid's torn border, 1 for any other pixel.
+var<private> liquid_whole: f32 = 1.0;
 
 fn liquid_turn(turns: f32) -> f32 {
     return (turns - floor(turns)) * 6.2831855;
@@ -196,12 +199,23 @@ fn liquid_read(i: u32, p: vec2<f32>, extra: f32, sway: vec2<f32>) -> vec3<f32> {
     return textureSample(t_layer_mask, s_layer, p * r.xy + b.xy - r.zw * extra + sway * b.z).rgb;
 }
 
-// `vertex`: the paint's R, G and B (`LiquidVertex`). Encoded in both tiers.
-fn liquid_color(uv: vec2<f32>, vertex: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
+// How far the swell lifts the vertex at `world` of unit normal `n`
+// (`Liquid::lift`; the vertex stage's).
+fn liquid_lift(world: vec3<f32>, n: vec3<f32>) -> f32 {
+    let dir = layer_params.liquid[24];
+    let wave = layer_params.liquid[25];
+    let amp = layer_params.liquid[26].xy;
+    let h = amp.x * sin(liquid_turn(wave.x * dot(dir.xy, world.xz) - wave.z))
+        + amp.y * sin(liquid_turn(wave.y * dot(dir.zw, world.xz) - wave.w));
+    return h * clamp(n.y * 2.0 - 1.0, 0.0, 1.0);
+}
+
+// `vertex`: the paint (`LiquidVertex`). Encoded in both tiers.
+fn liquid_color(uv: vec2<f32>, vertex: vec4<f32>, world: vec3<f32>) -> vec3<f32> {
     let flags = u32(layer_params.head.w + 0.5);
     let painted = (flags & 1u) != 0u;
     // Unpainted: foamless, calm, at the liquid's speed.
-    let v = select(vec3<f32>(0.0, 0.0, 1.0), vertex * vec3<f32>(1.0, 1.0, 255.0 / 128.0), painted);
+    let v = select(vec3<f32>(0.0, 0.0, 1.0), vertex.rgb * vec3<f32>(1.0, 1.0, 255.0 / 128.0), painted);
     var at = uv;
     let plane = u32(layer_params.head.y + 0.5);
     if plane == 1u {
@@ -247,6 +261,9 @@ fn liquid_color(uv: vec2<f32>, vertex: vec3<f32>, world: vec3<f32>) -> vec3<f32>
         let boil = r0.r * l17.z + r1.r * l17.w + v.y * layer_params.liquid[18].x;
         let churn = v.y * liquid_cut(l17.xy, boil) * l16.w;
         foam = max(max(foam, edge), max(rim, churn));
+        let l18 = layer_params.liquid[18];
+        let torn = (r0.b - 0.5) * l18.y + (body - 0.5) * l18.z;
+        liquid_whole = select(1.0, 0.0, vertex.a + torn - 0.5 < 0.0);
     }
     foam = min(foam, 1.0);
     liquid_at = vec4<f32>((vec2<f32>(r0.g, r1.g) - 0.5) * layer_params.liquid[6].w, foam, 1.0);

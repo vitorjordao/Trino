@@ -29,6 +29,6 @@ fn vs_mesh_linear(v: MeshIn, inst: InstIn) -> LinOut {
         lin_decode(vec3<f32>(e.rgb) / 255.0 * (f32(e.a) / f32(STRENGTH_ONE))),
         f32(bits | (metal << 14u)),
     );
-    out.weights = m.out.weights;
+    out.weights = m.weights;
     return out;
 }

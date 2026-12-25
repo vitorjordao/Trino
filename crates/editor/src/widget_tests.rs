@@ -10,7 +10,7 @@ use trino_scene::{MaterialDef, ShadingDef};
 
 use crate::log::{Level, Log};
 use crate::panels::hierarchy::shape_glyph;
-use crate::panels::inspector::{material_editor, primitive_editor, water_editor};
+use crate::panels::inspector::{liquid_editor, material_editor, primitive_editor, water_editor};
 use crate::theme::icon;
 
 struct MatState {
@@ -68,6 +68,81 @@ fn water_editor_turns_a_surface_on_and_edits_it() {
     h.run();
     assert_eq!(h.state().def.water, None);
     assert!(h.state().changes >= 3);
+}
+
+/// The material's liquid section: off by default, on with the engine's
+/// defaults, every number of the file in one of its groups; showing it
+/// alters nothing, an untick keeps the tuning.
+#[test]
+fn liquid_editor_shows_every_number_and_edits_it() {
+    use trino_scene::LiquidDef;
+    let masks = ["sprites/cells".to_string(), "sprites/drops".to_string()];
+    let mut h = Harness::builder()
+        .with_size(eframe::egui::vec2(420.0, 4000.0))
+        .build_ui_state(
+            |ui, s: &mut MatState| {
+                if liquid_editor(ui, &mut s.def.liquid, &masks) {
+                    s.changes += 1;
+                }
+            },
+            MatState {
+                def: MaterialDef::default(),
+                changes: 0,
+            },
+        );
+    h.run();
+    assert!(h.query_by_label("Mask").is_none(), "off: nothing to set");
+    h.get_by_label("Stylized liquid").click();
+    h.run();
+    assert_eq!(h.state().def.liquid.as_deref(), Some(&LiquidDef::default()));
+    for title in [
+        "Reads",
+        "Tones",
+        "Streaks",
+        "Foam",
+        "Border, shape and glow",
+    ] {
+        h.get_by_label(title).click();
+    }
+    for _ in 0..20 {
+        h.step();
+    }
+    let numbers = LiquidDef::default().values().len();
+    assert_eq!(h.get_all_by_role(Role::SpinButton).count(), numbers);
+    for label in [
+        "repeat",
+        "reads 0 flow u",
+        "light cut at",
+        "churn self",
+        "swell height",
+    ] {
+        assert!(h.query_by_label(label).is_some(), "{label}");
+    }
+    assert_eq!(h.state().changes, 1, "showing it changes nothing");
+    // A value out of its range, written by hand, is left alone.
+    let hand = LiquidDef {
+        veins: 9.0,
+        mask: "sprites/drops".into(),
+        ..LiquidDef::default()
+    };
+    h.state_mut().def.liquid = Some(Box::new(hand.clone()));
+    h.run();
+    assert_eq!(h.state().def.liquid.as_deref(), Some(&hand));
+    h.get_by_label("By the vertex colors").click();
+    h.run();
+    let painted = LiquidDef {
+        painted: true,
+        ..hand
+    };
+    assert_eq!(h.state().def.liquid.as_deref(), Some(&painted));
+    let def = &h.state().def;
+    assert_eq!(&MaterialDef::from_ron(&def.to_ron()).unwrap(), def);
+    h.get_by_label("Stylized liquid").click();
+    h.run();
+    assert_eq!(h.state().def.liquid, None);
+    h.get_by_label("Stylized liquid").click();
+    h.run();
+    assert_eq!(h.state().def.liquid.as_deref(), Some(&painted), "kept");
 }
 
 #[test]

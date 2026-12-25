@@ -20,7 +20,7 @@ use trino_core::render3d::{
     tessellate_with,
 };
 use trino_core::{
-    Caps, Color, EmissiveStrength, Mat34, Mesh, ModelParams, Shading, surface, trace,
+    Caps, Color, EmissiveStrength, Mat34, Mesh, ModelParams, Shading, Vec3, surface, trace,
 };
 
 use super::batch::TexKey;
@@ -71,6 +71,8 @@ pub struct CpuJob {
     pub painted: bool,
     /// A painted draw whose vertex alpha is no opacity (a liquid's border).
     pub whole: bool,
+    /// The swell a liquid's vertices ride.
+    pub swell: Option<trino_core::water::WaveSet>,
     /// How far the draw's texture has scrolled (`UvScroll::offset`).
     pub offset: [u16; 2],
 }
@@ -90,6 +92,8 @@ pub struct Scratch {
     surf: Box<SurfaceScratch>,
     /// A painted job's vertices, white with their own alpha.
     white: Vec<[u8; 4]>,
+    /// A swelling job's vertices, lifted.
+    lifted: Vec<[u8; 12]>,
 }
 
 impl Scratch {
@@ -98,6 +102,7 @@ impl Scratch {
             tnl: Box::new(TnlScratch::new()),
             surf: Box::new(SurfaceScratch::new()),
             white: Vec::new(),
+            lifted: Vec::new(),
         }
     }
 }
@@ -227,6 +232,40 @@ fn run_chunk(
     out
 }
 
+/// `mesh` with its vertices on the swell, as `mesh_vertex` lifts them
+/// (`shaders_tnl.wgsl`): up in the world, by the place and the normal each
+/// has there.
+fn lifted<'a>(
+    mesh: Mesh<'a>,
+    matrix: &Mat34,
+    waves: &trino_core::water::WaveSet,
+    out: &'a mut Vec<[u8; 12]>,
+) -> Mesh<'a> {
+    let axis = |i: usize| Vec3::new(matrix.m[0][i], matrix.m[1][i], matrix.m[2][i]);
+    let (x, y, z) = (axis(0), axis(1), axis(2));
+    let det = x.dot(y.cross(z));
+    if det == 0.0 {
+        return mesh;
+    }
+    // The world's up in the mesh's own space: the inverse's second column.
+    let up = Vec3::new(y.cross(z).y, z.cross(x).y, x.cross(y).y) * (1.0 / det);
+    out.clear();
+    let mut reach = 0.0f32;
+    out.extend((0..mesh.vertex_count).map(|i| {
+        let p = mesh.position(i);
+        let n = matrix.transform_dir(mesh.normal(i)).normalized();
+        let h = trino_core::Liquid::lift(waves, matrix.transform_point(p), n);
+        reach = reach.max(h.abs());
+        let p = p + up * h;
+        let [a, b, c] = [p.x, p.y, p.z].map(f32::to_le_bytes);
+        [
+            a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], c[0], c[1], c[2], c[3],
+        ]
+    }));
+    let reach = reach * up.dot(up).sqrt();
+    mesh.with_positions(out, reach).unwrap_or(mesh)
+}
+
 fn run_job(
     meshes: &HashMap<u32, (Vec<u8>, MeshLayout)>,
     ctxs: &[TnlContext],
@@ -248,6 +287,10 @@ fn run_job(
         .with_submesh(job.params.submesh)
         .with_poses(poses)
         .with_pose_cache(cache);
+    let mesh = match &job.swell {
+        Some(waves) => lifted(mesh, &job.matrix, waves, &mut scratch.lifted),
+        None => mesh,
+    };
     let mut ctx = &ctxs[job.ctx as usize];
     // A painted job: its colors as weights first (the unlit color of each
     // vertex of the stream, under a white tint), then the same stream drawn
@@ -282,6 +325,28 @@ fn run_job(
             &weights,
             &mut |_, v| paint.push(v.map(|v| [v.base.r, v.base.g, v.base.b, 255])),
         );
+        if job.whole && !mesh.opaque_colors() {
+            // The border the alpha draws, beside the colors.
+            scratch.white.clear();
+            scratch
+                .white
+                .extend((0..mesh.vertex_count).map(|i| [mesh.color(i).a, 0, 0, 255]));
+            let first = out.tris.len();
+            let mut at = first;
+            tessellate_surface(
+                ctx,
+                &mut scratch.surf,
+                &mesh.with_opaque_colors(&scratch.white).unwrap_or(mesh),
+                &job.matrix,
+                &weights,
+                &mut |_, v| {
+                    for (paint, v) in paint[at].iter_mut().zip(v) {
+                        paint[3] = v.base.r;
+                    }
+                    at += 1;
+                },
+            );
+        }
         scratch.white.clear();
         scratch.white.extend(
             (0..mesh.vertex_count)
@@ -535,6 +600,7 @@ mod tests {
                     tris,
                     painted: false,
                     whole: false,
+                    swell: None,
                     offset: [0, 0],
                 }
             })
@@ -600,6 +666,7 @@ mod tests {
             tris,
             painted: false,
             whole: false,
+            swell: None,
             offset: [0, 0],
         };
         let jobs: Vec<CpuJob> = [900, 10, 10, 10, 500, 500, 2000, 1, 1]

@@ -51,7 +51,7 @@
 use crate::layers::{LayersId, Texel};
 use crate::math::{Color, Vec2, Vec3};
 use crate::render::{ModelParams, Renderer, SpriteId};
-use crate::water::{cos_turns, sin_turns};
+use crate::water::{Water, WaveSet, cos_turns, sin_turns};
 
 /// Most times a liquid reads its mask.
 pub const LIQUID_READS: usize = 4;
@@ -258,7 +258,9 @@ pub struct Liquid {
     /// The share of its color the liquid gives off by itself.
     pub glow: f32,
     /// Height of the swell that lifts what lies flat, world units (steps of
-    /// 1/1000), and its crests per world unit: [`crate::water::WaveSet`]'s.
+    /// 1/1000), and its crests per world unit ([`Liquid::swell`]). It moves
+    /// vertices: a piece needs a few per crest. Shadows are cast by the piece
+    /// at rest, whole.
     pub swell_height: f32,
     pub swell_frequency: f32,
 }
@@ -763,6 +765,35 @@ impl Liquid {
         let flat = flatness(n);
         let t = Vec3::new(n.x + m.tilt.x * flat, n.y, n.z + m.tilt.y * flat);
         t * (1.0 / crate::math3d::sqrt(t.dot(t)))
+    }
+
+    /// The swell at `time` seconds: water's two waves
+    /// ([`WaveSet`](crate::water::WaveSet)), the first along the world's x.
+    /// [`WaveSet::FLAT`](crate::water::WaveSet::FLAT) without one.
+    pub fn swell(&self, time: f32) -> WaveSet {
+        WaveSet::new(
+            &Water {
+                wave_amplitude: self.swell_height,
+                wave_frequency: self.swell_frequency,
+                flow_speed: Vec2::ZERO,
+                ..Water::DEFAULT
+            },
+            time,
+        )
+    }
+
+    /// How far up `waves` move the vertex at world `p` whose unit normal is
+    /// `n`: what lies flat rides the swell, a fall hangs still. The normal
+    /// stays: the bands of color are the picture, not the shape's shading.
+    pub fn lift(waves: &WaveSet, p: Vec3, n: Vec3) -> f32 {
+        waves.sample(p.x, p.z).0 * flatness(n)
+    }
+
+    /// May a [`painted`](Self::painted) piece lose pixels at its border?
+    /// `whole`: every vertex says 1 ([`LiquidVertex::cut`]).
+    pub fn tears(&self, whole: bool) -> bool {
+        // The reads take away half the sum at most, and 1 leaves half.
+        self.painted && (!whole || self.tear[0] + self.tear[1] > 1.0)
     }
 
     /// The draw's gloss where the foam is `m.foam`: foam is matte.

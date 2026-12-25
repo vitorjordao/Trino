@@ -29,7 +29,7 @@ pub(super) struct LayerUniform {
 }
 
 /// Rows of a liquid in the uniform.
-const LIQUID_ROWS: usize = 24;
+const LIQUID_ROWS: usize = 27;
 
 /// `layered`'s turn of the untiled base sample (cosine, sine), as
 /// `layers.wgsl` writes it.
@@ -67,6 +67,7 @@ impl LayerUniform {
         };
         let base = |i: usize, w: f32| [c.base[i].x, c.base[i].y, l.reads[i].swirl, w];
         let (s, f, w) = (&l.streaks, &l.foam, &l.swirl);
+        let waves = l.swell(time);
         LayerUniform {
             head: [
                 3.0,
@@ -109,6 +110,14 @@ impl LayerUniform {
                 rgb(l.light),
                 rgb(s.color),
                 rgb(f.color),
+                [
+                    waves.dir[0].x,
+                    waves.dir[0].y,
+                    waves.dir[1].x,
+                    waves.dir[1].y,
+                ],
+                [waves.k[0], waves.k[1], waves.phase[0], waves.phase[1]],
+                [waves.amp[0], waves.amp[1], 0.0, 0.0],
             ],
             ..LayerUniform::NONE
         }
@@ -271,7 +280,7 @@ mod tests {
         // head + three `a` rows + three `b` rows + the shifts + a liquid's
         // rows, 16 bytes each (WGSL's uniform arrays of vec4 have a 16-byte
         // stride).
-        assert_eq!(LayerUniform::SIZE, 32 * 16);
+        assert_eq!(LayerUniform::SIZE, 35 * 16);
         let l = SurfaceLayers::new(SpriteId(1), 8.0)
             .with(
                 1,

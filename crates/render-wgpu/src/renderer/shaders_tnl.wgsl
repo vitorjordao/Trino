@@ -115,6 +115,8 @@ const STRENGTH_ONE: u32 = 16u;
 const FLAG_PAINTED: u32 = 64u;
 // Their alpha is no opacity (a painted liquid, `LiquidVertex`).
 const FLAG_WHOLE: u32 = 1073741824u;
+// The draw rides its liquid's swell (`liquid_lift`).
+const FLAG_SWELL: u32 = 2147483648u;
 // The draw lies on another surface: `surface::decal_z` for this target.
 const FLAG_DECAL: u32 = 128u;
 // `Caps::depth_step` of the PC and the Web.
@@ -196,6 +198,9 @@ struct MeshVert {
     // The vertex color after its palette entry, before tint and light
     // (0..1, encoded): the linear tier's albedo.
     raw: vec3<f32>,
+    // What the vertex weighs the draw's layers with, and a painted liquid's
+    // cut.
+    weights: vec4<f32>,
     // The normal's squared length before it was normalized.
     normal_len2: f32,
 };
@@ -238,6 +243,12 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
         p = xform_point(inst.mv0, inst.mv1, inst.mv2, v.pos);
         world = xform_point(inst.m0, inst.m1, inst.m2, v.pos);
         n = xform_dir(inst.m0, inst.m1, inst.m2, v.normal);
+        if (flags & FLAG_SWELL) != 0u {
+            // A liquid's swell, up in the world.
+            let h = liquid_lift(world, normalize(n));
+            world.y += h;
+            p += h * ctx.view_up.xyz;
+        }
     }
     if shading == SHADING_FLAT {
         // The world-space face normal: (M a) x (M b) = cof(M) (a x b), with
@@ -360,6 +371,7 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
     );
     out.weights = weights;
     var mv: MeshVert;
+    mv.weights = vec4<f32>(weights, f32(v.color.a) / 255.0);
     mv.out = out;
     mv.view = p;
     mv.world = world;
@@ -392,7 +404,7 @@ fn mesh_color(in: MeshOut) -> vec4<f32> {
     let detail = detail_factor(in.uv, in.params.y);
     // The draw's surface layers over its texture (layers.wgsl).
     let base = textureSample(t_sprite, s_sprite, in.uv);
-    let texel = vec4<f32>(layered(in.uv, base, in.weights, vec3<f32>(0.0)).rgb, base.a);
+    let texel = vec4<f32>(layered(in.uv, base, vec4<f32>(in.weights, 1.0), vec3<f32>(0.0)).rgb, base.a);
     var c = in.color;
     if in.params.x > 0.5 {
         c = in.color_w / in.view_z;

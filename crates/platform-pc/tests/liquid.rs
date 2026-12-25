@@ -18,7 +18,7 @@ use trino_core::render3d::{Camera3, Light};
 use trino_core::{
     Color, Cut, DEFAULT_LIGHT, DynVertex, DynamicMesh, Fog, Instance, LayersId, Liquid, LiquidFoam,
     LiquidPlane, LiquidStreaks, LiquidSurface, LocalLight, Mat34, Material, ModelId, ModelParams,
-    Renderer, Shading, ShadowCast, ShadowSettings, SpriteId, Vec2, Vec3,
+    Renderer, Shading, ShadowCast, ShadowSettings, SpriteId, Transform3, Vec2, Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -101,6 +101,9 @@ struct Piece {
 const WHITE: [[u8; 4]; 3] = [[255; 4]; 3];
 /// Foam along u, turbulence along v, the speed around the liquid's own.
 const PAINT: [[u8; 4]; 3] = [[0, 0, 100, 255], [200, 0, 160, 255], [40, 220, 100, 255]];
+
+/// The same, gone toward the far end of v.
+const TORN: [[u8; 4]; 3] = [[0, 0, 100, 255], [200, 0, 160, 220], [40, 220, 100, 0]];
 
 impl Piece {
     fn normal(&self) -> Vec3 {
@@ -288,6 +291,8 @@ impl Case {
 
     /// What the core says a pixel shows (0..=255), `visible` of the sun
     /// reaching it.
+    /// `None` off the piece, and where its torn border passes too close to
+    /// call.
     fn pixel(&self, m: &[u8], x: u32, y: u32, visible: f32) -> Option<[f32; 3]> {
         let cam = camera(&self.piece);
         let view = cam.view();
@@ -313,6 +318,11 @@ impl Case {
         let clock = l.clock(self.time);
         let at = l.plane.at(Vec2::new(s, t), p);
         let mix = l.mix(&l.coords(&clock, at, &v).map(|uv| sample(m, uv)), &v);
+        if mix.keep.abs() < 0.02 {
+            return None;
+        } else if mix.keep < 0.0 {
+            return Some([CLEAR.r, CLEAR.g, CLEAR.b].map(f32::from));
+        }
         let mul = |a: Vec3, b: Vec3| Vec3::new(a.x * b.x, a.y * b.y, a.z * b.z);
         let own = if l.painted {
             Vec3::new(1.0, 1.0, 1.0)
@@ -475,6 +485,10 @@ fn cases() -> Vec<Case> {
         painted: true,
         ..busy()
     };
+    let torn = Liquid {
+        tear: [0.7, 0.5],
+        ..painted
+    };
     // On a world plane, scaled to the size the uv gives the others.
     let ground = Liquid {
         plane: LiquidPlane::Ground,
@@ -577,6 +591,24 @@ fn cases() -> Vec<Case> {
             }),
             ..shiny(Case::new("mirrored surroundings", floor(PAINT), painted))
         },
+        shiny(Case::new("a torn border", floor(TORN), torn)),
+        Case {
+            linear: Some(LINEAR),
+            ..shiny(Case::new(
+                "a torn border in linear light",
+                floor(TORN),
+                torn,
+            ))
+        },
+        // Whole vertices, and reads that tear by themselves.
+        Case::new(
+            "torn all over",
+            floor(PAINT),
+            Liquid {
+                tear: [1.6, 0.9],
+                ..torn
+            },
+        ),
     ]
 }
 
@@ -917,6 +949,248 @@ fn a_frame_mixes_liquids_and_each_frame_has_its_moment() {
     }
 }
 
+/// A torn piece hides what is behind it where it is, and only there,
+/// whichever is drawn first, opaque or not.
+#[test]
+fn what_is_behind_shows_past_a_torn_border() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let torn = Case {
+        piece: floor(TORN),
+        liquid: Liquid {
+            painted: true,
+            tear: [0.7, 0.5],
+            ..busy()
+        },
+        ..painted_floor()
+    };
+    let m = mask();
+    for linear in [None, Some(LINEAR)] {
+        for (hw, alpha, first) in [
+            (true, 255, true),
+            (true, 255, false),
+            (false, 255, true),
+            (false, 255, false),
+            (true, 120, true),
+            (false, 120, true),
+        ] {
+            r.set_hw_tnl(hw);
+            let case = Case {
+                linear,
+                tint: Color::rgba(255, 255, 255, alpha),
+                ..torn.clone()
+            };
+            let alone = case.draw(&mut r);
+            r.upload_mesh(BARE, floor(WHITE).mesh(false));
+            let blue = ModelParams {
+                tint: Color::rgb(0, 0, 255),
+                shading: Shading::Unlit,
+                ..ModelParams::DEFAULT
+            };
+            let under = moved(Vec3::new(0.0, -0.3, 0.0));
+            case.begin(&mut r);
+            r.upload_mesh(BARE, floor(WHITE).mesh(false));
+            let p = case.params(&mut r);
+            let draws = [(PIECE, Mat34::IDENTITY, p), (BARE, under, blue)];
+            for k in if first { [0, 1] } else { [1, 0] } {
+                let (model, at, p) = &draws[k];
+                r.draw_model_matrix(*model, at, Material::VertexLit, p);
+            }
+            r.end_frame();
+            let img = r.read_offscreen();
+            let (mut gone, mut there) = (0, 0);
+            let clear = [CLEAR.r, CLEAR.g, CLEAR.b].map(i32::from);
+            for y in (0..H).step_by(3) {
+                for x in (0..W).step_by(3) {
+                    let at = |img: &[u8]| px(img, x, y);
+                    let blue = [0, 0, 255];
+                    let what = format!("gpu {hw}, alpha {alpha}, first {first} ({x}, {y})");
+                    if case.pixel(&m, x, y, 1.0).is_none() {
+                        continue;
+                    }
+                    if at(&alone) == clear {
+                        // Off the lower floor's edge the clear color stays.
+                        gone += (at(&img) == blue) as u32;
+                        assert!(at(&img) == blue || at(&img) == clear, "{what}");
+                    } else if alpha == 255 {
+                        there += 1;
+                        assert_eq!(at(&img), at(&alone), "{what}");
+                    }
+                }
+            }
+            assert!(gone > 500, "{gone} pixels past the border");
+            assert!(alpha < 255 || there > 500, "{there} pixels of the piece");
+        }
+    }
+}
+
+/// The swell moves the vertices as the core says: the same picture as a mesh
+/// that already is where the core lifts it to.
+#[test]
+fn the_swell_lifts_the_vertices_as_the_core_does() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let time = 5.3;
+    let still = Liquid {
+        repeat: 0.4,
+        speed: 0.0,
+        ..busy()
+    };
+    let swelling = Liquid {
+        swell_height: 0.12,
+        swell_frequency: 0.6,
+        ..still
+    };
+    let waves = swelling.quantized().swell(time);
+    // Turned, stretched and moved: the lift is the world's.
+    let mut matrix = Transform3 {
+        position: Vec3::new(0.2, -0.1, 0.3),
+        rotation: Vec3::new(0.12, 0.7, 0.08),
+        scale: Vec3::new(1.3, 0.6, 0.9),
+    }
+    .matrix();
+    let cells = 16u16;
+    for linear in [None, Some(LINEAR)] {
+        let mut most = 0.0f32;
+        let mut mesh = |lift: bool, matrix: &Mat34| {
+            let mut v = Vec::new();
+            for j in 0..=cells {
+                for i in 0..=cells {
+                    let (s, t) = (i as f32 / cells as f32, j as f32 / cells as f32);
+                    let p = Vec3::new(s * 3.0 - 1.5, 0.0, t * 2.4 - 1.2);
+                    let mut at = matrix.transform_point(p);
+                    let n = matrix.transform_dir(Vec3::new(0.0, 1.0, 0.0)).normalized();
+                    if lift {
+                        let h = Liquid::lift(&waves, at, n);
+                        most = most.max(h.abs());
+                        at.y += h;
+                    }
+                    v.push(DynVertex {
+                        uv: Vec2::new(s, t),
+                        ..DynVertex::new(at, n, Color::WHITE)
+                    });
+                }
+            }
+            let mut indices = Vec::new();
+            for j in 0..cells {
+                for i in 0..cells {
+                    let a = j * (cells + 1) + i;
+                    let (b, c, d) = (a + 1, a + cells + 2, a + cells + 1);
+                    indices.extend([a, c, b, a, d, c]);
+                }
+            }
+            let mesh = DynamicMesh {
+                uvs: true,
+                ..DynamicMesh::new(&v, &indices)
+            };
+            let mut blob = vec![0; mesh.tmdl_len().unwrap()];
+            mesh.write_tmdl(&mut blob).unwrap();
+            blob
+        };
+        // The same piece three ways: lifted by the renderer from its own
+        // space, lifted by the core in the world's, and at rest.
+        let own = mesh(false, &Mat34::IDENTITY);
+        let core = mesh(true, &matrix);
+        let cam = Camera3 {
+            eye: Vec3::new(0.3, 1.1, 2.4),
+            target: Vec3::new(0.2, -0.1, 0.3),
+            fov_y: 50f32.to_radians(),
+            ..Camera3::DEFAULT
+        };
+        let mut shot = |hw: bool, blob: &[u8], liquid: Liquid, at: &Mat34, copies: bool| {
+            r.set_hw_tnl(hw);
+            r.upload_mesh(PIECE, blob.to_vec());
+            r.begin_frame(CLEAR);
+            r.set_camera(&cam);
+            r.set_linear_light(linear.as_ref());
+            r.set_water(time, &[]);
+            let p = LiquidSurface {
+                liquid,
+                tint: Color::WHITE,
+                emissive: Color::BLACK,
+            }
+            .over(&mut r, &ModelParams::DEFAULT);
+            if copies {
+                r.draw_model_instances(PIECE, &[Instance::new(*at)], &p);
+            } else {
+                r.draw_model_matrix(PIECE, at, Material::VertexLit, &p);
+            }
+            r.end_frame();
+            r.read_offscreen()
+        };
+        for hw in [true, false] {
+            let want = shot(hw, &core, still, &Mat34::IDENTITY, false);
+            let rest = shot(hw, &own, still, &matrix, false);
+            assert!(diff(&want, &rest).0 > 1.0, "the swell shows");
+            for copies in [false, true] {
+                let got = shot(hw, &own, swelling, &matrix, copies);
+                let off = got.iter().zip(&want).filter(|(a, b)| a.abs_diff(**b) > 6);
+                let (off, all) = (off.count(), got.len());
+                assert!(
+                    off < all / 200,
+                    "gpu {hw}, copies {copies}, linear {}: {off} of {all} off",
+                    linear.is_some()
+                );
+            }
+        }
+        assert!(most > 0.05, "{most}");
+        matrix.m[1][3] += 0.05;
+    }
+}
+
+/// A swelling piece whose rest is just out of the view still shows its
+/// crests.
+#[test]
+fn a_crest_is_not_culled_with_the_piece_at_rest() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let case = Case {
+        liquid: Liquid {
+            swell_height: 1.5,
+            swell_frequency: 0.05,
+            plane: LiquidPlane::Ground,
+            ..busy()
+        },
+        ..Case::new("crest", floor(WHITE), busy())
+    };
+    // The time of a crest over the origin.
+    let l = case.liquid.quantized();
+    let time = (0..400)
+        .map(|i| i as f32 * 0.05)
+        .max_by(|a, b| {
+            let h = |t: f32| l.swell(t).sample(0.0, 0.0).0;
+            h(*a).total_cmp(&h(*b))
+        })
+        .unwrap();
+    assert!(l.swell(time).sample(0.0, 0.0).0 > 1.8);
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        case.begin(&mut r);
+        r.set_water(time, &[]);
+        r.set_camera(&Camera3 {
+            eye: Vec3::new(0.0, 3.6, 0.01),
+            target: Vec3::new(0.0, 3.4, -1.0),
+            fov_y: 30f32.to_radians(),
+            ..Camera3::DEFAULT
+        });
+        let p = case.params(&mut r);
+        // 1.6 m under the sight line, where only the crest reaches.
+        let at = moved(Vec3::new(0.0, 0.9, -3.2));
+        r.draw_model_matrix(PIECE, &at, Material::VertexLit, &p);
+        r.end_frame();
+        let img = r.read_offscreen();
+        let clear = [CLEAR.r, CLEAR.g, CLEAR.b].map(i32::from);
+        let shown = (0..W * H).filter(|i| px(&img, i % W, i / W) != clear);
+        assert!(shown.count() > 200, "gpu {hw}");
+    }
+}
+
 // --- goldens ---------------------------------------------------------------
 
 /// Slime: round bubbles (G) between thin veins (R), and long drops (B).
@@ -1151,4 +1425,151 @@ fn a_chute_that_speeds_up_matches_its_golden() {
         ..Camera3::DEFAULT
     };
     golden("liquid_chute", mesh, liquid, cam, 90);
+}
+
+#[test]
+fn a_fall_with_a_torn_end_matches_its_golden() {
+    // Whole down to its last third, then gone in rags, drops first.
+    let mesh = grid(
+        Vec3::new(-1.3, 2.0, 0.0),
+        Vec3::new(2.6, 0.0, 0.0),
+        Vec3::new(0.0, -2.8, 0.25),
+        [10, 24],
+        |s, t| {
+            let edge = s.min(1.0 - s) * 2.6;
+            let end = ((1.0 - t) / 0.45).min(1.0);
+            let side = (edge / 0.25).min(1.0) * 0.4 + 0.6;
+            [(1.0 - end) * 0.7, 0.2, OWN, end * side]
+        },
+    );
+    let liquid = Liquid {
+        streaks: LiquidStreaks {
+            amount: 1.0,
+            ..slime().streaks
+        },
+        tear: [0.9, 0.35],
+        speed: -0.6,
+        ..slime()
+    };
+    let cam = Camera3 {
+        eye: Vec3::new(0.6, 0.9, 3.9),
+        target: Vec3::new(0.0, 0.6, 0.0),
+        fov_y: 50f32.to_radians(),
+        ..Camera3::DEFAULT
+    };
+    golden("liquid_fall", mesh, liquid, cam, 90);
+}
+
+/// `cargo test --release -p trino-platform-pc --test liquid bench -- --ignored
+/// --nocapture`: 300 pieces of 1,333 vertices each, about 400 thousand in a
+/// 1080p frame, as a liquid and as the plain draw it stands for.
+#[test]
+#[ignore = "a benchmark: run in release with --nocapture"]
+fn bench_300_pieces_of_400_thousand_vertices() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    r.set_internal_size(1920, 1080);
+    r.upload_sprite(SLIME, 128, 128, &slime_mask());
+    // 43 x 31 vertices each.
+    let paint = |s: f32, t: f32| {
+        let edge = s.min(1.0 - s).min(t.min(1.0 - t)) * 6.0;
+        [1.0 - edge, 0.3 * s, OWN, 1.0]
+    };
+    let torn = |s: f32, t: f32| {
+        let [r, g, b, _] = paint(s, t);
+        [r, g, b, 1.6 * (1.0 - t)]
+    };
+    let side = [Vec3::new(1.9, 0.0, 0.0), Vec3::new(0.0, 0.0, 1.9)];
+    let ids: Vec<ModelId> = (0..300).map(|i| ModelId(0x2600 + i)).collect();
+    let cam = Camera3 {
+        eye: Vec3::new(0.0, 13.0, 17.0),
+        target: Vec3::new(0.0, 0.0, 1.0),
+        fov_y: 60f32.to_radians(),
+        ..Camera3::DEFAULT
+    };
+    let lamps: Vec<LocalLight> = (0..4)
+        .map(|i| {
+            let at = Vec3::new(i as f32 * 8.0 - 12.0, 1.5, 0.0);
+            LocalLight::point(at, Color::rgb(255, 180, 100), 7.0)
+        })
+        .collect();
+    println!("| 300 pieces, 1080p | vertices | submit ms (CPU) | GPU ms |");
+    println!("|---|---|---|---|");
+    let swelling = Liquid {
+        swell_height: 0.05,
+        swell_frequency: 0.3,
+        ..slime()
+    };
+    let cases = [
+        ("plain", false, false, None),
+        ("plain, linear light and lamps", false, true, None),
+        ("liquid", false, false, Some(slime())),
+        ("liquid, swell", false, false, Some(swelling)),
+        ("liquid, linear light and lamps", false, true, Some(slime())),
+        (
+            "liquid, torn, linear light and lamps",
+            true,
+            true,
+            Some(swelling),
+        ),
+    ];
+    for (name, cut, rich, liquid) in cases {
+        for id in &ids {
+            let o = Vec3::new(-0.95, 0.0, -0.95);
+            let mesh = if cut {
+                grid(o, side[0], side[1], [42, 30], torn)
+            } else {
+                grid(o, side[0], side[1], [42, 30], paint)
+            };
+            r.upload_mesh(*id, mesh);
+        }
+        let (mut cpu, mut gpu) = (Vec::new(), Vec::new());
+        for f in 0..90 {
+            let t = std::time::Instant::now();
+            r.begin_frame(CLEAR);
+            r.set_camera(&cam);
+            r.set_linear_light(rich.then_some(&LINEAR));
+            r.set_local_lights(if rich { &lamps } else { &[] });
+            r.set_water(f as f32 / 60.0, &[]);
+            let base = ModelParams {
+                gloss: if rich { 120 } else { 0 },
+                ..ModelParams::DEFAULT
+            };
+            let p = match liquid {
+                Some(liquid) => LiquidSurface {
+                    liquid,
+                    tint: Color::WHITE,
+                    emissive: Color::BLACK,
+                }
+                .over(&mut r, &base),
+                None => base,
+            };
+            for (i, id) in ids.iter().enumerate() {
+                let at = Vec3::new(
+                    (i % 20) as f32 * 2.0 - 19.0,
+                    0.0,
+                    (i / 20) as f32 * 2.0 - 14.0,
+                );
+                r.draw_model_matrix(*id, &moved(at), Material::VertexLit, &p);
+            }
+            r.end_frame();
+            let submitted = t.elapsed().as_secs_f64() * 1e3;
+            r.wait_gpu();
+            if f >= 30 {
+                cpu.push(submitted);
+                gpu.push(r.gpu_frame_us() as f64 / 1e3);
+            }
+        }
+        assert_eq!(r.stats().tnl.pc_gpu_draws, 300, "{name}");
+        cpu.sort_by(f64::total_cmp);
+        gpu.sort_by(f64::total_cmp);
+        println!(
+            "| {name} | {} | {:.2} | {:.2} |",
+            300 * 43 * 31,
+            cpu[cpu.len() / 2],
+            gpu[gpu.len() / 2]
+        );
+    }
 }

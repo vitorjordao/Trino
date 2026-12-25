@@ -26,6 +26,6 @@ fn vs_tri_linear(in: LitIn) -> LinOut {
         ),
         in.light_set,
     );
-    out.weights = in.weights.rgb;
+    out.weights = in.weights;
     return out;
 }

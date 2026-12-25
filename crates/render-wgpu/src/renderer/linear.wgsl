@@ -86,7 +86,7 @@ struct LinOut {
     // bits).
     @location(5) @interpolate(flat) glow: vec4<f32>,
     // What the vertex weighs the draw's surface layers with.
-    @location(6) weights: vec3<f32>,
+    @location(6) weights: vec4<f32>,
 };
 
 const LIN_RECEIVES: u32 = 8192u;
@@ -197,7 +197,7 @@ fn linear_color(in: LinOut) -> vec4<f32> {
     // ambient's, and colors its highlights.
     let metal = f32((bits >> 14u) & 255u) / 255.0;
     let z = dot((*l).depth, vec4<f32>(in.world, 1.0));
-    let alpha = in.base.a * base.a;
+    let alpha = in.base.a * base.a * liquid_whole;
     if dot(in.normal, in.normal) < 1e-8 {
         // A mesh without a normal here: the ambient's average alone
         // (`Ambient::mean`).

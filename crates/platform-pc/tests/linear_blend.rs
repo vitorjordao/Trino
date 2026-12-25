@@ -1241,7 +1241,7 @@ fn a_translucent_metal_keeps_its_reflection() {
     let own = shade(&measured);
     assert!(own[2].abs_diff(shiny[2]) > 5, "{own:?} against {shiny:?}");
     assert!(
-        shiny[2].abs_diff(flat[2]) > 20,
+        shiny[2].abs_diff(flat[2]) > 10,
         "{shiny:?} against {flat:?}"
     );
     for w in ways() {

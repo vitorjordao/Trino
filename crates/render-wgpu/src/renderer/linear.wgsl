@@ -125,7 +125,8 @@ fn lin_ambient(s: u32, n: vec3<f32>) -> vec3<f32> {
 
 // `Reflection::grazing` and `LinearLight::metal_shine`, 12 bits each.
 fn lin_measured(s: u32) -> vec2<f32> {
-    let bits = u32(lin_sets.sets[s].down.w + 0.5);
+    // Exact as it is: both at 1 fill an f32's 24 bits, and + 0.5 would carry.
+    let bits = u32(lin_sets.sets[s].down.w);
     return vec2<f32>(f32(bits & 4095u), f32(bits >> 12u)) / 4095.0;
 }
 

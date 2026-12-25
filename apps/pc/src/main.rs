@@ -179,6 +179,12 @@ struct Ctx {
     _asset_watcher: Box<dyn std::any::Any>,
 }
 
+impl Drop for Ctx {
+    fn drop(&mut self) {
+        trino_runner_pc::cursor::apply(self.window.as_ref(), trino_core::CursorMode::Normal);
+    }
+}
+
 struct App {
     ctx: Option<Ctx>,
     profile: SimProfile,
@@ -377,6 +383,7 @@ impl ApplicationHandler for App {
         }
         // A recording is written (a replay reported) when the window closes.
         if let Some(ctx) = &mut self.ctx {
+            trino_runner_pc::cursor::apply(ctx.window.as_ref(), trino_core::CursorMode::Normal);
             ctx.session.finish();
             // The game's last call (issue #221): not for a scene, a smoke
             // run, a bot's run or a replay.
@@ -428,6 +435,11 @@ impl ApplicationHandler for App {
             WindowEvent::ScaleFactorChanged { .. } => ctx
                 .platform
                 .set_display_density(ctx.window.scale_factor() as f32),
+            WindowEvent::Focused(focused) => {
+                ctx.input
+                    .handle_window_event(&WindowEvent::Focused(focused), &ctx.renderer);
+                trino_runner_pc::cursor::on_focus(&mut ctx.platform, ctx.window.as_ref(), focused);
+            }
             ref e if ctx.input.handle_window_event(e, &ctx.renderer) => {}
             WindowEvent::RedrawRequested => {
                 // Live asset reload: swap content under stable handles.
@@ -463,7 +475,11 @@ impl ApplicationHandler for App {
                     ctx.input.seats_mut().apply(r);
                 }
                 let mut live = ctx.input.poll_players();
-                ctx.platform.set_focused(ctx.input.take_focused());
+                trino_runner_pc::cursor::on_focus(
+                    &mut ctx.platform,
+                    ctx.window.as_ref(),
+                    ctx.input.take_focused(),
+                );
                 ctx.platform.set_touch_screen(ctx.input.has_touch());
                 ctx.platform.players.publish(ctx.input.seats());
                 if let Some(bot) = &mut ctx.bot {
@@ -541,7 +557,8 @@ impl ApplicationHandler for App {
                     t.frame();
                 }
 
-                // The frame's rumble to the pads (Bongo-Kart #180).
+                // The frame's rumble to the pads (Bongo-Kart #180) and cursor mode (#221).
+                trino_runner_pc::cursor::sync(&mut ctx.platform, ctx.window.as_ref());
                 ctx.platform.publish_rumble(&mut ctx.input);
                 trino_runner_pc::save_access_settings(
                     &mut ctx.platform,

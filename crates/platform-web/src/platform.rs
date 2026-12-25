@@ -63,6 +63,9 @@ pub struct WebPlatform {
     pub frame_seconds: Option<f32>,
     /// [`Platform::focused`], as the page last was.
     pub(crate) focused: bool,
+    /// Mouse cursor visibility/lock state ([`Platform::set_cursor`], issue
+    /// #221).
+    pub(crate) cursor: trino_core::HostedCursor,
     /// [`Platform::has_touch_screen`]: the browser counts touch points, or a
     /// finger has landed.
     pub(crate) touch_screen: bool,
@@ -116,6 +119,7 @@ impl WebPlatform {
             density: trino_core::density::DEFAULT,
             frame_seconds: None,
             focused: true,
+            cursor: trino_core::HostedCursor::new(caps.cursor_control),
             touch_screen: web_sys::window().is_some_and(|w| w.navigator().max_touch_points() > 0),
             mobile: crate::quality::mobile(),
             gesture: crate::gesture::GestureWindow::new(),
@@ -416,6 +420,14 @@ impl Platform for WebPlatform {
 
     fn focused(&self) -> bool {
         self.focused
+    }
+
+    fn set_cursor(&mut self, mode: trino_core::CursorMode) {
+        self.cursor.set(mode);
+    }
+
+    fn cursor(&self) -> trino_core::CursorMode {
+        self.cursor.effective()
     }
 
     fn has_touch_screen(&self) -> bool {

@@ -804,6 +804,22 @@ fn host_services_refusals(host: &mut WebHost) -> Result<(), String> {
     if !p.can_open_url() {
         return Err("a page can't open addresses".into());
     }
+    // Cursor control (issue #221, item 4): supported on Web, defaults to
+    // Normal, switches cleanly through Hidden/Locked and back to Normal.
+    if !host.renderer.caps().cursor_control {
+        return Err("Caps::WEB.cursor_control is false".into());
+    }
+    if p.cursor() != trino_core::CursorMode::Normal {
+        return Err("cursor did not start Normal".into());
+    }
+    p.set_cursor(trino_core::CursorMode::Hidden);
+    if p.cursor() != trino_core::CursorMode::Hidden {
+        return Err("cursor did not become Hidden".into());
+    }
+    p.set_cursor(trino_core::CursorMode::Normal);
+    if p.cursor() != trino_core::CursorMode::Normal {
+        return Err("cursor did not return to Normal".into());
+    }
     for bad in [
         "",
         "javascript:alert(1)",

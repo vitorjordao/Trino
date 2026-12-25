@@ -327,6 +327,19 @@ pub trait Platform {
         true
     }
 
+    /// Ask the host to show, hide or lock the mouse cursor
+    /// ([`crate::CursorMode`], issue #221, ADR 0080). Applied on the PC and
+    /// the Web (`Caps::cursor_control`); a documented no-op on the consoles
+    /// (the default). When the window loses focus or the game panics, the
+    /// host restores [`CursorMode::Normal`] so the player is never trapped.
+    fn set_cursor(&mut self, _mode: crate::CursorMode) {}
+
+    /// The cursor mode currently in effect ([`crate::CursorMode::Normal`] by
+    /// default, on consoles, and whenever focus is lost).
+    fn cursor(&self) -> crate::CursorMode {
+        crate::CursorMode::Normal
+    }
+
     /// How long the frame really took, in seconds, when the update got `dt`:
     /// the host cuts a long one before the game sees it
     /// ([`crate::frame_time`]). For time that must follow the clock (a menu's

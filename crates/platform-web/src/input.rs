@@ -52,6 +52,9 @@ pub(crate) struct Shared {
     /// It was lost and the game hasn't been told yet (no frame runs while
     /// the page is hidden, and the focus is often back before the next).
     focus_lost: bool,
+    /// The browser exited Pointer Lock (Escape, focus loss, etc.) since the
+    /// last frame.
+    pointer_lock_lost: bool,
     /// A gesture happened (the runtime resumes audio on it).
     pub(crate) gesture: bool,
     /// The page clock (µs) at the last gesture: what `open_url`'s freshness
@@ -114,6 +117,16 @@ pub struct WebInput {
 /// An event listener kept alive for the page's life.
 struct Listener {
     _closure: Box<dyn std::any::Any>,
+}
+
+/// Restore a canvas's cursor to visible and release Pointer Lock if held.
+pub(crate) fn restore_canvas_cursor(canvas: &HtmlCanvasElement) {
+    if locked_to(canvas)
+        && let Some(d) = web_sys::window().and_then(|w| w.document())
+    {
+        d.exit_pointer_lock();
+    }
+    let _ = canvas.style().set_property("cursor", "");
 }
 
 /// Is the pointer locked to `canvas`?
@@ -195,6 +208,7 @@ impl WebInput {
         // `blur` and `focus` don't bubble, and these listeners don't capture:
         // they hear the window's own, not an element's.
         let s = shared.clone();
+        let c = canvas.clone();
         listeners.push(listen(
             &window,
             "blur",
@@ -203,6 +217,7 @@ impl WebInput {
                 let mut s = s.borrow_mut();
                 s.release_all();
                 s.lose_focus();
+                restore_canvas_cursor(&c);
             },
         ));
         let s = shared.clone();
@@ -225,7 +240,21 @@ impl WebInput {
                 move |_: web_sys::FocusEvent| s.borrow_mut().unfocused = false,
             ));
             let s = shared.clone();
+            let c = canvas.clone();
+            listeners.push(listen(
+                document.as_ref(),
+                "pointerlockchange",
+                true,
+                move |_: web_sys::Event| {
+                    if !locked_to(&c) {
+                        s.borrow_mut().pointer_lock_lost = true;
+                        let _ = c.style().set_property("cursor", "");
+                    }
+                },
+            ));
+            let s = shared.clone();
             let d = document.clone();
+            let c = canvas.clone();
             listeners.push(listen(
                 &document.into(),
                 "visibilitychange",
@@ -235,6 +264,7 @@ impl WebInput {
                     if d.visibility_state() == web_sys::VisibilityState::Hidden {
                         s.release_all();
                         s.lose_focus();
+                        restore_canvas_cursor(&c);
                     } else {
                         s.unfocused = !d.has_focus().unwrap_or(true);
                     }
@@ -416,6 +446,11 @@ impl WebInput {
     /// Did a click, key or touch happen since the last call?
     pub fn take_gesture(&mut self) -> bool {
         std::mem::take(&mut self.shared.borrow_mut().gesture)
+    }
+
+    /// Did the browser exit Pointer Lock since the last call?
+    pub fn take_pointer_lock_lost(&mut self) -> bool {
+        std::mem::take(&mut self.shared.borrow_mut().pointer_lock_lost)
     }
 
     /// The gamepads: none seen yet, or connected.

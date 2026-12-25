@@ -63,6 +63,7 @@
 
 pub mod closing;
 pub mod crash;
+pub mod cursor;
 pub mod frame;
 pub mod headless;
 pub mod net;
@@ -1047,6 +1048,14 @@ struct Ctx {
     _asset_watcher: Box<dyn std::any::Any>,
 }
 
+impl Drop for Ctx {
+    fn drop(&mut self) {
+        // Restore the cursor on normal shutdown and on panic unwind so the
+        // player is never left without a visible, unlocked cursor (issue #221).
+        cursor::apply(self.window.as_ref(), trino_core::CursorMode::Normal);
+    }
+}
+
 struct Host {
     config: RunConfig,
     profile: SimProfile,
@@ -1426,6 +1435,7 @@ impl ApplicationHandler for Host {
         }
         // A recording is written (a replay reported) when the window closes.
         if let Some(ctx) = &mut self.ctx {
+            cursor::apply(ctx.window.as_ref(), trino_core::CursorMode::Normal);
             ctx.session.finish();
             if let Some(n) = &ctx.net {
                 println!("{}", n.line());
@@ -1477,6 +1487,11 @@ impl ApplicationHandler for Host {
             }
             // Dragged to another monitor, or the system's scale changed.
             WindowEvent::ScaleFactorChanged { .. } => publish(ctx, self.profile),
+            WindowEvent::Focused(focused) => {
+                ctx.input
+                    .handle_window_event(&WindowEvent::Focused(focused), &ctx.renderer);
+                cursor::on_focus(&mut ctx.platform, ctx.window.as_ref(), focused);
+            }
             ref e if ctx.input.handle_window_event(e, &ctx.renderer) => {}
             WindowEvent::RedrawRequested => {
                 #[cfg(feature = "watch")]
@@ -1508,7 +1523,11 @@ impl ApplicationHandler for Host {
                     ctx.input.seats_mut().apply(r);
                 }
                 let mut live = ctx.input.poll_players();
-                ctx.platform.set_focused(ctx.input.take_focused());
+                cursor::on_focus(
+                    &mut ctx.platform,
+                    ctx.window.as_ref(),
+                    ctx.input.take_focused(),
+                );
                 ctx.platform.set_touch_screen(ctx.input.has_touch());
                 if let Some(s) = &mut ctx.store {
                     s.input(&mut live.players[0], &mut ctx.platform);
@@ -1570,6 +1589,7 @@ impl ApplicationHandler for Host {
                 if let Some(s) = ctx.platform.take_display_request() {
                     apply_display(ctx, self.profile, &self.config.display_file(), s);
                 }
+                cursor::sync(&mut ctx.platform, ctx.window.as_ref());
                 apply_input(ctx, &self.config.input_file());
                 save_audio_settings(&ctx.audio, &self.config.audio_file(), &mut ctx.audio_saved);
                 save_access_settings(

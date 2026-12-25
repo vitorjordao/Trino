@@ -109,6 +109,9 @@ pub struct PcPlatform {
     /// The window lost the keyboard, as the host last said
     /// ([`set_focused`](Self::set_focused)).
     unfocused: bool,
+    /// Mouse cursor visibility/lock state ([`Platform::set_cursor`], issue
+    /// #221).
+    cursor: trino_core::HostedCursor,
     /// The frame's uncut time ([`set_frame_seconds`](Self::set_frame_seconds)).
     frame_seconds: Option<f32>,
     /// A finger has touched the screen ([`set_touch_screen`](Self::set_touch_screen)).
@@ -173,6 +176,7 @@ impl PcPlatform {
             density: trino_core::density::DEFAULT,
             quit_requested: false,
             unfocused: false,
+            cursor: trino_core::HostedCursor::new(caps.cursor_control),
             frame_seconds: None,
             touch_screen: false,
             url_opener: Some(Box::new(CommandOpener::system())),
@@ -358,9 +362,20 @@ impl PcPlatform {
     }
 
     /// The window's focus, for [`Platform::focused`]: a host says it each
-    /// frame ([`PcInput::take_focused`]).
+    /// frame ([`PcInput::take_focused`]) and immediately on focus events.
     pub fn set_focused(&mut self, focused: bool) {
         self.unfocused = !focused;
+        self.cursor.set_focused(focused);
+    }
+
+    /// Pending cursor mode change to apply to the OS window (issue #221).
+    pub fn take_cursor_change(&mut self) -> Option<trino_core::CursorMode> {
+        self.cursor.take_change()
+    }
+
+    /// Reset the cursor back to [`CursorMode::Normal`](trino_core::CursorMode::Normal).
+    pub fn reset_cursor(&mut self) -> Option<trino_core::CursorMode> {
+        self.cursor.reset()
     }
 
     /// For [`Platform::has_touch_screen`]: a host says it each frame
@@ -505,6 +520,14 @@ impl Platform for PcPlatform {
 
     fn focused(&self) -> bool {
         !self.unfocused
+    }
+
+    fn set_cursor(&mut self, mode: trino_core::CursorMode) {
+        self.cursor.set(mode);
+    }
+
+    fn cursor(&self) -> trino_core::CursorMode {
+        self.cursor.effective()
     }
 
     fn has_touch_screen(&self) -> bool {

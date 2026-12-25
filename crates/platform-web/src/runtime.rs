@@ -156,9 +156,22 @@ impl Query {
     }
 }
 
-/// Log panics to the console and the page, and end a harness run.
+/// Log panics to the console and the page, restore the cursor, and end a
+/// harness run.
 pub fn install_panic_hook() {
     std::panic::set_hook(Box::new(|info| {
+        // Restore the cursor so a trapped Pointer Lock or hidden cursor never
+        // blocks the player after a panic (issue #221).
+        if let Some(doc) = web_sys::window().and_then(|w| w.document()) {
+            if doc.pointer_lock_element().is_some() {
+                doc.exit_pointer_lock();
+            }
+            if let Ok(Some(el)) = doc.query_selector("canvas")
+                && let Ok(html) = el.dyn_into::<web_sys::HtmlElement>()
+            {
+                let _ = html.style().set_property("cursor", "");
+            }
+        }
         let msg = format!("panicked: {info}");
         crate::js::log(&msg);
         crate::js::trino_error_overlay(&msg);
@@ -606,6 +619,29 @@ impl WebHost {
         self.canvas.request_pointer_lock();
     }
 
+    /// Apply a [`trino_core::CursorMode`] change to the browser canvas.
+    fn apply_cursor(&self, mode: trino_core::CursorMode) {
+        use trino_core::CursorMode;
+        match mode {
+            CursorMode::Normal => {
+                crate::input::restore_canvas_cursor(&self.canvas);
+            }
+            CursorMode::Hidden => {
+                if crate::input::locked_to(&self.canvas)
+                    && let Some(d) = web_sys::window().and_then(|w| w.document())
+                {
+                    d.exit_pointer_lock();
+                }
+                let _ = self.canvas.style().set_property("cursor", "none");
+            }
+            CursorMode::Locked => {
+                let _ = self.canvas.style().set_property("cursor", "none");
+                self.canvas.request_pointer_lock();
+            }
+        }
+        crate::js::trino_info("cursor", mode.label());
+    }
+
     /// What the game reads through `Platform` and the page owns: the
     /// display density (`devicePixelRatio`, which a zoom or another monitor
     /// changes) and the player's last gesture (`open_url`'s rule). Once a
@@ -617,6 +653,13 @@ impl WebHost {
         let at = self.input.shared.borrow().gesture_at_us;
         self.platform.gesture.note(at);
         self.platform.focused = self.input.take_focused();
+        self.platform.cursor.set_focused(self.platform.focused);
+        if self.input.take_pointer_lock_lost() {
+            self.platform.cursor.on_lock_lost();
+        }
+        if let Some(mode) = self.platform.cursor.take_change() {
+            self.apply_cursor(mode);
+        }
         self.platform.touch_screen |= self.input.has_touch();
     }
 
@@ -814,6 +857,9 @@ impl WebHost {
         crate::js::trino_info("frames", &self.frames.to_string());
         if let Some(req) = self.platform.take_display_request() {
             self.set_fullscreen(req.fullscreen);
+        }
+        if let Some(mode) = self.platform.cursor.take_change() {
+            self.apply_cursor(mode);
         }
         self.quality
             .end_frame(&mut self.renderer, &mut self.platform);

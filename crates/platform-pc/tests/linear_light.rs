@@ -2648,18 +2648,31 @@ fn reflection_cost_at_1080p() {
         ms.sort_by(f64::total_cmp);
         ms[ms.len() / 4]
     };
-    block(&LIN);
-    block(&on);
-    let mut pairs: Vec<(f64, f64)> = (0..15).map(|_| (block(&LIN), block(&on))).collect();
-    pairs.sort_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)));
+    let measured = LinearLight {
+        reflection: Reflection {
+            grazing: 1.0,
+            ..on.reflection
+        },
+        metal_shine: 1.0,
+        ..on
+    };
     let per_1080p = |ms: f64| ms / (scale * scale) as f64;
-    let (off, with) = pairs[pairs.len() / 2];
-    let d = |i: usize| per_1080p(pairs[i].1 - pairs[i].0);
-    println!(
-        "a frame of {scale}x{scale} 1080p: {off:.3} -> {with:.3} ms; per 1080p frame {:+.4} ms \
-         (quartiles {:+.4}..{:+.4})",
-        d(7),
-        d(3),
-        d(11)
-    );
+    for (name, linear) in [
+        ("the reflection", on),
+        ("with grazing and metal shine", measured),
+    ] {
+        block(&LIN);
+        block(&linear);
+        let mut pairs: Vec<(f64, f64)> = (0..15).map(|_| (block(&LIN), block(&linear))).collect();
+        pairs.sort_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)));
+        let (off, with) = pairs[pairs.len() / 2];
+        let d = |i: usize| per_1080p(pairs[i].1 - pairs[i].0);
+        println!(
+            "{name}: a frame of {scale}x{scale} 1080p: {off:.3} -> {with:.3} ms; per 1080p frame \
+             {:+.4} ms (quartiles {:+.4}..{:+.4})",
+            d(7),
+            d(3),
+            d(11)
+        );
+    }
 }

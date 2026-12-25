@@ -163,6 +163,13 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   an export whose value is not the default. Compare pixels with the core's reference, on
   both T&L paths (`crates/platform-pc/tests/linear_light.rs`). Break each path once: a scene
   with one state a frame lets all four through.
+- **A second set of pipelines or passes needs one frame with every kind of draw** (ADR 0068): 14 of
+  21 planted defects passed tests that drew one kind each. Draw them all, opaque and cut-out ones
+  and 2D under the 3D too, by two routes that must agree
+  (`a_neutral_post_stack_draws_the_same_frame`), with and without MSAA; hold effects on the insides
+  of surfaces where edges may move. Then plant the defects behind one environment variable: one
+  build runs them all. Never run two processes of one test file at once: they share the fixture's
+  bake folder, and a failed bake reads as a caught defect.
 - **A tiered surface (water, ADR 0015) keeps the geometry in the core** and lets each
   tier add what its hardware can: the PC per pixel, the 3DS a vertex program
   (`gpu_water` builds its uniforms and `crates/core/tests/gpu_water.rs` emulates the

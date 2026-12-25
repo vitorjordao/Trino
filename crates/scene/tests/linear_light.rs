@@ -119,6 +119,43 @@ fn the_exported_code_carries_it() {
     assert!(code.contains("flags: DrawFlags(4)"));
 }
 
+#[test]
+fn linear_blend_is_its_own_block_by_class() {
+    use trino_core::lit::LinearBlend;
+    let s = scene("");
+    assert_eq!(s.environment.core_linear_blend(), None);
+    assert!(!s.to_ron().contains("linear_blend"));
+    // Without `linear_light`, one class at a time.
+    let s = scene("linear_blend: Some((text: true)),");
+    let text = LinearBlend {
+        text: true,
+        ..LinearBlend::OFF
+    };
+    assert_eq!(s.environment.core_linear_blend(), Some(text));
+    assert_eq!(s.environment.core_linear_light(), None);
+    let again = Scene::from_ron(&s.to_ron()).expect("its own text parses");
+    assert_eq!(again.environment.linear_blend, s.environment.linear_blend);
+    // All off is off.
+    let off = scene("linear_blend: Some(()),").environment;
+    assert_eq!(off.core_linear_blend(), None);
+    // A misspelt class is an error, not a silent encoded blend.
+    let bad = SCENE.replace("BLOCK", "linear_blend: Some((txt: true)),");
+    assert!(Scene::from_ron(&bad).is_err());
+}
+
+#[test]
+fn the_exported_code_carries_the_blend() {
+    let lib = trino_scene::Library::default();
+    let export = |s: &Scene| trino_scene::codegen::to_rust_for(s, &lib, Target::Pc).0;
+    let none = export(&scene(""));
+    assert!(none.contains("pub const LINEAR_BLEND: Option<LinearBlend> = None;"));
+    let code = export(&scene("linear_blend: Some((scene: true, text: true)),"));
+    assert!(
+        code.contains("scene: true,\n    ui: false,\n    text: true,"),
+        "{code}"
+    );
+}
+
 /// What the surfaces mirror (ADR 0069): off and unwritten unless asked for,
 /// the ambient's colors or its own.
 #[test]

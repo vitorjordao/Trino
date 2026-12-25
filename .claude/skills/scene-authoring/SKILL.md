@@ -221,6 +221,13 @@ See `scenes/interior.scene.ron` for a working portal example.
   ambient's average.
 - The sun's shadow then takes only the sun's part, and `ShadowsDef::color` is not read. An
   entity's `shadow: Some((cast: None, unshadowed: true))` keeps it out.
+- **Translucent draws** mix encoded values even so. `environment.linear_blend: Some((scene:
+  true, ui: true, text: true))` (ADR 0068) mixes them in linear light, class by class, with or
+  without `linear_light`: a bright layer at a small alpha over a dark one shows much more.
+  Retune alphas after turning it on, not before. With `post`, `scene: true` is the cheap
+  setting (no copies), it covers 2D drawn before the last 3D **in view**, and edges average
+  light. A panel that must not change when a model leaves the view goes after the 3D, or
+  under the three together.
 - `reflection: 1.0` makes surfaces mirror their surroundings (ADR 0069): metals in their own
   color, the rest at grazing angles, sharper with `gloss`. They mirror the ambient's colors, or
   `surroundings: Gradient(sky: .., horizon: .., ground: .., intensity: 1.0)`. A metal then gives

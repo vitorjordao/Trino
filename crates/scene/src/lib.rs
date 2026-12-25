@@ -119,6 +119,11 @@ pub struct Environment {
     /// the PC and the Web. The consoles ignore it and keep `light`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linear_light: Option<LinearLightDef>,
+    /// Which translucent draws blend in linear light on the PC and the Web
+    /// (`trino_core::lit::LinearBlend`, ADR 0068). It needs no
+    /// `linear_light`; the consoles ignore it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub linear_blend: Option<LinearBlendDef>,
     /// Shadows (`trino_core::shadow`, ADR 0025): each target draws its own
     /// tier (a blob on the N64, the caster's shape on the 3DS, a shadow
     /// map on the PC and the Web), capped by `tier_max`. Entities cast and
@@ -152,6 +157,7 @@ impl Default for Environment {
             fog: None,
             ao: None,
             linear_light: None,
+            linear_blend: None,
             shadows: None,
             stereo: None,
             post: None,
@@ -572,6 +578,24 @@ impl LinearSurroundingsDef {
     }
 }
 
+/// Which draws of a scene blend in linear light
+/// ([`trino_core::lit::LinearBlend`]). A class left out keeps the encoded
+/// blend: `linear_blend: Some((scene: true))` is the 3D alone.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct LinearBlendDef {
+    /// The 3D's translucent, additive and water draws, billboards and
+    /// particles.
+    #[serde(default)]
+    pub scene: bool,
+    /// The 2D: sprites and rectangles.
+    #[serde(default)]
+    pub ui: bool,
+    /// Text.
+    #[serde(default)]
+    pub text: bool,
+}
+
 /// The ambient of [`LinearLightDef`] ([`trino_core::lit::Ambient`]).
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
 pub enum LinearAmbientDef {
@@ -954,6 +978,18 @@ impl Environment {
         self.linear_light
             .filter(|l| l.enabled)
             .map(|l| l.core(&self.core_light()))
+    }
+
+    /// What `Renderer::set_linear_blend` takes: `None` without a
+    /// `linear_blend` block or with every class off.
+    pub fn core_linear_blend(&self) -> Option<trino_core::lit::LinearBlend> {
+        self.linear_blend
+            .map(|b| trino_core::lit::LinearBlend {
+                scene: b.scene,
+                ui: b.ui,
+                text: b.text,
+            })
+            .filter(|b| b.is_on())
     }
 
     /// What `Renderer::set_shadows` takes: `None` without a `shadows`

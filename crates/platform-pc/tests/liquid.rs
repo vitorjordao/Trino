@@ -12,7 +12,9 @@ use std::path::PathBuf;
 
 use trino_core::layers::Texel;
 use trino_core::liquid::LiquidVertex;
-use trino_core::lit::{self, Ambient, LinearLight, LinearScene, LinearSurface, Reflection};
+use trino_core::lit::{
+    self, Ambient, LinearBlend, LinearLight, LinearScene, LinearSurface, Reflection,
+};
 use trino_core::math3d;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
@@ -766,6 +768,57 @@ fn the_tints_alpha_is_the_opacity_and_the_paints_is_not() {
                 }
             }
             assert!(n > 1000);
+        }
+    }
+}
+
+/// Under linear blending (ADR 0068) a translucent liquid is a share of
+/// light, on both paths and in both lights; an opaque one is what it was.
+#[test]
+fn a_translucent_liquid_blends_in_linear_light_when_asked() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let blend = LinearBlend {
+        scene: true,
+        ui: false,
+        text: false,
+    };
+    for linear in [None, Some(LINEAR)] {
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            let mut shot = |alpha: u8, asked: bool| {
+                let case = Case {
+                    linear,
+                    tint: Color::rgba(255, 255, 255, alpha),
+                    ..painted_floor()
+                };
+                case.begin(&mut r);
+                if asked {
+                    r.set_linear_blend(Some(&blend));
+                }
+                let p = case.params(&mut r);
+                r.draw_model_matrix(PIECE, &Mat34::IDENTITY, Material::VertexLit, &p);
+                r.end_frame();
+                r.read_offscreen()
+            };
+            let opaque = shot(255, false);
+            assert!(diff(&opaque, &shot(255, true)).1 <= 1, "gpu {hw}: opaque");
+            let glass = shot(100, true);
+            for y in (0..H).step_by(5) {
+                for x in (0..W).step_by(5) {
+                    let [red, green, blue] = px(&opaque, x, y).map(|v| v as u8);
+                    let want = lit::over(CLEAR, Color::rgba(red, green, blue, 100));
+                    let got = px(&glass, x, y);
+                    for (a, b) in got.into_iter().zip([want.r, want.g, want.b]) {
+                        assert!(
+                            (a - b as i32).abs() <= 2,
+                            "gpu {hw} ({x}, {y}): {got:?}, {want:?}"
+                        );
+                    }
+                }
+            }
         }
     }
 }

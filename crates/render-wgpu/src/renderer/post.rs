@@ -217,6 +217,9 @@ pub(super) const MAX_LEVELS: u32 = 6;
 /// One frame's post pass inputs.
 pub(super) struct PostFrame<'a> {
     pub scene: &'a SceneTargets,
+    /// The scene holds linear light, not encoded values
+    /// (`LinearBlend::scene`, ADR 0068).
+    pub linear: bool,
     /// The picture: its view and size.
     pub dst: (&'a wgpu::TextureView, (u32, u32)),
     pub settings: &'a PostSettings,
@@ -619,6 +622,7 @@ impl PostPass {
                     f(b.threshold * 0.5),
                     f(s.exposure),
                     f(1.0),
+                    f(frame.linear as u32 as f32),
                 ],
             );
             for k in 1..levels as usize {
@@ -710,7 +714,7 @@ impl PostPass {
                 f(b.strength),
                 f(SpeedBlur::GATHER_TAPS as f32),
                 f(1.0 / SpeedBlur::COMPOSITE_TAPS as f32),
-                0,
+                f(frame.linear as u32 as f32),
                 0,
                 0,
                 0,
@@ -833,8 +837,8 @@ impl PostPass {
             // The second LUT: 0 texels skips it.
             f(frame.lut_b.map_or(0.0, |l| l.size as f32)),
             f(s.grading_mix),
+            f(frame.linear as u32 as f32),
             // Padding to a multiple of 16 bytes (WebGL2).
-            0,
             0,
         ]
     }

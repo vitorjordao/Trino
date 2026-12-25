@@ -2443,7 +2443,10 @@ fn scene_settings(app: &mut App, ui: &mut egui::Ui) {
         icon::SUN_DIM,
         c::TEXT_WEAK,
         "Linear Light",
-        |ui| linear_light(ui, &mut env.linear_light, &env.light),
+        |ui| {
+            linear_light(ui, &mut env.linear_light, &env.light);
+            linear_blend(ui, &mut env.linear_blend);
+        },
     );
     if app.inspect_focus.as_deref() == Some("linear-light") {
         ui.scroll_to_rect(
@@ -2704,6 +2707,47 @@ pub(crate) fn light_card(ui: &mut egui::Ui, light: &mut trino_scene::LightDef) {
         theme::prop(ui, "Rim color", |ui| {
             theme::color_rgb(ui, &mut light.rim_color)
         });
+    }
+}
+
+/// Which draws blend in linear light (`Environment::linear_blend`, ADR
+/// 0068), independent of the tier above. A block with every class off
+/// leaves the file.
+pub(crate) fn linear_blend(ui: &mut egui::Ui, blend: &mut Option<trino_scene::LinearBlendDef>) {
+    let mut b = blend.unwrap_or_default();
+    let hover = "Mixes with what is behind in linear light, on the PC and the Web: a faint \
+                 bright layer over a dark one shows more. The N64 and the 3DS keep their blend.";
+    let scene = "Mixes translucent 3D in linear light, on the PC and the Web. With \
+                 post-processing it is the whole 3D picture's: 2D and text drawn before the last \
+                 3D in view follow it, whatever their boxes say, and antialiased edges change. \
+                 For a steady HUD, draw it after the 3D or turn the three on together.";
+    let mut changed = false;
+    theme::prop(ui, "Blend linear", |ui| {
+        for (on, label, name, hover) in [
+            (
+                &mut b.scene,
+                "3D",
+                "Blend translucent 3D in linear light",
+                scene,
+            ),
+            (
+                &mut b.ui,
+                "2D",
+                "Blend sprites and rectangles in linear light",
+                hover,
+            ),
+            (&mut b.text, "Text", "Blend text in linear light", hover),
+        ] {
+            let r = ui.checkbox(on, label).on_hover_text(hover);
+            let on = *on;
+            r.widget_info(|| {
+                egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, name)
+            });
+            changed |= r.changed();
+        }
+    });
+    if changed {
+        *blend = (b != trino_scene::LinearBlendDef::default()).then_some(b);
     }
 }
 

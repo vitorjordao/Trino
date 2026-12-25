@@ -252,6 +252,10 @@ pub enum Cmd {
         count: u32,
         water: bool,
     },
+    /// The draws after it blend in linear light (`true`, `blend.rs`) or on
+    /// the encoded values again. A frame starts on the encoded ones, and
+    /// one that never blends in linear light holds none.
+    Space(bool),
 }
 
 /// GPU triangle vertex. Must match `shaders.wgsl` (`TriIn`).
@@ -319,6 +323,26 @@ pub enum Segment {
     /// never share a segment with others: the per-pixel water's depth copy
     /// is taken between segments.
     Meshes { first: u32, count: u32, water: bool },
+    /// [`Cmd::Space`].
+    Space(bool),
+}
+
+/// The stretches of `segments` that blend in one space each, in order:
+/// whether in linear light, and their segments. `space` is what the
+/// segments before left, and becomes what these leave.
+pub fn spaces<'a>(segments: &'a [Segment], space: &mut bool) -> Vec<(bool, &'a [Segment])> {
+    let mut out = Vec::new();
+    for run in segments.split_inclusive(|s| matches!(s, Segment::Space(_))) {
+        let (draws, next) = match run.split_last() {
+            Some((Segment::Space(l), draws)) => (draws, Some(*l)),
+            _ => (run, None),
+        };
+        if !draws.is_empty() {
+            out.push((*space, draws));
+        }
+        *space = next.unwrap_or(*space);
+    }
+    out
 }
 
 /// Resolve a `draw_sprite` call into a command: apply scale to the sprite's
@@ -478,6 +502,7 @@ pub fn build_segments(commands: &[Cmd]) -> (Vec<Instance>, Vec<Segment>) {
                     water: *water,
                 }),
             },
+            Cmd::Space(linear) => segments.push(Segment::Space(*linear)),
         }
     }
     (instances, segments)
@@ -527,6 +552,29 @@ mod tests {
                 },
             ]
         );
+    }
+
+    /// The runs of one blend space, the space carried from a slice of the
+    /// frame to the next; a marker with no draw after it makes no run.
+    #[test]
+    fn spaces_cut_the_segments_where_the_blend_changes() {
+        let at = |s: &[(bool, &[Segment])]| -> Vec<(bool, usize)> {
+            s.iter().map(|(l, d)| (*l, d.len())).collect()
+        };
+        let mut space = false;
+        let (_, s) = build_segments(&[cmd(1), cmd(2)]);
+        assert_eq!(at(&spaces(&s, &mut space)), [(false, 2)]);
+        let on = Cmd::Space(true);
+        let off = Cmd::Space(false);
+        let (_, s) = build_segments(&[cmd(1), on, cmd(1), cmd(2), off, cmd(2), on]);
+        assert_eq!(
+            at(&spaces(&s, &mut space)),
+            [(false, 1), (true, 2), (false, 1)]
+        );
+        assert!(space, "the last marker holds for the next slice");
+        let (_, s) = build_segments(&[cmd(1), off, on, cmd(2)]);
+        assert_eq!(at(&spaces(&s, &mut space)), [(true, 1), (true, 1)]);
+        assert!(spaces(&[], &mut space).is_empty());
     }
 
     fn tex5() -> TexKey {

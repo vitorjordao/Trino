@@ -371,6 +371,19 @@ Not done: a filter in UI screens and scene sprites, the N64 and the 3DS.
 
 ---
 
+## Done — a measured rim, and a metal's own highlights (2026-12-25, branch `feat/linear-grazing`, GitHub #247, ADR 0083)
+
+| Item | Evidence |
+|---|---|
+| `Reflection::grazing`: the share of the light mirrored edge-on, by the law of #247 | `core/tests/reflection.rs`: the law by hand, and the spheres (4.5 → 1.1 of 255 at gloss 0.5) |
+| `LinearLight::metal_shine`: highlights with the metal's own strength | the same file, against the glTF 2.0 microfacet model |
+| Both T&L paths, post stack, linear blending; 0 is the old frame byte for byte | `platform-pc/tests/{linear_light,linear_blend}.rs` |
+| Scenes `grazing` and `metal_shine`, codegen, scene settings › Linear Light | `scene/tests/linear_light.rs`, `editor/src/ui_tests.rs` |
+
+Not done: a fourth sky color, GGX highlights for every surface.
+
+---
+
 ## Done — the linear-light tier mirrors its surroundings (2026-12-24, branch `feat/linear-environment-reflection`, GitHub #237, ADR 0069)
 
 | Item | Evidence |

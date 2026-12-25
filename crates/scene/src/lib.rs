@@ -553,6 +553,15 @@ pub struct LinearLightDef {
     /// What they mirror. Not written while it is the ambient.
     #[serde(default, skip_serializing_if = "LinearSurroundingsDef::is_ambient")]
     pub surroundings: LinearSurroundingsDef,
+    /// How far the reflection's rim goes toward the measured law
+    /// ([`trino_core::lit::Reflection::grazing`]), 0 to 1. Not written at 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub grazing: f32,
+    /// How far a metal's highlights take its own strength
+    /// ([`trino_core::lit::LinearLight::metal_shine`]), 0 to 1. Not written
+    /// at 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub metal_shine: f32,
 }
 
 /// The surroundings a [`LinearLightDef`]'s surfaces mirror.
@@ -637,6 +646,8 @@ impl Default for LinearLightDef {
             shadow_strength: 1.0,
             reflection: 0.0,
             surroundings: LinearSurroundingsDef::Ambient,
+            grazing: 0.0,
+            metal_shine: 0.0,
         }
     }
 }
@@ -680,6 +691,7 @@ impl LinearLightDef {
             diffuse: positive(self.diffuse),
             shadow_strength: positive(self.shadow_strength).min(1.0),
             reflection: lit::Reflection::OFF,
+            metal_shine: positive(self.metal_shine).min(1.0),
         };
         let strength = positive(self.reflection);
         if strength > 0.0 {
@@ -700,9 +712,11 @@ impl LinearLightDef {
                         horizon: rgb(horizon) * k,
                         ground: rgb(ground) * k,
                         strength,
+                        grazing: 0.0,
                     }
                 }
             };
+            out.reflection.grazing = positive(self.grazing).min(1.0);
         }
         out
     }

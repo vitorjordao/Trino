@@ -13,6 +13,9 @@
 // (ADR 0069) and `false` in the others', whose compiled code is then what it
 // was without the reflection: even skipped at run time, the term made a
 // driver round one pixel in 300,000 another way.
+//
+// MEASURED (ADR 0083) is the same switch for `Reflection::grazing` and
+// `LinearLight::metal_shine`: `true` only in a frame that asks for one.
 
 struct LinLight {
     pos_radius: vec4<f32>,
@@ -43,6 +46,7 @@ struct LinSet {
     // the strength, at most 1 (0: off).
     sh: array<vec4<f32>, 9>,
     up: vec4<f32>,
+    // w: `grazing` and `metal_shine` (linear.rs, `measured`).
     down: vec4<f32>,
     lights: array<LinLight, 8>,
 };
@@ -119,9 +123,16 @@ fn lin_ambient(s: u32, n: vec3<f32>) -> vec3<f32> {
     return max(a, vec3<f32>(0.0));
 }
 
+// `Reflection::grazing` and `LinearLight::metal_shine`, 12 bits each.
+fn lin_measured(s: u32) -> vec2<f32> {
+    let bits = u32(lin_sets.sets[s].down.w + 0.5);
+    return vec2<f32>(f32(bits & 4095u), f32(bits >> 12u)) / 4095.0;
+}
+
 // `Reflection::mirrored`: the surroundings a surface of roughness `r` (1 −
-// gloss) mirrors, `f0` of them head-on. The formulas are `Lobe`'s.
-fn lin_mirror(s: u32, n: vec3<f32>, v: vec3<f32>, r: f32, f0: vec3<f32>) -> vec3<f32> {
+// gloss) mirrors, `f0` of them head-on. The formulas are `Lobe`'s and
+// `grazing_share`'s.
+fn lin_mirror(s: u32, n: vec3<f32>, v: vec3<f32>, r: f32, f0: vec3<f32>, metal: f32) -> vec3<f32> {
     let l = &lin_sets.sets[s];
     let nv = clamp(dot(n, v), 0.0, 1.0);
     let a = r * r;
@@ -138,7 +149,14 @@ fn lin_mirror(s: u32, n: vec3<f32>, v: vec3<f32>, r: f32, f0: vec3<f32>) -> vec3
     let light = vec3<f32>((*l).sh[0].w, (*l).sh[1].w, (*l).sh[2].w)
         + vec3<f32>((*l).sh[3].w, (*l).sh[4].w, (*l).sh[5].w) * ((wide + y) * 0.5)
         + vec3<f32>((*l).sh[6].w, (*l).sh[7].w, (*l).sh[8].w) * ((wide - y) * 0.5);
-    return max(light * (f0 * (whole - bias) + bias), vec3<f32>(0.0));
+    var share = f0 * (whole - bias) + bias;
+    if MEASURED {
+        let edge = min(2.0 - r - 0.96 * (1.0 - metal), 1.0);
+        let x = (1.0 - nv) * (1.0 - nv);
+        let law = (f0 + (edge - f0) * (x * x)) / (1.0 + a * a);
+        share += (law - share) * lin_measured(s).x;
+    }
+    return max(light * share, vec3<f32>(0.0));
 }
 
 // `ShadowLookup::visibility`: how much of the sun reaches the point.
@@ -270,10 +288,15 @@ fn linear_color(in: LinOut) -> vec4<f32> {
             shine += c * specular(nh, dir, v, gloss);
         }
     }
+    // `highlight_color`.
+    var own = albedo;
+    if MEASURED {
+        own *= 1.0 + 24.0 * lin_measured(s).y;
+    }
     var rgb = albedo * diffuse * ((*l).misc.z * (1.0 - 0.4 * wet))
-        + shine * (1.0 + (albedo - 1.0) * metal) + emissive;
+        + shine * (1.0 + (own - 1.0) * metal) + emissive;
     if MIRRORS && (*l).up.w > 0.0 {
-        rgb += lin_mirror(s, nh, v, 1.0 - gloss, vec3<f32>(0.04) + (albedo - 0.04) * metal);
+        rgb += lin_mirror(s, nh, v, 1.0 - gloss, vec3<f32>(0.04) + (albedo - 0.04) * metal, metal);
         // A metal's share of the ambient stood in for it.
         rgb -= albedo * lin_ambient(s, n) * (metal * (*l).up.w * (*l).misc.z * (1.0 - 0.4 * wet));
     }

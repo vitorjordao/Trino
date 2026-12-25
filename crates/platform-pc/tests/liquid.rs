@@ -610,6 +610,7 @@ fn cases() -> Vec<Case> {
                     horizon: Vec3::new(0.9, 0.7, 0.4),
                     ground: Vec3::new(0.1, 0.05, 0.0),
                     strength: 1.0,
+                    grazing: 0.0,
                 },
                 ..LINEAR
             }),

@@ -1188,6 +1188,7 @@ fn a_translucent_metal_keeps_its_reflection() {
             horizon: Vec3::new(0.9, 0.7, 0.5),
             ground: Vec3::new(0.1, 0.05, 0.02),
             strength: 1.0,
+            grazing: 0.0,
         },
         ..LinearLight::DEFAULT
     };
@@ -1195,8 +1196,17 @@ fn a_translucent_metal_keeps_its_reflection() {
         reflection: Reflection::OFF,
         ..mirror
     };
+    // Issue #247's terms are a third set of twins.
+    let measured = LinearLight {
+        reflection: Reflection {
+            grazing: 1.0,
+            ..mirror.reflection
+        },
+        metal_shine: 1.0,
+        ..mirror
+    };
     let metal = ModelParams {
-        gloss: 220,
+        gloss: 100,
         metal: 255,
         tint: Color::rgba(255, 255, 255, 254),
         ..ModelParams::DEFAULT
@@ -1213,7 +1223,7 @@ fn a_translucent_metal_keeps_its_reflection() {
         normal: m.transform_dir(Vec3::new(0.0, 0.0, -1.0)).normalized(),
         albedo: lit::linear(Color::rgb(90, 140, 70)),
         emissive: Vec3::ZERO,
-        gloss: 220.0 / 255.0,
+        gloss: 100.0 / 255.0,
         metal: 1.0,
     };
     let shade = |l: &LinearLight| {
@@ -1228,6 +1238,8 @@ fn a_translucent_metal_keeps_its_reflection() {
         [c.r, c.g, c.b]
     };
     let (shiny, flat) = (shade(&mirror), shade(&dull));
+    let own = shade(&measured);
+    assert!(own[2].abs_diff(shiny[2]) > 5, "{own:?} against {shiny:?}");
     assert!(
         shiny[2].abs_diff(flat[2]) > 20,
         "{shiny:?} against {flat:?}"
@@ -1236,7 +1248,12 @@ fn a_translucent_metal_keeps_its_reflection() {
         set_way(&mut f.r, w);
         for blend in [Some(LinearBlend::ALL), None] {
             // On, off and on: neither set of twins stands in for the other.
-            for (light, want) in [(&mirror, shiny), (&dull, flat), (&mirror, shiny)] {
+            for (light, want) in [
+                (&mirror, shiny),
+                (&dull, flat),
+                (&measured, own),
+                (&mirror, shiny),
+            ] {
                 let buf = frame(&mut f, blend, |r| {
                     r.set_post(w.post.then_some(&PostSettings::DEFAULT));
                     r.set_camera(&camera(H as f32));

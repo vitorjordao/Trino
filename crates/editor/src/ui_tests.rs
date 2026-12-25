@@ -3254,6 +3254,14 @@ fn linear_light_panel_lights_the_view_and_saves() {
     let red = |p: &[u8]| p.iter().step_by(4).map(|v| *v as u64).sum::<u64>();
     let mirrored = h.state().scene_view.pixels();
     assert!(red(&mirrored) > red(&plain), "the view mirrors it");
+    // The measured rim is there while something is mirrored (ADR 0083).
+    let shown = |h: &Harness<'_, _>, name| h.query_all_by_label(name).count();
+    assert_eq!(shown(&h, "Linear reflection rim"), 1);
+    let env = &mut h.state_mut().doc.scene.environment;
+    env.linear_light.as_mut().unwrap().reflection = 0.0;
+    h.run_steps(4);
+    assert_eq!(shown(&h, "Linear reflection rim"), 0);
+    assert_eq!(shown(&h, "Linear metal shine"), 1);
 }
 
 /// Scene settings › Linear Light › the three blends: each checkbox is its

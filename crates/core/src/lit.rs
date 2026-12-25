@@ -27,7 +27,7 @@ use crate::math::{Color, Vec3};
 use crate::math3d::{Mat34, sqrt};
 use crate::post::{decode, encode, pow};
 pub use crate::reflection::Reflection;
-use crate::reflection::head_on;
+use crate::reflection::{DIELECTRIC_F0, head_on};
 use crate::render3d::{Fog, Light};
 use crate::surface::EmissiveStrength;
 
@@ -330,6 +330,12 @@ pub struct LinearLight {
     pub shadow_strength: f32,
     /// What the surfaces mirror of their surroundings. Off by default.
     pub reflection: Reflection,
+    /// How far a metal's highlights go from the strength of anything else's
+    /// (0, the default) to the metal's own (1): its head-on reflectance
+    /// over the 4 % of a dielectric, 25 times a white one's
+    /// ([`highlight_color`]). A surface of `metal` 0 never changes (issue
+    /// #247, ADR 0083).
+    pub metal_shine: f32,
 }
 
 impl LinearLight {
@@ -341,6 +347,7 @@ impl LinearLight {
         diffuse: 1.0,
         shadow_strength: 1.0,
         reflection: Reflection::OFF,
+        metal_shine: 0.0,
     };
 
     /// `light`'s own colors decoded to linear light: the ambient color
@@ -391,6 +398,7 @@ impl LinearLight {
             diffuse: f(self.diffuse),
             shadow_strength: f(self.shadow_strength),
             reflection: self.reflection.finite(),
+            metal_shine: f(self.metal_shine).clamp(0.0, 1.0),
         }
     }
 }
@@ -495,7 +503,7 @@ pub fn shade_linear(s: &LinearSurface, scene: &LinearScene, visible: f32) -> Vec
             shine += c * specular(n, dir, v, gloss);
         }
     }
-    let color = Vec3::ONE + (s.albedo - Vec3::ONE) * s.metal;
+    let color = highlight_color(s.albedo, s.metal, l.metal_shine);
     let lit =
         mul(s.albedo, diffuse) * (l.diffuse * (1.0 - 0.4 * wet)) + mul(shine, color) + s.emissive;
     if !l.reflection.is_on() {
@@ -503,7 +511,15 @@ pub fn shade_linear(s: &LinearSurface, scene: &LinearScene, visible: f32) -> Vec
     }
     lit + l
         .reflection
-        .mirrored(n, v, gloss, head_on(s.albedo, s.metal))
+        .mirrored(n, v, gloss, head_on(s.albedo, s.metal), s.metal)
+}
+
+/// What the highlights of a surface are multiplied by: white, toward its
+/// albedo as it is a metal, times what [`LinearLight::metal_shine`] gives.
+/// At a `shine` of 1 that is [`head_on`] over [`DIELECTRIC_F0`].
+pub fn highlight_color(albedo: Vec3, metal: f32, shine: f32) -> Vec3 {
+    let k = 1.0 + (1.0 / DIELECTRIC_F0 - 1.0) * shine;
+    Vec3::ONE + (albedo * k - Vec3::ONE) * metal
 }
 
 /// `c` under `fog` at view depth `z`, mixed in linear light.

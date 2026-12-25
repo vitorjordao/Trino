@@ -6627,7 +6627,7 @@ impl PcRenderer {
                 },
                 if ms { self.msaa } else { 1 },
                 hdr,
-                self.linear_sets.mirrors(),
+                self.linear_sets.terms(),
             );
             self.times.upload_bytes += gpu.encode(
                 &self.device,
@@ -7166,7 +7166,7 @@ impl PcRenderer {
                 route,
                 mesh: source.as_ref(),
                 linear: self.linear_gpu.as_ref().filter(|_| lit),
-                mirrors: self.linear_sets.mirrors(),
+                terms: self.linear_sets.terms(),
                 shadows: shadows && hdr,
             },
         );
@@ -7389,11 +7389,11 @@ impl PcRenderer {
                 &self.fade_pipelines[1],
             ],
         };
-        let mirrors = self.linear_sets.mirrors();
+        let terms = self.linear_sets.terms();
         let linear = self.linear_gpu.as_ref().and_then(|g| {
             let pipes = match twins {
-                Some(t) => t.linear[mirrors as usize].as_ref()?,
-                None => g.pipes(mirrors, hdr, ms.is_some())?,
+                Some(t) => t.linear[terms as usize].as_ref()?,
+                None => g.pipes(terms, hdr, ms.is_some())?,
             };
             Some((pipes, &g.bg))
         });
@@ -10406,8 +10406,14 @@ mod webgl2_tests {
                 "shaders_tnl water",
                 blend::twin(&depth_as_float(gpu_tnl::MESH_WATER_WGSL)),
             ),
-            ("linear light", blend::twin(&linear::tri_wgsl(true, true))),
-            ("linear light mesh", blend::twin(&linear::mesh_wgsl(true))),
+            (
+                "linear light",
+                blend::twin(&linear::tri_wgsl(true, linear::Terms::Measured)),
+            ),
+            (
+                "linear light mesh",
+                blend::twin(&linear::mesh_wgsl(linear::Terms::Measured)),
+            ),
             ("copies", blend::copy_wgsl(false)),
             ("occlusion", ao::over_wgsl(false, true)),
             ("atmosphere", atmosphere::over_wgsl(false, true)),

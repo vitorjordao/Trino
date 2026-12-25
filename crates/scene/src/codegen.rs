@@ -130,7 +130,7 @@ pub fn to_rust_graded(
     // PC and the Web run it; the consoles ignore it).
     let linear = match env.core_linear_light() {
         Some(l) => format!(
-            "Some(LinearLight {{\n    sun: {},\n    ambient: {},\n    falloff: LocalFalloff::{:?},\n    diffuse: {},\n    shadow_strength: {},\n{}}})",
+            "Some(LinearLight {{\n    sun: {},\n    ambient: {},\n    falloff: LocalFalloff::{:?},\n    diffuse: {},\n    shadow_strength: {},\n{}{}}})",
             vec3(l.sun),
             linear_ambient(&l.ambient),
             l.falloff,
@@ -139,13 +139,23 @@ pub fn to_rust_graded(
             // What the surfaces mirror, only when they do.
             match l.reflection {
                 m if m.is_on() => format!(
-                    "    reflection: trino_core::lit::Reflection {{\n        sky: {},\n        horizon: {},\n        ground: {},\n        strength: {},\n    }},\n",
+                    "    reflection: trino_core::lit::Reflection {{\n        sky: {},\n        horizon: {},\n        ground: {},\n        strength: {},\n        grazing: {},\n    }},\n",
                     vec3(m.sky),
                     vec3(m.horizon),
                     vec3(m.ground),
-                    f(m.strength)
+                    f(m.strength),
+                    f(m.grazing)
                 ),
-                _ => "    ..LinearLight::DEFAULT\n".into(),
+                _ => String::new(),
+            },
+            // Every field, or the rest at its default (clippy refuses a
+            // rest that is empty).
+            match (l.metal_shine, l.reflection.is_on()) {
+                (0.0, _) => "    ..LinearLight::DEFAULT\n".into(),
+                (s, true) => format!("    metal_shine: {},\n", f(s)),
+                (s, false) => {
+                    format!("    metal_shine: {},\n    ..LinearLight::DEFAULT\n", f(s))
+                }
             }
         ),
         None => "None".into(),

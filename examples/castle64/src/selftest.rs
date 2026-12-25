@@ -3766,6 +3766,7 @@ pub fn linear_light(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
         horizon: Vec3::new(0.7, 0.6, 0.5),
         ground: Vec3::new(0.1, 0.08, 0.05),
         strength: 1.0,
+        grazing: 1.0,
     };
     for (falloff, reflection, gloss, metal) in [
         (LocalFalloff::Smooth, Reflection::OFF, 0, 0),
@@ -3780,6 +3781,8 @@ pub fn linear_light(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
             },
             falloff,
             reflection,
+            // Read by the second frame's metal alone (ADR 0083).
+            metal_shine: 0.5,
             ..LinearLight::DEFAULT
         };
         renderer.begin_frame(Color::BLACK);

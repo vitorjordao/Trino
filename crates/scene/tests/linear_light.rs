@@ -177,6 +177,7 @@ fn a_reflection_is_asked_for_and_survives_a_save() {
         horizon: Vec3::new(0.0, 0.5, 0.0),
         ground: Vec3::new(0.0, 0.0, 0.5),
         strength: 0.5,
+        grazing: 0.0,
     };
     assert_eq!(
         s.environment.core_linear_light().unwrap().reflection,
@@ -191,6 +192,7 @@ fn a_reflection_is_asked_for_and_survives_a_save() {
         horizon: Vec3::new(0.0, 0.5, 0.0),
         ground: Vec3::new(0.0, 0.0, 0.5),
         strength: 0.5,
+        grazing: 0.0,
     },";
     assert!(code.contains(want), "{code}");
 
@@ -203,6 +205,7 @@ fn a_reflection_is_asked_for_and_survives_a_save() {
         horizon: Vec3::ONE * 3.0,
         ground: Vec3::new(3.0, 0.0, 0.0),
         strength: 1.0,
+        grazing: 0.0,
     };
     assert_eq!(s.environment.core_linear_light().unwrap().reflection, own);
     let again = Scene::from_ron(&s.to_ron()).expect("its own text parses");
@@ -223,4 +226,30 @@ fn a_reflection_is_asked_for_and_survives_a_save() {
             Reflection::OFF
         );
     }
+}
+
+/// The measured rim and the metals' own highlights (ADR 0083): unwritten
+/// unless asked for, held to 0..1, exported.
+#[test]
+fn the_measured_terms_are_asked_for_and_survive_a_save() {
+    let plain = scene("linear_light: Some((reflection: 1.0)),");
+    let text = plain.to_ron();
+    assert!(!text.contains("grazing") && !text.contains("metal_shine"));
+
+    let s = scene("linear_light: Some((reflection: 1.0, grazing: 0.75, metal_shine: 0.5)),");
+    let l = s.environment.core_linear_light().unwrap();
+    assert_eq!((l.reflection.grazing, l.metal_shine), (0.75, 0.5));
+    let again = Scene::from_ron(&s.to_ron()).expect("its own text parses");
+    assert_eq!(again.environment.linear_light, s.environment.linear_light);
+    let lib = trino_scene::Library::default();
+    let code = trino_scene::codegen::to_rust_for(&s, &lib, Target::Pc).0;
+    assert!(
+        code.contains("grazing: 0.75,") && code.contains("metal_shine: 0.5,"),
+        "{code}"
+    );
+
+    // The highlights don't need a reflection.
+    let s = scene("linear_light: Some((metal_shine: 9.0, grazing: 1.0)),");
+    let l = s.environment.core_linear_light().unwrap();
+    assert_eq!((l.metal_shine, l.reflection), (1.0, Reflection::OFF));
 }

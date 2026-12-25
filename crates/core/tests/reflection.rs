@@ -3,9 +3,11 @@
 //! microfacet integral itself.
 
 use trino_core::lit::{
-    Ambient, AmbientSh, LinearLight, LinearScene, LinearSurface, Reflection, shade_linear,
+    Ambient, AmbientSh, LinearLight, LinearScene, LinearSurface, Reflection, highlight_color,
+    shade_linear,
 };
-use trino_core::reflection::{BRIGHTEST, Lobe, head_on};
+use trino_core::post::encode;
+use trino_core::reflection::{BRIGHTEST, Lobe, grazing_share, head_on};
 use trino_core::{Color, LocalLight, Vec3};
 
 const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
@@ -16,6 +18,7 @@ const SKY: Reflection = Reflection {
     horizon: Vec3::new(0.0, 1.0, 0.0),
     ground: Vec3::new(0.0, 0.0, 1.0),
     strength: 1.0,
+    grazing: 0.0,
 };
 
 #[track_caller]
@@ -107,6 +110,7 @@ fn the_rest_mirror_at_grazing_angles() {
         horizon: v(1.0),
         ground: v(1.0),
         strength: 1.0,
+        grazing: 0.0,
     };
     let l = lit_by(white);
     let bare = lit_by(Reflection::OFF);
@@ -168,6 +172,7 @@ fn a_color_times_its_strength_never_overflows() {
         horizon: v(c),
         ground: v(c),
         strength,
+        grazing: 0.0,
     };
     let eye = Vec3::new(0.0, 0.0, -9.0);
     let metal = surface(Vec3::new(0.0, 0.6, -0.8), v(1.0), 0.8, 1.0);
@@ -211,6 +216,7 @@ fn how_much_light_a_white_surface_gives_back() {
         horizon: v(1.0),
         ground: v(1.0),
         strength: 1.0,
+        grazing: 0.0,
     };
     let back = |nv: f32, gloss: f32, metal: f32, diffuse: f32| {
         let linear = LinearLight {
@@ -390,11 +396,12 @@ fn the_formulas_hold_to_the_microfacet_integral() {
                         horizon: v(1.0),
                         ground: v(0.1),
                         strength: 1.0,
+                        grazing: 0.0,
                     };
                     // Turned so that `up` is y: its height over the normal
                     // (z) and the eye are all that counts.
                     let (n, eye) = facing(up, nv);
-                    let got = r.mirrored(n, eye, gloss as f32, v(f0 as f32)).x as f64;
+                    let got = r.mirrored(n, eye, gloss as f32, v(f0 as f32), 0.0).x as f64;
                     let e = (got - want).abs();
                     worst = worst.max(e);
                     // A sphere's picture has an area of nv under each angle.
@@ -450,4 +457,258 @@ fn a_lobe_keeps_to_its_bounds() {
     let gold = Vec3::new(1.0, 0.7, 0.3);
     assert_eq!(head_on(gold, 0.0), v(0.04));
     near(head_on(gold, 1.0), gold, 1e-6);
+}
+
+/// Issue #247's law, by hand: `(f0 + (edge − f0)(1 − n·v)⁴) / (1 + α²)`.
+#[test]
+fn the_grazing_share_is_the_measured_law() {
+    let near = |got: f32, want: f32| assert!((got - want).abs() < 1e-6, "{got}, not {want}");
+    // No metal, gloss 0.5: the edge closes on 0.04 + 0.5; at a cosine of 0.5
+    // it is 0.04 + 0.5/16 = 0.07125, over 1 + 0.25² = 1.0625.
+    near(grazing_share(0.04, 0.5, 0.5, 0.0), 0.07125 / 1.0625);
+    near(grazing_share(0.04, 0.0, 0.5, 0.0), 0.54 / 1.0625);
+    // Head-on nothing but the reflectance; polished, it closes on 1.
+    near(grazing_share(0.04, 1.0, 1.0, 0.0), 0.04);
+    near(grazing_share(0.04, 0.0, 1.0, 0.0), 1.0);
+    // Half a metal: 0.5 + 1 − 0.48 stops at 1.
+    near(grazing_share(0.3, 0.0, 0.5, 0.5), 1.0 / 1.0625);
+    // Matte: what is no metal has no rim, and half the lobe is lost.
+    near(grazing_share(0.04, 0.2, 0.0, 0.0), 0.02);
+    near(grazing_share(1.0, 0.7, 0.0, 1.0), 0.5);
+
+    // What `mirrored` makes of it under a light of 1 from everywhere, where
+    // no direction counts; halfway is the mean of the two shares.
+    let white = Reflection {
+        sky: v(1.0),
+        horizon: v(1.0),
+        ground: v(1.0),
+        strength: 1.0,
+        grazing: 1.0,
+    };
+    let eye = Vec3::new(0.8, 0.6, 0.0);
+    for (gloss, f0, metal) in [(0.12, 0.04, 0.0), (0.75, 0.04, 0.0), (0.45, 0.6, 0.6)] {
+        let at = |grazing| {
+            let r = Reflection { grazing, ..white };
+            r.mirrored(UP, eye, gloss, v(f0), metal).x
+        };
+        near(at(1.0), grazing_share(f0, 0.6, gloss, metal));
+        near(at(0.5), (at(0.0) + at(1.0)) * 0.5);
+        let l = Lobe::new(0.6, gloss);
+        near(at(0.0), f0 * l.scale + l.bias);
+    }
+}
+
+/// The spheres of issue #247, no lights, under ADR 0069's plain sky: the
+/// mean error in 1/255 of the display against the measured law times the sky
+/// blurred by the GGX distribution around the mirrored eye. The gaps the
+/// issue names close to about 1 for what is no metal.
+#[test]
+fn the_measured_law_closes_the_spheres() {
+    let sky = Reflection {
+        sky: Vec3::new(0.35, 0.55, 1.0),
+        horizon: Vec3::new(0.75, 0.8, 0.85),
+        ground: Vec3::new(0.12, 0.1, 0.08),
+        strength: 1.0,
+        grazing: 0.0,
+    };
+    for (gloss, albedo, metal, before, after) in [
+        (0.12, 0.05, 0.0, 3.7, 1.0),
+        (0.5, 0.05, 0.0, 4.5, 1.1),
+        (0.75, 0.05, 0.0, 3.2, 0.6),
+        (0.45, 0.5, 0.5, 7.7, 2.0),
+        (0.45, 0.75, 0.8, 7.7, 3.0),
+    ] {
+        let blurred = Blurred::new(&sky, gloss);
+        let f0 = head_on(v(albedo), metal);
+        let ambient = v(albedo * 0.96 * (1.0 - metal) * 0.3);
+        let error = |grazing: f32| {
+            let r = Reflection { grazing, ..sky };
+            let (mut sum, mut n) = (0.0, 0);
+            for tilt in [-0.1f32, 0.13, 0.4] {
+                let eye = Vec3::new(0.0, tilt.sin(), tilt.cos());
+                let up = Vec3::new(0.0, tilt.cos(), -tilt.sin());
+                for i in -9..=9 {
+                    for j in -9..=9 {
+                        let (x, y) = (i as f32 / 9.5, j as f32 / 9.5);
+                        if x * x + y * y >= 0.99 {
+                            continue;
+                        }
+                        let z = (1.0 - x * x - y * y).sqrt();
+                        let normal = Vec3::new(x, 0.0, 0.0) + up * y + eye * z;
+                        // The law, spelled out: not the engine's function.
+                        let edge = (gloss + 1.0 - 0.96 * (1.0 - metal)).min(1.0);
+                        let share = f0.x + (edge - f0.x) * (1.0 - z).powi(4);
+                        let want = blurred.at(2.0 * z * normal.y - eye.y) * share;
+                        let got = r.mirrored(normal, eye, gloss, f0, metal);
+                        let [a, b] = [want + ambient, got + ambient]
+                            .map(|c| [c.x, c.y, c.z].map(|c| encode(c.min(1.0)) * 255.0));
+                        for (a, b) in a.iter().zip(b) {
+                            sum += (a - b).abs();
+                            n += 1;
+                        }
+                    }
+                }
+            }
+            sum / n as f32
+        };
+        let (was, is) = (error(0.0), error(1.0));
+        println!("gloss {gloss}, albedo {albedo}, metal {metal}: {was:.2} -> {is:.2}");
+        assert!((was - before).abs() < 0.25, "{gloss}, {metal}: {was}");
+        assert!(is < after + 0.15, "{gloss}, {metal}: {is}");
+    }
+}
+
+/// A sky blurred by the GGX distribution of a gloss, the normal and the eye
+/// both along the mirrored direction (Karis 2013), times the share of that
+/// lobe that leaves the surface; by the direction's height.
+struct Blurred(Vec<Vec3>);
+
+impl Blurred {
+    fn new(sky: &Reflection, gloss: f32) -> Blurred {
+        let a = (1.0 - gloss) * (1.0 - gloss);
+        let light = |y: f32| {
+            sky.horizon
+                + (sky.sky - sky.horizon) * y.max(0.0)
+                + (sky.ground - sky.horizon) * (-y).max(0.0)
+        };
+        let at = |y: f32| {
+            let across = (1.0 - y * y).max(0.0).sqrt();
+            let (mut sum, mut weight, mut out) = (Vec3::ZERO, 0.0, 0);
+            let (rings, turns) = (64, 32);
+            for i in 0..rings {
+                let u = (i as f32 + 0.5) / rings as f32;
+                let c = ((1.0 - u) / (1.0 + (a * a - 1.0) * u)).sqrt();
+                let nl = 2.0 * c * c - 1.0;
+                if nl <= 0.0 {
+                    continue;
+                }
+                out += 1;
+                for j in 0..turns {
+                    let p = core::f32::consts::TAU * (j as f32 + 0.5) / turns as f32;
+                    let h = (1.0 - c * c).sqrt() * p.cos() * across + c * y;
+                    sum += light(2.0 * c * h - y) * nl;
+                    weight += nl;
+                }
+            }
+            // The share is counted here, and is 1 / (1 + α²).
+            let share = out as f32 / rings as f32;
+            assert!(
+                (share - 1.0 / (1.0 + a * a)).abs() < 0.01,
+                "{gloss}: {share}"
+            );
+            sum * (1.0 / (weight * (1.0 + a * a)))
+        };
+        Blurred((0..=200).map(|i| at(i as f32 / 100.0 - 1.0)).collect())
+    }
+
+    fn at(&self, y: f32) -> Vec3 {
+        let x = (y + 1.0).clamp(0.0, 2.0) * 100.0;
+        let i = (x as usize).min(199);
+        self.0[i] + (self.0[i + 1] - self.0[i]) * (x - i as f32)
+    }
+}
+
+/// A metal's highlight has the metal's own strength: by hand, and on a ball
+/// under a sun of 0.8 against the glTF specification's microfacet model.
+#[test]
+fn a_metals_highlight_takes_its_own_strength() {
+    // F0 over 0.04: 0.04 + (0.5 − 0.04)·0.6 = 0.316, 7.9 times over.
+    near(highlight_color(v(0.5), 0.6, 1.0), v(7.9), 1e-5);
+    near(highlight_color(v(1.0), 1.0, 1.0), v(25.0), 1e-5);
+    let gold = Vec3::new(1.0, 0.6, 0.2);
+    let own = head_on(gold, 0.7) * 25.0;
+    near(highlight_color(gold, 0.7, 1.0), own, 1e-5);
+    // Without the shine, the color ADR 0065 gives; halfway, the mean.
+    let old = v(1.0) + (gold - v(1.0)) * 0.7;
+    assert_eq!(highlight_color(gold, 0.7, 0.0), old);
+    near(highlight_color(gold, 0.7, 0.5), (own + old) * 0.5, 1e-5);
+    // What is no metal keeps its white highlight, to the bit.
+    assert_eq!(highlight_color(gold, 0.0, 1.0), v(1.0));
+
+    let to_sun = Vec3::new(0.4, 0.6, 0.69).normalized();
+    let eye = Vec3::new(0.0, 0.0, 1.0);
+    let h = (to_sun + eye).normalized();
+    for (gloss, metal, albedo, before, after) in [
+        (0.45f32, 0.6f32, 0.7f32, 17.7, 11.7),
+        (0.45, 1.0, 0.9, 47.7, 31.6),
+        (0.6, 0.6, 0.7, 10.5, 6.0),
+    ] {
+        let f0 = 0.04 + (albedo - 0.04) * metal;
+        let a2 = (1.0 - gloss).powi(4);
+        let error = |metal_shine| {
+            let linear = LinearLight {
+                sun: v(0.8),
+                ambient: Ambient::Flat(Vec3::ZERO),
+                diffuse: 0.96,
+                metal_shine,
+                ..LinearLight::DEFAULT
+            };
+            let scene = LinearScene {
+                linear: &linear,
+                sun_dir: to_sun * -1.0,
+                locals: &[],
+                wetness: 0.0,
+                eye: eye * 1e4,
+            };
+            let (mut sum, mut n) = (0.0, 0);
+            for i in -29..=29 {
+                for j in -29..=29 {
+                    let (x, y) = (i as f32 / 30.0, j as f32 / 30.0);
+                    if x * x + y * y >= 0.98 {
+                        continue;
+                    }
+                    let normal = Vec3::new(x, y, (1.0 - x * x - y * y).sqrt());
+                    let s = surface(normal, v(albedo), gloss, metal);
+                    let got = shade_linear(&s, &scene, 1.0).x;
+                    // Appendix B: D · V · F, a white surface facing the
+                    // light being 1 (no π).
+                    let (nl, nv) = (normal.dot(to_sun).max(0.0), normal.z);
+                    let nh = normal.dot(h).max(0.0);
+                    let d = a2 / (nh * nh * (a2 - 1.0) + 1.0).powi(2);
+                    let mask = |c: f32, o: f32| o * (c * c * (1.0 - a2) + a2).sqrt();
+                    let vis = 0.5 / (mask(nv, nl) + mask(nl, nv) + 1e-9);
+                    let f = f0 + (1.0 - f0) * (1.0 - eye.dot(h)).powi(5);
+                    let diffuse = albedo * (1.0 - metal) * 0.96;
+                    let want = 0.8 * nl * (diffuse + d * vis * f);
+                    let ends = [got, want].map(|c| encode((c + 0.05).min(1.0)) * 255.0);
+                    sum += (ends[0] - ends[1]).abs();
+                    n += 1;
+                }
+            }
+            sum / n as f32
+        };
+        let (was, is) = (error(0.0), error(1.0));
+        println!("gloss {gloss}, metal {metal}: {was:.1} -> {is:.1}");
+        assert!((was - before).abs() < 0.3, "{gloss}, {metal}: {was}");
+        assert!(is < after + 0.3, "{gloss}, {metal}: {is}");
+    }
+}
+
+/// Neither is on unless asked for, and bad numbers ask for nothing.
+#[test]
+fn the_measured_terms_are_off_by_default() {
+    assert_eq!(LinearLight::DEFAULT.metal_shine, 0.0);
+    assert_eq!(Reflection::OFF.grazing, 0.0);
+    assert_eq!(
+        Reflection::from_ambient(&Ambient::Flat(v(0.2))).grazing,
+        0.0
+    );
+    for (given, kept) in [
+        (f32::NAN, 0.0),
+        (f32::INFINITY, 0.0),
+        (-2.0, 0.0),
+        (0.25, 0.25),
+        (7.0, 1.0),
+    ] {
+        let l = LinearLight {
+            metal_shine: given,
+            reflection: Reflection {
+                grazing: given,
+                ..SKY
+            },
+            ..LinearLight::DEFAULT
+        }
+        .finite();
+        assert_eq!((l.metal_shine, l.reflection.grazing), (kept, kept));
+    }
 }

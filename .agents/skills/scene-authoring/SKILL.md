@@ -234,6 +234,9 @@ See `scenes/interior.scene.ron` for a working portal example.
   its ambient up: a scene of metals under a dark `surroundings` turns dark. Nothing hides the
   sky from a metal indoors: give such scenes darker colors. With it on, set
   `diffuse: 0.96`, or pale surfaces that are no metal give back more light than they get.
+- To match a picture made elsewhere (ADR 0083): `grazing: 1.0` (under a `reflection`) strengthens
+  the rim of faces seen edge-on, `metal_shine: 1.0` the highlights on metals; both are 0 by
+  default. Past a gloss of 0.8 a full `metal_shine` is too bright.
 - Codegen writes `LINEAR_LIGHT`; TSCN carries none.
 
 ### Post-processing and glow (issue #64, ADR 0033)

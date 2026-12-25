@@ -43,6 +43,11 @@ pub struct Reflection {
     /// metal's share of the ambient away, which stands in for the reflection
     /// it doesn't have.
     pub strength: f32,
+    /// How far the share of the light a surface mirrors goes from the
+    /// split sum of [`Lobe`] (0, the default) to [`grazing_share`] (1), a
+    /// stronger rim measured on a widely used renderer (issue #247, ADR
+    /// 0083). The direction and the blur stay the lobe's.
+    pub grazing: f32,
 }
 
 impl Reflection {
@@ -51,6 +56,7 @@ impl Reflection {
         horizon: Vec3::ZERO,
         ground: Vec3::ZERO,
         strength: 0.0,
+        grazing: 0.0,
     };
 
     /// The ambient's own colors, up, across and down, at full strength: a
@@ -69,6 +75,7 @@ impl Reflection {
                 * 0.25,
             ground: at(0.0, -1.0, 0.0),
             strength: 1.0,
+            grazing: 0.0,
         }
     }
 
@@ -99,6 +106,7 @@ impl Reflection {
             horizon: v3(self.horizon),
             ground: v3(self.ground),
             strength: self.strength,
+            grazing: f(self.grazing).clamp(0.0, 1.0),
         }
     }
 
@@ -110,8 +118,8 @@ impl Reflection {
 
     /// The light the surface of unit normal `n`, seen from the unit
     /// direction `v`, mirrors. `f0`: the color it mirrors head-on
-    /// ([`head_on`]).
-    pub fn mirrored(&self, n: Vec3, v: Vec3, gloss: f32, f0: Vec3) -> Vec3 {
+    /// ([`head_on`]) at this `metal`, which only `grazing` reads again.
+    pub fn mirrored(&self, n: Vec3, v: Vec3, gloss: f32, f0: Vec3, metal: f32) -> Vec3 {
         let nv = n.dot(v).clamp(0.0, 1.0);
         let l = Lobe::new(nv, gloss);
         // The heights of the normal and of the mirrored eye.
@@ -120,7 +128,13 @@ impl Reflection {
         let light = self.horizon
             + (self.sky - self.horizon) * ((wide + y) * 0.5)
             + (self.ground - self.horizon) * ((wide - y) * 0.5);
-        let k = |light: f32, f0: f32| (light * (f0 * l.scale + l.bias) * self.strength).max(0.0);
+        let k = |light: f32, f0: f32| {
+            let mut share = f0 * l.scale + l.bias;
+            if self.grazing > 0.0 {
+                share += (grazing_share(f0, nv, gloss, metal) - share) * self.grazing;
+            }
+            (light * share * self.strength).max(0.0)
+        };
         Vec3::new(k(light.x, f0.x), k(light.y, f0.y), k(light.z, f0.z))
     }
 }
@@ -136,6 +150,25 @@ impl Default for Reflection {
 pub fn head_on(albedo: Vec3, metal: f32) -> Vec3 {
     let d = Vec3::ONE * DIELECTRIC_F0;
     d + (albedo - d) * metal
+}
+
+/// The share of the light around it a surface mirrors under
+/// [`Reflection::grazing`]: `(f0 + (edge − f0)·(1 − n·v)⁴) / (1 + α²)`,
+/// where `edge = min(1, gloss + 1 − 0.96·(1 − metal))` and `α = (1 − gloss)²`.
+///
+/// The numerator is the law measured in issue #247 (for what is no metal:
+/// 4 % head-on and `gloss` more at the rim). `1 / (1 + α²)` is the part of a
+/// GGX lobe seen head-on that leaves the surface: the distribution's
+/// cumulative (Walter et al. 2007, equation 35) at the 45 degrees past which
+/// a facet throws the light back into it.
+pub fn grazing_share(f0: f32, nv: f32, gloss: f32, metal: f32) -> f32 {
+    let gloss = gloss.clamp(0.0, 1.0);
+    let edge = (gloss + 1.0 - (1.0 - DIELECTRIC_F0) * (1.0 - metal)).min(1.0);
+    let x = 1.0 - nv.clamp(0.0, 1.0);
+    let x2 = x * x;
+    let r = 1.0 - gloss;
+    let a = r * r;
+    (f0 + (edge - f0) * (x2 * x2)) / (1.0 + a * a)
 }
 
 /// The light a surface gathers toward the eye by reflection, summed up. Its

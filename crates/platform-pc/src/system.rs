@@ -383,6 +383,12 @@ impl PcPlatform {
         }
     }
 
+    /// A click or key press happened: re-arm a refused `Locked` request so the
+    /// next cursor sync retries acquiring the grab (issue #221).
+    pub fn on_cursor_user_gesture(&mut self) {
+        self.cursor.on_user_gesture();
+    }
+
     /// For [`Platform::has_touch_screen`]: a host says it each frame
     /// ([`PcInput::has_touch`]).
     pub fn set_touch_screen(&mut self, present: bool) {

@@ -93,6 +93,9 @@ fn apply_action<W: CursorWindow + ?Sized>(
 /// Apply any pending cursor actions from `platform` to `window` and keep
 /// `input`'s locked-motion mode (`DeviceEvent::MouseMotion`) synchronized.
 pub fn sync<W: CursorWindow + ?Sized>(platform: &mut PcPlatform, window: &W, input: &mut PcInput) {
+    if input.take_cursor_gesture() {
+        platform.on_cursor_user_gesture();
+    }
     // At most two iterations: `Acquire` -> `on_cursor_lock_result(true)` ->
     // `visible: false`.
     for _ in 0..4 {
@@ -254,6 +257,20 @@ mod tests {
             "cursor() must report Normal when OS refuses grab"
         );
         assert!(!input.is_cursor_locked());
+
+        // Without a new click, subsequent syncs do not spam set_locked.
+        let calls_before = w.calls.get();
+        w.allow_lock.set(true);
+        sync(&mut p, &w, &mut input);
+        assert_eq!(w.calls.get(), calls_before);
+        assert_eq!(p.cursor(), CursorMode::Normal);
+
+        // Next click retries the refused lock and succeeds (N5).
+        input.handle_mouse_button(winit::event::MouseButton::Left, true);
+        sync(&mut p, &w, &mut input);
+        assert!(!w.visible.get() && w.locked.get());
+        assert_eq!(p.cursor(), CursorMode::Locked);
+        assert!(input.is_cursor_locked());
     }
 
     #[test]

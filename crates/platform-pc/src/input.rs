@@ -628,13 +628,22 @@ pub struct PcInput {
     from_touch: bool,
     /// The window's size as last told ([`PcInput::window_resized`]).
     window_size: Option<(u32, u32)>,
-    /// Last pointer position in physical window pixels (for virtual-pointer
-    /// deltas while the cursor is locked, issue #221).
-    pointer_px: Option<(f64, f64)>,
+    /// Last real OS cursor position in physical window pixels (from
+    /// `WindowEvent::CursorMoved`, cleared on `CursorLeft`).
+    os_pointer_px: Option<(f64, f64)>,
+    /// Last real OS cursor position mapped to `(game pixel, screen)` so
+    /// unlocking immediately restores the real cursor position before the next
+    /// mouse move (issue #221).
+    os_pointer: Option<(Vec2, u8)>,
+    /// Virtual pointer position in physical window pixels while locked.
+    virtual_pointer_px: Option<(f64, f64)>,
     /// True while the host holds the cursor locked (`CursorMode::Locked`):
-    /// `CursorMoved` is ignored and `DeviceEvent::MouseMotion` drives the
-    /// virtual pointer in the same physical-pixel units without double-counting.
+    /// `CursorMoved` does not move the virtual pointer and
+    /// `DeviceEvent::MouseMotion` drives it without double-counting.
     cursor_locked: bool,
+    /// A click or key press happened since the last cursor sync (retries a
+    /// refused PC lock request on the next click, issue #221).
+    cursor_gesture: bool,
     /// The window said it lost the keyboard.
     unfocused: bool,
     /// The focus was lost and the game hasn't been told yet.
@@ -984,6 +993,7 @@ impl PcInput {
             }
         }
         if down {
+            self.cursor_gesture = true;
             if !self.held.contains(&code) {
                 self.held.push(code);
             }
@@ -1088,17 +1098,20 @@ impl PcInput {
                 ..
             } => self.handle_key(*code, *state == ElementState::Pressed),
             WindowEvent::CursorMoved { position, .. } => {
+                let mapped = pointer(position.x, position.y);
+                self.os_pointer_px = Some((position.x, position.y));
+                self.os_pointer = mapped;
                 if !self.cursor_locked {
-                    self.pointer_px = Some((position.x, position.y));
-                    match pointer(position.x, position.y) {
+                    match mapped {
                         Some((p, screen)) => self.handle_pointer_on(Some(p), screen),
                         None => self.handle_pointer(None),
                     }
                 }
             }
             WindowEvent::CursorLeft { .. } => {
+                self.os_pointer_px = None;
+                self.os_pointer = None;
                 if !self.cursor_locked {
-                    self.pointer_px = None;
                     self.handle_pointer(None);
                 }
             }
@@ -1115,7 +1128,7 @@ impl PcInput {
                 self.unfocused = !focused;
                 if !focused {
                     self.focus_lost = true;
-                    self.cursor_locked = false;
+                    self.set_cursor_locked(false);
                     self.release_all();
                 }
                 return false;
@@ -1218,17 +1231,41 @@ impl PcInput {
     }
 
     /// Whether the host currently holds the cursor locked (`CursorMode::Locked`,
-    /// issue #221). While locked, `CursorMoved` is ignored and
-    /// [`handle_mouse_motion`](Self::handle_mouse_motion) drives the virtual
-    /// pointer in the same physical-pixel units, preventing double-counting.
+    /// issue #221). Locking seeds the virtual pointer from the last OS cursor
+    /// position; unlocking immediately restores [`InputState::pointer`] to the
+    /// real OS cursor position so a click before moving hits the right spot.
     pub fn set_cursor_locked(&mut self, locked: bool) {
+        if self.cursor_locked == locked {
+            return;
+        }
         self.cursor_locked = locked;
+        if locked {
+            self.virtual_pointer_px = self.os_pointer_px;
+        } else {
+            self.virtual_pointer_px = None;
+            match self.os_pointer {
+                Some((p, screen)) => {
+                    self.state.pointer = Some(p);
+                    self.state.pointer_screen = screen;
+                }
+                None => {
+                    self.state.pointer = None;
+                    self.state.pointer_screen = 0;
+                }
+            }
+        }
     }
 
     /// Whether [`PcInput`] is currently reading `DeviceEvent::MouseMotion`
     /// instead of `WindowEvent::CursorMoved`.
     pub fn is_cursor_locked(&self) -> bool {
         self.cursor_locked
+    }
+
+    /// Did a click or key press happen since the last cursor sync (retries a
+    /// refused PC lock request on the next click, issue #221)?
+    pub fn take_cursor_gesture(&mut self) -> bool {
+        core::mem::take(&mut self.cursor_gesture)
     }
 
     /// Feed a winit `DeviceEvent::MouseMotion` delta while the cursor is
@@ -1252,18 +1289,24 @@ impl PcInput {
         let (x, y) = match self.window_size {
             Some((w, h)) if w > 0 && h > 0 => {
                 let (w, h) = (w as f64, h as f64);
-                let (px, py) = self.pointer_px.unwrap_or((w / 2.0, h / 2.0));
+                let (px, py) = self
+                    .virtual_pointer_px
+                    .or(self.os_pointer_px)
+                    .unwrap_or((w / 2.0, h / 2.0));
                 (
                     (px + dx).clamp(0.0, (w - 1.0).max(0.0)),
                     (py + dy).clamp(0.0, (h - 1.0).max(0.0)),
                 )
             }
             _ => {
-                let (px, py) = self.pointer_px.unwrap_or((0.0, 0.0));
+                let (px, py) = self
+                    .virtual_pointer_px
+                    .or(self.os_pointer_px)
+                    .unwrap_or((0.0, 0.0));
                 (px + dx, py + dy)
             }
         };
-        self.pointer_px = Some((x, y));
+        self.virtual_pointer_px = Some((x, y));
         match pointer(x, y) {
             Some((p, screen)) => self.handle_pointer_on(Some(p), screen),
             None => self.handle_pointer(None),
@@ -1296,6 +1339,9 @@ impl PcInput {
             _ => return,
         };
         self.from_touch = false;
+        if down {
+            self.cursor_gesture = true;
+        }
         self.state.set_pointer_button(b, down);
     }
 
@@ -1925,5 +1971,37 @@ mod tests {
         assert!(!input.handle_mouse_motion_in(10.0, 10.0, map));
         input.handle_window_event_in(&cursor_moved(200.0, 100.0), map, |_, _, _| None);
         assert_eq!(input.poll().pointer, Some(Vec2::new(100.0, 50.0)));
+    }
+
+    /// Issue #221 (N4a): unlocking restores `InputState::pointer` to the real
+    /// OS cursor position so an immediate click without moving the mouse hits
+    /// the right menu button instead of the virtual pointer's last edge.
+    #[test]
+    fn unlock_restores_real_os_pointer_position_before_next_move() {
+        let map = |x: f64, y: f64| Some((Vec2::new((x / 2.0) as f32, (y / 2.0) as f32), 0));
+        let cursor_moved = |x: f64, y: f64| WindowEvent::CursorMoved {
+            device_id: winit::event::DeviceId::dummy(),
+            position: winit::dpi::PhysicalPosition::new(x, y),
+        };
+
+        let mut input = PcInput::new();
+        input.window_resized(640, 480);
+
+        // Real OS cursor rests at (100, 80) -> (50, 40) game px.
+        input.handle_window_event_in(&cursor_moved(100.0, 80.0), map, |_, _, _| None);
+        assert_eq!(input.poll().pointer, Some(Vec2::new(50.0, 40.0)));
+
+        // Lock cursor and push virtual pointer to the right edge.
+        input.set_cursor_locked(true);
+        assert!(input.handle_mouse_motion_in(10_000.0, 10.0, map));
+        assert_eq!(input.poll().pointer, Some(Vec2::new(639.0 / 2.0, 45.0)));
+
+        // Unlock and click immediately without moving the mouse: pointer must
+        // be back at the real OS position (50, 40), not (639/2, 45).
+        input.set_cursor_locked(false);
+        input.handle_mouse_button(MouseButton::Left, true);
+        let s = input.poll();
+        assert_eq!(s.pointer, Some(Vec2::new(50.0, 40.0)));
+        assert!(s.pointer_down(PointerButton::Primary));
     }
 }

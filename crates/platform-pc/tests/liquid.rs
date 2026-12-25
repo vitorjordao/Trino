@@ -1487,16 +1487,16 @@ fn a_crest_is_drawn_and_lit_where_the_piece_at_rest_is_not() {
         shading: Shading::Gouraud,
         ..Case::new("crest", floor(WHITE), busy())
     };
-    // The time of a crest over the origin.
+    // The time of a crest over the piece.
     let l = case.liquid.quantized();
     let time = (0..400)
         .map(|i| i as f32 * 0.05)
         .max_by(|a, b| {
-            let h = |t: f32| l.swell(t).sample(0.0, 0.0).0;
+            let h = |t: f32| l.swell(t).sample(0.0, -3.2).0;
             h(*a).total_cmp(&h(*b))
         })
         .unwrap();
-    assert!(l.swell(time).sample(0.0, 0.0).0 > 1.8);
+    assert!(l.swell(time).sample(0.0, -3.2).0 > 1.8);
     // Down to 2.5 m: the crest is at 2.9, the sphere at rest ends at 1.6, and
     // at 2.3 with the waves' height shrunk as the piece is.
     let lamp = LocalLight::point(Vec3::new(0.0, 3.3, -3.2), Color::WHITE, 0.8);

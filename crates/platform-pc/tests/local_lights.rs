@@ -456,3 +456,152 @@ fn per_vertex_tiers_use_at_most_their_cap() {
     assert!(two == three);
     let _ = Vec2::ZERO;
 }
+
+/// Where box `k` of the lighting-state tests stands: 7 to a row.
+fn state_box(k: usize) -> Vec3 {
+    let (x, z) = ((k % 7) as f32, (k / 7) as f32);
+    Vec3::new(x * 1.0 - 3.0, 0.0, z * 0.9 - 2.6)
+}
+
+/// Box `k`'s own sun and lamp: no two boxes are lit alike.
+fn state_light(k: usize) -> (Light, LocalLight) {
+    let c = |n: usize| (60 + (k * n) % 190) as u8;
+    let sun = Light {
+        color: Color::rgb(c(83), c(47), c(131)),
+        ..NIGHT
+    };
+    let lamp = LocalLight::point(
+        state_box(k) + Vec3::new(0.0, 1.4, 0.0),
+        Color::rgb(c(131), c(83), c(47)),
+        2.0,
+    );
+    (sun, lamp)
+}
+
+/// The boxes `range`, each under its own state; `plain`: without what only
+/// the per-pixel tier has (the lamp, the gloss, the wetness).
+fn state_boxes(r: &mut PcRenderer, range: std::ops::Range<usize>, plain: bool, instanced: bool) {
+    r.set_camera(&CAMERA);
+    for k in range {
+        let (sun, lamp) = state_light(k);
+        r.set_light(&sun);
+        r.set_local_lights(if plain {
+            &[]
+        } else {
+            core::slice::from_ref(&lamp)
+        });
+        r.set_wetness(if plain { 0.0 } else { 0.3 });
+        let params = ModelParams {
+            gloss: if plain { 0 } else { 90 },
+            metal: 40,
+            ..ModelParams::DEFAULT
+        };
+        let m = Transform3 {
+            position: state_box(k),
+            scale: Vec3::new(0.6, 0.4, 0.6),
+            ..Default::default()
+        }
+        .matrix();
+        if instanced {
+            r.draw_model_instances(CRATE, &[trino_core::Instance::new(m)], &params);
+        } else {
+            r.draw_model_matrix(CRATE, &m, Material::VertexLit, &params);
+        }
+    }
+}
+
+fn state_top(r: &PcRenderer, img: &[u8], k: usize) -> [u8; 3] {
+    px(r, img, state_box(k) + Vec3::new(0.0, 0.4, 0.0))
+}
+
+/// The states a frame's light table holds (`lights.rs::MAX_SETS`).
+const LIGHT_STATES: usize = 29;
+
+/// Issue #235: from the ninth lighting state on, a box was lit by another
+/// box's lamp. Each keeps its own up to the table's size; past it a box is
+/// lit by its own `Light`, without its lamp, and counted.
+#[test]
+fn every_draw_keeps_its_own_lamp() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        for instanced in [false, true] {
+            // What each box looks like with the frame to itself.
+            let mut alone = |k: usize, plain: bool| {
+                r.begin_frame(Color::BLACK);
+                state_boxes(&mut r, k..k + 1, plain, instanced);
+                r.end_frame();
+                let img = r.read_offscreen();
+                state_top(&r, &img, k)
+            };
+            let n_max = LIGHT_STATES + 5;
+            let own: Vec<_> = (0..n_max).map(|k| alone(k, false)).collect();
+            let base: Vec<_> = (0..n_max).map(|k| alone(k, true)).collect();
+            assert!(own.iter().zip(&base).all(|(a, b)| a != b));
+            for n in [8, 9, 20, LIGHT_STATES, LIGHT_STATES + 1, n_max, 9] {
+                r.begin_frame(Color::BLACK);
+                state_boxes(&mut r, 0..n, false, instanced);
+                r.end_frame();
+                let img = r.read_offscreen();
+                let what = format!("{n} states, gpu {hw}, instanced {instanced}");
+                for k in 0..n {
+                    let want = if k < LIGHT_STATES { own[k] } else { base[k] };
+                    assert_eq!(state_top(&r, &img, k), want, "{what}: box {k}");
+                }
+                let refused = n.saturating_sub(LIGHT_STATES) as u32;
+                assert_eq!(r.frame_times().light_refused, refused, "{what}");
+            }
+        }
+    }
+}
+
+/// Draws the linear tier refuses (its 320 states taken) are lit by the base
+/// light with their own lamps, on both T&L paths (issue #235).
+#[test]
+fn draws_past_the_linear_states_keep_their_own_lamps() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    const LINEAR_STATES: usize = 320;
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        r.begin_frame(Color::BLACK);
+        state_boxes(&mut r, 0..12, false, false);
+        r.end_frame();
+        let img = r.read_offscreen();
+        let want: Vec<_> = (0..12).map(|k| state_top(&r, &img, k)).collect();
+
+        r.begin_frame(Color::BLACK);
+        r.set_camera(&CAMERA);
+        r.set_light(&NIGHT);
+        for i in 0..LINEAR_STATES {
+            let mut linear = trino_core::lit::LinearLight::from_light(&NIGHT);
+            linear.sun.x += i as f32 * 0.001;
+            r.set_linear_light(Some(&linear));
+            // Behind the boxes, out of the way.
+            let m = Transform3 {
+                position: Vec3::new(i as f32 * 0.02 - 3.0, 0.0, 9.0),
+                scale: Vec3::ONE * 0.1,
+                ..Default::default()
+            }
+            .matrix();
+            r.draw_model_matrix(CRATE, &m, Material::VertexLit, &ModelParams::DEFAULT);
+        }
+        // The tier is still on: every box asks for a state and gets none.
+        state_boxes(&mut r, 0..12, false, false);
+        r.end_frame();
+        let t = r.frame_times();
+        assert_eq!((t.linear_states, t.linear_refused), (320, 12), "gpu {hw}");
+        assert_eq!(t.light_refused, 0, "gpu {hw}");
+        let img = r.read_offscreen();
+        for (k, want) in want.iter().enumerate() {
+            assert_eq!(state_top(&r, &img, k), *want, "gpu {hw}: box {k}");
+        }
+    }
+}

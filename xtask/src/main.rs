@@ -56,6 +56,7 @@ mod ui_render;
 mod unity;
 mod unity_import;
 mod web;
+mod web_page;
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};

@@ -74,9 +74,13 @@ renderer, for what `trino_asset_pipeline`'s encoder already writes.
 ### 6. The consoles
 
 The trait's default answers `None`, and what the core adds (`Mesh::with_joints`, the bounds) is
-compiled out of a console build: the base N64 has under 7 KB to spare. The PC's console profiles
-answer `None` too. For the same reason the consoles' self-test has no step for it: the PC tests
-(`crates/platform-pc/tests/joint_poses.rs`) hold both T&L paths of the renderer the Web shares. The rigid path #179 asks for there is open, with its items 1 and 3.
+compiled out of a console build: the base N64 has under 7 KB to spare. Measured on the self-test
+ROM: the refusal is 64 bytes of `.text` (the N64 renderer's copy of the default, 16, and its vtable
+entry, 48) and the outline's pose 96, all outside the block of hot code the ROM keeps together for
+the I-cache, which stays at 16 296 of 16 384 bytes. The PC's console profiles answer `None` too. For
+the same reason the consoles' self-test has no step for it: the PC tests
+(`crates/platform-pc/tests/joint_poses.rs`) hold both T&L paths of the renderer the Web shares. The
+rigid path #179 asks for there is open, with its items 1 and 3.
 
 ## Cost
 

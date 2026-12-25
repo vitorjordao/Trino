@@ -18,9 +18,9 @@ use trino_core::lit::{
 use trino_core::math3d;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
-    Color, Cut, DEFAULT_LIGHT, DynVertex, DynamicMesh, Fog, Instance, LayersId, Liquid, LiquidFoam,
-    LiquidPlane, LiquidStreaks, LiquidSurface, LocalLight, Mat34, Material, ModelId, ModelParams,
-    Renderer, Shading, ShadowCast, ShadowSettings, SpriteId, Vec2, Vec3,
+    Color, Cut, DEFAULT_LIGHT, DrawFlags, DynVertex, DynamicMesh, Fog, Instance, LayersId, Liquid,
+    LiquidFoam, LiquidPlane, LiquidStreaks, LiquidSurface, LocalLight, Mat34, Material, ModelId,
+    ModelParams, Renderer, Shading, ShadowCast, ShadowSettings, SpriteId, Vec2, Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -635,6 +635,68 @@ fn painted_floor() -> Case {
                 ..busy()
             },
         )
+    }
+}
+
+/// The two texture flags of a draw on a liquid, which `scene check` speaks of:
+/// a decal is one (a puddle on its floor), and the mask repeats whatever the
+/// draw's wrap says.
+#[test]
+fn a_decal_lies_on_its_floor_and_a_clamped_draw_still_tiles_its_mask() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let case = painted_floor();
+    // The same plane, cut into other triangles: the depths of the two differ
+    // by their rounding alone.
+    let under = Piece {
+        o: Vec3::new(-7.3, 0.0, -5.1),
+        u: Vec3::new(16.1, 0.0, 1.7),
+        v: Vec3::new(-1.3, 0.0, 12.9),
+        paint: WHITE,
+    };
+    r.upload_mesh(ROOF, under.mesh(false));
+    // `first`: the liquid is drawn before the floor.
+    let mut draw = |hw: bool, flags: DrawFlags, floor: bool, first: bool| {
+        r.set_hw_tnl(hw);
+        case.begin(&mut r);
+        let p = ModelParams {
+            flags,
+            ..case.params(&mut r)
+        };
+        for liquid in [first, !first] {
+            if liquid {
+                r.draw_model_matrix(PIECE, &Mat34::IDENTITY, Material::VertexLit, &p);
+            } else if floor {
+                let p = ModelParams::DEFAULT;
+                r.draw_model_matrix(ROOF, &Mat34::IDENTITY, Material::VertexLit, &p);
+            }
+        }
+        r.end_frame();
+        r.read_offscreen()
+    };
+    // The middle of the piece, away from its border.
+    let middle = |img: &[u8]| -> Vec<[i32; 3]> {
+        (0..40 * 40)
+            .map(|i| px(img, 140 + i % 40, 70 + i / 40))
+            .collect()
+    };
+    for hw in [true, false] {
+        let alone = draw(hw, DrawFlags::NONE, false, true);
+        assert!(
+            draw(hw, DrawFlags::CLAMP, false, true) == alone,
+            "hw {hw}: a clamped draw"
+        );
+        let want = middle(&alone);
+        let lies = |img: Vec<u8>| middle(&img) == want;
+        for first in [true, false] {
+            let img = draw(hw, DrawFlags::DECAL, true, first);
+            assert!(lies(img), "hw {hw}, drawn first: {first}");
+        }
+        // Without the flag one order at least shows the floor.
+        let plain = [true, false].map(|first| lies(draw(hw, DrawFlags::NONE, true, first)));
+        assert_ne!(plain, [true, true], "hw {hw}: the floor is not in the way");
     }
 }
 

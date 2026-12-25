@@ -382,8 +382,13 @@ impl MaterialDef {
             if self.water.is_some() {
                 out.push("water and liquid on one material: it is drawn as the liquid".into());
             }
-            if self.texture.is_some() || self.detail.is_some() || !is_still(&self.uv_scroll) {
-                out.push("texture, detail and uv_scroll do nothing on a liquid".into());
+            // (A decal does: a puddle lies on its floor as any decal.)
+            if self.texture.is_some()
+                || self.detail.is_some()
+                || !is_still(&self.uv_scroll)
+                || !self.wrap.is_default()
+            {
+                out.push("texture, detail, uv_scroll and wrap do nothing on a liquid".into());
             }
         }
         let s = self.emissive_strength;

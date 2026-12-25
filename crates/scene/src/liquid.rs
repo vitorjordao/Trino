@@ -321,13 +321,28 @@ impl LiquidDef {
     pub fn problems(&self) -> Vec<String> {
         let mut out = Vec::new();
         if self.mask.is_empty() {
-            out.push("liquid without a mask: it draws its middle tone alone".into());
+            out.push("liquid without a mask: it is drawn plain, in its mean color".into());
         }
         for (name, v, (lo, hi)) in self.clone().values() {
             // (A NaN is in no range.)
             if !(lo..=hi).contains(v) {
                 out.push(format!("liquid {name} {v} is outside {lo}..={hi}"));
             }
+        }
+        // Where the vertices say "whole" (or "gone") the mask moves the border
+        // by half of `tear`'s sum at most, the body by its own sum less a half.
+        let (body, tear) = (self.body.0 + self.body.1, self.tear.0 + self.tear.1);
+        const PAST: f32 = 1e-4;
+        if self.painted && tear > 1.0 + PAST {
+            out.push(format!(
+                "liquid tear adds up to {tear}: past 1 the mask makes holes where the vertices \
+                 say whole and leaves bits where they say gone"
+            ));
+        } else if self.painted && self.tear.0 * 0.5 + (body - 0.5) * self.tear.1 > 0.5 + PAST {
+            out.push(format!(
+                "liquid body adds up to {body}: past 1 it takes `tear` with it, which leaves bits \
+                 where the vertices say gone"
+            ));
         }
         out
     }

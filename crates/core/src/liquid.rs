@@ -104,8 +104,11 @@ pub struct LiquidRead {
     /// Repeats along each axis, times the liquid's. Two reads at scales that
     /// are no simple ratio hide the mask's repetition.
     pub scale: Vec2,
-    /// Where the read's picture moves and how fast, times the liquid's
-    /// speed: (1, 0) runs toward +u at the liquid's speed.
+    /// How far the read's coordinates run, times the liquid's speed: (1, 0)
+    /// takes the picture toward +u. The coordinates run after they are
+    /// scaled, so on the piece the picture moves at `flow / scale` of the
+    /// liquid's speed, axis by axis: at a scale of 2, a flow of 2 keeps up
+    /// with it.
     pub flow: Vec2,
     /// Added to the coordinates, in repeats: keeps two reads from starting
     /// on the same texel.
@@ -229,7 +232,8 @@ pub struct Liquid {
     /// Repeats of the mask per unit of the plane (of texture coordinate, or
     /// of world).
     pub repeat: f32,
-    /// Units of the plane the liquid runs in a second.
+    /// Units of the plane the liquid runs in a second (each read at its own
+    /// [`flow`](LiquidRead::flow) over its scale).
     pub speed: f32,
     pub reads: [LiquidRead; LIQUID_READS],
     pub swirl: LiquidSwirl,
@@ -272,9 +276,15 @@ pub struct LiquidVertex {
     pub churn: f32,
     /// B: the speed, times the liquid's: byte 128 is 1, 255 almost 2.
     ///
-    /// Where it changes along a piece the picture shears, a little more every
-    /// second: keep the change for pieces that are not on the screen for
-    /// minutes, or put it in the texture coordinates, which stretch once.
+    /// Where it changes across a piece the picture shears, more every second
+    /// **from the zero of the clock** ([`crate::Renderer::set_water`]), not
+    /// from when the piece appears, and within seconds: along the current the
+    /// picture is `1 - speed · time · (change per unit)` of its scale, so 0.5
+    /// units a second that change by a quarter over 10 units stretch without
+    /// end at 80 s, then turn over and shrink. Use it with a clock that starts
+    /// again, or for one speed over a whole piece. A change along the current
+    /// can go in the texture coordinates instead, which stretch once; one from
+    /// side to side cannot (ADR 0073 §3).
     pub speed: f32,
     /// A: 1 where the piece is whole, 0 where it is gone.
     pub cut: f32,
@@ -809,7 +819,8 @@ impl LiquidSurface {
 
     /// `base` as this liquid on `r`: the liquid where the target draws it,
     /// [`flat`](Self::flat) where it does not. The rest of `base` (pose,
-    /// shading, gloss, shadow…) stays.
+    /// shading, gloss, shadow…) stays. For a model: an impostor reads no
+    /// liquid, so draw one with [`flat`](Self::flat).
     pub fn over(&self, r: &mut dyn Renderer, base: &ModelParams) -> ModelParams {
         let id = r.liquid(&self.liquid);
         if id.is_none() {

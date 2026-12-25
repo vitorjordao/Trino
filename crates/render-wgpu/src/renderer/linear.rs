@@ -8,6 +8,7 @@ use trino_core::lit::{LinearLight, LocalFalloff, ShadowLookup, lamp_intensity, l
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{Color, LightList, MAX_LOCAL_LIGHTS, Vec3};
 
+use super::blend::module;
 use super::lights::{GpuLight, SetKey};
 use super::{gpu_tnl, shadow_map};
 
@@ -428,23 +429,51 @@ impl LinearGpu {
         hdr: bool,
         mirrors: bool,
     ) {
-        let slot = &mut self.pipes[mirrors as usize][hdr as usize][(samples > 1) as usize];
-        if slot.is_some() {
+        let slot = [mirrors as usize, hdr as usize, (samples > 1) as usize];
+        if self.pipes[slot[0]][slot[1]][slot[2]].is_some() {
             return;
         }
         let webgl2 = self.webgl2;
-        let [tri_shader, mesh_shader] = self.shaders[mirrors as usize].get_or_insert_with(|| {
-            let module = |label, source: String| {
-                device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                    label: Some(label),
-                    source: wgpu::ShaderSource::Wgsl(source.into()),
-                })
-            };
-            [
-                module("linear_tri.wgsl", tri_wgsl(webgl2, mirrors)),
-                module("linear_mesh.wgsl", mesh_wgsl(mirrors)),
-            ]
-        });
+        let shaders = self.shaders[mirrors as usize]
+            .get_or_insert_with(|| {
+                [
+                    module(device, "linear_tri.wgsl", tri_wgsl(webgl2, mirrors)),
+                    module(device, "linear_mesh.wgsl", mesh_wgsl(mirrors)),
+                ]
+            })
+            .clone();
+        let built = self.build(device, &shaders, format, samples);
+        self.pipes[slot[0]][slot[1]][slot[2]] = Some(built);
+    }
+
+    /// The same pipelines returning linear color, for a target that blends
+    /// in linear light (`blend.rs`). `mirrors`: with the reflection's code
+    /// (`LinearSets::mirrors`), as [`ensure`](Self::ensure)'s.
+    pub(super) fn blend_pipes(
+        &self,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        samples: u32,
+        mirrors: bool,
+    ) -> LinearPipes {
+        let twin = |label, source: String| module(device, label, super::blend::twin(&source));
+        let shaders = [
+            twin(
+                "linear_tri.wgsl (linear blend)",
+                tri_wgsl(self.webgl2, mirrors),
+            ),
+            twin("linear_mesh.wgsl (linear blend)", mesh_wgsl(mirrors)),
+        ];
+        self.build(device, &shaders, format, samples)
+    }
+
+    fn build(
+        &self,
+        device: &wgpu::Device,
+        [tri_shader, mesh_shader]: &[wgpu::ShaderModule; 2],
+        format: wgpu::TextureFormat,
+        samples: u32,
+    ) -> LinearPipes {
         let tri = |write, blend| {
             super::lit_tri_pipeline(
                 device,
@@ -457,7 +486,7 @@ impl LinearGpu {
             )
         };
         let alpha = wgpu::BlendState::ALPHA_BLENDING;
-        *slot = Some(LinearPipes {
+        LinearPipes {
             tri: [
                 tri(true, alpha),
                 tri(false, alpha),
@@ -470,7 +499,7 @@ impl LinearGpu {
                 samples,
                 format,
             ),
-        });
+        }
     }
 
     /// Write the frame's sets and, with a map, draw its casters `verts`

@@ -31,6 +31,59 @@ use crate::reflection::head_on;
 use crate::render3d::{Fog, Light};
 use crate::surface::EmissiveStrength;
 
+/// Which of a frame's translucent draws blend in linear light
+/// ([`crate::Renderer::set_linear_blend`], issue #238, ADR 0068), where
+/// [`crate::Caps::linear_blend`] is true (the PC's native profile and the
+/// Web). All off by default: every draw then mixes the encoded values, as
+/// it always did.
+///
+/// The colors a game gives stay display colors; what changes is the sum.
+/// A white at half alpha over black shows 188, half the light, and not
+/// 128. [`over`], [`add`] and [`over_premultiplied`] are the reference.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub struct LinearBlend {
+    /// The 3D's: translucent and additive models, billboards, particles,
+    /// ribbons and water. Opaque draws and the engine's own effects
+    /// (shadows, occlusion, atmosphere, post) look the same either way.
+    ///
+    /// **With a post stack** ([`crate::Renderer::set_post`]) it puts the
+    /// whole picture of the 3D in linear light, at no copy: antialiased
+    /// edges then average light too, and 2D or text drawn before the
+    /// frame's last 3D draw is part of that picture whatever `ui` and
+    /// `text` say. **The last 3D draw is the last one in view**: one that
+    /// is culled doesn't count, so a panel drawn before it can change
+    /// between frames. For a steady HUD, draw it after all the 3D, or turn
+    /// the three on together.
+    ///
+    /// Asking for it anywhere on the screen, even around draws that turn
+    /// out to be out of view, is asking for the whole frame.
+    pub scene: bool,
+    /// The 2D layer: sprites, rectangles and free-form triangles.
+    pub ui: bool,
+    /// Text: its translucency and the antialiased edges of its glyphs.
+    pub text: bool,
+}
+
+impl LinearBlend {
+    /// Nothing: the frame as always.
+    pub const OFF: LinearBlend = LinearBlend {
+        scene: false,
+        ui: false,
+        text: false,
+    };
+    /// Every translucent draw.
+    pub const ALL: LinearBlend = LinearBlend {
+        scene: true,
+        ui: true,
+        text: true,
+    };
+
+    /// Does any draw blend in linear light?
+    pub fn is_on(self) -> bool {
+        self.scene || self.ui || self.text
+    }
+}
+
 /// How local lights fade with distance under a [`LinearLight`].
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum LocalFalloff {
@@ -594,6 +647,45 @@ pub fn emission(emissive: Color, strength: EmissiveStrength) -> Vec3 {
 pub fn display(l: Vec3) -> Color {
     let f = |v: f32| (encode(v.clamp(0.0, 1.0)) * 255.0 + 0.5) as u8;
     Color::rgb(f(l.x), f(l.y), f(l.z))
+}
+
+/// `src` over `dst` in linear light, by `src`'s straight alpha:
+/// `src·a + dst·(1 − a)` ([`crate::Blend::Alpha`] under [`LinearBlend`]).
+/// Alpha itself is a share, never encoded.
+pub fn over(dst: Color, src: Color) -> Color {
+    let a = src.a as f32 / 255.0;
+    display(linear(src) * a + linear(dst) * (1.0 - a))
+}
+
+/// `src` added to `dst` in linear light: `dst + src·a`
+/// ([`crate::Blend::Add`] under [`LinearBlend`]). It passes white only
+/// where the target does (the post stack's scene); a screen stops there.
+pub fn add(dst: Color, src: Color) -> Color {
+    let a = src.a as f32 / 255.0;
+    display(linear(dst) + linear(src) * a)
+}
+
+/// A premultiplied source over `dst` in linear light: `src + dst·(1 − a)`,
+/// where `src` is *linear light already times `a`*. The engine's colors
+/// and textures are straight, so no draw takes this form; it is what a
+/// premultiplied source has to mean for [`over`] to give the same picture,
+/// and what a black draw of alpha `a` followed by an additive one gives.
+/// An image whose **encoded** values were multiplied by alpha is another
+/// thing: divide them by alpha first ([`straight`]).
+pub fn over_premultiplied(dst: Color, src: Vec3, a: f32) -> Color {
+    display(src + linear(dst) * (1.0 - a.clamp(0.0, 1.0)))
+}
+
+/// The straight color of a texel whose encoded values were multiplied by
+/// its alpha (what most image tools call premultiplied): what to bake such
+/// a picture as. Transparent black where the alpha is 0.
+pub fn straight(encoded_premultiplied: Color) -> Color {
+    let Color { r, g, b, a } = encoded_premultiplied;
+    if a == 0 {
+        return Color::TRANSPARENT;
+    }
+    let f = |v: u8| ((v as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8;
+    Color::rgba(f(r), f(g), f(b), a)
 }
 
 fn mul(a: Vec3, b: Vec3) -> Vec3 {

@@ -23,6 +23,11 @@ pub(super) struct SceneTargets {
     /// The color's format: the picture's, or the post stack's HDR one.
     pub format: wgpu::TextureFormat,
     pub color_view: wgpu::TextureView,
+    /// Under the post stack's linear scene: what the full-screen effects
+    /// write while they read `color_view` ([`turn`](Self::turn)).
+    pub spare: Option<wgpu::TextureView>,
+    /// Frames since `spare` was used.
+    idle: u32,
     pub depth_tex: wgpu::Texture,
     pub depth_view: wgpu::TextureView,
     /// The upscale's bind group over `color_view` (built on first use).
@@ -30,11 +35,14 @@ pub(super) struct SceneTargets {
 }
 
 impl SceneTargets {
+    /// `views`: the backend shows a texture in another format (linear
+    /// blending sees the 8-bit color as sRGB, `blend.rs`).
     pub fn new(
         device: &wgpu::Device,
         extent: (u32, u32),
         size: (u32, u32),
         format: wgpu::TextureFormat,
+        views: bool,
     ) -> SceneTargets {
         let alloc = extent;
         let extent = wgpu::Extent3d {
@@ -42,16 +50,7 @@ impl SceneTargets {
             height: alloc.1,
             depth_or_array_layers: 1,
         };
-        let color_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("trino-scene-color"),
-            size: extent,
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
+        let color_view = color_target(device, alloc, format, views);
         let depth_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("trino-scene-depth"),
             size: extent,
@@ -70,12 +69,63 @@ impl SceneTargets {
             size,
             extent: alloc,
             format,
-            color_view: view(&color_tex),
+            color_view,
+            spare: None,
+            idle: 0,
             depth_view: view(&depth_tex),
             depth_tex,
             bind_group: None,
         }
     }
+
+    /// Swap the color with a second one of its size, for an effect that
+    /// computes each pixel from the color it covers: (what it reads, what
+    /// it writes and is the color from here on). The second one is made on
+    /// the first call and let go of by [`begin_frame`](Self::begin_frame).
+    pub fn turn(&mut self, device: &wgpu::Device) -> (wgpu::TextureView, wgpu::TextureView) {
+        let to = self
+            .spare
+            .take()
+            .unwrap_or_else(|| color_target(device, self.extent, self.format, false));
+        let from = std::mem::replace(&mut self.color_view, to.clone());
+        self.spare = Some(from.clone());
+        self.bind_group = None;
+        self.idle = 0;
+        (from, to)
+    }
+
+    /// A frame begins: let go of the second color no recent one used, as
+    /// linear blending does with its copy targets.
+    pub fn begin_frame(&mut self) {
+        self.idle = self.idle.saturating_add(1);
+        if self.idle > super::blend::TARGET_IDLE {
+            self.spare = None;
+        }
+    }
+}
+
+fn color_target(
+    device: &wgpu::Device,
+    extent: (u32, u32),
+    format: wgpu::TextureFormat,
+    views: bool,
+) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("trino-scene-color"),
+            size: wgpu::Extent3d {
+                width: extent.0,
+                height: extent.1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: super::blend::view_formats(views && format == OFFSCREEN_FORMAT),
+        })
+        .create_view(&wgpu::TextureViewDescriptor::default())
 }
 
 /// The upscale pipeline (built on the first scaled frame).

@@ -166,6 +166,10 @@ pub(super) struct MapPass {
     nearest: Option<wgpu::Sampler>,
     /// The composite's bind group over the map and the scene's depth.
     group: Option<wgpu::BindGroup>,
+    /// The depth's kind ([`wgsl`]), and the composite over a scene of
+    /// linear light, built with the first one.
+    kind: (bool, bool),
+    over: Option<super::blend::Over>,
 }
 
 const LIGHT_WGSL: &str = "
@@ -377,6 +381,35 @@ impl LightPass {
     }
 }
 
+/// `shadow_map.wgsl` for the scene depth it reads (ao.rs), then the map's
+/// type.
+pub(crate) fn wgsl(multisampled: bool, webgl2: bool) -> String {
+    let source = include_str!("shadow_map.wgsl");
+    let source = if multisampled {
+        source.replace("texture_depth_2d", "texture_depth_multisampled_2d")
+    } else if webgl2 {
+        super::depth_as_float(source)
+    } else {
+        source.to_string()
+    };
+    let source = if webgl2 {
+        map_read_as_float(&source)
+    } else {
+        source
+    };
+    source.replace("SHADOWMAP", "texture_depth_2d")
+}
+
+/// [`wgsl`] with the composite over a scene of linear light (`blend.rs`).
+pub(crate) fn over_wgsl(multisampled: bool, webgl2: bool) -> String {
+    let entry = (
+        "fs_shadow_map",
+        "fs_over_shadow_map",
+        super::blend::Sum::Alpha,
+    );
+    super::blend::over_wgsl(&wgsl(multisampled, webgl2), &[entry])
+}
+
 impl MapPass {
     /// `multisampled`: the scene depth it reads is the MSAA target's
     /// (each pixel's first sample).
@@ -396,26 +429,7 @@ impl MapPass {
             },
             count: None,
         };
-        // The composite: the scene depth's type per variant (ao.rs), then
-        // the map's.
-        let source = include_str!("shadow_map.wgsl");
-        let source = if multisampled {
-            source.replace("texture_depth_2d", "texture_depth_multisampled_2d")
-        } else if webgl2 {
-            super::depth_as_float(source)
-        } else {
-            source.to_string()
-        };
-        let source = if webgl2 {
-            map_read_as_float(&source)
-        } else {
-            source
-        };
-        let source = source.replace("SHADOWMAP", "texture_depth_2d");
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("trino-shadow-map"),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
-        });
+        let shader = super::blend::module(device, "trino-shadow-map", wgsl(multisampled, webgl2));
         let mut entries = vec![
             uniform(0),
             wgpu::BindGroupLayoutEntry {
@@ -523,6 +537,8 @@ impl MapPass {
             compare: compare_sampler(device),
             nearest: webgl2.then(|| super::nearest_sampler(device)),
             group: None,
+            kind: (multisampled, webgl2),
+            over: None,
         }
     }
 
@@ -533,8 +549,9 @@ impl MapPass {
     }
 
     /// Record the light pass over `verts` (world positions, three per
-    /// triangle) and the composite into `color` over `depth`. Returns the
-    /// bytes uploaded.
+    /// triangle) and the composite into `color` over `depth` (`under`: the
+    /// scene holds linear light; read there, `color` is written whole).
+    /// Returns the bytes uploaded.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn encode(
         &mut self,
@@ -544,6 +561,7 @@ impl MapPass {
         verts: &[[f32; 3]],
         depth: &wgpu::TextureView,
         color: &wgpu::TextureView,
+        under: Option<&wgpu::TextureView>,
         params: &MapUniform,
     ) -> u32 {
         let (mut uploaded, fresh) = self.light.encode(
@@ -600,7 +618,16 @@ impl MapPass {
         let p = params.bytes();
         queue.write_buffer(&self.params, 0, &p);
         uploaded += p.len() as u32;
-        {
+        if let Some(from) = under {
+            let over = self.over.get_or_insert_with(|| {
+                let source = over_wgsl(self.kind.0, self.kind.1);
+                let label = "trino-shadow-map (linear scene)";
+                let shader = super::blend::module(device, label, source);
+                super::blend::Over::new(device, &shader, "fs_over_shadow_map", &self.bgl)
+            });
+            let group = self.group.as_ref().expect("made above");
+            over.encode(device, encoder, group, (from, color), params.size);
+        } else {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("trino-shadow-map-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {

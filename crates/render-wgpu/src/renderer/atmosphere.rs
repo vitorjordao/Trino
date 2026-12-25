@@ -133,6 +133,28 @@ struct ShaftTargets {
     b: wgpu::TextureView,
 }
 
+/// `atmosphere.wgsl` for the depth it reads.
+pub(crate) fn wgsl(multisampled: bool, webgl2: bool) -> String {
+    let source = include_str!("atmosphere.wgsl");
+    if multisampled {
+        source.replace("texture_depth_2d", "texture_depth_multisampled_2d")
+    } else if webgl2 {
+        super::depth_as_float(source)
+    } else {
+        source.to_string()
+    }
+}
+
+/// [`wgsl`] with the composite over a scene of linear light (`blend.rs`).
+pub(crate) fn over_wgsl(multisampled: bool, webgl2: bool) -> String {
+    let entry = (
+        "fs_composite",
+        "fs_over_composite",
+        super::blend::Sum::Premultiplied,
+    );
+    super::blend::over_wgsl(&wgsl(multisampled, webgl2), &[entry])
+}
+
 pub(super) struct AtmosPass {
     bgl: wgpu::BindGroupLayout,
     /// WebGL2's nearest sampler for the depth (`super::depth_as_float`).
@@ -147,6 +169,10 @@ pub(super) struct AtmosPass {
     blank: wgpu::TextureView,
     shaft_format: wgpu::TextureFormat,
     targets: Option<ShaftTargets>,
+    /// The depth's kind ([`wgsl`]), and the composite over a scene of
+    /// linear light, built with the first one.
+    kind: (bool, bool),
+    over: Option<super::blend::Over>,
 }
 
 /// What [`AtmosPass::encode`] did.
@@ -166,18 +192,8 @@ impl AtmosPass {
         webgl2: bool,
         hdr: bool,
     ) -> AtmosPass {
-        let source = include_str!("atmosphere.wgsl");
-        let source = if multisampled {
-            source.replace("texture_depth_2d", "texture_depth_multisampled_2d")
-        } else if webgl2 {
-            super::depth_as_float(source)
-        } else {
-            source.to_string()
-        };
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("trino-atmosphere"),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
-        });
+        let kind = (multisampled, webgl2);
+        let shader = super::blend::module(device, "trino-atmosphere", wgsl(multisampled, webgl2));
         let mut entries = vec![
             wgpu::BindGroupLayoutEntry {
                 binding: 0,
@@ -318,6 +334,8 @@ impl AtmosPass {
             shaft_format,
             bgl,
             targets: None,
+            kind,
+            over: None,
         }
     }
 
@@ -398,7 +416,8 @@ impl AtmosPass {
     }
 
     /// Record the passes: the shafts (when `params.shafts > 0`) at their
-    /// reduced size, then the composite over `color`. `zone` marks where
+    /// reduced size, then the composite over `color` (`under`: the scene
+    /// holds linear light; read there, `color` is written whole). `zone` marks where
     /// each starts (the trace's GPU zones: `sun shafts`, `atmosphere`).
     #[allow(clippy::too_many_arguments)]
     pub(super) fn encode(
@@ -408,6 +427,7 @@ impl AtmosPass {
         encoder: &mut wgpu::CommandEncoder,
         depth: &wgpu::TextureView,
         color: &wgpu::TextureView,
+        under: Option<&wgpu::TextureView>,
         params: &AtmosUniform,
         mut zone: impl FnMut(&mut wgpu::CommandEncoder, &'static str),
     ) -> AtmosWork {
@@ -461,14 +481,24 @@ impl AtmosPass {
             self.group(device, depth, &self.blank)
         };
         zone(encoder, "atmosphere");
-        run(
-            encoder,
-            &self.composite,
-            &composite_bg,
-            color,
-            wgpu::LoadOp::Load,
-            params.size,
-        );
+        if let Some(from) = under {
+            let over = self.over.get_or_insert_with(|| {
+                let source = over_wgsl(self.kind.0, self.kind.1);
+                let label = "trino-atmosphere (linear scene)";
+                let shader = super::blend::module(device, label, source);
+                super::blend::Over::new(device, &shader, "fs_over_composite", &self.bgl)
+            });
+            over.encode(device, encoder, &composite_bg, (from, color), params.size);
+        } else {
+            run(
+                encoder,
+                &self.composite,
+                &composite_bg,
+                color,
+                wgpu::LoadOp::Load,
+                params.size,
+            );
+        }
         AtmosWork {
             upload: bytes.len() as u32,
             shafts,

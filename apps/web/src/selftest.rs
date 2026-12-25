@@ -38,7 +38,8 @@
 //!    castle64 hub — handed to the harness (`trino_frame`), which compares
 //!    them with `tests/golden/web/`. A read back of the `draw 2d` frame is
 //!    probed here, so the scissor and the triangles are checked in a
-//!    browser; so is one of the `liquid` frame, against the core.
+//!    browser; so are the `liquid` frame, against the core, and the
+//!    `linear blend` frame's, without a post stack and under one.
 //!
 //! `TRINO_TEST_PASS` or `TRINO_TEST_FAIL:<why>` ends the run.
 
@@ -52,6 +53,10 @@ const DT: f32 = 1.0 / 60.0;
 const DRAW_2D: &str = "draw 2d";
 /// Probed here too: the stylized liquids (ADR 0073).
 const LIQUID: &str = "liquid";
+/// Probed here too: the numbers worked out by hand (ADR 0068).
+const LINEAR_BLEND: &str = "linear blend";
+/// The same frame through the post stack, whose scene holds linear light.
+const LINEAR_BLEND_POST: &str = "linear blend under post";
 /// The golden frames' size (the Web profile's starting picture).
 pub const GOLDEN: (u32, u32) = (640, 480);
 /// Simulation time per animation frame for the long stages (ms).
@@ -713,6 +718,10 @@ impl Run {
                         self.failed = Some(e.into());
                     }
                     reads.push((LIQUID, Some(host.renderer.start_read_offscreen())));
+                    for (name, post) in [(LINEAR_BLEND, false), (LINEAR_BLEND_POST, true)] {
+                        castle64::selftest::linear_blend_frame(&mut host.renderer, post);
+                        reads.push((name, Some(host.renderer.start_read_offscreen())));
+                    }
                     host.renderer.set_internal_size(saved.0, saved.1);
                     host.renderer.set_msaa(msaa);
                     return Flow::Continue;
@@ -722,21 +731,29 @@ impl Run {
                         && let Some(px) = host.renderer.poll_read(r)
                     {
                         let (w, h) = r.size();
-                        if *name == DRAW_2D || *name == LIQUID {
-                            let read = |x: u32, y: u32| {
-                                let at = ((y * w + x) * 4) as usize;
-                                px.get(at..at + 4)
-                                    .map(|p| Color::rgba(p[0], p[1], p[2], p[3]))
-                            };
+                        let pixel = |x: u32, y: u32| {
+                            let at = ((y * w + x) * 4) as usize;
+                            px.get(at..at + 4)
+                                .map(|p| Color::rgba(p[0], p[1], p[2], p[3]))
+                        };
+                        if *name == LINEAR_BLEND || *name == LINEAR_BLEND_POST {
+                            match castle64::selftest::check_linear_blend(pixel) {
+                                Ok(true) => {
+                                    js::log(&format!("TRINO_STEP:{name} probed on a read back"))
+                                }
+                                Ok(false) => self.failed = Some(format!("{name}: no pixels")),
+                                Err(e) => self.failed = Some(format!("{name}: {e}")),
+                            }
+                        } else if *name == DRAW_2D || *name == LIQUID {
                             let caps = host.renderer.caps();
                             let checked = if *name == LIQUID {
-                                castle64::selftest::check_liquid(caps, (w, h), read)
+                                castle64::selftest::check_liquid(caps, (w, h), pixel)
                             } else {
-                                castle64::selftest::check_draw_2d(caps, (w, h), read)
+                                castle64::selftest::check_draw_2d(caps, (w, h), pixel)
                             };
                             match checked {
                                 Ok(true) => {
-                                    js::log(&format!("TRINO_STEP:{name} probed on a read back"));
+                                    js::log(&format!("TRINO_STEP:{name} probed on a read back"))
                                 }
                                 Ok(false) => self.failed = Some(format!("{name}: no pixels")),
                                 Err(e) => self.failed = Some(e.into()),

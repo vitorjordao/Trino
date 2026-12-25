@@ -225,6 +225,21 @@ impl Streaming {
         self.paused = false;
     }
 
+    /// Go to frame `frame`: what was scheduled is dropped and the next
+    /// chunk, decoded from there, starts at context time `when`.
+    fn seek(&mut self, frame: usize, when: f64) {
+        self.stop();
+        self.done = false;
+        // A refused seek reads from the top.
+        self.base = if self.dec.seek(frame) {
+            frame as u64
+        } else {
+            0
+        };
+        self.held_offset = 0;
+        self.next_start = when;
+    }
+
     fn seconds(&self, frames: usize) -> f64 {
         frames as f64 / self.dec.rate() as f64
     }
@@ -481,6 +496,22 @@ impl Playback {
         }
     }
 
+    /// Go to `seconds` of its sound (within it), playing on from clock time
+    /// `t`, or held there.
+    fn go_to(&mut self, ctx: Option<&AudioContext>, seconds: f64, t: f64) {
+        if let Play::Stream(s) = &mut self.play {
+            let frame = (seconds * s.dec.rate() as f64).round() as usize;
+            s.seek(frame, t);
+            return;
+        }
+        let held = self.paused;
+        self.pause(t);
+        self.offset = seconds;
+        if !held {
+            self.resume(ctx, t);
+        }
+    }
+
     /// Hold the track where it is at clock time `t`.
     fn pause(&mut self, t: f64) {
         if self.paused {
@@ -536,7 +567,8 @@ impl Playback {
             _ => {
                 self.since = Some(when);
                 if !self.looped {
-                    self.until = Some(now() + (self.length - self.offset).max(0.0));
+                    let left = (self.length - self.offset).max(0.0);
+                    self.until = Some(now() + left / self.rate as f64);
                 }
             }
         }
@@ -1297,9 +1329,14 @@ impl Start {
 }
 
 /// A new pitch on a playback: its source's rate, or a silent one's end.
-fn set_rate(p: &mut Playback, rate: f32) {
+fn set_rate(p: &mut Playback, rate: f32, clock: f64) {
     if matches!(p.play, Play::Stream(_)) || p.rate == rate {
         return;
+    }
+    // What it passed so far, it passed at the old rate.
+    if p.since.is_some_and(|s| s < clock) {
+        p.offset = p.position(clock);
+        p.since = Some(clock);
     }
     if let Play::Buffer { source, .. } = &p.play {
         source.playback_rate().set_value(rate);
@@ -1377,18 +1414,20 @@ impl Audio for WebAudio {
     }
 
     fn set_voice(&mut self, voice: VoiceId, params: &SoundParams) {
+        let clock = self.clock();
         if let Some(p) = self.voices.get_mut(&voice.0) {
             p.volume = params.volume;
             if let Some((gain, place)) = &p.nodes {
                 set_params(gain, place, params);
             }
-            set_rate(p, params.rate_in(&AudioFeatures::ALL));
+            set_rate(p, params.rate_in(&AudioFeatures::ALL), clock);
         }
     }
 
     fn set_voice_pitch(&mut self, voice: VoiceId, pitch: f32) {
+        let clock = self.clock();
         if let Some(p) = self.voices.get_mut(&voice.0) {
-            set_rate(p, AudioFeatures::ALL.clamp_pitch(pitch));
+            set_rate(p, AudioFeatures::ALL.clamp_pitch(pitch), clock);
         }
     }
 
@@ -1400,6 +1439,37 @@ impl Audio for WebAudio {
 
     fn voice_playing(&self, voice: VoiceId) -> bool {
         self.voices.get(&voice.0).is_some_and(|v| !v.ended())
+    }
+
+    fn voice_position(&self, voice: VoiceId) -> Option<f64> {
+        let t = self.clock();
+        let v = self.voices.get(&voice.0).filter(|v| !v.ended())?;
+        Some(v.position(t))
+    }
+
+    fn set_voice_position(&mut self, voice: VoiceId, seconds: f64) -> bool {
+        let t = self.clock();
+        let Some(v) = self.voices.get_mut(&voice.0).filter(|v| !v.ended()) else {
+            return false;
+        };
+        // NaN and before the start: the start.
+        let seconds = seconds.max(0.0);
+        if !v.looped && seconds >= v.length {
+            self.stop_voice(voice);
+            return true;
+        }
+        let at = if v.length > 0.0 {
+            seconds % v.length
+        } else {
+            0.0
+        };
+        v.go_to(self.ctx.as_ref(), at, t);
+        // A stream's first chunk now, not at the next frame.
+        let input = v.input().cloned();
+        if let (Some(ctx), Play::Stream(s), Some(input)) = (&self.ctx, &mut v.play, input) {
+            pump(ctx, &input, s, &mut self.counters);
+        }
+        true
     }
 
     fn play_stinger(&mut self, music: MusicId) {
@@ -1535,12 +1605,33 @@ impl Audio for WebAudio {
     }
 
     fn play_music_layers(&mut self, layers: &[MusicId], looped: bool) {
-        self.stop_music();
+        self.crossfade_music_layers(layers, looped, 0);
+    }
+
+    fn crossfade_music_layers(&mut self, layers: &[MusicId], looped: bool, fade_ms: u32) {
         let delay = if self.ctx.is_some() { START_DELAY } else { 0.0 };
         let when = self.clock() + delay;
+        let fade = fade_ms as f64 / 1000.0;
+        let mut faded = false;
+        if fade_ms == 0 {
+            self.stop_tracks();
+        }
+        for mut t in std::mem::take(&mut self.tracks) {
+            // A held track is silent already: it has nothing to fade.
+            if t.paused || t.ended() {
+                t.stop();
+            } else {
+                t.ramp(when, 0.0, fade);
+                self.leaving.push((t, when + fade));
+                faded = true;
+            }
+        }
         for (i, &id) in layers.iter().take(MAX_MUSIC_LAYERS).enumerate() {
-            let level = if i == 0 { 1.0 } else { 0.0 };
-            if let Some(t) = self.start_track(id, looped, i as u8, level, 0.0, Some(when)) {
+            let level = if i == 0 && !faded { 1.0 } else { 0.0 };
+            if let Some(mut t) = self.start_track(id, looped, i as u8, level, 0.0, Some(when)) {
+                if i == 0 && faded {
+                    t.ramp(when, 1.0, fade);
+                }
                 self.tracks.push(t);
             }
         }

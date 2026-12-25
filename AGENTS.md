@@ -746,6 +746,15 @@ since #122.
     `Place::Balance`, never a `StereoPannerNode` (its stereo rule adds a side into the other).
   - Tests: `crates/{platform-pc,asset-pipeline}/tests/audio_stereo.rs`,
     `crates/platform-pc/tests/audio_stereo_memory.rs`, the browsers' `stereo music` step.
+- **The output device comes back, voice positions, fading layers (2026-12-25, ADR 0075, GitHub
+  #269):**
+  - **PC device:** `audio/output.rs` holds it on a thread of its own and opens the default one again
+    when it is lost; nothing advances in between, and the mixer keeps its rate (`Feed` resamples the
+    mix for a device at another). `PcAudio::with_device(impl OutputDevice)` is the tests' seam.
+  - **`voice_position` / `set_voice_position`** (PC, Web; `AudioFeatures::voice_position`): `f64`
+    seconds of the sound.
+  - **`crossfade_music_layers(layers, looped, fade_ms)`** (PC, Web); `play_music_layers` cuts.
+  - Tests: `crates/platform-pc/tests/audio_device.rs`, the `audio control` step.
 - **Clock, rumble, remapping, images (2026-11-24, ADR 0045, Bongo-Kart #180, #182,
   #183):** new `Platform` methods with defaults (no `GAME_API_VERSION` bump).
   - **`unix_seconds()`:** PC `SystemTime` (`TRINO_UNIX_TIME` pins it), Web `Date.now()`
@@ -2313,6 +2322,9 @@ cargo test --workspace
   cutoff from its own outputs, but a low-pass that becomes a high-pass, or a filter going on or off,
   steps: the PC runs the old chain beside the new one and cross-fades 5 ms
   (`BusFilterState`, `retuning_a_filter_never_clicks`).
+- **A new `Audio` method also goes in `Captioned`** (`core/src/access/captions.rs`, ADR 0075): the
+  wrapper falls back to the trait's default without an error, so with captions on crossfades cut and
+  `pause_music` did nothing. `the_caption_wrapper_forwards_the_controls` lists them: add yours.
 - **`PcAudio::render` offline fills a stream's ring once per call:** one call for seconds
   of output drains the half-second ring and the rest is silence. Render device-sized
   buffers (256–1024 frames) in tests (`audio_music.rs::render`).

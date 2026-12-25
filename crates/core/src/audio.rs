@@ -827,7 +827,8 @@ pub struct AudioFeatures {
     pub music_pause: bool,
     /// [`Audio::music_position`] reports the track's time.
     pub music_position: bool,
-    /// [`Audio::crossfade_music`] fades (else it cuts to the new track).
+    /// [`Audio::crossfade_music`] and [`Audio::crossfade_music_layers`] fade
+    /// (else they cut to the new music).
     pub crossfade: bool,
     /// Tracks [`Audio::play_music_layers`] plays together (1: the first
     /// only).
@@ -844,6 +845,8 @@ pub struct AudioFeatures {
     pub bus_filter_high_pass: bool,
     /// [`Audio::pause_bus`] holds what plays on a bus where it is.
     pub bus_pause: bool,
+    /// [`Audio::voice_position`] and [`Audio::set_voice_position`].
+    pub voice_position: bool,
 }
 
 impl AudioFeatures {
@@ -860,6 +863,7 @@ impl AudioFeatures {
         bus_filter: false,
         bus_filter_high_pass: false,
         bus_pause: false,
+        voice_position: false,
     };
     /// The PC's and the Web's.
     pub const ALL: AudioFeatures = AudioFeatures {
@@ -875,6 +879,7 @@ impl AudioFeatures {
         bus_filter: true,
         bus_filter_high_pass: true,
         bus_pause: true,
+        voice_position: true,
     };
 
     /// `pitch` within what this backend plays (NaN plays at 1).
@@ -934,6 +939,24 @@ pub trait Audio {
     /// `stop_voice`)?
     fn voice_playing(&self, voice: VoiceId) -> bool {
         let _ = voice;
+        false
+    }
+
+    /// Seconds into the voice's sound: the sound's own time, so a voice at
+    /// pitch 2 passes two of them a second, and a loop starts again at 0.
+    /// `None` once it ended, and where [`AudioFeatures::voice_position`] is
+    /// false. `f64`: a sample is still a sample hours in.
+    fn voice_position(&self, voice: VoiceId) -> Option<f64> {
+        let _ = voice;
+        None
+    }
+
+    /// Go to `seconds` of the voice's sound (the nearest sample). A loop
+    /// wraps; a one-shot past its end is over. The sound jumps there: fade
+    /// the voice down first where that would click. False when the voice
+    /// isn't playing or the backend can't.
+    fn set_voice_position(&mut self, voice: VoiceId, seconds: f64) -> bool {
+        let _ = (voice, seconds);
         false
     }
 
@@ -1040,6 +1063,15 @@ pub trait Audio {
         if let Some(&first) = layers.first() {
             self.play_music(first, looped);
         }
+    }
+
+    /// [`Audio::play_music_layers`] without the cut: the set that plays fades
+    /// out over `fade_ms`, each layer from the gain it had, while the new
+    /// set's layer 0 fades in. With nothing playing (or the music paused)
+    /// layer 0 starts at full gain. The default cuts.
+    fn crossfade_music_layers(&mut self, layers: &[MusicId], looped: bool, fade_ms: u32) {
+        let _ = fade_ms;
+        self.play_music_layers(layers, looped);
     }
 
     /// Ramp layer `layer`'s gain (0..=1) over `fade_ms`.

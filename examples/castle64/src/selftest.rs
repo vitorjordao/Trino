@@ -3017,7 +3017,32 @@ fn features_read_back(
     if held != f.bus_pause || audio.bus_paused(Bus::Ui) {
         return Err("audio control: a feature doesn't read back as the backend says");
     }
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    voice_position_reads_back(audio)?;
     Ok(())
+}
+
+/// A voice sent to a position is there, to the sample (#269): on a held bus,
+/// so no time passes between the two calls.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn voice_position_reads_back(audio: &mut dyn trino_core::Audio) -> Result<(), &'static str> {
+    use trino_core::{Bus, SoundParams};
+    audio.pause_bus(Bus::Sfx);
+    let v = audio.play_voice(AUDIO_PITCH_SOUND, &SoundParams::DEFAULT.on(Bus::Sfx), false);
+    let ok = v.is_some_and(|v| {
+        let there = audio.set_voice_position(v, 0.1) && {
+            let at = audio.voice_position(v).unwrap_or(-1.0);
+            (at - 0.1).abs() <= 1.0 / 22_050.0
+        };
+        audio.stop_voice(v);
+        there && audio.voice_position(v).is_none()
+    });
+    audio.resume_bus(Bus::Sfx);
+    if ok {
+        Ok(())
+    } else {
+        Err("audio control: a voice isn't where it was sent")
+    }
 }
 
 /// A [`trino_core::VoicePool`] of two over the backend's voices, each a

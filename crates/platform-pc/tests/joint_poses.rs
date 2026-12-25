@@ -471,6 +471,18 @@ fn bad_poses_are_refused_and_draw_nothing() {
             p
         };
         let long: Vec<_> = good.iter().chain(&good).copied().collect();
+        // Every cell counts, not only where the joint is.
+        for (row, col) in (0..12).map(|k| (k / 4, k % 4)) {
+            for v in [f32::NAN, f32::NEG_INFINITY] {
+                let mut p = good.clone();
+                p[7].m[row][col] = v;
+                for b in [None, Some((Vec3::ZERO, Vec3::new(1.0, 2.0, 1.0)))] {
+                    let anim = r.push_joint_pose(WIDE, &p, b);
+                    assert_eq!(anim, None, "{v} in [{row}][{col}]");
+                }
+            }
+        }
+        assert_eq!(r.joint_matrices(), 0, "nothing kept");
         let box_of = |v: f32| Some((Vec3::ZERO, Vec3::new(1.0, v, 1.0)));
         let bad: [(ModelId, &[Mat34], _); 10] = [
             (WIDE, &good[..64], None),
@@ -559,6 +571,183 @@ fn an_answer_is_its_frames_and_its_models() {
     let narrow = curled(&r, WIDE, 0.0);
     assert!(r.push_joint_pose(WIDE, &narrow, None).is_some());
     end(&mut r);
+}
+
+/// Twenty enemies of one model is the usual case: last frame's answer names
+/// a slot where another of them sits now. It draws the rest pose, not that
+/// one's, whole, instanced and in its shadow, and is reported once; and the
+/// table holds one frame's matrices however many went by.
+#[test]
+fn a_kept_answer_never_draws_anothers_pose() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let rest = AnimRef::new(ClipId(0), 0.0);
+    for gpu_path in [true, false] {
+        r.set_hw_tnl(gpu_path);
+        begin(&mut r, true);
+        let old = curled(&r, WIDE, 0.0);
+        let old = r.push_joint_pose(WIDE, &old, None).unwrap();
+        end(&mut r);
+        let mut shot = |anim: Option<AnimRef>, instanced: bool| {
+            begin(&mut r, true);
+            let now = curled(&r, WIDE, 2.0);
+            let now = r.push_joint_pose(WIDE, &now, None).unwrap();
+            assert_eq!(r.joint_matrices(), 65, "this frame's alone");
+            let p = ModelParams {
+                anim: Some(anim.unwrap_or(now)),
+                shadow: ShadowCast::Mesh,
+                ..ModelParams::DEFAULT
+            };
+            if instanced {
+                r.draw_model_instances(WIDE, &[Instance::new(place(1))], &p);
+            } else {
+                r.draw_model_matrix(WIDE, &place(1), Material::VertexLit, &p);
+            }
+            (end(&mut r), r.joint_poses_refused())
+        };
+        for instanced in [false, true] {
+            let what = format!("instanced {instanced}, GPU {gpu_path}");
+            let (posed, before) = shot(None, instanced);
+            let (still, _) = shot(Some(rest), instanced);
+            assert_eq!(before, (!gpu_path || instanced) as usize, "{what}");
+            let (kept, said) = shot(Some(old), instanced);
+            assert!(kept == still, "{what}: not the rest pose");
+            assert!(far(&kept, &posed) > 0.01, "{what}: the other's pose");
+            assert_eq!(said, 1, "{what}: said once");
+        }
+    }
+}
+
+/// Every kind of shadow falls from the pose: joints moved 1.2 m cast what
+/// the same joints cast from a matrix moved 1.2 m, on the map, planar (a
+/// player's `Off`) and as a blob, on both paths.
+#[test]
+fn every_shadow_follows_the_pose() {
+    use trino_core::quality::{QualitySettings, ShadowSetting};
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    for (level, map) in [(ShadowSetting::High, true), (ShadowSetting::Off, false)] {
+        r.apply_quality(&QualitySettings {
+            shadows: level,
+            ..QualitySettings::HIGH
+        });
+        r.set_internal_size(480, 270);
+        for cast in [ShadowCast::Mesh, ShadowCast::Blob { radius: 0.5 }] {
+            for gpu_path in [true, false] {
+                r.set_hw_tnl(gpu_path);
+                let mut shot = |by_joints: bool, shadow: ShadowCast| {
+                    begin(&mut r, true);
+                    let mut pose = joints(&r, WIDE, &sway(0.3));
+                    if by_joints {
+                        for m in &mut pose {
+                            m.m[0][3] += 1.2;
+                        }
+                    }
+                    let p = ModelParams {
+                        anim: r.push_joint_pose(WIDE, &pose, None),
+                        shadow,
+                        ..ModelParams::DEFAULT
+                    };
+                    let x = if by_joints { -0.6 } else { 0.6 };
+                    r.draw_model_matrix(WIDE, &at(x, 0.0, 0.0, 0.0), Material::VertexLit, &p);
+                    (end(&mut r), r.stats().shadows)
+                };
+                let what = format!("map {map}, {cast:?}, GPU {gpu_path}");
+                let ((want, _), (got, s)) = (shot(false, cast), shot(true, cast));
+                let (bare, _) = shot(true, ShadowCast::None);
+                let kinds = (s.mapped > 0, s.planar > 0, s.blobs > 0);
+                let mesh = cast == ShadowCast::Mesh;
+                assert_eq!(kinds, (map && mesh, !map && mesh, !mesh), "{what}");
+                assert!(far(&bare, &got) > 0.001, "{what}: no shadow");
+                let (m, f) = (mean(&want, &got), far(&want, &got));
+                assert!(m <= 0.05 && f <= 0.0005, "{what}: mean {m}, far {f}");
+            }
+        }
+    }
+}
+
+/// The high-contrast ring is the body's, in its pose: from a clip and from
+/// the same joints the same picture, and around joints 1.5 m from where the
+/// model rests no ring is left standing there.
+#[test]
+fn the_outline_follows_the_pose() {
+    use trino_core::access::{Outline, draw_outlined};
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let yellow = Color::rgb(255, 230, 0);
+    let camera = Camera3 {
+        eye: Vec3::new(0.0, 1.5, -6.0),
+        target: Vec3::new(0.0, 1.5, 0.0),
+        fov_y: 1.0,
+        ..Camera3::DEFAULT
+    };
+    // (No floor: it would hide the ring under the feet.)
+    let shot =
+        |r: &mut PcRenderer, anim: fn(&mut PcRenderer, f32) -> AnimRef, x: f32, ringed: bool| {
+            r.begin_frame(Color::BLACK);
+            r.set_camera(&camera);
+            r.set_light(&DEFAULT_LIGHT);
+            let p = ModelParams {
+                anim: Some(anim(r, x)),
+                shading: Shading::Unlit,
+                tint: Color::rgb(0, 0, 255),
+                ..ModelParams::DEFAULT
+            };
+            let ring = Outline::new(yellow, Vec3::new(x, 1.5, 0.0), 1.7);
+            draw_outlined(
+                r,
+                &camera,
+                WIDE,
+                &Transform3::default(),
+                Material::VertexLit,
+                &p,
+                ringed.then_some(&ring),
+            );
+            end(r)
+        };
+    let clip = |_: &mut PcRenderer, _: f32| sway(0.35);
+    let given = |r: &mut PcRenderer, x: f32| {
+        let mut pose = joints(r, WIDE, &sway(0.35));
+        for m in &mut pose {
+            m.m[0][3] += x;
+        }
+        r.push_joint_pose(WIDE, &pose, None).unwrap()
+    };
+    for gpu_path in [true, false] {
+        r.set_hw_tnl(gpu_path);
+        assert!(shot(&mut r, clip, 0.0, true) == shot(&mut r, given, 0.0, true));
+        for x in [0.0, 1.5] {
+            let plain = shot(&mut r, given, x, false);
+            let ringed = shot(&mut r, given, x, true);
+            let body = |px: usize| plain[px * 4 + 2] > 20;
+            let ring: Vec<usize> = (0..480 * 270)
+                .filter(|&px| ringed[px * 4] > 200 && ringed[px * 4 + 2] < 60 && !body(px))
+                .collect();
+            assert!(ring.len() > 200, "x {x}: {} pixels of ring", ring.len());
+            // A ring: each of its pixels a few from the body.
+            let (w, h) = (480i32, 270i32);
+            let loose = ring.iter().filter(|&&px| {
+                let (cx, cy) = (px as i32 % w, px as i32 / w);
+                !(-7..=7).any(|dy| {
+                    (-7..=7).any(|dx| {
+                        let (x, y) = (cx + dx, cy + dy);
+                        (0..w).contains(&x) && (0..h).contains(&y) && body((y * w + x) as usize)
+                    })
+                })
+            });
+            assert_eq!(
+                loose.count(),
+                0,
+                "x {x}, GPU {gpu_path}: a ring off the body"
+            );
+        }
+    }
 }
 
 /// The console profiles take no such pose, as their consoles.

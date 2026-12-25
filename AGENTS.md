@@ -595,8 +595,10 @@ since #122.
   r.push_joint_pose(model, &joints, bounds)` draws a skinned model in the pose the game gives,
   one model-space matrix per joint (what `pose_joints` returns; the engine applies the inverse
   bind), in any draw of that model. PC native and Web; `None` on the consoles, the PC's console
-  profiles and bad data (count, NaN, no skeleton). Cleared at `begin_frame`. `bounds` is a
-  model-space box, else worked out from the joints. `renderer/joints.rs`; the slot is
+  profiles and bad data (count, NaN, no skeleton). Cleared at `begin_frame`:
+  an answer kept, or put on another model, draws the rest pose and warns once per model (its
+  frame's mark is in `AnimRef::over`'s clip). A mirrored joint needs `double_sided` (#222).
+  `bounds` is a model-space box, else worked out from the joints. `renderer/joints.rs`; the slot is
   `AnimRef::pose` from `AnimRef::JOINTS` up. Tests: `crates/platform-pc/tests/joint_poses.rs`.
 - **Gameplay state and entities (2026-12-08, ADR 0049, `docs/ENTITIES.md`, skill
   `gameplay-state`):** no dynamic ECS, by decision. A game's state is plain data it owns:
@@ -1132,7 +1134,7 @@ since #122.
     priority, `draw`, `CaptionPlace::SecondScreen` on the 3DS), `CameraFx`, `ScreenFlash`
     (≤ 3 flashes/s under the guard), `FlashMonitor` (PC strict mode warns on raw
     strobes), `HoldToggle`.
-  - **Outlines:** `access::Outline`/`draw_outlined` ring key 3D objects in high contrast
+  - **Outlines:** `access::Outline`/`draw_outlined` (`Outline::draw_posed`: with a pose) ring key 3D objects in high contrast
     with a second unlit draw just behind them (no backend code; castle64's player and
     boars, Solid Eleven's ball).
   - **Tools:** `cargo xtask access check|shot --json` (every screen at 200 % on each

@@ -5,11 +5,17 @@
 //! its draw's entry ([`JointPoses::pose`]), so the GPU's joint block, the CPU
 //! T&L, the shadow map, the markers and the cull all see one pose.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use trino_core::anim::AnimPose;
 use trino_core::render3d::{Mesh, PoseCacheEntry, box_sphere, posed_sphere};
-use trino_core::{AnimRef, ClipId, Mat34, Vec3};
+use trino_core::{AnimBlend, AnimRef, ClipId, Mat34, Vec3};
+
+/// Frames begun by every renderer of the process, so an answer is one
+/// renderer's too.
+static FRAMES: AtomicU32 = AtomicU32::new(0);
 
 /// A joint's box ([`Mesh::joint_reach`]).
 type Reach = Option<(Vec3, Vec3)>;
@@ -28,6 +34,13 @@ pub(super) struct JointPoses {
     joints: Vec<Mat34>,
     /// Each posed model's joints' boxes, kept while it stays loaded.
     reach: HashMap<u32, Vec<Reach>>,
+    /// This frame's mark. An answer carries it in [`AnimRef::over`]'s clip,
+    /// which nothing reads at weight 0: a slot alone would name whatever
+    /// pose sits there in a later frame.
+    frame: u32,
+    /// The models a refused answer was reported for (drawing threads read
+    /// the table).
+    refused: Mutex<HashSet<u32>>,
 }
 
 /// What poses a frame's meshes: the layered poses' table with its cache, and
@@ -51,6 +64,30 @@ impl JointPoses {
     pub fn begin_frame(&mut self) {
         self.entries.clear();
         self.joints.clear();
+        self.frame = FRAMES.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+    }
+
+    /// Matrices held.
+    pub fn len(&self) -> usize {
+        self.joints.len()
+    }
+
+    /// Models a refused answer was reported for.
+    pub fn refused(&self) -> usize {
+        self.refused.lock().map_or(0, |r| r.len())
+    }
+
+    /// `model` was drawn with an answer that is not its own of this frame:
+    /// said once per model.
+    #[cold]
+    fn refuse(&self, model: u32) {
+        if self.refused.lock().is_ok_and(|mut r| r.insert(model)) {
+            eprintln!(
+                "[trino] model {model:08x}: drawn at rest, for its `AnimRef` came from a \
+                 `push_joint_pose` of another frame or of another model. Push the pose again \
+                 every frame, after `begin_frame`."
+            );
+        }
     }
 
     /// Model `model` was replaced or dropped.
@@ -103,20 +140,29 @@ impl JointPoses {
         self.joints.extend_from_slice(joints);
         Some(AnimRef {
             pose,
+            over: AnimBlend {
+                clip: ClipId(self.frame),
+                ..AnimBlend::NONE
+            },
             ..AnimRef::new(ClipId(0), 0.0)
         })
     }
 
     /// `mesh`, a draw of `model` with `anim`, in the pose its slot names
-    /// (this frame's, of this model; else as it was).
+    /// (this frame's, of this model; else as it was, and reported).
     pub fn pose<'a>(&'a self, mesh: Mesh<'a>, model: u32, anim: Option<AnimRef>) -> Mesh<'a> {
-        let entry = anim
-            .and_then(|a| a.pose.checked_sub(AnimRef::JOINTS))
-            .and_then(|k| self.entries.get(k as usize))
-            .filter(|e| e.model == model);
-        match entry {
-            Some(e) => mesh.with_joints(&self.joints[e.first..e.first + e.count], e.sphere),
-            None => mesh,
+        let Some((a, slot)) = anim.and_then(|a| Some((a, a.pose.checked_sub(AnimRef::JOINTS)?)))
+        else {
+            return mesh;
+        };
+        match self.entries.get(slot as usize) {
+            Some(e) if e.model == model && a.over.clip.0 == self.frame => {
+                mesh.with_joints(&self.joints[e.first..e.first + e.count], e.sphere)
+            }
+            _ => {
+                self.refuse(model);
+                mesh
+            }
         }
     }
 }

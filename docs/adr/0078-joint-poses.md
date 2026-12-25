@@ -26,15 +26,25 @@ would have needed a twin per kind of draw.
 The slot is `AnimRef::pose`, whose upper half (`AnimRef::JOINTS` up) now names this table. No type
 of the core grew: `ModelParams` and `AnimRef` keep their sizes.
 
-The table lives for one frame, like `push_pose`'s. An answer kept for the next frame, or put on
-another model, draws the rest pose: an entry knows its model.
+The table lives for one frame, like `push_pose`'s. An answer kept for a later frame, or put on
+another model, draws the rest pose and is reported once per model on stderr. An entry knows its
+model, and the answer carries its frame's mark: the slot alone would name whatever pose sits there
+now, which with twenty enemies of one model is another enemy's. The mark goes in the clip of
+`AnimRef::over`, which nothing reads at weight 0; it is written and checked in the PC and Web
+renderer only (`renderer/joints.rs`).
 
 ### 2. The matrices say where each joint is
 
 One model-space matrix per joint, in the model's joint order: what `pose_joints` returns for a
 clip. The engine applies the inverse bind. A game that has palette matrices already multiplied by
-the inverse bind gives `palette · bind`. Any affine matrix is accepted, a mirror or a flattened
-axis included; normals go through the joint's 3×3 like a clip's.
+the inverse bind gives `palette · bind`. Any affine matrix is accepted, a flattened axis included;
+normals go through the joint's 3×3 like a clip's, which under a non-uniform scale is an
+approximation.
+
+A joint that mirrors (one or three negative scales) is accepted too, but today it shows its inside:
+the mirror turns its triangles' winding around and the cull keeps the back faces, exactly as a
+model drawn with a mirrored matrix does. Such a pose needs `double_sided: true`. Culling the right
+side under a mirror is #222, item 3.
 
 ### 3. The bounds follow the pose
 
@@ -90,7 +100,8 @@ now, not once per triangle corner).
 
 ## Limits
 
-- `access::draw_outlined` draws the bind pose of a skinned model, with a clip and with matrices.
+- `Outline::draw` rings a skinned model at rest: `Outline::draw_posed` takes the pose, and
+  `access::draw_outlined` and the scenes' outlines pass the object's own, a clip's or matrices.
 - The submeshes of one draw share the pose's sphere, so two translucent ranges of a posed model
   sort by the same depth.
 - Each call copies its matrices: a crowd in one pose pushes once and draws instances.

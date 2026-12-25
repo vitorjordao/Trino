@@ -3214,6 +3214,19 @@ impl PcRenderer {
         self.map_own.0.len()
     }
 
+    /// Joint matrices held for this frame's [`Renderer::push_joint_pose`]
+    /// calls.
+    pub fn joint_matrices(&self) -> usize {
+        self.joint_poses.len()
+    }
+
+    /// Models drawn at rest because their answer of
+    /// [`Renderer::push_joint_pose`] was another frame's or another model's
+    /// (each said once on stderr).
+    pub fn joint_poses_refused(&self) -> usize {
+        self.joint_poses.refused()
+    }
+
     /// The frame's next dynamic slot and its key.
     fn dynamic_slot(&mut self) -> (usize, u32) {
         let k = self.dyn_used;

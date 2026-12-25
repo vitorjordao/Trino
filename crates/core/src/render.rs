@@ -930,11 +930,15 @@ pub trait Renderer {
     /// order (where each joint **is**, as [`pose_joints`](Self::pose_joints)
     /// gives them for a clip; the backend applies the inverse bind matrices).
     /// Any affine matrix does: non-uniform scale, a squashed or flattened
-    /// joint. The answer goes in [`ModelParams::anim`] of any draw of that
+    /// joint. (A joint that mirrors, one or three negative scales, turns its
+    /// triangles inside out, like a mirrored model matrix: today their back
+    /// faces are what the cull leaves, so draw such a pose with
+    /// [`ModelParams::double_sided`].) The answer goes in [`ModelParams::anim`] of any draw of that
     /// model (whole, by submesh, instanced): the shadow, the lights, the
     /// layers and the markers follow the pose like a clip's. The matrices
     /// are read during the call. The table is **cleared at `begin_frame`**:
-    /// push again every frame, and never keep the answer.
+    /// push again every frame, and never keep the answer. One kept, or put on
+    /// another model, draws the rest pose, with one warning per model.
     ///
     /// `bounds` is a model-space box `(min, max)` around the posed mesh, for
     /// the view's cull, the sorting and the shadow; `None` works one out

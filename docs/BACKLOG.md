@@ -232,8 +232,7 @@ shipping a 3D game first**, then by cost:
   Azahar, and the N64's I-cache, code-size and heap checks.
 - **The rest of code-made poses** (M, #179, ADR 0078). `Renderer::push_joint_pose` gives a
   whole pose on the PC and the Web. Left: per-joint overrides after a clip or a graph (#179
-  item 1), two-bone IK to a world target (item 3), and the rigid path on the consoles. The
-  outline (`access::draw_outlined`) takes no pose at all, a clip's neither.
+  item 1), two-bone IK to a world target (item 3), and the rigid path on the consoles.
 - **Render targets on the consoles** (M, ADR 0046 §5). `Renderer::begin_target` draws on
   the PC and the Web; the N64 and the 3DS take the trait's default (refused) and
   `Caps::max_target_texels` is 0 there. The N64: `rdpq_attach` to an RDRAM surface that

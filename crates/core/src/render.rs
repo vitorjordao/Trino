@@ -725,8 +725,14 @@ impl ModelParams {
     /// draws, -8 to 7 (clamped): the lower is drawn first, under the others,
     /// and distance decides only between equal orders
     /// ([`DrawFlags::with_order`](crate::DrawFlags::with_order), issue #222,
-    /// ADR 0082). It moves no opaque draw and no water. A 2D draw, a change
-    /// of camera or of screen ends the batch: what comes after is over it.
+    /// ADR 0082). It moves no opaque draw and no water.
+    ///
+    /// **One batch only.** These end it, and what comes after is over it
+    /// whatever its order: any 2D draw ([`Renderer::fill_rect`], a sprite,
+    /// text), any [`Renderer::set_camera`], with the camera already set too,
+    /// a [`Renderer::set_linear_blend`] that changes `scene`, and a change of
+    /// screen or of render target. A light, lamps or a scissor don't.
+    ///
     /// Where [`crate::Caps::draw_order`] says so.
     pub const fn with_order(self, order: i8) -> Self {
         ModelParams {

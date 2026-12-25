@@ -398,6 +398,10 @@ Not done: keys for them in material files and scenes, the N64 and the 3DS, the r
 | WebGL2 and WebGPU | the `any scale` step on a read back in the browser self-test |
 | Bodies stretched or mirrored whole by the game's own joints (ADR 0078), with order, outline and shadow | the same file, against the mesh baked in that pose |
 
+After the independent review: each pair of axes measured by its own lengths (a slab was 49 degrees
+off), a leaning model's sphere by `Mat34::max_stretch`, cofactors once per joint, and tests for the
+detail layer, a model far from the origin, mirrored water and one mirrored joint.
+
 Not done: the N64 and the 3DS (`Caps::any_scale`), a rig with one mirrored limb (`double_sided`).
 
 ---

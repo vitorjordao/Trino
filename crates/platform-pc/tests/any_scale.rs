@@ -11,9 +11,9 @@ use trino_asset_pipeline::rig::{Binding, chain};
 use trino_core::lit::LinearLight;
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT, Mesh};
 use trino_core::{
-    AnimRef, Blend, Caps, ClipId, Color, DynVertex, DynamicMesh, Instance, LocalLight, Mat34,
-    Material, ModelId, ModelParams, Renderer, Shading, ShadowCast, ShadowPlane, ShadowSettings,
-    ShadowTier, Vec3,
+    AnimRef, Blend, Caps, ClipId, Color, DetailTexture, DynVertex, DynamicMesh, Instance,
+    LocalLight, Mat34, Material, ModelId, ModelParams, Renderer, Shading, ShadowCast, ShadowPlane,
+    ShadowSettings, ShadowTier, SpriteId, Vec2, Vec3, Water,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -240,10 +240,21 @@ enum Lit {
 }
 
 fn frame(r: &mut PcRenderer, lit: Lit, draw: impl FnOnce(&mut PcRenderer)) -> Vec<u8> {
+    let (eye, target) = (Vec3::new(0.6, 1.2, -4.2), Vec3::new(0.0, 0.1, 0.0));
+    frame_from(r, eye, target, lit, draw)
+}
+
+fn frame_from(
+    r: &mut PcRenderer,
+    eye: Vec3,
+    target: Vec3,
+    lit: Lit,
+    draw: impl FnOnce(&mut PcRenderer),
+) -> Vec<u8> {
     r.begin_frame(Color::rgb(20, 24, 40));
     r.set_camera(&Camera3 {
-        eye: Vec3::new(0.6, 1.2, -4.2),
-        target: Vec3::new(0.0, 0.1, 0.0),
+        eye,
+        target,
         fov_y: 50f32.to_radians(),
         ..Camera3::DEFAULT
     });
@@ -302,6 +313,305 @@ fn same(name: &str, got: &[u8], want: &[u8]) {
         "{name}: mean {mean:.3}/255, {:.3} % of pixels far from the baked mesh",
         far * 100.0
     );
+}
+
+/// `parent` over a child turned by `turn` and scaled by `child`, as a
+/// hierarchy multiplies them.
+fn nested(parent: [f32; 3], turn: Vec3, child: [f32; 3]) -> Mat34 {
+    let v = |s: [f32; 3]| Vec3::new(s[0], s[1], s[2]);
+    let p = Mat34::from_rotation_scale_translation(Vec3::ZERO, v(parent), Vec3::ZERO);
+    let c = Mat34::from_rotation_scale_translation(turn, v(child), Vec3::ZERO);
+    p.mul(&c)
+}
+
+fn moved(mut m: Mat34, by: Vec3) -> Mat34 {
+    for (row, d) in m.m.iter_mut().zip([by.x, by.y, by.z]) {
+        row[3] += d;
+    }
+    m
+}
+
+/// Boxes far longer on one side than on another, leaning under a stretched
+/// parent: a plank, a wall, a floor slab. By the longest axis their lean is
+/// nothing, and their normals were up to 49 degrees off.
+#[test]
+fn a_long_box_that_leans_is_lit_as_if_baked() {
+    let _gpu = gpu();
+    let Some(mut rig) = rig(SimProfile::Native) else {
+        return;
+    };
+    let r = &mut rig.r;
+    let cube = prim(Shape::Box { size: [1.0; 3] }, [180, 200, 90, 255], 1);
+    r.upload_mesh(BALL, cube.clone());
+    let z = |deg: f32| Vec3::new(0.0, 0.0, deg.to_radians());
+    for (name, m) in [
+        ("block", nested([3.0, 1.0, 1.0], z(30.0), [1.0; 3])),
+        ("plank", nested([1.5, 1.0, 1.0], z(30.0), [10.0, 0.5, 1.0])),
+        ("beam", nested([3.0, 1.0, 1.0], z(30.0), [30.0, 1.0, 1.0])),
+        (
+            "slab",
+            moved(
+                nested([2.0, 1.0, 1.0], z(45.0), [40.0, 0.5, 40.0]),
+                Vec3::new(4.0, 0.0, 0.0),
+            ),
+        ),
+    ] {
+        r.upload_mesh(BAKED, baked(&cube, &m, None));
+        for lit in [Lit::Sun, Lit::Linear] {
+            for hw in [true, false] {
+                r.set_hw_tnl(hw);
+                let p = ModelParams::DEFAULT;
+                let want = frame(r, lit, |r| {
+                    r.draw_model_matrix(BAKED, &Mat34::IDENTITY, Material::VertexLit, &p)
+                });
+                let got = frame(r, lit, |r| {
+                    r.draw_model_matrix(BALL, &m, Material::VertexLit, &p)
+                });
+                same(&format!("{name} {lit:?} hw {hw}"), &got, &want);
+            }
+        }
+    }
+}
+
+/// A leaning matrix takes a mesh farther than its longest axis: with its
+/// center behind the camera the part in front still draws, from its lamp's
+/// reach too.
+#[test]
+fn a_leaning_model_centered_behind_the_camera_still_draws() {
+    let _gpu = gpu();
+    let Some(mut rig) = rig(SimProfile::Native) else {
+        return;
+    };
+    let r = &mut rig.r;
+    let cube = prim(Shape::Box { size: [1.0; 3] }, [180, 200, 90, 255], 1);
+    let turn = Vec3::new(0.0, std::f32::consts::FRAC_PI_4, 0.0);
+    let ahead = Vec3::new(0.0, 0.0, 1.0);
+    for long in [10.0, 40.0] {
+        let m = nested([1.0, 1.0, long], turn, [1.0; 3]);
+        // As far back as its longest axis' sphere ends, and a bit more.
+        let mesh = Mesh::from_tmdl(&cube).unwrap();
+        let back = mesh.bounds().unwrap().1 * m.max_scale() * 1.02;
+        let tip = (0..mesh.vertex_count).map(|i| m.transform_point(mesh.position(i)).z);
+        assert!(tip.fold(0.0, f32::max) > back + 0.3, "some of it in front");
+        let m = moved(m, Vec3::new(0.0, -0.7, -back)); // under the eye
+        r.upload_mesh(BALL, cube.clone());
+        r.upload_mesh(BAKED, baked(&cube, &m, None));
+        for lit in [Lit::Sun, Lit::Lamp] {
+            for hw in [true, false] {
+                r.set_hw_tnl(hw);
+                let p = ModelParams::DEFAULT;
+                let mut shot = |id: ModelId, m: &Mat34| {
+                    frame_from(r, Vec3::ZERO, ahead, lit, |r| {
+                        r.draw_model_matrix(id, m, Material::VertexLit, &p)
+                    })
+                };
+                let want = shot(BAKED, &Mat34::IDENTITY);
+                same(
+                    &format!("behind {long} {lit:?} hw {hw}"),
+                    &shot(BALL, &m),
+                    &want,
+                );
+            }
+        }
+    }
+}
+
+/// Far from the world's origin too: the sphere the CPU path culls a placed
+/// mesh by goes with it.
+#[test]
+fn a_stretched_model_far_from_the_origin_still_draws() {
+    let _gpu = gpu();
+    let Some(mut rig) = rig(SimProfile::Native) else {
+        return;
+    };
+    let r = &mut rig.r;
+    let blob = rig.blobs.iter().find(|b| b.0 == BALL).unwrap().1.clone();
+    for at in [
+        Vec3::new(40.0, 0.0, 0.0),
+        Vec3::new(-25.0, 12.0, 30.0),
+        Vec3::new(0.0, -8.0, -60.0),
+    ] {
+        for (name, m) in matrices() {
+            let m = moved(m, at);
+            r.upload_mesh(BAKED, baked(&blob, &m, None));
+            for hw in [true, false] {
+                r.set_hw_tnl(hw);
+                let mut shot = |id: ModelId, m: &Mat34| {
+                    let eye = at + Vec3::new(0.6, 1.2, -4.2);
+                    frame_from(r, eye, at, Lit::Sun, |r| {
+                        r.draw_model_matrix(id, m, Material::VertexLit, &ModelParams::DEFAULT)
+                    })
+                };
+                let want = shot(BAKED, &Mat34::IDENTITY);
+                same(&format!("{name} at {at:?} hw {hw}"), &shot(BALL, &m), &want);
+            }
+        }
+    }
+}
+
+const BASE: SpriteId = SpriteId(80);
+const GRAIN: SpriteId = SpriteId(81);
+
+/// A gently arched sheet over x and z, facing up, its texture `repeats`
+/// times across; and the two textures.
+fn textured_sheet(r: &mut PcRenderer, arch: f32, repeats: f32) -> (Vec<DynVertex>, Vec<u16>) {
+    let n = 12u16;
+    let at = |k: u16| k as f32 / n as f32 - 0.5;
+    let v = (0..=n)
+        .flat_map(|a| (0..=n).map(move |b| (at(a), at(b))))
+        .map(|(x, z)| DynVertex {
+            uv: Vec2::new((x + 0.5) * repeats, (z + 0.5) * repeats),
+            ..DynVertex::new(
+                Vec3::new(2.0 * x, -arch * x * x, 2.0 * z),
+                Vec3::new(arch * x, 1.0, 0.0).normalized(),
+                Color::rgb(230, 220, 200),
+            )
+        })
+        .collect();
+    let quad = |a: u16, b: u16| {
+        let k = a * (n + 1) + b;
+        [k, k + 1, k + n + 2, k, k + n + 2, k + n + 1]
+    };
+    let i = (0..n)
+        .flat_map(|a| (0..n).flat_map(move |b| quad(a, b)))
+        .collect();
+    let checks = |lo: u8, size: u32| -> Vec<u8> {
+        (0..16 * 16u32)
+            .flat_map(|k| {
+                let on = (k % 16 / size + k / 16 / size).is_multiple_of(2);
+                let v = if on { 255 } else { lo };
+                [v, v, v, 255]
+            })
+            .collect()
+    };
+    r.upload_sprite(BASE, 16, 16, &checks(200, 8));
+    r.upload_sprite(GRAIN, 16, 16, &checks(40, 8));
+    (v, i)
+}
+
+/// `v`/`i` as `m` places them, their texture coordinates kept.
+fn placed_blob(v: &[DynVertex], i: &[u16], m: &Mat34) -> Vec<u8> {
+    let mut mirrored = false;
+    let v: Vec<DynVertex> = v
+        .iter()
+        .map(|v| {
+            let (normal, det) = reference_normal(m, v.normal);
+            mirrored = det < 0.0;
+            DynVertex {
+                position: m.transform_point(v.position),
+                normal,
+                ..*v
+            }
+        })
+        .collect();
+    let mut i = i.to_vec();
+    if mirrored {
+        i.as_chunks_mut::<3>()
+            .0
+            .iter_mut()
+            .for_each(|t| t.swap(1, 2));
+    }
+    let mesh = DynamicMesh {
+        uvs: true,
+        ..DynamicMesh::new(&v, &i)
+    };
+    let mut b = vec![0; mesh.tmdl_len().unwrap()];
+    mesh.write_tmdl(&mut b).unwrap();
+    b
+}
+
+/// The detail layer's scale shares its word with the shape's bits: a
+/// stretched or mirrored draw keeps the grain where it was.
+#[test]
+fn a_detail_layer_keeps_its_scale() {
+    let _gpu = gpu();
+    let Some(mut rig) = rig(SimProfile::Native) else {
+        return;
+    };
+    let r = &mut rig.r;
+    let (v, i) = textured_sheet(r, 0.8, 2.0);
+    r.upload_mesh(BALL, placed_blob(&v, &i, &Mat34::IDENTITY));
+    let tilt = Vec3::new(-0.5, 0.4, 0.1);
+    for (name, s) in [
+        ("tall", [1.0, 2.5, 1.0]),
+        ("mirrored", [-1.0, 1.0, 1.0]),
+        ("both", [-1.4, 2.0, 0.8]),
+    ] {
+        let m = scaled(s, tilt);
+        r.upload_mesh(BAKED, placed_blob(&v, &i, &m));
+        for lit in [Lit::Sun, Lit::Lamp] {
+            for hw in [true, false] {
+                r.set_hw_tnl(hw);
+                let mut shot = |id: ModelId, m: &Mat34, detail: bool| {
+                    let p = ModelParams {
+                        texture: Some(BASE),
+                        detail: detail.then_some(DetailTexture::new(GRAIN, 2)),
+                        ..ModelParams::DEFAULT
+                    };
+                    frame(r, lit, |r| {
+                        r.draw_model_matrix(id, m, Material::VertexLit, &p)
+                    })
+                };
+                let want = shot(BAKED, &Mat34::IDENTITY, true);
+                let bare = shot(BAKED, &Mat34::IDENTITY, false);
+                let name = format!("detail {name} {lit:?} hw {hw}");
+                effect(&name, &shot(BALL, &m, true), &want, &bare);
+            }
+        }
+    }
+}
+
+/// Water under a mirrored matrix shows the side it has, on the GPU's water
+/// pipelines too.
+#[test]
+fn mirrored_water_shows_its_surface() {
+    let _gpu = gpu();
+    let Some(mut rig) = rig(SimProfile::Native) else {
+        return;
+    };
+    let r = &mut rig.r;
+    let (v, i) = textured_sheet(r, 0.0, 1.0);
+    r.upload_mesh(BALL, placed_blob(&v, &i, &Mat34::IDENTITY));
+    for (name, s) in [
+        ("plain", [1.3, 1.0, 0.9]),
+        ("mirrored x", [-1.3, 1.0, 0.9]),
+        ("mirrored z", [1.0, 1.0, -1.0]),
+    ] {
+        let m = scaled(s, Vec3::new(0.0, 0.4, 0.0));
+        r.upload_mesh(BAKED, placed_blob(&v, &i, &m));
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            let mut shot = |id: ModelId, m: &Mat34| {
+                frame(r, Lit::Sun, |r| {
+                    r.set_water(0.7, &[]);
+                    let mut floor = Mat34::IDENTITY;
+                    floor.m[1][3] = -0.6;
+                    r.draw_model_matrix(FLOOR, &floor, Material::VertexLit, &ModelParams::DEFAULT);
+                    let p = ModelParams {
+                        texture: Some(BASE),
+                        gloss: 120,
+                        water: Some(Water {
+                            wave_amplitude: 0.05,
+                            ..Water::default()
+                        }),
+                        ..ModelParams::DEFAULT
+                    };
+                    r.draw_model_matrix(id, m, Material::VertexLit, &p);
+                })
+            };
+            let want = shot(BAKED, &Mat34::IDENTITY);
+            let none = shot(ModelId(999), &Mat34::IDENTITY);
+            effect(
+                &format!("water {name} hw {hw}"),
+                &shot(BALL, &m),
+                &want,
+                &none,
+            );
+            if hw {
+                assert_eq!(r.stats().tnl.pc_gpu_draws, 2, "the floor and the water");
+            }
+        }
+    }
 }
 
 /// Every matrix, on both paths: `params` on `model` against its baked twin.
@@ -621,9 +931,15 @@ fn one_mirrored_limb_needs_both_sides() {
         }
     }
     r.upload_mesh(BAKED, self::blob(&v, &i));
+    // One-sided, the limb alone is inside out: the rest keeps its faces.
+    let inside: Vec<u16> = (0..mesh.index_count).map(|k| mesh.index(k)).collect();
+    r.upload_mesh(CUP, self::blob(&v, &inside));
     for hw in [true, false] {
         r.set_hw_tnl(hw);
         let still = ModelParams::DEFAULT;
+        let limb_out = frame(r, Lit::Sun, |r| {
+            r.draw_model_matrix(CUP, &Mat34::IDENTITY, Material::VertexLit, &still)
+        });
         let want = frame(r, Lit::Sun, |r| {
             r.draw_model_matrix(BAKED, &Mat34::IDENTITY, Material::VertexLit, &still)
         });
@@ -639,6 +955,11 @@ fn one_mirrored_limb_needs_both_sides() {
         };
         let (one, both) = (posed(false), posed(true));
         same(&format!("mirrored limb, both sides, hw {hw}"), &both, &want);
+        same(
+            &format!("mirrored limb, one side, hw {hw}"),
+            &one,
+            &limb_out,
+        );
         assert!(
             diff(&one, &want).1 > 0.002,
             "hw {hw}: the limit the ADRs state"

@@ -11,7 +11,7 @@ use trino_core::lit::LinearBlend;
 use trino_core::render3d::Camera3;
 use trino_core::{
     Blend, Color, DrawFlags, DynVertex, DynamicMesh, Instance, Mat34, Material, ModelId,
-    ModelParams, Renderer, Shading, SpriteId, SubmeshSurface, Vec2, Vec3,
+    ModelParams, Renderer, Shading, SpriteId, SubmeshSurface, Vec2, Vec3, Water,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -344,6 +344,106 @@ fn distance_decides_between_equal_orders() {
         };
         close("under", glow(0), [125.5, 99.6, 0.0], 1.5);
         close("over", glow(3), [125.5, 200.0, 0.0], 1.5);
+    }
+}
+
+/// Water stays last and goes by distance: an order on it says nothing, on
+/// either path.
+#[test]
+fn water_ignores_the_order() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let mut pools = |near: i8, far: i8, glass: i8| {
+            frame(&mut r, |r| {
+                r.set_water(0.4, &[]);
+                put(r, Way::Model, 2.0, &paint(Color::rgb(40, 60, 90)));
+                for (z, tint, order) in [
+                    (0.0, Color::rgba(240, 60, 30, 150), near),
+                    (1.0, Color::rgba(30, 90, 240, 150), far),
+                ] {
+                    let p = ModelParams {
+                        water: Some(Water::default()),
+                        double_sided: true,
+                        ..ModelParams::tinted(tint)
+                    };
+                    put(r, Way::Model, z, &p.with_order(order));
+                }
+                let pane = paint(Color::rgba(20, 220, 60, 90));
+                put(r, Way::Model, 0.5, &pane.with_order(glass));
+            })
+        };
+        let by_distance = pools(0, 0, 0);
+        assert!(pools(-8, 7, 0) == by_distance, "hw {hw}: near under far");
+        assert!(pools(-8, -8, 7) == by_distance, "hw {hw}: under the glass");
+        // (Two pools the other way round are another picture.)
+        let swapped = frame(&mut r, |r| {
+            r.set_water(0.4, &[]);
+            put(r, Way::Model, 2.0, &paint(Color::rgb(40, 60, 90)));
+            for (z, tint) in [
+                (1.0, Color::rgba(240, 60, 30, 150)),
+                (0.0, Color::rgba(30, 90, 240, 150)),
+            ] {
+                let p = ModelParams {
+                    water: Some(Water::default()),
+                    double_sided: true,
+                    ..ModelParams::tinted(tint)
+                };
+                put(r, Way::Model, z, &p);
+            }
+        });
+        assert_ne!(middle(&swapped), middle(&by_distance), "hw {hw}");
+    }
+}
+
+/// What ends a batch: whatever comes after is over it, whatever the orders.
+/// Changing the light, the lamps or the scissor doesn't.
+#[test]
+fn an_order_holds_inside_one_batch() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    let eye = Camera3 {
+        eye: Vec3::new(0.0, 0.0, -5.0),
+        target: Vec3::ZERO,
+        fov_y: 60f32.to_radians(),
+        ..Camera3::DEFAULT
+    };
+    type Between = fn(&mut PcRenderer, &Camera3);
+    let cases: [(&str, bool, Between); 6] = [
+        ("nothing", true, |_, _| {}),
+        ("a light", true, |r, _| {
+            r.set_light(&trino_core::Light::DEFAULT)
+        }),
+        ("a scissor", true, |r, _| r.set_scissor(None)),
+        ("a rectangle", false, |r, _| {
+            let rect = trino_core::Rect::new(0.0, 0.0, 4.0, 4.0);
+            r.fill_rect(rect, Color::WHITE)
+        }),
+        ("the same camera", false, |r, c| r.set_camera(c)),
+        ("the scene's blend", false, |r, _| {
+            r.set_linear_blend(Some(&LinearBlend {
+                scene: true,
+                ..LinearBlend::default()
+            }))
+        }),
+    ];
+    let near = paint(Color::rgba(250, 0, 0, 128)).with_order(1);
+    let far = paint(Color::rgba(0, 0, 250, 128)).with_order(0);
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        for (what, holds, between) in cases {
+            let px = middle(&frame(&mut r, |r| {
+                put(r, Way::Model, 0.0, &near);
+                between(r, &eye);
+                put(r, Way::Model, 1.0, &far);
+            }));
+            assert_eq!(px[0] > px[2], holds, "{what}, hw {hw}: {px:?}");
+        }
     }
 }
 

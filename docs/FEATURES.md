@@ -71,11 +71,13 @@ side by side with ImageMagick. The real console frames, from ares and Azahar, ar
 A draw takes any matrix. One that stretches unevenly, shears or mirrors is lit and culled as
 the mesh baked that way on the PC and the Web (`Caps::any_scale`,
 [ADR 0081](adr/0081-any-scale-and-mirror.md)). The N64 and the 3DS light a stretched curve by
-the matrix and show a mirrored model's inside: bake those at their size.
+the matrix and show a mirrored model's inside: bake those at their size. A game that rewound
+mirrored triangles by hand keeps that for the consoles alone ([CHANGELOG](../CHANGELOG.md)).
 
 Translucent draws sort by distance. On the PC and the Web a game can say otherwise
 (`Caps::draw_order`, [ADR 0082](adr/0082-blend-and-order.md)): `ModelParams::with_order` puts a
-draw under or over the others, and `DrawFlags::BLEND` makes one blend at full alpha.
+draw under or over the others of its batch (a 2D draw, any `set_camera` and a `set_linear_blend`
+that changes the scene end one), and `DrawFlags::BLEND` makes one blend at full alpha.
 `set_dynamic_mesh_limit` raises the 256 `draw_mesh` calls a frame, and `dropped_meshes` says
 which ones drew nothing.
 

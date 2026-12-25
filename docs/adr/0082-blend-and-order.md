@@ -32,8 +32,12 @@ them: a GPU copy and a CPU triangle compare by order, then depth. All copies of 
 - **Four bits in `flags`, not a field.** `ModelParams` has no padding left; a byte more would make it
   148, paid by every `Entity` and `SceneNode` on the N64. Sixteen places are what the flags' byte had
   free. A game with more layers than that still has the camera calls.
-- **It orders one batch.** A 2D draw, a camera or a screen change ends the batch, and what comes after
-  is over it.
+- **It orders one batch.** What comes after its end is over it. Any 2D draw ends it, and any
+  `set_camera`, a `set_linear_blend` that changes `scene`, a change of screen or of render target. A
+  light, the lamps and a scissor don't.
+- **`set_camera` with the camera already set still ends it.** Games cut their frame that way to get an
+  order before this existed, and one with more than sixteen layers still does: the call is a
+  documented cut, not an accident.
 - **Not opaque draws** (depth resolves them) **nor water**, which stays last.
 
 ### 3. `Renderer::set_dynamic_mesh_limit`, and a frame that says what it left out

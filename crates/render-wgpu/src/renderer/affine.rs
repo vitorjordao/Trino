@@ -5,6 +5,7 @@
 //! its vertices are in the world ([`Placed`]), so the core's T&L, which the
 //! consoles share, stays as it is. Every other draw costs the test alone.
 
+use trino_core::math3d::NormalMap;
 use trino_core::render3d::Mesh;
 use trino_core::{AnimRef, Mat34, POSE_JOINTS, Vec3};
 
@@ -76,6 +77,9 @@ pub(super) struct Placed {
     positions: Vec<[u8; 12]>,
     normals: Vec<[u8; 12]>,
     indices: Vec<[u8; 2]>,
+    /// The joints in the world, and how each turns normals.
+    joints: Vec<Mat34>,
+    turns: Vec<NormalMap>,
 }
 
 fn bytes(v: Vec3) -> [u8; 12] {
@@ -117,7 +121,19 @@ impl Placed {
         joints: &[Mat34],
         shape: Shape,
     ) -> Mesh<'b> {
-        let world: Vec<Mat34> = joints.iter().map(|j| matrix.mul(j)).collect();
+        self.joints.clear();
+        self.joints.extend(joints.iter().map(|j| matrix.mul(j)));
+        self.turns.clear();
+        if shape.skewed {
+            // Once per joint, not per vertex and joint: half the draw.
+            let of = if joints.is_empty() {
+                core::slice::from_ref(matrix)
+            } else {
+                &self.joints[..]
+            };
+            self.turns.extend(of.iter().map(Mat34::normal_map));
+        }
+        let (world, turns) = (&self.joints[..], &self.turns[..]);
         let count = world.len();
         self.positions.clear();
         self.normals.clear();
@@ -127,7 +143,7 @@ impl Placed {
                 (
                     matrix.transform_point(mesh.position(i)),
                     if shape.skewed {
-                        matrix.transform_normal(n)
+                        turns[0].apply(n)
                     } else {
                         matrix.transform_dir(n)
                     },
@@ -137,14 +153,14 @@ impl Placed {
                     let mut sum = Vec3::ZERO;
                     for (j, w) in mesh.influences(i) {
                         if w != 0.0 {
-                            sum += world[j.min(count - 1)].transform_normal(n) * w;
+                            sum += turns[j.min(count - 1)].apply(n) * w;
                         }
                     }
                     sum
                 } else {
-                    mesh.posed_normal(i, &world, count)
+                    mesh.posed_normal(i, world, count)
                 };
-                (mesh.posed_position(i, &world, count), normal)
+                (mesh.posed_position(i, world, count), normal)
             };
             self.positions.push(bytes(p));
             self.normals.push(bytes(n.normalized()));
@@ -155,7 +171,7 @@ impl Placed {
         }
         let bounds = mesh
             .bounds()
-            .map(|(c, r)| (matrix.transform_point(c), r * matrix.max_scale()));
+            .map(|(c, r)| (matrix.transform_point(c), r * matrix.max_stretch()));
         let placed = mesh
             .with_geometry(&self.positions, &self.normals, bounds)
             .unwrap_or(mesh);

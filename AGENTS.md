@@ -5,7 +5,7 @@ single codebase, with a visual editor, console-simulation modes, live reload and
 testing. This file is the canonical entry point for **any** AI agent (Claude Code, Codex,
 Gemini CLI, Cursor, Copilot, …) and a good one for humans.
 
-What to build next (ranked): `docs/BACKLOG.md`. Guides by topic (architecture, assets,
+What to build next (ranked): `docs/BACKLOG.md`. What a game must change on an update: `CHANGELOG.md`. Guides by topic (architecture, assets,
 platforms, hardware): `docs/README.md`. Historical plans the engine was first built from,
 2D-first and since outgrown: `PLANO_EXECUCAO_TRINO.md` (phases and acceptance criteria) and
 `PLANO_ENGINE_TRINO.md` (original rationale), both in Portuguese.
@@ -920,7 +920,9 @@ since #122.
     material's mark: `SubmeshSurface` carries it.
   - `ModelParams::with_order(-8..=7)`: before the distance among one batch's translucent and additive
     draws, on both T&L paths and in `merge_back_to_front`. It is the high nibble of `flags`
-    (`ModelParams` stays 144 bytes): read it with `order()`, never compare `flags` whole.
+    (`ModelParams` stays 144 bytes): read it with `order()`, never compare `flags` whole. Any 2D
+    draw, any `set_camera` (the same one too) and a `set_linear_blend` that changes `scene` end the
+    batch.
   - `Renderer::set_dynamic_mesh_limit` (256 unless asked, up to 16,384) and `dropped_meshes`: which
     `draw_mesh` calls drew nothing, and why.
   - Tests: `crates/platform-pc/tests/draw_order.rs`, the self-test's `draw order` step.
@@ -2148,9 +2150,12 @@ cargo test --workspace
   after it and undid its `blur`. A made-up `visibilitychange` needs `bubbles: true`, like the real one.
 - **WGSL: parenthesize a shift beside `|` or `&`, a mask beside `!=`, and `&&` beside `||`.**
   naga accepts the mix, Chrome's WebGPU rejects the module (`crates/render-wgpu/tests/wgsl_grammar.rs`).
-- **Don't rewind the triangles of a draw whose matrix mirrors** (ADR 0081): the PC and the Web do
-  it now, and twice is inside out again. Vertices mirrored by the game itself, under a plain
-  matrix, still need it.
+- **Rewind a mirrored draw's triangles by hand only under `!caps.any_scale`** (ADR 0081): the PC and
+  the Web do it now, and twice is inside out again; the N64, the 3DS and their profiles still need
+  it. Vertices mirrored by the game itself, under a plain matrix, need it everywhere.
+- **A tolerance over the longest axis is no tolerance for a long box** (ADR 0081 §1), and a bounding
+  sphere under a leaning matrix grows by `max_stretch`, not `max_scale`: compare each pair of axes by
+  its own lengths, and test with a 40 x 0.5 x 40 slab, not only a ball.
 - **A new draw path that reads a mesh's normals or its winding asks `affine::Shape`** (ADR 0081), or
   a mirrored model comes out inside out on that path alone. Compare it with the mesh baked under
   the matrix (`any_scale.rs`), never with the other path: both once had the same fault.

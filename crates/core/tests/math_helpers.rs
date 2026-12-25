@@ -606,6 +606,36 @@ fn a_matrix_says_whether_it_mirrors_and_keeps_shapes() {
     let mut shear = Mat34::IDENTITY;
     shear.m[0][1] = 0.1;
     assert!(!shear.is_orthogonal() && !shear.is_uniform());
+    // Each pair of axes answers for its own lengths: a long or a wide box
+    // under a stretched parent leans on its short side (parent, turn, child).
+    for (p, deg, c) in [
+        ([1.5, 1.0, 1.0], 30f32, [10.0, 0.5, 1.0]),
+        ([3.0, 1.0, 1.0], 30.0, [30.0, 1.0, 1.0]),
+        ([2.0, 1.0, 1.0], 45.0, [40.0, 0.5, 40.0]),
+    ] {
+        let turn = Quat::from_euler(EulerOrder::Zxy, Vec3::new(0.0, 0.0, deg.to_radians()));
+        let child = Mat34::from_trs(Vec3::ZERO, turn, Vec3::new(c[0], c[1], c[2]));
+        let m =
+            Mat34::from_trs(Vec3::ZERO, Quat::IDENTITY, Vec3::new(p[0], p[1], p[2])).mul(&child);
+        assert!(!m.is_orthogonal() && !m.is_uniform(), "{p:?} {c:?}");
+        assert!(child.is_orthogonal(), "{c:?}: only stretched");
+        // The reach holds every direction, and isn't far too long.
+        let mut far = 0.0f32;
+        for k in 0..2000 {
+            let a = k as f32 * std::f32::consts::TAU / 2000.0;
+            for z in [0.0, 0.5, 1.0f32] {
+                let r = (1.0 - z * z).sqrt();
+                let d = m.transform_dir(Vec3::new(a.cos() * r, a.sin() * r, z));
+                far = far.max(d.dot(d).sqrt());
+            }
+        }
+        let reach = m.max_stretch();
+        assert!(
+            far <= reach * 1.0001 && reach <= far * 1.74,
+            "{far} {reach}"
+        );
+        assert!((child.max_stretch() - child.max_scale()).abs() < 1e-4);
+    }
     // The core's own rotations, coarse as its `sin` is, count as rotations.
     for k in 0..20_000 {
         let a = k as f32 * 0.031;

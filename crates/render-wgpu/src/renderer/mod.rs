@@ -5934,7 +5934,10 @@ impl PcRenderer {
             .with_poses(&self.poses)
             .with_pose_cache(self.pose_cache.entries());
         let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
-        let sphere = sh::caster_sphere(mesh.bounds(), matrix);
+        let mut sphere = sh::caster_sphere(mesh.bounds(), matrix);
+        if let (true, Some((_, r))) = (self.caps.any_scale, mesh.bounds()) {
+            sphere.1 = r * matrix.max_stretch(); // (a leaning one's too)
+        }
         // A mirrored caster flattens from the faces it shows (the console
         // profiles draw it as their console does).
         let rewound = (plan == ShadowPlan::Planar

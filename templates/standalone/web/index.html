@@ -63,11 +63,14 @@
 
   const TEXT = {
     en: { loading: "Loading…", preparing: "Almost there…", rotate: "Turn your device sideways to play.",
-          turn: "Fullscreen, sideways", failed: "The game could not start.", again: "Try again", fullscreen: "Fullscreen" },
+          turn: "Fullscreen, sideways", failed: "The game could not start.", crashed: "The game stopped working.",
+          again: "Try again", fullscreen: "Fullscreen" },
     pt: { loading: "Carregando…", preparing: "Quase lá…", rotate: "Vire o aparelho de lado para jogar.",
-          turn: "Tela cheia, de lado", failed: "O jogo não pôde começar.", again: "Tentar de novo", fullscreen: "Tela cheia" },
+          turn: "Tela cheia, de lado", failed: "O jogo não pôde começar.", crashed: "O jogo parou de funcionar.",
+          again: "Tentar de novo", fullscreen: "Tela cheia" },
     es: { loading: "Cargando…", preparing: "Ya casi…", rotate: "Gira el dispositivo para jugar.",
-          turn: "Pantalla completa, de lado", failed: "No se pudo iniciar el juego.", again: "Reintentar", fullscreen: "Pantalla completa" },
+          turn: "Pantalla completa, de lado", failed: "No se pudo iniciar el juego.", crashed: "El juego dejó de funcionar.",
+          again: "Reintentar", fullscreen: "Pantalla completa" },
   };
   // `?lang=` as the game reads it, else the browser's.
   const lang = (new URLSearchParams(location.search).get("lang") || navigator.language).slice(0, 2).toLowerCase();
@@ -89,7 +92,9 @@
     $("fill").style.width = percent + "%";
     $("bar").ariaValueNow = percent;
   }
+  let running = false; // a failure after the first frame is another message
   function failed(why) {
+    if (running) document.querySelector("[data-text=failed]").textContent = text.crashed;
     $("why").textContent = why;
     $("failed").hidden = false;
     $("loading").hidden = true;
@@ -98,9 +103,11 @@
     if (detail.phase === "download") progress("pack", detail.loaded, detail.total);
     if (detail.phase === "prepare") $("status").textContent = text.preparing;
     if (detail.phase === "ready") {
+      running = true;
       $("loading").hidden = true;
       $("full").hidden = !document.documentElement.requestFullscreen;
       canvas.focus({ preventScroll: true });
+      covered(); // turned before the game could hear it
     }
     if (detail.phase === "failed") failed(detail.error);
   });
@@ -127,6 +134,14 @@
     // The game reads it as a lost focus (`Platform::focused`) and can pause.
     window.dispatchEvent(new Event(hide ? "blur" : "focus"));
   }
+  // Coming back to the tab, or a tap on a button, gives the game its focus
+  // back: not while the message is still over it. (`focus` doesn't bubble;
+  // these run after the engine's own listeners, which capture.)
+  function covered() {
+    if (!$("rotate").hidden) window.dispatchEvent(new Event("blur"));
+  }
+  for (const back of ["focus", "focusin", "visibilitychange"]) window.addEventListener(back, covered);
+  document.addEventListener("focus", covered);
   upright.addEventListener("change", turned);
   turned();
 

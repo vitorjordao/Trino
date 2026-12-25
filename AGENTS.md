@@ -843,6 +843,13 @@ since #122.
     (uniform control flow for the samples and derivatives).
   - **Tests:** `crates/platform-pc/tests/surface_layers.rs` (both paths against
     `layers::shade`), the core unit tests.
+- **Filter per sprite (2026-12-24, ADR 0070, issue #249):** `SpriteParams::filter`
+  (`TexFilter`; `Default` and `Point` = the nearest texel, as always). `Bilinear` is held half a
+  texel inside `region` in `fs_sprite` (`sprite_uv`), so an atlas neighbor never shows; level 0
+  only. PC native and Web (`Caps::sprite_filter`); the consoles and the PC's console profiles
+  ignore it. The filter is in `Segment::Sprites`' key; no pipeline of its own. The quad's edge is
+  still a hard cut: art needs a transparent texel, in its own color, inside the region. Tests:
+  `crates/platform-pc/tests/sprite_filter.rs`, the `draw 2d` step.
 - **Render targets (2026-11-24, ADR 0046, Bongo-Kart #184):** a small scene drawn into a
   texture that a sprite or a model then samples (mirrors, monitors, stadium screens).
   - **API:** `RenderTarget::new("targets/mirror", w, h)` names it, and its `sprite` handle
@@ -2045,6 +2052,9 @@ cargo test --workspace
 - **A compressed answer's `Content-Length` is no total for `fetch`** (ADR 0071): it counts the
   compressed bytes, the page reads the decoded ones. `Progress::new` drops it; a page divides by
   the sizes the build wrote (`{{WASM_BYTES}}`, `{{PACK_BYTES}}`).
+- **A page's event sent before `ready` reaches nobody** (ADR 0071): the starter page's `blur` under
+  "turn your device" was lost, and the game played behind it. Send state again on `ready` and
+  after whatever gives the focus back (a tab's return, `canvas.focus()`).
 - **WGSL: parenthesize a shift beside `|` or `&`, a mask beside `!=`, and `&&` beside `||`.**
   naga accepts the mix, Chrome's WebGPU rejects the module (`crates/render-wgpu/tests/wgsl_grammar.rs`).
 - **A ribbon is built in the space it is drawn in.** `Alignment::View { eye }` takes the

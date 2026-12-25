@@ -19,13 +19,19 @@ struct VsIn {
     @location(3) uv0: vec2<f32>,
     @location(4) uv1: vec2<f32>,
     @location(5) tint: vec4<f32>,
+    @location(6) bilinear: f32,    // 1 = read between texels, inside uv0..uv1
 };
 
 struct VsOut {
     @builtin(position) clip: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) tint: vec4<f32>,
+    // The texture coordinates the draw may read between (low, high).
+    @location(2) @interpolate(flat) bounds: vec4<f32>,
 };
+
+// No bounds: far past any coordinate, so the clamp returns it as it is.
+const UNBOUNDED: vec4<f32> = vec4<f32>(-1.0e9, -1.0e9, 1.0e9, 1.0e9);
 
 @vertex
 fn vs_sprite(in: VsIn) -> VsOut {
@@ -44,11 +50,23 @@ fn vs_sprite(in: VsIn) -> VsOut {
     out.clip = vec4<f32>(ndc, 0.0, 1.0);
     out.uv = mix(in.uv0, in.uv1, corner);
     out.tint = in.tint;
+    // A flip swaps uv0 and uv1: the bounds are in order either way.
+    let region = vec4<f32>(min(in.uv0, in.uv1), max(in.uv0, in.uv1));
+    out.bounds = select(UNBOUNDED, region, in.bilinear > 0.5);
     return out;
 }
 
 @group(1) @binding(0) var t_sprite: texture_2d<f32>;
 @group(1) @binding(1) var s_sprite: sampler;
+
+// Where a sprite pixel reads its texture. A bilinear read half a texel or more
+// inside the bounds weighs no texel past them; bounds narrower than a texel
+// read their middle.
+fn sprite_uv(in: VsOut) -> vec2<f32> {
+    let half_texel = vec2<f32>(0.5, 0.5) / vec2<f32>(textureDimensions(t_sprite));
+    let inset = min(half_texel, (in.bounds.zw - in.bounds.xy) * 0.5);
+    return clamp(in.uv, in.bounds.xy + inset, in.bounds.zw - inset);
+}
 
 // N64 three-point bilinear: the RDP interpolates the 3 texels of the
 // triangle half that contains the sample point, not a 2x2 quad — the
@@ -100,7 +118,7 @@ fn expand5(c5: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_sprite(in: VsOut) -> @location(0) vec4<f32> {
     // Sampled unconditionally: textureSample requires uniform control flow.
-    let plain = textureSample(t_sprite, s_sprite, in.uv) * in.tint;
+    let plain = textureSample(t_sprite, s_sprite, sprite_uv(in)) * in.tint;
     var c = plain;
     if globals.look == 1u {
         c = sample_3point(in.uv) * in.tint;
@@ -168,6 +186,7 @@ fn vs_tri2d(in: Tri2dIn) -> VsOut {
     out.clip = vec4<f32>(ndc, 0.0, 1.0);
     out.uv = in.uv;
     out.tint = in.color;
+    out.bounds = UNBOUNDED;
     return out;
 }
 

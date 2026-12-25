@@ -431,7 +431,12 @@ pub fn build_with(
     };
     let page = crate::web_page::render(project, &facts)?;
     std::fs::write(out.join("index.html"), page).map_err(|e| e.to_string())?;
-    crate::web_page::copy_files(project, &out)?;
+    for f in crate::web_page::copy_files(project, &out)? {
+        eprintln!(
+            "[web] {}: left out of the build (a hidden name)",
+            f.display()
+        );
+    }
     let basis = out.join("basis");
     std::fs::create_dir_all(&basis).map_err(|e| e.to_string())?;
     for f in ["basis_transcoder.js", "basis_transcoder.wasm"] {

@@ -221,6 +221,10 @@ impl ScenePlayer {
         // Shadows (ADR 0025): the target's tier, onto the scene's receivers.
         r.set_shadows(resolved.shadows.as_ref());
         r.set_shadow_receivers(&resolved.receivers());
+        // A liquid's clock (ADR 0073).
+        if resolved.items.iter().any(|i| i.liquid.is_some()) {
+            r.set_water(self.time, &[]);
+        }
         let caps = r.caps();
         let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
         let visible = resolved.visible_cells(&camera, screen);

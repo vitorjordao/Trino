@@ -75,6 +75,12 @@ pub struct DrawItem {
 }
 
 impl DrawItem {
+    /// Does the item change as time goes, with nothing edited: a clip playing,
+    /// water, a liquid?
+    pub fn moves(&self) -> bool {
+        self.params.anim.is_some() || self.params.water.is_some() || self.liquid.is_some()
+    }
+
     /// Its surface as the player's accessibility settings see it (issue
     /// #96): the semantic slots in their color-vision mode.
     pub fn params_for(&self, access: &trino_core::scene::NodeAccess) -> ModelParams {

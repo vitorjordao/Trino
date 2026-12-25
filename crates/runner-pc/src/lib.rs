@@ -142,6 +142,13 @@ pub struct RunConfig {
     /// above 1 each pad after the first plays for its own player
     /// (`trino_core::PlayerSetup`). 1 by default: every device is player 1.
     pub players: u8,
+    /// The longest `dt` an update gets, in seconds
+    /// ([`trino_core::frame_time::MAX_DT`], 0.1, by default): a longer frame
+    /// is cut to it, so below `1 / max_dt` frames a second the game runs
+    /// slow. A game that bounds its own catch-up raises it (issue #245).
+    /// The time a window spends without drawing then arrives as one frame
+    /// this long. `Platform::frame_seconds` is the uncut time.
+    pub max_dt: f32,
 }
 
 /// Start the boot warm-up (issue #101): `default` unless
@@ -210,6 +217,7 @@ impl RunConfig {
             precompile: PrecompileAtBoot::default(),
             threads: None,
             players: 1,
+            max_dt: trino_core::frame_time::MAX_DT,
         }
     }
 
@@ -1470,8 +1478,12 @@ impl ApplicationHandler for Host {
                 }
                 let now = Instant::now();
                 // Clamp dt: pauses and window drags must not teleport.
-                let dt = (now - ctx.last_frame).as_secs_f32().min(0.1);
+                let elapsed = (now - ctx.last_frame).as_secs_f32();
+                let dt = trino_core::frame_time::frame_dt(elapsed, self.config.max_dt);
                 let dt = self.fixed_dt.unwrap_or(dt);
+                let live_clock = self.fixed_dt.is_none() && !ctx.session.is_replay();
+                ctx.platform
+                    .set_frame_seconds(live_clock.then_some(elapsed));
                 ctx.last_frame = now;
                 // The players (issue #67): the game's seat requests, the
                 // devices, then a recording over them.

@@ -776,6 +776,10 @@ since #122.
   `pagehide`, once per disappearance (`trino_platform_web::closing::HideCalls`), and the game may go
   on: save, take nothing down. The consoles never call it. `Headless::close()` for tests;
   `WebHost::on_closing` for a host of its own; `GAME_API_VERSION` 7.
+- **The frame time limit (2026-12-24, issue #245, ADR 0060 §5):** `RunConfig::max_dt` (PC) and
+  `WebConfig::max_dt` (Web), 0.1 s by default, cut a frame's `dt`; both hosts go through
+  `trino_core::frame_time::frame_dt`. `Platform::frame_seconds(dt)` is the uncut time, `dt` itself on
+  the consoles, in a replay, headless and under `TRINO_FIXED_DT`. A `TREC` holds the `dt` the game got.
 - **Atmosphere (2026-12-05, ADR 0048, Bongo-Kart #84, #91):** exponential height fog lit
   by the sun over the finished 3D (aerial perspective, valley mist, the sky's halo), and
   sun shafts.
@@ -851,6 +855,13 @@ since #122.
     (uniform control flow for the samples and derivatives).
   - **Tests:** `crates/platform-pc/tests/surface_layers.rs` (both paths against
     `layers::shade`), the core unit tests.
+- **Filter per sprite (2026-12-24, ADR 0070, issue #249):** `SpriteParams::filter`
+  (`TexFilter`; `Default` and `Point` = the nearest texel, as always). `Bilinear` is held half a
+  texel inside `region` in `fs_sprite` (`sprite_uv`), so an atlas neighbor never shows; level 0
+  only. PC native and Web (`Caps::sprite_filter`); the consoles and the PC's console profiles
+  ignore it. The filter is in `Segment::Sprites`' key; no pipeline of its own. The quad's edge is
+  still a hard cut: art needs a transparent texel, in its own color, inside the region. Tests:
+  `crates/platform-pc/tests/sprite_filter.rs`, the `draw 2d` step.
 - **Render targets (2026-11-24, ADR 0046, Bongo-Kart #184):** a small scene drawn into a
   texture that a sprite or a model then samples (mirrors, monitors, stadium screens).
   - **API:** `RenderTarget::new("targets/mirror", w, h)` names it, and its `sprite` handle

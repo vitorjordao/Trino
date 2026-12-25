@@ -382,6 +382,10 @@ both engines and compare the heights. A 5 mm step changes a jump.
   panels) ports better as code: draw it from your game with sprites and text, and keep
   the layout math, which is pure and portable. Shapes Unity generated into textures at
   run time become PNGs a tool bakes with the same math.
+- A sprite imported with the Bilinear filter mode draws that way with
+  `SpriteParams::filter: TexFilter::Bilinear`, on the PC and the Web; the default reads the
+  nearest texel ([ADR 0070](../adr/0070-sprite-filter.md)). Art that is opaque to the edge of
+  its region keeps a stepped outline when it is turned: leave a transparent texel around it.
 - Text bakes at one pixel size and draws crisp at integer scales. For a UI with a
   continuous scale, bake the sizes you use, until scalable fonts
   ([#195](https://github.com/vitorjordao/Trino/issues/195)). Outlines and per-letter
@@ -575,7 +579,8 @@ Pause and hit-stop stay what they were (writes to the time scale), and whatever 
 `FixedStep::new(50)` is Unity's 0.02 s, `advance(dt)` returns the steps to run (capped, so a
 long frame cannot start a spiral) and `Steps::alpha`, the fraction of a step for the
 interpolated draw. Its time is whole microseconds, so the same `dt` series gives the same
-counts on every target and in a recording. `Time.timeScale = 0` is a `dt` of 0. The
+counts on every target and in a recording. Unity's `Time.maximumDeltaTime` is
+`RunConfig::max_dt` and `WebConfig::max_dt` (0.1 s by default). `Time.timeScale = 0` is a `dt` of 0. The
 recipe is in [COOKBOOK.md](../COOKBOOK.md#run-a-simulation-at-a-fixed-step); the random
 numbers that decide what the game does belong in the state (`trino_core::Rng`, hashed with
 `Rng::hash_into`), and the cosmetic ones in another generator outside it.

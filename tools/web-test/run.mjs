@@ -639,6 +639,17 @@ for (const run of plan) {
       if (!(await until(page, "input", / cancelled/))) extra.push("focus: a held button let go as a click");
       await page.mouse.up();
 
+      // A page that froze for half a second: the game gets the limit
+      // (`WebConfig::max_dt`, 0.1 s; issue #245).
+      await watch(page, "long_frame");
+      await page.evaluate(() => {
+        const end = performance.now() + 600;
+        while (performance.now() < end);
+      });
+      if (!(await until(page, "long_frame", /^(0\.[4-9]|[1-9]).* -> 0\.100$/))) {
+        extra.push(`frame time: ${JSON.stringify(await history(page, "long_frame"))}`);
+      }
+
       // 6) The focus of a game in another page's frame.
       extra.push(...(await frameCheck(browser, `${base}?${game}backend=${run.backend}`)));
 

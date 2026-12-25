@@ -327,6 +327,20 @@ pub trait Platform {
         true
     }
 
+    /// How long the frame really took, in seconds, when the update got `dt`:
+    /// the host cuts a long one before the game sees it
+    /// ([`crate::frame_time`]). For time that must follow the clock (a menu's
+    /// fade, a cooldown outside the simulation), not for the simulation: it
+    /// is **not in a recording**. It is `dt` itself where nothing else is
+    /// known: the consoles (they keep the cut), a replay, a headless run and a
+    /// fixed step (`TRINO_FIXED_DT`).
+    ///
+    /// The first frame after the tab was hidden (or the window minimized,
+    /// where the system stops drawing it) lasts all the time away.
+    fn frame_seconds(&self, dt: f32) -> f32 {
+        dt
+    }
+
     /// Is there a touch screen, so on-screen controls make sense? The Web:
     /// `navigator.maxTouchPoints`, or a finger seen. The PC: only once a
     /// finger has landed (the windowing library can't ask). The 3DS: always

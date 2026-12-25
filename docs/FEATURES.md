@@ -95,12 +95,16 @@ them itself), `set_scissor` cuts the 2D draws to a rectangle, and `draw_triangle
 draws colored or textured triangles in screen space (panels of any shape, speech bubbles,
 gauges). The PC and the Web have the three (`Caps::text_effects`, `scissor`,
 `triangles_2d`); the consoles draw plain text, nothing clipped and no triangles.
+`SpriteParams::filter` smooths a sprite that is turned or drawn at another size, without
+showing its neighbors in the atlas (`Caps::sprite_filter`: the PC and the Web). Its outline is
+smooth only with a transparent texel around the shape, inside the region ([ADR 0070](adr/0070-sprite-filter.md)).
 
 | | PC | Web | N64 | 3DS |
 |---|---|---|---|---|
 | Sprites per frame (strict mode) | no limit | no limit | 512 | 4096 |
 | Largest texture side | 4096 | 4096 | 256 | 1024 |
 | Glyph effects, scissor, 2D triangles | yes | yes | no | no |
+| Filter per sprite | yes | yes | no | no (always bilinear) |
 | Second screen | simulated by the 3DS profile | — | — | the 320x240 touch screen |
 | Particle caps | `particle_scale` of the quality preset | same | the effect's N64 cap | the 3DS cap, ×2 on a New 3DS |
 
@@ -511,6 +515,13 @@ what changed since the last `save_write`.
 | `Game::closing` | the close button, `request_quit`; once, at most three seconds | the page hidden or left, best effort; the game may go on and get it again | never |
 
 [ADR 0072](adr/0072-closing-call.md).
+
+**The frame time limit** (issue #245): a frame's `dt` is cut to 0.1 s. A game that bounds its
+own catch-up sets `RunConfig::max_dt` (PC) or `WebConfig::max_dt` (Web), for example to
+`1.0 / 3.0`; `Platform::frame_seconds(dt)` is the uncut time, for menus and timers outside
+the simulation (not recorded; `dt` itself on the consoles and in a replay). The first frame
+after a hidden tab or a minimized window lasts all the time away, so it reaches the game as
+one frame of `max_dt`.
 
 Only `http` and `https` addresses with a host, plain ASCII and no credentials pass
 (`trino_core::url::check`); anything else is `Invalid`, on every platform that can open one.

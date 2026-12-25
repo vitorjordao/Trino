@@ -440,7 +440,11 @@ impl ApplicationHandler for App {
                 let now = Instant::now();
                 // Clamp dt: debugger pauses and window drags must not
                 // teleport the simulation.
-                let dt = (now - ctx.last_frame).as_secs_f32().min(0.1);
+                let elapsed = (now - ctx.last_frame).as_secs_f32();
+                let dt = trino_core::frame_time::frame_dt(elapsed, trino_core::frame_time::MAX_DT);
+                let live_clock = !ctx.session.is_replay();
+                ctx.platform
+                    .set_frame_seconds(live_clock.then_some(elapsed));
                 ctx.last_frame = now;
 
                 // The players (issue #67): the game's seat requests, the

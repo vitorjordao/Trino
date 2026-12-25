@@ -3386,6 +3386,10 @@ cargo test --workspace
   the space marker (`blend_space`) before its command, or it is drawn by an encoded pipeline into
   an sRGB view and comes out washed. `blend::twin` reads `@fragment\nfn name(in: T) ->
   @location(0) vec4<f32> {`: keep entry points in that form.
+- **Fewer copies is not faster until measured** (ADR 0042): writing a dynamic mesh's vertices
+  straight to the upload memory took twice the blob's time, by `array::map` in the loop (a call
+  per corner, not inlined) and small writes to memory that may not be cached. Build a chunk on the
+  stack in a plain loop, copy it whole, and time a release build against the old one.
 - **Never copy a multisampled float target in a frame's path:** on an integrated GPU a copy in and
   out at 1080p with 4× MSAA was 25 ms a frame, 0.3 on a discrete one (ADR 0068). Measure
   bandwidth on the small GPU before choosing a design by the big one's numbers.

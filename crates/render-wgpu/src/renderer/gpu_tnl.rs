@@ -223,15 +223,22 @@ pub fn mesh_vertices(mesh: &Mesh) -> Vec<MeshVertex> {
     out
 }
 
+/// Triangles written to the upload memory at a time
+/// ([`GpuTnl::write_dynamic`]): their vertices fit the L1 cache.
+const UPLOAD_CHUNK: usize = 64;
+
 /// Triangle `t` of a dynamic mesh as [`mesh_vertices`] gives it of the
 /// same mesh baked: no joints, no slots, and UVs only when it has them.
+/// Written in place, by a loop: `array::map` here compiled to a call per
+/// corner, and the stream took longer than the blob it replaced.
 #[inline]
-fn dynamic_corners(mesh: &DynamicMesh<'_>, t: &[u16; 3]) -> [MeshVertex; 3] {
-    let v = t.map(|i| &mesh.vertices[i as usize]);
-    let face = (v[1].position - v[0].position).cross(v[2].position - v[0].position);
-    v.map(|d| {
+fn dynamic_corners(mesh: &DynamicMesh<'_>, t: &[u16; 3], out: &mut [MeshVertex; 3]) {
+    let v = mesh.vertices;
+    let [a, b, c] = [&v[t[0] as usize], &v[t[1] as usize], &v[t[2] as usize]];
+    let face = (b.position - a.position).cross(c.position - a.position);
+    for (d, o) in [a, b, c].into_iter().zip(out) {
         let (p, n, c) = (d.position, d.normal, d.color);
-        MeshVertex {
+        *o = MeshVertex {
             pos: [p.x, p.y, p.z],
             normal: [n.x, n.y, n.z],
             face: [face.x, face.y, face.z],
@@ -239,8 +246,8 @@ fn dynamic_corners(mesh: &DynamicMesh<'_>, t: &[u16; 3]) -> [MeshVertex; 3] {
             uv: if mesh.uvs { [d.uv.x, d.uv.y] } else { [0.0; 2] },
             skin: [0; 4],
             skin2: [0; 4],
-        }
-    })
+        };
+    }
 }
 
 /// The copy of a draw ([`GpuInstance`]): matrices, surface and flags.
@@ -863,10 +870,16 @@ impl GpuTnl {
         };
         m.verts = (tris.len() * 3) as u32;
         let mut out = view.slice(..);
+        // The upload memory may not be cached, and small scattered writes to
+        // it cost more than the copy they save: a chunk is built in the
+        // cache first, then copied whole.
+        let mut chunk: [MeshVertex; 3 * UPLOAD_CHUNK] = bytemuck::Zeroable::zeroed();
         let mut at = 0;
-        for t in tris {
-            let v = dynamic_corners(mesh, t);
-            let bytes: &[u8] = bytemuck::cast_slice(&v);
+        for part in tris.chunks(UPLOAD_CHUNK) {
+            for (t, corners) in part.iter().zip(chunk.as_chunks_mut::<3>().0) {
+                dynamic_corners(mesh, t, corners);
+            }
+            let bytes: &[u8] = bytemuck::cast_slice(&chunk[..part.len() * 3]);
             out.slice(at..at + bytes.len()).copy_from_slice(bytes);
             at += bytes.len();
         }

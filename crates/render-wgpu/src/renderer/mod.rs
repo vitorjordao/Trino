@@ -9366,9 +9366,10 @@ impl Renderer for PcRenderer {
         // A draw is decided by the mesh's sphere, opacity and texture. Its
         // vertices go where they are read: straight to the GPU's stream, or
         // into a blob for what reads them on the CPU (a planar shadow now,
-        // a CPU T&L job at the batch's flush).
+        // a CPU T&L job at the batch's flush). With the GPU path off the
+        // blob is a certainty, so it is written once, here.
         let planar = params.shadow.casts() && self.shadows.tier() == ShadowTier::Planar;
-        if planar || !self.profile.is_native() {
+        if planar || !self.gpu_tnl_active() {
             if !self.write_dynamic_blob(k, mesh) {
                 self.frame_stats.dynamic_rejected += 1;
                 return;

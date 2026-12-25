@@ -95,7 +95,8 @@ the sphere, the texture and whether every color is opaque. So:
 - `MeshLayout::without_vertices(&DynamicMesh)` is that much of a layout, over no bytes, and
   `draw_model_matrix` decides the draw with it, as for any model.
 - **GPU path:** `GpuTnl::write_dynamic` writes the stream from the game's vertices into the
-  queue's own upload memory (`write_buffer_with`). The blob is not made.
+  queue's own upload memory (`write_buffer_with`), 64 triangles at a time: that memory may not
+  be cached, so a chunk is built on the stack and copied whole. The blob is not made.
 - **CPU path:** a draw that became a CPU T&L job writes the blob then: the job runs at the
   batch's flush, after the call returned, so it needs a copy. A planar shadow (a player's
   shadow level `Off`) reads vertices too and also makes it.
@@ -118,4 +119,20 @@ A draw outside the view now writes nothing at all (its shadow aside).
   upload); the same surface as one
   instance of a triangle per triangle costs 0.6 ms on the GPU path and 1.6 ms on the CPU
   path, and has no gradient.
-- Those were the blob's numbers, for both paths. Since §5 the GPU path makes none.
+- Those were the blob's numbers, for both paths. Since §5 the GPU path makes none. Measured by
+  `dynamic_mesh_bench` (20 characters of 3 000 vertices and 5 900 triangles, rewritten every
+  frame; a Radeon RX 7800 XT, the thread's CPU time, the two builds run in turn on a machine
+  shared with other work, so read the ratio), per frame:
+
+  | | `draw_mesh` before | after | the whole frame before | after |
+  |---|---|---|---|---|
+  | GPU path | 3.6 ms | 1.4 ms | 3.9 ms | 1.6 ms |
+  | GPU path, sun shadow | 3.6 ms | 1.5 ms | 4.7 ms | 2.2 ms |
+  | CPU path | 1.0 ms | 1.2 ms | 6.6 ms | 6.6 ms |
+  | CPU path, sun shadow | 0.9 ms | 1.3 ms | 7.5 ms | 7.4 ms |
+
+  Allocations hardly move, 188 → 182 a frame: the old scratch buffers were already kept
+  between frames, and what is left is wgpu's own (a staging buffer per write).
+- **The first version was slower than the blob** (7.6 ms, then 6.1 in chunks): `array::map` in
+  the loop compiled to a call per corner. The pixels were right in all of them; only the
+  measure showed it.

@@ -35,13 +35,29 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOC: Counting = Counting;
 
-/// The time this thread ran, µs (not the wall's, which a busy machine
-/// stretches); the wall's where the system doesn't say.
+/// The CPU time this thread ran, µs (not the wall's, which a busy machine
+/// stretches).
+#[cfg(target_os = "linux")]
+fn thread_us(_: Instant) -> f64 {
+    #[repr(C)]
+    struct Timespec {
+        s: std::ffi::c_long,
+        ns: std::ffi::c_long,
+    }
+    unsafe extern "C" {
+        fn clock_gettime(clock: std::ffi::c_int, at: *mut Timespec) -> std::ffi::c_int;
+    }
+    const CLOCK_THREAD_CPUTIME_ID: std::ffi::c_int = 3;
+    let mut t = Timespec { s: 0, ns: 0 };
+    // SAFETY: the C library's own signature on 64-bit Linux, `t` is ours.
+    assert_eq!(unsafe { clock_gettime(CLOCK_THREAD_CPUTIME_ID, &mut t) }, 0);
+    t.s as f64 * 1e6 + t.ns as f64 / 1e3
+}
+
+/// The wall's time, where the thread's isn't at hand.
+#[cfg(not(target_os = "linux"))]
 fn thread_us(start: Instant) -> f64 {
-    std::fs::read_to_string("/proc/thread-self/schedstat")
-        .ok()
-        .and_then(|s| s.split(' ').next()?.parse::<f64>().ok())
-        .map_or(start.elapsed().as_secs_f64() * 1e6, |ns| ns / 1e3)
+    start.elapsed().as_secs_f64() * 1e6
 }
 
 const RINGS: usize = 59;

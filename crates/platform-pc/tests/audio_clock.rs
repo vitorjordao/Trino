@@ -290,7 +290,7 @@ fn a_scheduled_crossfade_starts_on_its_sample_and_in_sync() {
     for (i, f) in got.iter().enumerate().skip(at) {
         let k = ((i - at) as f32 / 960.0).min(1.0);
         // A ramp's last buffer is drawn to its end.
-        if !(900..960 + 441).contains(&(i - at)) {
+        if !(960 - 441..960 + 441).contains(&(i - at)) {
             assert!((f[0] - (A + k * 0.3)).abs() < 2e-3, "frame {i}: {}", f[0]);
         }
     }

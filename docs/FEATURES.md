@@ -73,6 +73,12 @@ the mesh baked that way on the PC and the Web (`Caps::any_scale`,
 [ADR 0081](adr/0081-any-scale-and-mirror.md)). The N64 and the 3DS light a stretched curve by
 the matrix and show a mirrored model's inside: bake those at their size.
 
+Translucent draws sort by distance. On the PC and the Web a game can say otherwise
+(`Caps::draw_order`, [ADR 0082](adr/0082-blend-and-order.md)): `ModelParams::with_order` puts a
+draw under or over the others, and `DrawFlags::BLEND` makes one blend at full alpha.
+`set_dynamic_mesh_limit` raises the 256 `draw_mesh` calls a frame, and `dropped_meshes` says
+which ones drew nothing.
+
 Read more: [ARCHITECTURE.md](ARCHITECTURE.md#rendering), ADRs
 [0003](adr/0003-software-tnl-3d.md) (software T&L), [0007](adr/0007-n64-rsp-tnl.md) and
 [0018](adr/0018-n64-rsp-coverage-and-water.md) (N64 RSP),

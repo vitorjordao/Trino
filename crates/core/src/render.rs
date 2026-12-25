@@ -533,7 +533,10 @@ pub struct ModelParams {
     /// another surface, [`DrawFlags::CLAMP`](crate::DrawFlags::CLAMP) for a
     /// texture that stops at its edges, on every target and ignored by
     /// water; [`DrawFlags::NO_SHADOW_RECEIVE`](crate::DrawFlags::NO_SHADOW_RECEIVE)
-    /// for a draw the sun's mapped shadow leaves alone.
+    /// for a draw the sun's mapped shadow leaves alone;
+    /// [`DrawFlags::BLEND`](crate::DrawFlags::BLEND) for one that blends at
+    /// full alpha too. Its place among the translucent draws is here as well
+    /// ([`with_order`](Self::with_order)).
     pub flags: crate::surface::DrawFlags,
     /// How fast the texture moves over the draw, in repeats per second
     /// (issue #186, ADR 0066): conveyor belts, waterfalls, energy fields.
@@ -713,6 +716,26 @@ impl DetailTexture {
 pub type Palette = [Color; 4];
 
 impl ModelParams {
+    /// These params at `order` among the batch's translucent and additive
+    /// draws, -8 to 7 (clamped): the lower is drawn first, under the others,
+    /// and distance decides only between equal orders
+    /// ([`DrawFlags::with_order`](crate::DrawFlags::with_order), issue #222,
+    /// ADR 0082). It moves no opaque draw and no water. A 2D draw, a change
+    /// of camera or of screen ends the batch: what comes after is over it.
+    /// Where [`crate::Caps::draw_order`] says so.
+    pub const fn with_order(self, order: i8) -> Self {
+        ModelParams {
+            flags: self.flags.with_order(order),
+            ..self
+        }
+    }
+
+    /// The draw's place among the translucent ones
+    /// ([`with_order`](Self::with_order)).
+    pub const fn order(&self) -> i8 {
+        self.flags.order()
+    }
+
     pub const DEFAULT: ModelParams = ModelParams {
         tint: Color::WHITE,
         emissive: Color::BLACK,
@@ -1307,6 +1330,25 @@ pub trait Renderer {
         _matrix: &Mat34,
         _params: &ModelParams,
     ) {
+    }
+
+    /// Ask for `meshes` [`draw_mesh`](Self::draw_mesh) calls a frame, from
+    /// the next call on, until it is set again (issue #222, ADR 0082).
+    /// Returns what the target grants: at most
+    /// [`crate::dynamic_mesh::MAX_MESHES_PER_FRAME`], 0 where it draws none
+    /// (the consoles). Unasked, the PC and the Web draw
+    /// [`crate::dynamic_mesh::DEFAULT_MESHES_PER_FRAME`]. Each mesh of the
+    /// fullest frame keeps its buffers.
+    fn set_dynamic_mesh_limit(&mut self, _meshes: u32) -> u32 {
+        0
+    }
+
+    /// The [`draw_mesh`](Self::draw_mesh) calls of this frame (the last one,
+    /// before [`begin_frame`](Self::begin_frame)) that drew nothing, in
+    /// order, and why: at most [`crate::dynamic_mesh::MAX_DROPS_LISTED`];
+    /// [`FrameStats::dynamic_rejected`] counts them all.
+    fn dropped_meshes(&self) -> &[crate::dynamic_mesh::DroppedMesh] {
+        &[]
     }
 
     fn end_frame(&mut self);

@@ -60,7 +60,7 @@ impl MemoKey {
             || params.water.is_some()
             || params.blend != crate::render::Blend::Alpha
             || !params.uv_scroll.is_none()
-            || params.flags.material().with(crate::DrawFlags::CLAMP) != crate::DrawFlags::CLAMP
+            || params.flags.decal()
         {
             return None;
         }

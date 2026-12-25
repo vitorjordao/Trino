@@ -433,6 +433,11 @@ impl MeshPass {
     }
 }
 
+/// A draw's [`ModelParams::order`] from 0 up, as the sort keys hold it.
+pub fn order_rank(params: &ModelParams) -> u8 {
+    (params.order() - trino_core::DrawFlags::ORDER_MIN) as u8
+}
+
 /// The key of a resident mesh stream: the model's handle and the submesh it
 /// holds, as [`trino_core::MeshLayout::submesh_slot`] gives it (0: the whole
 /// mesh). A model with submeshes keeps one stream per submesh, so a draw of
@@ -457,6 +462,8 @@ struct GpuDraw {
     /// Its triangles are wound the other way (`affine::Shape::mirrored`).
     mirrored: bool,
     pass: MeshPass,
+    /// Its place among the sorted draws, before the depth (`order_rank`).
+    order: u8,
     depth: f32,
     first: u32,
     count: u32,
@@ -956,6 +963,7 @@ impl GpuTnl {
             cutout: key.cutout && key.pass == MeshPass::Opaque,
             mirrored: false,
             pass: key.pass,
+            order: order_rank(key.params),
             depth: 0.0,
             first: self.pending_inst.len() as u32,
             count: 0,
@@ -1045,13 +1053,14 @@ impl GpuTnl {
 
     /// The batch's translucent and additive draws, or with `water` its
     /// water surfaces, back to front:
-    /// `(painter key, draw)`, the key ordered like the CPU path's
+    /// `(order, painter key, draw)`: the lower order first
+    /// ([`order_rank`]), then the key, ordered like the CPU path's
     /// [`trino_core::render3d::painter_key`]s (farther first, then in
     /// submission order) so the renderer can merge both streams. Additive
     /// draws share the translucent ones' stream: adding commutes, blending
     /// over what was added doesn't, so they need a place in it.
-    pub fn sorted(&self, water: bool) -> Vec<(u64, u32)> {
-        let mut keys: Vec<(u64, u32)> = self
+    pub fn sorted(&self, water: bool) -> Vec<(u8, u64, u32)> {
+        let mut keys: Vec<(u8, u64, u32)> = self
             .pending
             .iter()
             .enumerate()
@@ -1060,7 +1069,14 @@ impl GpuTnl {
                 MeshPass::Blend | MeshPass::Add => !water,
                 MeshPass::Water => water,
             })
-            .map(|(i, d)| (trino_core::render3d::painter_key(d.depth, i), i as u32))
+            .map(|(i, d)| {
+                let order = if water { 0 } else { d.order };
+                (
+                    order,
+                    trino_core::render3d::painter_key(d.depth, i),
+                    i as u32,
+                )
+            })
             .collect();
         keys.sort_unstable();
         keys

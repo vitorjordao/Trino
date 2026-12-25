@@ -19,7 +19,8 @@
 //! Targets: the PC and the Web draw them ([`crate::Caps::max_dynamic_vertices`]
 //! is 65 536 there); the consoles' tier is 0 for now and the call draws
 //! nothing there (the trait's default), as on the PC's console profiles
-//! (counted in [`crate::FrameStats::dynamic_rejected`]).
+//! (counted in [`crate::FrameStats::dynamic_rejected`], listed by
+//! [`crate::Renderer::dropped_meshes`]).
 
 use crate::math::{Color, Vec2, Vec3};
 use crate::math3d::sqrt;
@@ -305,4 +306,34 @@ pub fn smooth_normals(vertices: &mut [DynVertex], indices: &[u16]) {
             u
         };
     }
+}
+/// How many [`crate::Renderer::draw_mesh`] calls of a frame draw where nobody
+/// asked for another limit ([`crate::Renderer::set_dynamic_mesh_limit`]).
+pub const DEFAULT_MESHES_PER_FRAME: u32 = 256;
+/// The most [`crate::Renderer::set_dynamic_mesh_limit`] grants.
+pub const MAX_MESHES_PER_FRAME: u32 = 16_384;
+/// The most [`crate::Renderer::dropped_meshes`] lists.
+pub const MAX_DROPS_LISTED: usize = 64;
+
+/// Why a [`crate::Renderer::draw_mesh`] call drew nothing.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum DropReason {
+    /// The frame had its limit of them
+    /// ([`crate::Renderer::set_dynamic_mesh_limit`]).
+    Limit,
+    /// More vertices than [`crate::Caps::max_dynamic_vertices`], or a target
+    /// that draws none.
+    Vertices,
+    /// The mesh failed [`DynamicMesh::check`], or its matrix isn't finite.
+    Invalid,
+}
+
+/// A dynamic mesh the frame left out ([`crate::Renderer::dropped_meshes`]).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct DroppedMesh {
+    /// Which `draw_mesh` call of the frame it was, from 0.
+    pub call: u32,
+    pub vertices: u32,
+    pub triangles: u32,
+    pub reason: DropReason,
 }

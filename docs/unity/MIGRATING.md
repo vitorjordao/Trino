@@ -326,6 +326,11 @@ This is where a URP game differs most, so measure it first.
   the scene's `linear_blend` (`Renderer::set_linear_blend`, ADR 0068): 3D, 2D and text have a
   switch each. Keep the alphas as they were in Unity. The consoles ignore it, so a faint panel
   needs a stronger alpha there.
+- **Render queues and full alpha.** A material that is transparent by its state (`ZWrite Off`,
+  queue 3000) and full in alpha gets `DrawFlags::BLEND`; no more clamping to 254. Its queue or
+  sorting order becomes `ModelParams::with_order(-8..=7)`, compared before the distance as
+  Unity does. PC and Web ([ADR 0082](../adr/0082-blend-and-order.md)); set in code, not yet
+  in material files.
 - **Environment reflections.** `reflection: 1.0` under `linear_light` mirrors a sky of three
   colors (ADR 0069). Read them from the source's skybox straight up, at the horizon and
   straight down, in linear light, multiply by its reflection intensity and write them as

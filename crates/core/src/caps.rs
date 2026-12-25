@@ -288,6 +288,12 @@ pub struct Caps {
     /// curved surface scaled unevenly is lit by the matrix itself, and a
     /// mirrored model shows its inside; bake those at their size.
     pub any_scale: bool,
+    /// Do [`crate::DrawFlags::BLEND`] and
+    /// [`crate::ModelParams::with_order`] decide which draws blend and in
+    /// what order (issues #266 and #222, ADR 0082)? The PC's native profile
+    /// and the Web. `false` on the consoles (and the PC's console profiles):
+    /// a draw blends by its alpha and sorts by its distance.
+    pub draw_order: bool,
     /// Does [`crate::SpriteParams::filter`] choose how a sprite is read
     /// (issue #249)? The PC's native profile and the Web. `false` on the
     /// consoles (and the PC's console profiles, and under the N64 look),
@@ -440,6 +446,7 @@ impl Caps {
         scissor: false,
         triangles_2d: false,
         any_scale: false,
+        draw_order: false,
         sprite_filter: false,
     };
 
@@ -513,6 +520,7 @@ impl Caps {
         scissor: false,
         triangles_2d: false,
         any_scale: false,
+        draw_order: false,
         sprite_filter: false,
     };
 
@@ -585,6 +593,7 @@ impl Caps {
         scissor: true,
         triangles_2d: true,
         any_scale: true,
+        draw_order: true,
         sprite_filter: true,
     };
 
@@ -647,6 +656,7 @@ impl Caps {
         scissor: true,
         triangles_2d: true,
         any_scale: true,
+        draw_order: true,
         sprite_filter: true,
     };
 

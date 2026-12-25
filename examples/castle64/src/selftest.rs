@@ -84,6 +84,10 @@ pub fn engine_checks(
         if any_scale(renderer)? {
             platform.log("TRINO_STEP:any scale probed\n");
         }
+        platform.log("TRINO_STEP:draw order\n");
+        if draw_order(renderer)? {
+            platform.log("TRINO_STEP:draw order probed\n");
+        }
     }
     platform.log("TRINO_STEP:ui layout\n");
     if ui_layout(renderer, platform)? {
@@ -1305,6 +1309,83 @@ pub fn check_any_scale(
                 _ => "any scale: a sheet mirrored on three axes",
             });
         }
+    }
+    Ok(true)
+}
+
+/// The `draw order` step (ADR 0082): a far veil over near ink that blends at
+/// full alpha, and the frame's limit of dynamic meshes.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn draw_order(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    let caps = *renderer.caps();
+    let asked = renderer.set_dynamic_mesh_limit(1);
+    if asked != (caps.max_dynamic_vertices > 0) as u32 {
+        return Err("draw order: the limit granted");
+    }
+    if asked == 0 {
+        return Ok(false);
+    }
+    draw_order_frame(renderer);
+    let left_out = renderer.dropped_meshes().len();
+    renderer.set_dynamic_mesh_limit(trino_core::dynamic_mesh::DEFAULT_MESHES_PER_FRAME);
+    if left_out != 1 {
+        return Err("draw order: the meshes left out");
+    }
+    for _ in 0..3 {
+        draw_order_frame(renderer);
+    }
+    let size = (caps.screen_width.into(), caps.screen_height.into());
+    check_draw_order(&caps, size, |x, y| renderer.read_pixel(x, y))
+}
+
+/// One frame of the `draw order` step, for a caller that reads it back itself.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn draw_order_frame(renderer: &mut dyn Renderer) {
+    use trino_core::{DrawFlags, DynVertex, DynamicMesh, Mat34, Shading};
+    renderer.begin_frame(Color::rgb(0, 0, 90));
+    renderer.set_camera(&trino_core::render3d::Camera3 {
+        eye: Vec3::new(0.0, 0.0, -4.0),
+        target: Vec3::ZERO,
+        fov_y: core::f32::consts::FRAC_PI_2,
+        ..trino_core::render3d::Camera3::DEFAULT
+    });
+    let n = Vec3::new(0.0, 0.0, -1.0);
+    let ink = ModelParams {
+        flags: DrawFlags::BLEND,
+        ..ModelParams::tinted(Color::rgb(16, 16, 18))
+    };
+    let veil = ModelParams::tinted(Color::rgba(200, 40, 20, 128)).with_order(1);
+    for (z, params) in [(0.0, ink), (1.0, veil)] {
+        let v = [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)]
+            .map(|(x, y)| DynVertex::new(Vec3::new(x, y, z), n, Color::WHITE));
+        let params = ModelParams {
+            shading: Shading::Unlit,
+            ..params
+        };
+        let mesh = DynamicMesh::new(&v, &[0, 1, 2, 0, 2, 3]);
+        renderer.draw_mesh(&mesh, &Mat34::IDENTITY, &params);
+    }
+    renderer.end_frame();
+}
+
+/// The middle pixel of a [`draw_order_frame`] drawn at `size`, `read` giving
+/// it: `Ok(false)` where it can't, or the target has no such order.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_draw_order(
+    caps: &trino_core::Caps,
+    size: (u32, u32),
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    if !caps.draw_order {
+        return Ok(false);
+    }
+    let Some(got) = read(size.0 / 2, size.1 / 2) else {
+        return Ok(false);
+    };
+    // Half the veil over the ink. Without the mark the ink's depth hides the
+    // veil; without the order the ink, nearer, covers it.
+    if got.r.abs_diff(108) > 3 || got.g.abs_diff(28) > 3 || got.b.abs_diff(19) > 3 {
+        return Err("draw order: the far veil isn't over the near ink");
     }
     Ok(true)
 }

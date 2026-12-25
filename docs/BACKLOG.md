@@ -359,6 +359,18 @@ cost on a phone, the twins in `Renderer::precompile`.
 
 ---
 
+## Done — blending and its order (2026-12-25, branch `feat/blend-and-order`, GitHub #266 and #222 items 6 and 7, ADR 0082)
+
+| Item | Evidence |
+|---|---|
+| `DrawFlags::BLEND`, `ModelParams::with_order`, `Caps::draw_order` | `platform-pc/tests/draw_order.rs`: sums worked out by hand, five draws from four cameras through every way of drawing |
+| `Renderer::set_dynamic_mesh_limit`, `dropped_meshes` | the same file |
+| WebGL2 and WebGPU | the `draw order` step on a read back in the browser self-test |
+
+Not done: keys for them in material files and scenes, the N64 and the 3DS, the rest of #222.
+
+---
+
 ## Done — any scale and any mirror (2026-12-25, branch `fix/scale-and-mirror`, GitHub #222 items 2 and 3, ADR 0081)
 
 | Item | Evidence |

@@ -904,6 +904,16 @@ since #122.
   core's T&L is untouched. The consoles and their profiles keep the old picture: bake the mesh at
   its size there. Tests: `crates/platform-pc/tests/any_scale.rs`, the self-test's `any scale` step
   (the browsers too).
+- **Blending and its order (2026-12-25, ADR 0082, issues #266 and #222 items 6 and 7):** PC native
+  and Web (`Caps::draw_order`); the consoles and their profiles ignore the first two.
+  - `DrawFlags::BLEND`: translucent at full alpha too (depth tested, not written, sorted). A
+    material's mark: `SubmeshSurface` carries it.
+  - `ModelParams::with_order(-8..=7)`: before the distance among one batch's translucent and additive
+    draws, on both T&L paths and in `merge_back_to_front`. It is the high nibble of `flags`
+    (`ModelParams` stays 144 bytes): read it with `order()`, never compare `flags` whole.
+  - `Renderer::set_dynamic_mesh_limit` (256 unless asked, up to 16,384) and `dropped_meshes`: which
+    `draw_mesh` calls drew nothing, and why.
+  - Tests: `crates/platform-pc/tests/draw_order.rs`, the self-test's `draw order` step.
 - **Filter per sprite (2026-12-24, ADR 0070, issue #249):** `SpriteParams::filter`
   (`TexFilter`; `Default` and `Point` = the nearest texel, as always). `Bilinear` is held half a
   texel inside `region` in `fs_sprite` (`sprite_uv`), so an atlas neighbor never shows; level 0
@@ -2134,6 +2144,8 @@ cargo test --workspace
 - **A new draw path that reads a mesh's normals or its winding asks `affine::Shape`** (ADR 0081), or
   a mirrored model comes out inside out on that path alone. Compare it with the mesh baked under
   the matrix (`any_scale.rs`), never with the other path: both once had the same fault.
+- **`DrawFlags` holds an order beside its yes-or-no bits** (ADR 0082): the byte is full. `with` ORs
+  both, so two orders mix into a third; a new mark needs another home, not a ninth bit.
 - **A ribbon is built in the space it is drawn in.** `Alignment::View { eye }` takes the
   eye in the mesh's own space: build in world space and draw with `Mat34::IDENTITY`, or
   bring the eye into the model's space. A corner sharper than `miter_limit` folds its quad

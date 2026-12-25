@@ -73,6 +73,11 @@ pub struct HostedCursor {
     focused: bool,
     os_locked: bool,
     lock_requested: bool,
+    /// A game-initiated `Acquire` was cancelled before the browser settled it
+    /// (e.g. `Locked` -> `Normal` or blur in flight): if `pointerlockchange(true)`
+    /// arrives late, release it; otherwise leave external locks (like the page
+    /// toolbar's Lock mouse button) untouched.
+    cancel_pending_lock: bool,
     awaiting_gesture: bool,
     applied_visible: bool,
 }
@@ -87,6 +92,7 @@ impl HostedCursor {
             focused: true,
             os_locked: false,
             lock_requested: false,
+            cancel_pending_lock: false,
             awaiting_gesture: false,
             applied_visible: true,
         }
@@ -108,6 +114,9 @@ impl HostedCursor {
         }
         self.requested = mode;
         self.awaiting_gesture = false;
+        if mode == CursorMode::Locked {
+            self.cancel_pending_lock = false;
+        }
     }
 
     /// Update whether the window/page has focus. Losing focus immediately
@@ -131,6 +140,7 @@ impl HostedCursor {
         }
         self.os_locked = true;
         self.lock_requested = false;
+        self.cancel_pending_lock = false;
         self.awaiting_gesture = false;
     }
 
@@ -145,16 +155,19 @@ impl HostedCursor {
         }
         self.os_locked = false;
         self.lock_requested = false;
+        self.cancel_pending_lock = false;
         self.awaiting_gesture = self.requested == CursorMode::Locked;
     }
 
     /// The browser reported `pointerlockchange` (`locked == true` when locked
     /// to the canvas, `false` when unlocked).
     ///
-    /// - `true`: marks the lock acquired; if the game already switched away
-    ///   from `Locked` or focus was lost in the meantime, the next
-    ///   [`take_action`](Self::take_action) immediately emits
-    ///   [`LockAction::Release`].
+    /// - `true`: if the lock came from the game (active `Locked` request or a
+    ///   cancelled in-flight `Acquire`), marks it acquired so a cancelled
+    ///   request immediately emits [`LockAction::Release`] on the next
+    ///   [`take_action`](Self::take_action). External locks requested outside
+    ///   `Platform::set_cursor` (such as the Web page toolbar button or
+    ///   `WebHost::request_pointer_lock`) are left alone.
     /// - `false` while the lock was held for `Locked` (e.g. player pressed
     ///   Escape): resets the request to [`CursorMode::Normal`].
     /// - `false` after our own `Locked` -> `Hidden` or `Normal` release:
@@ -166,16 +179,24 @@ impl HostedCursor {
             return;
         }
         if locked {
-            self.on_lock_acquired();
+            if self.lock_requested
+                || self.cancel_pending_lock
+                || self.requested == CursorMode::Locked
+            {
+                self.on_lock_acquired();
+            }
         } else if self.os_locked {
             self.os_locked = false;
             self.lock_requested = false;
+            self.cancel_pending_lock = false;
             self.awaiting_gesture = false;
             if self.requested == CursorMode::Locked {
                 self.requested = CursorMode::Normal;
             }
         } else if self.lock_requested && self.requested == CursorMode::Locked {
             self.on_lock_denied();
+        } else {
+            self.cancel_pending_lock = false;
         }
     }
 
@@ -233,6 +254,9 @@ impl HostedCursor {
                 LockAction::Keep
             }
         } else if self.os_locked || self.lock_requested {
+            if self.lock_requested && !self.os_locked {
+                self.cancel_pending_lock = true;
+            }
             self.os_locked = false;
             self.lock_requested = false;
             LockAction::Release
@@ -568,6 +592,56 @@ mod tests {
                 Step {
                     ev: Ev::Reset,
                     action: act(true, LockAction::Keep),
+                    effective: CursorMode::Normal,
+                },
+            ],
+        );
+    }
+
+    #[test]
+    fn n3_external_lock_is_not_released_when_game_is_normal() {
+        // Page toolbar's "Lock mouse" button (apps/web/index.html) or
+        // WebHost::request_pointer_lock locks directly while the game stays in
+        // Normal without ever calling set_cursor: must NOT emit Release.
+        run_table(
+            "N3 external lock in Normal",
+            &[
+                Step {
+                    ev: Ev::Plc(true),
+                    action: None,
+                    effective: CursorMode::Normal,
+                },
+                Step {
+                    ev: Ev::Plc(false),
+                    action: None,
+                    effective: CursorMode::Normal,
+                },
+            ],
+        );
+
+        // Even after a game-initiated Locked->Normal settles via denial, a
+        // later external lock from the page button must still be left alone.
+        run_table(
+            "N3 external lock after settled game cancel",
+            &[
+                Step {
+                    ev: Ev::Set(CursorMode::Locked),
+                    action: act(true, LockAction::Acquire),
+                    effective: CursorMode::Normal,
+                },
+                Step {
+                    ev: Ev::Set(CursorMode::Normal),
+                    action: act(true, LockAction::Release),
+                    effective: CursorMode::Normal,
+                },
+                Step {
+                    ev: Ev::LockDenied,
+                    action: None,
+                    effective: CursorMode::Normal,
+                },
+                Step {
+                    ev: Ev::Plc(true),
+                    action: None,
                     effective: CursorMode::Normal,
                 },
             ],

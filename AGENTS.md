@@ -768,6 +768,10 @@ since #122.
   `window.open` only inside a one-second user gesture (`platform-web/src/gesture.rs`); the consoles answer
   `Unsupported`. Tests: `crates/platform-pc/tests/host_services.rs`, `crates/platform-web/src/gesture.rs`, the
   `host services` step, and the Web harness's one-tab-on-a-click check (`tools/web-test/run.mjs`).
+- **The frame time limit (2026-12-24, issue #245, ADR 0060 §5):** `RunConfig::max_dt` (PC) and
+  `WebConfig::max_dt` (Web), 0.1 s by default, cut a frame's `dt`; both hosts go through
+  `trino_core::frame_time::frame_dt`. `Platform::frame_seconds(dt)` is the uncut time, `dt` itself on
+  the consoles, in a replay, headless and under `TRINO_FIXED_DT`. A `TREC` holds the `dt` the game got.
 - **Atmosphere (2026-12-05, ADR 0048, Bongo-Kart #84, #91):** exponential height fog lit
   by the sun over the finished 3D (aerial perspective, valley mist, the sky's halo), and
   sun shafts.
@@ -804,7 +808,9 @@ since #122.
     (`PcFrameTimes::linear_mixed`, a warning in debug builds).
   - **States:** 20 lighting states share a uniform block (WebGL2's 16 KB), 16 blocks a frame,
     each bound at a dynamic offset; past 320 a draw takes `Light`
-    (`PcFrameTimes::{linear_states, linear_refused}`), never another draw's state.
+    (`PcFrameTimes::{linear_states, linear_refused}`), never another draw's state. The base
+    tier's own table (lamps, gloss, wetness) holds 29; past it a draw is lit per vertex by its
+    `Light`, without lamps, and counts in `light_refused` (#235).
   - **Code:** `renderer/linear.rs`, `linear.wgsl` (shading), `linear_mesh.wgsl` and
     `linear_tri.wgsl` (the two T&L paths' vertex stages); pipelines built on first use.
   - **Scenes:** `environment.linear_light`, `shadow(unshadowed: true)`, codegen
@@ -817,6 +823,24 @@ since #122.
     in the `w`s of the set's harmonics; those are full now.
   - **`Tonemap::Neutral`** is Khronos PBR Neutral, from its published equations.
   - **Tests:** `crates/{core,scene,platform-pc}/tests/linear_light.rs`.
+- **Linear blending (2026-12-24, ADR 0068, issue #238):** translucent draws mixed in linear
+  light on the PC native profile and the Web, off by default.
+  - **API:** `r.set_linear_blend(Some(&LinearBlend { scene, ui, text }))` from any point of the
+    frame or of a render target (cleared at `begin_frame`); independent of `set_linear_light`.
+    `lit::{over, add, over_premultiplied, straight}` are the reference. `Caps::linear_blend`.
+  - **How:** `Cmd::Space` markers cut the segments; `record_runs` draws each run in its own pass
+    through an sRGB view of the picture, or through a copy (WebGL2;
+    `TRINO_LINEAR_BLEND=copy` forces it). `blend::twin` writes the twins' WGSL.
+    `PcFrameTimes::{linear_blend_passes, linear_blend_copies}`.
+  - **With post, `scene` makes the float scene linear** (`linear_scene`): every draw into it takes
+    a twin, opaque ones, 2D and text included, in one pass with no copy; the post stack reads
+    linear light. Shadow map, AO and atmosphere read one color and write the other
+    (`SceneTargets::turn`, `blend::over_wgsl`). MSAA edges average light there. The request counts
+    (`scene_asked`, set by the call on the screen), not the draws in view under it; "the last 3D
+    draw" is the last one in view, so a steady HUD goes after the 3D or under the three together.
+  - **Scenes:** `environment.linear_blend`, codegen `LINEAR_BLEND`; not in TSCN. Editor: scene
+    settings › Linear Light.
+  - **Tests:** `crates/{core,platform-pc}/tests/linear_blend.rs`; the browsers probe a read back.
 - **Surface layers (2026-12-05, ADR 0047, Bongo-Kart #82):** up to three textures over a
   draw's texture, weighed by a control texture (R, G, B), blended by height, overlay or
   multiply; the base untiled by a second turned sample where the control's A says; the
@@ -3322,7 +3346,27 @@ cargo test --workspace
   (7/255 in a penumbra, ADR 0067).
 - **A full table of per-draw states must refuse, never hand out its last entry** (ADR 0067
   §7): the ninth sun of a frame lit its object with the eighth's light *and camera*, and no
-  test had more than two. Test a table at its size, one past it, and past its last block.
+  test had more than two. Test a table at its size, one past it, and past its last block; and
+  test the table a refused draw falls back to (the base one had the same fault, #235).
+- **A new translucent pipeline needs its linear twin** (ADR 0068): add it to `BlendSet`, and push
+  the space marker (`blend_space`) before its command, or it is drawn by an encoded pipeline into
+  an sRGB view and comes out washed. `blend::twin` reads `@fragment\nfn name(in: T) ->
+  @location(0) vec4<f32> {`: keep entry points in that form.
+- **Never copy a multisampled float target in a frame's path:** on an integrated GPU a copy in and
+  out at 1080p with 4× MSAA was 25 ms a frame, 0.3 on a discrete one (ADR 0068). Measure
+  bandwidth on the small GPU before choosing a design by the big one's numbers.
+- **A new pass over the post stack's scene must know its space** (`linear_scene`, `PostFrame.linear`):
+  a fixed-function blend of encoded values over it is another sum. Write it as an
+  `over_wgsl` entry, and add it to `the_effects_over_a_linear_scene_keep_their_picture`.
+- **A whole-frame mode follows the call, never what survived the cull** (ADR 0068 §4): the linear
+  scene was once decided at the batch flush, and a glow leaving the view changed every antialiased
+  edge of the picture.
+- **A pipeline without its twin draws a plausible picture**: 14 of 21 defects planted in the linear
+  scene passed tests that had one kind of draw each. Put every kind of draw in one frame and
+  compare two routes that must agree (`a_neutral_post_stack_draws_the_same_frame`), with MSAA too:
+  its passes and pipelines are other ones.
+- **Each change of blend space is a render pass**, and on WebGL2 two full-screen copies: draw a
+  HUD's linear panels together, not panel, encoded text, panel.
 - **A new field of a per-draw state is tested by states that differ in it alone, in one frame**
   (ADR 0069): a reflection dropped from the state's comparison, from the choice of pipelines, from
   the HDR frame or from the layers' relief passed every test while each drew one state a frame.

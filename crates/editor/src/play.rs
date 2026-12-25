@@ -272,6 +272,7 @@ impl PlaySession {
         // TSCN carries no AO (consoles bake theirs): the scene's own.
         game.ao = scene.environment.core_ao();
         game.linear_light = scene.environment.core_linear_light();
+        game.linear_blend = scene.environment.core_linear_blend();
         game.stereo = scene.environment.core_stereo();
         game.post = scene.environment.core_post();
         // Mesh colliders: their baked triangles (leaked like the scene).

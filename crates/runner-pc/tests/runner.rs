@@ -31,6 +31,8 @@ fn run_config_lays_out_the_project() {
         c.display_file(),
         Path::new("/work/demo/target/save/game.display")
     );
+    // A tenth of a second unless the host says otherwise (issue #245).
+    assert_eq!(c.max_dt, 0.1);
     c.save_name = "slot2".into();
     assert_eq!(c.save_file(), Path::new("/work/demo/target/save/slot2.sav"));
     assert_eq!(

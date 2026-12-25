@@ -7,9 +7,10 @@
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{LightKind, LocalLight, MAX_LOCAL_LIGHTS, Vec3};
 
-/// Light sets per frame. A frame that changes its lighting state more
-/// often than this lights the rest with the last set.
-pub const MAX_SETS: usize = 8;
+/// Light sets per frame: what a WebGL2 uniform block holds (16 KB). It must
+/// match the shaders' `array<LightSet, 29>`, and a draw names its set with
+/// five bits. A draw of one more state gets no set ([`LightSets::index`]).
+pub const MAX_SETS: usize = 16 * 1024 / SET_BYTES;
 
 /// One local light. Must match `shaders.wgsl` (`GpuLight`).
 #[repr(C)]
@@ -153,23 +154,23 @@ impl LightSets {
 
     /// The set index for `key`: the set it already has (a game that
     /// switches between two lighting states shares two sets), a new one
-    /// otherwise (the last one once [`MAX_SETS`] are in use).
-    pub fn index(&mut self, key: SetKey) -> u32 {
+    /// otherwise. `None` once [`MAX_SETS`] others are in use, never another
+    /// state's set: the draw then goes without the per-pixel light, lit per
+    /// vertex by its own `Light`.
+    pub fn index(&mut self, key: SetKey) -> Option<u32> {
         if let Some(i) = self.keys.iter().position(|k| *k == key) {
-            return i as u32;
+            return Some(i as u32);
         }
-        if self.keys.len() < MAX_SETS {
-            self.keys.push(key);
+        if self.keys.len() == MAX_SETS {
+            return None;
         }
-        self.keys.len() as u32 - 1
+        self.keys.push(key);
+        Some(self.keys.len() as u32 - 1)
     }
 
-    /// The uniform buffer's contents (always `MAX_SETS` sets).
+    /// The start of the uniform buffer: the sets in use.
     pub fn bytes(&self) -> Vec<u8> {
-        let mut sets = [GpuSet::zeroed(); MAX_SETS];
-        for (s, k) in sets.iter_mut().zip(&self.keys) {
-            *s = k.gpu();
-        }
+        let sets: Vec<GpuSet> = self.keys.iter().map(SetKey::gpu).collect();
         bytemuck::cast_slice(&sets).to_vec()
     }
 }
@@ -185,6 +186,15 @@ mod tests {
         assert_eq!(core::mem::size_of::<GpuLight>(), 64);
         assert_eq!(SET_BYTES, 48 + 64 * MAX_LOCAL_LIGHTS);
         assert_eq!(core::mem::offset_of!(GpuSet, lights), 48);
+        // WebGL2 promises a uniform block of 16 KB; five bits name a set.
+        const { assert!(SET_BYTES * MAX_SETS <= 16 * 1024 && MAX_SETS <= 32) };
+        let table = format!("sets: array<LightSet, {MAX_SETS}>");
+        for wgsl in [
+            include_str!("shaders.wgsl"),
+            include_str!("shaders_tnl_lit.wgsl"),
+        ] {
+            assert!(wgsl.contains(&table), "{table}");
+        }
     }
 
     #[test]
@@ -193,29 +203,31 @@ mod tests {
         let mut locals = trino_core::LightList::EMPTY;
         let mut sets = LightSets::default();
         let k0 = SetKey::new(&cam, &DEFAULT_LIGHT, &locals, 0.0);
-        assert_eq!(sets.index(k0), 0);
-        assert_eq!(sets.index(k0), 0);
+        assert_eq!(sets.index(k0), Some(0));
+        assert_eq!(sets.index(k0), Some(0));
         locals.set(
             &[LocalLight::point(Vec3::ONE, Color::rgb(255, 0, 0), 3.0).with_intensity(2.0)],
             8,
         );
         let k1 = SetKey::new(&cam, &DEFAULT_LIGHT, &locals, 0.5);
-        assert_eq!(sets.index(k1), 1);
+        assert_eq!(sets.index(k1), Some(1));
         // Back and forth between two states: still two sets.
-        assert_eq!(sets.index(k0), 0);
-        assert_eq!(sets.index(k1), 1);
+        assert_eq!(sets.index(k0), Some(0));
+        assert_eq!(sets.index(k1), Some(1));
         let g = k1.gpu();
         assert_eq!(g.eye[3], 1.0);
         assert_eq!(g.sun_color[3], 0.5);
         assert_eq!(g.lights[0].pos_radius, [1.0, 1.0, 1.0, 3.0]);
         assert_eq!(g.lights[0].color_spot, [2.0, 0.0, 0.0, 0.0]);
-        for i in 0..20 {
-            sets.index(SetKey::new(&cam, &DEFAULT_LIGHT, &locals, i as f32 / 20.0));
+        assert_eq!(sets.bytes().len(), SET_BYTES * 2);
+        let wet = |i: usize| SetKey::new(&cam, &DEFAULT_LIGHT, &locals, i as f32 / 1000.0);
+        for i in 2..MAX_SETS {
+            assert_eq!(sets.index(wet(i)), Some(i as u32));
         }
-        // Full: a new state gets the last set, a known one keeps its own.
-        let new = SetKey::new(&cam, &DEFAULT_LIGHT, &locals, 0.99);
-        assert_eq!(sets.index(new), MAX_SETS as u32 - 1);
-        assert_eq!(sets.index(k0), 0);
+        // Full: a new state gets none, a known one keeps its own.
+        assert_eq!(sets.index(wet(MAX_SETS)), None);
+        assert_eq!(sets.index(wet(MAX_SETS - 1)), Some(MAX_SETS as u32 - 1));
+        assert_eq!(sets.index(k0), Some(0));
         assert_eq!(sets.bytes().len(), SET_BYTES * MAX_SETS);
     }
 }

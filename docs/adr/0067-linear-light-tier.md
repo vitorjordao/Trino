@@ -111,10 +111,19 @@ binding may have 16 KB, so **20 sets make a block**, and a draw names one with f
 draw call more, on every backend, WebGL2 included); a frame holds **16 blocks, 320 states**, its
 render targets' included.
 
-Past them a draw never takes another's set. It is lit by the base `Light`, whole and without
-mapped shadow; `PcFrameTimes::linear_refused` counts those draws, `linear_states` the states, and
+Past them a draw never takes another's set. It is lit by the base `Light`, with its own lamps, gloss
+and wetness and without mapped shadow; `PcFrameTimes::linear_refused` counts those draws, `linear_states` the states, and
 the renderer says it once on the error output. A split screen of four views with thirty lamp
 lists each fits; a sun of its own for each of a thousand objects doesn't.
+
+The base tier has a smaller table of its own (`renderer/lights.rs`) for the draws it shades per
+pixel. It held 8 states, and until #235 a draw past them took the last one's lamps. It now holds
+**29**, what 16 KB takes at 560 bytes each, and refuses the rest: such a draw is lit per vertex by
+its own `Light` (sun and ambient), without lamps, gloss, wetness or relief, and counts in
+`PcFrameTimes::light_refused`. It doesn't grow in blocks as the linear one does: one block needs no
+dynamic offset, so the base tier's bindings, draw calls and pictures stay what they were, and 29
+lamp lists in one frame are already past what a scene shares its lamps between. A game that needs
+more has the linear tier.
 
 ### 8. Its own shaders and pipelines
 

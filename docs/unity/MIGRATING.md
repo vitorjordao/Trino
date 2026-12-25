@@ -321,6 +321,11 @@ This is where a URP game differs most, so measure it first.
   lamps and the shadow's share, per pixel, in linear light, with an HDR sun. The
   sun's and the lamps' highlights are not PBR, so shiny surfaces still differ. The
   consoles ignore it: keep `light` tuned for them.
+- **Transparency.** A Unity project in linear color space mixes translucent materials, UI and
+  text in linear light; Trino mixes encoded values unless asked. On the PC and the Web turn on
+  the scene's `linear_blend` (`Renderer::set_linear_blend`, ADR 0068): 3D, 2D and text have a
+  switch each. Keep the alphas as they were in Unity. The consoles ignore it, so a faint panel
+  needs a stronger alpha there.
 - **Environment reflections.** `reflection: 1.0` under `linear_light` mirrors a sky of three
   colors (ADR 0069). Read them from the source's skybox straight up, at the horizon and
   straight down, in linear light, multiply by its reflection intensity and write them as
@@ -579,7 +584,8 @@ Pause and hit-stop stay what they were (writes to the time scale), and whatever 
 `FixedStep::new(50)` is Unity's 0.02 s, `advance(dt)` returns the steps to run (capped, so a
 long frame cannot start a spiral) and `Steps::alpha`, the fraction of a step for the
 interpolated draw. Its time is whole microseconds, so the same `dt` series gives the same
-counts on every target and in a recording. `Time.timeScale = 0` is a `dt` of 0. The
+counts on every target and in a recording. Unity's `Time.maximumDeltaTime` is
+`RunConfig::max_dt` and `WebConfig::max_dt` (0.1 s by default). `Time.timeScale = 0` is a `dt` of 0. The
 recipe is in [COOKBOOK.md](../COOKBOOK.md#run-a-simulation-at-a-fixed-step); the random
 numbers that decide what the game does belong in the state (`trino_core::Rng`, hashed with
 `Rng::hash_into`), and the cosmetic ones in another generator outside it.

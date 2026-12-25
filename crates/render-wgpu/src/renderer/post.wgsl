@@ -7,7 +7,9 @@
 //
 // The scene holds display values (the shaders write sRGB-encoded color),
 // extended past 1 by per-pixel lights and highlights: they are decoded to
-// linear light here, exposed, tonemapped and encoded again.
+// linear light here, exposed, tonemapped and encoded again. A scene drawn
+// under `LinearBlend::scene` holds linear light already (`linear` in the
+// uniforms, ADR 0068): it is read as it is.
 //
 // The speed blur (`trino_core::post::SpeedBlur`) is a radial blur toward a
 // center in two steps: `fs_speed_gather` at half size, then the composite's
@@ -38,6 +40,14 @@ fn encode3(l: vec3<f32>) -> vec3<f32> {
     return select(1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3<f32>(0.0031308));
 }
 
+// The light of a scene's texel: decoded, or (`linear`) as it is.
+fn light_of(v: vec3<f32>, linear: f32) -> vec3<f32> {
+    if linear > 0.0 {
+        return max(v, vec3<f32>(0.0));
+    }
+    return decode3(v);
+}
+
 // --- bloom ------------------------------------------------------------------
 
 struct Blur {
@@ -52,7 +62,9 @@ struct Blur {
     exposure: f32,
     // The up passes' tap spread, in source texels.
     spread: f32,
-    _pad: vec2<f32>,
+    // 1: the scene holds linear light.
+    linear: f32,
+    _pad: f32,
 };
 
 @group(0) @binding(0) var t_src: texture_2d<f32>;
@@ -74,7 +86,13 @@ fn fs_prefilter(in: VsOut) -> @location(0) vec4<f32> {
     let b = textureSampleLevel(t_src, s_src, clamp(uv + vec2<f32>(t.x, -t.y), lo, blur.uv_max), 0.0).rgb;
     let c = textureSampleLevel(t_src, s_src, clamp(uv + vec2<f32>(-t.x, t.y), lo, blur.uv_max), 0.0).rgb;
     let d = textureSampleLevel(t_src, s_src, clamp(uv + vec2<f32>(t.x, t.y), lo, blur.uv_max), 0.0).rgb;
-    let l = decode3((a + b + c + d) * 0.25) * blur.exposure;
+    // The box averages display values, whatever the scene holds: a bright
+    // speck glows as much either way.
+    var box = (a + b + c + d) * 0.25;
+    if blur.linear > 0.0 {
+        box = (encode3(a) + encode3(b) + encode3(c) + encode3(d)) * 0.25;
+    }
+    let l = decode3(box) * blur.exposure;
     let br = max(max(l.r, l.g), l.b);
     let k = blur.knee;
     var soft = clamp(br - blur.threshold + k, 0.0, 2.0 * k);
@@ -122,7 +140,8 @@ struct Speed {
     // `SpeedBlur::GATHER_TAPS`, and 1 / `SpeedBlur::COMPOSITE_TAPS`.
     taps: f32,
     sub: f32,
-    _pad0: f32,
+    // 1: the scene holds linear light.
+    linear: f32,
     _pad1: f32,
     _pad2: f32,
     _pad3: f32,
@@ -165,7 +184,8 @@ fn fs_speed_gather(in: VsOut) -> @location(0) vec4<f32> {
     for (var j = 0u; j < n; j = j + 1u) {
         let uv = (speed.center + d * scale) * speed.uv_scale;
         let x = max(textureSampleLevel(t_src, s_src, clamp(uv, lo, speed.uv_max), 0.0).rgb, vec3<f32>(0.0));
-        sum += x * x;
+        let e = select(x, encode3(x), speed.linear > 0.0);
+        sum += e * e;
         scale *= ratio;
     }
     return vec4<f32>(sqrt(sum / speed.taps), 1.0);
@@ -204,10 +224,11 @@ struct Comp {
     // (`PostSettings::grading_to`, `grading_mix`).
     lut_b_n: f32,
     lut_mix: f32,
+    // 1: the scene holds linear light.
+    linear: f32,
     // A uniform block's size is a multiple of 16 bytes on WebGL2
     // (`DownlevelFlags::BUFFER_BINDINGS_NOT_16_BYTE_ALIGNED`).
-    _pad0: f32,
-    _pad1: f32,
+    _pad: f32,
 };
 
 @group(0) @binding(0) var t_scene: texture_2d<f32>;
@@ -280,11 +301,15 @@ fn scene_at(uv: vec2<f32>) -> vec3<f32> {
 }
 
 // One pixel of `trino_core::post::tone`, plus the bloom (linear light).
-fn toned(display: vec3<f32>, bloom: vec3<f32>) -> vec3<f32> {
-    let l = decode3(display) * comp.exposure + bloom;
-    return clamp(encode3(tonemap(l)), vec3<f32>(0.0), vec3<f32>(1.0));
+// `texel`: the scene's.
+fn toned(texel: vec3<f32>, bloom: vec3<f32>) -> vec3<f32> {
+    return toned_light(light_of(texel, comp.linear), bloom);
 }
 
+fn toned_light(light: vec3<f32>, bloom: vec3<f32>) -> vec3<f32> {
+    let l = light * comp.exposure + bloom;
+    return clamp(encode3(tonemap(l)), vec3<f32>(0.0), vec3<f32>(1.0));
+}
 
 fn pcg(v: u32) -> u32 {
     let s = v * 747796405u + 2891336453u;
@@ -341,7 +366,9 @@ fn fs_post(in: VsOut) -> @location(0) vec4<f32> {
             sum += a * a;
             scale *= ratio;
         }
-        c = mix(c, toned(sqrt(sum / comp.speed_taps), bloom), fade);
+        // The gather holds display values, whatever the scene does.
+        let mean = decode3(sqrt(sum / comp.speed_taps));
+        c = mix(c, toned_light(mean, bloom), fade);
     }
     if comp.lut_n > 0.0 || comp.lut_b_n > 0.0 {
         var a = c;

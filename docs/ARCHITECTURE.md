@@ -342,6 +342,20 @@ not run. The consoles keep `set_light`. Details in [ADR 0067](adr/0067-linear-li
 `LinearLight::reflection` adds what surfaces mirror of a three-color surroundings
 (`trino_core::reflection`, [ADR 0069](adr/0069-linear-environment-reflection.md)).
 
+### Linear blending (issue #238)
+
+`Renderer::set_linear_blend` (cleared at `begin_frame`, a no-op by default) puts the translucent
+3D, the 2D or the text in linear light where `Caps::linear_blend` is set (the PC's native
+profile, the Web). The command stream carries a marker where the space changes, and
+`record_runs` draws each stretch in its own pass: through an sRGB view of the 8-bit picture, or
+through a copy of it where no such view exists (WebGL2). The pipelines are twins of the usual
+ones whose fragments decode their color (`renderer/blend.rs`). There, opaque pixels, the clear
+and the MSAA resolve stay encoded. Under the post stack, asking for `scene` instead makes the
+whole float scene
+hold linear light from its clear to the composite: one pass of twins, no copy, and the shadow
+map, occlusion and atmosphere read the scene and write their sum into a second target
+(`SceneTargets::turn`). `trino_core::lit::{over, add}` are the reference. Details in [ADR 0068](adr/0068-linear-blending.md).
+
 ### Post-processing per tier (issue #64)
 
 `Renderer::set_post` (cleared at `begin_frame`, a no-op by default) asks for exposure, a

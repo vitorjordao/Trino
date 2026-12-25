@@ -3256,6 +3256,47 @@ fn linear_light_panel_lights_the_view_and_saves() {
     assert!(red(&mirrored) > red(&plain), "the view mirrors it");
 }
 
+/// Scene settings › Linear Light › the three blends: each checkbox is its
+/// own class, all off leaves the file, undo works.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn linear_blend_checkboxes_save_each_class() {
+    use crate::app::Cmd;
+    let Some((mut h, _tmp, _repo)) = temp_project_app(egui::vec2(1600.0, 1000.0)) else {
+        return;
+    };
+    let now = |h: &Harness<'_, _>| -> Option<trino_scene::LinearBlendDef> {
+        let app: &crate::app::App = h.state();
+        app.doc.scene.environment.linear_blend
+    };
+    assert_eq!(now(&h), None);
+    h.state_mut().cmds.push(Cmd::Select(None));
+    h.run_steps(3);
+    click(&mut h, "Blend text in linear light");
+    h.run_steps(3);
+    let mut want = trino_scene::LinearBlendDef {
+        text: true,
+        ..Default::default()
+    };
+    assert_eq!(now(&h), Some(want));
+    click(&mut h, "Blend translucent 3D in linear light");
+    h.run_steps(3);
+    want.scene = true;
+    assert_eq!(now(&h), Some(want));
+    h.state_mut().cmds.push(Cmd::Save);
+    h.run_steps(3);
+    let text = std::fs::read_to_string("scenes/showcase.scene.ron").unwrap();
+    assert!(text.contains("linear_blend: Some("), "saved to the file");
+    click(&mut h, "Blend text in linear light");
+    h.run_steps(3);
+    click(&mut h, "Blend translucent 3D in linear light");
+    h.run_steps(3);
+    assert_eq!(now(&h), None, "nothing on: no block");
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.run_steps(4);
+    assert!(now(&h).is_some(), "undo");
+}
+
 /// Ambient occlusion from the editor: the scene's screen-space AO panel
 /// (checkbox, saved to the file, undoable), the Scene view's modes from the
 /// View menu (off, the mask), and a model's baked AO written to the

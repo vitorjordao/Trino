@@ -431,7 +431,7 @@ struct LightSet {
 };
 
 struct LightSets {
-    sets: array<LightSet, 8>,
+    sets: array<LightSet, 29>,
 };
 
 @group(2) @binding(0) var<uniform> light_sets: LightSets;
@@ -505,9 +505,9 @@ fn shade_lit(in: LitOut, texel: vec4<f32>, nr: vec3<f32>, gain: f32) -> vec4<f32
     let packed = u32(in.params.y + 0.5);
     // Pointers, never `let` copies: a copied set puts its lights in private
     // memory, which a dynamic index then reads back from scratch per pixel.
-    let lset = &light_sets.sets[packed & 7u];
-    let mask = packed >> 3u;
-    let metal = f32(packed >> 11u) / 255.0;
+    let lset = &light_sets.sets[packed & 31u];
+    let mask = (packed >> 5u) & 255u;
+    let metal = f32(packed >> 13u) / 255.0;
     let n = normalize(nr);
     let albedo = in.base.rgb * texel.rgb;
     let v = normalize((*lset).eye.xyz - in.world);
@@ -564,12 +564,12 @@ fn fs_tri_lit(in: LitOut) -> @location(0) vec4<f32> {
     // The relief (derivatives: uniform control flow too).
     let nr = layer_relief(in.normal, in.world, surf.w);
     let packed = u32(in.params.y + 0.5);
-    let lset = &light_sets.sets[packed & 7u];
+    let lset = &light_sets.sets[packed & 31u];
     let gain = layer_relief_gain(
         in.normal,
         nr,
         -normalize((*lset).sun_dir.xyz),
-        metal_ambient((*lset).sun_dir.w, f32(packed >> 11u) / 255.0),
+        metal_ambient((*lset).sun_dir.w, f32(packed >> 13u) / 255.0),
     );
     let c = shade_lit(in, texel, nr, gain);
     if globals.look == 1u {

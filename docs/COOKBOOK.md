@@ -49,6 +49,7 @@ exists? [FEATURES.md](FEATURES.md).
 | bloom, a tonemap, a grading LUT | `set_post` (+ `grading` on assets for the consoles) | the Full tier on the PC and the Web, baked into colors on the consoles |
 | lamps, torches | `LocalLight` + `set_local_lights` each frame | per pixel on the PC, per vertex on the consoles (2 on the N64) |
 | the look of a linear, HDR scene (a bright sun, a three-color ambient, a shadow that takes only the sun) | `set_linear_light` (a scene's `linear_light`) + `set_post` with a tonemap | per pixel on the PC and the Web; the consoles keep `Light`, so set both |
+| faint panels, glows and glass that look as in a linear renderer | `set_linear_blend(Some(&LinearBlend::ALL))` (a scene's `linear_blend`), or one class of it | PC and Web; without post, group draws of one space (each change splits the pass); with post, draw the HUD after the 3D (one drawn before the last 3D in view changes when that model leaves it) or use all three; the consoles need their own alpha |
 | metals that show the sky, and a sheen on faces seen edge-on | `LinearLight::reflection` (a scene's `linear_light` with `reflection: 1.0`) + `gloss` and `metal` in the material | the PC and the Web, under the linear light only |
 | a shadow under a character | `ModelParams::shadow = ShadowCast::Auto { .. }` + `set_shadow_receivers` | a map, a planar shadow or a blob, by tier; blobs need a receiver |
 
@@ -808,6 +809,11 @@ that it ends exactly where that many hand-run steps put it. The price of interpo
 that the picture shows the world up to one step in the past. Drop `alpha` (draw the
 latest step) for something that must be exact, like a hit flash. After a scene load or a
 menu, call `FixedStep::reset` so the time spent there is not owed.
+
+The PC and the Web cut a frame to 0.1 s before the game sees it, so under 10 frames a second
+the simulation runs slow whatever `with_max_steps` says. To let `FixedStep`'s cap decide,
+raise the host's limit to match it: `config.max_dt = 1.0 / 3.0` for 16 steps at 50 Hz
+(`RunConfig` in `pc/src/main.rs`, `WebConfig` in `web/src/lib.rs`).
 
 ### Timers and sequences as data: what a coroutine becomes
 

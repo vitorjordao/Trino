@@ -1031,6 +1031,12 @@ impl PcAudio {
         self.output.as_ref().is_some_and(Output::playing)
     }
 
+    /// Somebody pulls the mix: a device, or [`PcAudio::render`] offline.
+    /// Without one, what starts now would wait and sound all at once later.
+    fn pulled(&self) -> bool {
+        self.streamer.is_none() || self.device_playing()
+    }
+
     /// Times the output was lost and opened again.
     pub fn device_reopened(&self) -> u32 {
         self.output.as_ref().map_or(0, Output::reopened)
@@ -1224,6 +1230,28 @@ impl PcAudio {
         });
     }
 
+    /// Give a streamed `voice` its new source, `played` frames in. A decoder
+    /// nobody reads any more is let go: the old one, or the new one when the
+    /// voice ended meanwhile (false).
+    fn swap_source(&self, voice: VoiceId, new: Source, played: u64) -> bool {
+        self.with_mixer(|s| {
+            let v = s.mixer.voices.iter_mut().find(|v| v.id == voice.0);
+            let alive = v.is_some();
+            let unread = match v {
+                Some(v) => {
+                    v.played = played;
+                    std::mem::replace(&mut v.source, new)
+                }
+                None => new,
+            };
+            if let Source::Stream(ring) = unread {
+                ring.close();
+            }
+            alive
+        })
+        .unwrap_or(false)
+    }
+
     fn with_mixer<R>(&self, f: impl FnOnce(&mut Shared) -> R) -> Option<R> {
         self.shared.lock().ok().map(|mut s| f(&mut s))
     }
@@ -1376,6 +1404,10 @@ impl Audio for PcAudio {
     }
 
     fn play_sound_with(&mut self, sound: SoundId, params: &SoundParams) {
+        // A one-shot belongs to its moment: with no device it isn't born.
+        if !self.pulled() {
+            return;
+        }
         let Some(clip) = self.sounds.get(&sound.0).cloned() else {
             return;
         };
@@ -1443,6 +1475,9 @@ impl Audio for PcAudio {
     }
 
     fn set_voice_position(&mut self, voice: VoiceId, seconds: f64) -> bool {
+        if seconds.is_infinite() {
+            return false;
+        }
         // NaN and before the start: the start.
         let frame = (seconds.max(0.0) * self.sample_rate as f64).round() as u64;
         let found = self
@@ -1468,20 +1503,11 @@ impl Audio for PcAudio {
         let Some(at) = self.source_at(&clip, looped, frame) else {
             return false;
         };
-        self.with_mixer(|s| {
-            let v = s.mixer.voices.iter_mut().find(|v| v.id == voice.0);
-            if let (Some(v), Source::Stream(new)) = (v, at.source) {
-                if let Source::Stream(old) = &v.source {
-                    old.close();
-                }
-                v.source = Source::Stream(new);
-                v.played = match length {
-                    Some(n) if n > 0 && looped => frame % n,
-                    _ => frame,
-                };
-            }
-        });
-        true
+        let played = match length {
+            Some(n) if n > 0 && looped => frame % n,
+            _ => frame,
+        };
+        self.swap_source(voice, at.source, played)
     }
 
     fn play_music(&mut self, music: MusicId, looped: bool) {
@@ -2200,6 +2226,50 @@ mod tests {
         m.buses.set_paused(Bus::Sfx, false);
         m.mix(&mut out);
         assert_eq!(left(&out), [0.6, 0.7, 0.8], "from its first sample");
+    }
+
+    /// A streamed voice sent elsewhere lets its old decoder go, and one that
+    /// ended while the new one opened lets that go.
+    #[test]
+    fn a_moved_stream_leaves_no_decoder_behind() {
+        use super::{Clip, ClipData, PcAudio, StreamSource};
+        use trino_core::{Audio, SoundId, SoundParams, VoiceId};
+        let mut a = PcAudio::new_offline(1000);
+        let clip = Clip {
+            data: ClipData::Stream(StreamSource::Pcm {
+                rate: 1000,
+                data: Arc::new(vec![0.1; 60_000]),
+                channels: 1,
+            }),
+            bus: Bus::Sfx,
+        };
+        a.sounds.insert(1, clip.clone());
+        let v = a.play_voice(SoundId(1), &SoundParams::DEFAULT, true);
+        let mut out = [0.0f32; 64];
+        for i in 0..8 {
+            assert!(a.set_voice_position(v.unwrap(), i as f64));
+            a.render(&mut out);
+            assert_eq!(a.inline_jobs.len(), 1, "after move {i}");
+        }
+        let late = a.source_at(&clip, true, 5).unwrap();
+        assert!(!a.swap_source(VoiceId(999), late.source, 5));
+        a.render(&mut out);
+        assert_eq!(a.inline_jobs.len(), 1, "the voice had ended");
+    }
+
+    /// Between a stereo loop's last frame and its first, each side reads its
+    /// own two samples.
+    #[test]
+    fn a_pitched_stereo_loop_blends_its_seam() {
+        let mut v = voice(vec![0.0, 0.8, 0.4, 0.0], true).with_channels(2);
+        v.rate = 0.5;
+        let mut m = mixer(vec![v]);
+        let mut out = [0.0f32; 10];
+        m.mix(&mut out);
+        let want = [0.0, 0.8, 0.2, 0.4, 0.4, 0.0, 0.2, 0.4, 0.0, 0.8];
+        for (g, w) in out.iter().zip(want) {
+            assert!((g - w).abs() < 1e-6, "{out:?}");
+        }
     }
 
     #[test]

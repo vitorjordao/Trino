@@ -1449,6 +1449,9 @@ impl Audio for WebAudio {
 
     fn set_voice_position(&mut self, voice: VoiceId, seconds: f64) -> bool {
         let t = self.clock();
+        if seconds.is_infinite() {
+            return false;
+        }
         let Some(v) = self.voices.get_mut(&voice.0).filter(|v| !v.ended()) else {
             return false;
         };

@@ -22,14 +22,25 @@ Three things a shipped game needs from the audio and didn't have:
 - **Nothing advances while there is no device.** Only the device pulls the mixer, so every voice,
   loop, layer, fade and stream stands at the sample it had reached and goes on from there. At most
   the one buffer the old device had taken and not played is missing.
+- **A one-shot asked for meanwhile is not born** (`play_sound`, `play_sound_with`): it belongs to its
+  moment, and 200 of them kept for the device's return came out as one full-scale burst. What a game
+  steers (`play_voice`, a loop, the music) starts and waits, as above.
 - **The mixer keeps its rate.** Clips are resampled to it at load; a new device at another rate
   gets the *mix* resampled (`Feed`, linear), instead of every clip again. At the same rate nothing
   is resampled: the same bytes as before.
 - **No device at the start** is as before: silent, and nobody retries (a CI runner).
 - `PcAudio::{device_playing, device_reopened}` say so. `OutputDevice` is the seam: the tests hold a
   device of their own, pull it, take it away and give it back.
-- A default that *changes* while the old one still works is the system's business: where it moves
-  the stream, the stream goes on; where it doesn't, the game stays on the old device.
+- **A default that changes** is followed. What each system does was read in cpal 0.18.2's source,
+  the oldest version allowed: 0.18.1 said `DeviceChanged` on Windows without moving the stream.
+
+  | | the default changes | it goes away, with no other |
+  |---|---|---|
+  | Windows (WASAPI) | `StreamInvalidated`: the thread opens the new default | `DeviceNotAvailable`: tried until one opens |
+  | macOS (CoreAudio) | the system moves the stream, `DeviceChanged`: it is kept | paused, `DeviceNotAvailable`: tried until one opens |
+  | Linux (ALSA) | nothing is said: the sound server behind ALSA's `default` moves the stream, or it stays | `DeviceNotAvailable`: tried until one opens |
+
+  No physical device was pulled on any of them: the tests hold a stand-in.
 - The browsers move an `AudioContext` between devices by themselves; the consoles have one.
 
 ## 2. A voice's position
@@ -39,7 +50,8 @@ and the Web (`AudioFeatures::voice_position`).
 
 - **Seconds of the sound**, not of the clock: at pitch 2 two of them pass a second. `f64`, because
   an `f32` loses the sample after about three minutes at 48 kHz.
-- A loop wraps, a one-shot past its end is over, and NaN or a negative number is the start.
+- A loop wraps, a one-shot past its end is over, NaN or a negative number is the start, and an
+  infinite one is refused (`false`, and the voice plays on).
 - It jumps: the caller fades first where that would click.
 - A streamed voice opens a decoder at the new place (ADR 0044 §3) outside the mixer's lock. On the
   PC's device its first samples come when the stream worker has decoded them.

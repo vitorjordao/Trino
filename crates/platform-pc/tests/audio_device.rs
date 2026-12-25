@@ -2,7 +2,7 @@
 //! position, and layers replaced with a fade: through `PcAudio`, with a
 //! device the test holds instead of the sound card.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -229,6 +229,84 @@ fn without_a_device_the_backend_is_silent() {
     assert!(!a.device_playing());
     a.upload_sound(SoundId(1), vec![0.1; 100]);
     a.play_sound(SoundId(1));
+    assert_eq!(a.audio_stats().voices, 0, "nothing piles up");
+}
+
+/// Effects asked for while the device was gone don't wait for it to burst out
+/// together; what a game holds (a voice, a loop) does wait.
+#[test]
+fn one_shots_without_a_device_are_not_born() {
+    for streamed in [false, true] {
+        let bench = Bench::new();
+        let mut a = PcAudio::with_device(bench.clone());
+        if streamed {
+            a.upload_sound_blob(SoundId(1), &blob(vec![0.05; N * 2], Codec::Pcm))
+                .unwrap();
+        } else {
+            a.upload_sound(SoundId(1), vec![0.05; N]);
+        }
+        a.play_sound(SoundId(1));
+        let peak = |got: Vec<[f32; 2]>| got.iter().fold(0.0f32, |m, f| m.max(f[0].abs()));
+        assert!((peak(bench.pull(BUFFER)) - 0.05).abs() < 1e-3);
+        bench.unplug(&a);
+        for _ in 0..200 {
+            a.play_sound(SoundId(1));
+        }
+        assert_eq!(a.audio_stats().voices, 1, "the one from before");
+        let held = a.play_voice(SoundId(1), &SoundParams::DEFAULT, true);
+        assert!(held.is_some(), "200 one-shots took no voice");
+        bench.plug(&a);
+        let back = peak(bench.pull(BUFFER));
+        assert!((back - 0.1).abs() < 1e-3, "two sounds, not 200: {back}");
+        // With the device back a one-shot plays again.
+        a.play_sound(SoundId(1));
+        assert!((peak(bench.pull(BUFFER)) - 0.15).abs() < 1e-3);
+    }
+}
+
+/// A closed device that speaks late takes nothing from the open one.
+#[test]
+fn a_late_word_from_a_closed_device_is_ignored() {
+    let bench = Bench::new();
+    let a = PcAudio::with_device(bench.clone());
+    let old = bench.line.lock().unwrap().as_ref().unwrap().lost.clone();
+    bench.unplug(&a);
+    bench.plug(&a);
+    for _ in 0..3 {
+        old.report();
+    }
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(200) {
+        assert!(a.device_playing(), "the open device was closed");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(a.device_reopened(), 1);
+}
+
+/// A device that dies as it opens, every time, counting the tries.
+struct Dying(Arc<AtomicU32>);
+
+impl OutputDevice for Dying {
+    fn open(&mut self, _: Feed, lost: Lost) -> Option<OpenDevice> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        lost.report();
+        Some(OpenDevice {
+            rate: RATE,
+            keep: Box::new(()),
+        })
+    }
+}
+
+/// Tries wait longer and longer (250 ms, 500 ms, ...) instead of spinning.
+#[test]
+fn a_device_that_dies_as_it_opens_is_not_tried_without_pause() {
+    let tries = Arc::new(AtomicU32::new(0));
+    let a = PcAudio::with_device(Dying(tries.clone()));
+    wait("tried again", || tries.load(Ordering::SeqCst) >= 2);
+    std::thread::sleep(Duration::from_millis(400));
+    let n = tries.load(Ordering::SeqCst);
+    assert!(n <= 4, "{n} tries in under a second");
+    drop(a);
 }
 
 fn render(a: &mut PcAudio, frames: usize) -> Vec<[f32; 2]> {
@@ -291,6 +369,13 @@ fn a_voice_position_reads_back_and_plays_from_there() {
                 // What no clock says is the start.
                 for bad in [f64::NAN, -3.0] {
                     assert!(a.set_voice_position(v, bad));
+                    assert_eq!(a.voice_position(v), Some(0.0));
+                }
+            }
+            // No place at all: refused, and it plays on.
+            if looped {
+                for no in [f64::INFINITY, f64::NEG_INFINITY] {
+                    assert!(!a.set_voice_position(v, no));
                     assert_eq!(a.voice_position(v), Some(0.0));
                 }
             }

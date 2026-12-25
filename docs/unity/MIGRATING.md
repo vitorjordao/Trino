@@ -357,7 +357,9 @@ This is where a URP game differs most, so measure it first.
   colors (ADR 0069). Read them from the source's skybox straight up, at the horizon and
   straight down, in linear light, multiply by its reflection intensity and write them as
   `surroundings: Gradient(..)`. A material's smoothness is its `gloss`, its metallic its
-  `metal`; the importer writes both. There are no cube maps and no reflection probes.
+  `metal`; the importer writes both. Add `grazing: 1.0` and `metal_shine: 1.0` for rims and
+  metal highlights closer to the source's (ADR 0083).
+  There are no cube maps and no reflection probes.
 - **Ambient.** Unity's gradient ambient has three colors; `linear_light`'s
   `ambient: Trilight(..)` takes them (the base `light` has two, sky and ground). Unity
   turns the three colors into harmonics first, with a projection of its own: measure it

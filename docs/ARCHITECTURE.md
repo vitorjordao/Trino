@@ -340,7 +340,14 @@ the lamps with either falloff. `trino_core::lit::shade_linear` is the reference 
 scales each fragment's own sun term, so the composite that darkens the finished frame does
 not run. The consoles keep `set_light`. Details in [ADR 0067](adr/0067-linear-light-tier.md).
 `LinearLight::reflection` adds what surfaces mirror of a three-color surroundings
-(`trino_core::reflection`, [ADR 0069](adr/0069-linear-environment-reflection.md)).
+(`trino_core::reflection`, [ADR 0069](adr/0069-linear-environment-reflection.md)); `Reflection::grazing` and
+`LinearLight::metal_shine` strengthen its rim and give metals GGX highlights
+([ADR 0083](adr/0083-measured-rim-and-metal-highlights.md)).
+
+`Renderer::set_light_shadows` marks up to two of the lamps (`Caps::max_shadowed_lights`): each gets
+a depth map (six faces a point light, one a narrow spot, `renderer/lamp_map.rs`) that scales its own
+term, read as `trino_core::lamp_shadow::LampMap` says. A face is drawn again only when a caster it
+sees, or the lamp, changed ([ADR 0084](adr/0084-shadows-of-marked-lamps.md)).
 
 ### Linear blending (issue #238)
 

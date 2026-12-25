@@ -2891,7 +2891,23 @@ pub(crate) fn linear_light(
     });
     if l.reflection > 0.0 {
         linear_surroundings(ui, l, light);
+        theme::prop(ui, "Rim", |ui| {
+            let r = ui.add(theme::slider(&mut l.grazing, 0.0..=1.0));
+            crate::panels::audio::name_slider(&r, "Linear reflection rim");
+            r.on_hover_text(
+                "0: the engine's own curve. 1: a stronger reflection on faces seen \
+                 edge-on, as measured on a reference renderer",
+            );
+        });
     }
+    theme::prop(ui, "Metal shine", |ui| {
+        let r = ui.add(theme::slider(&mut l.metal_shine, 0.0..=1.0));
+        crate::panels::audio::name_slider(&r, "Linear metal shine");
+        r.on_hover_text(
+            "0: the engine's own highlights on metals. 1: those of the glTF model, \
+             in the metal's own strength",
+        );
+    });
     if ui.small_button("Reset to defaults").clicked() {
         *l = trino_scene::LinearLightDef::default();
     }

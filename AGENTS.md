@@ -896,6 +896,15 @@ since #122.
     gives up `metal · min(strength, 1)` of its ambient. `Lobe`'s fits live twice, in the core and
     in `linear.wgsl` (`lin_mirror`): change both. Scenes: `reflection`, `surroundings`. It rides
     in the `w`s of the set's harmonics; those are full now.
+    `Reflection::grazing` and `LinearLight::metal_shine` (ADR 0083, 0 by default) strengthen the
+    rim and give a metal's share GGX highlights (`lit::metal_highlight`); each frame picks its modules by `linear::Terms`.
+  - **Lamp shadows (ADR 0084, #265):** `r.set_light_shadows(&[LightShadow::of(&torch)
+    .with_strength(0.7)])` before the casting draws (cleared at `begin_frame`): the first
+    `Caps::max_shadowed_lights` (2) get a depth map each (`renderer/lamp_map.rs`,
+    `lamp_shadow::LampMap` the reference). Casters are the sun's (`ShadowCast::Mesh`/`Auto`). A face
+    is redrawn only when what it shows changed (`PcFrameTimes::lamp_faces`); whatever new input a
+    caster's triangles get must join `lamp_map::Caster::state`. The modules of a marked frame are
+    `linear::lamps_on`'s; `PrecompileRequest::with_linear(LinearPasses)` builds them at the load.
   - **`Tonemap::Neutral`** is Khronos PBR Neutral, from its published equations.
   - **Tests:** `crates/{core,scene,platform-pc}/tests/linear_light.rs`.
 - **Linear blending (2026-12-24, ADR 0068, issue #238):** translucent draws mixed in linear
@@ -3187,6 +3196,10 @@ cargo test --workspace
   source so the MSAA and `depth_as_float` rewrites leave it alone.
 - **WebGL2 can't copy a depth texture** (`glCopyTexSubImage2D` on a depth attachment: "Depth
   stencil texture in color attachment"); draw it over (`renderer/depth_blit.rs`).
+- **On WebGL2 a square texture with 6 or 12 layers is a cube, and one with 1 layer is plain**
+  (ADR 0084): wgpu's GL backend guesses the kind from the size, and a `D2Array` view of either reads 0,
+  with no error. Ask for a layer more (`lamp_map::array_layers`). A shadow's probe needs a lit
+  frame: a map that always reads 0 passes every "it is dark here".
 - **`std::time::Instant` panics on wasm32-unknown-unknown.** Shared code uses
   `web_time::Instant` (std's own type on native).
 - **No browser reads the GPU back synchronously.** WebGPU maps buffers between frames, WebGL2's
@@ -3492,6 +3505,8 @@ cargo test --workspace
 - **A CPU reference for a picture uses the core's own `math3d::sin`/`cos`** for the camera's
   focal length: they are coarse polynomials, and `f32::cos` moves a shadow's edge by a texel
   (7/255 in a penumbra, ADR 0067).
+- **A kept shadow map hides a caster's change** (ADR 0084): test it against a renderer that never kept
+  one, and count the faces drawn; the same picture proves nothing when nothing moved.
 - **A full table of per-draw states must refuse, never hand out its last entry** (ADR 0067
   §7): the ninth sun of a frame lit its object with the eighth's light *and camera*, and no
   test had more than two. Test a table at its size, one past it, and past its last block; and

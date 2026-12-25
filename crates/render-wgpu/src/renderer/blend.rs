@@ -311,9 +311,10 @@ pub(super) struct BlendSet {
     pub water: [wgpu::RenderPipeline; 2],
     /// The GPU path's translucent, additive and water ones.
     pub mesh: Option<gpu_tnl::BlendPipes>,
-    /// The linear-light tier's, without its reflection's code and with it
-    /// (`LinearSets::mirrors`).
-    pub linear: [Option<linear::LinearPipes>; 2],
+    /// The linear-light tier's, by [`linear::Terms`].
+    pub linear: [Option<linear::LinearPipes>; linear::Terms::COUNT],
+    /// The same with the lamps' shadows (`LinearGpu::shadowed`).
+    pub lamps: [Option<linear::LinearPipes>; linear::Terms::COUNT],
     /// Blob and planar shadows over a scene of linear light.
     pub shadow: Option<shadow::ShadowPipes>,
     /// The copies, in and out (the copy route's).
@@ -330,8 +331,8 @@ pub(super) struct Needs<'a> {
     pub mesh: Option<&'a gpu_tnl::MeshSource>,
     /// The linear-light tier has.
     pub linear: Option<&'a linear::LinearGpu>,
-    /// Its frame reflects.
-    pub mirrors: bool,
+    /// What its frame compiles.
+    pub terms: linear::Terms,
     /// Blob or planar shadows are drawn over a scene of linear light.
     pub shadows: bool,
 }
@@ -430,7 +431,8 @@ impl LinearBlendGpu {
                 scene: scene_pipelines(device, &self.sources, samples, format),
                 water,
                 mesh: None,
-                linear: [None, None],
+                linear: Default::default(),
+                lamps: Default::default(),
                 shadow: None,
                 copies: None,
             }
@@ -438,9 +440,14 @@ impl LinearBlendGpu {
         if let (None, Some(src)) = (&set.mesh, needs.mesh) {
             set.mesh = Some(gpu_tnl::blend_pipelines(device, src, samples, format, hdr));
         }
-        let lit = &mut set.linear[needs.mirrors as usize];
+        let shadowed = needs.linear.is_some_and(|l| l.shadowed);
+        let lit = if shadowed {
+            &mut set.lamps[needs.terms as usize]
+        } else {
+            &mut set.linear[needs.terms as usize]
+        };
         if let (None, Some(l)) = (&lit, needs.linear) {
-            *lit = Some(l.blend_pipes(device, format, samples, needs.mirrors));
+            *lit = Some(l.blend_pipes(device, format, samples, needs.terms));
         }
         if set.shadow.is_none() && needs.shadows {
             set.shadow = Some(shadow::ShadowPipes::linear(

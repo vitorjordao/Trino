@@ -6,45 +6,81 @@
 
 use trino_core::lit::{LinearLight, LocalFalloff, ShadowLookup, lamp_intensity, linear};
 use trino_core::render3d::{Camera3, Light};
-use trino_core::{Color, LightList, MAX_LOCAL_LIGHTS, Vec3};
+use trino_core::{Color, LightList, LightShadow, MAX_LOCAL_LIGHTS, Vec3};
 
 use super::blend::module;
 use super::lights::{GpuLight, SetKey};
-use super::{gpu_tnl, shadow_map};
+use super::{gpu_tnl, lamp_map, shadow_map};
 
 /// The bind group's slot in each module (`LINEAR_GROUP`).
 const TRI_GROUP: u32 = 2;
 const MESH_GROUP: u32 = 3;
 
-/// The shared shading for a module whose lights' slot is `group`, with or
-/// without the reflection ([`LinearSets::mirrors`]).
-fn shading(group: u32, mirrors: bool) -> String {
+/// What a frame's linear draws compile beyond the plain light
+/// ([`LinearSets::terms`]): code a frame doesn't ask for is not in its
+/// modules, so its pixels are what they were before that code existed.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
+pub(crate) enum Terms {
+    #[default]
+    Plain,
+    /// The mirrored surroundings (ADR 0069).
+    Mirrors,
+    /// Those, `Reflection::grazing` and `LinearLight::metal_shine` (ADR
+    /// 0083).
+    Measured,
+}
+
+impl Terms {
+    pub const COUNT: usize = 3;
+    /// What a game says its frames ask for.
+    pub fn asked(reflection: bool, measured: bool) -> Terms {
+        match (reflection, measured) {
+            (_, true) => Terms::Measured,
+            (true, false) => Terms::Mirrors,
+            _ => Terms::Plain,
+        }
+    }
+
+    #[cfg(test)]
+    pub const ALL: [Terms; Terms::COUNT] = [Terms::Plain, Terms::Mirrors, Terms::Measured];
+}
+
+/// The shared shading for a module whose lights' slot is `group`.
+fn shading(group: u32, terms: Terms) -> String {
     include_str!("linear.wgsl")
         .replace("LINEAR_GROUP", &group.to_string())
         .replace("SUNMAP", "texture_depth_2d")
-        .replace("MIRRORS", &mirrors.to_string())
+        .replace("MIRRORS", &(terms >= Terms::Mirrors).to_string())
+        .replace("MEASURED", &(terms == Terms::Measured).to_string())
 }
 
 /// The CPU path's module. The scene's other entry points come along; on
 /// WebGL2 its depth reads are rewritten as the scene's own module's are.
-pub(crate) fn tri_wgsl(webgl2: bool, mirrors: bool) -> String {
+pub(crate) fn tri_wgsl(webgl2: bool, terms: Terms) -> String {
     let scene = if webgl2 {
         super::depth_as_float(super::SCENE_WGSL)
     } else {
         super::SCENE_WGSL.to_string()
     };
-    scene + &shading(TRI_GROUP, mirrors) + include_str!("linear_tri.wgsl")
+    scene + &shading(TRI_GROUP, terms) + include_str!("linear_tri.wgsl")
 }
 
 /// The GPU T&L path's module.
-pub(crate) fn mesh_wgsl(mirrors: bool) -> String {
+pub(crate) fn mesh_wgsl(terms: Terms) -> String {
     [
         include_str!("shaders_tnl.wgsl"),
         include_str!("layers.wgsl"),
-        &shading(MESH_GROUP, mirrors),
+        &shading(MESH_GROUP, terms),
         include_str!("linear_mesh.wgsl"),
     ]
     .concat()
+}
+
+/// A module of the linear tier with the marked lamps' shadows.
+pub(crate) fn lamps_on(source: String) -> String {
+    let off = "const LAMPS: bool = false;";
+    assert!(source.contains(off), "linear.wgsl's LAMPS moved");
+    source.replace(off, "const LAMPS: bool = true;")
 }
 
 /// One lighting state. Must match `linear.wgsl` (`LinSet`).
@@ -161,10 +197,17 @@ impl LinearKey {
             // fourth number: all zeros without them.
             sh: core::array::from_fn(|i| v4(sh.c[i], mirror[i])),
             up: v4(up, l.reflection.strength.clamp(0.0, 1.0)),
-            down: v4(down, 0.0),
+            down: v4(down, measured(l)),
             lights,
         }
     }
+}
+
+/// `grazing` and `metal_shine` in the one number a set had to spare, 12
+/// bits each (exact in an `f32`): 0 without them.
+fn measured(l: &LinearLight) -> f32 {
+    let bits = |v: f32| (v.clamp(0.0, 1.0) * 4095.0).round();
+    bits(l.reflection.grazing) + 4096.0 * bits(l.metal_shine)
 }
 
 /// Where a draw finds its lighting state.
@@ -195,10 +238,15 @@ impl LinearSets {
         self.keys.is_empty()
     }
 
-    /// Some state mirrors its surroundings: the frame draws with the
-    /// pipelines that can.
-    pub fn mirrors(&self) -> bool {
-        self.keys.iter().any(|k| k.linear.reflection.is_on())
+    /// The most any state asks for: the frame draws with the pipelines that
+    /// can.
+    pub fn terms(&self) -> Terms {
+        let of = |k: &LinearKey| match &k.linear {
+            l if measured(l) > 0.0 => Terms::Measured,
+            l if l.reflection.is_on() => Terms::Mirrors,
+            _ => Terms::Plain,
+        };
+        self.keys.iter().map(of).max().unwrap_or_default()
     }
 
     /// The states in use and the draws refused.
@@ -237,17 +285,32 @@ impl LinearSets {
         })
     }
 
+    /// Which of `marks` shadow a lamp some state has, in their order.
+    pub fn marked(&self, marks: &[LightShadow]) -> Vec<LightShadow> {
+        let lamps = || self.keys.iter().flat_map(|k| k.base.locals.as_slice());
+        let used = |m: &&LightShadow| lamps().any(|l| m.is_of(l));
+        marks.iter().filter(used).copied().collect()
+    }
+
     fn blocks(&self) -> usize {
         self.keys.len().div_ceil(SETS_PER_BLOCK)
     }
 
-    /// The buffer's bytes, block after block, up to the last set in use.
-    fn bytes(&self) -> Vec<u8> {
+    /// The buffer's bytes, block after block, up to the last set in use;
+    /// the lamps of `marks` name their map.
+    fn bytes(&self, marks: &[LightShadow]) -> Vec<u8> {
         let mut out = Vec::with_capacity(self.blocks() * BLOCK_STRIDE as usize);
         for (i, block) in self.keys.chunks(SETS_PER_BLOCK).enumerate() {
             out.resize(i * BLOCK_STRIDE as usize, 0);
             for k in block {
-                out.extend_from_slice(bytemuck::bytes_of(&k.gpu()));
+                let mut set = k.gpu();
+                if !marks.is_empty() {
+                    for (g, l) in set.lights.iter_mut().zip(k.base.locals.as_slice()) {
+                        let map = marks.iter().position(|m| m.is_of(l));
+                        g.cone[1] = map.map_or(0.0, |i| i as f32 + 1.0);
+                    }
+                }
+                out.extend_from_slice(bytemuck::bytes_of(&set));
             }
         }
         out
@@ -280,6 +343,46 @@ pub(super) struct LinearPipes {
     pub mesh: [wgpu::RenderPipeline; gpu_tnl::LINEAR_MESH_PIPES],
 }
 
+/// Which pipelines a frame's linear draws take.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) struct Variant {
+    pub terms: Terms,
+    /// Marked lamps cast shadows in it ([`lamps_on`]).
+    pub lamps: bool,
+    /// Over the post stack's float scene.
+    pub hdr: bool,
+    pub ms: bool,
+}
+
+impl Variant {
+    const COUNT: usize = Terms::COUNT * 8;
+
+    fn slot(self) -> usize {
+        self.terms as usize * 8 + self.lamps as usize * 4 + self.hdr as usize * 2 + self.ms as usize
+    }
+
+    pub fn format(self) -> wgpu::TextureFormat {
+        if self.hdr {
+            super::post::HDR_FORMAT
+        } else {
+            super::OFFSCREEN_FORMAT
+        }
+    }
+
+    pub fn samples(self) -> u32 {
+        if self.ms { super::MSAA_SAMPLES } else { 1 }
+    }
+}
+
+/// What the tier's modules and pipelines are built from (a precompile job
+/// takes a copy).
+#[derive(Clone)]
+pub(crate) struct LinearSource {
+    webgl2: bool,
+    tri_layout: wgpu::PipelineLayout,
+    mesh_layout: wgpu::PipelineLayout,
+}
+
 pub(super) struct LinearGpu {
     bgl: wgpu::BindGroupLayout,
     sets: wgpu::Buffer,
@@ -291,14 +394,18 @@ pub(super) struct LinearGpu {
     map: wgpu::TextureView,
     pub bg: wgpu::BindGroup,
     light: shadow_map::LightPass,
-    /// The CPU path's module and the GPU path's, without the reflection,
-    /// then with it. Built with their first pipelines.
-    shaders: [Option<[wgpu::ShaderModule; 2]>; 2],
-    webgl2: bool,
-    tri_layout: wgpu::PipelineLayout,
-    mesh_layout: wgpu::PipelineLayout,
-    /// By reflection, HDR, then multisampled.
-    pipes: [[[Option<LinearPipes>; 2]; 2]; 2],
+    /// The marked lamps' maps, once a frame had one.
+    lamps: Option<lamp_map::LampPass>,
+    lamp_params: wgpu::Buffer,
+    lamp_view: wgpu::TextureView,
+    /// This frame's modules and pipelines are the lamps' ([`lamps_on`]).
+    pub shadowed: bool,
+    source: LinearSource,
+    /// The modules without and with the lamps' shadows, then by [`Terms`].
+    /// Built with their first pipelines.
+    shaders: [[Option<[wgpu::ShaderModule; 2]>; Terms::COUNT]; 2],
+    /// By [`Variant::slot`].
+    pipes: [Option<LinearPipes>; Variant::COUNT],
 }
 
 fn uniform_buffer(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
@@ -317,6 +424,7 @@ fn bind(
     params: &wgpu::Buffer,
     map: &wgpu::TextureView,
     compare: &wgpu::Sampler,
+    lamps: (&wgpu::Buffer, &wgpu::TextureView),
 ) -> wgpu::BindGroup {
     let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
     device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -334,8 +442,80 @@ fn bind(
             entry(1, params.as_entire_binding()),
             entry(2, wgpu::BindingResource::TextureView(map)),
             entry(3, wgpu::BindingResource::Sampler(compare)),
+            entry(4, lamps.0.as_entire_binding()),
+            entry(5, wgpu::BindingResource::TextureView(lamps.1)),
         ],
     })
+}
+
+/// The marked lamps of a frame and what casts from them.
+pub(super) struct LampFrame<'a> {
+    pub marks: &'a [LightShadow],
+    /// One for each mark.
+    pub maps: &'a [trino_core::lamp_shadow::LampMap],
+    pub casters: &'a [lamp_map::Caster],
+    /// Appends a caster's world triangles.
+    pub emit: &'a mut dyn FnMut(usize, &mut Vec<[f32; 3]>),
+}
+
+impl LinearSource {
+    /// The CPU path's module and the GPU path's.
+    fn wgsl(&self, terms: Terms, lamps: bool) -> [String; 2] {
+        let sources = [tri_wgsl(self.webgl2, terms), mesh_wgsl(terms)];
+        if lamps {
+            sources.map(lamps_on)
+        } else {
+            sources
+        }
+    }
+
+    pub(super) fn shaders(
+        &self,
+        device: &wgpu::Device,
+        terms: Terms,
+        lamps: bool,
+    ) -> [wgpu::ShaderModule; 2] {
+        let [tri, mesh] = self.wgsl(terms, lamps);
+        [
+            module(device, "linear_tri.wgsl", tri),
+            module(device, "linear_mesh.wgsl", mesh),
+        ]
+    }
+
+    pub(super) fn build(
+        &self,
+        device: &wgpu::Device,
+        [tri_shader, mesh_shader]: &[wgpu::ShaderModule; 2],
+        format: wgpu::TextureFormat,
+        samples: u32,
+    ) -> LinearPipes {
+        let tri = |write, blend| {
+            super::lit_tri_pipeline(
+                device,
+                &self.tri_layout,
+                tri_shader,
+                ("vs_tri_linear", "fs_linear"),
+                (format, samples),
+                write,
+                blend,
+            )
+        };
+        let alpha = wgpu::BlendState::ALPHA_BLENDING;
+        LinearPipes {
+            tri: [
+                tri(true, alpha),
+                tri(false, alpha),
+                tri(false, super::ADDITIVE),
+            ],
+            mesh: gpu_tnl::linear_pipelines(
+                device,
+                &self.mesh_layout,
+                mesh_shader,
+                samples,
+                format,
+            ),
+        }
+    }
 }
 
 impl LinearGpu {
@@ -376,6 +556,17 @@ impl LinearGpu {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                     count: None,
                 },
+                uniform(4, lamp_map::PARAMS_BYTES, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let sets = uniform_buffer(device, "trino-linear-sets", BLOCK_STRIDE);
@@ -383,7 +574,17 @@ impl LinearGpu {
         let compare = shadow_map::compare_sampler(device);
         // A frame without a map binds one texel it never reads.
         let empty = shadow_map::map_texture(device, 1);
-        let bg = bind(device, &bgl, &sets, &params, &empty, &compare);
+        let lamp_params = uniform_buffer(device, "trino-linear-lamp-maps", lamp_map::PARAMS_BYTES);
+        let lamp_view = lamp_map::array_view(&lamp_map::array(device, 1, 2));
+        let bg = bind(
+            device,
+            &bgl,
+            &sets,
+            &params,
+            &empty,
+            &compare,
+            (&lamp_params, &lamp_view),
+        );
         let layout = |label, groups: &[Option<&wgpu::BindGroupLayout>]| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some(label),
@@ -393,16 +594,18 @@ impl LinearGpu {
         };
         let tnl = gpu_tnl::tnl_bgl(device);
         LinearGpu {
-            tri_layout: layout(
-                "trino-linear-tri-layout",
-                &[Some(globals), Some(tex3d), Some(&bgl)],
-            ),
-            mesh_layout: layout(
-                "trino-linear-mesh-layout",
-                &[Some(globals), Some(tex3d), Some(&tnl), Some(&bgl)],
-            ),
+            source: LinearSource {
+                webgl2,
+                tri_layout: layout(
+                    "trino-linear-tri-layout",
+                    &[Some(globals), Some(tex3d), Some(&bgl)],
+                ),
+                mesh_layout: layout(
+                    "trino-linear-mesh-layout",
+                    &[Some(globals), Some(tex3d), Some(&tnl), Some(&bgl)],
+                ),
+            },
             shaders: Default::default(),
-            webgl2,
             light: shadow_map::LightPass::new(device),
             bgl,
             sets,
@@ -411,99 +614,71 @@ impl LinearGpu {
             compare,
             map: empty,
             bg,
+            lamps: None,
+            lamp_params,
+            lamp_view,
+            shadowed: false,
             pipes: Default::default(),
         }
     }
 
-    pub(super) fn pipes(&self, mirrors: bool, hdr: bool, ms: bool) -> Option<&LinearPipes> {
-        self.pipes[mirrors as usize][hdr as usize][ms as usize].as_ref()
+    pub(super) fn pipes(&self, v: Variant) -> Option<&LinearPipes> {
+        self.pipes[v.slot()].as_ref()
     }
 
-    /// Build the pipelines of a target if they are missing, with the
-    /// reflection or without.
-    pub(super) fn ensure(
-        &mut self,
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
-        samples: u32,
-        hdr: bool,
-        mirrors: bool,
-    ) {
-        let slot = [mirrors as usize, hdr as usize, (samples > 1) as usize];
-        if self.pipes[slot[0]][slot[1]][slot[2]].is_some() {
+    /// Build the pipelines of `v` if they are missing.
+    pub(super) fn ensure(&mut self, device: &wgpu::Device, v: Variant) {
+        if self.pipes(v).is_some() {
             return;
         }
-        let webgl2 = self.webgl2;
-        let shaders = self.shaders[mirrors as usize]
-            .get_or_insert_with(|| {
-                [
-                    module(device, "linear_tri.wgsl", tri_wgsl(webgl2, mirrors)),
-                    module(device, "linear_mesh.wgsl", mesh_wgsl(mirrors)),
-                ]
-            })
-            .clone();
-        let built = self.build(device, &shaders, format, samples);
-        self.pipes[slot[0]][slot[1]][slot[2]] = Some(built);
+        let shaders = self.shaders[v.lamps as usize][v.terms as usize]
+            .get_or_insert_with(|| self.source.shaders(device, v.terms, v.lamps));
+        let built = (self.source).build(device, shaders, v.format(), v.samples());
+        self.pipes[v.slot()] = Some(built);
+    }
+
+    /// Take pipelines built ahead (`Renderer::precompile`), unless a frame
+    /// was faster.
+    pub(super) fn install(&mut self, v: Variant, pipes: LinearPipes) {
+        self.pipes[v.slot()].get_or_insert(pipes);
+    }
+
+    pub(super) fn has_lamp_pass(&self) -> bool {
+        self.lamps.is_some()
+    }
+
+    /// [`install`](Self::install) for the lamps' maps.
+    pub(super) fn install_lamp_pass(&mut self, pass: lamp_map::LampPass) {
+        self.lamps.get_or_insert(pass);
+    }
+
+    pub(super) fn source(&self) -> LinearSource {
+        self.source.clone()
     }
 
     /// The same pipelines returning linear color, for a target that blends
-    /// in linear light (`blend.rs`). `mirrors`: with the reflection's code
-    /// (`LinearSets::mirrors`), as [`ensure`](Self::ensure)'s.
+    /// in linear light (`blend.rs`).
     pub(super) fn blend_pipes(
         &self,
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
         samples: u32,
-        mirrors: bool,
+        terms: Terms,
     ) -> LinearPipes {
+        let [tri, mesh] = self.source.wgsl(terms, self.shadowed);
         let twin = |label, source: String| module(device, label, super::blend::twin(&source));
         let shaders = [
-            twin(
-                "linear_tri.wgsl (linear blend)",
-                tri_wgsl(self.webgl2, mirrors),
-            ),
-            twin("linear_mesh.wgsl (linear blend)", mesh_wgsl(mirrors)),
+            twin("linear_tri.wgsl (linear blend)", tri),
+            twin("linear_mesh.wgsl (linear blend)", mesh),
         ];
-        self.build(device, &shaders, format, samples)
-    }
-
-    fn build(
-        &self,
-        device: &wgpu::Device,
-        [tri_shader, mesh_shader]: &[wgpu::ShaderModule; 2],
-        format: wgpu::TextureFormat,
-        samples: u32,
-    ) -> LinearPipes {
-        let tri = |write, blend| {
-            super::lit_tri_pipeline(
-                device,
-                &self.tri_layout,
-                tri_shader,
-                ("vs_tri_linear", "fs_linear"),
-                (format, samples),
-                write,
-                blend,
-            )
-        };
-        let alpha = wgpu::BlendState::ALPHA_BLENDING;
-        LinearPipes {
-            tri: [
-                tri(true, alpha),
-                tri(false, alpha),
-                tri(false, super::ADDITIVE),
-            ],
-            mesh: gpu_tnl::linear_pipelines(
-                device,
-                &self.mesh_layout,
-                mesh_shader,
-                samples,
-                format,
-            ),
-        }
+        self.source.build(device, &shaders, format, samples)
     }
 
     /// Write the frame's sets and, with a map, draw its casters `verts`
-    /// from the sun (`debug`: the shadow's debug view, in this color). Before the scene's pass. Returns the bytes uploaded.
+    /// from the sun (`debug`: the shadow's debug view, in this color); bring
+    /// the maps of `lamps` up to date. Before the scene's pass. Returns the
+    /// bytes uploaded and the faces of lamp maps drawn.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn encode(
         &mut self,
         device: &wgpu::Device,
@@ -512,7 +687,8 @@ impl LinearGpu {
         sets: &LinearSets,
         map: Option<(&shadow_map::MapUniform, &[[f32; 3]])>,
         debug: Option<Color>,
-    ) -> u32 {
+        lamps: Option<LampFrame<'_>>,
+    ) -> (u32, u32) {
         let mut rebind = false;
         if sets.blocks() > self.blocks {
             self.blocks = sets.blocks().next_power_of_two().min(MAX_BLOCKS);
@@ -520,7 +696,8 @@ impl LinearGpu {
             self.sets = uniform_buffer(device, "trino-linear-sets", size);
             rebind = true;
         }
-        let bytes = sets.bytes();
+        let marks = lamps.as_ref().map_or(&[][..], |l| l.marks);
+        let bytes = sets.bytes(marks);
         queue.write_buffer(&self.sets, 0, &bytes);
         let look =
             map.map(|(p, _)| ShadowLookup::new(&p.fit, p.map_size, p.softness, p.taps, p.distance));
@@ -540,6 +717,24 @@ impl LinearGpu {
                 rebind = true;
             }
         }
+        let mut faces = 0;
+        if let Some(l) = lamps {
+            queue.write_buffer(
+                &self.lamp_params,
+                0,
+                bytemuck::cast_slice(&lamp_map::params(l.maps)),
+            );
+            let pass = self
+                .lamps
+                .get_or_insert_with(|| lamp_map::LampPass::new(device));
+            let drawn = pass.encode(device, queue, encoder, l.maps, l.casters, l.emit);
+            uploaded += drawn.uploaded + lamp_map::PARAMS_BYTES as u32;
+            faces = drawn.faces;
+            if let Some(view) = drawn.view {
+                self.lamp_view = view;
+                rebind = true;
+            }
+        }
         if rebind {
             self.bg = bind(
                 device,
@@ -548,9 +743,10 @@ impl LinearGpu {
                 &self.params,
                 &self.map,
                 &self.compare,
+                (&self.lamp_params, &self.lamp_view),
             );
         }
-        uploaded
+        (uploaded, faces)
     }
 }
 
@@ -591,7 +787,9 @@ mod tests {
                 horizon: Vec3::ONE,
                 ground: Vec3::ZERO,
                 strength: 2.0,
+                grazing: 1.0,
             },
+            metal_shine: 0.5,
         })
         .gpu();
         assert_eq!(s.sun, [3.0, 2.0, 1.0, 0.25]);
@@ -605,9 +803,11 @@ mod tests {
             s.sh.map(|c| c[3]),
             [2.0, 2.0, 2.0, -1.0, 0.0, 1.0, -2.0, -2.0, -2.0]
         );
+        assert_eq!(s.down[3], 4095.0 + 4096.0 * 2048.0);
         // Without them those are zeros, as they always were.
         let off = key(LinearLight::DEFAULT).gpu();
         assert_eq!((off.sh.map(|c| c[3]), off.up[3]), ([0.0; 9], 0.0));
+        assert_eq!(off.down[3], 0.0);
         // sRGB 188 is half of white's light, four times over; it isn't the
         // encoded 0.74 the base tier's set holds.
         assert!((s.lights[0].color_spot[0] - 2.0115).abs() < 1e-3);
@@ -650,8 +850,9 @@ mod tests {
         assert_eq!(sets.counts(), (MAX_STATES as u32, 1));
         // Set 1 of block 1 is where its offset says.
         let at = block_offset(1) as usize + core::mem::size_of::<LinearSet>();
-        let set: LinearSet =
-            bytemuck::pod_read_unaligned(&sets.bytes()[at..at + core::mem::size_of::<LinearSet>()]);
+        let set: LinearSet = bytemuck::pod_read_unaligned(
+            &sets.bytes(&[])[at..at + core::mem::size_of::<LinearSet>()],
+        );
         assert_eq!(set.sun[0], 21.0);
         sets.clear();
         assert_eq!(sets.counts(), (0, 0));
@@ -680,15 +881,14 @@ mod tests {
 
     #[test]
     fn webgl2_translates_both_modules() {
-        for (name, source) in [
-            ("tri", tri_wgsl(true, false)),
-            ("mesh", mesh_wgsl(false)),
-            ("tri, mirroring", tri_wgsl(true, true)),
-            ("mesh, mirroring", mesh_wgsl(true)),
-        ] {
-            let n = super::super::webgl2_tests::glsl_es_300(&source)
-                .unwrap_or_else(|e| panic!("{name}: {e}"));
-            assert!(n > 0, "{name}");
+        for terms in Terms::ALL {
+            for (name, source) in [("tri", tri_wgsl(true, terms)), ("mesh", mesh_wgsl(terms))] {
+                let n = super::super::webgl2_tests::glsl_es_300(&source)
+                    .unwrap_or_else(|e| panic!("{name}, {terms:?}: {e}"));
+                assert!(n > 0, "{name}, {terms:?}");
+                super::super::webgl2_tests::glsl_es_300(&lamps_on(source))
+                    .unwrap_or_else(|e| panic!("{name}, {terms:?}, lamps: {e}"));
+            }
         }
     }
 }

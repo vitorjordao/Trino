@@ -258,6 +258,10 @@ pub struct Caps {
     /// translucent draws, 2D and text mixed in linear light. `false`
     /// elsewhere, where every draw mixes encoded values.
     pub linear_blend: bool,
+    /// Local lights [`crate::Renderer::set_light_shadows`] shadows at once
+    /// (issue #265, ADR 0084): 2 on the PC's native profile and the Web,
+    /// 0 elsewhere, which light through walls as always.
+    pub max_shadowed_lights: u8,
     /// Most joints one model's skeleton may have (issue #178, ADR 0055):
     /// 32 on the N64 and the 3DS ([`crate::MAX_JOINTS`], the rigid limb
     /// model), 128 on the PC and the Web ([`crate::MAX_JOINTS_WIDE`]: a
@@ -445,6 +449,7 @@ impl Caps {
         atmosphere: false,
         linear_light: false,
         linear_blend: false,
+        max_shadowed_lights: 0,
         max_joints: 32,
         max_skin_weights: 2,
         text_effects: false,
@@ -520,6 +525,7 @@ impl Caps {
         atmosphere: false,
         linear_light: false,
         linear_blend: false,
+        max_shadowed_lights: 0,
         max_joints: 32,
         max_skin_weights: 2,
         text_effects: false,
@@ -594,6 +600,7 @@ impl Caps {
         atmosphere: true,
         linear_light: true,
         linear_blend: true,
+        max_shadowed_lights: crate::lamp_shadow::MAX_SHADOWED_LIGHTS as u8,
         max_joints: 128,
         max_skin_weights: 4,
         text_effects: true,
@@ -658,6 +665,7 @@ impl Caps {
         atmosphere: true,
         linear_light: true,
         linear_blend: true,
+        max_shadowed_lights: crate::lamp_shadow::MAX_SHADOWED_LIGHTS as u8,
         max_joints: 128,
         max_skin_weights: 4,
         text_effects: true,

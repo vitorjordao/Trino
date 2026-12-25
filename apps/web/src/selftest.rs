@@ -39,7 +39,8 @@
 //!    them with `tests/golden/web/`. A read back of the `draw 2d` frame is
 //!    probed here, so the scissor and the triangles are checked in a
 //!    browser; so are the `liquid` frame, against the core, the `any
-//!    scale` and `draw order` frames' and the `linear blend` frame's, without a post stack and under one.
+//!    scale` and `draw order` frames' and the `linear blend` frame's, without a post stack and
+//!    under one, and the three `lamp shadow` frames, against the core.
 //!
 //! `TRINO_TEST_PASS` or `TRINO_TEST_FAIL:<why>` ends the run.
 
@@ -61,6 +62,10 @@ const DRAW_ORDER: &str = "draw order";
 const LINEAR_BLEND: &str = "linear blend";
 /// The same frame through the post stack, whose scene holds linear light.
 const LINEAR_BLEND_POST: &str = "linear blend under post";
+/// A marked lamp's shadow (ADR 0084): blocked, at a strength of 0.6 with
+/// the map kept, and let go with the map drawn again.
+const LAMP_SHADOWS: [&str; castle64::selftest::LAMP_SHADOW_FRAMES.len()] =
+    ["lamp shadow", "lamp shadow kept", "lamp shadow drawn again"];
 /// The golden frames' size (the Web profile's starting picture).
 pub const GOLDEN: (u32, u32) = (640, 480);
 /// Simulation time per animation frame for the long stages (ms).
@@ -754,6 +759,10 @@ impl Run {
                         castle64::selftest::linear_blend_frame(&mut host.renderer, post);
                         reads.push((name, Some(host.renderer.start_read_offscreen())));
                     }
+                    for (i, name) in LAMP_SHADOWS.into_iter().enumerate() {
+                        castle64::selftest::lamp_shadow_frame(&mut host.renderer, i);
+                        reads.push((name, Some(host.renderer.start_read_offscreen())));
+                    }
                     host.renderer.set_internal_size(saved.0, saved.1);
                     host.renderer.set_msaa(msaa);
                     return Flow::Continue;
@@ -775,6 +784,14 @@ impl Run {
                                 }
                                 Ok(false) => self.failed = Some(format!("{name}: no pixels")),
                                 Err(e) => self.failed = Some(format!("{name}: {e}")),
+                            }
+                        } else if let Some(i) = LAMP_SHADOWS.iter().position(|n| n == name) {
+                            match castle64::selftest::check_lamp_shadow(i, (w, h), pixel) {
+                                Ok(true) => {
+                                    js::log(&format!("TRINO_STEP:{name} probed on a read back"))
+                                }
+                                Ok(false) => self.failed = Some(format!("{name}: no pixels")),
+                                Err(e) => self.failed = Some(e.into()),
                             }
                         } else if [DRAW_2D, LIQUID, ANY_SCALE, DRAW_ORDER].contains(name) {
                             let caps = host.renderer.caps();

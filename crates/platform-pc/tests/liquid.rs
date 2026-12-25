@@ -606,6 +606,101 @@ fn px(img: &[u8], x: u32, y: u32) -> [i32; 3] {
     [img[i], img[i + 1], img[i + 2]].map(i32::from)
 }
 
+/// Liquids no lamp reaches share one light set, however many lamp lists the
+/// frame has: none of them turns plain, and the model after them keeps its
+/// lamp. One that a lamp does reach is lit by it, on the last of a frame's
+/// sets; past them it is its mean color, and counted.
+#[test]
+fn far_lamps_take_no_light_set_from_a_liquid() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    const SETS: usize = 29;
+    let case = Case {
+        shading: Shading::Gouraud,
+        light: Light {
+            ambient: 0.4,
+            ..DEFAULT_LIGHT
+        },
+        ..Case::new("far lamps", floor(WHITE), busy())
+    };
+    let near = LocalLight::point(Vec3::new(0.0, 0.6, 0.0), Color::rgb(255, 220, 160), 2.0);
+    let far = |k: usize| LocalLight::point(Vec3::new(40.0 + k as f32, 0.0, 0.0), Color::RED, 3.0);
+    for (hw, linear, copies) in [
+        (true, None, false),
+        (false, None, false),
+        (true, None, true),
+        (true, Some(LINEAR), false),
+        (true, Some(LINEAR), true),
+        (false, Some(LINEAR), false),
+    ] {
+        let what = format!("gpu {hw}, linear {}, copies {copies}", linear.is_some());
+        r.set_hw_tnl(hw);
+        let case = Case {
+            linear,
+            ..case.clone()
+        };
+        // `lists` lamp lists with a liquid each, then `last` under its own.
+        let mut shot = |lists: usize, lit: bool, last: &dyn Fn(&mut PcRenderer) -> ModelParams| {
+            case.begin(&mut r);
+            let p = case.params(&mut r);
+            let mut draw = |r: &mut PcRenderer, at: Mat34, p: &ModelParams| {
+                if copies {
+                    r.draw_model_instances(PIECE, &[Instance::new(at)], p);
+                } else {
+                    r.draw_model_matrix(PIECE, &at, Material::VertexLit, p);
+                }
+            };
+            for k in 0..lists {
+                // Under the piece, each a little lower: hidden, not culled.
+                // `lit`: a lamp of its own on each.
+                let under = Vec3::new(0.0, -0.2 - k as f32 * 0.001, 0.0);
+                let own = LocalLight::point(under, Color::WHITE, 0.01 + k as f32 * 0.001);
+                r.set_local_lights(&[if lit { own } else { far(k) }]);
+                draw(&mut r, moved(under), &p);
+            }
+            r.set_local_lights(&[near]);
+            let p = last(&mut r);
+            draw(&mut r, Mat34::IDENTITY, &p);
+            r.end_frame();
+            let t = r.frame_times();
+            (r.read_offscreen(), t.light_refused, t.linear_states)
+        };
+        let liquid = |r: &mut PcRenderer| case.params(r);
+        let model = |_: &mut PcRenderer| ModelParams {
+            shading: Shading::Gouraud,
+            ..ModelParams::DEFAULT
+        };
+        let flat = |_: &mut PcRenderer| {
+            LiquidSurface::new(case.liquid.quantized()).flat(&ModelParams {
+                shading: Shading::Gouraud,
+                ..ModelParams::DEFAULT
+            })
+        };
+        for last in [&liquid as &dyn Fn(&mut PcRenderer) -> ModelParams, &model] {
+            let alone = shot(0, false, last);
+            let crowded = shot(SETS + 11, false, last);
+            assert!(alone.0 == crowded.0, "{what}: the last one changed");
+            assert_eq!(crowded.1, 0, "{what}");
+            if linear.is_some() {
+                assert_eq!(crowded.2, 2, "{what}: the far ones' and the near one's");
+            }
+        }
+        if linear.is_none() {
+            // Lamps on all of them: 28 sets and the last one's, then 29.
+            let alone = shot(0, true, &liquid);
+            let full = shot(SETS - 1, true, &liquid);
+            assert!(alone.0 == full.0 && full.1 == 0, "{what}: the 29th set");
+            let past = shot(SETS, true, &liquid);
+            assert_eq!(past.1, 1, "{what}: one liquid without a set");
+            assert_ne!(past.0, alone.0, "{what}");
+            let at = |i: &[u8]| px(i, W / 2, H / 2);
+            assert_eq!(at(&past.0), at(&shot(SETS, true, &flat).0), "{what}");
+        }
+    }
+}
+
 /// Mean and greatest difference of two pictures.
 fn diff(a: &[u8], b: &[u8]) -> (f32, i32) {
     assert_eq!(a.len(), b.len());

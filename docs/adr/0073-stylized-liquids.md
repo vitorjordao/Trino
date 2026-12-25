@@ -110,8 +110,10 @@ takes the place of the layers' control texture, and the numbers the place of the
 neither leaves at the same first test as before.
 
 - **Always shaded per pixel**, unlit ones too: that is the pipeline that knows where in the world a
-  pixel is, which a world plane needs. A liquid takes a light set like any lit draw. In a frame that
-  has used them all, it is drawn in its plain form.
+  pixel is, which a world plane needs. A liquid takes a light set like any lit draw, with an
+  empty lamp list where no lamp reaches it, so that far liquids share one set whatever lamps the
+  frame names around them. In a frame that has used them all it is drawn in its plain form, which is
+  counted (`FrameTimes::light_refused`) and said once on stderr.
 - **Light, fog, shadows and mirrors are those of any model.** The bands take the texture's place.
   The relief tilts only the normal that highlights and mirrors see, so the bands stay flat, and foam
   is matte.

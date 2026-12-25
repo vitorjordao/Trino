@@ -598,9 +598,9 @@ impl LinearGpu {
     }
 
     /// Write the frame's sets and, with a map, draw its casters `verts`
-    /// from the sun (`debug`: the shadow's debug view, in this color); bring the maps of `lamps` up to
-    /// date. Before the scene's pass. Returns the bytes uploaded and the
-    /// faces of lamp maps drawn.
+    /// from the sun (`debug`: the shadow's debug view, in this color); bring
+    /// the maps of `lamps` up to date. Before the scene's pass. Returns the
+    /// bytes uploaded and the faces of lamp maps drawn.
     pub(super) fn encode(
         &mut self,
         device: &wgpu::Device,

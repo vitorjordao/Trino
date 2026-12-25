@@ -91,8 +91,8 @@ fn a_file_says_only_what_it_changes() {
     assert_eq!(MaterialDef::from_ron(&m.to_ron()).unwrap(), m);
     // Each wave says what it changes too.
     let m = MaterialDef::from_ron(
-        "(version: 1, liquid: Some((waves: [(height: 0.05), \
-         (direction: 0.25, crests: 0.3, turns: 0.2, height: 0.02)])))",
+        "(version: 1, liquid: Some((waves: ((height: 0.05), \
+         (direction: 0.25, crests: 0.3, turns: 0.2, height: 0.02)))))",
     )
     .unwrap();
     let [a, b] = m.liquid.as_ref().unwrap().core().waves;

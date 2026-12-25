@@ -849,6 +849,15 @@ since #122.
     (uniform control flow for the samples and derivatives).
   - **Tests:** `crates/platform-pc/tests/surface_layers.rs` (both paths against
     `layers::shade`), the core unit tests.
+- **Stylized liquids (2026-12-24, ADR 0073, issue #259; the GPU path is still to come):**
+  `trino_core::liquid`: one mask (R veins, G body, B streaks) read up to four times, summed and
+  cut into flat tones, with streaks and foam. `LiquidSurface::new(Liquid { mask, .. }).over(r,
+  &params)` gives the draw: the id `Renderer::liquid` interned, in `ModelParams::layers` (the top
+  bit tells it from a set of layers; `ModelParams` has no padding left), or the mean color where the
+  target hands out `NONE`: every target today. The reference is `Liquid::{clock, coords, mix,
+  color}`. Materials say `liquid: Some((..))`; a node keeps it in its surfaces block (TSCN v15, PC
+  and Web only). A speed that changes along a piece shears the picture more every second (ADR §3).
+  Tests: `crates/core/tests/liquid.rs`, `crates/scene/tests/liquid.rs`.
 - **Filter per sprite (2026-12-24, ADR 0070, issue #249):** `SpriteParams::filter`
   (`TexFilter`; `Default` and `Point` = the nearest texel, as always). `Bilinear` is held half a
   texel inside `region` in `fs_sprite` (`sprite_uv`), so an atlas neighbor never shows; level 0

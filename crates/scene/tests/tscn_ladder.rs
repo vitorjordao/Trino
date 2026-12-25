@@ -20,8 +20,8 @@ use trino_core::BakedScene;
 use trino_core::physics::BakedPhysics;
 use trino_core::scene::SceneError;
 use trino_core::scene::{
-    TSCN_BASE_VERSION, TSCN_ENV_BYTES, TSCN_HEADER, TSCN_MATERIAL_VERSION, TSCN_PROPS_VERSION,
-    TSCN_SURFACES_VERSION, TSCN_TEXTURE_VERSION, TSCN_VERSION, TscnView,
+    TSCN_BASE_VERSION, TSCN_ENV_BYTES, TSCN_HEADER, TSCN_LIQUID_VERSION, TSCN_MATERIAL_VERSION,
+    TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_TEXTURE_VERSION, TSCN_VERSION, TscnView,
 };
 use trino_scene::{
     ColliderComponent, Entity, Library, ModelComponent, PropValue, PropsComponent, Scene, ShapeDef,
@@ -115,6 +115,19 @@ fn bake_steel(s: &Scene, clamp: bool) -> Vec<u8> {
     blob
 }
 
+/// `s` with its last node's model a liquid.
+fn bake_liquid(s: &Scene) -> Vec<u8> {
+    let mut lib = Library::default();
+    let pool = trino_scene::MaterialDef {
+        liquid: Some(trino_scene::LiquidDef::default()),
+        ..Default::default()
+    };
+    lib.materials.insert("materials/steel".into(), pool);
+    let (blob, warnings) = bake::to_tscn(&metal(s.clone()), &lib);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    blob
+}
+
 fn physics_bytes(blob: &[u8]) -> Vec<u8> {
     let view = TscnView::parse(blob).unwrap();
     let section = view.physics().expect("the scene has colliders");
@@ -133,7 +146,7 @@ fn data_table_len(blob: &[u8]) -> usize {
     let env = TSCN_ENV_BYTES
         + match version(blob) {
             TSCN_PROPS_VERSION => 8,
-            TSCN_SURFACES_VERSION..=TSCN_TEXTURE_VERSION => 16,
+            TSCN_SURFACES_VERSION..=TSCN_LIQUID_VERSION => 16,
             _ => 0,
         };
     let nodes = u32::from_le_bytes(blob[8..12].try_into().unwrap()) as usize;
@@ -231,13 +244,14 @@ fn each_version_loads_and_the_next_is_refused() {
         (bake(&with_materials(turned())), TSCN_SURFACES_VERSION),
         (bake_metal(&metal(turned())), TSCN_MATERIAL_VERSION),
         (bake_poster(&metal(turned())), TSCN_TEXTURE_VERSION),
+        (bake_liquid(&with_props(turned())), TSCN_LIQUID_VERSION),
     ] {
         assert_eq!(version(&blob), v);
         let mut other = blob.clone();
-        other[4..6].copy_from_slice(&(TSCN_TEXTURE_VERSION + 1).to_le_bytes());
+        other[4..6].copy_from_slice(&(TSCN_LIQUID_VERSION + 1).to_le_bytes());
         assert_eq!(
             BakedScene::parse(Box::leak(other.into_boxed_slice())).unwrap_err(),
-            SceneError::UnsupportedVersion(TSCN_TEXTURE_VERSION + 1)
+            SceneError::UnsupportedVersion(TSCN_LIQUID_VERSION + 1)
         );
         assert!(BakedScene::parse(Box::leak(blob.into_boxed_slice())).is_ok());
     }

@@ -6,9 +6,9 @@
 use trino_core::DrawFlags;
 use trino_core::scene::{
     NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_ENV_BYTES, TSCN_ENV_PROPS_BYTES,
-    TSCN_ENV_SURFACES_BYTES, TSCN_HEADER, TSCN_MAGIC, TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES,
-    TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_TEXTURE_VERSION, TSCN_VERSION, has_material,
-    node_surfaces,
+    TSCN_ENV_SURFACES_BYTES, TSCN_HEADER, TSCN_LIQUID_VERSION, TSCN_MAGIC, TSCN_MATERIAL_VERSION,
+    TSCN_NODE_BYTES, TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_TEXTURE_VERSION, TSCN_VERSION,
+    has_material, node_liquid, node_surfaces,
 };
 use trino_core::{Color, Shading, Shape};
 
@@ -79,6 +79,9 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     });
     // Both sit in v12's layout.
     let v12 = surfaces.is_some() || material || texture;
+    // A liquid (v15, issue #259, ADR 0073) is a block of the surfaces
+    // section that an older reader would take for no surfaces.
+    let liquid = items.iter().any(|it| has_liquid(it));
 
     let mut out = Vec::new();
     out.extend_from_slice(TSCN_MAGIC);
@@ -404,6 +407,9 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     if texture {
         version = TSCN_TEXTURE_VERSION;
     }
+    if liquid {
+        version = TSCN_LIQUID_VERSION;
+    }
     out[4..6].copy_from_slice(&version.to_le_bytes());
     out.extend_from_slice(&strings);
     (out, warnings)
@@ -415,13 +421,18 @@ fn scroll_of(p: &trino_core::ModelParams) -> Option<[i16; 2]> {
     (p.water.is_none() && !p.uv_scroll.is_none()).then_some(p.uv_scroll.0)
 }
 
+/// Whether the node is written as a stylized liquid.
+fn has_liquid(it: &crate::DrawItem) -> bool {
+    it.model.is_some() && it.liquid.is_some()
+}
+
 /// The surfaces section of the exported `items` (`u32 count`, the nodes'
 /// indices, then a block per node), or `None` when no node has surfaces.
 fn surfaces_section(items: &[&crate::DrawItem]) -> Option<Vec<u8>> {
     let with: Vec<(usize, &crate::DrawItem)> = items
         .iter()
         .enumerate()
-        .filter(|(_, it)| it.model.is_some() && !it.surfaces.is_empty())
+        .filter(|(_, it)| has_liquid(it) || (it.model.is_some() && !it.surfaces.is_empty()))
         .map(|(i, it)| (i, *it))
         .collect();
     if with.is_empty() {
@@ -433,7 +444,10 @@ fn surfaces_section(items: &[&crate::DrawItem]) -> Option<Vec<u8>> {
         out.extend_from_slice(&(*i as u32).to_le_bytes());
     }
     for (_, it) in &with {
-        out.extend_from_slice(&node_surfaces(&it.surfaces));
+        out.extend_from_slice(&match &it.liquid {
+            Some(l) => node_liquid(l),
+            None => node_surfaces(&it.surfaces),
+        });
     }
     Some(out)
 }

@@ -38,7 +38,8 @@ pub mod codegen;
 pub mod curve;
 pub mod i18n;
 pub mod library;
-pub mod material;
+pub mod liquid;
+mod material;
 pub mod physics;
 pub mod platform;
 pub mod prefab;
@@ -49,6 +50,7 @@ pub mod steam;
 pub mod ui;
 
 pub use library::{Library, ModelBounds};
+pub use liquid::{LiquidDef, LiquidPlaneDef, LiquidReadDef};
 pub use material::{BlendDef, DetailDef, FilterDef, MaterialDef, ShadingDef, WaterDef, WrapDef};
 pub use platform::{PlatformVariants, Target, Variant};
 pub use prefab::{Override, Prefab, PrefabInstance};

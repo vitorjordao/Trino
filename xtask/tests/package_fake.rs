@@ -15,6 +15,9 @@ const TOML: &str = r#"
 name = "g"
 title = "G"
 platforms = ["pc", "web", "3ds"]
+[3ds]
+package = "g-3ds"
+bin = "g"
 [web]
 template = "page.html"
 "#;
@@ -305,30 +308,43 @@ fn a_stray_left_out_asset_in_the_package_is_refused() {
     }
 }
 
+/// The value of `--features` in the one compile of `log`.
+fn built_with(log: &str) -> Vec<&str> {
+    let build = log
+        .lines()
+        .find(|l| l.starts_with("build") || l.starts_with("rustc"))
+        .expect(log);
+    let mut args = build.split(' ').skip_while(|a| *a != "--features");
+    args.nth(1).unwrap_or_default().split(',').collect()
+}
+
 #[test]
 fn a_profile_cuts_its_groups_and_builds_with_its_features() {
     let f = Fake::two_groups("");
-    for (target, feature) in [("web", "g-web/demo"), ("pc", "demo")] {
-        std::fs::write(f.path("target/cargo.log"), "").unwrap();
-        let o = f.package(&[target, "--profile", "demo", "--json"], "");
-        let r = json(&o);
-        assert!(o.status.success(), "{target}: {r:#}");
-        let left = &r["profile"]["left_out"];
-        assert_eq!(left["groups"][0], "level2", "{r:#}");
-        assert_eq!(left["assets"][0], "sprites/late", "{r:#}");
-        let log = f.cargo_log();
-        let build = log
-            .lines()
-            .find(|l| l.starts_with("build") || l.starts_with("rustc"))
-            .unwrap();
-        let mut args = build.split(' ').skip_while(|a| *a != "--features");
-        let given = args.nth(1).unwrap_or_default();
-        assert!(given.split(',').any(|g| g == feature), "{target}: {build}");
+    let cut = |dir: &Path| {
         let mut files = Vec::new();
-        names(Path::new(r["folder"].as_str().unwrap()), &mut files);
+        names(dir, &mut files);
         let has = |g: &str| files.iter().any(|n| n.ends_with(&format!("{g}.tbnd")));
-        assert!(has("level1") && !has("level2"), "{target}: {files:?}");
-    }
+        assert!(has("level1") && !has("level2"), "{files:?}");
+    };
+    let o = f.package(&["web", "--profile", "demo", "--json"], "");
+    let r = json(&o);
+    assert!(o.status.success(), "{r:#}");
+    let left = &r["profile"]["left_out"];
+    assert_eq!(left["groups"], serde_json::json!(["level2"]), "{r:#}");
+    assert_eq!(left["assets"], serde_json::json!(["sprites/late"]));
+    let log = f.cargo_log();
+    assert!(built_with(&log).contains(&"g-web/demo"), "{log}");
+    cut(Path::new(r["folder"].as_str().unwrap()));
+
+    // Up to the check of the packaged files: an AppImage needs mksquashfs
+    // and a download.
+    let f = Fake::two_groups("");
+    let stray = format!("{:08x}.sprite", trino_core::asset_id("sprites/late"));
+    refused(&f, "pc", &stray);
+    let log = f.cargo_log();
+    assert!(built_with(&log).contains(&"demo"), "{log}");
+    cut(&f.path("target/package/linux/game"));
 }
 
 fn names(dir: &Path, out: &mut Vec<String>) {

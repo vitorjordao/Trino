@@ -176,7 +176,7 @@ impl Profile {
             }
         }
         // A language's table is in every package, and draws with these.
-        for i18n in &m.i18n {
+        if let Some(i18n) = &m.i18n {
             for (font, lang, atlas) in &i18n.resolved.atlases {
                 if !gone(font) {
                     needs.push((format!("i18n/{lang}"), atlas.clone()));
@@ -374,7 +374,7 @@ mod tests {
             "[fonts.big]\nfile = \"f.png\"\ncell = [6, 10]\ngroups = [\"level2\"]\n",
             &[(
                 "ui/title.ui.ron",
-                &screen("(kind: Text(text: \"x\"), font: \"fonts/big\")"),
+                &screen("(kind: Text, text: \"x\", font: \"fonts/big\")"),
             )],
             "ui/title",
             "fonts/big",

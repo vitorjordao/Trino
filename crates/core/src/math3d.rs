@@ -224,12 +224,18 @@ impl Mat34 {
         x.cross(y).dot(z) < 0.0
     }
 
+    /// How far apart two squared axis lengths may be, and how far from square
+    /// two axes, over the largest squared length, and still be a rotation's.
+    /// The core's `sin`/`cos` leave up to 0.004 in one rotation, more in a
+    /// hierarchy's product; 0.02 is 1 % of a scale and a degree of lean.
+    const SHAPE_TOLERANCE: f32 = 0.02;
+
     /// Whether the axes stay at right angles, to within what the core's
     /// `sin`/`cos` leave of a rotation (no shear, no axis flattened).
     pub fn is_orthogonal(&self) -> bool {
         let [x, y, z] = self.axes();
         let (a, b, c) = (x.dot(x), y.dot(y), z.dot(z));
-        let tol = a.max(b).max(c) * 3e-3;
+        let tol = a.max(b).max(c) * Self::SHAPE_TOLERANCE;
         a.min(b).min(c) > 0.0
             && x.dot(y).abs() <= tol
             && x.dot(z).abs() <= tol
@@ -242,7 +248,7 @@ impl Mat34 {
     /// [`transform_normal`](Self::transform_normal).
     pub fn is_uniform(&self) -> bool {
         let s = self.axis_scales_sq();
-        let tol = s.x.max(s.y).max(s.z) * 3e-3;
+        let tol = s.x.max(s.y).max(s.z) * Self::SHAPE_TOLERANCE;
         self.is_orthogonal() && (s.x - s.y).abs() <= tol && (s.x - s.z).abs() <= tol
     }
 

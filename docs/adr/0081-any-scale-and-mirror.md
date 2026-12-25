@@ -28,8 +28,9 @@ The renderer takes that path only for a draw that needs it (`Mesh::skewed_by`):
 | no skeleton | the matrix's axes have different lengths or lean on each other, **and** the mesh has a normal off its axes. A box stretched along its own axes was right before and keeps its bytes |
 | skeleton | any joint's matrix is so, or the draw's is |
 
-"Different" is past 0.3 % of the largest squared length: the core's `sin` and `cos` are that coarse,
-and a plain rotation must not count as a shear.
+"Different" is past 2 % of the largest squared length (1 % of scale, or a degree of lean). The core's
+`sin` and `cos` leave up to 0.4 % in one rotation and more in a hierarchy's product, and a plain
+rotation must keep its picture, byte for byte.
 
 ### 2. A mirrored draw is rewound, not culled the other way
 

@@ -586,7 +586,7 @@ fn normals_follow_the_surface_and_not_the_matrix() {
 
 #[test]
 fn a_matrix_says_whether_it_mirrors_and_keeps_shapes() {
-    let turn = Quat::from_euler(Vec3::new(0.4, 1.1, -0.7), EulerOrder::Zxy);
+    let turn = Quat::from_euler(EulerOrder::Zxy, Vec3::new(0.4, 1.1, -0.7));
     let m = |x, y, z| Mat34::from_trs(Vec3::ONE, turn, Vec3::new(x, y, z));
     for (s, mirrors, uniform) in [
         ([1.0, 1.0, 1.0], false, true),
@@ -607,10 +607,13 @@ fn a_matrix_says_whether_it_mirrors_and_keeps_shapes() {
     shear.m[0][1] = 0.1;
     assert!(!shear.is_orthogonal() && !shear.is_uniform());
     // The core's own rotations, coarse as its `sin` is, count as rotations.
-    for k in 0..200 {
-        let a = k as f32 * 0.31;
+    for k in 0..20_000 {
+        let a = k as f32 * 0.031;
         let r = Vec3::new(a, a * 0.7, -a * 1.3);
         let m = Mat34::from_rotation_scale_translation(r, Vec3::ONE * 1.7, Vec3::ZERO);
         assert!(m.is_uniform() && !m.mirrors(), "{r:?}");
+        // So does an arm's on a body on a turning platform.
+        let m = m.mul(&m).mul(&m);
+        assert!(m.is_uniform() && !m.mirrors(), "three times {r:?}");
     }
 }

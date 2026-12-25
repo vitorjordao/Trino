@@ -242,8 +242,8 @@ shipping a 3D game first**, then by cost:
   MSAA (a resolve per target) or the shadow map (a map per target view).
 - **Dynamic meshes, cheaper GPU stream** (S, ADR 0042). The GPU path's stream is three
   vertices per triangle (flat shading reads a face normal per vertex); a 64 × 64 sheet
-  uploads 1.4 MB a frame. An indexed stream for Gouraud draws, or writing straight into the
-  queue's staging memory (`write_buffer_with`), would cut the 0.5 ms call.
+  uploads 1.4 MB a frame. An indexed stream for Gouraud draws would cut it further (it is
+  written straight into the queue's upload memory since ADR 0042 §5).
 
 10. **Editor UI test coverage** (incremental). The kittest harness exists
     (`crates/editor/src/ui_tests.rs`). Grow it alongside panel changes:
@@ -342,6 +342,13 @@ shipping a 3D game first**, then by cost:
   time) and bless `tests/perf/` on purpose. Host benches stay as regression guards only.
 
 ---
+
+## Done — dynamic meshes written straight to the GPU's upload memory (2026-12-25, branch `perf/direct-dynamic-mesh`, ADR 0042 §5)
+
+| What | Where it is checked |
+|---|---|
+| On the GPU path `draw_mesh` decides the draw from a layout without vertices (`MeshLayout::without_vertices`) and writes the stream from the game's vertices (`GpuTnl::write_dynamic`); the TMDL blob is made only for a CPU T&L job or a planar shadow | `crates/core/tests/dynamic_mesh.rs::a_layout_without_vertices_decides_like_the_blob`; `crates/platform-pc/tests/dynamic_mesh.rs`: the baked model's frame byte for byte on both paths, its shadow on the map and the planar tiers, a slot that changes paths between frames |
+| The measure: `cargo test --release -p trino-platform-pc --test dynamic_mesh_bench -- --ignored --nocapture` | ADR 0042 › Consequences |
 
 ## Done — blending in linear light on the PC and the Web (2026-12-24, branch `feat/linear-blending`, GitHub #238, ADR 0068)
 

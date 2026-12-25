@@ -124,13 +124,15 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   grid, `models`/`tris`/`tnl`), and the mutations to try are the ones an override
   can get wrong: a copy dropped, a per-copy field ignored.
 - **A draw call that takes the game's data instead of a model** (dynamic meshes, ADR
-  0042) writes it in the format the model path already reads (`DynamicMesh::write_tmdl`
-  into a renderer-owned slot) and draws that with `draw_model_matrix`: GPU and CPU T&L,
-  translucency, water, light and shadows apply with no T&L change. Give each call of a
-  frame its own slot (the CPU jobs read the blob at the batch flush, the GPU reads its
-  stream at submit), rewrite the GPU copy with the blob or drop it, and prove the call
-  byte for byte against a baked model with the same vertices on both PC paths
-  (`crates/platform-pc/tests/dynamic_mesh.rs`), with a mutation that skips the GPU rewrite.
+  0042) goes through `draw_model_matrix` from a renderer-owned slot: GPU and CPU T&L,
+  translucency, water, light and shadows apply with no T&L change. The decision needs only
+  a layout (`MeshLayout::without_vertices`); the vertices then go straight to whoever reads
+  them (`GpuTnl::write_dynamic`), and the model format (`DynamicMesh::write_tmdl`) is
+  written only for a reader that runs after the call: a CPU job at the batch flush, a
+  planar shadow (ADR 0042 §5). Give each call of a frame its own slot, and prove the call
+  byte for byte against a baked model with the same vertices on both PC paths, its shadow
+  on every tier included (`crates/platform-pc/tests/dynamic_mesh.rs`), with a mutation
+  that skips the GPU rewrite.
 - **A utility that builds a dynamic mesh from game data is core-only** (ribbons, ADR 0058):
   a writer over the game's slices, one `&dyn Strand` entry so the geometry code exists once,
   the worst case checked against the slices and `Caps::max_dynamic_vertices` before writing

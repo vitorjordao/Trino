@@ -359,3 +359,37 @@ fn the_caps_name_the_targets_that_draw_them() {
         assert_eq!(c.max_dynamic_vertices, 0);
     }
 }
+
+/// The layout without vertices decides a draw as the blob's does: counts,
+/// sphere, texture, opacity and depth order, over no bytes at all.
+#[test]
+fn a_layout_without_vertices_decides_like_the_blob() {
+    use trino_core::MeshLayout;
+    use trino_core::render3d::{pc_gpu_mesh_check, pc_sort_depth, pc_translucent};
+    let n = Vec3::new(0.0, 1.0, 0.0);
+    for alpha in [255, 254] {
+        let v = [
+            DynVertex::new(Vec3::new(1.0, 2.0, 3.0), n, Color::WHITE),
+            DynVertex::new(Vec3::new(-1.0, 0.5, 3.0), n, Color::WHITE),
+            DynVertex::new(Vec3::new(1.0, 2.0, 7.0), n, Color::rgba(1, 2, 3, alpha)),
+        ];
+        let plain = DynamicMesh::new(&v, &[0, 1, 2]);
+        for mesh in [plain, plain.textured(SpriteId(9))] {
+            let mut blob = vec![0; mesh.tmdl_len().unwrap()];
+            mesh.write_tmdl(&mut blob).unwrap();
+            let baked = Mesh::from_tmdl(&blob).unwrap();
+            let layout = MeshLayout::without_vertices(&mesh);
+            assert!(!layout.has_vertices() && baked.layout(&blob).has_vertices());
+            let bare = Mesh::from_layout(&[], &layout);
+            let facts = |m: &Mesh| {
+                let p = ModelParams::DEFAULT;
+                let counts = (m.vertex_count, m.index_count, m.joint_count());
+                let looks = (m.opaque_colors(), m.has_uvs(), m.texture_for(&p));
+                let depth = pc_sort_depth(m, &Mat34::IDENTITY, 0.05);
+                (counts, looks, m.bounds(), depth, pc_translucent(m, &p))
+            };
+            assert_eq!(facts(&bare), facts(&baked));
+            assert_eq!(pc_gpu_mesh_check(&bare), pc_gpu_mesh_check(&baked));
+        }
+    }
+}

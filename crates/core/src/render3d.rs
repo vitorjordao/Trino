@@ -360,6 +360,44 @@ impl MeshLayout {
         self.bounds
     }
 
+    /// The layout of a [`crate::DynamicMesh`] nobody wrote as a blob:
+    /// [`Mesh::from_layout`] over no bytes gives a mesh with its counts,
+    /// sphere, texture and opacity, which is all a draw is decided by, and
+    /// **no vertices** (reading one panics). A backend whose hardware
+    /// transforms the mesh reads the game's own vertices instead.
+    pub fn without_vertices(mesh: &crate::DynamicMesh<'_>) -> MeshLayout {
+        let none = Span::of(&[], &[]);
+        MeshLayout {
+            positions: none,
+            normals: none,
+            colors: none,
+            indices: none,
+            vertex_count: mesh.vertices.len(),
+            index_count: mesh.indices.len(),
+            bounds: Some(mesh.bounds()),
+            skeleton: None,
+            uvs: mesh.uvs.then_some(none),
+            texture: mesh.texture.filter(|_| mesh.uvs),
+            blend: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            wide: None,
+            slots: None,
+            submeshes: none,
+            opaque: mesh.vertices.iter().all(|v| v.color.a == 255),
+            // The CPU T&L's facts, for the vertices it would read.
+            unit_normals: false,
+            axis_normals: false,
+            max_edge2: f32::INFINITY,
+            edge_box: Vec3::ZERO,
+        }
+    }
+
+    /// Whether the mesh has vertices to read
+    /// ([`without_vertices`](Self::without_vertices)).
+    pub fn has_vertices(&self) -> bool {
+        self.positions.len != 0 || self.vertex_count == 0
+    }
+
     /// The model's submeshes ([`Mesh::submesh_count`]) without rebuilding
     /// the mesh: 0 for a model without a `SUBM` section.
     #[inline]

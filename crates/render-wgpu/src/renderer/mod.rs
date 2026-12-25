@@ -543,9 +543,10 @@ pub struct PcRenderer {
     /// TMDL blobs with their validated layout (parsed once, at register).
     meshes: HashMap<u32, (Vec<u8>, MeshLayout)>,
     /// [`Renderer::draw_mesh`]'s slots: the `meshes` keys the frame's
-    /// dynamic meshes take (the k-th of a frame takes slot k, its blob and
-    /// GPU stream rewritten in place), and how many this frame used.
-    dyn_keys: Vec<u32>,
+    /// dynamic meshes take (the k-th of a frame takes slot k, its GPU
+    /// stream or its blob rewritten in place) with the memory of a blob not
+    /// in use, and how many this frame used.
+    dyn_slots: Vec<(u32, Vec<u8>)>,
     dyn_used: usize,
     /// Glyph tables (`TFNT`) by font handle; the atlas is the sprite with
     /// the same handle. `Arc` so `draw_text` can lay out while drawing.
@@ -657,6 +658,8 @@ pub struct PcRenderer {
     /// of the 3D), their world triangles, and the map's passes (built on
     /// first use, again over the multisampled depth).
     map_casters: Vec<MapCaster>,
+    /// The mapped dynamic meshes: world positions and indices, back to back.
+    map_own: (Vec<[f32; 3]>, Vec<u16>),
     map_verts: Vec<[f32; 3]>,
     shadow_map: Option<shadow_map::MapPass>,
     shadow_map_ms: Option<shadow_map::MapPass>,
@@ -2917,7 +2920,7 @@ impl PcRenderer {
             no_layers,
             tex_filter,
             meshes: HashMap::new(),
-            dyn_keys: Vec::new(),
+            dyn_slots: Vec::new(),
             dyn_used: 0,
             fonts: HashMap::new(),
             commands: Vec::new(),
@@ -2973,6 +2976,7 @@ impl PcRenderer {
             shadow_pipes: None,
             shadow_pipes_ms: None,
             map_casters: Vec::new(),
+            map_own: Default::default(),
             map_verts: Vec::new(),
             shadow_map: None,
             shadow_map_ms: None,
@@ -3193,44 +3197,78 @@ impl PcRenderer {
         self.gpu.as_ref().map_or(0, |g| g.buffers_created())
     }
 
-    /// Write a checked dynamic mesh into the frame's next slot (its TMDL
-    /// blob in `meshes`, and its GPU stream when the slot is resident
-    /// there) and return the slot's key. Nothing allocates once a slot has
-    /// held a mesh this big.
-    fn write_dynamic(&mut self, mesh: &DynamicMesh<'_>) -> Option<u32> {
+    /// Vertices of this frame's dynamic meshes kept for the shadow map: a
+    /// frame's own, never the ones before it (a leak shows in no picture).
+    pub fn mapped_dynamic_vertices(&self) -> usize {
+        self.map_own.0.len()
+    }
+
+    /// The frame's next dynamic slot and its key.
+    fn dynamic_slot(&mut self) -> (usize, u32) {
         let k = self.dyn_used;
-        if k == self.dyn_keys.len() {
+        if k == self.dyn_slots.len() {
             let key = ModelId::from_path(&format!("trino/dynamic-mesh/{k}")).0;
-            self.dyn_keys.push(key);
+            self.dyn_slots.push((key, Vec::new()));
             self.draw_report.name(key, &format!("dynamic mesh {k}"));
         }
-        let key = self.dyn_keys[k];
-        let len = mesh.tmdl_len()?;
-        let mut blob = self.meshes.remove(&key).map(|(b, _)| b).unwrap_or_default();
+        self.dyn_used += 1;
+        (k, self.dyn_slots[k].0)
+    }
+
+    /// Hold the checked dynamic mesh of slot `k` as a TMDL blob in
+    /// `meshes`, for what reads vertices on the CPU. Nothing allocates once
+    /// a slot has held a mesh this big.
+    fn write_dynamic_blob(&mut self, k: usize, mesh: &DynamicMesh<'_>) -> bool {
+        let Some(len) = mesh.tmdl_len() else {
+            return false;
+        };
+        self.retire_dynamic(k);
+        let (key, spare) = &mut self.dyn_slots[k];
+        let (key, mut blob) = (*key, std::mem::take(spare));
         blob.clear();
         blob.resize(len, 0);
         let layout = mesh
             .write_tmdl(&mut blob)
             .ok()
             .and_then(|_| Mesh::from_tmdl(&blob).ok())
-            .map(|m| m.layout(&blob))?;
-        // The GPU stream follows the blob: rewritten in place where the
-        // GPU path is on (or uploaded at the slot's first GPU draw), else
-        // dropped, so a later GPU draw never finds an old frame's.
-        let active = self.gpu_tnl_active();
-        if let Some(gpu) = &mut self.gpu
-            && gpu.has_mesh(gpu_tnl::mesh_key(key, 0))
-        {
-            if active {
-                let m = Mesh::from_layout(&blob, &layout);
-                gpu.write_mesh(&self.device, &self.queue, gpu_tnl::mesh_key(key, 0), &m);
-            } else {
-                gpu.forget_mesh(key);
-            }
-        }
+            .map(|m| m.layout(&blob));
+        let Some(layout) = layout else {
+            return false;
+        };
         self.meshes.insert(key, (blob, layout));
-        self.dyn_used += 1;
-        Some(key)
+        true
+    }
+
+    /// Take slot `k` out of `meshes`, keeping its blob's memory.
+    fn retire_dynamic(&mut self, k: usize) {
+        let (key, spare) = &mut self.dyn_slots[k];
+        if let Some((blob, _)) = self.meshes.remove(key)
+            && blob.capacity() > 0
+        {
+            *spare = blob;
+        }
+    }
+
+    /// The shadow of a dynamic mesh in slot `key`: on the map its triangles
+    /// are kept here, in the world, as the frame's end reads them.
+    fn cast_dynamic_shadow(
+        &mut self,
+        key: u32,
+        mesh: &DynamicMesh<'_>,
+        matrix: &Mat34,
+        params: &ModelParams,
+    ) {
+        let before = self.map_casters.len();
+        self.cast_shadow(ModelId(key), matrix, params);
+        if let Some(c) = self.map_casters.get_mut(before) {
+            let (point, first) = (self.map_own.0.len(), self.map_own.1.len());
+            self.map_own.0.extend(mesh.vertices.iter().map(|v| {
+                let w = matrix.transform_point(v.position);
+                [w.x, w.y, w.z]
+            }));
+            self.map_own.1.extend_from_slice(mesh.indices);
+            c.own = Some((point, first..self.map_own.1.len()));
+        }
     }
 
     /// Build the GPU T&L path's pipelines and buffers (on first use).
@@ -4275,6 +4313,8 @@ impl PcRenderer {
         self.water_sets.clear();
         self.pending_shadow.clear();
         self.map_casters.clear();
+        self.map_own.0.clear();
+        self.map_own.1.clear();
         self.cpu_jobs.clear();
         self.job_ctxs.clear();
     }
@@ -5868,6 +5908,7 @@ impl PcRenderer {
                     matrix: *matrix,
                     anim: params.anim,
                     sphere,
+                    own: None,
                 });
             }
         }
@@ -5923,6 +5964,12 @@ impl PcRenderer {
             let p = fit.matrix.transform_point(c.sphere.0);
             let k = c.sphere.1 / fit.radius;
             if p.x.abs() > 1.0 + k || p.y.abs() > 1.0 + k {
+                continue;
+            }
+            if let Some((point, indices)) = &c.own {
+                let world = &self.map_own.0[*point..];
+                let corners = self.map_own.1[indices.clone()].iter();
+                verts.extend(corners.map(|&i| world[i as usize]));
                 continue;
             }
             let Some((tmdl, layout)) = self.meshes.get(&c.model) else {
@@ -8240,6 +8287,8 @@ impl Renderer for PcRenderer {
         self.shadow_game = None;
         self.pending_shadow.clear();
         self.map_casters.clear();
+        self.map_own.0.clear();
+        self.map_own.1.clear();
         self.apply_shadow_view();
         self.frame_stats = FrameStats::default();
         self.n64 = N64Split::default();
@@ -8780,6 +8829,7 @@ impl Renderer for PcRenderer {
             self.frame_stats.not_loaded += 1;
             return;
         };
+        let has_vertices = layout.has_vertices();
         let gpu_key = gpu_tnl::mesh_key(model.0, layout.submesh_slot(params.submesh));
         let mesh = Mesh::from_layout(tmdl, layout)
             .with_submesh(params.submesh)
@@ -8924,7 +8974,8 @@ impl Renderer for PcRenderer {
                         self.webgl2,
                     )
                 });
-                if !gpu.has_mesh(gpu_key) {
+                // (A dynamic mesh's stream is `draw_mesh`'s to write.)
+                if has_vertices && !gpu.has_mesh(gpu_key) {
                     gpu.upload_mesh(&self.device, &self.queue, gpu_key, &mesh);
                 }
                 if self.msaa > 1 {
@@ -9149,7 +9200,8 @@ impl Renderer for PcRenderer {
                         self.webgl2,
                     )
                 });
-                if !gpu.has_mesh(gpu_key) {
+                // (A dynamic mesh's stream is `draw_mesh`'s to write.)
+                if has_vertices && !gpu.has_mesh(gpu_key) {
                     gpu.upload_mesh(&self.device, &self.queue, gpu_key, &mesh);
                 }
                 if self.msaa > 1 {
@@ -9316,18 +9368,53 @@ impl Renderer for PcRenderer {
         if mesh.is_empty() {
             return;
         }
-        let Some(key) = self.write_dynamic(mesh) else {
-            self.frame_stats.dynamic_rejected += 1;
-            return;
-        };
+        let (k, key) = self.dynamic_slot();
+        // A draw is decided by the mesh's sphere, opacity and texture. Its
+        // vertices go where they are read: straight to the GPU's stream, or
+        // into a blob for what reads them on the CPU (a planar shadow now,
+        // a CPU T&L job at the batch's flush). With the GPU path off the
+        // blob is a certainty, so it is written once, here.
+        let planar = params.shadow.casts() && self.shadows.tier() == ShadowTier::Planar;
+        if planar || !self.gpu_tnl_active() {
+            if !self.write_dynamic_blob(k, mesh) {
+                self.frame_stats.dynamic_rejected += 1;
+                return;
+            }
+        } else {
+            self.retire_dynamic(k);
+            let layout = MeshLayout::without_vertices(mesh);
+            self.meshes.insert(key, (Vec::new(), layout));
+        }
         self.frame_stats.dynamic_meshes += 1;
+        if params.shadow.casts() {
+            self.cast_dynamic_shadow(key, mesh, matrix, params);
+        }
         // A baked model's draw from here on: every path (GPU or CPU,
-        // translucent, water, lit, shadows) and the stereo recording.
+        // translucent, water, lit) and the stereo recording.
         let params = ModelParams {
             anim: None,
+            shadow: trino_core::shadow::ShadowCast::None,
             ..*params
         };
+        let gpu_draws = self.frame_stats.tnl.pc_gpu_draws;
+        let jobs = self.cpu_jobs.len();
         self.draw_model_matrix(ModelId(key), matrix, Material::VertexLit, &params);
+        if self.frame_stats.tnl.pc_gpu_draws != gpu_draws
+            && let Some(gpu) = &mut self.gpu
+        {
+            let at = gpu_tnl::mesh_key(key, 0);
+            gpu.write_dynamic(&self.device, &self.queue, at, mesh);
+        }
+        let whole = (self.meshes.get(&key)).is_some_and(|(_, l)| l.has_vertices());
+        if self.cpu_jobs.len() != jobs {
+            if !whole && !self.write_dynamic_blob(k, mesh) {
+                self.cpu_jobs.truncate(jobs);
+            }
+        } else if !whole {
+            // Nothing reads the slot again: no mesh without vertices stays
+            // where another call could find it.
+            self.retire_dynamic(k);
+        }
     }
 
     fn draw_model_instances_with(
@@ -9991,6 +10078,8 @@ struct MapCaster {
     anim: Option<trino_core::AnimRef>,
     /// Its bounding sphere, world.
     sphere: (trino_core::Vec3, f32),
+    /// A dynamic mesh's: its first vertex and its indices in `map_own`.
+    own: Option<(usize, std::ops::Range<usize>)>,
 }
 
 /// A blank triangle (scratch arrays).

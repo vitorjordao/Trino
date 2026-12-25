@@ -182,6 +182,10 @@ zones need `TIMESTAMP_QUERY`: none on WebGL2.
   `cargo test -p trino-render-wgpu webgl2_shaders_translate_to_glsl_es_300`.
 - **WebGL2 can't copy depth** (`copy_texture_to_texture` → `GL_INVALID_FRAMEBUFFER_
   OPERATION`): `renderer/depth_blit.rs` draws it.
+- **WebGL2 texture arrays:** wgpu's GL backend makes a square texture with a multiple of six layers a
+  cube and one with a single layer a plain texture; an array view of either reads 0, silently
+  (`lamp_map::array_layers` asks for one more). `WGPU_BACKEND=gl cargo test -p trino-platform-pc
+  --test lamp_shadows` draws a headless test on that backend natively, without a browser.
 - **No MSAA on WebGL2** (no `sampler2DMS` to read the multisampled depth): `set_msaa` keeps
   one sample there; the goldens are single-sampled anyway.
 - **No synchronous read-back in a browser:** `read_pixel` is `None` (probes `skipped`);

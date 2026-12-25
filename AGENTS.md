@@ -3174,6 +3174,10 @@ cargo test --workspace
   source so the MSAA and `depth_as_float` rewrites leave it alone.
 - **WebGL2 can't copy a depth texture** (`glCopyTexSubImage2D` on a depth attachment: "Depth
   stencil texture in color attachment"); draw it over (`renderer/depth_blit.rs`).
+- **On WebGL2 a square texture with 6 or 12 layers is a cube, and one with 1 layer is plain**
+  (ADR 0084): wgpu's GL backend guesses the kind from the size, and a `D2Array` view of either reads 0,
+  with no error. Ask for a layer more (`lamp_map::array_layers`). A shadow's probe needs a lit
+  frame: a map that always reads 0 passes every "it is dark here".
 - **`std::time::Instant` panics on wasm32-unknown-unknown.** Shared code uses
   `web_time::Instant` (std's own type on native).
 - **No browser reads the GPU back synchronously.** WebGPU maps buffers between frames, WebGL2's

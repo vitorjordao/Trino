@@ -2282,6 +2282,8 @@ impl PcRenderer {
     ) -> Result<Self, RendererError> {
         let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
         desc.flags = headless_flags();
+        // `WGPU_BACKEND=gl`: a test on the backend WebGL2 has.
+        desc.backends = desc.backends.with_env();
         let instance = wgpu::Instance::new(desc);
         Self::init(instance, None, profile, options).await
     }

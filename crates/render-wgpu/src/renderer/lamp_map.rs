@@ -54,15 +54,25 @@ pub(super) struct Caster {
     pub source: usize,
 }
 
-/// The layer view a frame without a map binds: one texel it never reads.
-/// (Two layers: GL makes a one-layer array a plain texture.)
+/// Layers to ask for so that wgpu's GL backend makes an array of `layers`.
+/// It tells a texture's kind from its size: one layer is a plain texture and
+/// a square one with a multiple of six is a cube, and an array view of either
+/// reads 0 in the shader, a shadow over everything.
+fn array_layers(layers: u32, gl: bool) -> u32 {
+    let other_kind = layers == 1 || layers.is_multiple_of(6);
+    layers + (gl && other_kind) as u32
+}
+
+/// A depth array of `layers` square faces (a frame without a map binds one
+/// of a texel it never reads).
 pub(super) fn array(device: &wgpu::Device, size: u32, layers: u32) -> wgpu::Texture {
+    let gl = device.adapter_info().backend == wgpu::Backend::Gl;
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("trino-lamp-maps"),
         size: wgpu::Extent3d {
             width: size,
             height: size,
-            depth_or_array_layers: layers,
+            depth_or_array_layers: array_layers(layers, gl),
         },
         mip_level_count: 1,
         sample_count: 1,
@@ -339,4 +349,22 @@ fn face_uniform(map: &LampMap, matrix: &Mat34) -> [f32; FACE_BYTES as usize / 4]
     }
     (out[12], out[13]) = (map.near, map.far / (map.far - map.near));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rule `wgpu-hal`'s GL backend guesses a texture's kind by, for
+    /// every count of lamps and the empty array.
+    #[test]
+    fn gl_never_takes_the_lamp_maps_for_a_cube() {
+        for layers in (1..=MAX_SHADOWED_LIGHTS).map(|l| (l * MAX_FACES) as u32) {
+            let gl = array_layers(layers, true);
+            assert!(gl >= layers && gl > 1 && !gl.is_multiple_of(6), "{gl}");
+            assert_eq!(array_layers(layers, false), layers);
+        }
+        assert_eq!(array_layers(2, true), 2);
+        assert_eq!(array_layers(1, true), 2);
+    }
 }

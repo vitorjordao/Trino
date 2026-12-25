@@ -46,6 +46,10 @@ A cube map would hide the seams, but its compare has no offsets, so a soft edge 
 directions of its own. Instead each face is a little wider than its share (12 texels a side):
 whatever a pixel reads stays on the face the pixel is on.
 
+On WebGL2 the array has one layer to spare. wgpu's GL backend guesses a texture's kind from its size,
+and takes a square one with a multiple of six layers for a cube: read as an array it gives 0, a shadow
+over all the lamp lights. The browsers' `lamp shadow` step found it, by the frame where nothing blocks.
+
 ### 3. A point steps off its surface by what the filter needs
 
 A flat surface must not shadow itself. The farthest texel the filter reads is `R` texels away

@@ -340,6 +340,11 @@ ares, Azahar and the browsers.
   folded clips, or another pose).
 - **A backend's new draw path must build its mesh with `with_poses`**, or it
   draws the folded `AnimRef` silently (`Renderer::pose_joints` tells).
+- **A pose from code** (`Renderer::push_joint_pose`, ADR 0078) takes where each joint *is* in
+  model space, not the skinning matrix: palette matrices need `· bind` first. Same one-frame
+  life as `push_pose`; PC and Web only, `None` elsewhere: keep a clip for the consoles. A test
+  of it needs a pose no clip has and a CPU-skinned reference: poses taken from `pose_joints`
+  can't tell a wrong inverse bind from a right one drawn twice.
 - **Code is RAM on the base N64:** #112's first build was +33 KB of text and the
   base console ran out at the micro scenes. `optimize(size)` on every new
   console function (closures don't inherit it: make them `fn`s), and look for

@@ -591,6 +591,13 @@ since #122.
   the PC's console profiles (counted in `FrameStats::dynamic_rejected`). Tests:
   `crates/core/tests/dynamic_mesh.rs`, `crates/platform-pc/tests/dynamic_mesh.rs`
   (byte for byte the baked model's frame on both paths), the `dynamic mesh` step.
+- **Poses from code (2026-12-25, ADR 0078, issue #179 item 2):** `params.anim =
+  r.push_joint_pose(model, &joints, bounds)` draws a skinned model in the pose the game gives,
+  one model-space matrix per joint (what `pose_joints` returns; the engine applies the inverse
+  bind), in any draw of that model. PC native and Web; `None` on the consoles, the PC's console
+  profiles and bad data (count, NaN, no skeleton). Cleared at `begin_frame`. `bounds` is a
+  model-space box, else worked out from the joints. `renderer/joints.rs`; the slot is
+  `AnimRef::pose` from `AnimRef::JOINTS` up. Tests: `crates/platform-pc/tests/joint_poses.rs`.
 - **Gameplay state and entities (2026-12-08, ADR 0049, `docs/ENTITIES.md`, skill
   `gameplay-state`):** no dynamic ECS, by decision. A game's state is plain data it owns:
   one struct with fixed arrays, `EntityStore<N>` for scene objects, columns by hand for
@@ -2341,6 +2348,9 @@ cargo test --workspace
 - **A mesh laid out by `MeshLayout::without_vertices` has none to read** (ADR 0042 §5). A new
   reader of a draw's vertices on the CPU (a shadow, a decal, a pick) must take them from the
   `DynamicMesh` inside `draw_mesh`, or have the blob written there first; it panics otherwise.
+- **A place that builds a mesh to pose attaches both tables** (ADR 0078): `with_poses` +
+  `with_pose_cache`, then `self.joint_poses.pose(mesh, model, anim)` (after `with_submesh`), or
+  that path draws the bind pose of a model posed from code.
 - **A host request kept in one `Option` slot loses the second request of a frame.** The
   PC's input requests were one slot, so `rebind_key` then `reset_bindings` in the same
   update kept only the reset (ADR 0045). Requests a game can make several of per frame

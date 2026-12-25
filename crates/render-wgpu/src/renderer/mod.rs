@@ -19,6 +19,7 @@ mod draw_report;
 mod gpu_timer;
 mod gpu_tnl;
 mod gpu_zones;
+mod joints;
 mod layers;
 mod lights;
 mod linear;
@@ -658,6 +659,8 @@ pub struct PcRenderer {
     /// of the 3D), their world triangles, and the map's passes (built on
     /// first use, again over the multisampled depth).
     map_casters: Vec<MapCaster>,
+    /// The poses the game gave as matrices this frame.
+    joint_poses: joints::JointPoses,
     /// The mapped dynamic meshes: world positions and indices, back to back.
     map_own: (Vec<[f32; 3]>, Vec<u16>),
     map_verts: Vec<[f32; 3]>,
@@ -2977,6 +2980,7 @@ impl PcRenderer {
             shadow_pipes_ms: None,
             map_casters: Vec::new(),
             map_own: Default::default(),
+            joint_poses: Default::default(),
             map_verts: Vec::new(),
             shadow_map: None,
             shadow_map_ms: None,
@@ -3073,7 +3077,10 @@ impl PcRenderer {
     /// Fill the pose cache for a layered draw (issue #136) on the serial
     /// path, before any mesh reads it (shadows, batches, CPU workers).
     fn prepare_pose(&mut self, model: ModelId, params: &ModelParams) {
-        if params.anim.is_none_or(|a| a.pose == 0) {
+        if params
+            .anim
+            .is_none_or(|a| a.pose == 0 || a.pose >= trino_core::AnimRef::JOINTS)
+        {
             return;
         }
         if let Some((tmdl, layout)) = self.meshes.get(&model.0) {
@@ -3139,6 +3146,7 @@ impl PcRenderer {
         } else if let Some(gpu) = &mut self.gpu {
             gpu.forget_mesh(id.0);
         }
+        self.joint_poses.forget(id.0);
         self.meshes.insert(id.0, (tmdl, layout));
         self.pose_cache.clear();
     }
@@ -5081,6 +5089,7 @@ impl PcRenderer {
             gpu.forget_mesh(id.0);
         }
         self.pose_cache.clear();
+        self.joint_poses.forget(id.0);
         self.meshes.remove(&id.0).map_or(0, |(b, _)| b.len())
     }
 
@@ -5479,8 +5488,11 @@ impl PcRenderer {
             &self.caps,
             &self.meshes,
             &self.job_ctxs,
-            &self.poses,
-            self.pose_cache.entries(),
+            joints::Poses {
+                layered: &self.poses,
+                cache: self.pose_cache.entries(),
+                joints: &self.joint_poses,
+            },
             &jobs,
             &mut self.workers,
             self.tnl_threads,
@@ -5842,6 +5854,7 @@ impl PcRenderer {
         let mesh = Mesh::from_layout(tmdl, layout)
             .with_poses(&self.poses)
             .with_pose_cache(self.pose_cache.entries());
+        let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
         let sphere = sh::caster_sphere(mesh.bounds(), matrix);
         match plan {
             ShadowPlan::None => {}
@@ -5972,6 +5985,7 @@ impl PcRenderer {
             let mesh = Mesh::from_layout(tmdl, layout)
                 .with_poses(&self.poses)
                 .with_pose_cache(self.pose_cache.entries());
+            let mesh = self.joint_poses.pose(mesh, c.model, c.anim);
             let n = mesh.pose(c.anim, &mut joints);
             verts.extend((0..mesh.index_count).map(|k| {
                 let i = mesh.index(k) as usize;
@@ -7804,6 +7818,7 @@ impl PcRenderer {
             return false;
         };
         let mesh = Mesh::from_layout(tmdl, layout).with_submesh(params.submesh);
+        let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
         let waves = liquid_of(&self.liquids, params.layers.0)
             .filter(|_| mesh.joint_count() == 0)
             .map_or(trino_core::water::WaveSet::FLAT, |l| {
@@ -7836,6 +7851,7 @@ impl PcRenderer {
             .with_submesh(params.submesh)
             .with_poses(&self.poses)
             .with_pose_cache(self.pose_cache.entries());
+        let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
         let n = accepted.len() as u32;
         self.draw_report
             .gpu(model.0, n, (mesh.index_count / 3) as u32);
@@ -8265,6 +8281,7 @@ impl Renderer for PcRenderer {
             t.begin_frame();
         }
         self.poses.clear();
+        self.joint_poses.begin_frame();
         self.pose_cache.begin_frame();
         self.wetness = 0.0;
         self.ao = None;
@@ -8593,20 +8610,42 @@ impl Renderer for PcRenderer {
     }
 
     fn push_pose(&mut self, pose: &trino_core::anim::AnimPose) -> trino_core::AnimRef {
-        let (a, entry) = pose.table_entry(self.caps.anim_layers, self.poses.len());
+        // (The slots from `AnimRef::JOINTS` up name the other table's.)
+        let len = match self.poses.len() {
+            n if n + 1 < trino_core::AnimRef::JOINTS as usize => n,
+            _ => usize::MAX,
+        };
+        let (a, entry) = pose.table_entry(self.caps.anim_layers, len);
         if let Some(e) = entry {
             self.poses.push(e);
         }
         a
     }
 
+    fn push_joint_pose(
+        &mut self,
+        model: ModelId,
+        joints: &[Mat34],
+        bounds: Option<(trino_core::Vec3, trino_core::Vec3)>,
+    ) -> Option<trino_core::AnimRef> {
+        // The console profiles take none, as their consoles.
+        if !self.profile.is_native() {
+            return None;
+        }
+        let (tmdl, layout) = self.meshes.get(&model.0)?;
+        let mesh = Mesh::from_layout(tmdl, layout);
+        self.joint_poses.push(model.0, &mesh, joints, bounds)
+    }
+
     fn pose_joints(&self, model: ModelId, anim: &trino_core::AnimRef, out: &mut [Mat34]) -> usize {
         let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
             return 0;
         };
-        Mesh::from_layout(tmdl, layout)
+        let mesh = Mesh::from_layout(tmdl, layout)
             .with_poses(&self.poses)
-            .with_pose_cache(self.pose_cache.entries())
+            .with_pose_cache(self.pose_cache.entries());
+        self.joint_poses
+            .pose(mesh, model.0, Some(*anim))
             .pose_world(Some(*anim), out)
     }
 
@@ -8829,6 +8868,7 @@ impl Renderer for PcRenderer {
             .with_submesh(params.submesh)
             .with_poses(&self.poses)
             .with_pose_cache(self.pose_cache.entries());
+        let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
         if params.submesh != 0 && mesh.index_count == 0 {
             // A submesh the model does not have: nothing to draw.
             return;
@@ -9484,6 +9524,7 @@ impl Renderer for PcRenderer {
                 .with_submesh(params.submesh)
                 .with_poses(&self.poses)
                 .with_pose_cache(self.pose_cache.entries());
+            let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
             if params.submesh != 0 && mesh.index_count == 0 {
                 return; // a submesh the model does not have
             }

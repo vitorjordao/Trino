@@ -321,6 +321,10 @@ struct Skeleton<'a> {
     /// The renderer's [`PoseCache`] entries ([`Mesh::with_pose_cache`]):
     /// inertial offsets and additive references kept across frames.
     cache: &'a [PoseCacheEntry],
+    /// The pose the game gave as matrices ([`Mesh::with_joints`]), which
+    /// wins over any clip. Not in a console build.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    given: Option<&'a [Mat34]>,
 }
 
 /// Where each part of a validated TMDL blob lives (byte spans), so a
@@ -912,6 +916,8 @@ impl<'a> Mesh<'a> {
                 ik: k.ik,
                 poses: &[],
                 cache: &[],
+                #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                given: None,
             }),
             uvs: l.uvs.map(|u| u.get(blob).as_chunks().0),
             texture: l.texture,
@@ -1143,6 +1149,8 @@ impl<'a> Mesh<'a> {
             ik: crate::anim::ik::Chains::default(),
             poses: &[],
             cache: &[],
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            given: None,
         })
     }
 
@@ -1338,6 +1346,61 @@ impl<'a> Mesh<'a> {
         self
     }
 
+    /// This mesh posed by `joints`, one model-space matrix per joint (what
+    /// [`pose_world`](Self::pose_world) then answers, whatever `anim`), with
+    /// `sphere` as its bounds: the baked ones are another pose's. The mesh as
+    /// it was without a skeleton, or when the counts differ. Call it after
+    /// [`with_submesh`](Self::with_submesh), whose bounds it replaces.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn with_joints(mut self, joints: &'a [Mat34], sphere: (Vec3, f32)) -> Mesh<'a> {
+        if let Some(s) = &mut self.skeleton
+            && s.joint_count == joints.len()
+        {
+            s.given = Some(joints);
+            self.bounds = Some(sphere);
+        }
+        self
+    }
+
+    /// Per joint, the box of the vertices it moves (with any weight), in the
+    /// joint's own space at the bind pose; `None` for a joint that moves
+    /// none. [`posed_sphere`] of it bounds the mesh in any pose. Walks every
+    /// vertex: once per model.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn joint_reach(&self, out: &mut [Option<(Vec3, Vec3)>]) -> usize {
+        let Some(skel) = self.skeleton else {
+            return 0;
+        };
+        let n = skel.joint_count.min(out.len());
+        out[..n].fill(None);
+        for i in 0..self.vertex_count {
+            let p = self.position(i);
+            for (j, w) in self.influences(i) {
+                if w == 0.0 || j >= n {
+                    continue;
+                }
+                let q = Self::inverse_bind(&skel, j).transform_point(p);
+                let (lo, hi) = out[j].unwrap_or((q, q));
+                out[j] = Some((
+                    Vec3::new(lo.x.min(q.x), lo.y.min(q.y), lo.z.min(q.z)),
+                    Vec3::new(hi.x.max(q.x), hi.y.max(q.y), hi.z.max(q.z)),
+                ));
+            }
+        }
+        n
+    }
+
+    /// Joint `j`'s inverse bind matrix, as baked.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    fn inverse_bind(skel: &Skeleton, j: usize) -> Mat34 {
+        let at = j * JOINT_BYTES + 4;
+        let mut inv = Mat34::IDENTITY;
+        for (k, cell) in inv.m.as_flattened_mut().iter_mut().enumerate() {
+            *cell = rd_f32(skel.joints, at + k * 4);
+        }
+        inv
+    }
+
     /// The layered pose an `AnimRef` points at in this mesh's table.
     #[inline]
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
@@ -1448,6 +1511,11 @@ impl<'a> Mesh<'a> {
             out.len(),
             skel.joint_count
         );
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if let Some(given) = skel.given {
+            out[..given.len()].copy_from_slice(given);
+            return given.len();
+        }
         if let Some(p) = self.layered(anim) {
             return Self::pose_world_layered(&skel, p, out);
         }
@@ -2040,6 +2108,42 @@ impl<'a> Mesh<'a> {
     fn joint_of_first(&self, j: usize) -> Option<usize> {
         (0..self.vertex_count).find(|&i| self.joint_of(i) == j)
     }
+}
+
+/// A sphere around a skinned mesh in the pose `joints` (one model-space
+/// matrix per joint), from its [`Mesh::joint_reach`]: a skinned vertex lies
+/// between where its joints would put it, so around the joints' moved boxes
+/// it is never outside. `None` when no joint moves a vertex.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn posed_sphere(reach: &[Option<(Vec3, Vec3)>], joints: &[Mat34]) -> Option<(Vec3, f32)> {
+    let mut all: Option<(Vec3, Vec3)> = None;
+    for (m, b) in joints.iter().zip(reach) {
+        let Some((lo, hi)) = *b else { continue };
+        let (c, h) = (m.transform_point((lo + hi) * 0.5), (hi - lo) * 0.5);
+        let half = |r: usize| {
+            let [x, y, z, _] = m.m[r];
+            x.abs() * h.x + y.abs() * h.y + z.abs() * h.z
+        };
+        let h = Vec3::new(half(0), half(1), half(2));
+        let (lo, hi) = all.unwrap_or((c - h, c + h));
+        let (a, b) = (c - h, c + h);
+        all = Some((
+            Vec3::new(lo.x.min(a.x), lo.y.min(a.y), lo.z.min(a.z)),
+            Vec3::new(hi.x.max(b.x), hi.y.max(b.y), hi.z.max(b.z)),
+        ));
+    }
+    all.map(|(lo, hi)| box_sphere(lo, hi))
+}
+
+/// The sphere around a box, a hair over (the T&L culls one that only
+/// touches the view).
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn box_sphere(lo: Vec3, hi: Vec3) -> (Vec3, f32) {
+    let h = (hi - lo) * 0.5;
+    (
+        (lo + hi) * 0.5,
+        crate::math3d::sqrt(h.dot(h)) * 1.001 + 1e-4,
+    )
 }
 
 /// A point under four weighted joints: the sum of each joint's matrix on

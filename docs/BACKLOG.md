@@ -230,6 +230,10 @@ shipping a 3D game first**, then by cost:
   blob that lives until the batch is drawn (the RSP and the 3DS GPU path read meshes after
   the call), a vertex cap per tier, the `dynamic mesh` self-test step probing on ares and
   Azahar, and the N64's I-cache, code-size and heap checks.
+- **The rest of code-made poses** (M, #179, ADR 0078). `Renderer::push_joint_pose` gives a
+  whole pose on the PC and the Web. Left: per-joint overrides after a clip or a graph (#179
+  item 1), two-bone IK to a world target (item 3), and the rigid path on the consoles. The
+  outline (`access::draw_outlined`) takes no pose at all, a clip's neither.
 - **Render targets on the consoles** (M, ADR 0046 §5). `Renderer::begin_target` draws on
   the PC and the Web; the N64 and the 3DS take the trait's default (refused) and
   `Caps::max_target_texels` is 0 there. The N64: `rdpq_attach` to an RDRAM surface that
@@ -342,6 +346,14 @@ shipping a 3D game first**, then by cost:
   time) and bless `tests/perf/` on purpose. Host benches stay as regression guards only.
 
 ---
+
+## Done — poses the game gives as joint matrices (2026-12-25, branch `feat/draw-model-joints`, GitHub #179 item 2, ADR 0078)
+
+| What | Where it is checked |
+|---|---|
+| `Renderer::push_joint_pose(model, &[Mat34], bounds) -> Option<AnimRef>` on the PC and the Web: up to 128 joints and four weights, by submesh, instanced, with the sun's shadow, linear light, layers and markers; `None` on the consoles | `crates/platform-pc/tests/joint_poses.rs`: the clip's picture byte for byte on both T&L paths; a made-up pose against the same skin moved on the CPU, shadow included; ten joints against ten loose parts; refusals |
+| The cull follows the pose (`Mesh::joint_reach`, `posed_sphere`, or the caller's box) | `crates/core/tests/wide_skeleton.rs`, `the_cull_follows_the_pose` |
+| 20 characters of 3 000 vertices: CPU skin + `draw_mesh` against the joints | ADR 0078 › Cost (`skinned_crowd_cost`) |
 
 ## Done — dynamic meshes written straight to the GPU's upload memory (2026-12-25, branch `perf/direct-dynamic-mesh`, ADR 0042 §5)
 

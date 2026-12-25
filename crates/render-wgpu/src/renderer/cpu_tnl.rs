@@ -13,8 +13,6 @@
 
 use std::collections::HashMap;
 
-use trino_core::anim::AnimPose;
-use trino_core::render3d::PoseCacheEntry;
 use trino_core::render3d::{
     MeshLayout, ScreenTri, SurfaceScratch, TnlContext, TnlScratch, TnlStats, tessellate_surface,
     tessellate_with,
@@ -24,6 +22,7 @@ use trino_core::{
 };
 
 use super::batch::TexKey;
+use super::joints::Poses;
 use super::{LinearTri, NO_SURFACE, SurfTri};
 
 /// Below this many source triangles in a batch, one thread does it all
@@ -133,8 +132,7 @@ pub fn run(
     caps: &Caps,
     meshes: &HashMap<u32, (Vec<u8>, MeshLayout)>,
     ctxs: &[TnlContext],
-    poses: &[AnimPose],
-    cache: &[PoseCacheEntry],
+    poses: Poses<'_>,
     jobs: &[CpuJob],
     pool: &mut Vec<Scratch>,
     threads: usize,
@@ -149,15 +147,7 @@ pub fn run(
         pool.push(Scratch::new());
     }
     if workers == 1 {
-        return vec![run_chunk(
-            caps,
-            meshes,
-            ctxs,
-            poses,
-            cache,
-            jobs,
-            &mut pool[0],
-        )];
+        return vec![run_chunk(caps, meshes, ctxs, poses, jobs, &mut pool[0])];
     }
     let chunks = split(jobs, workers, total);
     std::thread::scope(|s| {
@@ -172,7 +162,7 @@ pub fn run(
                     let _lane =
                         trace::bind_thread(trace::track::on(trace::track::WORKER, i as u8 + 1));
                     trino_core::zone!("tnl chunk");
-                    run_chunk(caps, meshes, ctxs, poses, cache, part, scratch)
+                    run_chunk(caps, meshes, ctxs, poses, part, scratch)
                 })
             })
             .collect();
@@ -207,8 +197,7 @@ fn run_chunk(
     caps: &Caps,
     meshes: &HashMap<u32, (Vec<u8>, MeshLayout)>,
     ctxs: &[TnlContext],
-    poses: &[AnimPose],
-    cache: &[PoseCacheEntry],
+    poses: Poses<'_>,
     jobs: &[CpuJob],
     scratch: &mut Scratch,
 ) -> ChunkOut {
@@ -216,7 +205,7 @@ fn run_chunk(
     for job in jobs {
         let before = out.tris.len();
         let t0 = web_time::Instant::now();
-        let stats = run_job(meshes, ctxs, poses, cache, job, scratch, &mut out);
+        let stats = run_job(meshes, ctxs, poses, job, scratch, &mut out);
         if !matches!(job.kind, JobKind::Ready(_)) {
             surface::place(caps, &job.params, job.offset, &mut out.tris[before..]);
         }
@@ -275,8 +264,7 @@ fn lifted<'a>(
 fn run_job(
     meshes: &HashMap<u32, (Vec<u8>, MeshLayout)>,
     ctxs: &[TnlContext],
-    poses: &[AnimPose],
-    cache: &[PoseCacheEntry],
+    poses: Poses<'_>,
     job: &CpuJob,
     scratch: &mut Scratch,
     out: &mut ChunkOut,
@@ -289,10 +277,8 @@ fn run_job(
     let Some((blob, layout)) = meshes.get(&job.model) else {
         return TnlStats::default();
     };
-    let mesh = Mesh::from_layout(blob, layout)
-        .with_submesh(job.params.submesh)
-        .with_poses(poses)
-        .with_pose_cache(cache);
+    let mesh = Mesh::from_layout(blob, layout).with_submesh(job.params.submesh);
+    let mesh = poses.attach(mesh, job.model, job.params.anim);
     let mesh = match &job.swell {
         Some(waves) => lifted(mesh, &job.matrix, waves, job.whole, &mut scratch.lifted),
         None => mesh,
@@ -620,43 +606,22 @@ mod tests {
             }
             (tris, per_job)
         };
+        let none = crate::renderer::joints::JointPoses::default();
+        let poses = Poses {
+            layered: &[],
+            cache: &[],
+            joints: &none,
+        };
         let mut pool = Vec::new();
-        let serial = flat(run(
-            &Caps::PC,
-            &meshes,
-            &ctxs,
-            &[],
-            &[],
-            &jobs,
-            &mut pool,
-            1,
-        ));
+        let serial = flat(run(&Caps::PC, &meshes, &ctxs, poses, &jobs, &mut pool, 1));
         assert!(serial.0.len() > 10_000, "a real workload");
         for threads in [2, 3, 8, 64] {
-            let chunks = run(
-                &Caps::PC,
-                &meshes,
-                &ctxs,
-                &[],
-                &[],
-                &jobs,
-                &mut pool,
-                threads,
-            );
+            let chunks = run(&Caps::PC, &meshes, &ctxs, poses, &jobs, &mut pool, threads);
             assert_eq!(chunks.len(), threads.min(jobs.len()), "{threads} workers");
             assert_eq!(flat(chunks), serial, "{threads} workers");
         }
         // A small batch stays on one thread.
-        let small = run(
-            &Caps::PC,
-            &meshes,
-            &ctxs,
-            &[],
-            &[],
-            &jobs[..1],
-            &mut pool,
-            8,
-        );
+        let small = run(&Caps::PC, &meshes, &ctxs, poses, &jobs[..1], &mut pool, 8);
         assert_eq!(small.len(), 1);
     }
 

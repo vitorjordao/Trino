@@ -5,19 +5,24 @@
 //! inverse transpose, in f64. The console profiles keep their console's.
 //! GPU-gated like the goldens.
 
+use trino_asset_pipeline::SkinBudget;
 use trino_asset_pipeline::primitive::{Pivot, Primitive, Shape};
+use trino_asset_pipeline::rig::{Binding, chain};
+use trino_core::lit::LinearLight;
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT, Mesh};
 use trino_core::{
-    AnimRef, Blend, Caps, ClipId, Color, DynVertex, DynamicMesh, Instance, LinearLight, LocalLight,
-    Mat34, Material, ModelId, ModelParams, Renderer, Shading, ShadowCast, ShadowPlane,
-    ShadowSettings, ShadowTier, Vec3,
+    AnimRef, Blend, Caps, ClipId, Color, DynVertex, DynamicMesh, Instance, LocalLight, Mat34,
+    Material, ModelId, ModelParams, Renderer, Shading, ShadowCast, ShadowPlane, ShadowSettings,
+    ShadowTier, Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
 const BALL: ModelId = ModelId(1);
 const WEDGE: ModelId = ModelId(2);
 const ROBOT: ModelId = ModelId(3);
-const STRIP: ModelId = ModelId(4);
+/// Columns that bend: two weights per vertex, and four over 40 joints.
+const BENT2: ModelId = ModelId(4);
+const BENT4: ModelId = ModelId(7);
 const FLOOR: ModelId = ModelId(5);
 const CUP: ModelId = ModelId(6);
 /// Where [`baked`] meshes go.
@@ -45,9 +50,14 @@ fn prim(shape: Shape, color: [u8; 4], segments: u32) -> Vec<u8> {
     p.build().encode().unwrap()
 }
 
-fn bake_file(file: &str, smooth: bool) -> Vec<u8> {
+fn column(joints: usize, binding: Binding) -> Vec<u8> {
+    let mut data = chain(joints, 60, 12, 1.4, binding, 20);
+    data.budget = Some(SkinBudget::WIDE);
+    data.encode().unwrap()
+}
+
+fn bake_file(file: &str) -> Vec<u8> {
     let opts = trino_asset_pipeline::model::ModelOptions {
-        smooth,
         anim_fps: 20.0,
         ..Default::default()
     };
@@ -103,8 +113,9 @@ fn upload(r: &mut PcRenderer) -> Vec<(ModelId, Vec<u8>)> {
                 1,
             ),
         ),
-        (ROBOT, bake_file("models/showcase/robot.glb", false)),
-        (STRIP, bake_file("models/proxies/selftest-strip.gltf", true)),
+        (ROBOT, bake_file("models/showcase/robot.glb")),
+        (BENT2, column(12, Binding::Two)),
+        (BENT4, column(40, Binding::Four)),
         (
             FLOOR,
             prim(
@@ -195,9 +206,16 @@ fn scaled(s: [f32; 3], turn: Vec3) -> Mat34 {
 /// three, all of it at once, and sheared.
 fn matrices() -> Vec<(&'static str, Mat34)> {
     let turn = Vec3::new(0.3, 0.7, -0.2);
+    // (Mirrored on three axes a cup looks away: half a turn more.)
+    let half = turn + Vec3::new(0.0, std::f32::consts::PI, 0.0);
     let mut shear = scaled([1.0, 1.0, 1.0], turn);
     for row in &mut shear.m {
         row[1] += 0.8 * row[0];
+    }
+    // Leaning too, but with axes of one length.
+    let mut lean = scaled([1.0, 1.0, 1.0], turn);
+    for row in &mut lean.m {
+        row[1] = 0.8 * row[1] + 0.6 * row[0];
     }
     vec![
         ("tall", scaled([1.0, 3.0, 1.0], Vec3::ZERO)),
@@ -205,10 +223,11 @@ fn matrices() -> Vec<(&'static str, Mat34)> {
         ("low", scaled([1.6, 0.4, 1.2], turn)),
         ("mirrored x", scaled([-1.0, 1.0, 1.0], turn)),
         ("mirrored y", scaled([1.0, -1.0, 1.0], turn)),
-        ("mirrored xyz", scaled([-1.0, -1.0, -1.0], turn)),
+        ("mirrored xyz", scaled([-1.0, -1.0, -1.0], half)),
         ("turned by two", scaled([-1.0, -1.0, 1.0], turn)),
         ("mirrored and tall", scaled([-0.8, 2.2, 1.3], turn)),
         ("sheared", shear),
+        ("leaning", lean),
     ]
 }
 
@@ -239,7 +258,6 @@ fn frame(r: &mut PcRenderer, lit: Lit, draw: impl FnOnce(&mut PcRenderer)) -> Ve
         Lit::Lamp => r.set_local_lights(&[LocalLight::point(
             Vec3::new(-1.2, 0.9, -1.6),
             Color::rgb(255, 180, 90),
-            1.2,
             4.0,
         )]),
         Lit::Linear => {
@@ -248,7 +266,7 @@ fn frame(r: &mut PcRenderer, lit: Lit, draw: impl FnOnce(&mut PcRenderer)) -> Ve
     }
     draw(r);
     r.end_frame();
-    r.read_offscreen().2
+    r.read_offscreen()
 }
 
 /// Mean difference of the channels, and the share of pixels far off.
@@ -374,14 +392,18 @@ fn a_skin_is_lit_and_culled_as_if_baked_in_its_pose() {
     let Some(mut rig) = rig(SimProfile::Native) else {
         return;
     };
-    for (what, model) in [("robot", ROBOT), ("strip", STRIP)] {
+    for (what, model) in [
+        ("robot", ROBOT),
+        ("two weights", BENT2),
+        ("four weights", BENT4),
+    ] {
         let mesh = Mesh::from_tmdl(&rig.blobs.iter().find(|b| b.0 == model).unwrap().1).unwrap();
         let clip: ClipId = mesh.clip(0).expect("a clip").id;
         for (kind, shading) in [("", Shading::Gouraud), ("flat ", Shading::Flat)] {
             let p = ModelParams {
                 anim: Some(AnimRef::new(clip, 0.35)),
                 shading,
-                double_sided: model == STRIP,
+
                 ..ModelParams::DEFAULT
             };
             sweep(&mut rig, &format!("{kind}{what}"), model, Lit::Sun, &p);
@@ -504,4 +526,48 @@ fn the_caps_say_where() {
         assert!(!caps.any_scale);
     }
     assert!(Caps::PC.any_scale && Caps::WEB.any_scale);
+}
+
+/// What it costs (ADR 0081), release only:
+/// `cargo test --release -p trino-platform-pc --test any_scale -- --ignored --nocapture`.
+#[test]
+#[ignore = "a measurement"]
+fn cost_per_draw() {
+    let _gpu = gpu();
+    let Some(mut rig) = rig(SimProfile::Native) else {
+        return;
+    };
+    let r = &mut rig.r;
+    let turn = Vec3::new(0.3, 0.7, -0.2);
+    for (what, model, n) in [("ball", BALL, 4000), ("robot", ROBOT, 1000)] {
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            let mut best = [f64::MAX; 3];
+            for _ in 0..40 {
+                for (k, s) in [[1.0; 3], [1.0, 3.0, 1.0], [-1.0, 1.0, 1.0]]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let m = scaled(s, turn);
+                    r.begin_frame(Color::BLACK);
+                    r.set_camera(&Camera3::DEFAULT);
+                    r.set_light(&DEFAULT_LIGHT);
+                    let t = std::time::Instant::now();
+                    for _ in 0..n {
+                        r.draw_model_matrix(model, &m, Material::VertexLit, &ModelParams::DEFAULT);
+                    }
+                    r.end_frame();
+                    best[k] = best[k].min(t.elapsed().as_secs_f64() * 1e9 / n as f64);
+                    r.read_offscreen();
+                }
+            }
+            println!(
+                "TRINO_ANY_SCALE_COST: {what} {} ns/draw: plain {:.0} stretched {:.0} mirrored {:.0}",
+                if hw { "gpu" } else { "cpu" },
+                best[0],
+                best[1],
+                best[2]
+            );
+        }
+    }
 }

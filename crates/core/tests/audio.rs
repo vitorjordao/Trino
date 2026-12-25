@@ -336,6 +336,8 @@ fn music_control_degrades_to_the_basics() {
     assert_eq!(dyn_a.audio_clock(), None);
     dyn_a.play_music(drums, true);
     dyn_a.schedule_music_layers(&[theme, drums], true, 9.0);
+    dyn_a.schedule_music_crossfade(&[theme, drums], true, 9.0, 100, true);
+    dyn_a.cancel_music_change();
     assert_eq!(
         dyn_a.schedule_voice(SoundId(1), &SoundParams::DEFAULT, false, 9.0),
         dyn_a.play_voice(SoundId(1), &SoundParams::DEFAULT, false)

@@ -751,6 +751,7 @@ since #122.
   - **PC device:** `audio/output.rs` holds it on a thread of its own and opens the default one again
     when it is lost; nothing advances in between, and the mixer keeps its rate (`Feed` resamples the
     mix for a device at another). `PcAudio::with_device(impl OutputDevice)` is the tests' seam.
+    A one-shot asked for with no device is not born. cpal ≥ 0.18.2 (0.18.1 missed Windows' new default).
   - **`voice_position` / `set_voice_position`** (PC, Web; `AudioFeatures::voice_position`): `f64`
     seconds of the sound.
   - **`crossfade_music_layers(layers, looped, fade_ms)`** (PC, Web); `play_music_layers` cuts.
@@ -758,7 +759,9 @@ since #122.
 - **The audio clock (2026-12-25, ADR 0076, GitHub #269):** `audio_clock()` (seconds of sound made),
   `schedule_voice(sound, params, looped, at)` and `schedule_music_layers(layers, looped, at)`: equal
   times are equal samples (PC, Web; `AudioFeatures::schedule`; the consoles play at once). A passed
-  time is now; a waiting voice ducks nothing. Tests: `crates/platform-pc/tests/audio_clock.rs`.
+  time is now, an infinite one refused; a waiting voice ducks nothing. `schedule_music_crossfade(.., at,
+  fade_ms, sync)`; one music change waits at a time (another replaces it) and `cancel_music_change()`
+  calls it off. No output device: no clock, `schedule` false. Tests: `crates/platform-pc/tests/audio_clock.rs`.
 - **Decoded clips in 16 bits (2026-12-25, ADR 0077, GitHub #269):** `ClipDecoder` keeps a clip that
   loads whole as `ClipData::Pcm16` with a scale (its peak, when a lossy decode passes 1): half the
   memory, the mix within a 16-bit step a voice. PC only: an `AudioBuffer` is f32. `upload_sound`'s f32

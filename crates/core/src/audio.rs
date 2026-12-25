@@ -935,15 +935,17 @@ pub trait Audio {
     /// The mixer's clock in seconds: how much sound this backend has made,
     /// to the sample. It stands still while no sound is made (a lost device,
     /// a page before its first click). What it says now is heard a device
-    /// buffer later. `None` where [`AudioFeatures::schedule`] is false.
+    /// buffer later. `None` where [`AudioFeatures::schedule`] is false: the
+    /// consoles, and a PC that has no output device at all.
     fn audio_clock(&self) -> Option<f64> {
         None
     }
 
     /// [`Audio::play_voice`] at `at` on [`Audio::audio_clock`]: two sounds
     /// given the same time start on the same sample, whatever frame each was
-    /// asked for in. A time that has passed (or NaN) is now. The voice counts
-    /// as playing, at position 0, from the call. The default plays at once.
+    /// asked for in. A time that has passed (or NaN) is now; an infinite one
+    /// is refused (`None`). The voice counts as playing, at position 0, from
+    /// the call. The default plays at once.
     fn schedule_voice(
         &mut self,
         sound: SoundId,
@@ -982,7 +984,7 @@ pub trait Audio {
     /// Go to `seconds` of the voice's sound (the nearest sample). A loop
     /// wraps; a one-shot past its end is over. The sound jumps there: fade
     /// the voice down first where that would click. False when the voice
-    /// isn't playing or the backend can't.
+    /// isn't playing, `seconds` is infinite or the backend can't.
     fn set_voice_position(&mut self, voice: VoiceId, seconds: f64) -> bool {
         let _ = (voice, seconds);
         false
@@ -1104,12 +1106,34 @@ pub trait Audio {
 
     /// [`Audio::play_music_layers`] at `at` on [`Audio::audio_clock`]: the set
     /// that plays goes on until that sample and the new one starts on it.
-    /// From the call on, the music's controls are the new set's. The default
+    /// From the call on, the music's controls are the new set's. One change
+    /// waits at a time: another change, scheduled or not, replaces the one
+    /// that waits, and the music goes on until the new one's time. The default
     /// changes at once.
     fn schedule_music_layers(&mut self, layers: &[MusicId], looped: bool, at: f64) {
-        let _ = at;
-        self.play_music_layers(layers, looped);
+        self.schedule_music_crossfade(layers, looped, at, 0, false);
     }
+
+    /// [`Audio::schedule_music_layers`] fading over `fade_ms` from `at` on;
+    /// with `sync` the new set starts where the old one will be then, taken at
+    /// the call. An infinite `at` is refused: nothing changes. The default
+    /// changes at once.
+    fn schedule_music_crossfade(
+        &mut self,
+        layers: &[MusicId],
+        looped: bool,
+        at: f64,
+        fade_ms: u32,
+        sync: bool,
+    ) {
+        let _ = (at, sync);
+        self.crossfade_music_layers(layers, looped, fade_ms);
+    }
+
+    /// Call off the scheduled music change that still waits for its time: the
+    /// music that plays goes on, and its controls are its own again. Without
+    /// one, nothing.
+    fn cancel_music_change(&mut self) {}
 
     /// Ramp layer `layer`'s gain (0..=1) over `fade_ms`.
     fn set_music_layer(&mut self, layer: usize, gain: f32, fade_ms: u32) {

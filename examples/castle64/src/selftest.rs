@@ -3038,10 +3038,13 @@ fn voice_position_reads_back(audio: &mut dyn trino_core::Audio) -> Result<(), &'
         there && audio.voice_position(v).is_none()
     });
     audio.resume_bus(Bus::Sfx);
+    if audio.audio_clock().is_some() != audio.audio_features().schedule {
+        return Err("audio control: a clock where nothing can be scheduled, or none where it can");
+    }
     // One a minute ahead on the mixer's clock waits at its start.
-    let at = audio.audio_clock().unwrap_or(-1.0) + 60.0;
-    let waits = at >= 60.0
-        && audio
+    let at = audio.audio_clock().unwrap_or(0.0) + 60.0;
+    let waits = !audio.audio_features().schedule
+        || audio
             .schedule_voice(AUDIO_PITCH_SOUND, &SoundParams::DEFAULT, false, at)
             .is_some_and(|v| {
                 let ok = audio.voice_playing(v) && audio.voice_position(v) == Some(0.0);
@@ -3051,11 +3054,67 @@ fn voice_position_reads_back(audio: &mut dyn trino_core::Audio) -> Result<(), &'
     if !waits {
         return Err("audio control: a scheduled voice doesn't wait for its time");
     }
+    if audio.audio_features().schedule {
+        scheduled_music_changes(audio, at)?;
+    }
     if ok {
         Ok(())
     } else {
         Err("audio control: a voice isn't where it was sent")
     }
+}
+
+/// One music change waits at a time (ADR 0076): counted in playing tracks,
+/// with times too far ahead (`at`, a minute) to come.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn scheduled_music_changes(audio: &mut dyn trino_core::Audio, at: f64) -> Result<(), &'static str> {
+    audio.stop_music();
+    let none = audio.audio_stats().voices;
+    audio.play_music(AUDIO_STREAM, true);
+    let check = |audio: &mut dyn trino_core::Audio, tracks: u16, what| {
+        if audio.audio_stats().voices == none + tracks {
+            Ok(())
+        } else {
+            Err(what)
+        }
+    };
+    audio.schedule_music_layers(&[AUDIO_OPUS], true, at);
+    audio.schedule_music_crossfade(&[AUDIO_STREAM], true, at - 30.0, 100, true);
+    check(
+        audio,
+        2,
+        "audio control: a second music change keeps the first",
+    )?;
+    audio.pause_music();
+    check(
+        audio,
+        2,
+        "audio control: a pause drops the music a change waits for",
+    )?;
+    audio.resume_music();
+    check(
+        audio,
+        2,
+        "audio control: a resume drops the music a change waits for",
+    )?;
+    audio.cancel_music_change();
+    check(audio, 1, "audio control: a music change isn't called off")?;
+    if plain(audio.music_layer(0), -1.0) != 1.0 {
+        return Err("audio control: the music isn't itself after a change is called off");
+    }
+    audio.schedule_music_layers(&[AUDIO_OPUS], true, at);
+    audio.crossfade_music_layers(&[AUDIO_STREAM], true, 100);
+    check(
+        audio,
+        2,
+        "audio control: a crossfade keeps the change that waited",
+    )?;
+    audio.stop_music();
+    check(
+        audio,
+        0,
+        "audio control: a scheduled track outlives stop_music",
+    )
 }
 
 /// A [`trino_core::VoicePool`] of two over the backend's voices, each a

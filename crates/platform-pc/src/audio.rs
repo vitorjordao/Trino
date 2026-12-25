@@ -182,11 +182,13 @@ pub mod mixer {
         /// The clip it plays: what a stream is opened from again to go to
         /// another position (#269).
         pub(super) clip: Option<super::Clip>,
-        /// The mixer's frames it plays between ([`Mixer::clock`]): from the
-        /// one it was scheduled at (0: at once) up to the one a scheduled
-        /// set takes over on.
+        /// The frame of the mixer's clock ([`Mixer::clock`]) it was
+        /// scheduled at (0: at once).
         pub start: u64,
-        pub until: u64,
+        /// Music a scheduled change takes over from: the frame it leaves at
+        /// and the frames of its fade (0: it ends there). Until then it
+        /// plays on, and the change can still be called off.
+        pub leaves: Option<(u64, usize)>,
     }
 
     impl Voice {
@@ -234,7 +236,7 @@ pub mod mixer {
                 length,
                 clip: None,
                 start: 0,
-                until: u64::MAX,
+                leaves: None,
             }
         }
 
@@ -254,7 +256,8 @@ pub mod mixer {
         }
 
         fn over(&self) -> bool {
-            if self.leaving && self.level.value <= 0.0 && self.level.still() {
+            let silent = self.level.value <= 0.0 && self.level.still();
+            if self.leaving && self.leaves.is_none() && silent {
                 return true;
             }
             match &self.source {
@@ -293,6 +296,19 @@ pub mod mixer {
             } else {
                 frame.min(n)
             } as f64;
+        }
+
+        /// Its samples were opened at frame `skip`; `late` more have passed.
+        pub fn start_from(&mut self, skip: u64, late: u64) {
+            match &self.source {
+                Source::Pcm(_) | Source::Pcm16(..) => {
+                    self.pos = (skip % self.length.unwrap_or(0).max(1)) as f64;
+                }
+                Source::Stream(_) => self.played = skip,
+            }
+            if late > 0 {
+                self.skip(late, &mut Vec::new());
+            }
         }
 
         /// Move on `frames` output frames without mixing them (a voice
@@ -821,10 +837,9 @@ pub mod mixer {
                 // The part of this buffer it plays in (all of it, unless it
                 // was scheduled to start or end inside).
                 let from = voice.start.saturating_sub(begin).min(frames as u64) as usize;
-                let to = voice.until.saturating_sub(begin).min(frames as u64) as usize;
-                if from >= to {
-                    continue;
-                }
+                // And where in it a scheduled change takes over from it.
+                let leaves = voice.leaves.filter(|(at, _)| *at < self.clock);
+                let cut = leaves.map_or(frames, |(at, _)| at.saturating_sub(begin) as usize);
                 let k = gains[voice.bus.index()]
                     * if voice.kind == Kind::Music && ducked {
                         DUCK
@@ -832,22 +847,36 @@ pub mod mixer {
                         1.0
                     };
                 let (gl, gr) = (voice.gains.0 * k, voice.gains.1 * k);
-                let k0 = voice.level.value;
-                let k1 = voice.level.advance(to - from);
-                let target: &mut [f32] = if filtered[voice.bus.index()] {
-                    &mut self.bus_bufs[voice.bus.index()]
-                } else {
-                    out
-                };
-                let (n, under) = voice.mix_into(
-                    &mut target[from * 2..to * 2],
-                    (gl, gr),
-                    (k0, k1),
-                    &mut self.scratch,
-                );
-                self.streamed += n;
-                if under {
-                    self.underruns += 1;
+                for (a, b) in [(from, cut), (cut.max(from), frames)] {
+                    if b == frames
+                        && let Some((_, fade)) = leaves
+                        && voice.leaves.take().is_some()
+                    {
+                        voice.level.to(0.0, fade);
+                        if fade == 0 {
+                            break;
+                        }
+                    }
+                    if a >= b {
+                        continue;
+                    }
+                    let k0 = voice.level.value;
+                    let k1 = voice.level.advance(b - a);
+                    let target: &mut [f32] = if filtered[voice.bus.index()] {
+                        &mut self.bus_bufs[voice.bus.index()]
+                    } else {
+                        &mut *out
+                    };
+                    let (n, under) = voice.mix_into(
+                        &mut target[a * 2..b * 2],
+                        (gl, gr),
+                        (k0, k1),
+                        &mut self.scratch,
+                    );
+                    self.streamed += n;
+                    if under {
+                        self.underruns += 1;
+                    }
                 }
             }
             for b in Bus::ALL {
@@ -875,7 +904,9 @@ pub mod mixer {
                 }
             }
             let clock = self.clock;
-            self.voices.retain(|v| !v.over() && v.until > clock);
+            // One held through the time it had to leave at never comes back.
+            let gone = |v: &Voice| v.leaves.is_some_and(|(at, _)| at < clock);
+            self.voices.retain(|v| !v.over() && !gone(v));
             for slot in out.iter_mut() {
                 *slot = slot.clamp(-1.0, 1.0);
             }
@@ -933,6 +964,40 @@ impl Shared {
         ((at * self.mixer.rate as f64).round() as u64).max(self.mixer.clock)
     }
 
+    /// Call off the music change still waiting for its time, if any: its
+    /// tracks go, and what they were to replace is the music again.
+    fn drop_waiting(&mut self) {
+        let clock = self.mixer.clock;
+        self.mixer.voices.retain(|v| {
+            let waits = v.start > 0 && v.start >= clock;
+            v.kind != Kind::Music || v.leaving || !waits
+        });
+        for v in self.mixer.voices.iter_mut() {
+            if v.leaves.take().is_some() {
+                v.leaving = false;
+            }
+        }
+    }
+
+    /// Where the music's first layer will be at frame `start` of the mixer's
+    /// clock (0: now), and its length: what a change in sync starts from.
+    fn music_at(&mut self, start: u64) -> Option<(u64, Option<u64>)> {
+        let ahead = start.saturating_sub(self.mixer.clock);
+        let v = self.music().min_by_key(|v| v.layer)?;
+        let (at, length, looped) = (v.at(), v.length, v.looped);
+        let stands = v.paused;
+        let bus = v.bus;
+        let at = if stands || self.mixer.buses.held(bus) {
+            at
+        } else {
+            at + ahead
+        };
+        Some(match length {
+            Some(n) if n > 0 && looped => (at % n, length),
+            _ => (at, length),
+        })
+    }
+
     /// Left and right gains of a music track at the music's pan.
     fn music_gains(&self) -> (f32, f32) {
         SoundParams {
@@ -948,6 +1013,18 @@ impl Shared {
             .voices
             .iter_mut()
             .filter(|v| v.kind == Kind::Music && !v.leaving)
+    }
+}
+
+/// Frames the device mixed between two looks at one track ([`Shared::music_at`]:
+/// a position and the length it wraps at).
+fn late(then: Option<(u64, Option<u64>)>, now: Option<(u64, Option<u64>)>) -> u64 {
+    match (then, now) {
+        (Some((a, _)), Some((b, len))) => match len {
+            Some(n) if n > 0 && b < a => b + n - a,
+            _ => b.saturating_sub(a),
+        },
+        _ => 0,
     }
 }
 
@@ -1131,6 +1208,12 @@ impl PcAudio {
         self.output.as_ref().is_some_and(Output::playing)
     }
 
+    /// Somebody pulls the mix: a device, or [`PcAudio::render`] offline.
+    /// Without one, what starts now would wait and sound all at once later.
+    fn pulled(&self) -> bool {
+        self.streamer.is_none() || self.device_playing()
+    }
+
     /// Times the output was lost and opened again.
     pub fn device_reopened(&self) -> u32 {
         self.output.as_ref().map_or(0, Output::reopened)
@@ -1296,26 +1379,42 @@ impl PcAudio {
 
     /// Replace the music by `layers`, the old set fading out over `fade`
     /// frames while the new one fades in (0: a cut), now or at a time of the
-    /// mixer's clock.
-    fn start_layers(&mut self, layers: &[MusicId], looped: bool, fade: usize, at: Option<f64>) {
+    /// mixer's clock, from the top or (`sync`) from where the old one is then.
+    /// It replaces a change still waiting for its time.
+    fn start_layers(
+        &mut self,
+        layers: &[MusicId],
+        looped: bool,
+        fade: usize,
+        at: Option<f64>,
+        sync: bool,
+    ) {
+        // A time that passed is now, and nothing waits for it.
+        let start_of = |s: &Shared| {
+            let start = at.map_or(0, |t| s.frame_at(t));
+            if start > s.mixer.clock { start } else { 0 }
+        };
+        let then = self
+            .with_mixer(|s| {
+                s.drop_waiting();
+                let start = start_of(s);
+                if sync { s.music_at(start) } else { None }
+            })
+            .flatten();
+        let skip = then.map_or(0, |(at, _)| at);
         let mut sources = Vec::new();
         for (i, id) in layers.iter().take(MAX_MUSIC_LAYERS).enumerate() {
             let Some(clip) = self.music.get(&id.0).cloned() else {
                 continue;
             };
-            if let Some(src) = self.source(&clip, looped) {
+            if let Some(src) = self.source_at(&clip, looped, skip) {
                 sources.push((i as u8, src, clip.bus));
             }
         }
         // One lock: every layer starts in the same buffer, sample-aligned.
         self.with_mixer(|s| {
-            let start = at.map_or(0, |t| s.frame_at(t));
-            if start > 0 {
-                for v in s.music() {
-                    v.leaving = true;
-                    v.until = start;
-                }
-            }
+            let start = start_of(s);
+            let late = late(then, s.music_at(start));
             // A held track is silent already: it has nothing to fade.
             s.mixer
                 .voices
@@ -1323,7 +1422,11 @@ impl PcAudio {
             let mut faded = false;
             for v in s.music() {
                 v.leaving = true;
-                v.level.to(0.0, fade);
+                if start > 0 {
+                    v.leaves = Some((start, fade));
+                } else {
+                    v.level.to(0.0, fade);
+                }
                 faded = true;
             }
             for (i, src, bus) in sources {
@@ -1331,12 +1434,41 @@ impl PcAudio {
                 let v = s.push(src, looped, Kind::Music, bus, gains);
                 v.layer = i;
                 v.start = start;
+                v.start_from(skip, late);
                 v.level = Ramp::at(if i == 0 && !faded { 1.0 } else { 0.0 });
                 if i == 0 {
                     v.level.to(1.0, fade);
                 }
             }
         });
+    }
+
+    /// Give a streamed `voice` its new source, `played` frames in. A decoder
+    /// nobody reads any more is let go: the old one, or the new one when the
+    /// voice ended meanwhile (false).
+    fn swap_source(&self, voice: VoiceId, new: Source, played: u64) -> bool {
+        self.with_mixer(|s| {
+            let v = s.mixer.voices.iter_mut().find(|v| v.id == voice.0);
+            let alive = v.is_some();
+            let unread = match v {
+                Some(v) => {
+                    v.played = played;
+                    std::mem::replace(&mut v.source, new)
+                }
+                None => new,
+            };
+            if let Source::Stream(ring) = unread {
+                ring.close();
+            }
+            alive
+        })
+        .unwrap_or(false)
+    }
+
+    /// A device pulls the mix or will again; offline, [`PcAudio::render`]
+    /// does. Without one the clock would never move.
+    fn has_clock(&self) -> bool {
+        self.output.is_some() || self.streamer.is_none()
     }
 
     fn with_mixer<R>(&self, f: impl FnOnce(&mut Shared) -> R) -> Option<R> {
@@ -1501,6 +1633,10 @@ impl Audio for PcAudio {
     }
 
     fn play_sound_with(&mut self, sound: SoundId, params: &SoundParams) {
+        // A one-shot belongs to its moment: with no device it isn't born.
+        if !self.pulled() {
+            return;
+        }
         let Some(clip) = self.sounds.get(&sound.0).cloned() else {
             return;
         };
@@ -1523,6 +1659,9 @@ impl Audio for PcAudio {
     }
 
     fn audio_clock(&self) -> Option<f64> {
+        if !self.has_clock() {
+            return None;
+        }
         self.with_mixer(|s| s.mixer.clock as f64 / s.mixer.rate as f64)
     }
 
@@ -1533,6 +1672,9 @@ impl Audio for PcAudio {
         looped: bool,
         at: f64,
     ) -> Option<VoiceId> {
+        if at.is_infinite() {
+            return None;
+        }
         let clip = self.sounds.get(&sound.0)?.clone();
         if self.with_mixer(|s| s.mixer.voices.len())? >= MAX_VOICES {
             return None;
@@ -1584,6 +1726,9 @@ impl Audio for PcAudio {
     }
 
     fn set_voice_position(&mut self, voice: VoiceId, seconds: f64) -> bool {
+        if seconds.is_infinite() {
+            return false;
+        }
         // NaN and before the start: the start.
         let frame = (seconds.max(0.0) * self.sample_rate as f64).round() as u64;
         let found = self
@@ -1609,20 +1754,11 @@ impl Audio for PcAudio {
         let Some(at) = self.source_at(&clip, looped, frame) else {
             return false;
         };
-        self.with_mixer(|s| {
-            let v = s.mixer.voices.iter_mut().find(|v| v.id == voice.0);
-            if let (Some(v), Source::Stream(new)) = (v, at.source) {
-                if let Source::Stream(old) = &v.source {
-                    old.close();
-                }
-                v.source = Source::Stream(new);
-                v.played = match length {
-                    Some(n) if n > 0 && looped => frame % n,
-                    _ => frame,
-                };
-            }
-        });
-        true
+        let played = match length {
+            Some(n) if n > 0 && looped => frame % n,
+            _ => frame,
+        };
+        self.swap_source(voice, at.source, played)
     }
 
     fn play_music(&mut self, music: MusicId, looped: bool) {
@@ -1700,7 +1836,10 @@ impl Audio for PcAudio {
     }
 
     fn audio_features(&self) -> AudioFeatures {
-        FEATURES
+        AudioFeatures {
+            schedule: self.has_clock(),
+            ..FEATURES
+        }
     }
 
     fn pause_music(&mut self) {
@@ -1738,28 +1877,18 @@ impl Audio for PcAudio {
         let fade = frames_of(fade_ms, rate);
         // The old track's sample now; the device may mix a buffer more
         // before the swap below, and the new track catches up by as much.
-        let first = |s: &mut Shared| {
-            s.music()
-                .min_by_key(|v| v.layer)
-                .map(|v| (v.at(), v.length))
-        };
-        let then = if sync {
-            self.with_mixer(first).flatten()
-        } else {
-            None
-        };
+        let then = self
+            .with_mixer(|s| {
+                s.drop_waiting();
+                if sync { s.music_at(0) } else { None }
+            })
+            .flatten();
         let skip = then.map_or(0, |(at, _)| at);
         let Some(source) = self.source_at(&clip, looped, skip) else {
             return;
         };
         self.with_mixer(|s| {
-            let late = match (then, first(s)) {
-                (Some((a, _)), Some((b, len))) => match len {
-                    Some(n) if n > 0 && b < a => b + n - a,
-                    _ => b.saturating_sub(a),
-                },
-                _ => 0,
-            };
+            let late = late(then, s.music_at(0));
             let paused = s.music().next().is_some_and(|v| v.paused);
             // The old track (every layer) fades out and goes; one already
             // leaving keeps its own fade.
@@ -1775,16 +1904,7 @@ impl Audio for PcAudio {
                 .retain(|v| !(v.kind == Kind::Music && v.leaving && v.level.value <= 0.0));
             let gains = s.music_gains();
             let v = s.push(source, looped, Kind::Music, clip.bus, gains);
-            match &v.source {
-                Source::Pcm(_) | Source::Pcm16(..) => {
-                    v.pos = (skip % v.length.unwrap_or(0).max(1)) as f64
-                }
-                Source::Stream(_) => v.played = skip,
-            }
-            if late > 0 {
-                let mut scratch = Vec::new();
-                v.skip(late, &mut scratch);
-            }
+            v.start_from(skip, late);
             v.paused = paused;
             v.level = Ramp::at(if fade == 0 { 1.0 } else { 0.0 });
             v.level.to(1.0, fade);
@@ -1792,16 +1912,31 @@ impl Audio for PcAudio {
     }
 
     fn play_music_layers(&mut self, layers: &[MusicId], looped: bool) {
-        self.start_layers(layers, looped, 0, None);
+        self.start_layers(layers, looped, 0, None, false);
     }
 
     fn crossfade_music_layers(&mut self, layers: &[MusicId], looped: bool, fade_ms: u32) {
         let fade = frames_of(fade_ms, self.sample_rate);
-        self.start_layers(layers, looped, fade, None);
+        self.start_layers(layers, looped, fade, None, false);
     }
 
-    fn schedule_music_layers(&mut self, layers: &[MusicId], looped: bool, at: f64) {
-        self.start_layers(layers, looped, 0, Some(at));
+    fn schedule_music_crossfade(
+        &mut self,
+        layers: &[MusicId],
+        looped: bool,
+        at: f64,
+        fade_ms: u32,
+        sync: bool,
+    ) {
+        if at.is_infinite() {
+            return;
+        }
+        let fade = frames_of(fade_ms, self.sample_rate);
+        self.start_layers(layers, looped, fade, Some(at), sync);
+    }
+
+    fn cancel_music_change(&mut self) {
+        self.with_mixer(Shared::drop_waiting);
     }
 
     fn set_music_layer(&mut self, layer: usize, gain: f32, fade_ms: u32) {
@@ -2347,6 +2482,50 @@ mod tests {
         m.buses.set_paused(Bus::Sfx, false);
         m.mix(&mut out);
         assert_eq!(left(&out), [0.6, 0.7, 0.8], "from its first sample");
+    }
+
+    /// A streamed voice sent elsewhere lets its old decoder go, and one that
+    /// ended while the new one opened lets that go.
+    #[test]
+    fn a_moved_stream_leaves_no_decoder_behind() {
+        use super::{Clip, ClipData, PcAudio, StreamSource};
+        use trino_core::{Audio, SoundId, SoundParams, VoiceId};
+        let mut a = PcAudio::new_offline(1000);
+        let clip = Clip {
+            data: ClipData::Stream(StreamSource::Pcm {
+                rate: 1000,
+                data: Arc::new(vec![0.1; 60_000]),
+                channels: 1,
+            }),
+            bus: Bus::Sfx,
+        };
+        a.sounds.insert(1, clip.clone());
+        let v = a.play_voice(SoundId(1), &SoundParams::DEFAULT, true);
+        let mut out = [0.0f32; 64];
+        for i in 0..8 {
+            assert!(a.set_voice_position(v.unwrap(), i as f64));
+            a.render(&mut out);
+            assert_eq!(a.inline_jobs.len(), 1, "after move {i}");
+        }
+        let late = a.source_at(&clip, true, 5).unwrap();
+        assert!(!a.swap_source(VoiceId(999), late.source, 5));
+        a.render(&mut out);
+        assert_eq!(a.inline_jobs.len(), 1, "the voice had ended");
+    }
+
+    /// Between a stereo loop's last frame and its first, each side reads its
+    /// own two samples.
+    #[test]
+    fn a_pitched_stereo_loop_blends_its_seam() {
+        let mut v = voice(vec![0.0, 0.8, 0.4, 0.0], true).with_channels(2);
+        v.rate = 0.5;
+        let mut m = mixer(vec![v]);
+        let mut out = [0.0f32; 10];
+        m.mix(&mut out);
+        let want = [0.0, 0.8, 0.2, 0.4, 0.4, 0.0, 0.2, 0.4, 0.0, 0.8];
+        for (g, w) in out.iter().zip(want) {
+            assert!((g - w).abs() < 1e-6, "{out:?}");
+        }
     }
 
     #[test]

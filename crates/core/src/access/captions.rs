@@ -523,8 +523,24 @@ impl Audio for Captioned<'_> {
     }
 
     #[cfg(not(target_os = "none"))]
-    fn schedule_music_layers(&mut self, layers: &[MusicId], looped: bool, at: f64) {
-        self.inner.schedule_music_layers(layers, looped, at);
+    fn cancel_music_change(&mut self) {
+        self.inner.cancel_music_change();
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn schedule_music_crossfade(
+        &mut self,
+        layers: &[MusicId],
+        looped: bool,
+        at: f64,
+        fade_ms: u32,
+        sync: bool,
+    ) {
+        self.inner
+            .schedule_music_crossfade(layers, looped, at, fade_ms, sync);
+        if at.is_infinite() {
+            return; // refused
+        }
         if let Some(first) = layers.first() {
             self.captions.on_sound(first.0, None);
         }

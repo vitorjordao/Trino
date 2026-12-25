@@ -2055,6 +2055,8 @@ cargo test --workspace
 - **A page's event sent before `ready` reaches nobody** (ADR 0071): the starter page's `blur` under
   "turn your device" was lost, and the game played behind it. Send state again on `ready` and
   after whatever gives the focus back (a tab's return, `canvas.focus()`).
+  Such a page listener is added at `ready`, not before: the engine's own `focus` listener ran
+  after it and undid its `blur`. A made-up `visibilitychange` needs `bubbles: true`, like the real one.
 - **WGSL: parenthesize a shift beside `|` or `&`, a mask beside `!=`, and `&&` beside `||`.**
   naga accepts the mix, Chrome's WebGPU rejects the module (`crates/render-wgpu/tests/wgsl_grammar.rs`).
 - **A ribbon is built in the space it is drawn in.** `Alignment::View { eye }` takes the

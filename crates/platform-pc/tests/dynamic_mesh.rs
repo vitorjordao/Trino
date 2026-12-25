@@ -286,19 +286,17 @@ fn a_dynamic_mesh_draws_the_pixels_of_the_baked_model() {
         DynamicMesh::new(&bv, &bi),
         DynamicMesh::new(&xv, &xi),
         sheet_mesh,
-        bare_mesh,
     ];
-    let baked = [BALL, BOX, SAME, SAME2];
-    let mut surfaces = surfaces();
-    surfaces.push((
-        at(0.3, 1.4, -1.0, 0.1),
-        ModelParams {
-            texture: Some(PANE),
-            ..ModelParams::DEFAULT
-        },
-    ));
-    // The two meshes with UVs under the see-through texture.
-    let late = 2;
+    let baked = [BALL, BOX, SAME];
+    let surfaces = surfaces();
+    // In front of them, side by side: the call's texture over UVs that came
+    // without one, and the see-through texture over both sheets.
+    let front = [
+        (bare_mesh, SAME2, CHECKER, -1.6),
+        (bare_mesh, SAME2, PANE, 0.0),
+        (sheet_mesh, SAME, PANE, 1.6),
+    ];
+    let draws = dynamic.len() * surfaces.len() + front.len();
     let frame = |r: &mut PcRenderer, dyn_draws: bool| {
         begin(r);
         r.draw_model_matrix(
@@ -316,6 +314,18 @@ fn a_dynamic_mesh_draws_the_pixels_of_the_baked_model() {
                 } else {
                     r.draw_model_matrix(b, &m, Material::VertexLit, p);
                 }
+            }
+        }
+        for (d, b, texture, x) in &front {
+            let m = at(*x, 0.4, -3.6, 0.0);
+            let p = ModelParams {
+                texture: Some(*texture),
+                ..ModelParams::DEFAULT
+            };
+            if dyn_draws {
+                r.draw_mesh(d, &m, &p);
+            } else {
+                r.draw_model_matrix(*b, &m, Material::VertexLit, &p);
             }
         }
         r.end_frame();
@@ -342,16 +352,12 @@ fn a_dynamic_mesh_draws_the_pixels_of_the_baked_model() {
             &side,
         );
         assert_eq!(s.models, models, "{name}: one model draw per dynamic mesh");
-        assert_eq!(
-            s.dynamic_meshes as usize,
-            dynamic.len() * surfaces.len(),
-            "{name}"
-        );
+        assert_eq!(s.dynamic_meshes as usize, draws, "{name}");
         assert_eq!(s.dynamic_rejected, 0, "{name}");
         if gpu_path {
             assert_eq!(
                 s.tnl.pc_gpu_draws as usize,
-                1 + dynamic.len() * surfaces.len() - late,
+                1 + draws - 2,
                 "{name}: on the GPU path, but the see-through texture's"
             );
         }

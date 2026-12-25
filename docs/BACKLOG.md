@@ -359,6 +359,18 @@ cost on a phone, the twins in `Renderer::precompile`.
 
 ---
 
+## Done — any scale and any mirror (2026-12-25, branch `fix/scale-and-mirror`, GitHub #222 items 2 and 3, ADR 0081)
+
+| Item | Evidence |
+|---|---|
+| Normals along the inverse transpose, mirrored draws rewound; both T&L paths, models, instances, dynamic meshes, skins, planar shadows | `platform-pc/tests/any_scale.rs`: ten matrices against the same mesh baked under each |
+| A plain rotation, however deep the hierarchy, keeps its bytes | `core/tests/math_helpers.rs`; every earlier golden unchanged |
+| WebGL2 and WebGPU | the `any scale` step on a read back in the browser self-test |
+
+Not done: the N64 and the 3DS (`Caps::any_scale`), a rig with one mirrored limb.
+
+---
+
 ## Done — a texture filter per sprite (2026-12-24, branch `feat/sprite-filter`, GitHub #249, ADR 0070)
 
 | Item | Evidence |

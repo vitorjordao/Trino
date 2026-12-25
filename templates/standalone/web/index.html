@@ -107,7 +107,7 @@
       $("loading").hidden = true;
       $("full").hidden = !document.documentElement.requestFullscreen;
       canvas.focus({ preventScroll: true });
-      covered(); // turned before the game could hear it
+      watch();
     }
     if (detail.phase === "failed") failed(detail.error);
   });
@@ -135,13 +135,16 @@
     window.dispatchEvent(new Event(hide ? "blur" : "focus"));
   }
   // Coming back to the tab, or a tap on a button, gives the game its focus
-  // back: not while the message is still over it. (`focus` doesn't bubble;
-  // these run after the engine's own listeners, which capture.)
+  // back: not while the message is still over it. Listened to from ready on:
+  // these must run after the engine's own listeners, which undo a blur.
   function covered() {
     if (!$("rotate").hidden) window.dispatchEvent(new Event("blur"));
   }
-  for (const back of ["focus", "focusin", "visibilitychange"]) window.addEventListener(back, covered);
-  document.addEventListener("focus", covered);
+  function watch() {
+    window.addEventListener("focus", covered);
+    for (const back of ["focus", "visibilitychange"]) document.addEventListener(back, covered);
+    covered(); // turned before the game could hear it
+  }
   upright.addEventListener("change", turned);
   turned();
 

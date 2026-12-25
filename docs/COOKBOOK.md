@@ -44,6 +44,7 @@ exists? [FEATURES.md](FEATURES.md).
 | a sprite that faces the camera in the world (coins, smoke) | `draw_billboard`, `ParticleSystem` | z-tested and fogged; on the N64 a billboard is far cheaper than a 3D mesh |
 | a far object at almost no cost | a LOD chain ending in an impostor (`model.lod`) | one billboard per view, baked by the engine |
 | geometry the game writes every frame | `draw_mesh` (`DynamicMesh`) | PC and Web only for now (`Caps::max_dynamic_vertices` is 0 on the consoles) |
+| a character posed by your own code (no clip, a solver, squash and stretch) | `push_joint_pose` with one matrix per joint, its answer in `ModelParams::anim` | the GPU moves the vertices, and shadow, lights, submeshes and instances follow; PC and Web (`None` on the consoles) |
 | a sword swipe, a comet tail, a rope, a laser (`LineRenderer`, `TrailRenderer`) | `RibbonWriter` + `Trail` / `Rope`, then `draw_mesh` | a width curve and a gradient along the strand, camera-facing or flat, round corners and ends, no allocation per frame; PC and Web only, like every dynamic mesh |
 | a mirror or a stadium screen | `begin_target` / `end_target` | PC and Web only for now (`Caps::max_targets`) |
 | bloom, a tonemap, a grading LUT | `set_post` (+ `grading` on assets for the consoles) | the Full tier on the PC and the Web, baked into colors on the consoles |

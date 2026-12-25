@@ -781,7 +781,8 @@ impl Viewport {
                 && let Some(o) = &item.outline
             {
                 let m = place(&item.matrix);
-                o.at(&m).draw(r, &camera, *id, &m, Material::VertexLit);
+                o.at(&m)
+                    .draw_posed(r, &camera, *id, &m, Material::VertexLit, params.anim);
             }
             r.draw_model_matrix(*id, &place(&item.matrix), Material::VertexLit, &params);
         }

@@ -389,6 +389,8 @@ pub struct AnimRef {
     /// pose table this frame ([`Renderer::push_pose`]), which the backend
     /// draws instead of the three clips above (they are the pose folded to
     /// the base N64's tier: what a backend without the table draws). 0: none.
+    /// From [`AnimRef::JOINTS`] up: a pose the game gave as matrices
+    /// ([`Renderer::push_joint_pose`]).
     pub pose: u16,
 }
 
@@ -411,6 +413,9 @@ impl AnimBlend {
 }
 
 impl AnimRef {
+    /// The first [`pose`](AnimRef::pose) slot of the table of joint matrices.
+    pub const JOINTS: u16 = 0x8000;
+
     /// Play `clip` at `time` seconds.
     pub const fn new(clip: ClipId, time: f32) -> Self {
         AnimRef {
@@ -941,6 +946,39 @@ pub trait Renderer {
     /// for bit). The default keeps no table: the folded `AnimRef`.
     fn push_pose(&mut self, pose: &crate::anim::AnimPose) -> AnimRef {
         pose.to_ref()
+    }
+
+    /// A pose the game made itself for the next draws (issue #179, ADR
+    /// 0078): one model-space matrix per joint of `model`, in its joint
+    /// order (where each joint **is**, as [`pose_joints`](Self::pose_joints)
+    /// gives them for a clip; the backend applies the inverse bind matrices).
+    /// Any affine matrix does: non-uniform scale, a squashed or flattened
+    /// joint, a mirrored body. (A draw has one winding, that of most of its
+    /// joints: where only a limb mirrors, one or three negative scales, that
+    /// limb shows its inside. Bake it mirrored, or draw the pose with
+    /// [`ModelParams::double_sided`].) The answer goes in
+    /// [`ModelParams::anim`] of any draw of that model (whole, by submesh, instanced): the shadow, the lights, the
+    /// layers and the markers follow the pose like a clip's. The matrices
+    /// are read during the call. The table is **cleared at `begin_frame`**:
+    /// push again every frame, and never keep the answer. One kept, or put on
+    /// another model, draws the rest pose, with one warning per model.
+    ///
+    /// `bounds` is a model-space box `(min, max)` around the posed mesh, for
+    /// the view's cull, the sorting and the shadow; `None` works one out
+    /// from the joints. One too small makes the model vanish at the edge of
+    /// the view.
+    ///
+    /// `None`, and nothing drawn or kept, when the model is not loaded or has
+    /// no skeleton, `joints` is not one per joint, a number is NaN or
+    /// infinite, or the target takes no such pose: the consoles, where this
+    /// default answers, and the PC's console profiles.
+    fn push_joint_pose(
+        &mut self,
+        _model: ModelId,
+        _joints: &[crate::math3d::Mat34],
+        _bounds: Option<(crate::math::Vec3, crate::math::Vec3)>,
+    ) -> Option<AnimRef> {
+        None
     }
 
     /// The model-space joint matrices this backend draws `model` with for

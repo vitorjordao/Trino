@@ -19,7 +19,8 @@
 //!     access::draw_outlined(renderer, &camera, part.model, &part.transform,
 //!         Material::VertexLit, &part.params, settings.high_contrast.then_some(&ring));
 //! }
-//! // a part drawn with `draw_model_matrix`: `ring.draw(renderer, &camera, model, &m, material)`
+//! // a part drawn with `draw_model_matrix`: `ring.draw(renderer, &camera, model, &m, material)`,
+//! // or `ring.draw_posed(.., params.anim)` for a model with a skeleton
 //! ```
 //!
 //! Limits: geometry right behind the object (a wall it touches, the floor
@@ -30,7 +31,7 @@
 
 use crate::math::{Color, Vec3};
 use crate::math3d::{self, Mat34};
-use crate::render::{Material, ModelId, ModelParams, Renderer, Shading, Transform3};
+use crate::render::{AnimRef, Material, ModelId, ModelParams, Renderer, Shading, Transform3};
 use crate::render3d::Camera3;
 use crate::shadow::ShadowCast;
 
@@ -133,7 +134,8 @@ impl Outline {
 
 impl Outline {
     /// Draw only the ring of the part `model` at `matrix` (the picture's
-    /// height is the renderer's current screen's).
+    /// height is the renderer's current screen's), a skinned model's at rest.
+    #[inline]
     pub fn draw(
         &self,
         renderer: &mut dyn Renderer,
@@ -142,17 +144,37 @@ impl Outline {
         matrix: &Mat34,
         material: Material,
     ) {
+        self.draw_posed(renderer, camera, model, matrix, material, None);
+    }
+
+    /// [`draw`](Self::draw) in the pose `anim`, the one the object itself is
+    /// drawn with ([`ModelParams::anim`]: a clip, layers, or joints the game
+    /// gave). The sphere is the posed body's: a pose that leaves it gets an
+    /// uneven ring.
+    pub fn draw_posed(
+        &self,
+        renderer: &mut dyn Renderer,
+        camera: &Camera3,
+        model: ModelId,
+        matrix: &Mat34,
+        material: Material,
+        anim: Option<AnimRef>,
+    ) {
         let h = renderer
             .screen_size(renderer.screen())
             .map_or(renderer.caps().screen_height as f32, |s| s.y);
         if let Some(m) = self.matrix(camera, h, matrix) {
-            renderer.draw_model_matrix(model, &m, material, &self.params());
+            let params = ModelParams {
+                anim,
+                ..self.params()
+            };
+            renderer.draw_model_matrix(model, &m, material, &params);
         }
     }
 }
 
 /// Draw `model` at `transform` (the same `draw_model` call as without an
-/// outline) and, with an outline, its ring first.
+/// outline) and, with an outline, its ring first, in the same pose.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_outlined(
     renderer: &mut dyn Renderer,
@@ -164,7 +186,8 @@ pub fn draw_outlined(
     outline: Option<&Outline>,
 ) {
     if let Some(o) = outline {
-        o.draw(renderer, camera, model, &transform.matrix(), material);
+        let m = transform.matrix();
+        o.draw_posed(renderer, camera, model, &m, material, params.anim);
     }
     renderer.draw_model(model, transform, material, params);
 }

@@ -39,7 +39,7 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use trino_core::render3d::{Mesh, TnlContext};
-use trino_core::{Color, Mat34, ModelParams, Shading};
+use trino_core::{Color, DynamicMesh, Mat34, ModelParams, Shading};
 
 use super::OFFSCREEN_FORMAT;
 use super::affine;
@@ -190,16 +190,8 @@ fn pack(c: Color) -> u32 {
 /// The vertex stream of `mesh` for the GPU path: three vertices per
 /// triangle, in index order.
 pub fn mesh_vertices(mesh: &Mesh) -> Vec<MeshVertex> {
-    let mut out = Vec::new();
-    mesh_vertices_into(mesh, &mut out);
-    out
-}
-
-/// [`mesh_vertices`] into `out` (cleared first; its capacity reused).
-pub fn mesh_vertices_into(mesh: &Mesh, out: &mut Vec<MeshVertex>) {
     let tris = mesh.index_count / 3;
-    out.clear();
-    out.reserve(tris * 3);
+    let mut out = Vec::with_capacity(tris * 3);
     let textured = mesh.has_uvs();
     let skinned = mesh.joint_count() != 0;
     for t in 0..tris {
@@ -234,6 +226,34 @@ pub fn mesh_vertices_into(mesh: &Mesh, out: &mut Vec<MeshVertex>) {
                 skin2,
             });
         }
+    }
+    out
+}
+
+/// Triangles written to the upload memory at a time
+/// ([`GpuTnl::write_dynamic`]): their vertices fit the L1 cache.
+const UPLOAD_CHUNK: usize = 64;
+
+/// Triangle `t` of a dynamic mesh as [`mesh_vertices`] gives it of the
+/// same mesh baked: no joints, no slots, and UVs only when it has them.
+/// Written in place, by a loop: `array::map` here compiled to a call per
+/// corner, and the stream took longer than the blob it replaced.
+#[inline]
+fn dynamic_corners(mesh: &DynamicMesh<'_>, t: &[u16; 3], out: &mut [MeshVertex; 3]) {
+    let v = mesh.vertices;
+    let [a, b, c] = [&v[t[0] as usize], &v[t[1] as usize], &v[t[2] as usize]];
+    let face = (b.position - a.position).cross(c.position - a.position);
+    for (d, o) in [a, b, c].into_iter().zip(out) {
+        let (p, n, c) = (d.position, d.normal, d.color);
+        *o = MeshVertex {
+            pos: [p.x, p.y, p.z],
+            normal: [n.x, n.y, n.z],
+            face: [face.x, face.y, face.z],
+            color: [c.r, c.g, c.b, c.a],
+            uv: if mesh.uvs { [d.uv.x, d.uv.y] } else { [0.0; 2] },
+            skin: [0; 4],
+            skin2: [0; 4],
+        };
     }
 }
 
@@ -542,9 +562,6 @@ pub struct GpuTnl {
     /// mesh growing past its buffer): a mesh rewritten every frame in
     /// place adds none.
     buffers_created: u64,
-    /// [`write_mesh`](Self::write_mesh)'s vertex stream, kept between
-    /// calls.
-    stream: Vec<MeshVertex>,
     /// Bytes between two context blocks (the device's uniform offset
     /// alignment), and the alignment of a joint block's start.
     ctx_stride: u64,
@@ -753,7 +770,6 @@ impl GpuTnl {
             hdr_pipelines: [None, None],
             meshes: HashMap::new(),
             buffers_created: 0,
-            stream: Vec::new(),
             ctx_stride,
             joint_align: a,
             ctx_buf,
@@ -848,41 +864,59 @@ impl GpuTnl {
         );
     }
 
-    /// Rewrite mesh `model`'s resident vertex stream in place (a dynamic
-    /// mesh, `Renderer::draw_mesh`): its buffer is reused while the stream
-    /// fits and replaced by one of the next power of two when it doesn't,
-    /// so a mesh redrawn every frame creates no buffer in steady state.
-    /// The queue writes before the next submit: one content per frame.
-    pub fn write_mesh(
+    /// Rewrite the resident vertex stream `model` with a dynamic mesh's
+    /// ([`mesh_vertices`] of the same mesh baked), straight from the game's
+    /// vertices into the memory the queue uploads from. Its buffer is
+    /// reused while the stream fits and replaced by one of the next power
+    /// of two when it doesn't, so a mesh redrawn every frame creates no
+    /// buffer in steady state. The queue writes before the next submit: one
+    /// content per frame. The mesh passed [`DynamicMesh::check`].
+    pub fn write_dynamic(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         model: u64,
-        mesh: &Mesh,
+        mesh: &DynamicMesh<'_>,
     ) {
-        let mut stream = core::mem::take(&mut self.stream);
-        mesh_vertices_into(mesh, &mut stream);
-        if stream.is_empty() {
+        let tris = mesh.indices.as_chunks::<3>().0;
+        let need = (tris.len() * 3) as u64 * MESH_VERTEX_STRIDE;
+        let Some(size) = wgpu::BufferSize::new(need) else {
             self.meshes.remove(&model);
-        } else {
-            let bytes: &[u8] = bytemuck::cast_slice(&stream);
-            let need = bytes.len() as u64;
-            if self.meshes.get(&model).is_none_or(|m| m.buf.size() < need) {
-                let buf = device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("trino-tnl-dynamic-mesh"),
-                    size: need.next_power_of_two().max(4096),
-                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
-                self.buffers_created += 1;
-                self.meshes.insert(model, GpuMesh { buf, verts: 0 });
-            }
-            if let Some(m) = self.meshes.get_mut(&model) {
-                queue.write_buffer(&m.buf, 0, bytes);
-                m.verts = stream.len() as u32;
-            }
+            return;
+        };
+        if self.meshes.get(&model).is_none_or(|m| m.buf.size() < need) {
+            let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("trino-tnl-dynamic-mesh"),
+                size: need.next_power_of_two().max(4096),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.buffers_created += 1;
+            self.meshes.insert(model, GpuMesh { buf, verts: 0 });
         }
-        self.stream = stream;
+        let Some(m) = self.meshes.get_mut(&model) else {
+            return;
+        };
+        // (`None`: the device is lost, and the frame with it.)
+        let Some(mut view) = queue.write_buffer_with(&m.buf, 0, size) else {
+            m.verts = 0;
+            return;
+        };
+        m.verts = (tris.len() * 3) as u32;
+        let mut out = view.slice(..);
+        // The upload memory may not be cached, and small scattered writes to
+        // it cost more than the copy they save: a chunk is built in the
+        // cache first, then copied whole.
+        let mut chunk: [MeshVertex; 3 * UPLOAD_CHUNK] = bytemuck::Zeroable::zeroed();
+        let mut at = 0;
+        for part in tris.chunks(UPLOAD_CHUNK) {
+            for (t, corners) in part.iter().zip(chunk.as_chunks_mut::<3>().0) {
+                dynamic_corners(mesh, t, corners);
+            }
+            let bytes: &[u8] = bytemuck::cast_slice(&chunk[..part.len() * 3]);
+            out.slice(at..at + bytes.len()).copy_from_slice(bytes);
+            at += bytes.len();
+        }
     }
 
     /// Vertex buffers created for meshes so far.

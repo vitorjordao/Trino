@@ -477,6 +477,290 @@ fn a_dynamic_mesh_with_a_matrix_too() {
             same(&format!("dynamic {name} hw {hw}"), &got, &want);
         }
     }
+    // The direct path takes no other sums than the same mesh uploaded: a
+    // box's normals too, which a stretch along its axes leaves alone.
+    for source in [
+        blob(&v, &i),
+        prim(Shape::Box { size: [1.0; 3] }, [180, 200, 90, 255], 1),
+    ] {
+        let mesh = Mesh::from_tmdl(&source).unwrap();
+        let v: Vec<DynVertex> = (0..mesh.vertex_count)
+            .map(|k| DynVertex::new(mesh.position(k), mesh.normal(k), mesh.color(k)))
+            .collect();
+        let i: Vec<u16> = (0..mesh.index_count).map(|k| mesh.index(k)).collect();
+        r.upload_mesh(BAKED, blob(&v, &i));
+        for (name, m) in matrices() {
+            for hw in [true, false] {
+                r.set_hw_tnl(hw);
+                let p = ModelParams::DEFAULT;
+                let want = frame(r, Lit::Lamp, |r| {
+                    r.draw_model_matrix(BAKED, &m, Material::VertexLit, &p)
+                });
+                let got = frame(r, Lit::Lamp, |r| {
+                    r.draw_mesh(&DynamicMesh::new(&v, &i), &m, &p)
+                });
+                assert!(
+                    got == want,
+                    "direct {name} hw {hw}: the uploaded mesh's bytes"
+                );
+            }
+        }
+    }
+}
+
+/// `blob`'s joints in `anim`, each moved by `m`: what a game hands over.
+fn moved_joints(r: &PcRenderer, model: ModelId, anim: &AnimRef, m: &Mat34) -> Vec<Mat34> {
+    let mut out = [Mat34::IDENTITY; trino_core::POSE_JOINTS];
+    let n = r.pose_joints(model, anim, &mut out);
+    assert!(n > 0);
+    out[..n].iter().map(|j| m.mul(j)).collect()
+}
+
+fn first_clip(blob: &[u8]) -> AnimRef {
+    let mesh = Mesh::from_tmdl(blob).unwrap();
+    AnimRef::new(mesh.clip(0).expect("a clip").id, 0.35)
+}
+
+const SKINS: [(&str, ModelId); 3] = [
+    ("robot", ROBOT),
+    ("two weights", BENT2),
+    ("four weights", BENT4),
+];
+
+/// A body the game's own joints stretch, shear or mirror whole (ADR 0078) is
+/// the mesh baked that way, single sided; mirrored by its joints and by the
+/// draw's matrix, it is as it was.
+#[test]
+fn joints_that_mirror_the_whole_body_show_its_outside() {
+    let _gpu = gpu();
+    let Some(mut rig) = rig(SimProfile::Native) else {
+        return;
+    };
+    let r = &mut rig.r;
+    let flip = scaled([-1.0, 1.0, 1.0], Vec3::ZERO);
+    for (what, model) in SKINS {
+        let blob = rig.blobs.iter().find(|b| b.0 == model).unwrap().1.clone();
+        let anim = first_clip(&blob);
+        let mut cases: Vec<_> = matrices()
+            .into_iter()
+            .map(|(name, m)| (name.to_string(), m, Mat34::IDENTITY))
+            .collect();
+        cases.push(("mirrored twice".into(), flip, flip));
+        for (name, by_joints, by_matrix) in cases {
+            r.upload_mesh(BAKED, baked(&blob, &by_matrix.mul(&by_joints), Some(anim)));
+            for shading in [Shading::Gouraud, Shading::Flat] {
+                let still = ModelParams {
+                    shading,
+                    ..ModelParams::DEFAULT
+                };
+                for hw in [true, false] {
+                    r.set_hw_tnl(hw);
+                    let want = frame(r, Lit::Sun, |r| {
+                        r.draw_model_matrix(BAKED, &Mat34::IDENTITY, Material::VertexLit, &still)
+                    });
+                    let got = frame(r, Lit::Sun, |r| {
+                        let pose = moved_joints(r, model, &anim, &by_joints);
+                        let p = ModelParams {
+                            anim: r.push_joint_pose(model, &pose, None),
+                            ..still
+                        };
+                        assert!(p.anim.is_some());
+                        r.draw_model_matrix(model, &by_matrix, Material::VertexLit, &p)
+                    });
+                    same(
+                        &format!("joints {what} {name} {shading:?} hw {hw}"),
+                        &got,
+                        &want,
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The limit both ADRs state: a draw has one winding, so one mirrored limb
+/// shows its inside, and the whole pose is right with `double_sided`.
+#[test]
+fn one_mirrored_limb_needs_both_sides() {
+    let _gpu = gpu();
+    let Some(mut rig) = rig(SimProfile::Native) else {
+        return;
+    };
+    let r = &mut rig.r;
+    let blob = rig.blobs.iter().find(|b| b.0 == ROBOT).unwrap().1.clone();
+    let mesh = Mesh::from_tmdl(&blob).unwrap();
+    let anim = first_clip(&blob);
+    let owner = |i: usize| mesh.influences(i)[0].0;
+    // The joint with the most triangles, mirrored where it stands.
+    let mut tris = [0usize; trino_core::POSE_JOINTS];
+    (0..mesh.index_count / 3).for_each(|t| tris[owner(mesh.index(t * 3) as usize)] += 1);
+    let limb = (0..mesh.joint_count()).max_by_key(|&j| tris[j]).unwrap();
+    let mut pose = moved_joints(r, ROBOT, &anim, &Mat34::IDENTITY);
+    assert!(pose.len() > 2);
+    pose[limb] = pose[limb].mul(&Mat34 {
+        m: [
+            [-1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+        ],
+    });
+    let mut skin = [Mat34::IDENTITY; trino_core::POSE_JOINTS];
+    let n = mesh
+        .with_joints(&pose, (Vec3::ZERO, 9.0))
+        .pose(None, &mut skin);
+    let v: Vec<DynVertex> = (0..mesh.vertex_count)
+        .map(|i| {
+            let (normal, _) = reference_normal(&skin[owner(i)], mesh.normal(i));
+            DynVertex::new(mesh.posed_position(i, &skin, n), normal, mesh.color(i))
+        })
+        .collect();
+    let mut i: Vec<u16> = (0..mesh.index_count).map(|k| mesh.index(k)).collect();
+    for t in i.as_chunks_mut::<3>().0 {
+        if owner(t[0] as usize) == limb {
+            t.swap(1, 2);
+        }
+    }
+    r.upload_mesh(BAKED, self::blob(&v, &i));
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let still = ModelParams::DEFAULT;
+        let want = frame(r, Lit::Sun, |r| {
+            r.draw_model_matrix(BAKED, &Mat34::IDENTITY, Material::VertexLit, &still)
+        });
+        let mut posed = |double_sided: bool| {
+            frame(r, Lit::Sun, |r| {
+                let p = ModelParams {
+                    anim: r.push_joint_pose(ROBOT, &pose, None),
+                    double_sided,
+                    ..still
+                };
+                r.draw_model_matrix(ROBOT, &Mat34::IDENTITY, Material::VertexLit, &p)
+            })
+        };
+        let (one, both) = (posed(false), posed(true));
+        same(&format!("mirrored limb, both sides, hw {hw}"), &both, &want);
+        assert!(
+            diff(&one, &want).1 > 0.002,
+            "hw {hw}: the limit the ADRs state"
+        );
+    }
+}
+
+/// [`same`], and what an effect changes (`want` against the frame without
+/// it) comes out alike: at most a tenth of those pixels off.
+fn effect(name: &str, got: &[u8], want: &[u8], without: &[u8]) {
+    same(name, got, want);
+    let (of, off) = (diff(want, without).1, diff(got, want).1);
+    assert!(of > 0.001, "{name}: {of} of the picture shows it");
+    assert!(off <= 0.1 * of, "{name}: {off} off, of {of}");
+}
+
+/// Joints from the game under a stretched and a mirrored matrix, with what
+/// the other branch brought: a place in the order at full alpha, the ring of
+/// high contrast, and the shadow on the map and flattened.
+#[test]
+fn a_joint_pose_takes_scale_order_outline_and_shadow() {
+    use trino_core::access::Outline;
+    let _gpu = gpu();
+    let Some(mut rig) = rig(SimProfile::Native) else {
+        return;
+    };
+    let r = &mut rig.r;
+    let picked = ["tall and turned", "mirrored and tall", "sheared"];
+    let shear = scaled([1.0, 1.25, 0.8], Vec3::new(0.0, 0.3, 0.1));
+    for (what, model) in SKINS {
+        let blob = rig.blobs.iter().find(|b| b.0 == model).unwrap().1.clone();
+        let anim = first_clip(&blob);
+        for (name, m) in matrices().into_iter().filter(|m| picked.contains(&m.0)) {
+            // Whole and in the middle of the view, a metre around.
+            let there = baked(&blob, &m.mul(&shear), Some(anim));
+            let (lo, hi) = Mesh::from_tmdl(&there).unwrap().aabb().unwrap();
+            let size = hi - lo;
+            let k = 2.8 / size.dot(size).sqrt();
+            let c = (lo + hi) * (-0.5 * k);
+            let fit = Mat34 {
+                m: [
+                    [k, 0.0, 0.0, c.x],
+                    [0.0, k, 0.0, c.y + 0.1],
+                    [0.0, 0.0, k, c.z],
+                ],
+            };
+            let m = fit.mul(&m);
+            r.upload_mesh(BAKED, baked(&blob, &m.mul(&shear), Some(anim)));
+            for hw in [true, false] {
+                r.set_hw_tnl(hw);
+                // The draw of `p` by joints or baked, with its ring or not.
+                let put = |r: &mut PcRenderer, given: bool, p: &ModelParams, ring: bool| {
+                    let (id, at, anim) = if given {
+                        let pose = moved_joints(r, model, &anim, &shear);
+                        (model, m, r.push_joint_pose(model, &pose, None))
+                    } else {
+                        (BAKED, Mat34::IDENTITY, None)
+                    };
+                    assert_eq!(anim.is_some(), given);
+                    if ring {
+                        let camera = Camera3 {
+                            eye: Vec3::new(0.6, 1.2, -4.2),
+                            target: Vec3::new(0.0, 0.1, 0.0),
+                            fov_y: 50f32.to_radians(),
+                            ..Camera3::DEFAULT
+                        };
+                        let centre = Vec3::new(0.0, 0.1, 0.0);
+                        let ring = Outline::new(Color::rgb(255, 230, 0), centre, 1.4);
+                        ring.draw_posed(r, &camera, id, &at, Material::VertexLit, anim);
+                    }
+                    let p = ModelParams { anim, ..*p };
+                    r.draw_model_matrix(id, &at, Material::VertexLit, &p);
+                };
+                let label = |k: &str| format!("{k} {what} {name} hw {hw}");
+                let solid = ModelParams::DEFAULT;
+
+                let mut ring = |given, on| frame(r, Lit::Sun, |r| put(r, given, &solid, on));
+                let (want, bare) = (ring(false, true), ring(false, false));
+
+                effect(&label("ring"), &ring(true, true), &want, &bare);
+
+                // A pane before it, over it or under it by the order.
+                let mut pane = |given: bool, order: i8| {
+                    frame(r, Lit::Sun, |r| {
+                        let ink = ModelParams {
+                            flags: trino_core::DrawFlags::BLEND,
+                            ..solid
+                        };
+                        put(r, given, &ink.with_order(order), false);
+                        let glass = ModelParams::tinted(Color::rgba(90, 160, 255, 140));
+                        let near = scaled([2.4, 2.4, 0.1], Vec3::ZERO);
+                        let mut near = near;
+                        near.m[2][3] = -1.8;
+                        r.draw_model_matrix(BALL, &near, Material::VertexLit, &glass);
+                    })
+                };
+                let (under, over) = (pane(false, 0), pane(false, 4));
+                effect(&label("under the pane"), &pane(true, 0), &under, &over);
+                effect(&label("over the pane"), &pane(true, 4), &over, &under);
+
+                for tier_max in [ShadowTier::Map, ShadowTier::Planar] {
+                    let mut cast = |given: bool, shadow: ShadowCast| {
+                        frame(r, Lit::Sun, |r| {
+                            r.set_shadows(Some(&ShadowSettings {
+                                tier_max,
+                                ..ShadowSettings::DEFAULT
+                            }));
+                            r.set_shadow_receivers(&[ShadowPlane::ground(-0.9)]);
+                            let mut floor = Mat34::IDENTITY;
+                            floor.m[1][3] = -1.0;
+                            r.draw_model_matrix(FLOOR, &floor, Material::VertexLit, &solid);
+                            put(r, given, &ModelParams { shadow, ..solid }, false);
+                        })
+                    };
+                    let want = cast(false, ShadowCast::Mesh);
+                    let bare = cast(false, ShadowCast::None);
+                    let what = label(&format!("{tier_max:?} shadow"));
+                    effect(&what, &cast(true, ShadowCast::Mesh), &want, &bare);
+                }
+            }
+        }
+    }
 }
 
 /// The planar tier flattens a mirrored caster from the faces it shows.
@@ -516,6 +800,23 @@ fn a_mirrored_sheet_casts_its_planar_shadow() {
     let bare = shot(BAKED, &Mat34::IDENTITY, ShadowCast::None);
     assert!(diff(&want, &bare).1 > 0.005, "the baked sheet casts one");
     same("planar shadow", &shot(BALL, &m, ShadowCast::Mesh), &want);
+    // A dynamic one too, whose blob this shadow asks for.
+    let got = frame(r, Lit::Sun, |r| {
+        r.set_shadows(Some(&ShadowSettings {
+            tier_max: ShadowTier::Planar,
+            ..ShadowSettings::DEFAULT
+        }));
+        r.set_shadow_receivers(&[ShadowPlane::ground(-0.9)]);
+        let mut floor = Mat34::IDENTITY;
+        floor.m[1][3] = -1.0;
+        r.draw_model_matrix(FLOOR, &floor, Material::VertexLit, &ModelParams::DEFAULT);
+        let p = ModelParams {
+            shadow: ShadowCast::Mesh,
+            ..ModelParams::DEFAULT
+        };
+        r.draw_mesh(&DynamicMesh::new(&v, &[0, 2, 1, 0, 3, 2]), &m, &p);
+    });
+    same("direct planar shadow", &got, &want);
 }
 
 /// The console profiles draw what their console does: inside out, and lit by

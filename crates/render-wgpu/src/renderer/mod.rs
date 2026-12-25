@@ -20,6 +20,7 @@ mod draw_report;
 mod gpu_timer;
 mod gpu_tnl;
 mod gpu_zones;
+mod joints;
 mod layers;
 mod lights;
 mod linear;
@@ -540,9 +541,10 @@ pub struct PcRenderer {
     /// TMDL blobs with their validated layout (parsed once, at register).
     meshes: HashMap<u32, (Vec<u8>, MeshLayout)>,
     /// [`Renderer::draw_mesh`]'s slots: the `meshes` keys the frame's
-    /// dynamic meshes take (the k-th of a frame takes slot k, its blob and
-    /// GPU stream rewritten in place), and how many this frame used.
-    dyn_keys: Vec<u32>,
+    /// dynamic meshes take (the k-th of a frame takes slot k, its GPU
+    /// stream or its blob rewritten in place) with the memory of a blob not
+    /// in use, and how many this frame used.
+    dyn_slots: Vec<(u32, Vec<u8>)>,
     dyn_used: usize,
     /// How many a frame draws (`Renderer::set_dynamic_mesh_limit`).
     dyn_limit: usize,
@@ -659,7 +661,13 @@ pub struct PcRenderer {
     /// of the 3D), their world triangles, and the map's passes (built on
     /// first use, again over the multisampled depth).
     map_casters: Vec<MapCaster>,
+    /// The poses the game gave as matrices this frame.
+    joint_poses: joints::JointPoses,
+    /// The mapped dynamic meshes: world positions and indices, back to back.
+    map_own: (Vec<[f32; 3]>, Vec<u16>),
     map_verts: Vec<[f32; 3]>,
+    /// One caster's vertices in the world (scratch).
+    map_world: Vec<[f32; 3]>,
     shadow_map: Option<shadow_map::MapPass>,
     shadow_map_ms: Option<shadow_map::MapPass>,
     /// This frame's water clock and ripples (`set_water`, cleared at
@@ -2958,7 +2966,7 @@ impl PcRenderer {
             no_layers,
             tex_filter,
             meshes: HashMap::new(),
-            dyn_keys: Vec::new(),
+            dyn_slots: Vec::new(),
             dyn_used: 0,
             dyn_limit: trino_core::dynamic_mesh::DEFAULT_MESHES_PER_FRAME as usize,
             dyn_calls: 0,
@@ -3017,7 +3025,10 @@ impl PcRenderer {
             shadow_pipes: None,
             shadow_pipes_ms: None,
             map_casters: Vec::new(),
+            map_own: Default::default(),
+            joint_poses: Default::default(),
             map_verts: Vec::new(),
+            map_world: Vec::new(),
             shadow_map: None,
             shadow_map_ms: None,
             blob_softness: None,
@@ -3113,7 +3124,10 @@ impl PcRenderer {
     /// Fill the pose cache for a layered draw (issue #136) on the serial
     /// path, before any mesh reads it (shadows, batches, CPU workers).
     fn prepare_pose(&mut self, model: ModelId, params: &ModelParams) {
-        if params.anim.is_none_or(|a| a.pose == 0) {
+        if params
+            .anim
+            .is_none_or(|a| a.pose == 0 || a.pose >= trino_core::AnimRef::JOINTS)
+        {
             return;
         }
         if let Some((tmdl, layout)) = self.meshes.get(&model.0) {
@@ -3179,6 +3193,7 @@ impl PcRenderer {
         } else if let Some(gpu) = &mut self.gpu {
             gpu.forget_mesh(id.0);
         }
+        self.joint_poses.forget(id.0);
         self.meshes.insert(id.0, (tmdl, layout));
         self.pose_cache.clear();
     }
@@ -3250,44 +3265,91 @@ impl PcRenderer {
         }
     }
 
-    /// Write a checked dynamic mesh into the frame's next slot (its TMDL
-    /// blob in `meshes`, and its GPU stream when the slot is resident
-    /// there) and return the slot's key. Nothing allocates once a slot has
-    /// held a mesh this big.
-    fn write_dynamic(&mut self, mesh: &DynamicMesh<'_>) -> Option<u32> {
+    /// Vertices of this frame's dynamic meshes kept for the shadow map: a
+    /// frame's own, never the ones before it (a leak shows in no picture).
+    pub fn mapped_dynamic_vertices(&self) -> usize {
+        self.map_own.0.len()
+    }
+
+    /// Joint matrices held for this frame's [`Renderer::push_joint_pose`]
+    /// calls.
+    pub fn joint_matrices(&self) -> usize {
+        self.joint_poses.len()
+    }
+
+    /// Models drawn at rest because their answer of
+    /// [`Renderer::push_joint_pose`] was another frame's or another model's
+    /// (each said once on stderr).
+    pub fn joint_poses_refused(&self) -> usize {
+        self.joint_poses.refused()
+    }
+
+    /// The frame's next dynamic slot and its key.
+    fn dynamic_slot(&mut self) -> (usize, u32) {
         let k = self.dyn_used;
-        if k == self.dyn_keys.len() {
+        if k == self.dyn_slots.len() {
             let key = ModelId::from_path(&format!("trino/dynamic-mesh/{k}")).0;
-            self.dyn_keys.push(key);
+            self.dyn_slots.push((key, Vec::new()));
             self.draw_report.name(key, &format!("dynamic mesh {k}"));
         }
-        let key = self.dyn_keys[k];
-        let len = mesh.tmdl_len()?;
-        let mut blob = self.meshes.remove(&key).map(|(b, _)| b).unwrap_or_default();
+        self.dyn_used += 1;
+        (k, self.dyn_slots[k].0)
+    }
+
+    /// Hold the checked dynamic mesh of slot `k` as a TMDL blob in
+    /// `meshes`, for what reads vertices on the CPU. Nothing allocates once
+    /// a slot has held a mesh this big.
+    fn write_dynamic_blob(&mut self, k: usize, mesh: &DynamicMesh<'_>) -> bool {
+        let Some(len) = mesh.tmdl_len() else {
+            return false;
+        };
+        self.retire_dynamic(k);
+        let (key, spare) = &mut self.dyn_slots[k];
+        let (key, mut blob) = (*key, std::mem::take(spare));
         blob.clear();
         blob.resize(len, 0);
         let layout = mesh
             .write_tmdl(&mut blob)
             .ok()
             .and_then(|_| Mesh::from_tmdl(&blob).ok())
-            .map(|m| m.layout(&blob))?;
-        // The GPU stream follows the blob: rewritten in place where the
-        // GPU path is on (or uploaded at the slot's first GPU draw), else
-        // dropped, so a later GPU draw never finds an old frame's.
-        let active = self.gpu_tnl_active();
-        if let Some(gpu) = &mut self.gpu
-            && gpu.has_mesh(gpu_tnl::mesh_key(key, 0))
-        {
-            if active {
-                let m = Mesh::from_layout(&blob, &layout);
-                gpu.write_mesh(&self.device, &self.queue, gpu_tnl::mesh_key(key, 0), &m);
-            } else {
-                gpu.forget_mesh(key);
-            }
-        }
+            .map(|m| m.layout(&blob));
+        let Some(layout) = layout else {
+            return false;
+        };
         self.meshes.insert(key, (blob, layout));
-        self.dyn_used += 1;
-        Some(key)
+        true
+    }
+
+    /// Take slot `k` out of `meshes`, keeping its blob's memory.
+    fn retire_dynamic(&mut self, k: usize) {
+        let (key, spare) = &mut self.dyn_slots[k];
+        if let Some((blob, _)) = self.meshes.remove(key)
+            && blob.capacity() > 0
+        {
+            *spare = blob;
+        }
+    }
+
+    /// The shadow of a dynamic mesh in slot `key`: on the map its triangles
+    /// are kept here, in the world, as the frame's end reads them.
+    fn cast_dynamic_shadow(
+        &mut self,
+        key: u32,
+        mesh: &DynamicMesh<'_>,
+        matrix: &Mat34,
+        params: &ModelParams,
+    ) {
+        let before = self.map_casters.len();
+        self.cast_shadow(ModelId(key), matrix, params);
+        if let Some(c) = self.map_casters.get_mut(before) {
+            let (point, first) = (self.map_own.0.len(), self.map_own.1.len());
+            self.map_own.0.extend(mesh.vertices.iter().map(|v| {
+                let w = matrix.transform_point(v.position);
+                [w.x, w.y, w.z]
+            }));
+            self.map_own.1.extend_from_slice(mesh.indices);
+            c.own = Some((point, first..self.map_own.1.len()));
+        }
     }
 
     /// Build the GPU T&L path's pipelines and buffers (on first use).
@@ -4332,6 +4394,8 @@ impl PcRenderer {
         self.water_sets.clear();
         self.pending_shadow.clear();
         self.map_casters.clear();
+        self.map_own.0.clear();
+        self.map_own.1.clear();
         self.cpu_jobs.clear();
         self.job_ctxs.clear();
     }
@@ -5104,6 +5168,7 @@ impl PcRenderer {
             gpu.forget_mesh(id.0);
         }
         self.pose_cache.clear();
+        self.joint_poses.forget(id.0);
         self.meshes.remove(&id.0).map_or(0, |(b, _)| b.len())
     }
 
@@ -5502,8 +5567,11 @@ impl PcRenderer {
             &self.caps,
             &self.meshes,
             &self.job_ctxs,
-            &self.poses,
-            self.pose_cache.entries(),
+            joints::Poses {
+                layered: &self.poses,
+                cache: self.pose_cache.entries(),
+                joints: &self.joint_poses,
+            },
             &jobs,
             &mut self.workers,
             self.tnl_threads,
@@ -5865,6 +5933,7 @@ impl PcRenderer {
         let mesh = Mesh::from_layout(tmdl, layout)
             .with_poses(&self.poses)
             .with_pose_cache(self.pose_cache.entries());
+        let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
         let sphere = sh::caster_sphere(mesh.bounds(), matrix);
         // A mirrored caster flattens from the faces it shows (the console
         // profiles draw it as their console does).
@@ -5935,6 +6004,7 @@ impl PcRenderer {
                     matrix: *matrix,
                     anim: params.anim,
                     sphere,
+                    own: None,
                 });
             }
         }
@@ -5983,6 +6053,7 @@ impl PcRenderer {
             &spheres,
         )?;
         let mut verts = std::mem::take(&mut self.map_verts);
+        let mut world = std::mem::take(&mut self.map_world);
         verts.clear();
         let mut joints = [Mat34::IDENTITY; trino_core::POSE_JOINTS];
         for c in &self.map_casters {
@@ -5992,15 +6063,23 @@ impl PcRenderer {
             if p.x.abs() > 1.0 + k || p.y.abs() > 1.0 + k {
                 continue;
             }
+            if let Some((point, indices)) = &c.own {
+                let world = &self.map_own.0[*point..];
+                let corners = self.map_own.1[indices.clone()].iter();
+                verts.extend(corners.map(|&i| world[i as usize]));
+                continue;
+            }
             let Some((tmdl, layout)) = self.meshes.get(&c.model) else {
                 continue;
             };
             let mesh = Mesh::from_layout(tmdl, layout)
                 .with_poses(&self.poses)
                 .with_pose_cache(self.pose_cache.entries());
+            let mesh = self.joint_poses.pose(mesh, c.model, c.anim);
             let n = mesh.pose(c.anim, &mut joints);
-            verts.extend((0..mesh.index_count).map(|k| {
-                let i = mesh.index(k) as usize;
+            // Each vertex once: a triangle list names one about six times.
+            world.clear();
+            world.extend((0..mesh.vertex_count).map(|i| {
                 let p = if n > 0 {
                     mesh.posed_position(i, &joints, n)
                 } else {
@@ -6009,8 +6088,10 @@ impl PcRenderer {
                 let w = c.matrix.transform_point(p);
                 [w.x, w.y, w.z]
             }));
+            verts.extend((0..mesh.index_count).map(|k| world[mesh.index(k) as usize]));
         }
         self.map_verts = verts;
+        self.map_world = world;
         let fog = self.light.fog;
         Some(shadow_map::MapUniform {
             size,
@@ -7830,6 +7911,7 @@ impl PcRenderer {
             return false;
         };
         let mesh = Mesh::from_layout(tmdl, layout).with_submesh(params.submesh);
+        let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
         let waves = liquid_of(&self.liquids, params.layers.0)
             .filter(|_| mesh.joint_count() == 0)
             .map_or(trino_core::water::WaveSet::FLAT, |l| {
@@ -7862,6 +7944,7 @@ impl PcRenderer {
             .with_submesh(params.submesh)
             .with_poses(&self.poses)
             .with_pose_cache(self.pose_cache.entries());
+        let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
         let n = accepted.len() as u32;
         self.draw_report
             .gpu(model.0, n, (mesh.index_count / 3) as u32);
@@ -8291,6 +8374,7 @@ impl Renderer for PcRenderer {
             t.begin_frame();
         }
         self.poses.clear();
+        self.joint_poses.begin_frame();
         self.pose_cache.begin_frame();
         self.wetness = 0.0;
         self.ao = None;
@@ -8307,6 +8391,8 @@ impl Renderer for PcRenderer {
         self.shadow_game = None;
         self.pending_shadow.clear();
         self.map_casters.clear();
+        self.map_own.0.clear();
+        self.map_own.1.clear();
         self.apply_shadow_view();
         self.frame_stats = FrameStats::default();
         self.n64 = N64Split::default();
@@ -8619,20 +8705,42 @@ impl Renderer for PcRenderer {
     }
 
     fn push_pose(&mut self, pose: &trino_core::anim::AnimPose) -> trino_core::AnimRef {
-        let (a, entry) = pose.table_entry(self.caps.anim_layers, self.poses.len());
+        // (The slots from `AnimRef::JOINTS` up name the other table's.)
+        let len = match self.poses.len() {
+            n if n + 1 < trino_core::AnimRef::JOINTS as usize => n,
+            _ => usize::MAX,
+        };
+        let (a, entry) = pose.table_entry(self.caps.anim_layers, len);
         if let Some(e) = entry {
             self.poses.push(e);
         }
         a
     }
 
+    fn push_joint_pose(
+        &mut self,
+        model: ModelId,
+        joints: &[Mat34],
+        bounds: Option<(trino_core::Vec3, trino_core::Vec3)>,
+    ) -> Option<trino_core::AnimRef> {
+        // The console profiles take none, as their consoles.
+        if !self.profile.is_native() {
+            return None;
+        }
+        let (tmdl, layout) = self.meshes.get(&model.0)?;
+        let mesh = Mesh::from_layout(tmdl, layout);
+        self.joint_poses.push(model.0, &mesh, joints, bounds)
+    }
+
     fn pose_joints(&self, model: ModelId, anim: &trino_core::AnimRef, out: &mut [Mat34]) -> usize {
         let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
             return 0;
         };
-        Mesh::from_layout(tmdl, layout)
+        let mesh = Mesh::from_layout(tmdl, layout)
             .with_poses(&self.poses)
-            .with_pose_cache(self.pose_cache.entries())
+            .with_pose_cache(self.pose_cache.entries());
+        self.joint_poses
+            .pose(mesh, model.0, Some(*anim))
             .pose_world(Some(*anim), out)
     }
 
@@ -8849,11 +8957,13 @@ impl Renderer for PcRenderer {
             self.frame_stats.not_loaded += 1;
             return;
         };
+        let has_vertices = layout.has_vertices();
         let gpu_key = gpu_tnl::mesh_key(model.0, layout.submesh_slot(params.submesh));
         let mesh = Mesh::from_layout(tmdl, layout)
             .with_submesh(params.submesh)
             .with_poses(&self.poses)
             .with_pose_cache(self.pose_cache.entries());
+        let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
         if params.submesh != 0 && mesh.index_count == 0 {
             // A submesh the model does not have: nothing to draw.
             return;
@@ -8993,7 +9103,8 @@ impl Renderer for PcRenderer {
                         self.webgl2,
                     )
                 });
-                if !gpu.has_mesh(gpu_key) {
+                // (A dynamic mesh's stream is `draw_mesh`'s to write.)
+                if has_vertices && !gpu.has_mesh(gpu_key) {
                     gpu.upload_mesh(&self.device, &self.queue, gpu_key, &mesh);
                 }
                 if self.msaa > 1 {
@@ -9218,7 +9329,8 @@ impl Renderer for PcRenderer {
                         self.webgl2,
                     )
                 });
-                if !gpu.has_mesh(gpu_key) {
+                // (A dynamic mesh's stream is `draw_mesh`'s to write.)
+                if has_vertices && !gpu.has_mesh(gpu_key) {
                     gpu.upload_mesh(&self.device, &self.queue, gpu_key, &mesh);
                 }
                 if self.msaa > 1 {
@@ -9391,18 +9503,57 @@ impl Renderer for PcRenderer {
             self.drop_mesh(call, mesh, DropReason::Limit);
             return;
         }
-        let Some(key) = self.write_dynamic(mesh) else {
-            self.drop_mesh(call, mesh, DropReason::Invalid);
-            return;
-        };
+        let (k, key) = self.dynamic_slot();
+        // A draw is decided by the mesh's sphere, opacity and texture. Its
+        // vertices go where they are read: straight to the GPU's stream, or
+        // into a blob for what reads them on the CPU (a planar shadow now,
+        // a CPU T&L job at the batch's flush). With the GPU path off the
+        // blob is a certainty, so it is written once, here.
+        let planar = params.shadow.casts() && self.shadows.tier() == ShadowTier::Planar;
+        if planar || !self.gpu_tnl_active() {
+            if !self.write_dynamic_blob(k, mesh) {
+                // (Its slot is free again: the limit counts what is drawn.)
+                self.dyn_used -= 1;
+                self.drop_mesh(call, mesh, DropReason::Invalid);
+                return;
+            }
+        } else {
+            self.retire_dynamic(k);
+            let layout = MeshLayout::without_vertices(mesh);
+            self.meshes.insert(key, (Vec::new(), layout));
+        }
         self.frame_stats.dynamic_meshes += 1;
+        if params.shadow.casts() {
+            self.cast_dynamic_shadow(key, mesh, matrix, params);
+        }
         // A baked model's draw from here on: every path (GPU or CPU,
-        // translucent, water, lit, shadows) and the stereo recording.
+        // translucent, water, lit) and the stereo recording.
         let params = ModelParams {
             anim: None,
+            shadow: trino_core::shadow::ShadowCast::None,
             ..*params
         };
+        let gpu_draws = self.frame_stats.tnl.pc_gpu_draws;
+        let jobs = self.cpu_jobs.len();
         self.draw_model_matrix(ModelId(key), matrix, Material::VertexLit, &params);
+        if self.frame_stats.tnl.pc_gpu_draws != gpu_draws
+            && let Some(gpu) = &mut self.gpu
+        {
+            let at = gpu_tnl::mesh_key(key, 0);
+            gpu.write_dynamic(&self.device, &self.queue, at, mesh);
+        }
+        let whole = (self.meshes.get(&key)).is_some_and(|(_, l)| l.has_vertices());
+        if self.cpu_jobs.len() != jobs {
+            if !whole && !self.write_dynamic_blob(k, mesh) {
+                self.cpu_jobs.truncate(jobs);
+                self.frame_stats.dynamic_meshes -= 1;
+                self.drop_mesh(call, mesh, DropReason::Invalid);
+            }
+        } else if !whole {
+            // Nothing reads the slot again: no mesh without vertices stays
+            // where another call could find it.
+            self.retire_dynamic(k);
+        }
     }
 
     fn set_dynamic_mesh_limit(&mut self, meshes: u32) -> u32 {
@@ -9491,6 +9642,7 @@ impl Renderer for PcRenderer {
                 .with_submesh(params.submesh)
                 .with_poses(&self.poses)
                 .with_pose_cache(self.pose_cache.entries());
+            let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
             if params.submesh != 0 && mesh.index_count == 0 {
                 return; // a submesh the model does not have
             }
@@ -10079,6 +10231,8 @@ struct MapCaster {
     anim: Option<trino_core::AnimRef>,
     /// Its bounding sphere, world.
     sphere: (trino_core::Vec3, f32),
+    /// A dynamic mesh's: its first vertex and its indices in `map_own`.
+    own: Option<(usize, std::ops::Range<usize>)>,
 }
 
 /// A blank triangle (scratch arrays).

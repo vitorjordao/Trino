@@ -582,15 +582,25 @@ since #122.
     GPU path); numbers in ADR 0016 §10.
 - **Dynamic meshes (2026-11-21, ADR 0042):** `Renderer::draw_mesh(&DynamicMesh, &Mat34,
   &ModelParams)` draws vertices the game wrote this frame (`DynVertex`: position, normal,
-  color with alpha, UV; `u16` indices; `smooth_normals` for shared-vertex normals). The
-  core writes it as a TMDL blob (`DynamicMesh::write_tmdl`, after `check`: NaN, indices,
-  sizes) and the PC/Web renderer draws it through `draw_model_matrix` from a per-frame
-  slot (`trino/dynamic-mesh/<k>`), so every path and pass applies; the slot's blob and GPU
-  stream (`GpuTnl::write_mesh`) are rewritten in place. `Caps::max_dynamic_vertices`:
+  color with alpha, UV; `u16` indices; `smooth_normals` for shared-vertex normals). After
+  `check` (NaN, indices, sizes) the PC/Web renderer draws it through `draw_model_matrix` from
+  a per-frame slot (`trino/dynamic-mesh/<k>`), so every path and pass applies. The GPU path
+  writes its stream straight from the game's vertices (`GpuTnl::write_dynamic`); the TMDL blob
+  (`DynamicMesh::write_tmdl`) is made only for a CPU T&L job or a planar shadow (ADR 0042 §5). `Caps::max_dynamic_vertices`:
   65 536 on the PC and the Web, 0 on the consoles (the trait's default draws nothing) and
   the PC's console profiles (counted in `FrameStats::dynamic_rejected`). Tests:
   `crates/core/tests/dynamic_mesh.rs`, `crates/platform-pc/tests/dynamic_mesh.rs`
   (byte for byte the baked model's frame on both paths), the `dynamic mesh` step.
+- **Poses from code (2026-12-25, ADR 0078, issue #179 item 2):** `params.anim =
+  r.push_joint_pose(model, &joints, bounds)` draws a skinned model in the pose the game gives,
+  one model-space matrix per joint (what `pose_joints` returns; the engine applies the inverse
+  bind), in any draw of that model. PC native and Web; `None` on the consoles, the PC's console
+  profiles and bad data (count, NaN, no skeleton). Cleared at `begin_frame`:
+  an answer kept, or put on another model, draws the rest pose and warns once per model (its
+  frame's mark is in `AnimRef::over`'s clip). A body mirrored whole by its
+  joints draws right; one mirrored limb alone needs `double_sided` (ADR 0081 §2).
+  `bounds` is a model-space box, else worked out from the joints. `renderer/joints.rs`; the slot is
+  `AnimRef::pose` from `AnimRef::JOINTS` up. Tests: `crates/platform-pc/tests/joint_poses.rs`.
 - **Gameplay state and entities (2026-12-08, ADR 0049, `docs/ENTITIES.md`, skill
   `gameplay-state`):** no dynamic ECS, by decision. A game's state is plain data it owns:
   one struct with fixed arrays, `EntityStore<N>` for scene objects, columns by hand for
@@ -1145,7 +1155,7 @@ since #122.
     priority, `draw`, `CaptionPlace::SecondScreen` on the 3DS), `CameraFx`, `ScreenFlash`
     (≤ 3 flashes/s under the guard), `FlashMonitor` (PC strict mode warns on raw
     strobes), `HoldToggle`.
-  - **Outlines:** `access::Outline`/`draw_outlined` ring key 3D objects in high contrast
+  - **Outlines:** `access::Outline`/`draw_outlined` (`Outline::draw_posed`: with a pose) ring key 3D objects in high contrast
     with a second unlit draw just behind them (no backend code; castle64's player and
     boars, Solid Eleven's ball).
   - **Tools:** `cargo xtask access check|shot --json` (every screen at 200 % on each
@@ -2144,6 +2154,9 @@ cargo test --workspace
 - **A new draw path that reads a mesh's normals or its winding asks `affine::Shape`** (ADR 0081), or
   a mirrored model comes out inside out on that path alone. Compare it with the mesh baked under
   the matrix (`any_scale.rs`), never with the other path: both once had the same fault.
+- **A fact the draw is decided by belongs in `MeshLayout::without_vertices` too** (ADR 0042 §5): a
+  dynamic mesh on the GPU path has no vertices to ask. `axis_normals` was left `false` there, and a
+  stretched dynamic box took other sums than the same box baked.
 - **`DrawFlags` holds an order beside its yes-or-no bits** (ADR 0082): the byte is full. `with` ORs
   both, so two orders mix into a third; a new mark needs another home, not a ninth bit.
 - **A ribbon is built in the space it is drawn in.** `Alignment::View { eye }` takes the
@@ -2362,10 +2375,16 @@ cargo test --workspace
 - **A GPU copy keyed by model id must follow every rewrite of its blob.** The PC
   renderer uploads a model's GPU stream at its first GPU draw and keeps it; a blob
   rewritten while the GPU path is off (`TRINO_PC_TNL=cpu`, `set_hw_tnl(false)`) and drawn
-  later on the GPU path draws the old stream. Dynamic meshes rewrite the stream with the
-  blob, or drop it when the path is off (`PcRenderer::write_dynamic`); the test that
-  catches it compares a rewritten slot with the baked model's frame
-  (`a_rewritten_mesh_shows_only_this_frames_vertices`).
+  later on the GPU path draws the old stream. A dynamic mesh rewrites its stream on every draw
+  the GPU path takes; the tests that catch it compare a slot with the baked model's frame
+  (`a_rewritten_mesh_shows_only_this_frames_vertices`,
+  `a_slot_changes_paths_with_this_frames_vertices`).
+- **A mesh laid out by `MeshLayout::without_vertices` has none to read** (ADR 0042 §5). A new
+  reader of a draw's vertices on the CPU (a shadow, a decal, a pick) must take them from the
+  `DynamicMesh` inside `draw_mesh`, or have the blob written there first; it panics otherwise.
+- **A place that builds a mesh to pose attaches both tables** (ADR 0078): `with_poses` +
+  `with_pose_cache`, then `self.joint_poses.pose(mesh, model, anim)` (after `with_submesh`), or
+  that path draws the bind pose of a model posed from code.
 - **A host request kept in one `Option` slot loses the second request of a frame.** The
   PC's input requests were one slot, so `rebind_key` then `reset_bindings` in the same
   update kept only the reset (ADR 0045). Requests a game can make several of per frame
@@ -3411,6 +3430,10 @@ cargo test --workspace
   the space marker (`blend_space`) before its command, or it is drawn by an encoded pipeline into
   an sRGB view and comes out washed. `blend::twin` reads `@fragment\nfn name(in: T) ->
   @location(0) vec4<f32> {`: keep entry points in that form.
+- **Fewer copies is not faster until measured** (ADR 0042): writing a dynamic mesh's vertices
+  straight to the upload memory took twice the blob's time, by `array::map` in the loop (a call
+  per corner, not inlined) and small writes to memory that may not be cached. Build a chunk on the
+  stack in a plain loop, copy it whole, and time a release build against the old one.
 - **Never copy a multisampled float target in a frame's path:** on an integrated GPU a copy in and
   out at 1080p with 4× MSAA was 25 ms a frame, 0.3 on a discrete one (ADR 0068). Measure
   bandwidth on the small GPU before choosing a design by the big one's numbers.

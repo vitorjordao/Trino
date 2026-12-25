@@ -142,9 +142,15 @@ with joint masks, clip events and root motion, and returns an `AnimRef` every ba
 already draws.
 
 **You touch:** `ModelParams::anim` (`AnimRef`), `trino_core::anim::{AnimGraphInstance,
-GraphBlob, GraphTables, GraphInstance}`, `Renderer::push_pose`; manifest keys `events`,
+GraphBlob, GraphTables, GraphInstance}`, `Renderer::{push_pose, push_joint_pose}`; manifest keys `events`,
 `root_motion`, `anim_compression`, `ik`, `joint_bounds`; `Renderer::marker_world`,
 `joint_world`, `joint_bounds`; `cargo xtask model inspect`, `anim check|simulate`.
+
+**A pose from code.** On the PC and the Web a game that has its own animator gives the
+joints' matrices and the renderer does the rest:
+`params.anim = renderer.push_joint_pose(model, &joints, None)`, once a frame, for any draw of
+that model. The model needs a skeleton, not clips.
+[ADR 0078](adr/0078-joint-poses.md).
 
 **Markers and joint boxes.** A glTF empty (a hand socket, a hinge, a pin) bakes as a named
 marker on the joint it follows, so a thrown object starts at the hand:

@@ -1007,6 +1007,18 @@ fn an_outline_is_a_larger_unlit_copy_behind_the_object() {
     };
     assert_eq!(copy.shading, Shading::Unlit);
     assert_eq!(copy.emissive, OUTLINE_COLOR);
+    assert_eq!(copy.anim, None);
+    // A posed object's ring is in its pose.
+    let anim = Some(trino_core::AnimRef::new(trino_core::ClipId(7), 0.4));
+    let posed = ModelParams { anim, ..params };
+    let mut p = Recorder::new();
+    p.add_mesh(cube, bounded_cube());
+    p.set_camera(&camera);
+    let material = Material::VertexLit;
+    draw_outlined(&mut p, &camera, cube, &at, material, &posed, Some(&ring));
+    for call in &p.calls {
+        assert!(matches!(call, Call::Model { params, .. } if params.anim == anim));
+    }
     let (ring_tris, object_tris) = on.tris.split_at(*emitted);
     assert!(ring_tris.iter().all(|t| t.colors == [OUTLINE_COLOR; 3]));
 

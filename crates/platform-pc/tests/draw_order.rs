@@ -132,6 +132,9 @@ enum Way {
     Dynamic,
     /// A model whose texture (half alpha) keeps it on the CPU path.
     Veiled,
+    /// The same of a dynamic mesh, whose blob is then written after the
+    /// draw was decided (ADR 0042 §5).
+    DynamicVeiled,
 }
 
 fn put(r: &mut PcRenderer, way: Way, z: f32, p: &ModelParams) {
@@ -148,6 +151,11 @@ fn put(r: &mut PcRenderer, way: Way, z: f32, p: &ModelParams) {
                 ..*p
             };
             r.draw_model_matrix(SHEET, &at(z), Material::VertexLit, &p);
+        }
+        Way::DynamicVeiled => {
+            let (v, i) = sheet();
+            let mesh = DynamicMesh::new(&v, &i).textured(VEIL);
+            r.draw_mesh(&mesh, &at(z), p);
         }
     }
 }
@@ -257,6 +265,13 @@ fn five_translucent_draws_keep_the_authored_order_from_any_camera() {
         Way::Veiled,
         Way::Instance,
     ];
+    let mixed_dynamic = [
+        Way::Dynamic,
+        Way::DynamicVeiled,
+        Way::Dynamic,
+        Way::Model,
+        Way::DynamicVeiled,
+    ];
     let half = 128.0 / 255.0;
     let mut want = back();
     for c in colors {
@@ -269,13 +284,15 @@ fn five_translucent_draws_keep_the_authored_order_from_any_camera() {
             [Way::Instance; 5],
             [Way::Dynamic; 5],
             [Way::Veiled; 5],
+            [Way::DynamicVeiled; 5],
             mixed,
+            mixed_dynamic,
         ] {
             for eye in eyes {
                 // Submitted in another order than the authored one.
                 let px = frame_from(&mut r, eye, |r| {
                     for k in [3, 0, 4, 2, 1] {
-                        let veiled = ways[k] == Way::Veiled;
+                        let veiled = matches!(ways[k], Way::Veiled | Way::DynamicVeiled);
                         let mut tint = colors[k];
                         tint.a = if veiled { 255 } else { 128 };
                         let p = paint(tint).with_order(orders[k]);
@@ -284,7 +301,7 @@ fn five_translucent_draws_keep_the_authored_order_from_any_camera() {
                 });
                 close(&format!("{ways:?} {eye:?} hw {hw}"), middle(&px), want, 4.0);
             }
-            if hw && ways == mixed {
+            if hw && (ways == mixed || ways == mixed_dynamic) {
                 let s = r.stats().tnl;
                 assert_eq!(s.pc_gpu_draws, 3, "both paths in one stream");
             }
@@ -438,5 +455,89 @@ fn the_frame_says_which_dynamic_meshes_it_left_out() {
         assert_eq!(r.set_dynamic_mesh_limit(700), 0);
         assert_eq!(many(&mut r, 2), (0, 2));
         assert_eq!(r.dropped_meshes()[0].reason, DropReason::Vertices);
+    }
+}
+
+/// Past the default limit every mesh still draws its own vertices, on both
+/// paths, blended and ordered: 600 tiles are the picture of one mesh with all
+/// of them.
+#[test]
+fn six_hundred_direct_meshes_keep_their_vertices() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    let (cols, n) = (30, 600usize);
+    let normal = Vec3::new(0.0, 0.0, -1.0);
+    let tile = |k: usize| {
+        let (x, y) = ((k % cols) as f32, (k / cols) as f32);
+        let c = Color::rgb((k % 251) as u8, (k * 7 % 256) as u8, (k / 3) as u8);
+        [(0.1, 0.1), (0.1, 0.9), (0.9, 0.9), (0.9, 0.1)].map(|(u, v)| {
+            let p = Vec3::new((x + u) * 0.2 - 3.0, (y + v) * 0.2 - 2.0, 0.0);
+            DynVertex::new(p, normal, c)
+        })
+    };
+    let quad = [0u16, 1, 2, 0, 2, 3];
+    let all: Vec<DynVertex> = (0..n).flat_map(tile).collect();
+    let indices: Vec<u16> = (0..n as u16)
+        .flat_map(|k| quad.map(|i| k * 4 + i))
+        .collect();
+    assert_eq!(r.set_dynamic_mesh_limit(n as u32), n as u32);
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        for p in [paint(Color::WHITE), blended(Color::WHITE)] {
+            let want = frame(&mut r, |r| {
+                r.draw_mesh(&DynamicMesh::new(&all, &indices), &at(0.0), &p)
+            });
+            let got = frame(&mut r, |r| {
+                for k in 0..n {
+                    let p = p.with_order((k % 16) as i8 - 8);
+                    r.draw_mesh(&DynamicMesh::new(&tile(k), &quad), &at(0.0), &p);
+                }
+            });
+            assert!(got == want, "hw {hw}, {:?}", p.flags);
+            let s = r.stats();
+            assert_eq!((s.dynamic_meshes, s.dynamic_rejected), (600, 0));
+            assert_eq!(s.tnl.pc_gpu_draws, if hw { 600 } else { 0 });
+        }
+    }
+}
+
+/// The limit counts every mesh that passed, whichever way its vertices went:
+/// to the GPU, into a late blob, or nowhere (out of the view). What is left
+/// out is named by its call and leaves no pixel; the next frame starts over.
+#[test]
+fn the_limit_counts_direct_and_late_meshes_alike() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    assert_eq!(r.set_dynamic_mesh_limit(4), 4);
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let four = |r: &mut PcRenderer| {
+            put(r, Way::Dynamic, 0.4, &blended(Color::rgb(10, 90, 200)));
+            put(r, Way::DynamicVeiled, 0.2, &paint(Color::rgb(200, 40, 30)));
+            put(r, Way::Dynamic, -90.0, &paint(Color::WHITE)); // behind the eye
+            let glass = paint(Color::rgba(20, 220, 60, 90));
+            put(r, Way::Dynamic, 0.6, &glass.with_order(2));
+        };
+        let want = frame(&mut r, four);
+        assert!(r.dropped_meshes().is_empty());
+        assert_eq!(r.stats().dynamic_meshes, 4, "hw {hw}");
+        let got = frame(&mut r, |r| {
+            four(r);
+            let late = blended(Color::rgb(255, 0, 255)).with_order(7);
+            put(r, Way::Dynamic, -1.0, &late);
+            put(r, Way::DynamicVeiled, -1.0, &late);
+        });
+        assert!(got == want, "hw {hw}: the dropped ones left no pixel");
+        let why: Vec<_> = (r.dropped_meshes().iter())
+            .map(|d| (d.call, d.reason))
+            .collect();
+        assert_eq!(why, [(4, DropReason::Limit), (5, DropReason::Limit)]);
+        let s = r.stats();
+        assert_eq!((s.dynamic_meshes, s.dynamic_rejected), (4, 2));
+        assert!(frame(&mut r, four) == want, "hw {hw}: the next frame");
     }
 }

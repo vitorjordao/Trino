@@ -1734,8 +1734,15 @@ pub fn draw_nodes_with(
             && let (Some(camera), Some(o), LodPick::Model(m)) =
                 (access.camera, node.outline(), pick)
         {
-            o.at(&matrix)
-                .draw(renderer, camera, m, &matrix, Material::VertexLit);
+            let ring = o.at(&matrix);
+            ring.draw_posed(
+                renderer,
+                camera,
+                m,
+                &matrix,
+                Material::VertexLit,
+                params.anim,
+            );
         }
         match (pick, node.submesh_surfaces()) {
             // The node's own model, drawn under one material per submesh

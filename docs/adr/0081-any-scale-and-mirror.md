@@ -41,7 +41,9 @@ one `draw_model_instances` call may be wound either way: the call splits where t
 and the batches merge again by state.
 
 A skeleton has one winding for the draw: the majority of its joints' (a rig mirrored as a whole has
-them all). A rig with one mirrored limb still shows that limb inside out: bake that limb mirrored.
+them all), whether a clip, a graph or the game's matrices (ADR 0078) pose it. A rig with one
+mirrored limb still shows that limb inside out: bake that limb mirrored, or draw the pose with
+`double_sided: true`.
 
 ### 3. The CPU path places the mesh first; the core's T&L is untouched
 

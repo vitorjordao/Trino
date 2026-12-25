@@ -908,3 +908,63 @@ fn console_eeprom_and_3ds_capacities_accept_exact_limit_and_reject_plus_one() {
         })
     );
 }
+
+#[test]
+fn failed_retry_after_dropping_corrupted_restores_backup_bytes() {
+    struct AlwaysFailWriteStore {
+        corrupted: Option<Vec<u8>>,
+        drops: usize,
+        writes: usize,
+    }
+    impl SlotStore for AlwaysFailWriteStore {
+        fn read_slot(&mut self, _: u8, _: &mut [u8]) -> Result<Option<usize>, SaveError> {
+            Ok(None)
+        }
+        fn write_slot(&mut self, _: u8, _: &[u8]) -> Result<(), SaveError> {
+            self.writes += 1;
+            Err(SaveError::Io)
+        }
+        fn read_legacy(&mut self, _: &mut [u8]) -> Result<Option<usize>, SaveError> {
+            Ok(None)
+        }
+    }
+    impl save::HostSlotStore for AlwaysFailWriteStore {
+        fn keep_corrupted(&mut self, bytes: &[u8]) -> Result<(), SaveError> {
+            self.corrupted = Some(bytes.to_vec());
+            Ok(())
+        }
+        fn read_corrupted(&mut self, buf: &mut [u8]) -> Result<Option<usize>, SaveError> {
+            Ok(self.corrupted.as_ref().map(|b| {
+                let n = b.len().min(buf.len());
+                buf[..n].copy_from_slice(&b[..n]);
+                b.len()
+            }))
+        }
+        fn drop_corrupted(&mut self) -> bool {
+            if self.corrupted.take().is_some() {
+                self.drops += 1;
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    let original = b"preserved-damaged-slot-bytes".to_vec();
+    let mut store = AlwaysFailWriteStore {
+        corrupted: Some(original.clone()),
+        drops: 0,
+        writes: 0,
+    };
+    let mut scratch = vec![0u8; save::slot_file_len(128)];
+    let mut file = vec![0u8; save::slot_file_len(128)];
+    let res = save::write_host_slot_files(&mut store, b"new-save", &mut scratch, &mut file);
+    assert_eq!(res, Err(SaveError::Io));
+    assert_eq!(store.writes, 2, "must try once, drop backup, then retry");
+    assert_eq!(store.drops, 1);
+    assert_eq!(
+        store.corrupted.as_deref(),
+        Some(original.as_slice()),
+        "failed retry must restore the dropped `.corrupted` bytes from memory"
+    );
+}

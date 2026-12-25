@@ -105,9 +105,12 @@ a claimed `seq` (newest), then the larger non-empty file (slot A on a tie):
 - **Best effort, never a blocker:** keeping `.corrupted` never prevents the game from
   saving. If writing `.corrupted` fails (full disk, blocked path, tight quota), the write
   proceeds anyway and logs a warning (`HostWrite::backup_failed`). On tight storage
-  quotas (Web `localStorage`), if writing either new slot fails with `SaveError::Io`, the
-  store drops `.corrupted` (`HostSlotStore::drop_corrupted`) and retries so the live save
-  always wins over the backup.
+  quotas (Web `localStorage`), if writing a new slot fails with `SaveError::Io`,
+  `write_host_slot_files` reads the existing `.corrupted` bytes into its scratch buffer in
+  memory, drops `.corrupted` (`HostSlotStore::drop_corrupted`), and retries the slot
+  write; if the retry succeeds, the live save wins over the backup, and if the retry also
+  fails, the backup bytes are restored in place so neither the backup nor the old intact
+  slots are lost.
 - **One copy, not a history:** a new corruption replaces `.corrupted`; normal writes while
   slots are intact leave `.corrupted` untouched.
 - **Visibility to the game:** `Platform::save_corrupted_backup(&self) -> bool` (default

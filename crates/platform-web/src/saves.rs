@@ -81,6 +81,10 @@ impl<K: KeyValue> HostSlotStore for Slots<'_, K> {
         self.kv.set(&key, &crate::b64::encode(bytes))
     }
 
+    fn read_corrupted(&mut self, buf: &mut [u8]) -> Result<Option<usize>, SaveError> {
+        self.read(&self.corrupted_key(), buf)
+    }
+
     fn drop_corrupted(&mut self) -> bool {
         if self.has_corrupted_backup() {
             self.kv.remove(&self.corrupted_key()).is_ok()
@@ -500,5 +504,39 @@ mod tests {
         )
         .unwrap();
         assert_eq!((&out[..r2.len], r2.status), (&data3[..], SaveStatus::Ok));
+
+        // Third case (N2): quota is too small for the new save EVEN after
+        // dropping `.corrupted`: the write fails, AND `.corrupted` is restored
+        // unchanged from memory instead of being lost alongside the failed save.
+        let mut kv3 = CappedMap {
+            inner: HashMap::new(),
+            max_chars: 260,
+        };
+        let keep_bytes = b"damaged-evidence-must-survive";
+        Slots {
+            kv: &mut kv3,
+            key: "trino-save:q3",
+        }
+        .keep_corrupted(keep_bytes)
+        .unwrap();
+        let expected_b64 = kv3.inner.get("trino-save:q3.corrupted").cloned().unwrap();
+        // A 220 B save encodes to 316 base64 chars (> 260 max_chars even alone).
+        let too_big = [0x99u8; 220];
+        let mut big_file = vec![0u8; slot_file_len(too_big.len())];
+        let res = save::write_host_slot_files(
+            &mut Slots {
+                kv: &mut kv3,
+                key: "trino-save:q3",
+            },
+            &too_big,
+            &mut scratch,
+            &mut big_file,
+        );
+        assert_eq!(res, Err(SaveError::Io));
+        assert_eq!(
+            kv3.inner.get("trino-save:q3.corrupted"),
+            Some(&expected_b64),
+            "corrupted backup must be restored when the retried save also fails"
+        );
     }
 }

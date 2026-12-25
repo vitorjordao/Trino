@@ -824,6 +824,14 @@ pub trait HostSlotStore: SlotStore {
         Ok(())
     }
 
+    /// Read any existing `.corrupted` backup into `buf`, returning its full
+    /// byte length (`Ok(None)` when no backup exists). Used before
+    /// [`drop_corrupted`](Self::drop_corrupted) so the backup can be restored
+    /// if the retried save also fails. Default: `Ok(None)`.
+    fn read_corrupted(&mut self, _buf: &mut [u8]) -> Result<Option<usize>, SaveError> {
+        Ok(None)
+    }
+
     /// Remove any `.corrupted` backup copy when storage is too tight to hold
     /// both new slots and the backup. Returns `true` if a backup existed and
     /// was removed (signaling that retrying the slot write may now fit). The
@@ -1085,15 +1093,30 @@ fn write_slot_or_drop_backup(
     store: &mut dyn HostSlotStore,
     slot: u8,
     bytes: &[u8],
+    scratch: &mut [u8],
     backup_failed: &mut bool,
 ) -> Result<(), SaveError> {
     match store.write_slot(slot, bytes) {
         Ok(()) => Ok(()),
-        Err(SaveError::Io) if store.drop_corrupted() => {
-            // Tight quota (e.g. Web localStorage): a `.corrupted` copy existed
-            // and was dropped to make room; retry the live save.
-            *backup_failed = true;
-            store.write_slot(slot, bytes)
+        Err(SaveError::Io) => {
+            // Keep the `.corrupted` copy in memory before dropping it so if the
+            // retried save also fails we can restore the copy unchanged (N2).
+            let Ok(Some(saved_len)) = store.read_corrupted(scratch) else {
+                return Err(SaveError::Io);
+            };
+            if saved_len > scratch.len() || !store.drop_corrupted() {
+                return Err(SaveError::Io);
+            }
+            match store.write_slot(slot, bytes) {
+                Ok(()) => {
+                    *backup_failed = true;
+                    Ok(())
+                }
+                Err(e) => {
+                    let _ = store.keep_corrupted(&scratch[..saved_len]);
+                    Err(e)
+                }
+            }
         }
         Err(e) => Err(e),
     }
@@ -1137,9 +1160,15 @@ pub fn write_host_slot_files(
     {
         backup_failed = true;
     }
-    write_slot_or_drop_backup(store, r.next_slot, &file[..n], &mut backup_failed)?;
+    write_slot_or_drop_backup(store, r.next_slot, &file[..n], scratch, &mut backup_failed)?;
     if repair_both {
-        write_slot_or_drop_backup(store, 1 - r.next_slot, &file[..n], &mut backup_failed)?;
+        write_slot_or_drop_backup(
+            store,
+            1 - r.next_slot,
+            &file[..n],
+            scratch,
+            &mut backup_failed,
+        )?;
     }
     Ok(HostWrite {
         read: SlotRead {

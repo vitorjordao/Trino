@@ -61,7 +61,10 @@ rustc) echo "cargo chatter"
 esac"#
             ),
         );
-        f.tool("rustup", r#"[ "$2" = add ] && echo "rustup chatter"; exit 0"#);
+        f.tool(
+            "rustup",
+            r#"[ "$2" = add ] && echo "rustup chatter"; exit 0"#,
+        );
         f.tool(
             "wasm-bindgen",
             &format!(

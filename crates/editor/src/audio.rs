@@ -486,7 +486,7 @@ impl Player {
             PREVIEW,
             trino_platform_pc::audio::DecodedClip::pcm(samples, channels, bus),
         );
-        self.voice = self.audio.play_voice(
+        let voice = self.audio.play_voice(
             PREVIEW,
             &SoundParams {
                 bus: Some(bus),
@@ -494,6 +494,9 @@ impl Player {
             },
             false,
         );
+        // Without a device a one-shot is over as it starts (nobody would
+        // hear it): the tab still shows what was asked for, until Stop.
+        self.voice = voice.filter(|_| self.audio.device_playing());
         self.what = Some(what);
     }
 

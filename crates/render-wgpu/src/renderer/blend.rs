@@ -314,6 +314,8 @@ pub(super) struct BlendSet {
     /// The linear-light tier's, without its reflection's code and with it
     /// (`LinearSets::mirrors`).
     pub linear: [Option<linear::LinearPipes>; 2],
+    /// The same two with the lamps' shadows (`LinearGpu::shadowed`).
+    pub lamps: [Option<linear::LinearPipes>; 2],
     /// Blob and planar shadows over a scene of linear light.
     pub shadow: Option<shadow::ShadowPipes>,
     /// The copies, in and out (the copy route's).
@@ -431,6 +433,7 @@ impl LinearBlendGpu {
                 water,
                 mesh: None,
                 linear: [None, None],
+                lamps: [None, None],
                 shadow: None,
                 copies: None,
             }
@@ -438,7 +441,12 @@ impl LinearBlendGpu {
         if let (None, Some(src)) = (&set.mesh, needs.mesh) {
             set.mesh = Some(gpu_tnl::blend_pipelines(device, src, samples, format, hdr));
         }
-        let lit = &mut set.linear[needs.mirrors as usize];
+        let shadowed = needs.linear.is_some_and(|l| l.shadowed);
+        let lit = if shadowed {
+            &mut set.lamps[needs.mirrors as usize]
+        } else {
+            &mut set.linear[needs.mirrors as usize]
+        };
         if let (None, Some(l)) = (&lit, needs.linear) {
             *lit = Some(l.blend_pipes(device, format, samples, needs.mirrors));
         }

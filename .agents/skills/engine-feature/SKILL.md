@@ -163,6 +163,10 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   an export whose value is not the default. Compare pixels with the core's reference, on
   both T&L paths (`crates/platform-pc/tests/linear_light.rs`). Break each path once: a scene
   with one state a frame lets all four through.
+- **Something kept between frames (a lamp's shadow map: ADR 0084) is compared by all it was drawn
+  from**, bit for bit: the mesh's revision, the matrix, the pose. Test every way it goes stale (moved,
+  posed, rewritten, gone, in and out of reach) against a renderer that never kept it, and test that a
+  still frame draws none.
 - **A second set of pipelines or passes needs one frame with every kind of draw** (ADR 0068): 14 of
   21 planted defects passed tests that drew one kind each. Draw them all, opaque and cut-out ones
   and 2D under the 3D too, by two routes that must agree

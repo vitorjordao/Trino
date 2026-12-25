@@ -23,7 +23,8 @@ pub struct GpuLight {
     pub color_spot: [f32; 4],
     /// Spot axis (unit, world), `cos` of the outer half-angle.
     pub dir_cos: [f32; 4],
-    /// `1 / (cos inner - cos outer)`, unused.
+    /// `1 / (cos inner - cos outer)`, then the linear tier's shadow map of
+    /// this light + 1 (0: none, always in this tier).
     pub cone: [f32; 4],
 }
 

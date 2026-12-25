@@ -126,6 +126,13 @@ pub fn engine_checks(
         DynamicProbe::Skipped => platform.log("TRINO_STEP:linear light skipped (no read_pixel)\n"),
         DynamicProbe::NoneHere => platform.log("TRINO_STEP:linear light none on this target\n"),
     }
+    match lamp_shadow(renderer)? {
+        DynamicProbe::Probed => {
+            platform.log("TRINO_STEP:lamp shadow ok (a lamp blocked, let through and let go)\n")
+        }
+        DynamicProbe::Skipped => platform.log("TRINO_STEP:lamp shadow skipped (no read_pixel)\n"),
+        DynamicProbe::NoneHere => platform.log("TRINO_STEP:lamp shadow none on this target\n"),
+    }
     match linear_blend(renderer)? {
         DynamicProbe::Probed => {
             platform.log("TRINO_STEP:linear blend ok (a panel and two panes)\n")
@@ -3824,6 +3831,80 @@ pub fn linear_light(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
         if off(got.r, want.r) || off(got.g, want.g) || off(got.b, want.b) {
             return Err("linear light: the quad is not the color the core works out");
         }
+    }
+    Ok(DynamicProbe::Probed)
+}
+
+/// A marked lamp's shadow ([`Renderer::set_light_shadows`], ADR 0084): a
+/// sheet between a lamp and a wall takes the lamp's light, 60 % of it at a
+/// strength of 0.6, none once it moved away. The consoles have no such
+/// maps and compile none of it.
+#[cfg(any(target_os = "none", target_os = "horizon"))]
+pub fn lamp_shadow(_: &mut dyn Renderer) -> Result<DynamicProbe, &'static str> {
+    Ok(DynamicProbe::NoneHere)
+}
+
+/// See above.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn lamp_shadow(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'static str> {
+    use trino_core::lit::{self, LinearLight};
+    use trino_core::{DynVertex, DynamicMesh, LightShadow, LocalLight, Mat34};
+    let caps = *renderer.caps();
+    if caps.max_shadowed_lights == 0 {
+        return Ok(DynamicProbe::NoneHere);
+    }
+    let quad = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| {
+        DynVertex::new(
+            Vec3::new(x, y, 0.0),
+            Vec3::new(0.0, 0.0, -1.0),
+            Color::WHITE,
+        )
+    });
+    let quad = DynamicMesh::new(&quad, &[0, 2, 1, 0, 3, 2]);
+    // The sheet hangs beside the view of the wall's center.
+    let lamp = LocalLight::point(Vec3::new(1.5, 0.0, -1.5), Color::rgb(210, 180, 160), 6.0);
+    let mut light = [0.0; 3];
+    for (i, (strength, aside)) in [(1.0, 0.0), (0.6, 0.0), (1.0, 3.0)].into_iter().enumerate() {
+        renderer.begin_frame(Color::BLACK);
+        renderer.set_camera(&Camera3 {
+            eye: Vec3::new(0.0, 0.0, -3.0),
+            target: Vec3::ZERO,
+            ..Camera3::DEFAULT
+        });
+        renderer.set_linear_light(Some(&LinearLight {
+            sun: Vec3::ZERO,
+            ..LinearLight::DEFAULT
+        }));
+        renderer.set_local_lights(&[lamp]);
+        renderer.set_light_shadows(&[LightShadow::of(&lamp).with_strength(strength)]);
+        let params = ModelParams {
+            double_sided: true,
+            shadow: trino_core::ShadowCast::Mesh,
+            ..ModelParams::DEFAULT
+        };
+        renderer.draw_mesh(&quad, &Mat34::IDENTITY, &params);
+        let mut at = Mat34::IDENTITY;
+        for (axis, move_to) in [0.75, aside, -0.75].into_iter().enumerate() {
+            at.m[axis][axis] = 0.2;
+            at.m[axis][3] = move_to;
+        }
+        renderer.draw_mesh(&quad, &at, &params);
+        renderer.end_frame();
+        let (x, y) = (caps.screen_width as u32 / 2, caps.screen_height as u32 / 2);
+        let Some(got) = renderer.read_pixel(x, y) else {
+            return Ok(DynamicProbe::Skipped);
+        };
+        light[i] = lit::linear(got).x;
+    }
+    let [blocked, some, free] = light;
+    if free < 0.05 {
+        return Err("lamp shadow: a lamp nothing blocks doesn't light the wall");
+    }
+    if blocked > 0.01 * free + 1e-3 {
+        return Err("lamp shadow: a sheet lets the lamp through");
+    }
+    if (some / free - 0.4).abs() > 0.05 {
+        return Err("lamp shadow: a strength of 0.6 doesn't leave 40 % of the lamp");
     }
     Ok(DynamicProbe::Probed)
 }

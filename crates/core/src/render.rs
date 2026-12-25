@@ -1131,6 +1131,20 @@ pub trait Renderer {
     /// the draws that cast.
     fn set_shadows(&mut self, _shadows: Option<&crate::shadow::ShadowSettings>) {}
 
+    /// Local lights that cast shadows this frame
+    /// ([`crate::LightShadow`], issue #265, ADR 0084): the first
+    /// [`Caps::max_shadowed_lights`] of them that would show, under
+    /// [`set_linear_light`](Self::set_linear_light). Each names a light of
+    /// [`set_local_lights`](Self::set_local_lights) by its place, reach and
+    /// kind, and has its own strength, bias and softness. The casters are
+    /// the sun's: the draws whose [`ModelParams::shadow`] is a mesh (or
+    /// `Auto`), with or without [`set_shadows`](Self::set_shadows). A map is
+    /// kept from frame to frame and drawn again only where a light or a
+    /// caster in its reach changed. **Cleared at `begin_frame`**: set it
+    /// every frame, before the draws that cast. An empty list, or never
+    /// called: the frame as always. Ignored where the caps say 0.
+    fn set_light_shadows(&mut self, _shadows: &[crate::LightShadow]) {}
+
     /// The surfaces blob and planar shadows land on this frame (the first
     /// [`crate::shadow::MAX_SHADOW_PLANES`]): each caster's goes onto the
     /// receiver under it, cut to its rectangle. The Map tier shades every

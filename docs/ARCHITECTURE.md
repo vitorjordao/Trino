@@ -342,6 +342,11 @@ not run. The consoles keep `set_light`. Details in [ADR 0067](adr/0067-linear-li
 `LinearLight::reflection` adds what surfaces mirror of a three-color surroundings
 (`trino_core::reflection`, [ADR 0069](adr/0069-linear-environment-reflection.md)).
 
+`Renderer::set_light_shadows` marks up to two of the lamps (`Caps::max_shadowed_lights`): each gets
+a depth map (six faces a point light, one a narrow spot, `renderer/lamp_map.rs`) that scales its own
+term, read as `trino_core::lamp_shadow::LampMap` says. A face is drawn again only when a caster it
+sees, or the lamp, changed ([ADR 0084](adr/0084-shadows-of-marked-lamps.md)).
+
 ### Linear blending (issue #238)
 
 `Renderer::set_linear_blend` (cleared at `begin_frame`, a no-op by default) puts the translucent

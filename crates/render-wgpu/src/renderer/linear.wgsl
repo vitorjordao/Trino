@@ -14,11 +14,16 @@
 // was without the reflection: even skipped at run time, the term made a
 // driver round one pixel in 300,000 another way.
 
+// LAMPS is true in the modules of a frame whose lamps cast shadows (ADR
+// 0084, `lamps_on` in linear.rs): the others' code is what it was.
+const LAMPS: bool = false;
+
 struct LinLight {
     pos_radius: vec4<f32>,
     // Linear color x intensity; w: 1 = a spot.
     color_spot: vec4<f32>,
     dir_cos: vec4<f32>,
+    // x: 1 / (cos inner - cos outer); y: its map + 1 (0: no shadow).
     cone: vec4<f32>,
 };
 
@@ -70,6 +75,21 @@ struct SunMap {
 @group(LINEAR_GROUP) @binding(1) var<uniform> sun_map: SunMap;
 @group(LINEAR_GROUP) @binding(2) var t_sun_map: SUNMAP;
 @group(LINEAR_GROUP) @binding(3) var s_sun_map: sampler_comparison;
+
+// The marked lamps' maps (`LampMap`).
+struct LampMap {
+    // xyz: the lamp; w: nearer than this nothing casts.
+    pos: vec4<f32>,
+    // far / (far - near), a face's half width at 1, strength, bias.
+    look: vec4<f32>,
+    // Texels per side, between two compares (texels), compares per side.
+    grid: vec4<f32>,
+    // A spot's axis; w: 1 = six faces, along the world's axes.
+    axis: vec4<f32>,
+};
+struct LampMaps { lamps: array<LampMap, 2> };
+@group(LINEAR_GROUP) @binding(4) var<uniform> lamp_maps: LampMaps;
+@group(LINEAR_GROUP) @binding(5) var t_lamp_maps: texture_depth_2d_array;
 
 struct LinOut {
     @builtin(position) clip: vec4<f32>,
@@ -169,6 +189,54 @@ fn sun_visible(world: vec3<f32>, n: vec3<f32>, ndl: f32, z: f32, strength: f32) 
     return 1.0 - strength * blocked * fade;
 }
 
+// `LampMap::visibility`: how much of the marked lamp `k` reaches the point.
+fn lamp_visible(k: u32, world: vec3<f32>, n: vec3<f32>) -> f32 {
+    let m = &lamp_maps.lamps[k];
+    let near = (*m).pos.w;
+    let d0 = world - (*m).pos.xyz;
+    var forward = (*m).axis.xyz;
+    var layer = k * 6u;
+    if (*m).axis.w > 0.5 {
+        let a = abs(d0);
+        if a.x >= a.y && a.x >= a.z {
+            forward = vec3<f32>(select(1.0, -1.0, d0.x < 0.0), 0.0, 0.0);
+            layer += select(0u, 1u, d0.x < 0.0);
+        } else if a.y >= a.z {
+            forward = vec3<f32>(0.0, select(1.0, -1.0, d0.y < 0.0), 0.0);
+            layer += select(2u, 3u, d0.y < 0.0);
+        } else {
+            forward = vec3<f32>(0.0, 0.0, select(1.0, -1.0, d0.z < 0.0));
+            layer += select(4u, 5u, d0.z < 0.0);
+        }
+    }
+    let z0 = dot(d0, forward);
+    if dot(n, d0) >= 0.0 || z0 <= near {
+        return 1.0;
+    }
+    let side = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(forward.y) < 0.9);
+    let right = normalize(cross(side, forward));
+    let up = cross(forward, right);
+    let size = (*m).grid.x;
+    let spacing = (*m).grid.y;
+    let texel = 2.0 * (*m).look.y * z0 / size;
+    let taps = u32((*m).grid.z + 0.5);
+    let k0 = (f32(taps) - 1.0) * 0.5;
+    let facing = dot(n, forward);
+    let slope = sqrt(max(1.0 - facing * facing, 0.0));
+    let d = d0 + n * (texel * (k0 * spacing + 1.0) * 1.42 * slope);
+    let z = max(dot(d, forward), near);
+    let reference = (1.0 - near / max(z - texel - (*m).look.w, near)) * (*m).look.x;
+    let uv = vec2<f32>(0.5, 0.5) + vec2<f32>(dot(d, right), -dot(d, up)) * (0.5 / (z * (*m).look.y));
+    var lit = 0.0;
+    for (var j = 0u; j < taps; j = j + 1u) {
+        for (var i = 0u; i < taps; i = i + 1u) {
+            let o = (vec2<f32>(f32(i), f32(j)) - vec2<f32>(k0, k0)) * (spacing / size);
+            lit = lit + textureSampleCompareLevel(t_lamp_maps, s_sun_map, uv + o, i32(layer), reference);
+        }
+    }
+    return 1.0 - (*m).look.z * (1.0 - lit / f32(taps * taps));
+}
+
 // Linear light as the target takes it: fogged at view depth `z`, encoded,
 // and under the shadow's debug view its color where the sun doesn't reach.
 fn lin_finish(s: u32, lit: vec3<f32>, z: f32, visible: f32) -> vec3<f32> {
@@ -263,8 +331,11 @@ fn linear_color(in: LinOut) -> vec4<f32> {
             let t = clamp((dot(-dir, dc.xyz) - dc.w) * (*li).cone.x, 0.0, 1.0);
             att *= t * t * select(3.0 - 2.0 * t, 1.0, square);
         }
-        let c = cs.rgb * att;
         let nl = max(dot(n, dir), 0.0);
+        if LAMPS && (*li).cone.y > 0.5 && nl > 0.0 && (bits & LIN_RECEIVES) != 0u {
+            att *= lamp_visible(u32((*li).cone.y - 0.5), in.world, normalize(in.normal));
+        }
+        let c = cs.rgb * att;
         diffuse += c * nl * keep;
         if gloss > 0.0 && nl > 0.0 {
             shine += c * specular(nh, dir, v, gloss);

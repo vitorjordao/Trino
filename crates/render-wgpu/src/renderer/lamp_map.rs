@@ -1,0 +1,340 @@
+//! The maps of the lamps a game marks (`Renderer::set_light_shadows`,
+//! ADR 0084): a depth array of six faces a lamp, the pass that draws the
+//! casters into them, and what the linear tier's shaders read
+//! (`lamp_visible` in `linear.wgsl`). The geometry is the core's
+//! ([`trino_core::lamp_shadow::LampMap`]).
+//!
+//! A face is drawn again only when something it shows changed: it keeps
+//! what it was drawn from, bit for bit, and compares.
+
+use trino_core::lamp_shadow::{LampMap, MAX_FACES, MAX_SHADOWED_LIGHTS};
+use trino_core::math3d::Mat34;
+use trino_core::{ShadowSetting, Vec3};
+
+use super::pipes;
+
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const LAYERS: usize = MAX_FACES * MAX_SHADOWED_LIGHTS;
+/// From one face's uniform to the next: the largest offset alignment.
+const STRIDE: u64 = 256;
+const FACE_BYTES: u64 = 64;
+/// `LampMaps` in the shader.
+pub(super) const PARAMS_BYTES: u64 = (64 * MAX_SHADOWED_LIGHTS) as u64;
+
+const WGSL: &str = "
+struct Face { x: vec4<f32>, y: vec4<f32>, w: vec4<f32>, depth: vec4<f32> };
+@group(0) @binding(0) var<uniform> F: Face;
+@vertex
+fn vs_lamp(@location(0) p: vec3<f32>) -> @builtin(position) vec4<f32> {
+    let h = vec4<f32>(p, 1.0);
+    let w = dot(F.w, h);
+    return vec4<f32>(dot(F.x, h), dot(F.y, h), (w - F.depth.x) * F.depth.y, w);
+}
+";
+
+/// Texels per side of a face for the quality preset, within what the
+/// device takes.
+pub fn face_size(quality: Option<ShadowSetting>, max: u32) -> u32 {
+    let size = match quality {
+        Some(ShadowSetting::Low) => 256,
+        Some(ShadowSetting::High) => 1024,
+        _ => 512,
+    };
+    size.min(max)
+}
+
+/// Something that casts this frame, in reach of a lamp.
+pub(super) struct Caster {
+    /// Its bounding sphere, world.
+    pub sphere: (Vec3, f32),
+    /// Everything its triangles come from: the mesh and its revision, the
+    /// matrix, the posed joints.
+    pub state: Vec<u32>,
+}
+
+/// The layer view a frame without a map binds: one texel it never reads.
+/// (Two layers: GL makes a one-layer array a plain texture.)
+pub(super) fn array(device: &wgpu::Device, size: u32, layers: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("trino-lamp-maps"),
+        size: wgpu::Extent3d {
+            width: size,
+            height: size,
+            depth_or_array_layers: layers,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[],
+    })
+}
+
+pub(super) fn array_view(texture: &wgpu::Texture) -> wgpu::TextureView {
+    texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array),
+        ..Default::default()
+    })
+}
+
+/// `LampMaps`: what the shaders read of `maps`.
+pub(super) fn params(maps: &[LampMap]) -> [f32; PARAMS_BYTES as usize / 4] {
+    let mut out = [0.0; PARAMS_BYTES as usize / 4];
+    for (o, m) in out.chunks_mut(16).zip(maps) {
+        let f = m.faces[0].forward;
+        o.copy_from_slice(&[
+            m.pos.x,
+            m.pos.y,
+            m.pos.z,
+            m.near,
+            m.far / (m.far - m.near),
+            m.tan,
+            m.strength,
+            m.bias,
+            m.size as f32,
+            m.spacing,
+            m.taps as f32,
+            0.0,
+            f.x,
+            f.y,
+            f.z,
+            (m.count > 1) as u32 as f32,
+        ]);
+    }
+    out
+}
+
+pub(super) struct LampPass {
+    faces: wgpu::Buffer,
+    group: wgpu::BindGroup,
+    pipeline: wgpu::RenderPipeline,
+    verts: wgpu::Buffer,
+    vert_capacity: u64,
+    /// Texels per side and lamps the array has room for.
+    room: (u32, usize),
+    layers: Vec<wgpu::TextureView>,
+    /// What each layer was last drawn from (`None`: never).
+    drawn: [Option<Vec<u32>>; LAYERS],
+}
+
+/// What [`LampPass::encode`] did.
+#[derive(Default)]
+pub(super) struct Drawn {
+    pub faces: u32,
+    pub uploaded: u32,
+    /// The array is a new one.
+    pub view: Option<wgpu::TextureView>,
+}
+
+fn vertices(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("trino-lamp-casters"),
+        size,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+impl LampPass {
+    pub fn new(device: &wgpu::Device) -> LampPass {
+        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("trino-lamp-face-bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: true,
+                    min_binding_size: wgpu::BufferSize::new(FACE_BYTES),
+                },
+                count: None,
+            }],
+        });
+        let faces = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("trino-lamp-faces"),
+            size: STRIDE * LAYERS as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("trino-lamp-face-bg"),
+            layout: &bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    buffer: &faces,
+                    offset: 0,
+                    size: wgpu::BufferSize::new(FACE_BYTES),
+                }),
+            }],
+        });
+        let shader = super::blend::module(device, "trino-lamp-map", WGSL.to_string());
+        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("trino-lamp-map-layout"),
+            bind_group_layouts: &[Some(&bgl)],
+            immediate_size: 0,
+        });
+        let pipeline = pipes::render(
+            device,
+            wgpu::RenderPipelineDescriptor {
+                label: Some("trino-lamp-map"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_lamp"),
+                    compilation_options: Default::default(),
+                    buffers: &[wgpu::VertexBufferLayout {
+                        array_stride: 12,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![0 => Float32x3],
+                    }],
+                },
+                fragment: None,
+                // Both sides, as the sun's map. No slope bias: the reader
+                // steps off its surface by what the filter needs.
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: FORMAT,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            },
+        );
+        LampPass {
+            faces,
+            group,
+            pipeline,
+            verts: vertices(device, 4096),
+            vert_capacity: 4096,
+            room: (0, 0),
+            layers: Vec::new(),
+            drawn: Default::default(),
+        }
+    }
+
+    /// Bring the maps up to date, before the scene's pass. `emit(i, out)`
+    /// appends caster `i`'s world triangles; it is called at most once a
+    /// frame for each, and not at all while nothing changed.
+    pub fn encode(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        maps: &[LampMap],
+        casters: &[Caster],
+        emit: &mut dyn FnMut(usize, &mut Vec<[f32; 3]>),
+    ) -> Drawn {
+        let mut done = Drawn::default();
+        let Some(size) = maps.first().map(|m| m.size) else {
+            return done;
+        };
+        if self.room.0 != size || self.room.1 < maps.len() {
+            let texture = array(device, size, (maps.len() * MAX_FACES) as u32);
+            self.layers = (0..maps.len() * MAX_FACES)
+                .map(|i| {
+                    texture.create_view(&wgpu::TextureViewDescriptor {
+                        dimension: Some(wgpu::TextureViewDimension::D2),
+                        base_array_layer: i as u32,
+                        array_layer_count: Some(1),
+                        ..Default::default()
+                    })
+                })
+                .collect();
+            self.room = (size, maps.len());
+            self.drawn = Default::default();
+            done.view = Some(array_view(&texture));
+        }
+        let mut verts: Vec<[f32; 3]> = Vec::new();
+        let mut spans: Vec<Option<(u32, u32)>> = vec![None; casters.len()];
+        // Each stale layer and its casters' vertices.
+        let mut stale: Vec<(usize, Vec<(u32, u32)>)> = Vec::new();
+        for (l, map) in maps.iter().enumerate() {
+            for face in 0..map.count {
+                let layer = l * MAX_FACES + face;
+                let seen = |c: &&Caster| map.sees(face, c.sphere.0, c.sphere.1);
+                let matrix = map.matrix(face);
+                let mut from: Vec<u32> = matrix.m.iter().flatten().map(|v| v.to_bits()).collect();
+                from.extend([map.near.to_bits(), map.far.to_bits()]);
+                for c in casters.iter().filter(seen) {
+                    from.extend(&c.state);
+                }
+                if self.drawn[layer].as_ref() == Some(&from) {
+                    continue;
+                }
+                self.drawn[layer] = Some(from);
+                let mut runs = Vec::new();
+                for (i, _) in casters.iter().enumerate().filter(|(_, c)| seen(c)) {
+                    let span = *spans[i].get_or_insert_with(|| {
+                        let start = verts.len() as u32;
+                        emit(i, &mut verts);
+                        (start, verts.len() as u32)
+                    });
+                    match runs.last_mut() {
+                        Some((_, end)) if *end == span.0 => *end = span.1,
+                        _ => runs.push(span),
+                    }
+                }
+                queue.write_buffer(
+                    &self.faces,
+                    layer as u64 * STRIDE,
+                    bytemuck::cast_slice(&face_uniform(map, &matrix)),
+                );
+                done.uploaded += FACE_BYTES as u32;
+                stale.push((layer, runs));
+            }
+        }
+        let bytes: &[u8] = bytemuck::cast_slice(&verts);
+        if bytes.len() as u64 > self.vert_capacity {
+            self.vert_capacity = (bytes.len() as u64).next_power_of_two();
+            self.verts = vertices(device, self.vert_capacity);
+        }
+        if !bytes.is_empty() {
+            queue.write_buffer(&self.verts, 0, bytes);
+            done.uploaded += bytes.len() as u32;
+        }
+        for (layer, runs) in &stale {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("trino-lamp-map-pass"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.layers[*layer],
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            if runs.is_empty() {
+                continue;
+            }
+            pass.set_pipeline(&self.pipeline);
+            pass.set_bind_group(0, &self.group, &[*layer as u32 * STRIDE as u32]);
+            pass.set_vertex_buffer(0, self.verts.slice(..bytes.len() as u64));
+            for &(start, end) in runs {
+                pass.draw(start..end, 0..1);
+            }
+        }
+        done.faces = stale.len() as u32;
+        done
+    }
+}
+
+/// `Face`: clip space is `x, y, (w − near) · far / (far − near), w`.
+fn face_uniform(map: &LampMap, matrix: &Mat34) -> [f32; FACE_BYTES as usize / 4] {
+    let mut out = [0.0; FACE_BYTES as usize / 4];
+    for (o, v) in out.iter_mut().zip(matrix.m.iter().flatten()) {
+        *o = *v;
+    }
+    (out[12], out[13]) = (map.near, map.far / (map.far - map.near));
+    out
+}

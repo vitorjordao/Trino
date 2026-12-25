@@ -449,6 +449,18 @@ pub struct LinearScene<'a> {
 /// The light leaving `s` toward the eye, linear and unbounded; `visible`:
 /// how much of the sun reaches it (1 without shadows).
 pub fn shade_linear(s: &LinearSurface, scene: &LinearScene, visible: f32) -> Vec3 {
+    shade_linear_lamps(s, scene, visible, &|_| 1.0)
+}
+
+/// [`shade_linear`] with the shadows of the local lights: `lamp_visible(i)`
+/// is how much of `scene.locals[i]` reaches the point
+/// ([`crate::lamp_shadow::LampMap::visibility`]).
+pub fn shade_linear_lamps(
+    s: &LinearSurface,
+    scene: &LinearScene,
+    visible: f32,
+    lamp_visible: &dyn Fn(usize) -> f32,
+) -> Vec3 {
     let l = scene.linear;
     let n = s.normal;
     if n.dot(n) < 1e-8 {
@@ -468,7 +480,7 @@ pub fn shade_linear(s: &LinearSurface, scene: &LinearScene, visible: f32) -> Vec
     if gloss > 0.0 && ndl > 0.0 {
         shine = sun * specular(n, to_sun, v, gloss);
     }
-    for light in scene.locals {
+    for (i, light) in scene.locals.iter().enumerate() {
         let to = light.pos - s.pos;
         let d2 = to.dot(to);
         if d2 <= 0.0 {
@@ -488,7 +500,7 @@ pub fn shade_linear(s: &LinearSurface, scene: &LinearScene, visible: f32) -> Vec
             let (co, inv) = spot_cone(inner, outer);
             k *= l.falloff.cone(-dir.dot(axis.normalized()), co, inv);
         }
-        let c = linear(light.color) * k;
+        let c = linear(light.color) * (k * lamp_visible(i));
         let ndl = n.dot(dir).max(0.0);
         diffuse += c * (ndl * keep);
         if gloss > 0.0 && ndl > 0.0 {
@@ -597,7 +609,8 @@ impl ShadowLookup {
             for i in 0..self.taps {
                 let du = (i as f32 - half) * self.spacing;
                 let dv = (j as f32 - half) * self.spacing;
-                lit += self.compare(u + du, v + dv, reference, depth);
+                let s = self.size as f32;
+                lit += bilinear_compare((u + du) * s, (v + dv) * s, self.size, reference, depth);
             }
         }
         let blocked = 1.0 - lit / (self.taps * self.taps) as f32;
@@ -605,26 +618,32 @@ impl ShadowLookup {
             * (1.0 - smoothstep(0.9, 1.0, edge));
         1.0 - strength.clamp(0.0, 1.0) * blocked * fade
     }
+}
 
-    /// One bilinear compare: the share of the four texels around the UV
-    /// that are not in front of `reference`.
-    fn compare(&self, u: f32, v: f32, reference: f32, depth: &dyn Fn(i32, i32) -> f32) -> f32 {
-        let s = self.size as f32;
-        let (x, y) = (u * s - 0.5, v * s - 0.5);
-        let floor = |v: f32| {
-            let i = v as i32;
-            if (i as f32) > v { i - 1 } else { i }
-        };
-        let (x0, y0) = (floor(x), floor(y));
-        let (fx, fy) = (x - x0 as f32, y - y0 as f32);
-        let top = self.size as i32 - 1;
-        let lit = |x: i32, y: i32| {
-            let d = depth(x.clamp(0, top), y.clamp(0, top));
-            if reference <= d { 1.0 } else { 0.0 }
-        };
-        let row = |y| lit(x0, y) * (1.0 - fx) + lit(x0 + 1, y) * fx;
-        row(y0) * (1.0 - fy) + row(y0 + 1) * fy
-    }
+/// One bilinear compare of a depth map of `size` texels a side: the share
+/// of the four texels around (`x`, `y`), in texels, that are not in front
+/// of `reference`.
+pub(crate) fn bilinear_compare(
+    x: f32,
+    y: f32,
+    size: u32,
+    reference: f32,
+    depth: &dyn Fn(i32, i32) -> f32,
+) -> f32 {
+    let (x, y) = (x - 0.5, y - 0.5);
+    let floor = |v: f32| {
+        let i = v as i32;
+        if (i as f32) > v { i - 1 } else { i }
+    };
+    let (x0, y0) = (floor(x), floor(y));
+    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+    let top = size as i32 - 1;
+    let lit = |x: i32, y: i32| {
+        let d = depth(x.clamp(0, top), y.clamp(0, top));
+        if reference <= d { 1.0 } else { 0.0 }
+    };
+    let row = |y| lit(x0, y) * (1.0 - fx) + lit(x0 + 1, y) * fx;
+    row(y0) * (1.0 - fy) + row(y0 + 1) * fy
 }
 
 /// A color's RGB in linear light.

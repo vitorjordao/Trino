@@ -371,6 +371,21 @@ Not done: a filter in UI screens and scene sprites, the N64 and the 3DS.
 
 ---
 
+## Done — shadows of the lamps a game marks (2026-12-25, branch `feat/lamp-shadows`, GitHub #265 and #176 item 4, ADR 0084)
+
+| Item | Evidence |
+|---|---|
+| `Renderer::set_light_shadows` (`LightShadow`: strength, bias, softness, near), `Caps::max_shadowed_lights`; `LocalLight` as it was | `core/tests/lamp_shadow.rs`: the map's geometry, flat surfaces never shadow themselves |
+| Point and spot, two at once, both T&L paths | `platform-pc/tests/lamp_shadows.rs`: within 2/255 of a ray caster on the core's lookup, golden `lamp_shadow_point` |
+| Maps kept while nothing they show changes | the same file: faces drawn, and each frame against a renderer that never kept one |
+| No mark: the old frame byte for byte, nothing drawn | the same file |
+| Browsers | the `lamp shadow` step |
+
+Not done: scenes and the Inspector (no light component yet, #176 item 1), more than two lamps,
+render targets.
+
+---
+
 ## Done — the linear-light tier mirrors its surroundings (2026-12-24, branch `feat/linear-environment-reflection`, GitHub #237, ADR 0069)
 
 | Item | Evidence |

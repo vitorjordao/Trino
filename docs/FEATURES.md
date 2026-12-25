@@ -81,6 +81,12 @@ that changes the scene end one), and `DrawFlags::BLEND` makes one blend at full 
 `set_dynamic_mesh_limit` raises the 256 `draw_mesh` calls a frame, and `dropped_meshes` says
 which ones drew nothing.
 
+Three more modes there (`Caps::draw_modes`, [ADR 0085](adr/0085-cutoff-back-faces-multiply.md)):
+`set_alpha_cutoff` picks the alpha a leaf is cut at, in the picture and in its mapped shadow;
+`set_back_faces` draws only the faces that turn away, for an outline by an inverted hull, mirrored
+or not; and `Blend::Multiply` darkens or tints what is behind, fading to nothing in fog. The
+consoles cut at one half, draw front faces and take a multiply as an ordinary blend.
+
 Read more: [ARCHITECTURE.md](ARCHITECTURE.md#rendering), ADRs
 [0003](adr/0003-software-tnl-3d.md) (software T&L), [0007](adr/0007-n64-rsp-tnl.md) and
 [0018](adr/0018-n64-rsp-coverage-and-water.md) (N64 RSP),

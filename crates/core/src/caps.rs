@@ -294,6 +294,13 @@ pub struct Caps {
     /// and the Web. `false` on the consoles (and the PC's console profiles):
     /// a draw blends by its alpha and sorts by its distance.
     pub draw_order: bool,
+    /// Do per-draw alpha cutoff ([`crate::Renderer::set_alpha_cutoff`]),
+    /// back-faces-only culling ([`crate::Renderer::set_back_faces`]) and
+    /// multiply blending ([`crate::Blend::Multiply`]) apply (issue #222,
+    /// ADR 0085)? The PC's native profile and the Web. `false` on the
+    /// consoles (and the PC's console profiles), which keep the fixed 0.5
+    /// cutout, front/both culling and alpha/additive blending.
+    pub draw_modes: bool,
     /// Does [`crate::SpriteParams::filter`] choose how a sprite is read
     /// (issue #249)? The PC's native profile and the Web. `false` on the
     /// consoles (and the PC's console profiles, and under the N64 look),
@@ -452,6 +459,7 @@ impl Caps {
         triangles_2d: false,
         any_scale: false,
         draw_order: false,
+        draw_modes: false,
         sprite_filter: false,
         cursor_control: false,
     };
@@ -527,6 +535,7 @@ impl Caps {
         triangles_2d: false,
         any_scale: false,
         draw_order: false,
+        draw_modes: false,
         sprite_filter: false,
         cursor_control: false,
     };
@@ -601,6 +610,7 @@ impl Caps {
         triangles_2d: true,
         any_scale: true,
         draw_order: true,
+        draw_modes: true,
         sprite_filter: true,
         cursor_control: true,
     };
@@ -665,6 +675,7 @@ impl Caps {
         triangles_2d: true,
         any_scale: true,
         draw_order: true,
+        draw_modes: true,
         sprite_filter: true,
         cursor_control: true,
     };

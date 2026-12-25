@@ -182,6 +182,88 @@ fn vs_light(@location(0) p: vec3<f32>) -> @builtin(position) vec4<f32> {
 }
 ";
 
+/// The light pass of a caster cut by the game's alpha cutoff (ADR 0085): a
+/// leaf's holes let the light through where the scene shows them.
+pub(crate) const LIGHT_CUT_WGSL: &str = "
+struct Light { row0: vec4<f32>, row1: vec4<f32>, row2: vec4<f32> };
+@group(0) @binding(0) var<uniform> L: Light;
+@group(1) @binding(0) var t_sprite: texture_2d<f32>;
+@group(1) @binding(1) var s_sprite: sampler;
+
+struct CutIn {
+    @location(0) pos: vec3<f32>,
+    @location(1) uv: vec2<f32>,
+    @location(2) cutoff: f32,
+};
+
+struct CutOut {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) @interpolate(flat) cutoff: f32,
+};
+
+@vertex
+fn vs_light_cut(in: CutIn) -> CutOut {
+    let h = vec4<f32>(in.pos, 1.0);
+    var out: CutOut;
+    out.clip = vec4<f32>(dot(L.row0, h), dot(L.row1, h), dot(L.row2, h), 1.0);
+    out.uv = in.uv;
+    out.cutoff = in.cutoff;
+    return out;
+}
+
+@fragment
+fn fs_light_cut(in: CutOut) {
+    if textureSample(t_sprite, s_sprite, in.uv).a < in.cutoff {
+        discard;
+    }
+}
+";
+
+/// The first alpha a texture cut at one half keeps, the cut of a mask with
+/// no cutoff asked for.
+pub(super) const HALF: u8 = 128;
+
+/// The first alpha (0..=255) that `cutoff` keeps: 0 keeps every one, and one
+/// that is no number is a half.
+pub(super) fn first_kept(cutoff: f32) -> u8 {
+    if cutoff.is_nan() {
+        return HALF;
+    }
+    // (An alpha a game names as `n / 255` keeps `n`, whatever the division
+    // rounded to.)
+    (cutoff.clamp(0.0, 1.0) * 255.0 - 1e-3).ceil() as u8
+}
+
+/// The shaders' `cut_at`: halfway below the first alpha kept.
+pub(super) fn cut_at(first: u8) -> f32 {
+    if first == HALF {
+        0.5
+    } else {
+        (first as f32 - 0.5) / 255.0
+    }
+}
+
+/// One vertex of a caster its texture cuts (`CutIn`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub(super) struct CutShadowVert {
+    pub pos: [f32; 3],
+    pub uv: [f32; 2],
+    /// [`cut_at`].
+    pub cutoff: f32,
+}
+
+/// A frame's casters, three world vertices per triangle.
+#[derive(Clone, Copy)]
+pub(super) struct Casters<'a> {
+    /// The solid ones.
+    pub verts: &'a [[f32; 3]],
+    /// The ones their textures cut, and each texture's run of them.
+    pub cut: &'a [CutShadowVert],
+    pub runs: &'a [(&'a wgpu::BindGroup, std::ops::Range<u32>)],
+}
+
 /// A `size`² depth map.
 pub(super) fn map_texture(device: &wgpu::Device, size: u32) -> wgpu::TextureView {
     device
@@ -219,20 +301,23 @@ pub(super) struct LightPass {
     params: wgpu::Buffer,
     group: wgpu::BindGroup,
     pipeline: wgpu::RenderPipeline,
+    cutout_pipeline: wgpu::RenderPipeline,
     /// The map and its size.
     map: Option<(u32, wgpu::TextureView)>,
     verts: wgpu::Buffer,
     vert_capacity: u64,
+    cut_verts: wgpu::Buffer,
+    cut_vert_capacity: u64,
 }
 
 impl LightPass {
-    pub(super) fn new(device: &wgpu::Device) -> LightPass {
+    pub(super) fn new(device: &wgpu::Device, tex3d_bgl: &wgpu::BindGroupLayout) -> LightPass {
         // The light pass: world triangles, depth only.
         let light_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("trino-shadow-light-bgl"),
             entries: &[wgpu::BindGroupLayoutEntry {
                 binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+                visibility: wgpu::ShaderStages::VERTEX,
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
@@ -299,10 +384,62 @@ impl LightPass {
                 cache: None,
             },
         );
+        let cut_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("trino-shadow-light-cut"),
+            source: wgpu::ShaderSource::Wgsl(LIGHT_CUT_WGSL.into()),
+        });
+        let cut_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("trino-shadow-light-cut-layout"),
+            bind_group_layouts: &[Some(&light_bgl), Some(tex3d_bgl)],
+            immediate_size: 0,
+        });
+        let cutout_pipeline = crate::renderer::pipes::render(
+            device,
+            wgpu::RenderPipelineDescriptor {
+                label: Some("trino-shadow-light-cut"),
+                layout: Some(&cut_layout),
+                vertex: wgpu::VertexState {
+                    module: &cut_shader,
+                    entry_point: Some("vs_light_cut"),
+                    compilation_options: Default::default(),
+                    buffers: &[wgpu::VertexBufferLayout {
+                        array_stride: core::mem::size_of::<CutShadowVert>() as u64,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![
+                            0 => Float32x3,
+                            1 => Float32x2,
+                            2 => Float32,
+                        ],
+                    }],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &cut_shader,
+                    entry_point: Some("fs_light_cut"),
+                    compilation_options: Default::default(),
+                    targets: &[],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: MAP_FORMAT,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState {
+                        constant: 0,
+                        slope_scale: 1.5,
+                        clamp: 0.0,
+                    },
+                }),
+                multisample: wgpu::MultisampleState::default(),
+                multiview_mask: None,
+                cache: None,
+            },
+        );
         LightPass {
             params: light_params,
             group: light_group,
             pipeline: light,
+            cutout_pipeline,
             map: None,
             verts: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("trino-shadow-casters"),
@@ -311,6 +448,13 @@ impl LightPass {
                 mapped_at_creation: false,
             }),
             vert_capacity: 4096,
+            cut_verts: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("trino-shadow-cut-casters"),
+                size: 1024,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            cut_vert_capacity: 1024,
         }
     }
 
@@ -319,18 +463,19 @@ impl LightPass {
         self.map.as_ref().map(|(_, v)| v)
     }
 
-    /// Record the light pass over `verts` (world positions, three per
-    /// triangle) into a map of `size` texels a side fitted by `matrix`.
-    /// Returns the bytes uploaded and whether the map is a new texture.
+    /// Record the light pass over `casters` into a map of `size` texels a
+    /// side fitted by `matrix`. Returns the bytes uploaded and whether the
+    /// map is a new texture.
     pub(super) fn encode(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
-        verts: &[[f32; 3]],
+        casters: Casters<'_>,
         matrix: &Mat34,
         size: u32,
     ) -> (u32, bool) {
+        let Casters { verts, cut, runs } = casters;
         let fresh = self.map.as_ref().is_none_or(|(s, _)| *s != size);
         if fresh {
             self.map = Some((size, map_texture(device, size)));
@@ -348,6 +493,19 @@ impl LightPass {
         }
         if !bytes.is_empty() {
             queue.write_buffer(&self.verts, 0, bytes);
+        }
+        let cut_bytes: &[u8] = bytemuck::cast_slice(cut);
+        if cut_bytes.len() as u64 > self.cut_vert_capacity {
+            self.cut_vert_capacity = (cut_bytes.len() as u64).next_power_of_two();
+            self.cut_verts = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("trino-shadow-cut-casters"),
+                size: self.cut_vert_capacity,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+        }
+        if !cut_bytes.is_empty() {
+            queue.write_buffer(&self.cut_verts, 0, cut_bytes);
         }
         let mut rows = [0u8; 48];
         for (i, v) in matrix.m.iter().flatten().enumerate() {
@@ -376,8 +534,17 @@ impl LightPass {
                 pass.set_vertex_buffer(0, self.verts.slice(..bytes.len() as u64));
                 pass.draw(0..verts.len() as u32, 0..1);
             }
+            if !cut.is_empty() {
+                pass.set_pipeline(&self.cutout_pipeline);
+                pass.set_bind_group(0, &self.group, &[]);
+                pass.set_vertex_buffer(0, self.cut_verts.slice(..cut_bytes.len() as u64));
+                for (texture, range) in runs {
+                    pass.set_bind_group(1, *texture, &[]);
+                    pass.draw(range.clone(), 0..1);
+                }
+            }
         }
-        ((bytes.len() + rows.len()) as u32, fresh)
+        ((bytes.len() + cut_bytes.len() + rows.len()) as u32, fresh)
     }
 }
 
@@ -412,9 +579,11 @@ pub(crate) fn over_wgsl(multisampled: bool, webgl2: bool) -> String {
 
 impl MapPass {
     /// `multisampled`: the scene depth it reads is the MSAA target's
-    /// (each pixel's first sample).
+    /// (each pixel's first sample). `tex3d_bgl`: the layout of a model
+    /// texture's group.
     pub(super) fn new(
         device: &wgpu::Device,
+        tex3d_bgl: &wgpu::BindGroupLayout,
         color_format: wgpu::TextureFormat,
         multisampled: bool,
         webgl2: bool,
@@ -525,7 +694,7 @@ impl MapPass {
             },
         );
         MapPass {
-            light: LightPass::new(device),
+            light: LightPass::new(device, tex3d_bgl),
             params: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("trino-shadow-map-params"),
                 size: 192,
@@ -548,8 +717,8 @@ impl MapPass {
         self.group = None;
     }
 
-    /// Record the light pass over `verts` (world positions, three per
-    /// triangle) and the composite into `color` over `depth` (`under`: the
+    /// Record the light pass over `casters` and the composite into `color`
+    /// over `depth` (`under`: the
     /// scene holds linear light; read there, `color` is written whole).
     /// Returns the bytes uploaded.
     #[allow(clippy::too_many_arguments)]
@@ -558,7 +727,7 @@ impl MapPass {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
-        verts: &[[f32; 3]],
+        casters: Casters<'_>,
         depth: &wgpu::TextureView,
         color: &wgpu::TextureView,
         under: Option<&wgpu::TextureView>,
@@ -568,7 +737,7 @@ impl MapPass {
             device,
             queue,
             encoder,
-            verts,
+            casters,
             &params.fit.matrix,
             params.map_size,
         );
@@ -658,6 +827,22 @@ impl MapPass {
 mod tests {
     use super::*;
     use trino_core::Vec3;
+
+    #[test]
+    fn a_cutoff_keeps_the_alphas_it_says() {
+        assert_eq!(first_kept(0.5), HALF);
+        assert_eq!((first_kept(0.0), first_kept(-3.0)), (0, 0));
+        assert_eq!((first_kept(1.0), first_kept(7.0)), (255, 255));
+        assert_eq!(first_kept(f32::NAN), HALF);
+        for n in 0..=255u8 {
+            // An alpha said as it is kept, and the cut between it and the
+            // one below.
+            assert_eq!(first_kept(n as f32 / 255.0), n);
+            let cut = cut_at(n);
+            assert!(n as f32 / 255.0 > cut);
+            assert!(n == 0 || (n - 1) as f32 / 255.0 < cut);
+        }
+    }
 
     #[test]
     fn sizes_and_taps_follow_the_quality_preset() {

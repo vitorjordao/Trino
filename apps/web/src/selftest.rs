@@ -39,7 +39,8 @@
 //!    them with `tests/golden/web/`. A read back of the `draw 2d` frame is
 //!    probed here, so the scissor and the triangles are checked in a
 //!    browser; so are the `liquid` frame, against the core, the `any
-//!    scale` and `draw order` frames' and the `linear blend` frame's, without a post stack and under one.
+//!    scale`, `draw order` and `draw modes` frames' and the `linear blend`
+//!    frame's, without a post stack and under one.
 //!
 //! `TRINO_TEST_PASS` or `TRINO_TEST_FAIL:<why>` ends the run.
 
@@ -57,6 +58,8 @@ const LIQUID: &str = "liquid";
 const ANY_SCALE: &str = "any scale";
 /// And the far veil over near ink (ADR 0082).
 const DRAW_ORDER: &str = "draw order";
+/// And the cutoff, the back faces and the multiply blend (ADR 0085).
+const DRAW_MODES: &str = "draw modes";
 /// Probed here too: the numbers worked out by hand (ADR 0068).
 const LINEAR_BLEND: &str = "linear blend";
 /// The same frame through the post stack, whose scene holds linear light.
@@ -750,6 +753,8 @@ impl Run {
                     reads.push((ANY_SCALE, Some(host.renderer.start_read_offscreen())));
                     castle64::selftest::draw_order_frame(&mut host.renderer);
                     reads.push((DRAW_ORDER, Some(host.renderer.start_read_offscreen())));
+                    castle64::selftest::draw_modes_frame(&mut host.renderer);
+                    reads.push((DRAW_MODES, Some(host.renderer.start_read_offscreen())));
                     for (name, post) in [(LINEAR_BLEND, false), (LINEAR_BLEND_POST, true)] {
                         castle64::selftest::linear_blend_frame(&mut host.renderer, post);
                         reads.push((name, Some(host.renderer.start_read_offscreen())));
@@ -776,7 +781,9 @@ impl Run {
                                 Ok(false) => self.failed = Some(format!("{name}: no pixels")),
                                 Err(e) => self.failed = Some(format!("{name}: {e}")),
                             }
-                        } else if [DRAW_2D, LIQUID, ANY_SCALE, DRAW_ORDER].contains(name) {
+                        } else if [DRAW_2D, LIQUID, ANY_SCALE, DRAW_ORDER, DRAW_MODES]
+                            .contains(name)
+                        {
                             let caps = host.renderer.caps();
                             let checked = if *name == LIQUID {
                                 castle64::selftest::check_liquid(caps, (w, h), pixel)
@@ -784,6 +791,8 @@ impl Run {
                                 castle64::selftest::check_any_scale(caps, (w, h), pixel)
                             } else if *name == DRAW_ORDER {
                                 castle64::selftest::check_draw_order(caps, (w, h), pixel)
+                            } else if *name == DRAW_MODES {
+                                castle64::selftest::check_draw_modes(caps, (w, h), pixel)
                             } else {
                                 castle64::selftest::check_draw_2d(caps, (w, h), pixel)
                             };

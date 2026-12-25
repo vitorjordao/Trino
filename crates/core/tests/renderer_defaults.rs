@@ -78,6 +78,13 @@ fn provided_renderer_methods_are_harmless_defaults() {
         ..trino_core::Atmosphere::DUSK
     }));
     dyn_r.set_atmosphere(None);
+    // The cutoff and the back faces (ADR 0085): `Caps::draw_modes` says who
+    // reads them.
+    assert!(!dyn_r.caps().draw_modes);
+    dyn_r.set_alpha_cutoff(Some(0.25));
+    dyn_r.set_alpha_cutoff(None);
+    dyn_r.set_back_faces(true);
+    dyn_r.set_back_faces(false);
     dyn_r.set_shadows(Some(&trino_core::ShadowSettings::DEFAULT));
     dyn_r.set_shadow_receivers(&[trino_core::ShadowPlane::ground(0.0)]);
     dyn_r.set_shadows(None);

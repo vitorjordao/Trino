@@ -95,7 +95,8 @@ pub struct GpuInstance {
     pub misc: [u32; 4],
     /// The palette's colors (white without one). Their alpha is unused by
     /// the palette: the first one's is the draw's metal, the next two hold
-    /// the scroll's v (high byte, low byte).
+    /// the scroll's v (high byte, low byte), the last the first alpha a
+    /// cutout draw keeps ([`cutoff_instance`]).
     pub palette: [u32; 4],
 }
 
@@ -151,10 +152,12 @@ const FLAG_WHOLE: u32 = 1 << 30;
 const FLAG_SWELL: u32 = 1 << 31;
 
 /// In the detail scale's word, below the exponent (a power of two has no
-/// mantissa): the normals go along the inverse transpose, and the matrix
-/// mirrors (`affine.rs`).
+/// mantissa): the normals go along the inverse transpose, the copy's
+/// triangles are wound the other way (a mirroring matrix, or the back faces
+/// alone; `affine.rs`), and a multiply draw fades to white in the fog.
 const FLAG_SKEWED: u32 = 1 << 16;
-const FLAG_MIRRORED: u32 = 1 << 17;
+const FLAG_REWOUND: u32 = 1 << 17;
+const FLAG_MULTIPLY: u32 = 1 << 18;
 
 /// What a per-pixel lit draw adds to its instance: the light set it reads
 /// (`lights::LightSets::index`, 0..29, or the linear tier's `Slot::set`,
@@ -325,13 +328,28 @@ pub fn scrolled_instance(mut inst: GpuInstance, offset: [u16; 2]) -> GpuInstance
     inst
 }
 
+/// The copy of a multiply draw (`Blend::Multiply`, ADR 0085): the fog fades
+/// its alpha instead of tinting it. (The linear tier fogs per pixel.)
+pub fn multiply_instance(mut inst: GpuInstance) -> GpuInstance {
+    inst.misc[3] |= FLAG_MULTIPLY;
+    inst
+}
+
+/// The copy of a cutout draw: the first alpha it keeps
+/// (`Renderer::set_alpha_cutoff`, ADR 0085), in the top byte the last
+/// palette entry leaves free.
+pub fn cutoff_instance(mut inst: GpuInstance, first: u8) -> GpuInstance {
+    inst.palette[3] = (inst.palette[3] & 0x00FF_FFFF) | (first as u32) << 24;
+    inst
+}
+
 /// The copy of a draw with what its matrix and pose do to it.
 fn shaped_instance(mut inst: GpuInstance, shape: affine::Shape) -> GpuInstance {
     if shape.skewed {
         inst.misc[3] |= FLAG_SKEWED;
     }
     if shape.mirrored {
-        inst.misc[3] |= FLAG_MIRRORED;
+        inst.misc[3] |= FLAG_REWOUND;
     }
     inst
 }
@@ -432,23 +450,31 @@ pub enum MeshPass {
     /// Added to the frame (`Blend::Add`), depth-tested, never written:
     /// sorted in [`MeshPass::Blend`]'s stream.
     Add,
+    /// Multiplies the frame (`Blend::Multiply`, ADR 0085), depth-tested,
+    /// never written: sorted in [`MeshPass::Blend`]'s stream.
+    Multiply,
     /// A water surface: displaced here, shaded per pixel, blended last.
     Water,
 }
 
 impl MeshPass {
     /// Passes in all.
-    pub const COUNT: usize = 4;
+    pub const COUNT: usize = 5;
 
-    /// The pass of a draw that isn't water: additive whatever its alpha,
-    /// else blended or opaque by [`trino_core::render3d::pc_translucent`].
+    /// The pass of a draw that isn't water: additive or multiply whatever
+    /// its alpha, else blended or opaque by
+    /// [`trino_core::render3d::pc_translucent`].
     pub fn of(mesh: &Mesh, params: &ModelParams) -> MeshPass {
-        if params.blend == trino_core::Blend::Add {
-            MeshPass::Add
-        } else if trino_core::render3d::pc_translucent(mesh, params) {
-            MeshPass::Blend
-        } else {
-            MeshPass::Opaque
+        match params.blend {
+            trino_core::Blend::Add => MeshPass::Add,
+            trino_core::Blend::Multiply => MeshPass::Multiply,
+            trino_core::Blend::Alpha => {
+                if trino_core::render3d::pc_translucent(mesh, params) {
+                    MeshPass::Blend
+                } else {
+                    MeshPass::Opaque
+                }
+            }
         }
     }
 }
@@ -540,10 +566,13 @@ pub struct DrawKey<'a> {
     pub lit: bool,
     /// Shaded by the linear tier (`lit` too: its set is one of this block).
     pub linear: Option<u8>,
-    /// The texture's alpha is a mask: cut at half alpha.
+    /// The texture's alpha is a mask: cut where the instance says
+    /// ([`cutoff_instance`]).
     pub cutout: bool,
-    /// Opaque, translucent or additive (every copy sorted on its own) or
-    /// water (the instance names its set, [`water_instance`]).
+    /// Only the back faces (`Renderer::set_back_faces`, ADR 0085).
+    pub back_faces: bool,
+    /// Opaque, translucent, additive or multiply (every copy sorted on its
+    /// own) or water (the instance names its set, [`water_instance`]).
     pub pass: MeshPass,
 }
 
@@ -610,9 +639,9 @@ fn identity_rows() -> Vec<[f32; 4]> {
 /// The pipelines of one target ([`pipe_index`]): opaque (plain, lit,
 /// whole and cut; back faces culled or double-sided), translucent (plain,
 /// lit; front faces, or back faces for a double-sided draw's first pass),
-/// water (culled, double-sided) and additive (plain, lit; culled,
-/// double-sided).
-pub const MESH_PIPES: usize = 18;
+/// water (culled, double-sided), additive (plain, lit; culled, double-sided)
+/// and multiply (plain, lit; culled, double-sided).
+pub const MESH_PIPES: usize = 22;
 
 /// Which faces a pipeline rasterizes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -633,6 +662,7 @@ fn pipe_index(pass: MeshPass, faces: Faces, lit: bool, cutout: bool) -> usize {
         MeshPass::Blend => 8 + lit as usize * 2 + (faces == Faces::Back) as usize,
         MeshPass::Water => 12 + (faces == Faces::Both) as usize,
         MeshPass::Add => 14 + lit as usize * 2 + (faces == Faces::Both) as usize,
+        MeshPass::Multiply => 18 + lit as usize * 2 + (faces == Faces::Both) as usize,
     }
 }
 
@@ -669,7 +699,7 @@ fn pipe_kind(i: usize) -> (MeshPass, Faces, bool, bool) {
             false,
             false,
         ),
-        _ => (
+        14..18 => (
             MeshPass::Add,
             if i & 1 != 0 {
                 Faces::Both
@@ -677,6 +707,16 @@ fn pipe_kind(i: usize) -> (MeshPass, Faces, bool, bool) {
                 Faces::Front
             },
             i >= 16,
+            false,
+        ),
+        _ => (
+            MeshPass::Multiply,
+            if i & 1 != 0 {
+                Faces::Both
+            } else {
+                Faces::Front
+            },
+            i >= 20,
             false,
         ),
     }
@@ -1003,10 +1043,13 @@ impl GpuTnl {
             count: 0,
         };
         // A run of opaque copies wound the same way is one item, so is every
-        // copy of a sorted draw.
+        // copy of a sorted draw. The back faces alone are the front ones of
+        // the triangles wound the other way, so they need no pipeline.
+        let behind = key.back_faces && !key.params.double_sided;
         let mut run = draw;
         for inst in instances {
-            let shape = pose.under(key.mesh, &Mat34 { m: inst.model });
+            let mut shape = pose.under(key.mesh, &Mat34 { m: inst.model });
+            shape.mirrored = shape.mirrored != behind;
             let at = self.pending_inst.len() as u32;
             self.pending_inst.push(shaped_instance(*inst, shape));
             if key.pass == MeshPass::Opaque {
@@ -1100,7 +1143,7 @@ impl GpuTnl {
             .enumerate()
             .filter(|(_, d)| match d.pass {
                 MeshPass::Opaque => false,
-                MeshPass::Blend | MeshPass::Add => !water,
+                MeshPass::Blend | MeshPass::Add | MeshPass::Multiply => !water,
                 MeshPass::Water => water,
             })
             .map(|(i, d)| {
@@ -1560,6 +1603,10 @@ fn indexed_pipeline(
             "vs_mesh_water",
             "fs_mesh_water",
         ),
+        (MeshPass::Multiply, false, _) => (shader, &src.layout, "vs_mesh", "fs_mesh_mul"),
+        (MeshPass::Multiply, true, _) => {
+            (shader, &src.lit_layout, "vs_mesh_lit", "fs_mesh_lit_mul")
+        }
         (_, false, false) => (shader, &src.layout, "vs_mesh", "fs_mesh"),
         (_, true, false) => (shader, &src.lit_layout, "vs_mesh_lit", "fs_mesh_lit"),
         (_, false, true) => (shader, &src.layout, "vs_mesh", "fs_mesh_cut"),
@@ -1569,9 +1616,9 @@ fn indexed_pipeline(
 }
 
 /// Pipelines of the linear tier: every lit one of [`pipe_index`].
-pub(super) const LINEAR_MESH_PIPES: usize = 8;
+pub(super) const LINEAR_MESH_PIPES: usize = 10;
 
-const LINEAR_PIPES: [usize; LINEAR_MESH_PIPES] = [2, 3, 6, 7, 10, 11, 16, 17];
+const LINEAR_PIPES: [usize; LINEAR_MESH_PIPES] = [2, 3, 6, 7, 10, 11, 16, 17, 20, 21];
 
 /// Where a lit [`pipe_index`] is among the linear tier's.
 pub(super) fn linear_slot(pipe: usize) -> usize {
@@ -1587,8 +1634,14 @@ pub(super) fn linear_pipelines(
     format: wgpu::TextureFormat,
 ) -> [wgpu::RenderPipeline; LINEAR_MESH_PIPES] {
     LINEAR_PIPES.map(|i| {
-        let cut = pipe_kind(i).3;
-        let fs = if cut { "fs_linear_cut" } else { "fs_linear" };
+        let (pass, _, _, cut) = pipe_kind(i);
+        let fs = if pass == MeshPass::Multiply {
+            "fs_linear_mul"
+        } else if cut {
+            "fs_linear_cut"
+        } else {
+            "fs_linear"
+        };
         mesh_pipeline(
             device,
             i,
@@ -1636,6 +1689,7 @@ fn mesh_pipeline(
                 MeshPass::Opaque => "trino-tnl-pipeline",
                 MeshPass::Blend => "trino-tnl-blend-pipeline",
                 MeshPass::Add => "trino-tnl-add-pipeline",
+                MeshPass::Multiply => "trino-tnl-multiply-pipeline",
                 MeshPass::Water => "trino-tnl-water-pipeline",
             }),
             layout: Some(layout),
@@ -1662,10 +1716,10 @@ fn mesh_pipeline(
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format,
-                    blend: Some(if pass == MeshPass::Add {
-                        super::ADDITIVE
-                    } else {
-                        wgpu::BlendState::ALPHA_BLENDING
+                    blend: Some(match pass {
+                        MeshPass::Add => super::ADDITIVE,
+                        MeshPass::Multiply => super::MULTIPLY,
+                        _ => wgpu::BlendState::ALPHA_BLENDING,
                     }),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],

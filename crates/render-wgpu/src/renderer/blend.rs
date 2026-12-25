@@ -239,13 +239,17 @@ pub(super) fn copies_forced() -> bool {
 /// `source` with every fragment entry point returning linear color: each
 /// one becomes a plain function, called by an entry point of its old name
 /// that decodes what it returns. The shading is the same code, so a twin
-/// can't drift from what it mirrors.
+/// can't drift from what it mirrors. A multiply draw's (`mul_mix`) are the
+/// factors of the frame already: its color is decoded before white is mixed
+/// into it.
 pub(crate) fn twin(source: &str) -> String {
     const HEAD: &str = "@fragment\nfn ";
     const TAIL: &str = ") -> @location(0) vec4<f32> {";
+    const FACTOR: &str = "let by = min(c.rgb, vec3<f32>(1.0));";
+    let source = source.replace(FACTOR, "let by = blend_decode(min(c.rgb, vec3<f32>(1.0)));");
     let mut out = String::with_capacity(source.len() + 2048);
     let mut entries = String::new();
-    let mut rest = source;
+    let mut rest = source.as_str();
     while let Some(at) = rest.find(HEAD) {
         out.push_str(&rest[..at]);
         rest = &rest[at + HEAD.len()..];
@@ -255,9 +259,14 @@ pub(crate) fn twin(source: &str) -> String {
         let arg = args.split(':').next().unwrap_or_default().trim();
         debug_assert!(!args.contains([',', '@']), "{name}: one plain argument");
         out.push_str(&format!("fn {name}_encoded({args}) -> vec4<f32> {{"));
+        let ret = if name.ends_with("_mul") {
+            "c"
+        } else {
+            "vec4<f32>(blend_decode(c.rgb), c.a)"
+        };
         entries.push_str(&format!(
             "\n{HEAD}{name}({args}{TAIL}\n    let c = {name}_encoded({arg});\n    \
-             return vec4<f32>(blend_decode(c.rgb), c.a);\n}}\n"
+             return {ret};\n}}\n"
         ));
         rest = &rest[close + TAIL.len()..];
     }
@@ -628,7 +637,19 @@ mod tests {
             gpu_tnl::MESH_WATER_WGSL,
         ] {
             assert_eq!(count(&twin(s)), count(s));
-            assert_eq!(twin(s).matches("blend_decode(c.rgb)").count(), count(s));
+            // (A multiply draw's color is decoded inside `mul_mix`, once.)
+            let muls = s.matches("_mul(in: ").count();
+            assert_eq!(
+                twin(s).matches("blend_decode(c.rgb)").count(),
+                count(s) - muls
+            );
+            let mixes = s.matches("fn mul_mix(").count();
+            assert_eq!(
+                twin(s).matches("let by = blend_decode(").count(),
+                mixes,
+                "`mul_mix` moved"
+            );
+            assert_eq!(mixes, (muls > 0) as usize);
         }
     }
 }

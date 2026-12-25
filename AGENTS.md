@@ -981,6 +981,19 @@ since #122.
   - `Renderer::set_dynamic_mesh_limit` (256 unless asked, up to 16,384) and `dropped_meshes`: which
     `draw_mesh` calls drew nothing, and why.
   - Tests: `crates/platform-pc/tests/draw_order.rs`, the self-test's `draw order` step.
+- **Cutoff, back faces, multiply (2026-12-25, ADR 0085, issue #222 items 4 and 5):** PC native and
+  Web (`Caps::draw_modes`); the consoles and their profiles ignore the first two and draw the third
+  as `Blend::Alpha`.
+  - `Renderer::set_alpha_cutoff(Option<f32>)`: the opaque textured draws after it are cut there, in
+    steps of 1/255, and so is their shadow on the map. `set_back_faces(bool)`: only the faces that
+    turn away, judged after the mirror. State like `set_texture_filter`, cleared at `begin_frame`;
+    neither ends a batch, so a batch holds draws of every kind.
+  - `Blend::Multiply`: `dst · (src·a + 1 − a)`, sorted with the translucent draws; fog fades it to
+    white. References: `surface::multiply_encoded`, `lit::multiply`.
+  - Code: `Mix`/`Mode` in `renderer/mod.rs`, `FLAG_REWOUND`/`FLAG_MULTIPLY` in `gpu_tnl.rs`, `mul_mix`
+    in the shaders, `Casters` in `shadow_map.rs`.
+  - Tests: `crates/platform-pc/tests/draw_modes.rs`, the self-test's `draw modes` step (the browsers
+    too).
 - **Filter per sprite (2026-12-24, ADR 0070, issue #249):** `SpriteParams::filter`
   (`TexFilter`; `Default` and `Point` = the nearest texel, as always). `Bilinear` is held half a
   texel inside `region` in `fs_sprite` (`sprite_uv`), so an atlas neighbor never shows; level 0
@@ -2219,6 +2232,9 @@ cargo test --workspace
   stretched dynamic box took other sums than the same box baked.
 - **`DrawFlags` holds an order beside its yes-or-no bits** (ADR 0082): the byte is full. `with` ORs
   both, so two orders mix into a third; a new mark needs another home, not a ninth bit.
+- **Renderer state that shapes a draw is read when the draw is queued** (ADR 0085): a batch is drawn
+  at its flush, when the state is the last draw's. It goes in the copy, the key and the shadow's
+  caster, and its test draws several values in one batch.
 - **A ribbon is built in the space it is drawn in.** `Alignment::View { eye }` takes the
   eye in the mesh's own space: build in world space and draw with `Mat34::IDENTITY`, or
   bring the eye into the model's space. A corner sharper than `miter_limit` folds its quad

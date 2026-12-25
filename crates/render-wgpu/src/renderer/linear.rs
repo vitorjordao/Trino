@@ -274,8 +274,8 @@ fn sun_map(look: Option<&ShadowLookup>, debug: Option<Color>) -> [f32; 24] {
 
 /// Pipelines of one target (its format and samples).
 pub(super) struct LinearPipes {
-    /// The CPU path's triangles: opaque, blended, additive.
-    pub tri: [wgpu::RenderPipeline; 3],
+    /// The CPU path's triangles: opaque, blended, additive, cutout, multiply.
+    pub tri: [wgpu::RenderPipeline; 5],
     /// The GPU path's, by [`gpu_tnl::linear_slot`].
     pub mesh: [wgpu::RenderPipeline; gpu_tnl::LINEAR_MESH_PIPES],
 }
@@ -403,7 +403,7 @@ impl LinearGpu {
             ),
             shaders: Default::default(),
             webgl2,
-            light: shadow_map::LightPass::new(device),
+            light: shadow_map::LightPass::new(device, tex3d),
             bgl,
             sets,
             blocks: 1,
@@ -474,12 +474,12 @@ impl LinearGpu {
         format: wgpu::TextureFormat,
         samples: u32,
     ) -> LinearPipes {
-        let tri = |write, blend| {
+        let tri = |fs, write, blend| {
             super::lit_tri_pipeline(
                 device,
                 &self.tri_layout,
                 tri_shader,
-                ("vs_tri_linear", "fs_linear"),
+                ("vs_tri_linear", fs),
                 (format, samples),
                 write,
                 blend,
@@ -488,9 +488,11 @@ impl LinearGpu {
         let alpha = wgpu::BlendState::ALPHA_BLENDING;
         LinearPipes {
             tri: [
-                tri(true, alpha),
-                tri(false, alpha),
-                tri(false, super::ADDITIVE),
+                tri("fs_linear", true, alpha),
+                tri("fs_linear", false, alpha),
+                tri("fs_linear", false, super::ADDITIVE),
+                tri("fs_linear_cut", true, alpha),
+                tri("fs_linear_mul", false, super::MULTIPLY),
             ],
             mesh: gpu_tnl::linear_pipelines(
                 device,
@@ -502,15 +504,16 @@ impl LinearGpu {
         }
     }
 
-    /// Write the frame's sets and, with a map, draw its casters `verts`
-    /// from the sun (`debug`: the shadow's debug view, in this color). Before the scene's pass. Returns the bytes uploaded.
+    /// Write the frame's sets and, with a map, draw its casters from the sun
+    /// (`debug`: the shadow's debug view, in this color). Before the scene's
+    /// pass. Returns the bytes uploaded.
     pub(super) fn encode(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         sets: &LinearSets,
-        map: Option<(&shadow_map::MapUniform, &[[f32; 3]])>,
+        map: Option<(&shadow_map::MapUniform, shadow_map::Casters<'_>)>,
         debug: Option<Color>,
     ) -> u32 {
         let mut rebind = false;
@@ -530,10 +533,10 @@ impl LinearGpu {
             bytemuck::cast_slice(&sun_map(look.as_ref(), debug)),
         );
         let mut uploaded = bytes.len() as u32 + SUN_MAP_BYTES as u32;
-        if let Some((p, verts)) = map {
+        if let Some((p, casters)) = map {
             let (n, fresh) =
                 self.light
-                    .encode(device, queue, encoder, verts, &p.fit.matrix, p.map_size);
+                    .encode(device, queue, encoder, casters, &p.fit.matrix, p.map_size);
             uploaded += n;
             if fresh {
                 self.map = self.light.view().expect("just drawn").clone();

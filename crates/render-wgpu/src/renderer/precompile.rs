@@ -129,6 +129,7 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
             ms,
             Box::new(shadow_map::MapPass::new(
                 d,
+                &i.tnl_groups[1],
                 OFFSCREEN_FORMAT,
                 ms,
                 i.webgl2 && !ms,

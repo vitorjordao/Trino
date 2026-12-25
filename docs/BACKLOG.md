@@ -377,6 +377,21 @@ cost on a phone, the twins in `Renderer::precompile`.
 
 ---
 
+## Done — a cutoff per draw, back faces alone, a multiply blend (2026-12-25, branch `feat/cutoff-backfaces-multiply`, GitHub #222 items 4 and 5, ADR 0085)
+
+| Item | Evidence |
+|---|---|
+| `Renderer::set_alpha_cutoff`, in the picture and in the shadow map | `platform-pc/tests/draw_modes.rs`: every step around the cutoff, three ways of drawing, three kinds of light, both paths |
+| `Renderer::set_back_faces`, with mirrored matrices | the same file: against the mesh wound backwards |
+| `Blend::Multiply`, encoded and linear, its fog and its order | the same file: products worked out by hand; `core/tests/linear_blend.rs` |
+| Goldens | `tests/golden/pc/draw_modes_{cutoff,back_faces,multiply}.png` |
+| WebGL2 and WebGPU | the `draw modes` step on a read back in the browser self-test |
+
+Not done: keys for them in material files and scenes, holes in blob and planar shadows, the N64 and
+the 3DS.
+
+---
+
 ## Done — blending and its order (2026-12-25, branch `feat/blend-and-order`, GitHub #266 and #222 items 6 and 7, ADR 0082)
 
 | Item | Evidence |

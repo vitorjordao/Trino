@@ -88,6 +88,10 @@ pub fn engine_checks(
         if draw_order(renderer)? {
             platform.log("TRINO_STEP:draw order probed\n");
         }
+        platform.log("TRINO_STEP:draw modes\n");
+        if draw_modes(renderer)? {
+            platform.log("TRINO_STEP:draw modes probed cutoff, back faces and multiply\n");
+        }
     }
     platform.log("TRINO_STEP:ui layout\n");
     if ui_layout(renderer, platform)? {
@@ -1386,6 +1390,131 @@ pub fn check_draw_order(
     // veil; without the order the ink, nearer, covers it.
     if got.r.abs_diff(108) > 3 || got.g.abs_diff(28) > 3 || got.b.abs_diff(19) > 3 {
         return Err("draw order: the far veil isn't over the near ink");
+    }
+    Ok(true)
+}
+
+/// The `draw modes` step (ADR 0085): a cutoff the game picks, only the back
+/// faces under a mirror, and a draw that multiplies.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn draw_modes(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    let caps = *renderer.caps();
+    if !caps.draw_modes {
+        return Ok(false);
+    }
+    for _ in 0..3 {
+        draw_modes_frame(renderer);
+    }
+    let size = (caps.screen_width.into(), caps.screen_height.into());
+    check_draw_modes(&caps, size, |x, y| renderer.read_pixel(x, y))
+}
+
+/// What the `draw modes` frame is cleared to.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const DRAW_MODES_BG: Color = Color::rgb(40, 120, 200);
+
+/// One frame of the `draw modes` step, for a caller that reads it back itself.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn draw_modes_frame(renderer: &mut dyn Renderer) {
+    use trino_core::{Blend, DynVertex, DynamicMesh, Mat34, Shading};
+    renderer.begin_frame(DRAW_MODES_BG);
+    renderer.set_camera(&trino_core::render3d::Camera3 {
+        eye: Vec3::new(0.0, 0.0, -4.0),
+        target: Vec3::ZERO,
+        fov_y: core::f32::consts::FRAC_PI_2,
+        ..trino_core::render3d::Camera3::DEFAULT
+    });
+    let n = Vec3::new(0.0, 0.0, -1.0);
+    // A sheet facing the camera, two units a side, its texture upright.
+    let sheet = [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)].map(|(x, y)| DynVertex {
+        uv: Vec2::new(0.5 + 0.5 * x, 0.5 - 0.5 * y),
+        ..DynVertex::new(Vec3::new(x, y, 0.0), n, Color::WHITE)
+    });
+    let front = DynamicMesh::new(&sheet, &[0, 1, 2, 0, 2, 3]);
+    let back = DynamicMesh::new(&sheet, &[0, 2, 1, 0, 3, 2]);
+    let leaf = front.textured(FORMAT_CARDS[0].0);
+    let at = |x: f32, y: f32, scale: Vec3| {
+        Mat34::from_rotation_scale_translation(Vec3::ZERO, scale, Vec3::new(x, y, 0.0))
+    };
+    let one = Vec3::new(1.0, 1.0, 1.0);
+    // Red, green, blue and a clear quarter, the lower right one.
+    let card = ModelParams {
+        shading: Shading::Unlit,
+        filter: TexFilter::Point,
+        ..ModelParams::DEFAULT
+    };
+    renderer.set_alpha_cutoff(Some(0.0));
+    renderer.draw_mesh(&leaf, &at(-1.5, 1.5, one), &card);
+    renderer.set_alpha_cutoff(None);
+    renderer.draw_mesh(&leaf, &at(1.5, 1.5, one), &card);
+    let plain = |c: Color| ModelParams {
+        shading: Shading::Unlit,
+        ..ModelParams::tinted(c)
+    };
+    // Mirrored on one axis: outside stays outside.
+    let mirror = Vec3::new(-1.0, 1.0, 1.0);
+    renderer.set_back_faces(true);
+    renderer.draw_mesh(&front, &at(-1.5, -1.5, mirror), &plain(Color::WHITE));
+    renderer.draw_mesh(&back, &at(1.5, -1.5, mirror), &plain(Color::WHITE));
+    renderer.set_back_faces(false);
+    let stain = ModelParams {
+        blend: Blend::Multiply,
+        ..plain(Color::rgb(128, 255, 64))
+    };
+    let small = Vec3::new(0.3, 0.3, 1.0);
+    renderer.draw_mesh(&front, &at(0.0, 0.0, small), &stain);
+    renderer.end_frame();
+}
+
+/// The pixels of a [`draw_modes_frame`] drawn at `size`, `read` giving them:
+/// `Ok(false)` where it can't, or the target ignores the three modes.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_draw_modes(
+    caps: &trino_core::Caps,
+    size: (u32, u32),
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    if !caps.draw_modes {
+        return Ok(false);
+    }
+    // World units at the sheets' depth to pixels: eight units high.
+    let (w, h) = (size.0 as f32, size.1 as f32);
+    let mut near = |x: f32, y: f32, want: Color| {
+        let px = (w * 0.5 + x * h * 0.125) as u32;
+        let py = (h * 0.5 - y * h * 0.125) as u32;
+        read(px, py).map(|got| {
+            got.r.abs_diff(want.r) <= 4
+                && got.g.abs_diff(want.g) <= 4
+                && got.b.abs_diff(want.b) <= 4
+        })
+    };
+    let bg = DRAW_MODES_BG;
+    // Where, the color, whether it must be that one, and what else it says.
+    let probes = [
+        (2.0, 1.0, bg, true, "draw modes: a hole without a cutoff"),
+        (-1.0, 1.0, bg, false, "draw modes: a cutoff of nothing"),
+        (-1.5, -1.5, bg, true, "draw modes: a mirrored front face"),
+        (
+            1.5,
+            -1.5,
+            Color::WHITE,
+            true,
+            "draw modes: a mirrored back face",
+        ),
+        (
+            0.0,
+            0.0,
+            Color::rgb(20, 120, 50),
+            true,
+            "draw modes: a multiply draw",
+        ),
+    ];
+    for (x, y, want, same, what) in probes {
+        match near(x, y, want) {
+            None => return Ok(false),
+            Some(hit) if hit != same => return Err(what),
+            _ => {}
+        }
     }
     Ok(true)
 }

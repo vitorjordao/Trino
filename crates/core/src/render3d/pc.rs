@@ -146,8 +146,9 @@ pub fn pc_gpu_check(
 /// [`DrawFlags::BLEND`](crate::DrawFlags::BLEND)): the CPU path
 /// sorts its triangles after the batch's opaque ones, back to front, and
 /// the GPU path its copies, by the view depth of their bounding sphere's
-/// center ([`pc_sort_depth`]). Water blends too, after both. An additive
-/// draw sorts with them whatever its alpha ([`crate::Blend::Add`]).
+/// center ([`pc_sort_depth`]). Water blends too, after both. Additive
+/// ([`crate::Blend::Add`]) and multiply ([`crate::Blend::Multiply`]) draws
+/// sort with them whatever their alpha.
 pub fn pc_translucent(mesh: &Mesh, params: &ModelParams) -> bool {
     params.water.is_none() && (params.flags.blend() || params.tint.a < 255 || !mesh.opaque)
 }

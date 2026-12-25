@@ -626,7 +626,13 @@ fn far_lamps_take_no_light_set_from_a_liquid() {
         ..Case::new("far lamps", floor(WHITE), busy())
     };
     let near = LocalLight::point(Vec3::new(0.0, 0.6, 0.0), Color::rgb(255, 220, 160), 2.0);
-    let far = |k: usize| LocalLight::point(Vec3::new(40.0 + k as f32, 0.0, 0.0), Color::RED, 3.0);
+    let far = |k: usize| {
+        LocalLight::point(
+            Vec3::new(40.0 + k as f32, 0.0, 0.0),
+            Color::rgb(255, 0, 0),
+            3.0,
+        )
+    };
     for (hw, linear, copies) in [
         (true, None, false),
         (false, None, false),

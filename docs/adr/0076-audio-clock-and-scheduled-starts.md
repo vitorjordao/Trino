@@ -19,10 +19,12 @@ an effect meant for the beat, land up to a buffer apart. A game could not say *w
   the time is rounded to a sample and the voice joins its buffer there; on the Web it is the
   source's own `start(when)`.
 - **A time that has passed, or NaN, is now.** A late call is heard late rather than lost. On the Web
-  "now" is 30 ms ahead, as for any track there, so that a set's layers start together. An **infinite**
+  "now" is 30 ms ahead, as for any track there, so that a set's layers start together, and a time
+  less than 30 ms ahead is that too. An **infinite**
   time is refused: no voice, and the music doesn't change.
 - **A waiting voice** is playing (`voice_playing`), at position 0, counts against the voice limit and
-  can be stopped, moved or repitched. It ducks nothing until it sounds. Held (`pause_bus`) past its
+  can be stopped, moved or repitched. It ducks nothing until it sounds. While a lost device is replaced
+  a one-shot is kept only for a time still ahead; without a device at all, never (ADR 0075 §1). Held (`pause_bus`) past its
   time, it starts when it is let go, from the top.
 - **Layers take over:** the set that plays goes on to the last sample before `at`, and the new one
   starts on it. The music's controls are the new set's from the call on (a layer faded in while it
@@ -40,7 +42,8 @@ an effect meant for the beat, land up to a buffer apart. A game could not say *w
 - **Paused** (`pause_music`) while a change waits, the old music is kept: let go before the change's
   time it plays on to it; let go after, the new set starts. The clock doesn't stop for it, so `at` and
   a `sync` position are as the call took them: after a pause, schedule again. Music that was already
-  paused at the call goes at once.
+  paused at the call is kept the same way: the new set isn't paused and starts at `at`, but until then
+  the old one can be let go, or the change called off, and it goes on from where it stood.
 - **`AudioFeatures::schedule`**; the default (the consoles) plays at once and has no clock.
 - **Captions** show at the call, not at the time.
 
@@ -60,5 +63,7 @@ both once it moves).
 `crates/platform-pc/tests/audio_clock.rs` counts samples through the offline mixer. In the browsers
 the `audio control` step checks the clock, a waiting voice and which tracks a change replaced, paused
 or called off leaves playing, and the `stereo music` step renders a level cut, faded and called off
-in the middle of a ramp. That equal times share a sample there is Web Audio's own rule for
-`start(when)`, not measured by a test.
+in the middle of a ramp. That step also runs the backend itself over an `OfflineAudioContext` and
+reads back the sample its starts, layer ramps, pauses and moved voices fall on. All its calls come at
+the clock's zero: equal times asked for in different frames share a sample by Web Audio's own rule
+for `start(when)`, not by a test.

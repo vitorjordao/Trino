@@ -2465,6 +2465,13 @@ pub fn compare_tables(tang: &[u8], seed: u32, updates: usize) -> Result<(), Stri
     let mut memory = vec![std::mem::MaybeUninit::<u8>::uninit(); GraphTables::bytes_for(&g)];
     let arena = trino_core::mem::Arena::new(&mut memory);
     let t = GraphTables::decode_in(&g, &arena).ok_or("the tables outgrew bytes_for")?;
+    for i in 0..g.clip_count() {
+        use trino_core::anim::GraphSource;
+        let root = g.clip(i).root.is_some();
+        if t.clip_moves_root(i) != root || root && !GraphSource::clip_moves_root(&g, i) {
+            return Err(format!("clip {i}: the root motion flag"));
+        }
+    }
     let mut a = AnimGraphInstance::new(&g);
     let mut b = AnimGraphInstance::new(&t);
     let mut c = GraphInstance::<4, 4, 0>::new(&t);

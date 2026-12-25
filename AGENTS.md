@@ -761,7 +761,9 @@ since #122.
   times are equal samples (PC, Web; `AudioFeatures::schedule`; the consoles play at once). A passed
   time is now, an infinite one refused; a waiting voice ducks nothing. `schedule_music_crossfade(.., at,
   fade_ms, sync)`; one music change waits at a time (another replaces it) and `cancel_music_change()`
-  calls it off. No output device: no clock, `schedule` false. Tests: `crates/platform-pc/tests/audio_clock.rs`.
+  calls it off, paused music included. No output device: no clock, `schedule` false. Tests:
+  `crates/platform-pc/tests/audio_clock.rs`; on the Web, the backend over an `OfflineAudioContext`
+  (`platform-web/src/audio_check.rs::backend`).
 - **Decoded clips in 16 bits (2026-12-25, ADR 0077, GitHub #269):** `ClipDecoder` keeps a clip that
   loads whole as `ClipData::Pcm16` with a scale (its peak, when a lossy decode passes 1): half the
   memory, the mix within a 16-bit step a voice. PC only: an `AudioBuffer` is f32. `upload_sound`'s f32
@@ -908,6 +910,23 @@ since #122.
     (uniform control flow for the samples and derivatives).
   - **Tests:** `crates/platform-pc/tests/surface_layers.rs` (both paths against
     `layers::shade`), the core unit tests.
+- **Stylized liquids (2026-12-24, ADR 0073, issue #259):**
+  `trino_core::liquid`: one mask (R veins, G body, B streaks) read up to four times, summed and
+  cut into flat tones, with streaks and foam. `LiquidSurface::new(Liquid { mask, .. }).over(r,
+  &params)` gives the draw: the id `Renderer::liquid` interned, in `ModelParams::layers` (the top
+  bit tells it from a set of layers; `ModelParams` has no padding left), or the mean color where the
+  target hands out `NONE` (the consoles, the PC's console profiles) or has no light set left. The
+  reference is `Liquid::{clock, coords, mix, color}`; the shader is `liquid_color` in `layers.wgsl`,
+  behind `layered()`, always on the lit pipelines (it needs the pixel's place in the world), its
+  clock in `LayerPhases`. A torn border (`Liquid::tears`) draws with `TORN_SPRITE`, a white texture
+  marked as a mask, which picks the cutout pipelines (CPU path: blended); the swell is
+  `liquid_lift` in the vertex stage (`FLAG_SWELL`) and `cpu_tnl::lifted`. Neither reaches the
+  shadow map. Materials say `liquid: Some((..))`; a node keeps it in its surfaces block (TSCN v15, PC
+  and Web only). A speed that changes over a piece shears the picture from the clock's zero, within
+  seconds (ADR §3). Impostors keep the plain form.
+  Tests: `crates/core/tests/liquid.rs`, `crates/scene/tests/liquid.rs`,
+  `crates/platform-pc/tests/liquid.rs` (a ray per pixel against the core), the self-test's `liquid`
+  step (the browsers too).
 - **Filter per sprite (2026-12-24, ADR 0070, issue #249):** `SpriteParams::filter`
   (`TexFilter`; `Default` and `Point` = the nearest texel, as always). `Bilinear` is held half a
   texel inside `region` in `fs_sprite` (`sprite_uv`), so an atlas neighbor never shows; level 0
@@ -2326,6 +2345,10 @@ cargo test --workspace
 - **`BiquadFilterNode.Q` is in dB for the low-pass and the high-pass** (a gain, not a quality
   factor): Butterworth is -3.01 dB. A pass-through needs no `disconnect` click: a high-pass at 0 Hz
   and a low-pass at Nyquist are unity in the spec, so glide a stage open and remove the nodes later.
+- **`play_voice`'s `None` tells a `VoicePool` to stop a lower voice and ask again** (ADR 0075): a sound
+  that is only not worth starting (a one-shot with no device) answers a voice that is already over.
+- **An audio test never counts on the machine's device**: CI has none. `PcAudio::new_offline`, or run it
+  with `ALSA_CONFIG_PATH=/dev/null` before sending.
 - **An audio buffer's length is not its frames** (ADR 0074): a clip, a ring or a chunk may hold two
   interleaved channels. Count positions, loops and seeks in frames, multiply by the channels only
   to index, and test with sides that differ: equal ones hide a swap and a sum.
@@ -2924,6 +2947,10 @@ cargo test --workspace
   added 33 KB and the base console failed a 79 KB allocation in the micro scenes.
   `mips64-elf-nm -S --size-sort -C` on both ELFs, diffed by name, finds the cost (and
   duplicated monomorphizations); closures don't inherit `optimize(size)`.
+- **An N64 measure that jumps with unrelated code is a cache collision** (#267): the graph
+  crowd's pose went 33 → 103 µs. The animation graph's hot functions are one block under
+  16 KB (`.text.trino_hot.*`, `HOT_BLOCK`, checked by `build n64`); constants copied from
+  `.rodata` on such a path collide in the D-cache the same way (`animation` skill › Traps).
 - **Never fold a new per-vertex feature into `tessellate_joints`.** Even never-taken
   branches and zero-sized generics grew its static body past the N64's 16 KB I-cache
   (15.6 → 18.0 KB) and made unlit draws 10–35 % slower in ares (local lights, 2026-10-15).

@@ -335,13 +335,12 @@ fn tone(frames: usize, value: f32) -> Vec<f32> {
 }
 
 /// The `Audio` trait on the PC backend: voices, music, stingers and
-/// volumes. Sounds are a minute long, so a real device draining the mixer
-/// in the background cannot finish them mid-test.
+/// volumes. Offline, so it counts the same on a machine without a sound
+/// card, where a one-shot isn't born (`audio_device.rs`).
 #[test]
 fn audio_voices_music_and_stingers_bookkeeping() {
-    let mut audio = PcAudio::new();
+    let mut audio = PcAudio::new_offline(48_000);
     let rate = audio.sample_rate();
-    assert!(rate >= 8_000, "a usable sample rate, even silent: {rate}");
     let (beep, song, sting) = (SoundId(1), MusicId(2), MusicId(3));
     let minute = rate as usize * 60;
     audio.upload_sound(beep, tone(minute, 0.25));
@@ -419,7 +418,9 @@ fn audio_voices_music_and_stingers_bookkeeping() {
     audio.set_master_volume(0.8);
 
     let mut defaulted = PcAudio::default();
-    assert_eq!(defaulted.sample_rate(), PcAudio::new().sample_rate());
+    let rate = defaulted.sample_rate();
+    assert!(rate >= 8_000, "a usable sample rate, even silent: {rate}");
+    assert_eq!(rate, PcAudio::new().sample_rate());
     defaulted.stop_music();
 }
 

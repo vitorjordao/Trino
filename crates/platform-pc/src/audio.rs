@@ -936,6 +936,11 @@ struct Shared {
 }
 
 impl Shared {
+    fn new_id(&mut self) -> u32 {
+        self.next_id = self.next_id.wrapping_add(1).max(1);
+        self.next_id
+    }
+
     fn push(
         &mut self,
         playable: Playable,
@@ -944,15 +949,15 @@ impl Shared {
         bus: Bus,
         gains: (f32, f32),
     ) -> &mut Voice {
-        self.next_id = self.next_id.wrapping_add(1).max(1);
+        let id = self.new_id();
         let Playable {
             source,
             length,
             channels,
             clip,
         } = playable;
-        let mut v = Voice::new(self.next_id, source, looped, kind, bus, gains, length)
-            .with_channels(channels);
+        let mut v =
+            Voice::new(id, source, looped, kind, bus, gains, length).with_channels(channels);
         v.clip = Some(clip);
         self.mixer.voices.push(v);
         self.mixer.voices.last_mut().expect("just pushed")
@@ -1415,10 +1420,16 @@ impl PcAudio {
         self.with_mixer(|s| {
             let start = start_of(s);
             let late = late(then, s.music_at(start));
-            // A held track is silent already: it has nothing to fade.
-            s.mixer
-                .voices
-                .retain(|v| v.kind != Kind::Music || ((fade > 0 || start > 0) && !v.paused));
+            // A held track has nothing to fade, but until a change's time it
+            // can still be let go, or the change called off.
+            s.mixer.voices.retain(|v| {
+                v.kind != Kind::Music
+                    || if v.paused {
+                        start > 0 && !v.leaving
+                    } else {
+                        fade > 0 || start > 0
+                    }
+            });
             let mut faded = false;
             for v in s.music() {
                 v.leaving = true;
@@ -1682,6 +1693,13 @@ impl Audio for PcAudio {
             return None;
         }
         let clip = self.sounds.get(&sound.0)?.clone();
+        // As `play_sound_with`: with no device only a loop waits, or a time
+        // still ahead on a clock that will move again. A voice that is over,
+        // not a refusal: a `VoicePool` would stop a loop for it.
+        let ahead = self.has_clock() && self.with_mixer(|s| s.frame_at(at) > s.mixer.clock)?;
+        if !looped && !self.pulled() && !ahead {
+            return self.with_mixer(|s| VoiceId(s.new_id()));
+        }
         if self.with_mixer(|s| s.mixer.voices.len())? >= MAX_VOICES {
             return None;
         }

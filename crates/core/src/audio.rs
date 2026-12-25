@@ -1131,8 +1131,8 @@ pub trait Audio {
     }
 
     /// Call off the scheduled music change that still waits for its time: the
-    /// music that plays goes on, and its controls are its own again. Without
-    /// one, nothing.
+    /// music that plays goes on, and its controls are its own again (paused
+    /// music stays paused until it is let go). Without one, nothing.
     fn cancel_music_change(&mut self) {}
 
     /// Ramp layer `layer`'s gain (0..=1) over `fade_ms`.

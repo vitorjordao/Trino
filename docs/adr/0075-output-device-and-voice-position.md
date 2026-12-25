@@ -22,9 +22,10 @@ Three things a shipped game needs from the audio and didn't have:
 - **Nothing advances while there is no device.** Only the device pulls the mixer, so every voice,
   loop, layer, fade and stream stands at the sample it had reached and goes on from there. At most
   the one buffer the old device had taken and not played is missing.
-- **A one-shot asked for meanwhile is not born** (`play_sound`, `play_sound_with`): it belongs to its
-  moment, and 200 of them kept for the device's return came out as one full-scale burst. What a game
-  steers (`play_voice`, a loop, the music) starts and waits, as above.
+- **A one-shot asked for meanwhile is not born** (`play_sound`, `play_sound_with`, `play_voice`
+  without a loop): it belongs to its moment, and 200 of them kept for the device's return came out as
+  one full-scale burst. `play_voice` answers a voice that is already over; `None` would tell a
+  `VoicePool` to stop a loop and make room. A loop and the music start and wait, as above.
 - **The mixer keeps its rate.** Clips are resampled to it at load; a new device at another rate
   gets the *mix* resampled (`Feed`, linear), instead of every clip again. At the same rate nothing
   is resampled: the same bytes as before.

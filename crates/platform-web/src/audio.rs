@@ -686,7 +686,11 @@ impl WebAudio {
     /// requires a gesture). Without Web Audio the backend is silent, never
     /// an error: audio must not break a page.
     pub fn new() -> Self {
-        let ctx = AudioContext::new().ok();
+        Self::over(AudioContext::new().ok())
+    }
+
+    /// The backend over a given context (the self-test's renders offline).
+    pub(crate) fn over(ctx: Option<AudioContext>) -> Self {
         let gain = |ctx: &AudioContext| ctx.create_gain().ok();
         let master = ctx.as_ref().and_then(gain);
         let bus_nodes: Vec<Option<GainNode>> = Bus::ALL
@@ -1215,15 +1219,13 @@ impl WebAudio {
         self.apply_track_duck();
     }
 
-    /// Clock time to start what is asked for `at`: a time that passed (or no
-    /// time) is now, far enough ahead for the browser to have it.
+    /// Clock time to start what is asked for `at`: no sooner than the browser
+    /// needs to have it, so a set's layers start together. A time that passed
+    /// (or no time) is that soon too.
     fn time_from(&self, at: f64) -> f64 {
-        let clock = self.clock();
-        if at > clock {
-            at
-        } else {
-            clock + if self.ctx.is_some() { START_DELAY } else { 0.0 }
-        }
+        let soonest = self.clock() + if self.ctx.is_some() { START_DELAY } else { 0.0 };
+        // NaN too: `max` takes the number.
+        at.max(soonest)
     }
 
     /// Where the music's first layer will be at clock time `when`, in
@@ -1259,8 +1261,9 @@ impl WebAudio {
         let fade = fade_ms as f64 / 1000.0;
         let mut faded = false;
         for mut t in std::mem::take(&mut self.tracks) {
-            // A held track is silent already: it has nothing to fade.
-            if t.paused || t.ended() {
+            // A held track has nothing to fade, but until a change's time it
+            // can still be let go, or the change called off.
+            if (t.paused && !waits) || t.ended() {
                 t.stop();
             } else {
                 t.back = waits.then_some(t.level);

@@ -155,6 +155,10 @@ Shadows are cast by the piece at rest and whole, in both cases: the shadow map's
 mask nor the waves. A skinned mesh does not swell. On the CPU path a torn piece is drawn with the
 blended triangles, so under the base light it takes no shadow of the sun either.
 
+Under `Shading::Flat` the two paths differ on a swell: the CPU path takes the face's normal from the
+lifted vertices and the GPU path from the piece at rest, so the face tilts with the wave on one and not
+on the other. The gap grows with the wave: 2 to 3/255 on average at 3 cm of height, 7 to 16 at 20 cm.
+
 ### What it costs
 
 300 pieces of 43 × 31 vertices (399,900) in one frame at 1920 × 1080, the High preset, GPU T&L, on a

@@ -15,7 +15,8 @@ it was baked from, for bits no master had.
 - **A clip has a scale** (`to_16`). A lossy codec's decode goes a little past full scale, and cutting
   it there would change a sound that is played turned down. Such a clip's range is stretched to its
   peak. Every other clip uses the full 16-bit range. The scale is multiplied into the voice's gains
-  once a buffer.
+  once a buffer. A sample that is no number (a damaged file's NaN or infinity) becomes silence and
+  doesn't count for the peak: an infinite scale would silence the whole clip.
 - **The error** is at most half a 16-bit step per voice at full volume (times the peak, for a clip
   that passes 1). No dither: it is 96 dB under full scale, and dither would add more noise than it
   hides.

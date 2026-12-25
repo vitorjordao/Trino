@@ -135,6 +135,7 @@ fn a_whole_stereo_track_keeps_its_sides() {
     assert_eq!(a.audio_stats().resident_bytes as usize, full.len() * 2);
     a.play_music(MusicId(1), true);
     let got = render(&mut a, full.len() / 2);
-    assert!(worst(&got, &full) <= STEP);
+    // Rounded, not cut: half a step.
+    assert!(worst(&got, &full) <= STEP * 0.51);
     assert!(worst(&got, &vec![0.0; full.len()]) > 0.4);
 }

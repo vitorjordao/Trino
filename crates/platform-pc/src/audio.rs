@@ -1566,11 +1566,17 @@ pub fn resample(samples: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
 
 /// `samples` in 16 bits, and what one unit is worth: the whole range for a
 /// peak of 1, stretched to the peak of a clip that goes past it (a lossy
-/// codec's decode does), so nothing is cut. Off by at most half a unit.
+/// codec's decode does), so nothing is cut. Off by at most half a unit. A
+/// sample that is no number (NaN, an infinity: a damaged file's) is silence,
+/// and isn't the peak: one would silence the rest of the clip.
 fn to_16(samples: &[f32]) -> (Vec<i16>, f32) {
-    let peak = samples.iter().fold(1.0f32, |p, s| p.max(s.abs()));
+    let finite = |s: &f32| if s.is_finite() { *s } else { 0.0 };
+    let peak = samples.iter().fold(1.0f32, |p, s| p.max(finite(s).abs()));
     let k = 32767.0 / peak;
-    let out = samples.iter().map(|s| (s * k).round() as i16).collect();
+    let out = samples
+        .iter()
+        .map(|s| (finite(s) * k).round() as i16)
+        .collect();
     (out, peak / 32767.0)
 }
 
@@ -2059,6 +2065,19 @@ mod tests {
     /// Left channel of an interleaved buffer.
     fn left(out: &[f32]) -> Vec<f32> {
         out.as_chunks::<2>().0.iter().map(|f| f[0]).collect()
+    }
+
+    /// One sample that is no number doesn't take the clip with it.
+    #[test]
+    fn a_sample_that_is_no_number_is_silence_in_16_bits() {
+        for bad in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+            let (got, unit) = super::to_16(&[0.5, bad, -2.0, 1.0]);
+            assert!(unit.is_finite(), "{bad}");
+            let back: Vec<f32> = got.iter().map(|&s| s as f32 * unit).collect();
+            for (a, b) in back.iter().zip([0.5, 0.0, -2.0, 1.0]) {
+                assert!((a - b).abs() <= unit * 0.51, "{bad}: {back:?}");
+            }
+        }
     }
 
     #[test]

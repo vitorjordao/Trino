@@ -83,7 +83,7 @@ fn fs_mesh_lit_cut(in: MeshLitOut) -> @location(0) vec4<f32> {
 fn mesh_lit_color(in: MeshLitOut) -> vec4<f32> {
     // Sampled unconditionally: textureSample requires uniform control flow.
     let base = textureSample(t_sprite, s_sprite, in.uv);
-    let surf = layered(in.uv, base, in.weights);
+    let surf = layered(in.uv, base, in.weights, in.world);
     let texel = vec4<f32>(surf.rgb, base.a) * detail_factor(in.uv, in.params.z);
     // The relief (`shade_lit`'s, derivatives in uniform control flow).
     let nr = layer_relief(in.normal, in.world, surf.w);
@@ -106,7 +106,9 @@ fn mesh_lit_color(in: MeshLitOut) -> vec4<f32> {
     let albedo = in.base.rgb * texel.rgb;
     let v = normalize((*lset).eye.xyz - in.world);
     let wet = (*lset).sun_color.w * smoothstep(0.55, 0.9, n.y);
-    let gloss = max(in.params.x, wet * 0.9);
+    let gloss = liquid_gloss(max(in.params.x, wet * 0.9));
+    // The normal the highlights see.
+    let nh = liquid_normal(n);
     var rgb = c.rgb * (1.0 - 0.4 * wet);
     // A metal's highlights take its color, and the lights' diffuse fades
     // (`trino_core::surface`; both factors are exactly 1 without metal).
@@ -114,7 +116,7 @@ fn mesh_lit_color(in: MeshLitOut) -> vec4<f32> {
     let shine = vec3<f32>(1.0) + (albedo - vec3<f32>(1.0)) * metal;
     let ls = -normalize((*lset).sun_dir.xyz);
     if gloss > 0.0 && dot(n, ls) > 0.0 {
-        rgb += (*lset).sun_color.rgb * specular(n, ls, v, gloss) * (1.0 - (*lset).sun_dir.w) * shine;
+        rgb += (*lset).sun_color.rgb * specular(nh, ls, v, gloss) * (1.0 - (*lset).sun_dir.w) * shine;
     }
     let count = u32((*lset).eye.w + 0.5);
     for (var i = 0u; i < count; i++) {
@@ -141,7 +143,7 @@ fn mesh_lit_color(in: MeshLitOut) -> vec4<f32> {
         let ndl = max(dot(n, l), 0.0);
         rgb += alb * cs.rgb * att * ndl;
         if gloss > 0.0 && ndl > 0.0 {
-            rgb += cs.rgb * att * specular(n, l, v, gloss) * shine;
+            rgb += cs.rgb * att * specular(nh, l, v, gloss) * shine;
         }
     }
     return vec4<f32>(rgb, c.a);

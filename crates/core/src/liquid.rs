@@ -638,6 +638,17 @@ impl Liquid {
         Color::rgb(m(d.r, i.r, l.r), m(d.g, i.g, l.g), m(d.b, i.b, l.b))
     }
 
+    /// What a draw of the liquid gives off, times the liquid's own colors:
+    /// the draw's `emissive`, and `glow` of its `tint`.
+    pub fn emissive(&self, tint: Color, emissive: Color) -> Color {
+        let add = |t: u8, e: u8| e.saturating_add((t as f32 * self.glow + 0.5) as u8);
+        Color::rgb(
+            add(tint.r, emissive.r),
+            add(tint.g, emissive.g),
+            add(tint.b, emissive.b),
+        )
+    }
+
     /// The liquid's motion at `time` seconds
     /// ([`crate::Renderer::set_water`]'s clock).
     pub fn clock(&self, time: f32) -> LiquidClock {
@@ -778,6 +789,8 @@ pub struct LiquidSurface {
     pub liquid: Liquid,
     /// Multiplies the liquid's colors; its alpha makes it translucent.
     pub tint: Color,
+    /// Given off besides the liquid's glow, times its colors (as the
+    /// emissive of any draw is times its texture).
     pub emissive: Color,
 }
 
@@ -816,10 +829,10 @@ impl LiquidSurface {
         let (m, t, e) = (self.liquid.mean(), self.tint, self.emissive);
         let mul = |a: u8, b: u8| ((a as u16 * b as u16 + 127) / 255) as u8;
         let own = Color::rgba(mul(m.r, t.r), mul(m.g, t.g), mul(m.b, t.b), t.a);
-        let glow = |c: u8, e: u8| e.saturating_add((c as f32 * self.liquid.glow + 0.5) as u8);
+        let g = self.liquid.emissive(t, e);
         ModelParams {
             tint: own,
-            emissive: Color::rgb(glow(own.r, e.r), glow(own.g, e.g), glow(own.b, e.b)),
+            emissive: Color::rgb(mul(m.r, g.r), mul(m.g, g.g), mul(m.b, g.b)),
             ..self.plain(base)
         }
     }

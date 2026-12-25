@@ -5,7 +5,8 @@
 //! uploads nothing for them.
 
 use trino_core::SpriteId;
-use trino_core::layers::{MAX_LAYERS, SurfaceLayers};
+use trino_core::layers::{LayersId, MAX_LAYERS, SurfaceLayers};
+use trino_core::{Color, Liquid};
 
 /// `LayerParams` in `layers.wgsl`: `head` and the slots' `a` and `b` rows.
 #[repr(C)]
@@ -23,7 +24,12 @@ pub(super) struct LayerUniform {
     b: [[f32; 4]; MAX_LAYERS],
     /// The same for the control (x, y) and the untiled base sample (z, w).
     shift: [f32; 4],
+    /// A stylized liquid's rows ([`liquid`](Self::liquid)); 0 without one.
+    liquid: [[f32; 4]; LIQUID_ROWS],
 }
+
+/// Rows of a liquid in the uniform.
+const LIQUID_ROWS: usize = 24;
 
 /// `layered`'s turn of the untiled base sample (cosine, sine), as
 /// `layers.wgsl` writes it.
@@ -39,7 +45,74 @@ impl LayerUniform {
         a: [[0.0; 4]; MAX_LAYERS],
         b: [[0.0; 4]; MAX_LAYERS],
         shift: [0.0; 4],
+        liquid: [[0.0; 4]; LIQUID_ROWS],
     };
+
+    /// The uniform of `l` at `time` seconds, as `liquid_color` in
+    /// `layers.wgsl` reads it. `linear`: its tones meet in linear light
+    /// ([`Liquid::color`]).
+    pub(super) fn liquid(l: &Liquid, time: f32, linear: bool) -> LayerUniform {
+        let c = l.clock(time);
+        let rgb = |c: Color| {
+            if linear {
+                let v = trino_core::lit::linear(c);
+                [v.x, v.y, v.z, 0.0]
+            } else {
+                [c.r as f32, c.g as f32, c.b as f32, 0.0].map(|v| v / 255.0)
+            }
+        };
+        let read = |i: usize| {
+            let r = &l.reads[i];
+            [r.scale.x, r.scale.y, r.flow.x, r.flow.y]
+        };
+        let base = |i: usize, w: f32| [c.base[i].x, c.base[i].y, l.reads[i].swirl, w];
+        let (s, f, w) = (&l.streaks, &l.foam, &l.swirl);
+        LayerUniform {
+            head: [
+                3.0,
+                l.plane.code() as f32,
+                0.0,
+                (l.painted as u8 | (linear as u8) << 1) as f32,
+            ],
+            liquid: [
+                read(0),
+                read(1),
+                read(2),
+                read(3),
+                base(0, l.repeat),
+                base(1, c.ran),
+                base(2, l.relief),
+                base(3, 0.0),
+                [w.amount, w.churn, w.waves.x, w.waves.y],
+                [c.swirl.x, c.swirl.y, l.body[0], l.body[1]],
+                [l.veins, l.churn, l.cuts[0].at, l.cuts[0].width],
+                [l.cuts[1].at, l.cuts[1].width, s.amount, f.lines],
+                [s.cut.at, s.cut.width, s.gate.at, s.gate.width],
+                [f.line_veins, f.line_cut.at, f.line_cut.width, f.edge],
+                [
+                    f.line_gate.at,
+                    f.line_gate.width,
+                    f.edge_cut.at,
+                    f.edge_cut.width,
+                ],
+                [f.edge_ragged[0], f.edge_ragged[1], f.rim, f.rim_width],
+                [f.rim_band[0], f.rim_band[1], f.rim_wobble, f.churn],
+                [
+                    f.churn_cut.at,
+                    f.churn_cut.width,
+                    f.churn_veins[0],
+                    f.churn_veins[1],
+                ],
+                [f.churn_self, l.tear[0], l.tear[1], 0.0],
+                rgb(l.deep),
+                rgb(l.mid),
+                rgb(l.light),
+                rgb(s.color),
+                rgb(f.color),
+            ],
+            ..LayerUniform::NONE
+        }
+    }
 
     /// The uniform of `layers`; a slot whose sprite isn't `loaded` is
     /// empty (its white view would read as a layer of white).
@@ -138,6 +211,22 @@ impl LayerPhases {
         if repeats == [0, 0] {
             return 0;
         }
+        self.take(layers, repeats)
+    }
+
+    /// The slot of a draw of `liquid` at `time`, its tones meeting in
+    /// `linear` light or not: [`liquid_state`](Self::liquid_state) reads
+    /// them back.
+    pub(super) fn liquid(&mut self, liquid: LayersId, time: f32, linear: bool) -> u16 {
+        self.take(liquid.0, [time.to_bits() as i64, linear as i64])
+    }
+
+    /// The time and the light of a liquid's slot.
+    pub(super) fn liquid_state(state: [i64; 2]) -> (f32, bool) {
+        (f32::from_bits(state[0] as u32), state[1] != 0)
+    }
+
+    fn take(&mut self, layers: u16, repeats: [i64; 2]) -> u16 {
         // The one that has it, else a free one of the same layers (its bind
         // groups are theirs), else a new one.
         let same = |p: &Phase| p.layers == layers && p.repeats == repeats;
@@ -179,9 +268,10 @@ mod tests {
 
     #[test]
     fn the_uniform_matches_the_shader_layout() {
-        // head + three `a` rows + three `b` rows + the shifts, 16 bytes each
-        // (WGSL's uniform arrays of vec4 have a 16-byte stride).
-        assert_eq!(LayerUniform::SIZE, 8 * 16);
+        // head + three `a` rows + three `b` rows + the shifts + a liquid's
+        // rows, 16 bytes each (WGSL's uniform arrays of vec4 have a 16-byte
+        // stride).
+        assert_eq!(LayerUniform::SIZE, 32 * 16);
         let l = SurfaceLayers::new(SpriteId(1), 8.0)
             .with(
                 1,

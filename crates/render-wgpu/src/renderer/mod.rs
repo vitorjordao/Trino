@@ -499,6 +499,10 @@ pub struct PcRenderer {
     /// this table, not the set. Interned by value, grows by distinct set and
     /// never shrinks (ids stay valid): a game has a handful.
     layer_sets: Vec<trino_core::SurfaceLayers>,
+    /// The liquids handed out ([`Renderer::liquid`], ADR 0073), in the steps
+    /// they pack to, and the place each pack has.
+    liquids: Vec<trino_core::Liquid>,
+    liquid_slots: HashMap<[u8; trino_core::liquid::LIQUID_BYTES], u16>,
     layer_slots: HashMap<trino_core::SurfaceLayers, u16>,
     tex3d_bgl: wgpu::BindGroupLayout,
     /// Wrapping (models) and clamp-to-edge (billboards: sprite regions must
@@ -1211,8 +1215,13 @@ fn default_filter(profile: SimProfile) -> TexFilter {
 /// Does a 3D texture key sample sprite `id` (its base, its detail layer or
 /// one of its surface layers)? Re-uploading or freeing the sprite drops
 /// the bind groups that hold its old view.
-fn binds_sprite(k: &TexKey, id: u32, sets: &[trino_core::SurfaceLayers]) -> bool {
+fn binds_sprite(
+    k: &TexKey,
+    id: u32,
+    (sets, liquids): (&[trino_core::SurfaceLayers], &[trino_core::Liquid]),
+) -> bool {
     k.id == id
+        || liquid_of(liquids, k.layers).is_some_and(|l| l.mask.0 == id)
         || k.detail.is_some_and(|d| d.sprite.0 == id)
         || layer_set(sets, k.layers).is_some_and(|l| l.sprites().any(|s| s.0 == id))
 }
@@ -1224,6 +1233,11 @@ type BatchTri = (Option<TexKey>, ScreenTri, Option<SurfTri>, Mode, u32);
 /// The set in slot `slot` of a renderer's layer table (0 = none).
 fn layer_set(sets: &[trino_core::SurfaceLayers], slot: u16) -> Option<&trino_core::SurfaceLayers> {
     sets.get((slot as usize).checked_sub(1)?)
+}
+
+/// The liquid slot `slot` names, when it names one.
+fn liquid_of(liquids: &[trino_core::Liquid], slot: u16) -> Option<&trino_core::Liquid> {
+    liquids.get(trino_core::LayersId(slot).liquid()?)
 }
 
 /// What a 3D texture bind group gives the surface layers (`layers.wgsl`,
@@ -2825,6 +2839,8 @@ impl PcRenderer {
             scrolled3d: HashMap::new(),
             layer_phases: layers::LayerPhases::default(),
             layer_sets: Vec::new(),
+            liquids: Vec::new(),
+            liquid_slots: HashMap::new(),
             layer_slots: HashMap::new(),
             tex3d_bgl,
             tex3d_nearest,
@@ -4716,7 +4732,7 @@ impl PcRenderer {
                 },
             ],
         });
-        let sets = &self.layer_sets;
+        let sets = (&self.layer_sets[..], &self.liquids[..]);
         self.tex3d.retain(|k, _| !binds_sprite(k, id, sets));
         self.sprites.insert(
             id,
@@ -4859,7 +4875,7 @@ impl PcRenderer {
                 },
             ],
         });
-        let sets = &self.layer_sets;
+        let sets = (&self.layer_sets[..], &self.liquids[..]);
         self.tex3d.retain(|k, _| !binds_sprite(k, id.0, sets));
         self.sprites.insert(
             id.0,
@@ -4910,7 +4926,7 @@ impl PcRenderer {
     /// returns the GPU bytes it held. Later draws of the handle draw nothing
     /// and count `FrameStats::not_loaded`.
     pub fn remove_sprite(&mut self, id: SpriteId) -> u64 {
-        let sets = &self.layer_sets;
+        let sets = (&self.layer_sets[..], &self.liquids[..]);
         self.tex3d.retain(|k, _| !binds_sprite(k, id.0, sets));
         self.sprites.remove(&id.0).map_or(0, |e| e.bytes)
     }
@@ -5929,8 +5945,19 @@ impl PcRenderer {
                 id.and_then(|s| self.sprites.get(&s.0))
                     .map_or(&self.white_view, |e| view_of(e, chains))
             };
+            let liquid = liquid_of(&self.liquids, key.layers);
             let uniform;
             let params = match &surface {
+                None if let Some(l) = liquid => {
+                    let state = self.layer_phases.repeats(key.phase);
+                    let (time, linear) = layers::LayerPhases::liquid_state(state);
+                    let u = layers::LayerUniform::liquid(l, time, linear);
+                    uniform = u.buffer(&self.device, &self.queue);
+                    if key.phase != 0 {
+                        self.scrolled3d.insert(key, (uniform.clone(), u, state));
+                    }
+                    &uniform
+                }
                 Some(l) => {
                     let loaded = |s: SpriteId| self.sprites.contains_key(&s.0);
                     let base = layers::LayerUniform::of(l, loaded);
@@ -5950,7 +5977,10 @@ impl PcRenderer {
                     layer_view(slot(0)),
                     layer_view(slot(1)),
                     layer_view(slot(2)),
-                    layer_view(surface.filter(|l| l.has_mask()).map(|l| l.mask)),
+                    layer_view(match liquid {
+                        Some(l) => Some(l.mask),
+                        None => surface.filter(|l| l.has_mask()).map(|l| l.mask),
+                    }),
                 ],
                 sampler: match (&self.tex3d_aniso, chains) {
                     (Some(a), _) => a,
@@ -5974,7 +6004,14 @@ impl PcRenderer {
             let repeats = self.layer_phases.repeats(key.phase);
             if *at != repeats {
                 *at = repeats;
-                let u = base.scrolled(repeats);
+                let u = match liquid_of(&self.liquids, key.layers) {
+                    // Another moment of the liquid.
+                    Some(l) => {
+                        let (time, linear) = layers::LayerPhases::liquid_state(repeats);
+                        layers::LayerUniform::liquid(l, time, linear)
+                    }
+                    None => base.scrolled(repeats),
+                };
                 self.queue.write_buffer(buf, 0, bytemuck::bytes_of(&u));
             }
         }
@@ -7192,6 +7229,65 @@ impl PcRenderer {
             && self.target.is_none()
     }
 
+    /// What `params` draw when they name a liquid (`None` when they do not):
+    /// its params, ready for the paths any draw takes, and what those need of
+    /// the liquid. Without its mask, or a light set to read the point with,
+    /// it is the plain draw in its mean color.
+    fn liquid_draw(&mut self, params: &ModelParams) -> Option<(ModelParams, Option<LiquidDraw>)> {
+        params.layers.liquid()?;
+        let Some(&l) = liquid_of(&self.liquids, params.layers.0).filter(|_| params.water.is_none())
+        else {
+            // Another renderer's id, or a water's (which wins).
+            let plain = ModelParams {
+                layers: trino_core::LayersId::NONE,
+                ..*params
+            };
+            return Some((plain, None));
+        };
+        let unlit = params.shading == trino_core::Shading::Unlit;
+        let shaded = self.sprites.contains_key(&l.mask.0)
+            && self.profile.is_native()
+            && self.caps.light_tier == LightTier::PerPixel;
+        let linear = shaded
+            && match self.linear.filter(|_| !unlit) {
+                Some(light) => self
+                    .linear_sets
+                    .slot(linear::LinearKey::new(
+                        &self.camera,
+                        &self.light,
+                        &self.locals,
+                        self.wetness,
+                        &light,
+                    ))
+                    .is_some(),
+                None => false,
+            };
+        let base = || lights::SetKey::new(&self.camera, &self.light, &self.locals, self.wetness);
+        if !(linear || shaded && self.light_sets.index(base()).is_some()) {
+            let flat = trino_core::LiquidSurface {
+                liquid: l,
+                tint: params.tint,
+                emissive: params.emissive,
+            }
+            .flat(params);
+            return Some((flat, None));
+        }
+        self.ensure_white_sprite();
+        let own = ModelParams {
+            texture: None,
+            detail: None,
+            uv_scroll: trino_core::UvScroll::NONE,
+            emissive: l.emissive(params.tint, params.emissive),
+            ..*params
+        };
+        let draw = LiquidDraw {
+            mask: l.mask,
+            painted: l.painted,
+            linear,
+        };
+        Some((own, Some(draw)))
+    }
+
     /// One instanced GPU T&L draw of `model` (`draw_model_instances` on
     /// the GPU path): the copies' instances, the call's pose, texture and
     /// block of linear sets.
@@ -7438,6 +7534,15 @@ fn push_ctx(ctxs: &mut Vec<TnlContext>, ctx: TnlContext) -> u32 {
         ctxs.push(ctx);
     }
     ctxs.len() as u32 - 1
+}
+
+/// What the draw paths need of a draw's liquid.
+#[derive(Clone, Copy)]
+struct LiquidDraw {
+    mask: SpriteId,
+    painted: bool,
+    /// Its tones meet in linear light (the linear tier shades the draw).
+    linear: bool,
 }
 
 /// A copy the GPU path accepted: its instance, texture, whether it is
@@ -7955,13 +8060,33 @@ impl Renderer for PcRenderer {
         if let Some(&k) = self.layer_slots.get(set) {
             return LayersId(k);
         }
-        if self.layer_sets.len() >= u16::MAX as usize - 1 {
+        if self.layer_sets.len() >= LayersId::MAX {
             return LayersId::NONE;
         }
         self.layer_sets.push(*set);
         let k = self.layer_sets.len() as u16;
         self.layer_slots.insert(*set, k);
         LayersId(k)
+    }
+
+    fn liquid(&mut self, liquid: &trino_core::Liquid) -> trino_core::LayersId {
+        use trino_core::LayersId;
+        // Where the surface layers go, the liquids go: not on the console
+        // profiles, which draw the mean color as the consoles do.
+        if !self.caps.surface_layers {
+            return LayersId::NONE;
+        }
+        let pack = liquid.pack();
+        if let Some(&i) = self.liquid_slots.get(&pack) {
+            return LayersId::of_liquid(i as usize);
+        }
+        let i = self.liquids.len();
+        if i >= LayersId::MAX {
+            return LayersId::NONE;
+        }
+        self.liquids.push(trino_core::Liquid::unpack(&pack));
+        self.liquid_slots.insert(pack, i as u16);
+        LayersId::of_liquid(i)
     }
 
     fn set_atmosphere(&mut self, atmosphere: Option<&trino_core::Atmosphere>) {
@@ -8078,6 +8203,11 @@ impl Renderer for PcRenderer {
         if params.shadow.casts() {
             self.cast_shadow(model, matrix, params);
         }
+        let (own, liquid) = match self.liquid_draw(params) {
+            Some((p, l)) => (p, l),
+            None => (*params, None),
+        };
+        let params = &own;
         let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
             // Unknown or not loaded (its group is not ready): skip, counted.
             self.frame_stats.not_loaded += 1;
@@ -8092,11 +8222,20 @@ impl Renderer for PcRenderer {
             // A submesh the model does not have: nothing to draw.
             return;
         }
+        let mesh = if liquid.is_some_and(|l| l.painted) {
+            mesh.as_opaque()
+        } else {
+            mesh
+        };
         self.frame_stats.models += 1;
-        let texture = mesh
-            .texture_for(params)
-            .filter(|t| self.sprites.contains_key(&t.0));
-        if let Some(t) = texture {
+        // A liquid's texture is its mask, which `layers.wgsl` reads.
+        let texture = match liquid {
+            Some(_) => Some(FILL_SPRITE),
+            None => mesh
+                .texture_for(params)
+                .filter(|t| self.sprites.contains_key(&t.0)),
+        };
+        if let Some(t) = liquid.map(|l| l.mask).or(texture) {
             texture_budget(
                 TextureBudget {
                     sprites: &self.sprites,
@@ -8153,7 +8292,11 @@ impl Renderer for PcRenderer {
         // threads, `cpu_tnl`) and sends what `pc_gpu_check` accepts to the
         // GPU; the console profiles tessellate here, as the consoles do.
         let native = self.profile.is_native();
-        let phase = self.layer_phases.slot(params, self.water_state.time);
+        let time = self.water_state.time;
+        let phase = match liquid {
+            Some(l) => self.layer_phases.liquid(params.layers, time, l.linear),
+            None => self.layer_phases.slot(params, time),
+        };
         let texkey = texture.map(|t| TexKey::model(t.0, params, self.tex_filter).scrolled(phase));
         if let Some(w) = params.water {
             // Water (ADR 0015): displaced and shaded by the core's water
@@ -8264,6 +8407,7 @@ impl Renderer for PcRenderer {
                     texture: texkey,
                     tris: (mesh.index_count / 3) as u32,
                     painted: false,
+                    whole: false,
                     offset: [0, 0],
                 });
                 return;
@@ -8347,7 +8491,8 @@ impl Renderer for PcRenderer {
             .filter(|_| texture.is_some() && self.caps.surface_layers);
         let relief = layers.is_some_and(|l| l.relief_mm > 0);
         // The mesh's colors weigh the layers instead of tinting.
-        let painted = layers.is_some_and(|l| l.vertex_weights);
+        let whole = liquid.is_some_and(|l| l.painted);
+        let painted = whole || layers.is_some_and(|l| l.vertex_weights);
         if native && trino_core::render3d::pc_offscreen(&ctx, &mesh, matrix) {
             // Wholly outside the view: nothing to draw on either path (a CPU
             // job would still transform every vertex to cull them).
@@ -8376,9 +8521,11 @@ impl Renderer for PcRenderer {
         // lit per vertex by its own light, never by another draw's.
         let lit_set = match linear {
             Some(s) => Some(s.set),
+            // (A liquid's always: the point it is at comes with it.)
             None if per_pixel
-                && !unlit
-                && (reach != 0 || self.wetness > 0.0 || params.gloss > 0 || relief) =>
+                && (liquid.is_some()
+                    || !unlit
+                        && (reach != 0 || self.wetness > 0.0 || params.gloss > 0 || relief)) =>
             {
                 let set = self.light_sets.index(lights::SetKey::new(
                     &self.camera,
@@ -8421,6 +8568,7 @@ impl Renderer for PcRenderer {
                     lit_draw,
                 );
                 let inst = gpu_tnl::painted_instance(inst, painted);
+                let inst = gpu_tnl::whole_instance(inst, whole);
                 let inst = gpu_tnl::scrolled_instance(inst, offset);
                 let _pipes = pipes::scope(&self.pipe_entry);
                 let gpu = self.gpu.get_or_insert_with(|| {
@@ -8501,6 +8649,7 @@ impl Renderer for PcRenderer {
                 texture: texkey,
                 tris: (mesh.index_count / 3) as u32,
                 painted,
+                whole,
                 offset,
             });
             return;
@@ -8662,6 +8811,14 @@ impl Renderer for PcRenderer {
         // The accepted copies' shadows (the rest cast theirs as draws).
         let mut cast: Vec<Mat34> = Vec::new();
         self.prepare_pose(model, params);
+        // A liquid's copies, as `draw_model_matrix` makes them.
+        let mut liquid_copies = Vec::new();
+        if params.layers.liquid().is_some() {
+            for i in instances {
+                let p = i.params(params, palettes);
+                liquid_copies.push(self.liquid_draw(&p).unwrap_or((p, None)));
+            }
+        }
         {
             let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
                 self.frame_stats.not_loaded += instances.len() as u32;
@@ -8685,21 +8842,29 @@ impl Renderer for PcRenderer {
                 eye,
             );
             let per_pixel = self.caps.light_tier == LightTier::PerPixel;
-            for i in instances {
-                let p = i.params(params, palettes);
+            for (k, i) in instances.iter().enumerate() {
+                let (p, liquid) = match liquid_copies.get(k) {
+                    Some(c) => *c,
+                    None => (i.params(params, palettes), None),
+                };
+                let whole = liquid.is_some_and(|l| l.painted);
+                let mesh = if whole { mesh.as_opaque() } else { mesh };
                 let unlit = p.shading == trino_core::Shading::Unlit;
                 let reach = if per_pixel && !unlit && !self.locals.is_empty() {
                     lights::reach_mask(&mesh, &i.matrix, self.locals.as_slice())
                 } else {
                     0
                 };
-                let texture = mesh
-                    .texture_for(&p)
-                    .filter(|t| self.sprites.contains_key(&t.0));
+                let texture = match liquid {
+                    Some(_) => Some(FILL_SPRITE),
+                    None => mesh
+                        .texture_for(&p)
+                        .filter(|t| self.sprites.contains_key(&t.0)),
+                };
                 let layers = layer_set(&self.layer_sets, p.layers.0)
                     .filter(|_| texture.is_some() && self.caps.surface_layers);
                 let relief = layers.is_some_and(|l| l.relief_mm > 0);
-                let painted = layers.is_some_and(|l| l.vertex_weights);
+                let painted = whole || layers.is_some_and(|l| l.vertex_weights);
                 let alpha = texture
                     .and_then(|t| self.sprites.get(&t.0))
                     .is_some_and(|e| e.alpha && !e.cutout);
@@ -8733,8 +8898,12 @@ impl Renderer for PcRenderer {
                     let lit_set = match linear {
                         Some(s) => Some(s.set),
                         None if per_pixel
-                            && !unlit
-                            && (reach != 0 || self.wetness > 0.0 || p.gloss > 0 || relief) =>
+                            && (liquid.is_some()
+                                || !unlit
+                                    && (reach != 0
+                                        || self.wetness > 0.0
+                                        || p.gloss > 0
+                                        || relief)) =>
                         {
                             let set = self.light_sets.index(lights::SetKey::new(
                                 &self.camera,
@@ -8760,7 +8929,12 @@ impl Renderer for PcRenderer {
                     self.times.lit_draws += lit as u32;
                     let inst =
                         gpu_tnl::instance(&ctx, &mesh, &i.matrix, &p, affine, detail, lit_draw);
-                    let phase = self.layer_phases.slot(&p, self.water_state.time);
+                    let inst = gpu_tnl::whole_instance(inst, whole);
+                    let time = self.water_state.time;
+                    let phase = match liquid {
+                        Some(l) => self.layer_phases.liquid(p.layers, time, l.linear),
+                        None => self.layer_phases.slot(&p, time),
+                    };
                     accepted.push((
                         gpu_tnl::scrolled_instance(
                             gpu_tnl::painted_instance(inst, painted),
@@ -8771,7 +8945,7 @@ impl Renderer for PcRenderer {
                         gpu_tnl::MeshPass::of(&mesh, &p),
                     ));
                 } else {
-                    rest.push((i.matrix, p));
+                    rest.push((i.matrix, i.params(params, palettes)));
                 }
             }
         }
@@ -8863,6 +9037,7 @@ impl Renderer for PcRenderer {
                 texture,
                 tris: 2,
                 painted: false,
+                whole: false,
                 offset: [0, 0],
             });
             return;

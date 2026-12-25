@@ -69,6 +69,8 @@ pub struct CpuJob {
     /// (`SurfaceLayers::vertex_weights`): the mesh is drawn white and its
     /// colors come out in [`ChunkOut::paint`].
     pub painted: bool,
+    /// A painted draw whose vertex alpha is no opacity (a liquid's border).
+    pub whole: bool,
     /// How far the draw's texture has scrolled (`UvScroll::offset`).
     pub offset: [u16; 2],
 }
@@ -261,19 +263,35 @@ fn run_job(
             ..params
         };
         let paint = &mut out.paint;
+        // A liquid's alpha is no opacity: both passes draw it whole.
+        let colored = if job.whole {
+            scratch.white.clear();
+            scratch.white.extend((0..mesh.vertex_count).map(|i| {
+                let c = mesh.color(i);
+                [c.r, c.g, c.b, 255]
+            }));
+            mesh.with_opaque_colors(&scratch.white).unwrap_or(mesh)
+        } else {
+            mesh
+        };
         tessellate_surface(
             ctx,
             &mut scratch.surf,
-            &mesh,
+            &colored,
             &job.matrix,
             &weights,
             &mut |_, v| paint.push(v.map(|v| [v.base.r, v.base.g, v.base.b, 255])),
         );
         scratch.white.clear();
-        scratch
-            .white
-            .extend((0..mesh.vertex_count).map(|i| [255, 255, 255, mesh.color(i).a]));
-        mesh.with_colors(&scratch.white).unwrap_or(mesh)
+        scratch.white.extend(
+            (0..mesh.vertex_count)
+                .map(|i| [255, 255, 255, if job.whole { 255 } else { mesh.color(i).a }]),
+        );
+        if job.whole {
+            mesh.with_opaque_colors(&scratch.white).unwrap_or(mesh)
+        } else {
+            mesh.with_colors(&scratch.white).unwrap_or(mesh)
+        }
     } else {
         mesh
     };
@@ -516,6 +534,7 @@ mod tests {
                     texture: None,
                     tris,
                     painted: false,
+                    whole: false,
                     offset: [0, 0],
                 }
             })
@@ -580,6 +599,7 @@ mod tests {
             texture: None,
             tris,
             painted: false,
+            whole: false,
             offset: [0, 0],
         };
         let jobs: Vec<CpuJob> = [900, 10, 10, 10, 500, 500, 2000, 1, 1]

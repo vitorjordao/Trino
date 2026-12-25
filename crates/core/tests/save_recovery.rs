@@ -480,4 +480,297 @@ fn games_migrate_through_their_own_hook() {
         Err(SaveError::Unsupported),
         "the default has no medium to damage"
     );
+    assert!(!trino_core::Platform::save_corrupted_backup(&p));
+}
+
+// -------------------------------------------------- host slot files (T3)
+
+/// Two host slot files, a legacy file, and a single corrupted-backup slot,
+/// with optional I/O failure injection (simulated full disk / quota error).
+#[derive(Default, Clone)]
+struct HostFiles {
+    slots: [Option<Vec<u8>>; 2],
+    legacy: Option<Vec<u8>>,
+    corrupted_backup: Option<Vec<u8>>,
+    backup_writes: usize,
+    fail_next_slot_write: bool,
+    fail_next_backup_write: bool,
+}
+
+impl SlotStore for HostFiles {
+    fn read_slot(&mut self, slot: u8, buf: &mut [u8]) -> Result<Option<usize>, SaveError> {
+        Ok(self.slots[slot as usize].as_ref().map(|f| {
+            let n = f.len().min(buf.len());
+            buf[..n].copy_from_slice(&f[..n]);
+            f.len()
+        }))
+    }
+    fn write_slot(&mut self, slot: u8, bytes: &[u8]) -> Result<(), SaveError> {
+        if self.fail_next_slot_write {
+            self.fail_next_slot_write = false;
+            return Err(SaveError::Io);
+        }
+        self.slots[slot as usize] = Some(bytes.to_vec());
+        Ok(())
+    }
+    fn read_legacy(&mut self, buf: &mut [u8]) -> Result<Option<usize>, SaveError> {
+        Ok(self.legacy.as_ref().map(|f| {
+            let n = f.len().min(buf.len());
+            buf[..n].copy_from_slice(&f[..n]);
+            f.len()
+        }))
+    }
+}
+
+impl save::HostSlotStore for HostFiles {
+    fn keep_corrupted(&mut self, bytes: &[u8]) -> Result<(), SaveError> {
+        if self.fail_next_backup_write {
+            self.fail_next_backup_write = false;
+            return Err(SaveError::Io);
+        }
+        self.backup_writes += 1;
+        self.corrupted_backup = Some(bytes.to_vec());
+        Ok(())
+    }
+}
+
+#[test]
+fn host_slots_accept_full_one_mib_and_keep_old_t2_readable() {
+    let cap = trino_core::Caps::PC.save_bytes as usize;
+    assert_eq!(cap, 1024 * 1024);
+    let mut store = HostFiles::default();
+    let mut scratch = vec![0u8; save::slot_file_len(cap)];
+    let mut out = vec![0u8; cap];
+
+    // An old "T2" save written by an earlier build still reads back intact.
+    let mut old_file = vec![0u8; save::slot_file_len(64)];
+    let n = save::encode_slot(4, b"legacy-t2-save", &mut old_file).unwrap();
+    store.slots[0] = Some(old_file[..n].to_vec());
+    let r = save::read_host_slot_files(&mut store, &mut out, &mut scratch).unwrap();
+    assert_eq!(
+        (&out[..r.len], r.status),
+        (&b"legacy-t2-save"[..], SaveStatus::Ok)
+    );
+
+    // Exactly u16::MAX stays "T2"; u16::MAX + 1 switches to "T3".
+    let boundary = vec![0xABu8; u16::MAX as usize];
+    let mut file = vec![0u8; save::slot_file_len(boundary.len())];
+    save::write_host_slot_files(&mut store, &boundary, &mut scratch, &mut file).unwrap();
+    assert_eq!(&store.slots[1].as_ref().unwrap()[..2], b"T2");
+    let r = save::read_host_slot_files(&mut store, &mut out, &mut scratch).unwrap();
+    assert_eq!((r.len, r.status), (boundary.len(), SaveStatus::Ok));
+    assert_eq!(&out[..r.len], &boundary[..]);
+
+    let over_u16: Vec<u8> = (0..(u16::MAX as usize + 1))
+        .map(|i| (i * 13 + 3) as u8)
+        .collect();
+    let mut file = vec![0u8; save::slot_file_len(over_u16.len())];
+    save::write_host_slot_files(&mut store, &over_u16, &mut scratch, &mut file).unwrap();
+    assert_eq!(&store.slots[0].as_ref().unwrap()[..2], b"T3");
+    let r = save::read_host_slot_files(&mut store, &mut out, &mut scratch).unwrap();
+    assert_eq!((r.len, r.status), (over_u16.len(), SaveStatus::Ok));
+    assert_eq!(&out[..r.len], &over_u16[..]);
+
+    // Exactly 1 MiB (Caps::PC / Caps::WEB save_bytes) round-trips byte for byte.
+    let full: Vec<u8> = (0..cap)
+        .map(|i| (i.wrapping_mul(37) ^ (i >> 8)) as u8)
+        .collect();
+    let mut file = vec![0u8; save::slot_file_len(cap)];
+    save::write_host_slot_files(&mut store, &full, &mut scratch, &mut file).unwrap();
+    assert_eq!(&store.slots[1].as_ref().unwrap()[..2], b"T3");
+    let r = save::read_host_slot_files(&mut store, &mut out, &mut scratch).unwrap();
+    assert_eq!((r.len, r.status), (cap, SaveStatus::Ok));
+    assert_eq!(&out[..r.len], &full[..]);
+
+    // Faulting a 1 MiB "T3" slot falls back cleanly to the previous slot.
+    assert!(save::host_slot_files_fault(&mut store, SaveFault::TearNewest, &mut scratch).unwrap());
+    let r = save::read_host_slot_files(&mut store, &mut out, &mut scratch).unwrap();
+    assert_eq!(
+        (r.len, r.status),
+        (over_u16.len(), SaveStatus::RecoveredFromBackup)
+    );
+    assert_eq!(&out[..r.len], &over_u16[..]);
+}
+
+#[test]
+fn t3_refuses_truncation_bit_flips_and_unknown_versions() {
+    let payload = vec![0x5Au8; 70_000];
+    let mut buf = vec![0u8; save::slot_file_len(payload.len())];
+    let n = save::encode_slot_v3(12, &payload, &mut buf).unwrap();
+    let good = &buf[..n];
+    assert_eq!(save::parse_host_slot(good).unwrap().data, &payload[..]);
+
+    // Cut in half (planted defect: truncated file).
+    let half = &good[..n / 2];
+    assert_eq!(
+        save::parse_host_slot(half),
+        Err(save::HostSlotError::Damaged(12))
+    );
+
+    // Mismatched header length even if the checksum matches the present bytes
+    // (catches a missing `len != data.len()` check independently of FNV-1a).
+    let mut forged = vec![0u8; save::SLOT_HEADER + 4];
+    forged[0..2].copy_from_slice(b"T3");
+    forged[2..4].copy_from_slice(&12u16.to_le_bytes());
+    forged[4..8].copy_from_slice(&100u32.to_le_bytes()); // claims 100 bytes, only 4 present
+    forged[12] = 4; // FLAG_SUM_HEADER
+    forged[13] = save::SLOT_V3_VERSION;
+    forged[16..20].copy_from_slice(b"abcd");
+    let mut sum_input = Vec::new();
+    sum_input.extend_from_slice(&forged[2..8]);
+    sum_input.extend_from_slice(&forged[12..16]);
+    sum_input.extend_from_slice(&forged[16..20]);
+    forged[8..12].copy_from_slice(&save::checksum(&sum_input).to_le_bytes());
+    assert_eq!(
+        save::parse_host_slot(&forged),
+        Err(save::HostSlotError::Damaged(12))
+    );
+
+    // Trailing byte.
+    let mut extra = good.to_vec();
+    extra.push(0);
+    assert_eq!(
+        save::parse_host_slot(&extra),
+        Err(save::HostSlotError::Damaged(12))
+    );
+
+    // Unknown version byte (planted defect: future format version).
+    for ver in [0u8, 2, 99] {
+        let mut future = good.to_vec();
+        future[13] = ver;
+        assert_eq!(
+            save::parse_host_slot(&future),
+            Err(save::HostSlotError::UnsupportedVersion {
+                seq: 12,
+                version: ver
+            })
+        );
+    }
+
+    // Header and body bit flips.
+    for at in [2usize, 4, 7, 8, 12, 14, 15, SLOT_HEADER + 1000] {
+        let mut bad = good.to_vec();
+        bad[at] ^= 0x01;
+        assert!(save::parse_host_slot(&bad).is_err(), "byte {at}");
+    }
+}
+
+#[test]
+fn corrupted_host_save_is_kept_aside_once_and_disk_full_preserves_previous() {
+    let mut store = HostFiles::default();
+    let mut scratch = vec![0u8; save::slot_file_len(256)];
+    let mut out = [0u8; 256];
+    let mut file = vec![0u8; save::slot_file_len(256)];
+
+    save::write_host_slot_files(&mut store, b"save-1", &mut scratch, &mut file).unwrap();
+    save::write_host_slot_files(&mut store, b"save-2", &mut scratch, &mut file).unwrap();
+    assert!(store.corrupted_backup.is_none());
+
+    // Simulated full disk during a normal write: error returned, previous save intact.
+    store.fail_next_slot_write = true;
+    assert_eq!(
+        save::write_host_slot_files(&mut store, b"save-3", &mut scratch, &mut file),
+        Err(SaveError::Io)
+    );
+    let r = save::read_host_slot_files(&mut store, &mut out, &mut scratch).unwrap();
+    assert_eq!((&out[..r.len], r.status), (&b"save-2"[..], SaveStatus::Ok));
+
+    // Single-slot damage (RecoveredFromBackup): do not create a corrupted backup.
+    assert!(save::host_slot_files_fault(&mut store, SaveFault::FlipNewest, &mut scratch).unwrap());
+    save::write_host_slot_files(&mut store, b"save-3", &mut scratch, &mut file).unwrap();
+    assert_eq!(store.backup_writes, 0);
+
+    // Damage both slots: status is Corrupted; first write keeps one copy of
+    // the newest damaged slot before overwriting.
+    assert!(save::host_slot_files_fault(&mut store, SaveFault::FlipAll, &mut scratch).unwrap());
+    let expected_evidence = store.slots[1].clone().unwrap(); // seq 3 was written to B
+    let r = save::read_host_slot_files(&mut store, &mut out, &mut scratch).unwrap();
+    assert_eq!((r.len, r.status), (0, SaveStatus::Corrupted));
+
+    // If keeping the corrupted copy fails (full disk), do not overwrite the damaged slots.
+    store.fail_next_backup_write = true;
+    assert_eq!(
+        save::write_host_slot_files(&mut store, b"fresh-1", &mut scratch, &mut file),
+        Err(SaveError::Io)
+    );
+    assert_eq!(
+        store.slots[1].as_deref(),
+        Some(expected_evidence.as_slice())
+    );
+
+    // Now succeed: one copy kept aside, both slots repaired, game continues fresh.
+    save::write_host_slot_files(&mut store, b"fresh-1", &mut scratch, &mut file).unwrap();
+    assert_eq!(store.backup_writes, 1);
+    assert_eq!(
+        store.corrupted_backup.as_deref(),
+        Some(expected_evidence.as_slice())
+    );
+    let r = save::read_host_slot_files(&mut store, &mut out, &mut scratch).unwrap();
+    assert_eq!((&out[..r.len], r.status), (&b"fresh-1"[..], SaveStatus::Ok));
+
+    // Later normal writes leave the corrupted backup untouched.
+    save::write_host_slot_files(&mut store, b"fresh-2", &mut scratch, &mut file).unwrap();
+    assert_eq!(store.backup_writes, 1);
+    assert_eq!(
+        store.corrupted_backup.as_deref(),
+        Some(expected_evidence.as_slice())
+    );
+
+    // Unknown version in both slots is also treated as unreadable and kept aside.
+    let mut future = vec![0u8; save::slot_file_len(12)];
+    let n = save::encode_slot_v3(50, b"future-stuff", &mut future).unwrap();
+    future.truncate(n);
+    future[13] = 7; // unknown version
+    store.slots = [Some(future.clone()), None];
+    let r = save::read_host_slot_files(&mut store, &mut out, &mut scratch).unwrap();
+    assert_eq!((r.len, r.status), (0, SaveStatus::Corrupted));
+    save::write_host_slot_files(&mut store, b"fresh-3", &mut scratch, &mut file).unwrap();
+    assert_eq!(store.backup_writes, 2, "replaces the single backup slot");
+    assert_eq!(store.corrupted_backup.as_deref(), Some(future.as_slice()));
+}
+
+#[test]
+fn console_eeprom_and_3ds_capacities_accept_exact_limit_and_reject_plus_one() {
+    // N64 EEPROMs (4 Kbit = 512 B, 16 Kbit = 2048 B): exact save::capacity() fits, +1 fails.
+    for size in [512usize, 2048] {
+        let cap = save::capacity(size);
+        let mut m = Ram(vec![0xFF; size]);
+        let exact: Vec<u8> = (0..cap).map(|i| (i * 29 + 5) as u8).collect();
+        let mut body = vec![0u8; size];
+        let mut scratch = vec![0u8; size];
+        save::write_now(&mut m, &exact, &mut body, &mut scratch, &mut Lz::default()).unwrap();
+        let (back, st) = eeprom_read(&mut m);
+        assert_eq!((back, st), (exact, SaveStatus::Ok));
+        let over = vec![1u8; cap + 1];
+        assert_eq!(
+            save::plan_write(&mut m, &over, &mut body, &mut scratch, &mut Lz::default()),
+            Err(SaveError::TooLarge {
+                len: cap + 1,
+                capacity: cap
+            })
+        );
+    }
+
+    // 3DS slot files: Caps::N3DS.save_bytes - SLOT_HEADER = 65_520 fits "T2", +1 fails.
+    let cap_3ds = trino_core::Caps::N3DS.save_bytes as usize - SLOT_HEADER;
+    assert_eq!(cap_3ds, 65_520);
+    let mut store = Files::default();
+    let exact: Vec<u8> = (0..cap_3ds).map(|i| (i * 17 + 1) as u8).collect();
+    let mut scratch = vec![0u8; trino_core::Caps::N3DS.save_bytes as usize];
+    let mut file = vec![0u8; save::slot_file_len(cap_3ds)];
+    write_slot_files(&mut store, &exact, &mut scratch, &mut file).unwrap();
+    assert_eq!(&store.slots[0].as_ref().unwrap()[..2], b"T2");
+    let mut out = vec![0u8; cap_3ds];
+    let r = read_slot_files(&mut store, &mut out, &mut scratch).unwrap();
+    assert_eq!((r.len, r.status), (cap_3ds, SaveStatus::Ok));
+    assert_eq!(out, exact);
+    let over = vec![0u8; cap_3ds + 1];
+    let mut over_file = vec![0u8; trino_core::Caps::N3DS.save_bytes as usize];
+    assert_eq!(
+        write_slot_files(&mut store, &over, &mut scratch, &mut over_file),
+        Err(SaveError::TooLarge {
+            len: cap_3ds + 1,
+            capacity: cap_3ds
+        })
+    );
 }

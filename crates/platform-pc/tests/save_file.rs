@@ -136,5 +136,121 @@ fn slots_alternate_recover_and_read_the_old_file() {
         none.save_fault(SaveFault::FlipNewest),
         Err(SaveError::Unsupported)
     );
+    assert!(!none.save_corrupted_backup());
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// Issue #221, item 2: every PC profile accepts exactly `save_capacity()` bytes
+/// (including 64 KB on the 3DS profile and 1 MiB on the PC profile) and refuses
+/// `save_capacity() + 1` with `TooLarge`, while old `"T2"` saves still read.
+#[test]
+fn every_pc_profile_writes_its_exact_save_capacity() {
+    use trino_core::SaveStatus;
+    for (name, caps) in [("n64", Caps::N64), ("3ds", Caps::N3DS), ("pc", Caps::PC)] {
+        let d = dir(&format!("cap-{name}"));
+        let path = d.join("game.sav");
+        let mut p = PcPlatform::new(&caps).with_save_file(&path);
+        let cap = p.save_capacity();
+        assert_eq!(cap, caps.save_bytes as usize);
+        let exact: Vec<u8> = (0..cap)
+            .map(|i| (i.wrapping_mul(31).wrapping_add(9) & 0xFF) as u8)
+            .collect();
+        p.save_write(&exact).unwrap();
+        let mut back = vec![0u8; cap];
+        assert_eq!(p.save_read(&mut back), Ok(cap));
+        assert_eq!(p.save_status(), SaveStatus::Ok);
+        assert_eq!(back, exact);
+        // One byte past the limit fails and keeps the previous save intact.
+        let over = vec![0xEEu8; cap + 1];
+        assert_eq!(
+            p.save_write(&over),
+            Err(SaveError::TooLarge {
+                len: cap + 1,
+                capacity: cap
+            })
+        );
+        assert_eq!(p.save_read(&mut back), Ok(cap));
+        assert_eq!(back, exact);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+/// Issue #221, item 3: when both slots are unreadable (corrupted, truncated or
+/// unknown version), the next write keeps one copy at `<save>.corrupted` before
+/// replacing the slots, tells the game via `save_corrupted_backup()`, and never
+/// grows a history. A failed atomic write (simulated full disk / blocked temp)
+/// leaves the previous save intact with no `.tmp` left behind.
+#[test]
+fn damaged_save_is_kept_aside_once_and_failed_writes_stay_atomic() {
+    use trino_core::{SaveFault, SaveStatus};
+    let d = dir("corrupted-backup");
+    let path = d.join("game.sav");
+    let mut p = PcPlatform::new(&Caps::PC).with_save_file(&path);
+    assert!(!p.save_corrupted_backup());
+
+    // Old T2 saves on disk, then both damaged.
+    p.save_write(b"progress=1").unwrap();
+    p.save_write(b"progress=2").unwrap();
+    p.save_fault(SaveFault::FlipAll).unwrap();
+    let newest_damaged = std::fs::read(d.join("game.sav.b")).unwrap();
+
+    let mut buf = [0u8; 64];
+    assert_eq!(p.save_read(&mut buf), Ok(0));
+    assert_eq!(p.save_status(), SaveStatus::Corrupted);
+    assert!(!p.save_corrupted_backup());
+
+    // First write after corruption keeps the damaged evidence aside.
+    p.save_write(b"fresh=1").unwrap();
+    assert!(p.save_corrupted_backup());
+    assert_eq!(
+        std::fs::read(d.join("game.sav.corrupted")).unwrap(),
+        newest_damaged
+    );
+    assert!(!d.join("game.sav.corrupted.tmp").exists());
+    assert_eq!(p.save_read(&mut buf), Ok(7));
+    assert_eq!(
+        (&buf[..7], p.save_status()),
+        (&b"fresh=1"[..], SaveStatus::Ok)
+    );
+
+    // Later normal writes leave the single backup untouched and create no extra files.
+    p.save_write(b"fresh=2").unwrap();
+    p.save_write(b"fresh=3").unwrap();
+    assert_eq!(
+        std::fs::read(d.join("game.sav.corrupted")).unwrap(),
+        newest_damaged
+    );
+    let corrupted_files: Vec<_> = std::fs::read_dir(&d)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().contains("corrupted"))
+        .collect();
+    assert_eq!(corrupted_files.len(), 1, "one copy, not a history");
+
+    // A second corruption replaces the single `.corrupted` copy (truncated file).
+    let truncated = b"T3\x05\x00\xFF\x00\x00\x00cut-in-half".to_vec();
+    std::fs::write(d.join("game.sav.a"), &truncated).unwrap();
+    std::fs::remove_file(d.join("game.sav.b")).unwrap();
+    assert_eq!(p.save_read(&mut buf), Ok(0));
+    assert_eq!(p.save_status(), SaveStatus::Corrupted);
+    p.save_write(b"fresh=4").unwrap();
+    assert_eq!(
+        std::fs::read(d.join("game.sav.corrupted")).unwrap(),
+        truncated
+    );
+
+    // Failed write (temp path blocked by a directory, like a write failure / full disk):
+    // previous save stays readable and intact.
+    // Slot 0 holds fresh=4 (repaired both slots; slot A wins ties, so next_slot is B).
+    let blocked_tmp = d.join("game.sav.b.tmp");
+    std::fs::create_dir(&blocked_tmp).unwrap();
+    assert_eq!(p.save_write(b"must-fail"), Err(SaveError::Io));
+    let _ = std::fs::remove_dir(&blocked_tmp);
+    assert_eq!(p.save_read(&mut buf), Ok(7));
+    assert_eq!(
+        (&buf[..7], p.save_status()),
+        (&b"fresh=4"[..], SaveStatus::Ok)
+    );
+
     let _ = std::fs::remove_dir_all(&d);
 }

@@ -450,6 +450,11 @@ impl Run {
                     self.fail(format!("host services: {e}"));
                     return Flow::Continue;
                 }
+                host.platform.log("TRINO_STEP:save capacity web\n");
+                if let Err(e) = save_capacity_web(host) {
+                    self.fail(format!("save capacity web: {e}"));
+                    return Flow::Continue;
+                }
                 host.platform.log("TRINO_STEP:ktx2 transcode\n");
                 if let Err(e) = ktx2_check(host) {
                     self.fail(format!("ktx2: {e}"));
@@ -785,6 +790,84 @@ impl Run {
 const OPEN_URL_WAIT_US: u64 = 20_000_000;
 /// Where the harness expects the tab (`tools/web-test/run.mjs` serves it).
 const OPEN_URL_PATH: &str = "/trino-open-url-test";
+
+/// Step `save capacity web` (issue #221, items 2 & 3): writes exactly
+/// `save_capacity()` bytes (1 MiB, `"T3"` slot format) into `localStorage` and
+/// reads them back byte for byte, rejects `save_capacity() + 1`, and proves a
+/// corrupted save pair is kept aside under `<key>.corrupted` before the next
+/// write replaces it.
+fn save_capacity_web(host: &mut WebHost) -> Result<(), String> {
+    use trino_core::{Caps, SaveError, SaveFault, SaveStatus};
+    let p = &mut host.platform;
+    let cap = p.save_capacity();
+    if cap != Caps::WEB.save_bytes as usize {
+        return Err(format!(
+            "expected {} B capacity, got {cap}",
+            Caps::WEB.save_bytes
+        ));
+    }
+    // One byte past the limit must fail with TooLarge.
+    let mut big = vec![0u8; cap + 1];
+    for (i, b) in big.iter_mut().enumerate() {
+        *b = (i.wrapping_mul(31).wrapping_add(7) & 0xFF) as u8;
+    }
+    if p.save_write(&big)
+        != Err(SaveError::TooLarge {
+            len: cap + 1,
+            capacity: cap,
+        })
+    {
+        return Err("save_capacity() + 1 was not rejected with TooLarge".into());
+    }
+    // Exactly save_capacity() bytes must round-trip through localStorage.
+    p.save_write(&big[..cap])
+        .map_err(|e| format!("1 MiB write failed: {e:?}"))?;
+    let mut back = vec![0u8; cap];
+    let n = p
+        .save_read(&mut back)
+        .map_err(|e| format!("1 MiB read failed: {e:?}"))?;
+    if n != cap || p.save_status() != SaveStatus::Ok || back != big[..cap] {
+        return Err(format!(
+            "1 MiB read-back mismatch (n={n}, status={:?})",
+            p.save_status()
+        ));
+    }
+    // Shrink both slots back to small saves before testing corruption backup.
+    p.save_write(b"web-small-1")
+        .map_err(|e| format!("shrink 1: {e:?}"))?;
+    p.save_write(b"web-small-2")
+        .map_err(|e| format!("shrink 2: {e:?}"))?;
+    p.save_fault(SaveFault::FlipAll)
+        .map_err(|e| format!("fault all: {e:?}"))?;
+    let mut small = [0u8; 64];
+    let n = p
+        .save_read(&mut small)
+        .map_err(|e| format!("corrupted read: {e:?}"))?;
+    if n != 0 || p.save_status() != SaveStatus::Corrupted {
+        return Err(format!(
+            "expected Corrupted after FlipAll, got n={n} status={:?}",
+            p.save_status()
+        ));
+    }
+    p.save_write(b"web-after-corrupt")
+        .map_err(|e| format!("write after corrupt: {e:?}"))?;
+    if !p.save_corrupted_backup() {
+        return Err("save_corrupted_backup() is false after overwriting a corrupted save".into());
+    }
+    let n = p
+        .save_read(&mut small)
+        .map_err(|e| format!("read after corrupt: {e:?}"))?;
+    if &small[..n] != b"web-after-corrupt" || p.save_status() != SaveStatus::Ok {
+        return Err("save after corruption did not read back intact".into());
+    }
+    // Leave an intact small save in both slots for the rest of the harness.
+    p.save_write(b"trino-save-v1")
+        .map_err(|e| format!("restore save: {e:?}"))?;
+    if !p.save_corrupted_backup() {
+        return Err("a later normal save lost the corrupted backup".into());
+    }
+    Ok(())
+}
 
 /// Step `host services`, the half a page can check alone (#200): the
 /// display density is the browser's `devicePixelRatio`; a page can't quit but

@@ -7,7 +7,7 @@
 //! intact. Browser-free, so host tests cover it with a map.
 
 use trino_core::SaveError;
-use trino_core::save::SlotStore;
+use trino_core::save::{HostSlotStore, SlotStore};
 
 /// A string store: `localStorage` in the browser, a map in tests.
 pub trait KeyValue {
@@ -24,6 +24,17 @@ pub struct Slots<'a, K: KeyValue> {
 impl<K: KeyValue> Slots<'_, K> {
     pub fn slot_key(&self, slot: u8) -> String {
         format!("{}.{}", self.key, if slot == 0 { "a" } else { "b" })
+    }
+
+    /// Single key kept aside when both slots are damaged before a write
+    /// replaces them (issue #221).
+    pub fn corrupted_key(&self) -> String {
+        format!("{}.corrupted", self.key)
+    }
+
+    /// Whether a damaged-save copy is stored under [`corrupted_key`](Self::corrupted_key).
+    pub fn has_corrupted_backup(&self) -> bool {
+        matches!(self.kv.get(&self.corrupted_key()), Ok(Some(v)) if !v.is_empty())
     }
 
     fn read(&self, key: &str, buf: &mut [u8]) -> Result<Option<usize>, SaveError> {
@@ -60,6 +71,13 @@ impl<K: KeyValue> SlotStore for Slots<'_, K> {
         let n = bytes.len().min(buf.len());
         buf[..n].copy_from_slice(&bytes[..n]);
         Ok(Some(bytes.len()))
+    }
+}
+
+impl<K: KeyValue> HostSlotStore for Slots<'_, K> {
+    fn keep_corrupted(&mut self, bytes: &[u8]) -> Result<(), SaveError> {
+        let key = self.corrupted_key();
+        self.kv.set(&key, &crate::b64::encode(bytes))
     }
 }
 
@@ -150,5 +168,160 @@ mod tests {
         // The next write repairs both slots.
         write(&mut m, b"three");
         assert_eq!(read(&mut m), (b"three".to_vec(), SaveStatus::Ok));
+    }
+
+    #[test]
+    fn web_slots_handle_one_mib_corrupted_backup_and_quota_errors() {
+        #[derive(Default)]
+        struct QuotaMap {
+            inner: HashMap<String, String>,
+            fail_next: bool,
+        }
+        impl KeyValue for QuotaMap {
+            fn get(&self, key: &str) -> Result<Option<String>, SaveError> {
+                Ok(self.inner.get(key).cloned())
+            }
+            fn set(&mut self, key: &str, value: &str) -> Result<(), SaveError> {
+                if self.fail_next {
+                    self.fail_next = false;
+                    return Err(SaveError::Io);
+                }
+                self.inner.insert(key.into(), value.into());
+                Ok(())
+            }
+        }
+
+        let cap = trino_core::Caps::WEB.save_bytes as usize;
+        let mut kv = QuotaMap::default();
+        let mut scratch = vec![0u8; slot_file_len(cap)];
+        let mut out = vec![0u8; cap];
+
+        // Write and read back exactly Caps::WEB.save_bytes (1 MiB, T3).
+        let exact: Vec<u8> = (0..cap).map(|i| (i.wrapping_mul(23) + 5) as u8).collect();
+        let mut file = vec![0u8; slot_file_len(cap)];
+        save::write_host_slot_files(
+            &mut Slots {
+                kv: &mut kv,
+                key: "trino-save:w",
+            },
+            &exact,
+            &mut scratch,
+            &mut file,
+        )
+        .unwrap();
+        let r = save::read_host_slot_files(
+            &mut Slots {
+                kv: &mut kv,
+                key: "trino-save:w",
+            },
+            &mut out,
+            &mut scratch,
+        )
+        .unwrap();
+        assert_eq!((r.len, r.status), (cap, SaveStatus::Ok));
+        assert_eq!(out, exact);
+
+        // Quota error on next write keeps the previous 1 MiB save intact.
+        kv.fail_next = true;
+        assert_eq!(
+            save::write_host_slot_files(
+                &mut Slots {
+                    kv: &mut kv,
+                    key: "trino-save:w",
+                },
+                b"smaller",
+                &mut scratch,
+                &mut file,
+            ),
+            Err(SaveError::Io)
+        );
+        let r = save::read_host_slot_files(
+            &mut Slots {
+                kv: &mut kv,
+                key: "trino-save:w",
+            },
+            &mut out,
+            &mut scratch,
+        )
+        .unwrap();
+        assert_eq!((r.len, r.status), (cap, SaveStatus::Ok));
+        assert_eq!(out, exact);
+
+        // Shrink and corrupt both slots: next write stores one copy under `.corrupted`.
+        save::write_host_slot_files(
+            &mut Slots {
+                kv: &mut kv,
+                key: "trino-save:w",
+            },
+            b"small-a",
+            &mut scratch,
+            &mut file,
+        )
+        .unwrap();
+        save::write_host_slot_files(
+            &mut Slots {
+                kv: &mut kv,
+                key: "trino-save:w",
+            },
+            b"small-b",
+            &mut scratch,
+            &mut file,
+        )
+        .unwrap();
+        save::host_slot_files_fault(
+            &mut Slots {
+                kv: &mut kv,
+                key: "trino-save:w",
+            },
+            SaveFault::FlipAll,
+            &mut scratch,
+        )
+        .unwrap();
+        let expected_corrupted = kv.inner.get("trino-save:w.a").cloned().unwrap();
+        assert!(
+            !Slots {
+                kv: &mut kv,
+                key: "trino-save:w",
+            }
+            .has_corrupted_backup()
+        );
+        save::write_host_slot_files(
+            &mut Slots {
+                kv: &mut kv,
+                key: "trino-save:w",
+            },
+            b"fresh",
+            &mut scratch,
+            &mut file,
+        )
+        .unwrap();
+        assert!(
+            Slots {
+                kv: &mut kv,
+                key: "trino-save:w",
+            }
+            .has_corrupted_backup()
+        );
+        assert_eq!(
+            kv.inner.get("trino-save:w.corrupted").map(String::as_str),
+            Some(expected_corrupted.as_str())
+        );
+        // Only one corrupted key exists, even after another normal write.
+        save::write_host_slot_files(
+            &mut Slots {
+                kv: &mut kv,
+                key: "trino-save:w",
+            },
+            b"fresh-2",
+            &mut scratch,
+            &mut file,
+        )
+        .unwrap();
+        let corrupted_keys: Vec<_> = kv
+            .inner
+            .keys()
+            .filter(|k| k.contains("corrupted"))
+            .collect();
+        assert_eq!(corrupted_keys, ["trino-save:w.corrupted"]);
     }
 }

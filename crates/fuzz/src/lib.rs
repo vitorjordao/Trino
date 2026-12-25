@@ -222,7 +222,7 @@ pub const TARGETS: &[Target] = &[
     },
     Target {
         name: "save_frame",
-        formats: &["save frame", "save slots", "TS", "T2"],
+        formats: &["save frame", "save slots", "TS", "T2", "T3"],
         run: c::save_frame,
         max_len: 4096,
         seeds: Seeds::Committed,

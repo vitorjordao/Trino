@@ -186,13 +186,18 @@ own target or bound it. Under ASan + `-a` expect ~10x the native time.
 
 ## Saves
 
-- **Layouts.** N64: the EEPROM's A/B slots (`save::plan_write`, a block a step). PC:
-  `<save>.a` / `<save>.b` (`trino_platform_pc::system::SaveFiles`). Web: `<key>.a` /
-  `<key>.b` (`trino_platform_web::saves`). 3DS: `sdmc:/3ds/trino/<save_name>/save.a` /
-  `save.b` (GitHub #119, `trino_platform_3ds::savedir`; the shim opens files 0–4: own
-  A/B, then the shared folder's `save.bin`, `save.a`, `save.b`). All files use
-  `save::SlotStore` + `read_slot_files` / `write_slot_files`; the save from before slots
-  (PC raw, Web bare key) is read only when no slot is intact.
+- **Layouts.** N64: the EEPROM's A/B slots (`save::plan_write`, a block a step, `"T2"` up
+  to `eeprom_bytes - 16`). 3DS: `sdmc:/3ds/trino/<save_name>/save.a` / `save.b` (GitHub
+  #119, `trino_platform_3ds::savedir`, `"T2"` up to `65_520` B; the shim opens files 0–4:
+  own A/B, then the shared folder's `save.bin`, `save.a`, `save.b`). PC: `<save>.a` /
+  `<save>.b` (`trino_platform_pc::system::SaveFiles`). Web: `<key>.a` / `<key>.b`
+  (`trino_platform_web::saves`). Consoles use `save::SlotStore` + `read_slot_files` /
+  `write_slot_files` (untouched for RAM/ROM budget). PC and Web use `save::HostSlotStore` +
+  `read_host_slot_files` / `write_host_slot_files` (ADR 0073): `"T2"` up to `u16::MAX` and
+  versioned `"T3"` (`u32` length, `SLOT_V3_VERSION = 1`) above it up to 1 MiB; when both
+  slots are damaged (`SaveStatus::Corrupted`), one copy is kept at `<save>.corrupted` /
+  `<key>.corrupted` (`Platform::save_corrupted_backup`) before the next write replaces them.
+  The save from before slots (PC raw, Web bare key) is read only when no slot is intact.
 - **3DS save folders (#119).** `trino.toml` `[3ds] save_name` (default `[project] name`
   made FAT-safe; the engine: `castle64`, like its PC and Web saves) is staged as the
   RomFS file `save_name`; self-test builds use `<name>-selftest`, `save soak` builds

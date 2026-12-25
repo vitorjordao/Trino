@@ -204,7 +204,7 @@ impl Platform for WebPlatform {
             kv: &mut kv,
             key: &self.save_key,
         };
-        let r = save::read_slot_files(&mut slots, buf, &mut scratch)?;
+        let r = save::read_host_slot_files(&mut slots, buf, &mut scratch)?;
         self.save_status = r.status;
         Ok(r.len)
     }
@@ -223,12 +223,24 @@ impl Platform for WebPlatform {
             kv: &mut kv,
             key: &self.save_key,
         };
-        save::write_slot_files(&mut slots, data, &mut scratch, &mut file)?;
+        save::write_host_slot_files(&mut slots, data, &mut scratch, &mut file)?;
         Ok(())
     }
 
     fn save_status(&self) -> trino_core::SaveStatus {
         self.save_status
+    }
+
+    fn save_corrupted_backup(&self) -> bool {
+        let Ok(storage) = Self::storage() else {
+            return false;
+        };
+        let mut kv = LocalStorage(storage);
+        crate::saves::Slots {
+            kv: &mut kv,
+            key: &self.save_key,
+        }
+        .has_corrupted_backup()
     }
 
     fn save_fault(&mut self, fault: trino_core::SaveFault) -> Result<(), SaveError> {
@@ -238,7 +250,7 @@ impl Platform for WebPlatform {
             kv: &mut kv,
             key: &self.save_key,
         };
-        match save::slot_files_fault(&mut slots, fault, &mut scratch)? {
+        match save::host_slot_files_fault(&mut slots, fault, &mut scratch)? {
             true => Ok(()),
             false => Err(SaveError::Io),
         }

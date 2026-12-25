@@ -460,10 +460,12 @@ What a browser changes:
   `localStorage` (`trino-quality:<game>`). A frame cap skips animation frames; dynamic
   resolution follows the frame intervals. The self-test and `?frames=` runs use High.
 - **Saves** go to `localStorage` as two slots (`trino-save:<game>.a` and `.b`, base64
-  slot files, issue #68; at most `Caps::WEB.save_bytes` = 1 MiB): one `setItem` per
-  slot, never over the newest intact one. The bare `trino-save:<game>` key from before
-  is read only when no slot is intact. A private window without storage reports
-  `save_capacity() == 0`.
+  slot files, issue #68 and ADR 0073; up to `Caps::WEB.save_bytes` = 1 MiB using `"T2"` up
+  to 65 535 B and versioned `"T3"` above it): one `setItem` per slot, never over the
+  newest intact one. When both slots are unreadable (`SaveStatus::Corrupted`), one copy is
+  kept under `trino-save:<game>.corrupted` (`Platform::save_corrupted_backup`) before the
+  next write replaces them. The bare `trino-save:<game>` key from before is read only when
+  no slot is intact. A private window without storage reports `save_capacity() == 0`.
 - **Assets** come in one pack per game (`assets/trino.pak`, `assets/solid-eleven.pak`),
   fetched at boot. Textures are KTX2 (Basis Universal), transcoded at load to BC on
   desktops, ETC2 or ASTC on phones, RGBA8 elsewhere; sounds are `TSN2` (Vorbis by default)

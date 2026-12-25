@@ -219,6 +219,15 @@ pub trait Platform {
         SaveStatus::Unknown
     }
 
+    /// Whether a copy of an unreadable save was kept aside before the next
+    /// write replaced it (`<save>.corrupted` on the PC, `<key>.corrupted` on
+    /// the Web; issue #221). The game can tell the player the evidence is
+    /// still on disk while starting over from defaults. Always `false` on
+    /// the consoles and by default.
+    fn save_corrupted_backup(&self) -> bool {
+        false
+    }
+
     /// Damage the save medium on purpose ([`SaveFault`]) — for recovery
     /// tests only (the self-test's `save recovery` step). The default has
     /// no medium to damage: [`SaveError::Unsupported`].

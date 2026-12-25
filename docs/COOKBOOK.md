@@ -1147,7 +1147,9 @@ files = "web/files"          # optional: a folder copied beside it (icons, pictu
 ```
 
 A new project already has one, `web/index.html`. An older one copies it from
-`templates/standalone/web/index.html`. Both paths stay inside the project.
+`templates/standalone/web/index.html`. Both paths stay inside the project: a link that
+leads out of it stops the build. Names that start with a dot (`.env`, `.git`) are never
+copied from `files`; the build prints each one it left out.
 
 **What the build fills in:**
 
@@ -1188,7 +1190,9 @@ total on any server.
   in Safari. Ask for it after `requestFullscreen()`, expect a refusal, and show a "turn
   your device" message by `matchMedia("(orientation: portrait) and (pointer: coarse)")`.
   Sending `blur` to the window while the message covers the game makes
-  `Platform::focused()` false, so the game can pause.
+  `Platform::focused()` false, so the game can pause. Send it again on `ready` (before it
+  the engine isn't listening) and whenever the focus or the tab comes back under the
+  message (`covered()` in the starter page).
 - **Fullscreen** needs a tap. Take the whole page (`document.documentElement`), not the
   canvas: only what is inside the fullscreen element is drawn, so the messages would be
   gone. `Platform::set_display` takes the canvas alone.
@@ -1207,6 +1211,9 @@ total on any server.
   under `Cross-Origin-Embedder-Policy` may not load them at all.
 
 `cargo xtask test web` on a project with a page checks it in each browser: the bytes only
-grow and end complete, also behind a server that compresses the pack; the loading element
-(`id="loading"`) shows during the download and is gone after; a missing pack is told and
-shown; nothing of the developer page is left.
+grow and end complete, also behind a server that compresses the pack; `__trino.loading`
+says `ready` on a running game and `failed`, with the reason, when the pack is missing;
+nothing of the developer page is left. How your page shows that is yours. Where it keeps
+the starter's elements, they are checked too: `#loading` shows during the download and is
+gone after, `#failed` shows a failure (another text once the game was running), `#rotate`
+keeps the focus from the game.

@@ -2049,6 +2049,9 @@ cargo test --workspace
 - **A compressed answer's `Content-Length` is no total for `fetch`** (ADR 0071): it counts the
   compressed bytes, the page reads the decoded ones. `Progress::new` drops it; a page divides by
   the sizes the build wrote (`{{WASM_BYTES}}`, `{{PACK_BYTES}}`).
+- **A page's event sent before `ready` reaches nobody** (ADR 0071): the starter page's `blur` under
+  "turn your device" was lost, and the game played behind it. Send state again on `ready` and
+  after whatever gives the focus back (a tab's return, `canvas.focus()`).
 - **WGSL: parenthesize a shift beside `|` or `&`, a mask beside `!=`, and `&&` beside `||`.**
   naga accepts the mix, Chrome's WebGPU rejects the module (`crates/render-wgpu/tests/wgsl_grammar.rs`).
 - **A ribbon is built in the space it is drawn in.** `Alignment::View { eye }` takes the

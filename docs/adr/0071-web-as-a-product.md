@@ -20,8 +20,10 @@ or speak the player's language without editing the build's output after every bu
   braces are the page's own.
 - Values go in once, in one pass, and are escaped for text and quoted attributes. The
   engine's page keeps its older escaping, so its bytes stay.
-- `template` and `files` are paths inside the project; `files` may not replace a file of
-  the build.
+- `template` and `files` are paths inside the project, links followed; `files` may not
+  replace a file of the build. Everything copied is published, so a name that starts with a
+  dot (`.env`, `.git`) stays behind, by its own name or through a link, and the build says
+  which.
 
 ### 2. The engine tells, the page draws
 

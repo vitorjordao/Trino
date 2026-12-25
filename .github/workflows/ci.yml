@@ -311,6 +311,22 @@ jobs:
             target/test-projects/ci-ship/dist/*.dmg
             target/test-projects/ci-ship/dist/*-smoke.png
           if-no-files-found: ignore
+      # End-to-end package test on a freshly scaffolded project (`package_cli.rs`,
+      # issue #61 / #283): packages, runs `--smoke` outside the repo, greps the
+      # packaged binary for build-machine paths, and verifies allowed PC extensions.
+      - name: Scaffolded package CLI test (Linux, headless)
+        if: runner.os == 'Linux'
+        run: |
+          rm -rf target/test-projects/ci-ship/target
+          xvfb-run -a cargo test -p xtask --test package_cli -- --ignored
+        env:
+          TRINO_REQUIRE_GPU: "1"
+      - name: Scaffolded package CLI test
+        if: runner.os != 'Linux'
+        shell: bash
+        run: |
+          rm -rf target/test-projects/ci-ship/target
+          cargo test -p xtask --test package_cli -- --ignored
 
   # The Web target (issue #47) in one job: the wasm build once, then the
   # browser self-test in Chromium (WebGL2, and WebGPU on SwiftShader's
@@ -348,6 +364,13 @@ jobs:
         run: npm ci && npx playwright install --with-deps chromium firefox webkit
       - name: Build (wasm, release)
         run: cargo xtask build web --release
+      # Verify release `trino.wasm` path remapping with wasm32 required
+      # (issue #283: the Test job skips the wasm half without wasm32, and runs
+      # the castle64 PC GPU test where Mesa Vulkan is installed).
+      - name: Release wasm path-remap test
+        run: cargo test -p xtask --test package_contents -- packaged_pc_binary_and_release_wasm
+        env:
+          TRINO_REQUIRE_WASM32: "1"
       # TRINO_TEST_PASS, the KTX2 transcode, saves across a reload, audio
       # unlocked by a click, input reaching the game, and the golden frames
       # (tests/golden/web/) — per browser.

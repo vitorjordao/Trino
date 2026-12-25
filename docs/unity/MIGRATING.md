@@ -764,7 +764,9 @@ numbers, is the proof.
 ## 7. Ship
 
 - **PC:** `cargo trino package pc` builds the Linux, Windows and macOS packages, with
-  `--itch` and `--steam` ([SHIPPING.md](../SHIPPING.md)).
+  `--itch` and `--steam` ([SHIPPING.md](../SHIPPING.md)). In `pc/src/main.rs`, use
+  `trino_runner_pc::project_root!()` (not `env!("CARGO_MANIFEST_DIR")`) so the shipped
+  executable never embeds build-machine paths (`package pc` rejects any binary that does).
 - **Web:** `cargo trino build web` writes a folder to serve, WebGPU with a WebGL2
   fallback. A page of your own, a zip for itch.io and a demo that packs only some levels
   are [#201](https://github.com/vitorjordao/Trino/issues/201).

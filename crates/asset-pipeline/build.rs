@@ -85,7 +85,15 @@ fn main() {
         }),
     );
 
-    emit("LOCK", lock.map(|path| path.display().to_string()));
+    println!("cargo:rerun-if-env-changed=TRINO_PACKAGED");
+    let packaged = std::env::var_os("TRINO_PACKAGED").is_some();
+
+    emit(
+        "LOCK",
+        (!packaged)
+            .then(|| lock.map(|path| path.display().to_string()))
+            .flatten(),
+    );
 
     let rustc = std::process::Command::new(var("RUSTC")).arg("-vV").output();
     let mut h = Fnv::new();

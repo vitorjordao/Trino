@@ -23,6 +23,11 @@ use super::lock::in_folders;
 /// Whether `lock` is the lock file of the running program's workspace, and
 /// tells what the bake's `libraries` (their names, a space between two) are.
 pub fn goes_by(lock: &str, libraries: &str) -> bool {
+    // Shipped packages never bake from the build machine's workspace and must
+    // not carry the build machine's `CARGO_MANIFEST_DIR` in the binary.
+    if option_env!("TRINO_PACKAGED").is_some() || lock.is_empty() {
+        return false;
+    }
     let told = || {
         let exe = std::env::current_exe().ok()?;
         let list = std::fs::read_to_string(exe.with_extension("d")).ok()?;

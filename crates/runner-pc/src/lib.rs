@@ -3,7 +3,7 @@
 //!
 //! ```ignore
 //! fn main() {
-//!     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+//!     let root = trino_runner_pc::project_root!();
 //!     trino_runner_pc::run(trino_runner_pc::RunConfig::new("My game", root), |screen| {
 //!         my_game::MyGame::new(screen)
 //!     });
@@ -72,6 +72,8 @@ pub mod quality;
 #[cfg(feature = "steam")]
 pub mod steam;
 pub mod store;
+
+mod project_root;
 
 pub use package::PackageInfo;
 pub use quality::QualityHost;
@@ -984,6 +986,21 @@ pub fn run<G: Game + 'static>(config: RunConfig, make: impl FnOnce(Vec2) -> G + 
         .and_then(|v| SimProfile::parse(&v))
         .or(config.default_profile)
         .unwrap_or(SimProfile::N64);
+    if let Some(pkg) = &config.package
+        && pkg.profile().unwrap_or(SimProfile::Native) == SimProfile::Native
+        && matches!(profile, SimProfile::N64 | SimProfile::N3ds)
+    {
+        eprintln!(
+            "[trino] TRINO_SIM={profile:?} on a native package: console previews (.3ds.sprite, \
+             .graded.model, N64 TMEM formats) are omitted from native packages; set \
+             `[pc] profile = \"{}\"` in trino.toml and re-package to include them",
+            if profile == SimProfile::N64 {
+                "n64"
+            } else {
+                "3ds"
+            }
+        );
+    }
     let mut host = Host {
         config,
         profile,

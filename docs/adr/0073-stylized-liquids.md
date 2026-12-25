@@ -140,12 +140,18 @@ busy with other work: it varied by half a millisecond between runs.
 
 | | CPU, ms | GPU, ms |
 |---|---|---|
-| Plain models | 0.4 to 0.5 | 0.64 |
-| Liquids | 0.4 to 0.9 | 0.75 |
-| Liquids that swell | 0.6 to 0.9 | 0.76 |
-| Plain models, linear light and four lamps | 0.7 to 0.9 | 0.83 |
-| Liquids, linear light and four lamps | 0.9 | 0.88 |
-| The same, torn and swelling | 1.0 | 0.88 |
+| Plain models | 0.4 to 0.9 | 0.64 |
+| The same, before there were liquids | 0.4 to 0.7 | 0.64 |
+| Liquids | 0.4 to 0.9 | 0.74 |
+| Liquids that swell | 0.5 to 0.9 | 0.75 |
+| Plain models, linear light and four lamps | 0.5 to 0.9 | 0.73 |
+| The same, before there were liquids | 0.9 | 0.73 |
+| Liquids, linear light and four lamps | 0.7 to 0.9 | 0.81 |
+| The same, torn and swelling | 0.7 to 1.0 | 0.80 |
+
+Under linear light a plain draw first cost 0.83 ms: the painted alpha was the 25th number to cross
+from the vertices to the pixels, and opened a seventh vector for every draw. The gloss and the detail
+layer's scale, a byte each, now share one number, and it is back at six.
 
 An integrated GPU was not measured. The bench is
 `crates/platform-pc/tests/liquid.rs::bench_300_pieces_of_400_thousand_vertices`.

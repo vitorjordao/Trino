@@ -224,15 +224,41 @@ cargo xtask package web --profile demo      # also: package pc, package 3ds --ci
 - An asset whose groups are all outside the list isn't baked, nor is their bundle. The report
   names every group and asset left out (`profile` in `--json`), and the files are called
   `<name>-demo-…`.
-- An asset that stays and needs one that goes (a model's texture, a baked scene's
-  `requires`) stops the package with both names.
+- What stays and needs something that goes stops the package, with both names, **where the
+  project's files say so**:
+
+  | What stays | What it needs |
+  |---|---|
+  | a model | its `texture`, `textures`, `grading`, the sounds of its clip events (`sfx:x`) |
+  | a sprite | its `cvd_icon`, its `grading` |
+  | a particle effect | its sprite |
+  | a scene in the manifest (`[scenes.*]`) | the groups it and its cells load; the models, levels of detail, impostors, sprites, glows and sounds in it and its prefabs, its materials' textures, the assets its `props` name |
+  | every screen of `ui/` and the high-contrast theme (always in) | their images, models, icons and fonts |
+  | every language (its table is always in) | its own font atlases and `[i18n.overrides]`: with `[i18n] groups = true` take `i18n-<lang>` for each language, or don't ship it (`[i18n] languages`) |
+  | `assets/achievements.ron` (always in) | its icons |
+
+  A model's collision mesh (`collision/x`) and its animation graphs (`anim/x`) go with it.
+- **What the check can't see:** a name in the game's code (`SpriteId::from_path("sprites/x")`,
+  `load_group`, a scene exported to Rust), a name inside a `[blobs.*]` file, and a graph whose
+  other `models:` were left out (it ships and serves the ones that stayed). Such an asset
+  draws or plays nothing. Play the demo with `TRINO_STRICT=1` to find the groups it misses.
 - The packaged files are read back: a group, or an asset, from outside the profile is an error.
 - The game still runs the same code: `Platform::load_group` answers `Failed` for a group that
-  isn't there, and the PC and the Web log its name. With `TRINO_STRICT=1` (`?strict` on the
-  Web) it panics instead, so a demo that reaches a level it doesn't have is found in a test. On
-  the consoles it reads `Failed`.
+  isn't there, and the PC and the Web log its name, once per group. With `TRINO_STRICT=1`
+  (`?strict` on the Web) it panics instead, so a demo that reaches a level it doesn't have is
+  found in a test. On the consoles it reads `Failed`, with no name.
+- **A game that waits for `Ready` waits forever for a group that was cut.** Outside strict mode
+  nothing stops: the group stays `Failed`. A loading screen must also look for it:
+
+  ```rust
+  match platform.group_state(level) {
+      LoadState::Ready => self.start(),
+      LoadState::Failed => self.back_to_menu(), // not in this package, or damaged
+      _ => {}
+  }
+  ```
 - What sits in `boot` ships in every profile. Put a level's content in its group first
-  (`cargo xtask assets group`); a language's fonts (`i18n-<lang>`) are groups too.
+  (`cargo xtask assets group`).
 
 ## Crash reports
 

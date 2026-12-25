@@ -62,7 +62,7 @@ pub fn activate(project: &Project, name: &str, json: bool) -> Result<Active, Str
         json,
         &format!("[package] profile {name}: {}", active.line()),
     );
-    for a in &active.left.assets {
+    for a in active.left.assets.iter().chain(&active.left.derived) {
         say(json, &format!("[package]   left out: {a}"));
     }
     Ok(active)
@@ -87,6 +87,7 @@ impl Active {
             ids: left
                 .assets
                 .iter()
+                .chain(&left.derived)
                 .map(|l| (trino_core::asset_id(l), l.clone()))
                 .collect(),
             left,
@@ -108,7 +109,8 @@ impl Active {
             "name": self.name,
             "groups": self.groups,
             "features": self.features,
-            "left_out": { "groups": self.left.groups, "assets": self.left.assets },
+            "left_out": { "groups": self.left.groups, "assets": self.left.assets,
+                "derived": self.left.derived },
         })
     }
 

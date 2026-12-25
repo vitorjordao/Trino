@@ -30,6 +30,8 @@ pub struct WebPlatform {
     /// the host (`crate::quality`).
     pub(crate) quality: HostedQuality,
     pub(crate) groups: crate::groups::Groups,
+    /// The groups the package left out already told about.
+    told_groups: Vec<GroupId>,
     /// The player's accessibility settings (`localStorage`
     /// `trino-access:<name>`, loaded and stored by the runtime).
     pub(crate) access: trino_core::HostedAccess,
@@ -97,6 +99,7 @@ impl WebPlatform {
             pad_family: None,
             quality: HostedQuality::new(caps),
             groups: crate::groups::Groups::new(caps.ram_bytes),
+            told_groups: Vec::new(),
             access: trino_core::HostedAccess::new(),
             services: trino_core::HostedServices::new(trino_core::ServiceBackend::Local),
             players: trino_core::HostedPlayers::new(),
@@ -239,6 +242,7 @@ impl Platform for WebPlatform {
 
     fn load_group(&mut self, group: GroupId) -> LoadState {
         if !self.groups.bundles.table.knows(group)
+            && !self.told_groups.contains(&group)
             && let Some(blob) = self.blob(BlobId::from_path(trino_core::group::LEFT_OUT))
             && let Some((profile, name)) = trino_core::group::left_out(blob, group)
         {
@@ -248,6 +252,8 @@ impl Platform for WebPlatform {
                 panic!("strict mode: {text}");
             }
             crate::js::log(&format!("[trino] {text}"));
+            // Once: a game may ask every frame (`CellGroups::stream`).
+            self.told_groups.push(group);
         }
         self.groups.load(group)
     }

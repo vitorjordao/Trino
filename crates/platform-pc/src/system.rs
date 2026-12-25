@@ -70,6 +70,8 @@ pub struct PcPlatform {
     groups: GroupTable,
     /// Asking for a group the package left out panics.
     strict_groups: bool,
+    /// The left-out groups already told about: a game may ask every frame.
+    told_groups: Vec<GroupId>,
     /// Blobs of loaded non-boot groups, freed with their group
     /// ([`Platform::group_blob`]).
     group_blobs: HashMap<u32, Vec<u8>>,
@@ -143,6 +145,7 @@ impl PcPlatform {
             quality: HostedQuality::new(caps),
             groups: GroupTable::new(),
             strict_groups: matches!(std::env::var("TRINO_STRICT").as_deref(), Ok("1" | "true")),
+            told_groups: Vec::new(),
             group_blobs: HashMap::new(),
             memory: MemoryReport {
                 ram_bytes: caps.ram_bytes,
@@ -526,6 +529,7 @@ impl Platform for PcPlatform {
 
     fn load_group(&mut self, group: GroupId) -> LoadState {
         if !self.groups.knows(group)
+            && !self.told_groups.contains(&group)
             && let Some(blob) = self.blob(BlobId::from_path(trino_core::group::LEFT_OUT))
             && let Some((profile, name)) = trino_core::group::left_out(blob, group)
         {
@@ -534,6 +538,7 @@ impl Platform for PcPlatform {
                 panic!("strict mode: {text}");
             }
             eprintln!("[trino] {text}");
+            self.told_groups.push(group);
         }
         self.groups.request_load(group)
     }
@@ -1145,5 +1150,24 @@ mod tests {
         assert_eq!(none.save_write(b"x"), Err(SaveError::Unsupported));
         assert_eq!(none.save_capacity(), 0);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A game may ask for a cut group every frame (`CellGroups::stream`): the
+    /// log says it once per group, and the answer stays `Failed`.
+    #[test]
+    fn a_group_the_package_left_out_is_told_once() {
+        let mut p = PcPlatform::new(&Caps::PC);
+        p.strict_groups = false;
+        p.insert_blob(
+            BlobId::from_path(trino_core::group::LEFT_OUT),
+            b"demo\nlevel2\nlevel3\n".to_vec(),
+        );
+        let [two, three, unknown] = ["level2", "level3", "typo"].map(GroupId::from_name);
+        for _ in 0..3 {
+            for g in [two, three, unknown] {
+                assert_eq!(p.load_group(g), LoadState::Failed);
+            }
+        }
+        assert_eq!(p.told_groups, [two, three]);
     }
 }

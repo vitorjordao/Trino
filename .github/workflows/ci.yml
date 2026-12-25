@@ -234,13 +234,19 @@ jobs:
           find target/test-projects/ci-ship/dist/steam/scripts target/test-projects/ci-ship/dist/itch -maxdepth 2 | sort
           test -f target/test-projects/ci-ship/dist/steam/scripts/app_build_480.vdf
           test -f target/test-projects/ci-ship/dist/itch/*/.itch.toml
-      # The same game with a content profile (issue #201): boot alone.
+      # The same game with a content profile (issue #201): a second level's
+      # sprite is cut, and boot is what is left.
       - name: Package with a content profile
         if: runner.os == 'Linux'
         run: |
-          printf '\n[package.demo]\ngroups = []\n' >> target/test-projects/ci-ship/trino.toml
-          xvfb-run -a cargo xtask package pc --project target/test-projects/ci-ship --profile demo --smoke --json > target/package-demo.json
+          game=target/test-projects/ci-ship
+          cp assets/shared/sprites/hero.png "$game/assets/shared/ci_level2.png"
+          printf '\n[groups.ci-level2]\n[sprites.ci_level2]\nfile = "ci_level2.png"\ngroups = ["ci-level2"]\nformats = { n64 = "RGBA5551" }\n' >> "$game/assets/manifest.toml"
+          printf '\n[package.demo]\ngroups = []\n' >> "$game/trino.toml"
+          xvfb-run -a cargo xtask package pc --project "$game" --profile demo --smoke --json > target/package-demo.json
           jq -e '.profile.name == "demo" and .profile.groups == ["boot"] and (.artifacts | all(test("ci-ship-demo-")))' target/package-demo.json
+          jq -e '.profile.left_out | .groups == ["ci-level2"] and .assets == ["sprites/ci_level2"]' target/package-demo.json
+          test ! -e "$(jq -r .folder target/package-demo.json)/assets/pc/groups/ci-level2.tbnd"
         env:
           TRINO_REQUIRE_GPU: "1"
       # The browser game (issue #201): zipped once, then unpacked elsewhere and

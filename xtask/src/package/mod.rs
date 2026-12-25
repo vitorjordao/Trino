@@ -43,9 +43,10 @@ use crate::project::Project;
 
 const USAGE: &str = "xtask: usage:\n  \
     cargo xtask package pc [--target linux|windows|macos] [--steam] [--itch] [--out <dir>] \
-    [--smoke] [--json]\n  \
-    cargo xtask package web [--itch] [--out <dir>] [--json]\n  \
-    cargo xtask package 3ds --cia [--selftest | --no-build] [--out <dir>] [--json]\n  \
+    [--smoke] [--profile <name>] [--json]\n  \
+    cargo xtask package web [--itch] [--out <dir>] [--profile <name>] [--json]\n  \
+    cargo xtask package 3ds --cia [--selftest | --no-build] [--out <dir>] \
+    [--profile <name>] [--json]\n  \
     cargo xtask package config [--json]\n  \
     cargo xtask package config set <key>=<value>.. (pc.icon, pc.identifier, steam.app_id, ..)";
 

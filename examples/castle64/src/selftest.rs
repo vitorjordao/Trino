@@ -1392,10 +1392,10 @@ pub fn check_liquid(
             LiquidVertex::PLAIN
         };
         let mut probed = 0;
-        for k in 0..400 {
+        for k in 0..1600 {
             let u = Vec2::new(
-                (k % 20) as f32 / 20.0 + 0.025,
-                (k / 20) as f32 / 20.0 + 0.025,
+                (k % 40) as f32 / 40.0 + 0.0125,
+                (k / 40) as f32 / 40.0 + 0.0125,
             );
             let world = Vec3::new(
                 x + (u.x * 2.0 - 1.0) * LIQUID_HALF.x,
@@ -1408,7 +1408,7 @@ pub fn check_liquid(
             let at = l.coords(&clock, u, &v);
             // Only where every read is well inside a cell, so that no filter
             // and no rounding matters.
-            let inside = |c: f32| (0.2..0.8).contains(&(c * 4.0 - (c * 4.0).floor()));
+            let inside = |c: f32| (0.1..0.9).contains(&(c * 4.0 - (c * 4.0).floor()));
             if !at.iter().all(|c| inside(c.x) && inside(c.y)) {
                 continue;
             }

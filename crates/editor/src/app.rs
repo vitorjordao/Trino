@@ -4200,10 +4200,10 @@ impl App {
             return Err(format!("{logical} isn't measured yet"));
         };
         let bus = insp.settings().map_or(trino_core::Bus::Sfx, |s| s.bus);
-        let (pcm, rate) = match platform {
+        let (pcm, format) = match platform {
             None => {
                 let (rate, pcm) = insp.master.as_ref().map_err(Clone::clone)?;
-                (pcm.clone(), *rate)
+                (pcm.clone(), (*rate, insp.master_channels))
             }
             Some(p) => {
                 let col = insp
@@ -4218,7 +4218,7 @@ impl App {
                         crate::audio::codec_name(m.settings.codec)
                     )
                 })?;
-                (pcm, m.rate)
+                (pcm, (m.rate, m.channels))
             }
         };
         let player = self
@@ -4226,7 +4226,7 @@ impl App {
             .player
             .get_or_insert_with(|| crate::audio::Player::new(&self.mixer.config()));
         self.mixer.apply(&mut player.audio);
-        player.play((logical.to_string(), platform), &pcm, rate, bus);
+        player.play((logical.to_string(), platform), &pcm, format, bus);
         Ok(())
     }
 

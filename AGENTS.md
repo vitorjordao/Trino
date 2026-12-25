@@ -735,6 +735,17 @@ since #122.
   - Tests: `crates/platform-pc/tests/audio_followups.rs`,
     `crates/asset-pipeline/tests/audio_ogg_masters.rs`, the PC mixer's unit tests, the `audio control`
     step.
+- **Stereo music (2026-12-25, ADR 0074, GitHub #197):** a stereo `[music.*]` master (tracks,
+  layers, stingers) keeps two channels on the PC and the Web (`AudioFeatures::stereo_music`).
+  `[sounds.*]` and the consoles take the average, the same bytes as before; two equal sides bake as
+  mono.
+  - `SoundBlob::channels` (1 or 2) is what plays; `frames` and every position count samples per
+    channel; interleaved everywhere but a Web `AudioBuffer`. A stereo Ogg under a mono header is
+    averaged.
+  - A pan is a balance: a side only turns down. On the Web a stereo playback takes
+    `Place::Balance`, never a `StereoPannerNode` (its stereo rule adds a side into the other).
+  - Tests: `crates/{platform-pc,asset-pipeline}/tests/audio_stereo.rs`,
+    `crates/platform-pc/tests/audio_stereo_memory.rs`, the browsers' `stereo music` step.
 - **Clock, rumble, remapping, images (2026-11-24, ADR 0045, Bongo-Kart #180, #182,
   #183):** new `Platform` methods with defaults (no `GAME_API_VERSION` bump).
   - **`unix_seconds()`:** PC `SystemTime` (`TRINO_UNIX_TIME` pins it), Web `Date.now()`
@@ -2295,6 +2306,9 @@ cargo test --workspace
 - **`BiquadFilterNode.Q` is in dB for the low-pass and the high-pass** (a gain, not a quality
   factor): Butterworth is -3.01 dB. A pass-through needs no `disconnect` click: a high-pass at 0 Hz
   and a low-pass at Nyquist are unity in the spec, so glide a stage open and remove the nodes later.
+- **An audio buffer's length is not its frames** (ADR 0074): a clip, a ring or a chunk may hold two
+  interleaved channels. Count positions, loops and seeks in frames, multiply by the channels only
+  to index, and test with sides that differ: equal ones hide a swap and a sum.
 - **A filter that changes shape clicks unless it fades.** A direct-form biquad continues a moving
   cutoff from its own outputs, but a low-pass that becomes a high-pass, or a filter going on or off,
   steps: the PC runs the old chain beside the new one and cross-fades 5 ms

@@ -102,6 +102,11 @@ pub struct AudioSettings {
     pub stream: bool,
     pub looped: bool,
     pub bus: Bus,
+    /// Play a stereo master's two channels (ADR 0074): `[music.*]`, a track
+    /// or a stinger, on the PC and the Web. Anything else is its mono
+    /// average: a sound effect is placed in the world by its pan, and the
+    /// consoles' mixers and codecs take one channel per voice.
+    pub stereo: bool,
 }
 
 impl AudioSettings {
@@ -169,15 +174,21 @@ impl AudioSettings {
                 decl.sound_loops()
             },
             bus,
+            stereo: music && matches!(platform, Platform::Pc | Platform::Web),
         })
     }
 }
 
-/// Mono master samples (-1..1) and their rate.
+/// Master samples (-1..1) and their rate.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Master {
     pub rate: u32,
+    /// Mono: a stereo master's average.
     pub samples: Vec<f32>,
+    /// A stereo master's own samples, interleaved (left, right); `None` for
+    /// a mono one, and for a file whose two channels are the same samples:
+    /// its average is all there is, at half the cost.
+    pub stereo: Option<Vec<f32>>,
     /// The Ogg Vorbis file `samples` were decoded from, byte for byte (`None`
     /// for a WAV master). A project whose sources are already lossy has the
     /// PC and the Web ship it as it is, not encoded a second time (#198):
@@ -191,18 +202,34 @@ impl Master {
         Master {
             rate,
             samples,
+            stereo: None,
             ogg: None,
         }
     }
 
-    /// An Ogg Vorbis file as a master: its samples decoded (stereo
-    /// averaged), its bytes kept.
-    pub fn from_ogg(bytes: Vec<u8>) -> Result<Master, String> {
-        let (rate, samples) = vorbis::decode(&bytes)?;
-        Ok(Master {
+    /// A master of interleaved stereo samples (left, right).
+    pub fn from_stereo(rate: u32, interleaved: Vec<f32>) -> Master {
+        let pairs = interleaved.as_chunks::<2>().0;
+        let samples = pairs.iter().map(|&[l, r]| (l + r) * 0.5).collect();
+        let same = pairs.iter().all(|&[l, r]| l == r);
+        Master {
             rate,
             samples,
+            stereo: (!same).then_some(interleaved),
+            ogg: None,
+        }
+    }
+
+    /// An Ogg Vorbis file as a master: its samples decoded, its bytes kept.
+    pub fn from_ogg(bytes: Vec<u8>) -> Result<Master, String> {
+        let (rate, channels, samples) = vorbis::decode_channels(&bytes)?;
+        let master = match channels {
+            2 => Master::from_stereo(rate, samples),
+            c => Master::new(rate, vorbis::average(&samples, c)),
+        };
+        Ok(Master {
             ogg: Some(std::sync::Arc::new(bytes)),
+            ..master
         })
     }
 
@@ -210,10 +237,25 @@ impl Master {
         self.samples.len() as f64 / self.rate.max(1) as f64
     }
 
+    /// What a bake of `channels` channels takes: the interleaved samples of
+    /// a stereo master, else the mono ones.
+    pub fn channels(&self, channels: usize) -> &[f32] {
+        match &self.stereo {
+            Some(s) if channels == 2 => s,
+            _ => &self.samples,
+        }
+    }
+
     /// The master as `settings` resamples it.
     pub fn for_settings(&self, settings: &AudioSettings) -> Master {
         match settings.sample_rate {
-            Some(r) if r != self.rate => Master::new(r, resample(&self.samples, self.rate, r)),
+            Some(r) if r != self.rate => Master {
+                stereo: self
+                    .stereo
+                    .as_ref()
+                    .map(|s| resample_channels(s, 2, self.rate, r)),
+                ..Master::new(r, resample(&self.samples, self.rate, r))
+            },
             _ => self.clone(),
         }
     }
@@ -225,7 +267,10 @@ pub struct Encoded {
     pub platform: Platform,
     pub settings: AudioSettings,
     pub rate: u32,
+    /// Samples per channel.
     pub frames: usize,
+    /// Channels that play: 2 for a stereo track on the PC and the Web.
+    pub channels: usize,
     /// What the platform stores (ROM, RomFS, pack, PC asset file). Exact for
     /// every container made here; the N64's Opus (`audioconv64`'s) is an
     /// estimate ([`Encoded::exact`]).
@@ -234,7 +279,8 @@ pub struct Encoded {
     /// The container itself: PC/Web `TSN2`, 3DS `T3AU`, N64 `wav64` (VADPCM
     /// or raw); `None` for the N64's Opus.
     pub blob: Option<Vec<u8>>,
-    /// What the platform plays, decoded on the host (`None`: N64 Opus).
+    /// What the platform plays, decoded on the host (interleaved when
+    /// stereo; `None`: N64 Opus).
     pub decoded: Option<Vec<f32>>,
     /// The blob's payload is the master's own Ogg file, not re-encoded
     /// (PC and Web, an Ogg master, `auto`).
@@ -244,15 +290,22 @@ pub struct Encoded {
 impl Encoded {
     /// The same audio as 16-bit PCM at the platform's rate, for ratios.
     pub fn pcm16_bytes(&self) -> usize {
-        self.frames * 2
+        self.frames * 2 * self.channels
     }
 
     /// Signal-to-noise ratio of what plays against the master, resampled to
     /// the platform's rate.
     pub fn snr_db(&self, master: &Master) -> Option<f64> {
         let decoded = self.decoded.as_ref()?;
-        let reference = resample(&master.samples, master.rate, self.rate);
+        let reference = self.reference(master);
         Some(snr_db(&reference, decoded))
+    }
+
+    /// The master's samples as this bake took them: its channels, at the
+    /// platform's rate.
+    pub fn reference(&self, master: &Master) -> Vec<f32> {
+        let from = master.channels(self.channels);
+        resample_channels(from, self.channels, master.rate, self.rate)
     }
 }
 
@@ -270,17 +323,24 @@ pub fn encode(
         (Platform::N64, None) => master.rate.min(N64_MAX_RATE),
         (_, None) => master.rate,
     };
-    let m = Master::new(rate, resample(&master.samples, master.rate, rate));
-    let mut pcm = to_pcm16(&m.samples);
+    // Two channels only for a stereo master the platform plays in stereo;
+    // everything else takes the mono average, as it always did.
+    let stereo = settings.stereo
+        && master.stereo.is_some()
+        && matches!(platform, Platform::Pc | Platform::Web);
+    let channels = if stereo { 2 } else { 1 };
+    let samples = resample_channels(master.channels(channels), channels, master.rate, rate);
+    let mut pcm = to_pcm16(&samples);
     if platform == Platform::N64 {
         pcm = n64_pcm(pcm, settings.looped)?;
     }
-    let frames = pcm.len();
+    let frames = pcm.len() / channels;
     let mut out = Encoded {
         platform,
         settings: *settings,
-        rate: m.rate,
+        rate,
         frames,
+        channels,
         bytes: 0,
         exact: true,
         blob: None,
@@ -306,41 +366,46 @@ pub fn encode(
         (Platform::Pc | Platform::Web, Codec::Pcm | Codec::Vorbis) => {
             let (codec, payload, decoded) = if let Some(ogg) = source_ogg {
                 out.source_ogg = true;
-                (SoundCodec::Vorbis, ogg.to_vec(), master.samples.clone())
+                (
+                    SoundCodec::Vorbis,
+                    ogg.to_vec(),
+                    master.channels(channels).to_vec(),
+                )
             } else if settings.codec == Codec::Vorbis {
-                let ogg = vorbis::encode(&m.samples, m.rate, settings.quality, serial as i32)?;
-                let (_, decoded) = vorbis::decode(&ogg)?;
+                let (quality, serial) = (settings.quality, serial as i32);
+                let ogg = vorbis::encode_channels(&samples, channels, rate, quality, serial)?;
+                let (_, _, decoded) = vorbis::decode_channels(&ogg)?;
                 (SoundCodec::Vorbis, ogg, decoded)
             } else {
                 let bytes = pcm.iter().flat_map(|s| s.to_le_bytes()).collect();
                 (SoundCodec::Pcm16, bytes, from_pcm16(&pcm))
             };
-            let blob = sound_blob(codec, settings, m.rate, frames, &payload);
+            let blob = sound_blob(codec, settings, rate, channels, frames, &payload);
             out.bytes = blob.len();
             out.blob = Some(blob);
             out.decoded = Some(decoded);
         }
         (Platform::N3ds, Codec::Pcm | Codec::DspAdpcm) => {
-            let (blob, decoded) = n3ds_container(settings, m.rate, &pcm);
+            let (blob, decoded) = n3ds_container(settings, rate, &pcm);
             out.bytes = blob.len();
             out.blob = Some(blob);
             out.decoded = Some(decoded);
         }
         (Platform::N64, Codec::Pcm) => {
-            let blob = vadpcm::write_wav64_raw(&pcm, m.rate, settings.looped);
+            let blob = vadpcm::write_wav64_raw(&pcm, rate, settings.looped);
             out.bytes = blob.len();
             out.blob = Some(blob);
             out.decoded = Some(from_pcm16(&pcm));
         }
         (Platform::N64, Codec::Vadpcm) => {
             let v = vadpcm::encode(&pcm);
-            let blob = vadpcm::write_wav64(&v, m.rate, settings.looped);
+            let blob = vadpcm::write_wav64(&v, rate, settings.looped);
             out.bytes = blob.len();
             out.blob = Some(blob);
             out.decoded = Some(from_pcm16(&vadpcm::decode(&v)));
         }
         (Platform::N64, Codec::Opus) => {
-            out.bytes = opus_estimate_bytes(frames, m.rate);
+            out.bytes = opus_estimate_bytes(frames, rate);
             out.exact = false;
         }
         (p, c) => {
@@ -387,11 +452,12 @@ pub fn opus_estimate_bytes(frames: usize, rate: u32) -> usize {
     64 + (seconds * 50_000.0 / 8.0) as usize
 }
 
-/// A PC/Web `TSN2` blob.
+/// A PC/Web `TSN2` blob of `frames` samples per channel.
 pub fn sound_blob(
     codec: SoundCodec,
     settings: &AudioSettings,
     rate: u32,
+    channels: usize,
     frames: usize,
     payload: &[u8],
 ) -> Vec<u8> {
@@ -400,6 +466,7 @@ pub fn sound_blob(
         bus: settings.bus,
         looped: settings.looped,
         stream: settings.stream,
+        channels: channels as u8,
         sample_rate: rate,
         frames: frames as u32,
         payload,
@@ -603,6 +670,11 @@ impl T3au {
     }
 }
 
+/// `mono` or `stereo`, as the reports say it.
+pub fn channels_name(channels: usize) -> &'static str {
+    if channels == 2 { "stereo" } else { "mono" }
+}
+
 /// -1..1 floats to 16-bit PCM (rounded, clamped).
 pub fn to_pcm16(samples: &[f32]) -> Vec<i16> {
     samples
@@ -675,6 +747,22 @@ pub fn resample(samples: &[f32], from: u32, to: u32) -> Vec<f32> {
         .collect()
 }
 
+/// [`resample`] of `channels` interleaved channels, each on its own.
+pub fn resample_channels(samples: &[f32], channels: usize, from: u32, to: u32) -> Vec<f32> {
+    if channels <= 1 || from == to {
+        return resample(samples, from, to);
+    }
+    let each: Vec<Vec<f32>> = (0..channels)
+        .map(|c| {
+            let one: Vec<f32> = samples.iter().skip(c).step_by(channels).copied().collect();
+            resample(&one, from, to)
+        })
+        .collect();
+    (0..each[0].len())
+        .flat_map(|i| each.iter().map(move |ch| ch[i]))
+        .collect()
+}
+
 /// The output rate the PC and the Web mix at, for decoded-size estimates
 /// (cpal's and Web Audio's usual default).
 pub const OUTPUT_RATE: u32 = 48_000;
@@ -682,6 +770,9 @@ pub const OUTPUT_RATE: u32 = 48_000;
 /// [`OUTPUT_RATE`] (96 000 B) and lewton's decoder state; the peak the
 /// 10-minute test measures (`platform-pc/tests/audio_stream.rs`) rounded up.
 pub const PC_STREAM_BYTES: usize = 320 * 1024;
+/// What a stereo stream holds on top of it: the second channel's half of
+/// the ring and of the decoder's state.
+pub const PC_STREAM_STEREO_BYTES: usize = 160 * 1024;
 /// The 3DS streams through three wave buffers of [`N3DS_CHUNK_FRAMES`].
 pub const N3DS_STREAM_BUFFERS: usize = 3;
 /// RDRAM an open `wav64` holds (its header and state; the samples stay on
@@ -715,9 +806,12 @@ impl Encoded {
         let bytes = self.bytes;
         let stream = self.settings.stream;
         let (resident, playing) = match self.platform {
-            Platform::Pc | Platform::Web if stream => (bytes, PC_STREAM_BYTES),
+            Platform::Pc | Platform::Web if stream => (
+                bytes,
+                PC_STREAM_BYTES + (self.channels - 1) * PC_STREAM_STEREO_BYTES,
+            ),
             Platform::Pc | Platform::Web => (
-                self.frames * OUTPUT_RATE as usize / self.rate.max(1) as usize * 4,
+                self.frames * OUTPUT_RATE as usize / self.rate.max(1) as usize * 4 * self.channels,
                 0,
             ),
             Platform::N3ds if stream => {
@@ -795,13 +889,16 @@ fn report_for(
     id: u32,
 ) -> Result<AudioReport, String> {
     let enc = encode(platform, settings, master, id)?;
-    let why = if enc.source_ogg {
+    let mut why = if enc.source_ogg {
         "auto: the master is an Ogg Vorbis file, shipped as it is".to_string()
     } else if settings.auto {
         format!("auto: {}'s default", platform.key())
     } else {
         format!("the manifest asks for {}", settings.codec.label())
     };
+    if master.stereo.is_some() && enc.channels == 1 {
+        why.push_str("; the stereo master is averaged to mono");
+    }
     let Footprint {
         resident, playing, ..
     } = enc.footprint();
@@ -892,13 +989,18 @@ pub fn report_project(
         .collect())
 }
 
-/// A mono 16-bit WAV of `samples` (`audio preview`, the editor's players).
-pub fn write_wav(path: &std::path::Path, rate: u32, samples: &[f32]) -> Result<(), String> {
+/// A 16-bit WAV of `samples` (interleaved when stereo): `audio preview`.
+pub fn write_wav(
+    path: &std::path::Path,
+    rate: u32,
+    channels: usize,
+    samples: &[f32],
+) -> Result<(), String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let spec = hound::WavSpec {
-        channels: 1,
+        channels: channels as u16,
         sample_rate: rate,
         bits_per_sample: 16,
         sample_format: hound::SampleFormat::Int,

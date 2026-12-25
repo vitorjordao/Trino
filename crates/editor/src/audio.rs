@@ -109,6 +109,9 @@ pub struct Column {
 pub struct Measured {
     pub settings: AudioSettings,
     pub rate: u32,
+    /// 2: a stereo track on the PC and the Web (ADR 0074).
+    pub channels: usize,
+    /// Samples per channel.
     pub frames: usize,
     pub bytes: usize,
     /// `false`: N64 Opus, whose size is an estimate (`audioconv64` makes it).
@@ -136,8 +139,10 @@ pub struct Inspection {
     pub logical: String,
     pub music: bool,
     pub file: String,
-    /// The PC master (what the waveform shows).
+    /// The PC master (what the waveform shows), its channels interleaved.
     pub master: Result<(u32, Vec<i16>), String>,
+    /// The master's channels: 2 when they differ.
+    pub master_channels: usize,
     pub master_wave: Wave,
     /// The manifest's own keys (`None`: the default).
     pub quality: Option<f32>,
@@ -160,6 +165,12 @@ pub struct CaptionKeys {
 }
 
 impl Inspection {
+    /// Samples per channel of the master.
+    pub fn master_frames(&self) -> usize {
+        let pcm = self.master.as_ref().map_or(0, |(_, pcm)| pcm.len());
+        pcm / self.master_channels.max(1)
+    }
+
     /// The settings the PC bakes with (the defaults the fields show).
     pub fn settings(&self) -> Option<&AudioSettings> {
         self.columns
@@ -184,6 +195,7 @@ pub fn measure(assets: &Path, logical: &str) -> Inspection {
         music: logical.starts_with("music/"),
         file: String::new(),
         master: Err("not measured".into()),
+        master_channels: 1,
         master_wave: Wave::default(),
         quality: None,
         stream: None,
@@ -253,7 +265,7 @@ pub fn measure(assets: &Path, logical: &str) -> Inspection {
             let snr = enc.snr_db(&master);
             let (wave, noise) = match &enc.decoded {
                 Some(d) => {
-                    let reference = audio::resample(&master.samples, master.rate, enc.rate);
+                    let reference = enc.reference(&master);
                     let n = d.len().min(reference.len());
                     let diff: Vec<f32> = (0..n).map(|i| (d[i] - reference[i]).abs()).collect();
                     (Some(Wave::of(d)), Some(Wave::of(&diff)))
@@ -263,6 +275,7 @@ pub fn measure(assets: &Path, logical: &str) -> Inspection {
             Ok(Measured {
                 settings,
                 rate: enc.rate,
+                channels: enc.channels,
                 frames: enc.frames,
                 bytes: enc.bytes,
                 exact: enc.exact,
@@ -277,8 +290,10 @@ pub fn measure(assets: &Path, logical: &str) -> Inspection {
         if platform == Platform::Pc {
             insp.master = match masters.first() {
                 Some((_, Ok(m))) => {
-                    insp.master_wave = Wave::of(&m.samples);
-                    Ok((m.rate, audio::to_pcm16(&m.samples)))
+                    insp.master_channels = if m.stereo.is_some() { 2 } else { 1 };
+                    let samples = m.channels(insp.master_channels);
+                    insp.master_wave = Wave::of(samples);
+                    Ok((m.rate, audio::to_pcm16(samples)))
                 }
                 Some((_, Err(e))) => Err(e.clone()),
                 None => Err(result.as_ref().err().cloned().unwrap_or_default()),
@@ -454,12 +469,23 @@ impl Player {
         }
     }
 
-    /// Play mono `pcm` at `rate` on `bus` (stopping what played).
-    pub fn play(&mut self, what: (String, Option<Platform>), pcm: &[i16], rate: u32, bus: Bus) {
+    /// Play `pcm` (at `rate`, `channels` interleaved) on `bus`
+    /// (stopping what played).
+    pub fn play(
+        &mut self,
+        what: (String, Option<Platform>),
+        pcm: &[i16],
+        (rate, channels): (u32, usize),
+        bus: Bus,
+    ) {
         self.stop();
         let samples = audio::from_pcm16(pcm);
-        let samples = trino_platform_pc::audio::resample(&samples, rate, self.audio.sample_rate());
-        self.audio.upload_sound(PREVIEW, samples);
+        let device = self.audio.sample_rate();
+        let samples = trino_platform_pc::audio::resample_channels(&samples, channels, rate, device);
+        self.audio.insert_sound(
+            PREVIEW,
+            trino_platform_pc::audio::DecodedClip::pcm(samples, channels, bus),
+        );
         self.voice = self.audio.play_voice(
             PREVIEW,
             &SoundParams {

@@ -460,14 +460,18 @@ fn sound_resident(
     let master = crate::decode_master(source)?;
     let rate = settings.sample_rate.unwrap_or(master.rate).max(1);
     let frames = (master.samples.len() as u64 * rate as u64).div_ceil(master.rate.max(1) as u64);
+    let channels = match master.stereo {
+        Some(_) if settings.stereo => 2,
+        _ => 1,
+    };
     Ok(match platform {
         Platform::N3ds if settings.codec == Codec::DspAdpcm => {
             crate::audio::dspadpcm::data_bytes(frames as usize) as u64
         }
         Platform::N3ds => frames * 2,
         // A PC or Web stream keeps its encoded file; estimate it as 16-bit.
-        _ if settings.stream => frames * 2,
-        _ => frames * crate::audio::OUTPUT_RATE as u64 / rate as u64 * 4,
+        _ if settings.stream => frames * 2 * channels,
+        _ => frames * crate::audio::OUTPUT_RATE as u64 / rate as u64 * 4 * channels,
     })
 }
 

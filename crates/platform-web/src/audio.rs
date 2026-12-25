@@ -29,6 +29,11 @@
 //! (no animation frames) runs out after the lookahead and resumes with an
 //! underrun counted.
 //!
+//! **Stereo tracks** (ADR 0074): a two-channel music track or stinger goes
+//! source → gain → a channel splitter → a gain per side → a merger → its bus
+//! ([`Place::Balance`]) instead of through the panner, whose stereo rule adds
+//! the side it turns down into the other.
+//!
 //! **Autoplay:** every browser (Safari strictest) creates the context
 //! suspended until the user interacts with the page. Playback requests
 //! before that are scheduled and play once [`WebAudio::unlock`] resumes it
@@ -68,7 +73,8 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{
     AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextState, AudioNode,
-    BiquadFilterNode, BiquadFilterType, GainNode, StereoPannerNode,
+    BaseAudioContext, BiquadFilterNode, BiquadFilterType, ChannelMergerNode, GainNode,
+    StereoPannerNode,
 };
 
 use crate::sound::{self, StreamDecoder};
@@ -98,6 +104,9 @@ const FILTER_OPEN_AFTER: f64 = 15.0 * GAIN_GLIDE;
 struct Clip {
     bus: Bus,
     rate: u32,
+    /// 1, or 2 (a stereo track).
+    channels: usize,
+    /// Samples per channel.
     frames: usize,
     data: ClipData,
 }
@@ -117,7 +126,7 @@ impl Clip {
     /// Memory it holds: decoded samples (f32), or the encoded stream.
     fn bytes(&self) -> usize {
         match &self.data {
-            ClipData::Buffer(_) => self.frames * 4,
+            ClipData::Buffer(_) => self.frames * 4 * self.channels,
             ClipData::Stream { bytes, .. } => bytes.len(),
         }
     }
@@ -222,9 +231,9 @@ impl Streaming {
 
     /// Decoded samples in memory (scheduled chunks, the decoder's carry).
     fn held(&self) -> usize {
-        self.chunks.iter().map(|c| c.frames).sum::<usize>()
-            + self.held.iter().map(|(_, f)| f).sum::<usize>()
-            + self.dec.held()
+        let frames = self.chunks.iter().map(|c| c.frames).sum::<usize>()
+            + self.held.iter().map(|(_, f)| f).sum::<usize>();
+        frames * self.dec.channels() + self.dec.held()
     }
 
     /// Of the chunk playing at `now`, the samples already played.
@@ -285,12 +294,85 @@ enum Play {
     Stream(Box<Streaming>),
 }
 
+/// Where a playback sits between left and right: the last node before its
+/// bus.
+pub enum Place {
+    /// A mono sound: the browser's equal-power panner.
+    Pan(StereoPannerNode),
+    /// A stereo track: a gain per side, so a pan is a balance.
+    Balance {
+        left: GainNode,
+        right: GainNode,
+        out: ChannelMergerNode,
+    },
+}
+
+impl Place {
+    /// The nodes for `channels` channels after `input`, at `pan`, into `bus`.
+    pub fn new(
+        ctx: &BaseAudioContext,
+        input: &AudioNode,
+        bus: &AudioNode,
+        channels: usize,
+        pan: f32,
+    ) -> Option<Place> {
+        if channels < 2 {
+            let node = ctx.create_stereo_panner().ok()?;
+            node.pan().set_value(pan.clamp(-1.0, 1.0));
+            input.connect_with_audio_node(&node).ok()?;
+            node.connect_with_audio_node(bus).ok()?;
+            return Some(Place::Pan(node));
+        }
+        let split = ctx.create_channel_splitter_with_number_of_outputs(2).ok()?;
+        let out = ctx.create_channel_merger_with_number_of_inputs(2).ok()?;
+        input.connect_with_audio_node(&split).ok()?;
+        let (l, r) = sound::balance(pan);
+        let side = |c: u32, gain: f32| {
+            let node = ctx.create_gain().ok()?;
+            node.gain().set_value(gain);
+            split.connect_with_audio_node_and_output(&node, c).ok()?;
+            node.connect_with_audio_node_and_output_and_input(&out, 0, c)
+                .ok()?;
+            Some(node)
+        };
+        let (left, right) = (side(0, l)?, side(1, r)?);
+        out.connect_with_audio_node(bus).ok()?;
+        Some(Place::Balance { left, right, out })
+    }
+
+    /// Move to `pan`, at once or (from time `glide`) without a step.
+    fn set(&self, pan: f32, glide: Option<f64>) {
+        let set = |p: web_sys::AudioParam, v: f32| match glide {
+            Some(at) => {
+                let _ = p.set_target_at_time(v, at, GAIN_GLIDE);
+            }
+            None => p.set_value(v),
+        };
+        match self {
+            Place::Pan(node) => set(node.pan(), pan.clamp(-1.0, 1.0)),
+            Place::Balance { left, right, .. } => {
+                let (l, r) = sound::balance(pan);
+                set(left.gain(), l);
+                set(right.gain(), r);
+            }
+        }
+    }
+
+    /// Off its bus.
+    fn disconnect(&self) {
+        let _ = match self {
+            Place::Pan(node) => node.disconnect(),
+            Place::Balance { out, .. } => out.disconnect(),
+        };
+    }
+}
+
 /// One playback: what it plays, its nodes and its state.
 struct Playback {
     kind: Kind,
     bus: Bus,
-    /// Its gain and panner (none when running silent).
-    nodes: Option<(GainNode, StereoPannerNode)>,
+    /// Its gain and its place left to right (none when running silent).
+    nodes: Option<(GainNode, Place)>,
     /// Music: the level gain ahead of `nodes` (layers, crossfades).
     level_node: Option<GainNode>,
     /// The game's volume for it (the track ducks under a stinger).
@@ -351,8 +433,8 @@ impl Playback {
             Play::Stream(s) => s.stop(),
             Play::Silent => {}
         }
-        if let Some((_, pan)) = &self.nodes {
-            let _ = pan.disconnect();
+        if let Some((_, place)) = &self.nodes {
+            place.disconnect();
         }
     }
 
@@ -627,25 +709,22 @@ impl WebAudio {
         }
     }
 
-    /// An `AudioBuffer` of mono `samples` at `rate`.
-    fn buffer(&self, rate: u32, samples: &[f32]) -> Option<AudioBuffer> {
+    /// An `AudioBuffer` of `samples` (interleaved `channels`) at `rate`.
+    fn buffer(&self, rate: u32, channels: usize, samples: &[f32]) -> Option<AudioBuffer> {
         let ctx = self.ctx.as_ref()?;
         if samples.is_empty() || rate == 0 {
             return None;
         }
-        let buf = ctx
-            .create_buffer(1, samples.len() as u32, rate as f32)
-            .ok()?;
-        buf.copy_to_channel(samples, 0).ok()?;
-        Some(buf)
+        audio_buffer(ctx, rate, channels, samples)
     }
 
     fn pcm_clip(&self, bus: Bus, rate: u32, samples: &[f32]) -> Option<Clip> {
         (!samples.is_empty() && rate > 0).then(|| Clip {
             bus,
             rate,
+            channels: 1,
             frames: samples.len(),
-            data: ClipData::Buffer(self.buffer(rate, samples)),
+            data: ClipData::Buffer(self.buffer(rate, 1, samples)),
         })
     }
 
@@ -701,10 +780,12 @@ impl WebAudio {
         if b.stream {
             // Opened once here, so a broken stream fails at load, not later.
             let bytes: Rc<[u8]> = b.payload.into();
-            let dec = StreamDecoder::open(b.codec, b.sample_rate, b.frames, bytes.clone())?;
+            let dec =
+                StreamDecoder::open(b.codec, b.sample_rate, b.frames, b.channels, bytes.clone())?;
             return Ok(Clip {
                 bus: b.bus,
                 rate: dec.rate(),
+                channels: dec.channels(),
                 frames: b.frames as usize,
                 data: ClipData::Stream {
                     codec: b.codec,
@@ -716,8 +797,9 @@ impl WebAudio {
         Ok(Clip {
             bus: b.bus,
             rate: d.rate,
-            frames: d.samples.len(),
-            data: ClipData::Buffer(self.buffer(d.rate, &d.samples)),
+            channels: d.channels,
+            frames: d.samples.len() / d.channels,
+            data: ClipData::Buffer(self.buffer(d.rate, d.channels, &d.samples)),
         })
     }
 
@@ -824,10 +906,8 @@ impl WebAudio {
             return Some(silent);
         }
         let gain = ctx.create_gain().ok()?;
-        let pan = ctx.create_stereo_panner().ok()?;
-        gain.connect_with_audio_node(&pan).ok()?;
-        pan.connect_with_audio_node(bus_node).ok()?;
-        set_params(&gain, &pan, params);
+        gain.gain().set_value(params.volume.max(0.0));
+        let place = Place::new(ctx, &gain, bus_node, clip.channels, params.pan)?;
         let level_node = if how.level_node {
             let n = ctx.create_gain().ok()?;
             n.gain().set_value(how.level);
@@ -859,9 +939,9 @@ impl WebAudio {
                 }
             }
             ClipData::Stream { codec, bytes } => {
+                let (frames, channels) = (clip.frames as u32, clip.channels as u8);
                 let mut dec =
-                    StreamDecoder::open(*codec, clip.rate, clip.frames as u32, bytes.clone())
-                        .ok()?;
+                    StreamDecoder::open(*codec, clip.rate, frames, channels, bytes.clone()).ok()?;
                 let frame = (offset * dec.rate() as f64) as usize;
                 let base = if frame > 0 && dec.seek(frame) {
                     frame as u64
@@ -886,7 +966,7 @@ impl WebAudio {
             }
         };
         Some(Playback {
-            nodes: Some((gain, pan)),
+            nodes: Some((gain, place)),
             level_node,
             play,
             until: None,
@@ -1145,14 +1225,34 @@ fn pump(ctx: &AudioContext, out: &AudioNode, s: &mut Streaming, counters: &mut S
     }
 }
 
+/// An `AudioBuffer` of `samples` (interleaved `channels`) at `rate`.
+pub fn audio_buffer(
+    ctx: &BaseAudioContext,
+    rate: u32,
+    channels: usize,
+    samples: &[f32],
+) -> Option<AudioBuffer> {
+    let frames = (samples.len() / channels) as u32;
+    let buf = ctx
+        .create_buffer(channels as u32, frames, rate as f32)
+        .ok()?;
+    if channels == 1 {
+        buf.copy_to_channel(samples, 0).ok()?;
+    } else {
+        for c in 0..channels {
+            let plane = sound::plane(samples, channels, c);
+            buf.copy_to_channel(&plane, c as i32).ok()?;
+        }
+    }
+    Some(buf)
+}
+
 /// One chunk of `s.scratch`, started where the stream is due (or just
 /// after now, when that is already past: an underrun).
 fn schedule(ctx: &AudioContext, out: &AudioNode, s: &Streaming, now: f64) -> Option<Chunk> {
-    let frames = s.scratch.len();
-    let buf = ctx
-        .create_buffer(1, frames as u32, s.dec.rate() as f32)
-        .ok()?;
-    buf.copy_to_channel(&s.scratch, 0).ok()?;
+    let channels = s.dec.channels();
+    let frames = s.scratch.len() / channels;
+    let buf = audio_buffer(ctx, s.dec.rate(), channels, &s.scratch)?;
     let source = ctx.create_buffer_source().ok()?;
     source.set_buffer(Some(&buf));
     source.connect_with_audio_node(out).ok()?;
@@ -1213,9 +1313,9 @@ fn set_rate(p: &mut Playback, rate: f32) {
 
 /// Volume and pan on a playback's nodes (constant-sum like the PC's
 /// gains; Web Audio's panner is equal-power, close enough by ear).
-fn set_params(gain: &GainNode, pan: &StereoPannerNode, params: &SoundParams) {
+fn set_params(gain: &GainNode, place: &Place, params: &SoundParams) {
     gain.gain().set_value(params.volume.max(0.0));
-    pan.pan().set_value(params.pan.clamp(-1.0, 1.0));
+    place.set(params.pan, None);
 }
 
 /// A source node's `AudioScheduledSourceNode` side (`start`, `stop`,
@@ -1279,8 +1379,8 @@ impl Audio for WebAudio {
     fn set_voice(&mut self, voice: VoiceId, params: &SoundParams) {
         if let Some(p) = self.voices.get_mut(&voice.0) {
             p.volume = params.volume;
-            if let Some((gain, pan)) = &p.nodes {
-                set_params(gain, pan, params);
+            if let Some((gain, place)) = &p.nodes {
+                set_params(gain, place, params);
             }
             set_rate(p, params.rate_in(&AudioFeatures::ALL));
         }
@@ -1481,8 +1581,8 @@ impl Audio for WebAudio {
             .iter()
             .chain(self.leaving.iter().map(|(p, _)| p));
         for p in all {
-            if let Some((_, node)) = &p.nodes {
-                let _ = node.pan().set_target_at_time(pan, at, GAIN_GLIDE);
+            if let Some((_, place)) = &p.nodes {
+                place.set(pan, Some(at));
             }
         }
     }

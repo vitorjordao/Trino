@@ -207,6 +207,7 @@ fn a_streamed_sound_on_a_held_bus_stops_pulling_samples() {
         codec: Codec::Vorbis,
         auto: false,
         quality: 4.0,
+        stereo: false,
         sample_rate: None,
         stream: true,
         looped: true,

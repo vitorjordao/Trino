@@ -178,6 +178,7 @@ pub fn sound_blob(kind: Kind, bytes: &[u8]) -> Result<Cow<'_, [u8]>, String> {
         },
         looped: music,
         stream: false,
+        channels: 1,
         sample_rate: rate,
         frames: samples.len() as u32,
         payload,

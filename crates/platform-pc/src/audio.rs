@@ -1,9 +1,12 @@
 //! cpal audio backend with a small software mixer.
 //!
 //! Sounds are mono `f32` sample buffers at the device sample rate (resampled
-//! at load time). The mixer ([`mixer`]) is pure and unit-tested; cpal only
+//! at load time); a stereo music track or stinger keeps two channels,
+//! interleaved (ADR 0074). The mixer ([`mixer`]) is pure and unit-tested; cpal only
 //! drains it. It mixes in **stereo**: every voice carries left/right gains
-//! (volume + pan, [`trino_core::SoundParams::gains`]), music ducks while a
+//! (volume + pan, [`trino_core::SoundParams::gains`]; on a stereo track they
+//! are a balance: the left gain on its left channel, the right gain on its
+//! right, neither moved into the other), music ducks while a
 //! stinger plays, and voices have ids so games can steer them.
 //!
 //! **Buses** (issue #53): every voice plays on a [`trino_core::Bus`]; the
@@ -117,8 +120,10 @@ pub mod mixer {
     pub struct Voice {
         pub id: u32,
         pub source: Source,
-        /// Where it reads its samples: a whole index at pitch 1, between two
-        /// samples while pitched (#175: linear interpolation).
+        /// Channels its samples hold: 1, or 2 interleaved.
+        pub channels: usize,
+        /// Where it reads its frames: a whole index at pitch 1, between two
+        /// frames while pitched (#175: linear interpolation).
         pub pos: f64,
         /// Its pitch ([`trino_core::SoundParams::rate`]); streams ignore it.
         pub rate: f32,
@@ -135,14 +140,14 @@ pub mod mixer {
         pub layer: u8,
         /// Music: fading out (a crossfade's old track), dropped at silence.
         pub leaving: bool,
-        /// Samples it has read (a stream's position).
+        /// Frames it has read (a stream's position).
         pub played: u64,
-        /// Its length in output samples, when known (a loop's position wraps).
+        /// Its length in output frames, when known (a loop's position wraps).
         pub length: Option<u64>,
     }
 
     impl Voice {
-        /// A voice over samples in memory.
+        /// A voice over mono samples in memory.
         pub fn pcm(
             id: u32,
             data: Arc<Vec<f32>>,
@@ -164,9 +169,14 @@ pub mod mixer {
             gains: (f32, f32),
             length: Option<u64>,
         ) -> Voice {
+            let channels = match &source {
+                Source::Stream(r) => r.channels(),
+                Source::Pcm(_) => 1,
+            };
             Voice {
                 id,
                 source,
+                channels,
                 pos: 0.0,
                 rate: 1.0,
                 looped,
@@ -182,17 +192,35 @@ pub mod mixer {
             }
         }
 
+        /// The same voice over `channels` interleaved channels in memory (a
+        /// stream's come from its ring).
+        pub fn with_channels(mut self, channels: usize) -> Voice {
+            if let Source::Pcm(d) = &self.source {
+                self.channels = channels.max(1);
+                self.length = Some((d.len() / self.channels) as u64);
+            }
+            self
+        }
+
+        /// Frames of samples in memory (0 for a stream).
+        fn frames(&self) -> usize {
+            match &self.source {
+                Source::Pcm(d) => d.len() / self.channels,
+                Source::Stream(_) => 0,
+            }
+        }
+
         fn over(&self) -> bool {
             if self.leaving && self.level.value <= 0.0 && self.level.still() {
                 return true;
             }
             match &self.source {
-                Source::Pcm(d) => !self.looped && self.pos >= d.len() as f64,
+                Source::Pcm(_) => !self.looped && self.pos >= self.frames() as f64,
                 Source::Stream(r) => r.done(),
             }
         }
 
-        /// Output samples into the track (a loop wraps).
+        /// Output frames into the track (a loop wraps).
         pub fn at(&self) -> u64 {
             let at = match &self.source {
                 Source::Pcm(_) => self.pos as u64,
@@ -211,18 +239,18 @@ pub mod mixer {
             self.at() as f32 / rate.max(1) as f32
         }
 
-        /// Move on `frames` output samples without mixing them (a voice
+        /// Move on `frames` output frames without mixing them (a voice
         /// started a little late, in step with the one it replaces).
         pub fn skip(&mut self, frames: u64, scratch: &mut Vec<f32>) {
             match &self.source {
                 Source::Pcm(d) if !d.is_empty() => {
-                    let len = d.len() as f64;
+                    let len = self.frames() as f64;
                     let to = self.pos + frames as f64;
                     self.pos = if self.looped { to % len } else { to.min(len) };
                 }
                 Source::Pcm(_) => {}
                 Source::Stream(ring) => {
-                    let mut left = frames as usize;
+                    let mut left = frames as usize * self.channels;
                     scratch.resize(4096, 0.0);
                     while left > 0 {
                         let n = ring.pop(&mut scratch[..left.min(4096)]);
@@ -230,7 +258,7 @@ pub mod mixer {
                             break;
                         }
                         left -= n;
-                        self.played += n as u64;
+                        self.played += (n / self.channels) as u64;
                     }
                 }
             }
@@ -255,6 +283,40 @@ pub mod mixer {
                 }
             };
             match &self.source {
+                Source::Pcm(data) if self.channels == 2 => {
+                    let data = data.as_chunks::<2>().0;
+                    let len = data.len();
+                    let step = self.rate as f64;
+                    let mut pos = self.pos;
+                    for (i, frame) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                        if pos >= len as f64 {
+                            if self.looped && len > 0 {
+                                pos %= len as f64;
+                            } else {
+                                break;
+                            }
+                        }
+                        let at = pos as usize;
+                        let frac = (pos - at as f64) as f32;
+                        let [mut l, mut r] = data[at];
+                        // Pitch 1 reads whole frames: nothing to blend.
+                        if frac != 0.0 {
+                            let b = match data.get(at + 1) {
+                                Some(&b) => b,
+                                None if self.looped => data[0],
+                                None => [l, r],
+                            };
+                            l += (b[0] - l) * frac;
+                            r += (b[1] - r) * frac;
+                        }
+                        let k = gain(i);
+                        frame[0] += l * gl * k;
+                        frame[1] += r * gr * k;
+                        pos += step;
+                    }
+                    self.pos = pos;
+                    (0, false)
+                }
                 Source::Pcm(data) => {
                     let len = data.len();
                     if self.rate == 1.0 && self.pos.fract() == 0.0 {
@@ -309,14 +371,25 @@ pub mod mixer {
                     (0, false)
                 }
                 Source::Stream(ring) => {
-                    scratch.resize(frames, 0.0);
-                    let n = ring.pop(&mut scratch[..frames]);
+                    let want = frames * self.channels;
+                    scratch.resize(want, 0.0);
+                    let n = ring.pop(&mut scratch[..want]);
                     let pairs = out.as_chunks_mut::<2>().0.iter_mut();
-                    for (i, (frame, s)) in pairs.zip(&scratch[..n]).enumerate() {
-                        let s = s * gain(i);
-                        frame[0] += s * gl;
-                        frame[1] += s * gr;
+                    if self.channels == 2 {
+                        let read = scratch[..n].as_chunks::<2>().0;
+                        for (i, (frame, s)) in pairs.zip(read).enumerate() {
+                            let k = gain(i);
+                            frame[0] += s[0] * k * gl;
+                            frame[1] += s[1] * k * gr;
+                        }
+                    } else {
+                        for (i, (frame, s)) in pairs.zip(&scratch[..n]).enumerate() {
+                            let s = s * gain(i);
+                            frame[0] += s * gl;
+                            frame[1] += s * gr;
+                        }
                     }
+                    let n = n / self.channels;
                     self.played += n as u64;
                     let under = n < frames && !ring.finished();
                     (n as u64, under)
@@ -562,7 +635,7 @@ pub mod mixer {
         pub rate: u32,
         /// Stream buffers found empty while their decoder was still going.
         pub underruns: u32,
-        /// Samples the streams delivered.
+        /// Frames the streams delivered.
         pub streamed: u64,
         /// A filter per bus (`None`: the bus mixes straight into the
         /// output, as before #177).
@@ -708,6 +781,14 @@ use mixer::{Kind, Mixer, Ramp, Source, Voice};
 /// What the PC mixer does ([`AudioFeatures::ALL`]).
 const FEATURES: AudioFeatures = AudioFeatures::ALL;
 
+/// Something to play ([`PcAudio::source`]).
+struct Playable {
+    source: Source,
+    /// Its length in output frames, when known.
+    length: Option<u64>,
+    channels: usize,
+}
+
 struct Shared {
     mixer: Mixer,
     next_id: u32,
@@ -718,14 +799,20 @@ struct Shared {
 impl Shared {
     fn push(
         &mut self,
-        (source, length): (Source, Option<u64>),
+        playable: Playable,
         looped: bool,
         kind: Kind,
         bus: Bus,
         gains: (f32, f32),
     ) -> &mut Voice {
         self.next_id = self.next_id.wrapping_add(1).max(1);
-        let v = Voice::new(self.next_id, source, looped, kind, bus, gains, length);
+        let Playable {
+            source,
+            length,
+            channels,
+        } = playable;
+        let v = Voice::new(self.next_id, source, looped, kind, bus, gains, length)
+            .with_channels(channels);
         self.mixer.voices.push(v);
         self.mixer.voices.last_mut().expect("just pushed")
     }
@@ -759,8 +846,9 @@ const MAX_VOICES: usize = 24;
 /// A loaded sound or track.
 #[derive(Clone)]
 enum ClipData {
-    /// Decoded, at the device rate.
-    Pcm(Arc<Vec<f32>>),
+    /// Decoded, at the device rate: the samples (interleaved) and how many
+    /// channels they hold.
+    Pcm(Arc<Vec<f32>>, usize),
     /// Kept encoded, decoded as it plays.
     Stream(StreamSource),
 }
@@ -774,7 +862,7 @@ struct Clip {
 impl Clip {
     fn bytes(&self) -> usize {
         match &self.data {
-            ClipData::Pcm(d) => d.len() * 4,
+            ClipData::Pcm(d, _) => d.len() * 4,
             ClipData::Stream(s) => s.bytes(),
         }
     }
@@ -791,11 +879,28 @@ pub struct ClipDecoder {
 pub struct DecodedClip(Clip);
 
 impl DecodedClip {
-    /// Its mono samples at the device's rate; `None` for one that streams.
+    /// `channels` interleaved channels (1 or 2) already at the device rate.
+    pub fn pcm(samples: Vec<f32>, channels: usize, bus: Bus) -> Self {
+        DecodedClip(Clip {
+            data: ClipData::Pcm(Arc::new(samples), channels.clamp(1, 2)),
+            bus,
+        })
+    }
+
+    /// Its samples at the device's rate (interleaved when stereo); `None`
+    /// for one that streams.
     pub fn samples(&self) -> Option<&[f32]> {
         match &self.0.data {
-            ClipData::Pcm(d) => Some(d),
+            ClipData::Pcm(d, _) => Some(d),
             ClipData::Stream(_) => None,
+        }
+    }
+
+    /// Channels it plays: 1, or 2 for a stereo track.
+    pub fn channels(&self) -> usize {
+        match &self.0.data {
+            ClipData::Pcm(_, c) => *c,
+            ClipData::Stream(s) => s.channels(),
         }
     }
 }
@@ -805,19 +910,24 @@ impl ClipDecoder {
     /// unless it streams.
     pub fn decode(&self, blob: &[u8]) -> Result<DecodedClip, String> {
         let b = SoundBlob::parse(blob).map_err(String::from)?;
+        let channels = b.channels as usize;
         let data = match (b.codec, b.stream) {
             (SoundCodec::Vorbis, true) => ClipData::Stream(StreamSource::Vorbis {
                 bytes: b.payload.into(),
                 frames: b.frames as usize,
+                channels,
             }),
             (SoundCodec::Pcm16, true) => ClipData::Stream(StreamSource::Pcm {
                 rate: b.sample_rate,
                 data: Arc::new(pcm16(b.payload)),
+                channels,
             }),
             (codec, false) => {
-                let (rate, mut samples) = decode_blob(codec, b.sample_rate, b.payload)?;
-                samples.truncate(b.frames as usize);
-                ClipData::Pcm(Arc::new(resample(&samples, rate, self.sample_rate)))
+                let (rate, mut samples) =
+                    decode_blob_limit(codec, b.sample_rate, channels, b.payload, usize::MAX)?;
+                samples.truncate((b.frames as usize).saturating_mul(channels));
+                let samples = resample_channels(&samples, channels, rate, self.sample_rate);
+                ClipData::Pcm(Arc::new(samples), channels)
             }
         };
         Ok(DecodedClip(Clip { data, bus: b.bus }))
@@ -936,7 +1046,7 @@ impl PcAudio {
         self.sounds.insert(
             id.0,
             Clip {
-                data: ClipData::Pcm(Arc::new(samples)),
+                data: ClipData::Pcm(Arc::new(samples), 1),
                 bus: Bus::Sfx,
             },
         );
@@ -947,7 +1057,19 @@ impl PcAudio {
         self.music.insert(
             id.0,
             Clip {
-                data: ClipData::Pcm(Arc::new(samples)),
+                data: ClipData::Pcm(Arc::new(samples), 1),
+                bus: Bus::Music,
+            },
+        );
+    }
+
+    /// Interleaved stereo samples (left, right) at the device rate, played on
+    /// the music bus.
+    pub fn upload_music_stereo(&mut self, id: MusicId, samples: Vec<f32>) {
+        self.music.insert(
+            id.0,
+            Clip {
+                data: ClipData::Pcm(Arc::new(samples), 2),
                 bus: Bus::Music,
             },
         );
@@ -1002,17 +1124,20 @@ impl PcAudio {
         map.get(&id).map_or(0, Clip::bytes)
     }
 
-    /// A playable source for `clip`, and its length in output samples:
-    /// its samples, or a new stream.
-    fn source(&mut self, clip: &Clip, looped: bool) -> Option<(Source, Option<u64>)> {
+    /// A playable source for `clip`: its samples, or a new stream.
+    fn source(&mut self, clip: &Clip, looped: bool) -> Option<Playable> {
         self.source_at(clip, looped, 0)
     }
 
-    /// [`PcAudio::source`] from output sample `skip` on (a synced
+    /// [`PcAudio::source`] from output frame `skip` on (a synced
     /// crossfade): a stream seeks there ([`Job::start_at`]).
-    fn source_at(&mut self, clip: &Clip, looped: bool, skip: u64) -> Option<(Source, Option<u64>)> {
+    fn source_at(&mut self, clip: &Clip, looped: bool, skip: u64) -> Option<Playable> {
         match &clip.data {
-            ClipData::Pcm(d) => Some((Source::Pcm(d.clone()), Some(d.len() as u64))),
+            ClipData::Pcm(d, channels) => Some(Playable {
+                source: Source::Pcm(d.clone()),
+                length: Some((d.len() / channels) as u64),
+                channels: *channels,
+            }),
             ClipData::Stream(src) => {
                 let length = src.output_frames(self.sample_rate);
                 // A loop wraps a position past its length; a one-shot
@@ -1036,7 +1161,11 @@ impl PcAudio {
                         None => self.inline_jobs.push(job),
                     }
                 }
-                Some((Source::Stream(ring), length))
+                Some(Playable {
+                    channels: ring.channels(),
+                    source: Source::Stream(ring),
+                    length,
+                })
             }
         }
     }
@@ -1075,16 +1204,18 @@ pub fn decode_blob(
     rate: u32,
     payload: &[u8],
 ) -> Result<(u32, Vec<f32>), String> {
-    decode_blob_limit(codec, rate, payload, usize::MAX)
+    decode_blob_limit(codec, rate, 1, payload, usize::MAX)
 }
 
-/// [`decode_blob`] that stops once `limit` samples are out (the last
+/// [`decode_blob`] to `channels` channels (interleaved: a [`SoundBlob`]'s own
+/// count) that stops once `limit` samples are out (the last
 /// packet's may pass it): the `tsn2_decode` fuzz target decodes a bounded
 /// prefix of every payload (issue #121), so its time goes to the parsers,
 /// not to minutes of valid audio.
 pub fn decode_blob_limit(
     codec: SoundCodec,
     rate: u32,
+    channels: usize,
     payload: &[u8],
     limit: usize,
 ) -> Result<(u32, Vec<f32>), String> {
@@ -1112,12 +1243,7 @@ pub fn decode_blob_limit(
                         .read_dec_packet_generic::<InterleavedSamples<f32>>()
                         .map_err(|e| format!("Vorbis: {e}"))?
                 {
-                    let c = p.channel_count.max(1);
-                    out.extend(
-                        p.samples
-                            .chunks(c)
-                            .map(|f| f.iter().sum::<f32>() / c as f32),
-                    );
+                    stream::remix_into(&p.samples, p.channel_count, channels, &mut out);
                 }
                 Ok((rate, out))
             })
@@ -1151,6 +1277,27 @@ pub fn resample(samples: &[f32], from_rate: u32, to_rate: u32) -> Vec<f32> {
             let b = samples[(idx + 1).min(samples.len() - 1)];
             a + (b - a) * frac
         })
+        .collect()
+}
+
+/// [`resample`] of `channels` interleaved channels.
+pub fn resample_channels(
+    samples: &[f32],
+    channels: usize,
+    from_rate: u32,
+    to_rate: u32,
+) -> Vec<f32> {
+    if channels <= 1 || from_rate == to_rate {
+        return resample(samples, from_rate, to_rate);
+    }
+    let each: Vec<Vec<f32>> = (0..channels)
+        .map(|c| {
+            let one: Vec<f32> = samples.iter().skip(c).step_by(channels).copied().collect();
+            resample(&one, from_rate, to_rate)
+        })
+        .collect();
+    (0..each[0].len())
+        .flat_map(|i| each.iter().map(move |ch| ch[i]))
         .collect()
 }
 
@@ -1400,8 +1547,7 @@ impl Audio for PcAudio {
             let gains = s.music_gains();
             let v = s.push(source, looped, Kind::Music, clip.bus, gains);
             match &v.source {
-                Source::Pcm(d) if !d.is_empty() => v.pos = (skip % d.len() as u64) as f64,
-                Source::Pcm(_) => {}
+                Source::Pcm(_) => v.pos = (skip % v.length.unwrap_or(0).max(1)) as f64,
                 Source::Stream(_) => v.played = skip,
             }
             if late > 0 {

@@ -13,18 +13,37 @@ use vorbis_rs::{VorbisBitrateManagementStrategy, VorbisEncoderBuilder};
 /// -q`). `serial` names the Ogg stream: pass something stable (the asset
 /// id) so a bake is byte-for-byte reproducible.
 pub fn encode(samples: &[f32], rate: u32, quality: f32, serial: i32) -> Result<Vec<u8>, String> {
+    encode_channels(samples, 1, rate, quality, serial)
+}
+
+/// [`encode`] of `channels` (1 or 2) interleaved channels; libvorbis codes a
+/// stereo pair together, so what the two share is paid once.
+pub fn encode_channels(
+    samples: &[f32],
+    channels: usize,
+    rate: u32,
+    quality: f32,
+    serial: i32,
+) -> Result<Vec<u8>, String> {
+    let count = u8::try_from(channels).ok().and_then(NonZeroU8::new);
+    let count = count.ok_or("Vorbis: no channels")?;
     let rate = NonZeroU32::new(rate).ok_or("Vorbis: sample rate 0")?;
     let mut out = Vec::new();
     {
-        let mut enc = VorbisEncoderBuilder::new_with_serial(rate, NonZeroU8::MIN, &mut out, serial)
+        let mut enc = VorbisEncoderBuilder::new_with_serial(rate, count, &mut out, serial)
             .bitrate_management_strategy(VorbisBitrateManagementStrategy::QualityVbr {
                 target_quality: (quality / 10.0).clamp(-0.1, 1.0),
             })
             .build()
             .map_err(|e| format!("Vorbis encoder: {e}"))?;
         // A block of 1024 is libvorbis's own suggestion.
-        for block in samples.chunks(1024) {
-            enc.encode_audio_block([block])
+        let mut planes = vec![Vec::with_capacity(1024); channels];
+        for block in samples.chunks(1024 * channels) {
+            for (c, plane) in planes.iter_mut().enumerate() {
+                plane.clear();
+                plane.extend(block.iter().skip(c).step_by(channels));
+            }
+            enc.encode_audio_block(&planes)
                 .map_err(|e| format!("Vorbis encode: {e}"))?;
         }
         enc.finish().map_err(|e| format!("Vorbis encode: {e}"))?;
@@ -32,10 +51,28 @@ pub fn encode(samples: &[f32], rate: u32, quality: f32, serial: i32) -> Result<V
     Ok(out)
 }
 
-/// Decode an Ogg Vorbis file to mono (stereo is averaged): `(rate, samples)`,
-/// cut at the last page's granule position (lewton plays the whole last
-/// block; the encoder padded it).
+/// Decode an Ogg Vorbis file to mono (stereo is averaged): `(rate, samples)`.
+/// See [`decode_channels`].
 pub fn decode(bytes: &[u8]) -> Result<(u32, Vec<f32>), String> {
+    let (rate, channels, samples) = decode_channels(bytes)?;
+    Ok((rate, average(&samples, channels)))
+}
+
+/// `channels` interleaved channels averaged to one.
+pub fn average(samples: &[f32], channels: usize) -> Vec<f32> {
+    if channels <= 1 {
+        return samples.to_vec();
+    }
+    samples
+        .chunks(channels)
+        .map(|f| f.iter().sum::<f32>() / channels as f32)
+        .collect()
+}
+
+/// Decode an Ogg Vorbis file: `(rate, channels, interleaved samples)`, cut at
+/// the last page's granule position (lewton plays the whole last block; the
+/// encoder padded it).
+pub fn decode_channels(bytes: &[u8]) -> Result<(u32, usize, Vec<f32>), String> {
     trino_core::vorbis::check(bytes).map_err(|e| format!("Vorbis decode: {e:?}"))?;
     let mut reader =
         OggStreamReader::new(Cursor::new(bytes)).map_err(|e| format!("Vorbis decode: {e}"))?;
@@ -46,21 +83,12 @@ pub fn decode(bytes: &[u8]) -> Result<(u32, Vec<f32>), String> {
         .read_dec_packet_generic::<InterleavedSamples<f32>>()
         .map_err(|e| format!("Vorbis decode: {e}"))?
     {
-        if channels == 1 {
-            out.extend_from_slice(&packet.samples);
-        } else {
-            out.extend(
-                packet
-                    .samples
-                    .chunks(channels)
-                    .map(|f| f.iter().sum::<f32>() / channels as f32),
-            );
-        }
+        out.extend_from_slice(&packet.samples);
     }
     if let Some(end) = last_granule(bytes) {
-        out.truncate(end as usize);
+        out.truncate((end as usize).saturating_mul(channels));
     }
-    Ok((rate, out))
+    Ok((rate, channels, out))
 }
 
 /// The granule position (samples) of the last Ogg page: where the stream

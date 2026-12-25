@@ -635,9 +635,9 @@ pub const SOUND_HEADER_LEN: usize = 20;
 /// Codec of a baked PC/Web sound ([`SoundBlob`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SoundCodec {
-    /// 16-bit signed little-endian mono.
+    /// 16-bit signed little-endian, interleaved when stereo.
     Pcm16 = 0,
-    /// An Ogg Vorbis file (mono).
+    /// An Ogg Vorbis file.
     Vorbis = 1,
 }
 
@@ -647,16 +647,22 @@ pub enum SoundCodec {
 /// N64, the 3DS shim's header).
 ///
 /// Little-endian: `"TSN2"`, u8 codec, u8 bus, u8 flags (bit 0 loop, bit 1
-/// stream), u8 channels (1), u32 sample rate, u32 frames, u32 payload
-/// bytes, payload. `TSND` (v1: f32 mono, no flags) is still read by the
-/// PC loader.
+/// stream), u8 channels (1, or 2 for a stereo track, ADR 0074), u32 sample
+/// rate, u32 frames (per channel), u32 payload bytes, payload. `TSND` (v1:
+/// f32 mono, no flags) is still read by the PC loader.
+///
+/// `channels` is what plays: a stereo Ogg file under a mono header is
+/// averaged as it decodes (a sound effect whose source is such a file).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct SoundBlob<'a> {
     pub codec: SoundCodec,
     pub bus: Bus,
     pub looped: bool,
     pub stream: bool,
+    /// Channels it plays: 1, or 2 (left, right).
+    pub channels: u8,
     pub sample_rate: u32,
+    /// Samples per channel.
     pub frames: u32,
     pub payload: &'a [u8],
 }
@@ -675,8 +681,9 @@ impl<'a> SoundBlob<'a> {
             _ => return Err("TSN2: unknown codec"),
         };
         let bus = Bus::from_index(bytes[5] as usize).ok_or("TSN2: bad bus")?;
-        if bytes[7] != 1 {
-            return Err("TSN2: only mono");
+        let channels = bytes[7];
+        if !(1..=2).contains(&channels) {
+            return Err("TSN2: only mono and stereo");
         }
         let u32_at = |at: usize| {
             u32::from_le_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
@@ -686,7 +693,8 @@ impl<'a> SoundBlob<'a> {
             return Err("TSN2: bad payload length");
         }
         let frames = u32_at(12);
-        if codec == SoundCodec::Pcm16 && payload.len() != frames as usize * 2 {
+        if codec == SoundCodec::Pcm16 && payload.len() as u64 != frames as u64 * 2 * channels as u64
+        {
             return Err("TSN2: PCM length disagrees with the frame count");
         }
         Ok(SoundBlob {
@@ -694,6 +702,7 @@ impl<'a> SoundBlob<'a> {
             bus,
             looped: bytes[6] & 1 != 0,
             stream: bytes[6] & 2 != 0,
+            channels,
             sample_rate: u32_at(8),
             frames,
             payload,
@@ -707,7 +716,7 @@ impl<'a> SoundBlob<'a> {
         h[4] = self.codec as u8;
         h[5] = self.bus as u8;
         h[6] = self.looped as u8 | (self.stream as u8) << 1;
-        h[7] = 1;
+        h[7] = self.channels;
         h[8..12].copy_from_slice(&self.sample_rate.to_le_bytes());
         h[12..16].copy_from_slice(&self.frames.to_le_bytes());
         h[16..20].copy_from_slice(&(self.payload.len() as u32).to_le_bytes());
@@ -825,6 +834,9 @@ pub struct AudioFeatures {
     pub music_layers: u8,
     /// [`Audio::set_music_pan`] places the music in the stereo field.
     pub music_pan: bool,
+    /// A stereo music track or stinger plays both its channels (ADR 0074);
+    /// else the bake averaged it to mono.
+    pub stereo_music: bool,
     /// [`Audio::set_bus_filter`] runs [`BusFilter::LowPass`].
     pub bus_filter: bool,
     /// [`Audio::set_bus_filter`] also runs [`BusFilter::HighPass`] and
@@ -844,6 +856,7 @@ impl AudioFeatures {
         crossfade: false,
         music_layers: 1,
         music_pan: false,
+        stereo_music: false,
         bus_filter: false,
         bus_filter_high_pass: false,
         bus_pause: false,
@@ -858,6 +871,7 @@ impl AudioFeatures {
         crossfade: true,
         music_layers: MAX_MUSIC_LAYERS as u8,
         music_pan: true,
+        stereo_music: true,
         bus_filter: true,
         bus_filter_high_pass: true,
         bus_pause: true,
@@ -1432,6 +1446,7 @@ mod tests {
             bus: Bus::Ambience,
             looped: true,
             stream: false,
+            channels: 1,
             sample_rate: 22050,
             frames: 3,
             payload: &payload,
@@ -1460,6 +1475,29 @@ mod tests {
         bytes.extend_from_slice(&payload);
         let back = SoundBlob::parse(&bytes).unwrap();
         assert!(back.stream && !back.looped && back.codec == SoundCodec::Vorbis);
+
+        // Two channels (ADR 0074): frames count per channel. A mono header's
+        // bytes are what they were.
+        assert_eq!(blob.header()[7], 1);
+        let two = [1u8, 0, 2, 0, 3, 0, 4, 0];
+        let blob = SoundBlob {
+            channels: 2,
+            frames: 2,
+            payload: &two,
+            ..blob
+        };
+        let mut bytes = blob.header().to_vec();
+        bytes.extend_from_slice(&two);
+        assert_eq!(SoundBlob::parse(&bytes).unwrap(), blob);
+        for channels in [0, 1, 3, 255] {
+            let mut v = bytes.clone();
+            v[7] = channels;
+            assert!(SoundBlob::parse(&v).is_err(), "{channels} channels");
+        }
+        // A frame count whose size wraps 32 bits is refused, not multiplied.
+        let mut v = bytes.clone();
+        v[12..16].copy_from_slice(&0x4000_0002u32.to_le_bytes());
+        assert!(SoundBlob::parse(&v).is_err(), "frames past the payload");
     }
 
     #[test]

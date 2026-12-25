@@ -119,7 +119,7 @@ fn bake_steel(s: &Scene, clamp: bool) -> Vec<u8> {
 fn bake_liquid(s: &Scene) -> Vec<u8> {
     let mut lib = Library::default();
     let pool = trino_scene::MaterialDef {
-        liquid: Some(trino_scene::LiquidDef::default()),
+        liquid: Some(Box::default()),
         ..Default::default()
     };
     lib.materials.insert("materials/steel".into(), pool);

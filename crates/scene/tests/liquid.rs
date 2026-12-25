@@ -30,7 +30,7 @@ fn lib() -> Library {
     let slime = MaterialDef {
         tint: [255, 255, 255, 200],
         gloss: 90,
-        liquid: Some(slime()),
+        liquid: Some(Box::new(slime())),
         ..MaterialDef::default()
     };
     lib.materials.insert("materials/slime".into(), slime);
@@ -118,7 +118,7 @@ fn every_field_reaches_the_core() {
 #[test]
 fn scene_check_names_what_is_wrong() {
     let m = |l: LiquidDef| MaterialDef {
-        liquid: Some(l),
+        liquid: Some(Box::new(l)),
         ..MaterialDef::default()
     };
     assert!(m(slime()).problems().is_empty());

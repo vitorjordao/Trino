@@ -109,7 +109,7 @@ pub struct MaterialDef {
     /// PC and the Web draw it; the consoles its mean color. `texture`,
     /// `detail` and `uv_scroll` do nothing with it. A whole model's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub liquid: Option<crate::LiquidDef>,
+    pub liquid: Option<Box<crate::LiquidDef>>,
     /// `Add`: light added to the frame (sparks, flames, glows; ADR 0043
     /// §2); `Alpha` (the default) blends by alpha where it isn't opaque.
     #[serde(default, skip_serializing_if = "BlendDef::is_default")]

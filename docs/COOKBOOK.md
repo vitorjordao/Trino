@@ -808,6 +808,11 @@ that the picture shows the world up to one step in the past. Drop `alpha` (draw 
 latest step) for something that must be exact, like a hit flash. After a scene load or a
 menu, call `FixedStep::reset` so the time spent there is not owed.
 
+The PC and the Web cut a frame to 0.1 s before the game sees it, so under 10 frames a second
+the simulation runs slow whatever `with_max_steps` says. To let `FixedStep`'s cap decide,
+raise the host's limit to match it: `config.max_dt = 1.0 / 3.0` for 16 steps at 50 Hz
+(`RunConfig` in `pc/src/main.rs`, `WebConfig` in `web/src/lib.rs`).
+
 ### Timers and sequences as data: what a coroutine becomes
 
 A coroutine is a cursor and a pile of captured locals the runtime hides. Written as data,

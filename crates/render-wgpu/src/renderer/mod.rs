@@ -331,6 +331,11 @@ pub struct PcFrameTimes {
     pub linear_states: u32,
     /// Draws past those states: lit by the base light, without shadow.
     pub linear_refused: u32,
+    /// Draws the per-pixel tier had no light set left for: the frame (or
+    /// the render target) already held 29 other lighting states. Lit per
+    /// vertex by their own `Light`, without lamps, gloss or wetness (issue
+    /// #235).
+    pub light_refused: u32,
     /// Draws the game lit with the base light in a frame whose sun's map
     /// is the linear tier's: they lose their mapped shadow.
     pub linear_mixed: u32,
@@ -5656,9 +5661,9 @@ impl PcRenderer {
                     v.normal = [sv.normal.x, sv.normal.y, sv.normal.z];
                     v.base = rgba(sv.base);
                     v.gloss = s.gloss;
-                    // The set (0..8), the light mask and the metal, packed: exact in f32
+                    // The set (5 bits), the light mask and the metal, packed: exact in f32
                     // (a water set for water triangles).
-                    v.set = (s.set + 8 * s.mask + 2048 * s.metal as u32) as f32;
+                    v.set = (s.set | s.mask << 5 | (s.metal as u32) << 13) as f32;
                     if let Some(l) = &s.linear {
                         // The fields the per-vertex light would fill carry
                         // the surface (linear_tri.wgsl).
@@ -8824,10 +8829,26 @@ impl Renderer for PcRenderer {
                 None
             }
         };
-        let lit = linear.is_some()
-            || per_pixel
+        // The light set it reads. With none left (`lights::MAX_SETS`) it is
+        // lit per vertex by its own light, never by another draw's.
+        let lit_set = match linear {
+            Some(s) => Some(s.set),
+            None if per_pixel
                 && !unlit
-                && (reach != 0 || self.wetness > 0.0 || params.gloss > 0 || relief);
+                && (reach != 0 || self.wetness > 0.0 || params.gloss > 0 || relief) =>
+            {
+                let set = self.light_sets.index(lights::SetKey::new(
+                    &self.camera,
+                    &self.light,
+                    &self.locals,
+                    self.wetness,
+                ));
+                self.times.light_refused += set.is_none() as u32;
+                set
+            }
+            None => None,
+        };
+        let lit = lit_set.is_some();
         let receives = linear.is_some() && self.receives(pass, params);
         if native {
             let sprite = texture.and_then(|t| self.sprites.get(&t.0));
@@ -8840,16 +8861,8 @@ impl Renderer for PcRenderer {
                 let detail = detail_scale(&self.sprites, texture, params);
                 // Shaded per pixel on the GPU too: the lit pipelines read
                 // the same light set and mask the CPU path's lit job would.
-                let lit_draw = lit.then(|| gpu_tnl::LitDraw {
-                    set: match linear {
-                        Some(s) => s.set,
-                        None => self.light_sets.index(lights::SetKey::new(
-                            &self.camera,
-                            &self.light,
-                            &self.locals,
-                            self.wetness,
-                        )),
-                    },
+                let lit_draw = lit_set.map(|set| gpu_tnl::LitDraw {
+                    set,
                     mask: reach,
                     gloss: params.gloss,
                     receives,
@@ -8910,17 +8923,9 @@ impl Renderer for PcRenderer {
                     .cpu(model.0, 1, 1, (mesh.index_count / 3) as u32, r);
             }
             self.times.lit_draws += lit as u32;
-            let kind = if lit {
+            let kind = if let Some(set) = lit_set {
                 cpu_tnl::JobKind::Lit {
-                    set: match linear {
-                        Some(s) => s.set,
-                        None => self.light_sets.index(lights::SetKey::new(
-                            &self.camera,
-                            &self.light,
-                            &self.locals,
-                            self.wetness,
-                        )),
-                    },
+                    set,
                     mask: reach,
                     gloss: params.gloss as f32 / 255.0,
                     metal: params.metal,
@@ -8959,13 +8964,7 @@ impl Renderer for PcRenderer {
         }
         let t0 = Instant::now();
         self.times.lit_draws += lit as u32;
-        let tnl = if lit {
-            let set = self.light_sets.index(lights::SetKey::new(
-                &self.camera,
-                &self.light,
-                &self.locals,
-                self.wetness,
-            ));
+        let tnl = if let Some(set) = lit_set {
             let gloss = params.gloss as f32 / 255.0;
             self.pending_surf.resize(before, None);
             let (pending, surf) = (&mut self.pending_tris, &mut self.pending_surf);
@@ -9186,23 +9185,31 @@ impl Renderer for PcRenderer {
                             None
                         }
                     };
-                    let lit = linear.is_some()
-                        || per_pixel
+                    // The light set it reads. With none left (`lights::MAX_SETS`) it is
+                    // lit per vertex by its own light, never by another draw's.
+                    let lit_set = match linear {
+                        Some(s) => Some(s.set),
+                        None if per_pixel
                             && !unlit
-                            && (reach != 0 || self.wetness > 0.0 || p.gloss > 0 || relief);
-                    let receives = linear.is_some() && self.receives(pass, &p);
-                    let detail = detail_scale(&self.sprites, texture, &p);
-                    let affine = !trino_core::render3d::split_policy(&ctx, &mesh, &p);
-                    let lit_draw = lit.then(|| gpu_tnl::LitDraw {
-                        set: match linear {
-                            Some(s) => s.set,
-                            None => self.light_sets.index(lights::SetKey::new(
+                            && (reach != 0 || self.wetness > 0.0 || p.gloss > 0 || relief) =>
+                        {
+                            let set = self.light_sets.index(lights::SetKey::new(
                                 &self.camera,
                                 &self.light,
                                 &self.locals,
                                 self.wetness,
-                            )),
-                        },
+                            ));
+                            self.times.light_refused += set.is_none() as u32;
+                            set
+                        }
+                        None => None,
+                    };
+                    let lit = lit_set.is_some();
+                    let receives = linear.is_some() && self.receives(pass, &p);
+                    let detail = detail_scale(&self.sprites, texture, &p);
+                    let affine = !trino_core::render3d::split_policy(&ctx, &mesh, &p);
+                    let lit_draw = lit_set.map(|set| gpu_tnl::LitDraw {
+                        set,
                         mask: reach,
                         gloss: p.gloss,
                         receives,

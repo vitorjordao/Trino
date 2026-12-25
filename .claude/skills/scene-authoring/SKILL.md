@@ -215,7 +215,8 @@ See `scenes/interior.scene.ron` for a working portal example.
   brighter than sums of encoded colors). A sun past 1 needs `post` with a tonemap, or it
   clips at white; where the browser has no float target (some WebGL2) it clips even with one.
 - It is the frame's: don't draw part of it with `set_linear_light` off, those draws lose
-  their mapped shadow. A frame holds 320 lighting states (camera, light, lamps, wetness).
+  their mapped shadow. A frame holds 320 lighting states (camera, light, lamps, wetness);
+  without the block, 29 (past them a draw loses its lamps and gloss, `light_refused`).
 - A material's emissive shows through its texture; a mesh without normals takes the
   ambient's average.
 - The sun's shadow then takes only the sun's part, and `ShadowsDef::color` is not read. An

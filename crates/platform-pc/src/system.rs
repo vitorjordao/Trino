@@ -105,6 +105,8 @@ pub struct PcPlatform {
     /// The window lost the keyboard, as the host last said
     /// ([`set_focused`](Self::set_focused)).
     unfocused: bool,
+    /// The frame's uncut time ([`set_frame_seconds`](Self::set_frame_seconds)).
+    frame_seconds: Option<f32>,
     /// A finger has touched the screen ([`set_touch_screen`](Self::set_touch_screen)).
     touch_screen: bool,
     /// Opens addresses for [`Platform::open_url`] (the default browser;
@@ -165,6 +167,7 @@ impl PcPlatform {
             density: trino_core::density::DEFAULT,
             quit_requested: false,
             unfocused: false,
+            frame_seconds: None,
             touch_screen: false,
             url_opener: Some(Box::new(CommandOpener::system())),
             opened_urls: Vec::new(),
@@ -335,6 +338,13 @@ impl PcPlatform {
         self.hw_tier = tier;
     }
 
+    /// The frame's time before the host cut it, for
+    /// [`Platform::frame_seconds`]: a host says it before each update. `None`
+    /// (a replay, a fixed step): the update's own `dt`.
+    pub fn set_frame_seconds(&mut self, seconds: Option<f32>) {
+        self.frame_seconds = seconds;
+    }
+
     /// The window's focus, for [`Platform::focused`]: a host says it each
     /// frame ([`PcInput::take_focused`]).
     pub fn set_focused(&mut self, focused: bool) {
@@ -475,6 +485,10 @@ impl Platform for PcPlatform {
     fn save_image(&mut self, name: &str, image: &trino_core::RgbaImage) -> Result<(), SaveError> {
         let dir = self.images_dir().ok_or(SaveError::Unsupported)?;
         crate::image::write_png(&dir, name, image)
+    }
+
+    fn frame_seconds(&self, dt: f32) -> f32 {
+        self.frame_seconds.unwrap_or(dt)
     }
 
     fn focused(&self) -> bool {

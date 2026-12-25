@@ -135,8 +135,8 @@ const FLAG_SKINNED: u32 = 8;
 /// Four weights per vertex (`SKW4`): the vertex stage sums four joints.
 const FLAG_WEIGHTS4: u32 = 32;
 /// Shaded per pixel (the lit pipelines); bits 8..16 the gloss, 16..19 the
-/// light set, 19..27 the light mask; the linear tier's 27 receives the sun's
-/// map, 28..30 the set's two high bits.
+/// light set, 19..27 the light mask, 28..30 the set's two high bits; the linear
+/// tier's 27 receives the sun's map.
 const FLAG_LIT: u32 = 16;
 /// The vertex colors weigh the draw's surface layers and tint nothing
 /// ([`painted_instance`]).
@@ -145,7 +145,7 @@ const FLAG_PAINTED: u32 = 64;
 const FLAG_DECAL: u32 = 128;
 
 /// What a per-pixel lit draw adds to its instance: the light set it reads
-/// (`lights::LightSets::index`, 0..8, or the linear tier's `Slot::set`,
+/// (`lights::LightSets::index`, 0..29, or the linear tier's `Slot::set`,
 /// 0..20), the lights that reach it (one bit
 /// per local light) and its gloss (0..=255, `ModelParams::gloss`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

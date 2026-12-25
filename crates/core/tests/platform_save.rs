@@ -34,6 +34,8 @@ fn platform_defaults_report_no_services() {
     // A console never loses the keyboard it doesn't have (issue #199).
     assert!(p.focused());
     assert!(!p.has_touch_screen() && !p.is_mobile());
+    // It knows no more of the frame than its `dt` (issue #245).
+    assert_eq!(p.frame_seconds(0.1), 0.1);
     // Base hardware unless a backend detects an expanded tier (ADR 0020).
     assert_eq!(p.hw_tier(), trino_core::HwTier::Base);
     // A backend that doesn't say what it is (issue #62).

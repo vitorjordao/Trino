@@ -142,6 +142,34 @@ fn central(out: &mut Vec<u8>, e: &Entry) {
     out.extend_from_slice(e.name.as_bytes());
 }
 
+/// Every file's name and sizes from the central directory of a zip this module
+/// wrote.
+pub fn sizes(zip: &[u8]) -> Result<Vec<super::web::Row>, String> {
+    let bad = || "not a zip of ours".to_string();
+    let take = |at: usize, n: usize| zip.get(at..at + n).ok_or_else(bad);
+    let rd16 = |at| take(at, 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize);
+    let rd32 = |at| take(at, 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
+    let end = zip.len().checked_sub(22).ok_or_else(bad)?;
+    if rd32(end)? != 0x0605_4b50 {
+        return Err(bad());
+    }
+    let mut at = rd32(end + 16)?;
+    let mut out = Vec::new();
+    for _ in 0..rd16(end + 10)? {
+        if rd32(at)? != 0x0201_4b50 {
+            return Err(bad());
+        }
+        let name = rd16(at + 28)?;
+        out.push(super::web::Row {
+            path: String::from_utf8_lossy(take(at + 46, name)?).into_owned(),
+            bytes: rd32(at + 24)? as u64,
+            zipped: rd32(at + 20)? as u64,
+        });
+        at += 46 + name;
+    }
+    Ok(out)
+}
+
 /// The names, sizes and Unix modes in a zip this module wrote, with each
 /// file's bytes (tests read archives back with it).
 #[cfg(test)]

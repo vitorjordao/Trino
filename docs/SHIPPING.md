@@ -183,6 +183,30 @@ Keep the secrets in CI, never in the repository.
 
 `TRINO_WINDOWS_TIMESTAMP_URL` overrides the timestamp server.
 
+## Packaging the Web game
+
+```
+cargo xtask package web [--itch] [--out <dir>] [--json]
+```
+
+builds the project's Web host in release, with the version stamped, into a clean folder and
+writes `dist/<name>-<version>-web.zip`: `index.html` at the root, what itch.io and any
+static host take. The page is the project's own when `[web] template` names one
+([the recipe](COOKBOOK.md#give-the-web-build-its-own-page)).
+
+- **`wasm-opt`** (Binaryen) shrinks `trino.wasm` when the machine has it: `$TRINO_WASM_OPT`,
+  else the one on `PATH`. It is never installed, and a result that isn't smaller is not
+  used. The report says what happened.
+- **The sizes:** every file as it is and deflated, biggest first; `--json` has them in
+  `files`, with `zip_bytes`, `bytes` and `wasm_opt`. With `--json` (any `package` target)
+  stdout is the report alone; what the build and its tools say goes to stderr.
+- **`--itch`** prints the `butler push … <target>:html5 --userversion <version>` line for
+  `[itch] target`. It never runs it: uploading is yours to do. On the game's itch.io page
+  mark the `html5` upload as played in the browser.
+- **Try it before uploading:** unpack the zip and run
+  `cargo xtask test web --dir <folder> --project <project>`; the browsers then get the very
+  files a player does.
+
 ## Crash reports
 
 `trino-runner-pc` installs a panic hook. A panic writes

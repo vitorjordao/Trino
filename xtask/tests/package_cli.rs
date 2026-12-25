@@ -36,6 +36,9 @@ fn package_refuses_the_engine_and_bad_arguments() {
     assert!(text(&o).contains("packages a project"), "{}", text(&o));
     let o = xtask(&["package", "pc", "--target", "amiga"]);
     assert!(text(&o).contains("linux, windows or macos"), "{}", text(&o));
+    let o = xtask(&["package", "web", "--steam"]);
+    assert!(!o.status.success());
+    assert!(text(&o).contains("has no --steam"), "{}", text(&o));
     let o = xtask(&["package", "3ds"]);
     assert!(text(&o).contains("--cia"), "{}", text(&o));
 }

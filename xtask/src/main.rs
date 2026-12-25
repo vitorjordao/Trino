@@ -240,6 +240,10 @@ commands:
                        the version stamped, assets baked in, AppImage | zip
                        with icon + version info | .app/.dmg; SteamPipe and
                        butler layouts; signing when its secrets are set
+  package web [--itch] [--out <dir>] [--json]
+                       the browser game as a zip, index.html at its root:
+                       release build, wasm-opt when the machine has it, every
+                       file's size; prints butler's line, never runs it
   package 3ds --cia [--out <dir>] [--json]
                        the 3DS build as an installable .cia (makerom)
   deck check [--json]   the Steam Deck Verified checklist: controller, glyphs,
@@ -528,6 +532,7 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
+        ..web::BuildOptions::default()
     };
     let web_port: u16 = match web::take_value(&mut args, "--port") {
         Ok(Some(p)) => match p.parse() {
@@ -547,7 +552,21 @@ fn main() -> ExitCode {
         .ok()
         .flatten()
         .unwrap_or_default();
+    let web_dir = match (
+        args.first().map(String::as_str),
+        args.get(1).map(String::as_str),
+    ) {
+        (Some("test"), Some("web")) => match web::take_value(&mut args, "--dir") {
+            Ok(d) => d.map(std::path::PathBuf::from),
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::FAILURE;
+            }
+        },
+        _ => None,
+    };
     let web_test = web::TestOptions {
+        dir: web_dir,
         build: !no_build,
         bless,
         headed: web::take_flag(&mut args, "--headed"),

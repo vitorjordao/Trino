@@ -1,6 +1,6 @@
 ---
 name: shipping
-description: Ship a Trino game to players — achievements, stats, rich presence and cloud saves through `Platform` on every target (`assets/achievements.ron`, `cargo xtask services check|lock|list|export steam`), PC packages per OS (`cargo xtask package pc`: AppImage, zip with the .exe's icon and version, .app/.dmg, SteamPipe and butler layouts, signing), the Steam backend (`steam` feature), crash reports with consent, the version stamp (`build_info!`), `deck check`, and the 3DS `.cia`. Use for "achievements", "Steam", "itch.io", "package/release/distribute the game", "installer", "AppImage", "sign/notarize", "crash report", "version number", "Steam Deck", "Steam Cloud", ".cia".
+description: Ship a Trino game to players — achievements, stats, rich presence and cloud saves through `Platform` on every target (`assets/achievements.ron`, `cargo xtask services check|lock|list|export steam`), PC packages per OS (`cargo xtask package pc`: AppImage, zip with the .exe's icon and version, .app/.dmg, SteamPipe and butler layouts, signing; `package web`: a zip for itch.io), the Steam backend (`steam` feature), crash reports with consent, the version stamp (`build_info!`), `deck check`, and the 3DS `.cia`. Use for "achievements", "Steam", "itch.io", "package/release/distribute the game", "installer", "AppImage", "sign/notarize", "crash report", "version number", "Steam Deck", "Steam Cloud", ".cia".
 ---
 
 # shipping: from a project to players
@@ -45,8 +45,12 @@ cargo xtask package 3ds --cia [--selftest] --project <dir>
   `target/tools` (SHA-256 pinned). Without FUSE: `APPIMAGE_EXTRACT_AND_RUN=1`.
 - Windows and macOS packages build on their own OS (CI's `package` job). Local proof
   on Linux stops at the format writers' unit tests (`xtask/src/package/*.rs`).
-- `--json` prints one JSON document on stdout; every subprocess's stdout goes to stderr
-  there (mksquashfs's progress bar once broke the JSON).
+- `--json` prints one JSON document on stdout and nothing else: the command runs itself
+  again with its whole stdout on stderr and prints the report it left in a file
+  (`package::report_alone`), so a `println!` in a build step can't break it. It did twice
+  (mksquashfs's progress bar; "adding the wasm32 target", only on a machine without it).
+- Test what `package` does around the compiler in `xtask/tests/package_fake.rs`: a real
+  project with shell scripts as `cargo`, `rustup`, `wasm-bindgen` and `wasm-opt`, in seconds.
 
 ## Steam
 

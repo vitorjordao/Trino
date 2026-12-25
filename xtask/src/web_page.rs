@@ -364,6 +364,29 @@ mod tests {
     }
 
     #[test]
+    fn every_name_the_build_writes_is_reserved() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = project("files = \"files\"", "T", "d");
+        p.root = dir.path().into();
+        let (files, out) = (dir.path().join("files"), dir.path().join("out"));
+        std::fs::create_dir_all(&out).unwrap();
+        for name in [
+            "index.html",
+            "trino.js",
+            "trino.wasm",
+            "assets",
+            "basis",
+            "snippets",
+        ] {
+            std::fs::create_dir_all(files.join(name)).unwrap();
+            let e = copy_files(&p, &out).unwrap_err();
+            assert!(e.contains(&format!("the build's own {name}")), "{e}");
+            std::fs::remove_dir(files.join(name)).unwrap();
+        }
+        copy_files(&p, &out).unwrap();
+    }
+
+    #[test]
     fn hidden_names_stay_behind_and_are_named() {
         let dir = tempfile::tempdir().unwrap();
         let mut p = project("files = \"web/files\"", "T", "d");

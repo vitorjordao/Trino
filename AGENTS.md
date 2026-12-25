@@ -951,7 +951,8 @@ since #122.
   `{ phase, loaded, total, error }` (`download`, `prepare`, `ready`, `failed`), kept in
   `__trino.loading`; `platform-web/src/progress.rs` counts. New projects ship a page with a
   bar, a rotate prompt, fullscreen and texts per language. `test web` checks it
-  (`run.mjs --own-page`).
+  (`run.mjs --own-page`). `cargo xtask package web [--itch]` zips a clean release build
+  (`xtask/src/package/web.rs`), with `wasm-opt` only where the machine has it.
 - **Console hardware tiers (2026-10-18, ADR 0020, GitHub #54):** one ROM / `.3dsx`
   serves both variants of each console.
   - **Core:** `HwTier { Base, Expanded }`; `Caps::N64_EXPANDED` (8 MB) and
@@ -1937,6 +1938,8 @@ cargo xtask i18n stats | fonts [--platform n64] | list [--json]     # words per 
 cargo xtask services check|lock|list [--json]      # achievements: ids, stats, icons, strings, the shipped bit order
 cargo xtask services export steam [--out dir]      # Steamworks files: CSV, loc VDF, rich presence, Steam Input, icons
 cargo xtask package pc [--target os] [--steam] [--itch] [--smoke] [--json] --project <dir>   # a game as players get it
+cargo xtask package web [--itch] [--json] --project <dir>   # the browser game as a zip (index.html at its root) + every file's size; butler's line is printed, never run
+cargo xtask test web --dir <folder> --project <dir>   # the browser test on an unpacked package
 cargo xtask package config [set key=value ..]      # trino.toml's packaging keys, edited in place
 cargo xtask package 3ds --cia [--selftest]         # the installable 3DS title (+ its .cxi for Azahar)
 cargo xtask deck check [--json]                    # the Steam Deck Verified checklist
@@ -2387,7 +2390,9 @@ cargo test --workspace
   `--project`): a subcommand that needs one gets it handed back in `main.rs`
   (`package 3ds --cia --selftest` once built a non-test CIA).
 - **`--json` output must be JSON only:** route child processes' stdout to stderr
-  (`mksquashfs`'s progress bar broke `package pc --json`).
+  (`mksquashfs`'s progress bar broke `package pc --json`). The command's own messages
+  count too: `package web --json` was broken only where the wasm target had to be added
+  (CI). `package` runs the whole of itself with stdout on stderr (`report_alone`).
 - **A game that loads its save at boot changes every test that plays it.** castle64's
   save is off unless a playing host turns it on (`with_saves`/`set_saves`), and
   `reset()` turns it off; never enable a save in smoke, bot, replay, recording, perf or

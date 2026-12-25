@@ -396,6 +396,7 @@ impl<G: Game> Headless<G> {
         }
         platform.set_manual_clock(0);
         platform.pin_clock(cfg.unix_time);
+        platform.set_strict_groups(cfg.strict);
         // Nobody's browser opens from a test run: addresses are accepted
         // and logged (`PcPlatform::opened_urls`), nothing more.
         platform.set_url_opener(Some(Box::new(trino_platform_pc::url::NullOpener)));

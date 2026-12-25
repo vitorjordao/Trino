@@ -963,6 +963,10 @@ since #122.
   bar, a rotate prompt, fullscreen and texts per language. `test web` checks it
   (`run.mjs --own-page`). `cargo xtask package web [--itch]` zips a clean release build
   (`xtask/src/package/web.rs`), with `wasm-opt` only where the machine has it.
+  **Content profiles:** `[package.<name>] groups`, `features` and `package … --profile <name>`
+  ship `boot` and those groups (`asset-pipeline/src/profile.rs`, applied in `Manifest::load`);
+  `xtask/src/package/profile.rs` reads the packaged files back; a missing group is named, and
+  panics under `TRINO_STRICT=1` or `?strict`.
 - **Console hardware tiers (2026-10-18, ADR 0020, GitHub #54):** one ROM / `.3dsx`
   serves both variants of each console.
   - **Core:** `HwTier { Base, Expanded }`; `Caps::N64_EXPANDED` (8 MB) and
@@ -1949,6 +1953,7 @@ cargo xtask services check|lock|list [--json]      # achievements: ids, stats, i
 cargo xtask services export steam [--out dir]      # Steamworks files: CSV, loc VDF, rich presence, Steam Input, icons
 cargo xtask package pc [--target os] [--steam] [--itch] [--smoke] [--json] --project <dir>   # a game as players get it
 cargo xtask package web [--itch] [--json] --project <dir>   # the browser game as a zip (index.html at its root) + every file's size; butler's line is printed, never run
+cargo xtask package pc|web|3ds --cia --profile demo   # only boot and [package.demo]'s groups; reports what was left out
 cargo xtask test web --dir <folder> --project <dir>   # the browser test on an unpacked package
 cargo xtask package config [set key=value ..]      # trino.toml's packaging keys, edited in place
 cargo xtask package 3ds --cia [--selftest]         # the installable 3DS title (+ its .cxi for Azahar)
@@ -2086,6 +2091,9 @@ cargo test --workspace
 - **A compressed answer's `Content-Length` is no total for `fetch`** (ADR 0071): it counts the
   compressed bytes, the page reads the decoded ones. `Progress::new` drops it; a page divides by
   the sizes the build wrote (`{{WASM_BYTES}}`, `{{PACK_BYTES}}`).
+- **A content profile checks only what files say** (ADR 0071 §5): a name in game code isn't
+  seen, and a cut group stays `Failed`, so code that waits for `Ready` waits forever. A new file
+  kind that names assets joins `Profile::check_needs`.
 - **A page's event sent before `ready` reaches nobody** (ADR 0071): the starter page's `blur` under
   "turn your device" was lost, and the game played behind it. Send state again on `ready` and
   after whatever gives the focus back (a tab's return, `canvas.focus()`).

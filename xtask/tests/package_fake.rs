@@ -22,6 +22,21 @@ bin = "g"
 template = "page.html"
 "#;
 
+/// Two groups; the profile `demo` takes the first.
+const TWO_GROUPS: &str = r#"version = 1
+[groups.level1]
+[groups.level2]
+[sprites.logo]
+file = "logo.png"
+[sprites.early]
+file = "early.png"
+groups = ["level1"]
+[sprites.late]
+file = "late.png"
+groups = ["level2"]
+"#;
+const PROFILE: &str = "[package.demo]\ngroups = [\"level1\"]\nfeatures = [\"demo\"]\n";
+
 const MANIFEST: &str = "version = 1\n[sprites.logo]\nfile = \"logo.png\"\n";
 
 struct Fake {
@@ -89,6 +104,16 @@ head -c 4000 "$last" > "$out""#,
         f
     }
 
+    /// [`TWO_GROUPS`], and `more` at the end of the manifest.
+    fn two_groups(more: &str) -> Fake {
+        let f = Fake::new();
+        f.write("trino.toml", format!("{TOML}{PROFILE}"));
+        f.write("assets/manifest.toml", format!("{TWO_GROUPS}{more}"));
+        f.png("early");
+        f.png("late");
+        f
+    }
+
     fn path(&self, rel: &str) -> PathBuf {
         self.dir.path().join(rel)
     }
@@ -133,6 +158,12 @@ head -c 4000 "$last" > "$out""#,
             .env_remove("TRINO_PROJECT")
             .output()
             .expect("spawn xtask")
+    }
+}
+
+impl Fake {
+    fn cargo_log(&self) -> String {
+        std::fs::read_to_string(self.path("target/cargo.log")).unwrap_or_default()
     }
 }
 
@@ -218,4 +249,109 @@ fn nothing_of_an_older_build_is_in_the_package() {
         path == "old.txt" || path.contains("gone")
     });
     assert_eq!(old, None);
+}
+
+/// The error of a `--profile demo` package, which must not have built.
+fn refused(f: &Fake, target: &str, stray: &str) -> String {
+    let o = f.package(&[target, "--profile", "demo", "--json"], stray);
+    let r = json(&o);
+    assert!(!o.status.success(), "{target} was packaged: {r:#}");
+    let zips = std::fs::read_dir(f.path("dist")).into_iter().flatten();
+    assert_eq!(zips.count(), 0, "{target}: refused, and left a package");
+    r["error"].as_str().unwrap().to_string()
+}
+
+#[test]
+fn a_profile_missing_what_stays_is_refused() {
+    let f = Fake::two_groups("");
+    f.write(
+        "ui/title.ui.ron",
+        "(version: 1, name: \"title\", root: (kind: Stack(), children: [\
+         (kind: Image(sprite: \"sprites/late\"))]))",
+    );
+    for target in ["web", "pc"] {
+        let e = refused(&f, target, "");
+        assert!(
+            e.contains("`demo`") && e.contains("`ui/title`") && e.contains("`sprites/late`"),
+            "{target}: {e}"
+        );
+    }
+
+    // A scene that stays loads a group that goes.
+    let f = Fake::two_groups("[scenes.hall]\nfile = \"scenes/hall.scene.ron\"\n");
+    f.write(
+        "scenes/hall.scene.ron",
+        "(version: 6, name: \"hall\", requires: [\"boot\", \"level2\"], entities: [])",
+    );
+    for target in ["web", "pc"] {
+        let e = refused(&f, target, "");
+        assert!(
+            e.contains("`scenes/hall`") && e.contains("`level2`"),
+            "{target}: {e}"
+        );
+    }
+    assert!(!f.cargo_log().contains("build"), "{}", f.cargo_log());
+}
+
+/// The packaged files are read back whatever the bake did: here the stand-in
+/// tools drop a left-out sprite among them.
+#[test]
+fn a_stray_left_out_asset_in_the_package_is_refused() {
+    let f = Fake::two_groups("");
+    let stray = format!("{:08x}.sprite", trino_core::asset_id("sprites/late"));
+    for target in ["web", "pc"] {
+        let e = refused(&f, target, &stray);
+        assert!(
+            e.contains("`demo`") && e.contains("holds `sprites/late`"),
+            "{target}: {e}"
+        );
+    }
+}
+
+/// The value of `--features` in the one compile of `log`.
+fn built_with(log: &str) -> Vec<&str> {
+    let build = log
+        .lines()
+        .find(|l| l.starts_with("build") || l.starts_with("rustc"))
+        .expect(log);
+    let mut args = build.split(' ').skip_while(|a| *a != "--features");
+    args.nth(1).unwrap_or_default().split(',').collect()
+}
+
+#[test]
+fn a_profile_cuts_its_groups_and_builds_with_its_features() {
+    let f = Fake::two_groups("");
+    let cut = |dir: &Path| {
+        let mut files = Vec::new();
+        names(dir, &mut files);
+        let has = |g: &str| files.iter().any(|n| n.ends_with(&format!("{g}.tbnd")));
+        assert!(has("level1") && !has("level2"), "{files:?}");
+    };
+    let o = f.package(&["web", "--profile", "demo", "--json"], "");
+    let r = json(&o);
+    assert!(o.status.success(), "{r:#}");
+    let left = &r["profile"]["left_out"];
+    assert_eq!(left["groups"], serde_json::json!(["level2"]), "{r:#}");
+    assert_eq!(left["assets"], serde_json::json!(["sprites/late"]));
+    let log = f.cargo_log();
+    assert!(built_with(&log).contains(&"g-web/demo"), "{log}");
+    cut(Path::new(r["folder"].as_str().unwrap()));
+
+    // Up to the check of the packaged files: an AppImage needs mksquashfs
+    // and a download.
+    let f = Fake::two_groups("");
+    let stray = format!("{:08x}.sprite", trino_core::asset_id("sprites/late"));
+    refused(&f, "pc", &stray);
+    let log = f.cargo_log();
+    assert!(built_with(&log).contains(&"demo"), "{log}");
+    cut(&f.path("target/package/linux/game"));
+}
+
+fn names(dir: &Path, out: &mut Vec<String>) {
+    for f in std::fs::read_dir(dir).unwrap().flatten() {
+        match f.path().is_dir() {
+            true => names(&f.path(), out),
+            false => out.push(f.file_name().to_string_lossy().into_owned()),
+        }
+    }
 }

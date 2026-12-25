@@ -246,6 +246,9 @@ commands:
                        file's size; prints butler's line, never runs it
   package 3ds --cia [--out <dir>] [--json]
                        the 3DS build as an installable .cia (makerom)
+  package pc|web|3ds --cia --profile <name>
+                       only boot and the asset groups of trino.toml's
+                       [package.<name>] (a demo); says what it left out
   deck check [--json]   the Steam Deck Verified checklist: controller, glyphs,
                        Steam Input, text >= 9 px at 1280x800, resolution,
                        default settings, launcher, suspend

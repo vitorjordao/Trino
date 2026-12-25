@@ -29,6 +29,7 @@
 //! builds on Linux where `x86_64-w64-mingw32-gcc` is installed.
 
 pub mod icon;
+pub mod profile;
 mod web;
 pub mod winres;
 pub mod zip;
@@ -42,9 +43,10 @@ use crate::project::Project;
 
 const USAGE: &str = "xtask: usage:\n  \
     cargo xtask package pc [--target linux|windows|macos] [--steam] [--itch] [--out <dir>] \
-    [--smoke] [--json]\n  \
-    cargo xtask package web [--itch] [--out <dir>] [--json]\n  \
-    cargo xtask package 3ds --cia [--selftest | --no-build] [--out <dir>] [--json]\n  \
+    [--smoke] [--profile <name>] [--json]\n  \
+    cargo xtask package web [--itch] [--out <dir>] [--profile <name>] [--json]\n  \
+    cargo xtask package 3ds --cia [--selftest | --no-build] [--out <dir>] \
+    [--profile <name>] [--json]\n  \
     cargo xtask package config [--json]\n  \
     cargo xtask package config set <key>=<value>.. (pc.icon, pc.identifier, steam.app_id, ..)";
 
@@ -123,6 +125,8 @@ pub struct Plan {
     pub features: Vec<String>,
     pub out: PathBuf,
     pub steam: bool,
+    /// `-<profile>` in the artifacts' names (`--profile`).
+    pub suffix: String,
     pub arch: &'static str,
 }
 
@@ -130,8 +134,9 @@ impl Plan {
     /// `<name>-<version>-<os>-<arch>`.
     pub fn stem(&self) -> String {
         format!(
-            "{}-{}-{}-{}",
+            "{}{}-{}-{}-{}",
             self.name,
+            self.suffix,
             self.version,
             self.os.key(),
             self.arch
@@ -209,6 +214,17 @@ pub fn run(project: &Project, args: &[&str]) -> ExitCode {
         let cia = crate::web::take_flag(&mut args, "--cia");
         let selftest = crate::web::take_flag(&mut args, "--selftest");
         let no_build = crate::web::take_flag(&mut args, "--no-build");
+        let mut with_profile = project.clone();
+        if let Some(name) = crate::web::take_value(&mut args, "--profile")? {
+            if no_build {
+                return Err("--profile picks what is baked: it can't go with --no-build".into());
+            }
+            if !matches!(args.first().map(String::as_str), Some("pc" | "web" | "3ds")) {
+                return Err("--profile goes with package pc, web or 3ds --cia".into());
+            }
+            with_profile.active = Some(profile::activate(project, &name, json)?);
+        }
+        let project = &with_profile;
         let rest: Vec<&str> = args.iter().map(String::as_str).collect();
         match rest.as_slice() {
             ["pc"] => {
@@ -548,7 +564,9 @@ fn pc(
         }
         features.push("steam".into());
     }
+    features.extend(project.active.iter().flat_map(|a| a.features.clone()));
     let plan = Plan {
+        suffix: project.profile_suffix(),
         os,
         arch: arch_of(triple.as_deref()),
         triple,
@@ -609,6 +627,7 @@ fn pc(
         &game_dir.join(assets_rel),
     )
     .map_err(|e| format!("asset bake: {e}"))?;
+    project.audit(&game_dir.join(assets_rel))?;
     write(
         &game_dir.join("trino-package.txt"),
         marker(project, &plan, assets_rel),
@@ -682,6 +701,7 @@ fn pc(
         "artifacts": artifacts,
         "folder": content,
         "signed": signed,
+        "profile": project.active.as_ref().map(|a| a.json()),
         "smoke": smoke_line,
         "extra": extra,
     }))

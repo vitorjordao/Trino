@@ -63,6 +63,22 @@ tap or a choice only the project can make, and Safari lacks the lock. The starte
 - `butler push` is printed only. An upload is public, and is a person's decision.
 - `test web --dir` tests an unpacked zip, so CI proves the files players get.
 
+### 5. A content profile is a list of groups, applied where the manifest is read
+
+- `[package.<name>] groups` cuts the manifest in `Manifest::load`, once per process
+  (`trino_asset_pipeline::profile::select`). The PC's bake, the Web's pack and the 3DS's
+  RomFS then need no code of their own, and nothing outside `package --profile` selects one.
+- The cut also drops the other groups from an asset that several share, or its bundle would
+  bring a left-out group back.
+- `package/left_out` (a blob in the PC's and the Web's boot assets, only with a profile) names
+  what is missing, because a group reaches the engine as a hash. The consoles don't get it:
+  their code and data are unchanged.
+- What stays and needs something that goes is refused before the build, from the project's
+  files: assets, `ui/` screens, languages, scenes, achievements (`Profile::check_needs`; the
+  table is in `docs/SHIPPING.md`). Names in the game's code can't be seen, and that page says so.
+- The check afterwards reads the packaged bytes, not the manifest, so a mistake in the cut is
+  found.
+
 ## Alternatives
 
 - **A progress bar in the engine's page, with colors in `trino.toml`:** every project

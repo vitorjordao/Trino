@@ -444,8 +444,8 @@ jobs:
         run: |
           have=$(cat /opt/trino-images/contexts.sha256 || true)
           want=$(cd docker && find n64 ares -type f -exec sha256sum {} + | LC_ALL=C sort -k2 | sha256sum | cut -d' ' -f1)
-          if [ "$have" != "$want" ]; then
-            echo "docker/ differs from the runner's images: rebuilding"
+          if [ "$have" != "$want" ] || ! docker image inspect trino-n64 trino-ares > /dev/null; then
+            echo "no images built from this docker/: rebuilding"
             docker image rm -f trino-n64 trino-ares || true
             cargo xtask emulators setup ares
           fi

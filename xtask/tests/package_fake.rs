@@ -15,6 +15,9 @@ const TOML: &str = r#"
 name = "g"
 title = "G"
 platforms = ["pc", "web", "3ds"]
+[3ds]
+package = "g-3ds"
+bin = "g"
 [web]
 template = "page.html"
 "#;

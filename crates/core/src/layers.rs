@@ -66,7 +66,8 @@ use crate::math::Vec2;
 pub const MAX_LAYERS: usize = 3;
 
 /// A draw's surface layers ([`crate::ModelParams::layers`]): a set the
-/// renderer interned ([`crate::Renderer::surface_layers`]), or
+/// renderer interned ([`crate::Renderer::surface_layers`]), a stylized liquid
+/// it interned ([`crate::Renderer::liquid`], ADR 0073), or
 /// [`LayersId::NONE`]. Valid for the renderer that handed it out, as long
 /// as it lives (a renderer never forgets a set): asking every frame is
 /// cheap, and keeping it is fine.
@@ -76,6 +77,30 @@ pub struct LayersId(pub u16);
 impl LayersId {
     /// No layers: the draw shows its texture alone.
     pub const NONE: LayersId = LayersId(0);
+
+    /// The bit that tells a liquid's id from a set of layers'.
+    const LIQUID: u16 = 0x8000;
+
+    /// How many sets of layers, and how many liquids, a renderer can name.
+    pub const MAX: usize = 0x7FFF;
+
+    /// The id of the liquid in place `i` of a renderer's table
+    /// ([`NONE`](Self::NONE) from [`MAX`](Self::MAX) on).
+    pub const fn of_liquid(i: usize) -> LayersId {
+        if i >= Self::MAX {
+            return Self::NONE;
+        }
+        LayersId(Self::LIQUID | i as u16)
+    }
+
+    /// The place [`of_liquid`](Self::of_liquid) took; `None` for layers.
+    pub const fn liquid(self) -> Option<usize> {
+        if self.0 & Self::LIQUID == 0 {
+            None
+        } else {
+            Some((self.0 & !Self::LIQUID) as usize)
+        }
+    }
 
     /// This is [`LayersId::NONE`].
     pub const fn is_none(self) -> bool {

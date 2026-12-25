@@ -61,6 +61,9 @@ fn provided_renderer_methods_are_harmless_defaults() {
     // A target without surface layers hands out none: the draw is the base.
     let layers = trino_core::SurfaceLayers::new(trino_core::SpriteId(1), 8.0);
     assert_eq!(dyn_r.surface_layers(&layers), trino_core::LayersId::NONE);
+    // Nor liquids: the draw is in the mean color.
+    let liquid = trino_core::Liquid::DEFAULT;
+    assert_eq!(dyn_r.liquid(&liquid), trino_core::LayersId::NONE);
     dyn_r.set_ambient_occlusion(Some(&trino_core::AmbientOcclusion::DEFAULT));
     dyn_r.set_ambient_occlusion(None);
     dyn_r.set_post(Some(&trino_core::PostSettings::FILMIC));

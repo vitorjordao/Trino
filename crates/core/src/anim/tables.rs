@@ -124,6 +124,11 @@ pub trait GraphSource {
     fn clip_looping(&self, i: usize) -> bool {
         self.clip(i).looping
     }
+    /// Whether clip `i` carries root motion: what playback asks before it
+    /// leaves its hot code for the track.
+    fn clip_moves_root(&self, i: usize) -> bool {
+        self.clip(i).root.is_some()
+    }
     /// Point `p` of a 1D (or clip) state: (value, clip index).
     fn point(&self, s: &GraphState, p: usize) -> (f32, usize);
     /// Point `p` of a 2D state: (x, y, clip index).
@@ -216,6 +221,7 @@ impl GraphSource for AnimGraph<'_> {
     fn states_of(&self, l: usize) -> (usize, usize) {
         AnimGraph::states_of(self, l)
     }
+    #[cfg_attr(target_os = "none", inline(never))]
     fn transitions_of(&self, l: usize) -> (usize, usize) {
         AnimGraph::transitions_of(self, l)
     }
@@ -231,6 +237,9 @@ impl GraphSource for AnimGraph<'_> {
     fn clip_looping(&self, i: usize) -> bool {
         AnimGraph::clip_looping(self, i)
     }
+    fn clip_moves_root(&self, i: usize) -> bool {
+        AnimGraph::clip_moves_root(self, i)
+    }
     fn point(&self, s: &GraphState, p: usize) -> (f32, usize) {
         AnimGraph::point(self, s, p)
     }
@@ -240,6 +249,7 @@ impl GraphSource for AnimGraph<'_> {
     fn triangle(&self, s: &GraphState, t: usize) -> [usize; 3] {
         AnimGraph::triangle(self, s, t)
     }
+    #[cfg_attr(target_os = "none", inline(never))]
     fn edge(&self, t: usize) -> Edge {
         let (from, to, blend, cond) = AnimGraph::transition(self, t);
         Edge {
@@ -252,6 +262,7 @@ impl GraphSource for AnimGraph<'_> {
             cond: cond as u16,
         }
     }
+    #[cfg_attr(target_os = "none", inline(never))]
     fn holds(
         &self,
         t: usize,
@@ -294,6 +305,8 @@ impl GraphTables<'_> {
     /// Whether node `i` holds (the blob's evaluation, with `And`/`Or`
     /// skipping what can't change the result or the triggers consumed).
     /// Leaves under an `And`/`Or` are read in its loop, not by a call.
+    #[cfg_attr(target_os = "none", unsafe(link_section = ".text.trino_hot.eval"))]
+    #[inline(never)]
     fn eval(&self, i: usize, ctx: &Ctx, used: &mut u16) -> bool {
         let Some(n) = self.conds.get(i) else {
             return false;
@@ -455,6 +468,9 @@ impl GraphSource for GraphTables<'_> {
     fn clip_looping(&self, i: usize) -> bool {
         self.clips[i].looping
     }
+    fn clip_moves_root(&self, i: usize) -> bool {
+        self.clips[i].root.frames() > 0
+    }
     fn point(&self, s: &GraphState, p: usize) -> (f32, usize) {
         let x = self.points[s.points_at + p];
         (x.x, x.clip as usize)
@@ -469,6 +485,7 @@ impl GraphSource for GraphTables<'_> {
     fn edge(&self, t: usize) -> Edge {
         self.edges[t]
     }
+    #[inline]
     fn holds(
         &self,
         t: usize,
@@ -817,6 +834,9 @@ impl GraphSource for GraphRef<'_> {
     #[inline]
     fn clip_looping(&self, i: usize) -> bool {
         either!(self, g => GraphSource::clip_looping(*g, i))
+    }
+    fn clip_moves_root(&self, i: usize) -> bool {
+        either!(self, g => GraphSource::clip_moves_root(*g, i))
     }
     #[inline]
     fn point(&self, s: &GraphState, p: usize) -> (f32, usize) {

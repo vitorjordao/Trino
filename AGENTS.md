@@ -5,7 +5,7 @@ single codebase, with a visual editor, console-simulation modes, live reload and
 testing. This file is the canonical entry point for **any** AI agent (Claude Code, Codex,
 Gemini CLI, Cursor, Copilot, …) and a good one for humans.
 
-What to build next (ranked): `docs/BACKLOG.md`. Guides by topic (architecture, assets,
+What to build next (ranked): `docs/BACKLOG.md`. What a game must change on an update: `CHANGELOG.md`. Guides by topic (architecture, assets,
 platforms, hardware): `docs/README.md`. Historical plans the engine was first built from,
 2D-first and since outgrown: `PLANO_EXECUCAO_TRINO.md` (phases and acceptance criteria) and
 `PLANO_ENGINE_TRINO.md` (original rationale), both in Portuguese.
@@ -591,6 +591,16 @@ since #122.
   the PC's console profiles (counted in `FrameStats::dynamic_rejected`). Tests:
   `crates/core/tests/dynamic_mesh.rs`, `crates/platform-pc/tests/dynamic_mesh.rs`
   (byte for byte the baked model's frame on both paths), the `dynamic mesh` step.
+- **Poses from code (2026-12-25, ADR 0078, issue #179 item 2):** `params.anim =
+  r.push_joint_pose(model, &joints, bounds)` draws a skinned model in the pose the game gives,
+  one model-space matrix per joint (what `pose_joints` returns; the engine applies the inverse
+  bind), in any draw of that model. PC native and Web; `None` on the consoles, the PC's console
+  profiles and bad data (count, NaN, no skeleton). Cleared at `begin_frame`:
+  an answer kept, or put on another model, draws the rest pose and warns once per model (its
+  frame's mark is in `AnimRef::over`'s clip). A body mirrored whole by its
+  joints draws right; one mirrored limb alone needs `double_sided` (ADR 0081 §2).
+  `bounds` is a model-space box, else worked out from the joints. `renderer/joints.rs`; the slot is
+  `AnimRef::pose` from `AnimRef::JOINTS` up. Tests: `crates/platform-pc/tests/joint_poses.rs`.
 - **Gameplay state and entities (2026-12-08, ADR 0049, `docs/ENTITIES.md`, skill
   `gameplay-state`):** no dynamic ECS, by decision. A game's state is plain data it owns:
   one struct with fixed arrays, `EntityStore<N>` for scene objects, columns by hand for
@@ -949,6 +959,28 @@ since #122.
   Tests: `crates/core/tests/liquid.rs`, `crates/scene/tests/liquid.rs`,
   `crates/platform-pc/tests/liquid.rs` (a ray per pixel against the core), the self-test's `liquid`
   step (the browsers too).
+- **Any scale and any mirror (2026-12-25, ADR 0081, issue #222 items 2 and 3):** on the PC native
+  profile and the Web (`Caps::any_scale`) a draw under a matrix that stretches, shears or mirrors is
+  the picture of the mesh baked that way: models, instances, dynamic meshes, skins, both T&L paths.
+  `Mat34::transform_normal` is the reference; `Mesh::skewed_by` decides who needs it (a box
+  stretched along its axes doesn't, and keeps its bytes). `renderer/affine.rs`: the GPU path flags
+  the copy in the detail scale's empty mantissa (`FLAG_SKEWED`, `FLAG_MIRRORED`) and draws a mirrored
+  one through one shared index buffer; the CPU path places the mesh in the world first, so the
+  core's T&L is untouched. The consoles and their profiles keep the old picture: bake the mesh at
+  its size there. Tests: `crates/platform-pc/tests/any_scale.rs`, the self-test's `any scale` step
+  (the browsers too).
+- **Blending and its order (2026-12-25, ADR 0082, issues #266 and #222 items 6 and 7):** PC native
+  and Web (`Caps::draw_order`); the consoles and their profiles ignore the first two.
+  - `DrawFlags::BLEND`: translucent at full alpha too (depth tested, not written, sorted). A
+    material's mark: `SubmeshSurface` carries it.
+  - `ModelParams::with_order(-8..=7)`: before the distance among one batch's translucent and additive
+    draws, on both T&L paths and in `merge_back_to_front`. It is the high nibble of `flags`
+    (`ModelParams` stays 144 bytes): read it with `order()`, never compare `flags` whole. Any 2D
+    draw, any `set_camera` (the same one too) and a `set_linear_blend` that changes `scene` end the
+    batch.
+  - `Renderer::set_dynamic_mesh_limit` (256 unless asked, up to 16,384) and `dropped_meshes`: which
+    `draw_mesh` calls drew nothing, and why.
+  - Tests: `crates/platform-pc/tests/draw_order.rs`, the self-test's `draw order` step.
 - **Filter per sprite (2026-12-24, ADR 0070, issue #249):** `SpriteParams::filter`
   (`TexFilter`; `Default` and `Point` = the nearest texel, as always). `Bilinear` is held half a
   texel inside `region` in `fs_sprite` (`sprite_uv`), so an atlas neighbor never shows; level 0
@@ -1180,7 +1212,7 @@ since #122.
     priority, `draw`, `CaptionPlace::SecondScreen` on the 3DS), `CameraFx`, `ScreenFlash`
     (≤ 3 flashes/s under the guard), `FlashMonitor` (PC strict mode warns on raw
     strobes), `HoldToggle`.
-  - **Outlines:** `access::Outline`/`draw_outlined` ring key 3D objects in high contrast
+  - **Outlines:** `access::Outline`/`draw_outlined` (`Outline::draw_posed`: with a pose) ring key 3D objects in high contrast
     with a second unlit draw just behind them (no backend code; castle64's player and
     boars, Solid Eleven's ball).
   - **Tools:** `cargo xtask access check|shot --json` (every screen at 200 % on each
@@ -2173,6 +2205,20 @@ cargo test --workspace
   after it and undid its `blur`. A made-up `visibilitychange` needs `bubbles: true`, like the real one.
 - **WGSL: parenthesize a shift beside `|` or `&`, a mask beside `!=`, and `&&` beside `||`.**
   naga accepts the mix, Chrome's WebGPU rejects the module (`crates/render-wgpu/tests/wgsl_grammar.rs`).
+- **Rewind a mirrored draw's triangles by hand only under `!caps.any_scale`** (ADR 0081): the PC and
+  the Web do it now, and twice is inside out again; the N64, the 3DS and their profiles still need
+  it. Vertices mirrored by the game itself, under a plain matrix, need it everywhere.
+- **A tolerance over the longest axis is no tolerance for a long box** (ADR 0081 §1), and a bounding
+  sphere under a leaning matrix grows by `max_stretch`, not `max_scale`: compare each pair of axes by
+  its own lengths, and test with a 40 x 0.5 x 40 slab, not only a ball.
+- **A new draw path that reads a mesh's normals or its winding asks `affine::Shape`** (ADR 0081), or
+  a mirrored model comes out inside out on that path alone. Compare it with the mesh baked under
+  the matrix (`any_scale.rs`), never with the other path: both once had the same fault.
+- **A fact the draw is decided by belongs in `MeshLayout::without_vertices` too** (ADR 0042 §5): a
+  dynamic mesh on the GPU path has no vertices to ask. `axis_normals` was left `false` there, and a
+  stretched dynamic box took other sums than the same box baked.
+- **`DrawFlags` holds an order beside its yes-or-no bits** (ADR 0082): the byte is full. `with` ORs
+  both, so two orders mix into a third; a new mark needs another home, not a ninth bit.
 - **A ribbon is built in the space it is drawn in.** `Alignment::View { eye }` takes the
   eye in the mesh's own space: build in world space and draw with `Mat34::IDENTITY`, or
   bring the eye into the model's space. A corner sharper than `miter_limit` folds its quad
@@ -2406,6 +2452,9 @@ cargo test --workspace
 - **A mesh laid out by `MeshLayout::without_vertices` has none to read** (ADR 0042 §5). A new
   reader of a draw's vertices on the CPU (a shadow, a decal, a pick) must take them from the
   `DynamicMesh` inside `draw_mesh`, or have the blob written there first; it panics otherwise.
+- **A place that builds a mesh to pose attaches both tables** (ADR 0078): `with_poses` +
+  `with_pose_cache`, then `self.joint_poses.pose(mesh, model, anim)` (after `with_submesh`), or
+  that path draws the bind pose of a model posed from code.
 - **A host request kept in one `Option` slot loses the second request of a frame.** The
   PC's input requests were one slot, so `rebind_key` then `reset_bindings` in the same
   update kept only the reset (ADR 0045). Requests a game can make several of per frame

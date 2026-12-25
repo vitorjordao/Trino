@@ -68,6 +68,19 @@ front of it, and `world_to_screen_visible` for on-picture only. [ADR 0059](adr/0
 side by side with ImageMagick. The real console frames, from ares and Azahar, are in the
 [README](../README.md#one-scene-three-machines).*
 
+A draw takes any matrix. One that stretches unevenly, shears or mirrors is lit and culled as
+the mesh baked that way on the PC and the Web (`Caps::any_scale`,
+[ADR 0081](adr/0081-any-scale-and-mirror.md)). The N64 and the 3DS light a stretched curve by
+the matrix and show a mirrored model's inside: bake those at their size. A game that rewound
+mirrored triangles by hand keeps that for the consoles alone ([CHANGELOG](../CHANGELOG.md)).
+
+Translucent draws sort by distance. On the PC and the Web a game can say otherwise
+(`Caps::draw_order`, [ADR 0082](adr/0082-blend-and-order.md)): `ModelParams::with_order` puts a
+draw under or over the others of its batch (a 2D draw, any `set_camera` and a `set_linear_blend`
+that changes the scene end one), and `DrawFlags::BLEND` makes one blend at full alpha.
+`set_dynamic_mesh_limit` raises the 256 `draw_mesh` calls a frame, and `dropped_meshes` says
+which ones drew nothing.
+
 Read more: [ARCHITECTURE.md](ARCHITECTURE.md#rendering), ADRs
 [0003](adr/0003-software-tnl-3d.md) (software T&L), [0007](adr/0007-n64-rsp-tnl.md) and
 [0018](adr/0018-n64-rsp-coverage-and-water.md) (N64 RSP),
@@ -131,9 +144,15 @@ with joint masks, clip events and root motion, and returns an `AnimRef` every ba
 already draws.
 
 **You touch:** `ModelParams::anim` (`AnimRef`), `trino_core::anim::{AnimGraphInstance,
-GraphBlob, GraphTables, GraphInstance}`, `Renderer::push_pose`; manifest keys `events`,
+GraphBlob, GraphTables, GraphInstance}`, `Renderer::{push_pose, push_joint_pose}`; manifest keys `events`,
 `root_motion`, `anim_compression`, `ik`, `joint_bounds`; `Renderer::marker_world`,
 `joint_world`, `joint_bounds`; `cargo xtask model inspect`, `anim check|simulate`.
+
+**A pose from code.** On the PC and the Web a game that has its own animator gives the
+joints' matrices and the renderer does the rest:
+`params.anim = renderer.push_joint_pose(model, &joints, None)`, once a frame, for any draw of
+that model. The model needs a skeleton, not clips.
+[ADR 0078](adr/0078-joint-poses.md).
 
 **Markers and joint boxes.** A glTF empty (a hand socket, a hinge, a pin) bakes as a named
 marker on the joint it follows, so a thrown object starts at the hand:

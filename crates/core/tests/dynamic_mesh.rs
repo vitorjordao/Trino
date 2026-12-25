@@ -366,8 +366,11 @@ fn the_caps_name_the_targets_that_draw_them() {
 fn a_layout_without_vertices_decides_like_the_blob() {
     use trino_core::MeshLayout;
     use trino_core::render3d::{pc_gpu_mesh_check, pc_sort_depth, pc_translucent};
-    let n = Vec3::new(0.0, 1.0, 0.0);
-    for alpha in [255, 254] {
+    let mut tall = Mat34::IDENTITY;
+    tall.m[1][1] = 3.0;
+    let up = Vec3::new(0.0, 1.0, 0.0);
+    // (A box's normals stay right under a stretch, a slope's don't.)
+    for (alpha, n) in [(255, up), (254, up), (255, Vec3::new(0.0, 0.8, 0.6))] {
         let v = [
             DynVertex::new(Vec3::new(1.0, 2.0, 3.0), n, Color::WHITE),
             DynVertex::new(Vec3::new(-1.0, 0.5, 3.0), n, Color::WHITE),
@@ -389,6 +392,8 @@ fn a_layout_without_vertices_decides_like_the_blob() {
                 (counts, looks, m.bounds(), depth, pc_translucent(m, &p))
             };
             assert_eq!(facts(&bare), facts(&baked));
+            assert_eq!(bare.skewed_by(&tall), baked.skewed_by(&tall));
+            assert_eq!(baked.skewed_by(&tall), n != up);
             assert_eq!(pc_gpu_mesh_check(&bare), pc_gpu_mesh_check(&baked));
         }
     }

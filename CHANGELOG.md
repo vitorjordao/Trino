@@ -1,9 +1,39 @@
 # Changelog
 
-What changes for a project that updates the engine: behavior that is different without a change on
-the project's side, and how to keep the old one. The notes of each release are in `docs/releases/`.
+What a game has to change when it moves to a newer engine, what behaves differently without a change
+on the project's side (and how to keep the old one), and what it gains. Newest first. The decisions
+behind each entry are in [docs/adr](docs/adr/), the notes of each release in `docs/releases/`.
 
 ## Unreleased
+
+### Has to change
+
+- **Mirrored models: triangles inside out, winding, negative scale** (PC and Web,
+  [ADR 0081](docs/adr/0081-any-scale-and-mirror.md)). A draw whose matrix has a negative
+  determinant (a scale negative on one axis, or on all three) is now rewound by the engine where
+  `Caps::any_scale` is true: the PC's native profile and the Web. A game that reversed the
+  triangles itself is wound twice there, and shows its inside. On the N64, the 3DS and the PC's
+  console profiles nothing changed: there the game **still** has to do it.
+
+  Look in the game's code for:
+  - two indices swapped (`swap(1, 2)`, `[a, c, b]`) when a determinant or a scale is negative;
+  - a second, reversed copy of a mesh picked for the mirrored side;
+  - `double_sided: true` set only to hide the fault.
+
+  One condition keeps one code for every target:
+
+  ```rust
+  // `m` mirrors, and this target draws it as it is wound.
+  let by_hand = m.mirrors() && !r.caps().any_scale;
+  let model = if by_hand { DOOR_REVERSED } else { DOOR };
+  r.draw_model_matrix(model, &m, Material::VertexLit, &params);
+  ```
+
+  Vertices the game mirrors itself and draws with a plain matrix are not affected: keep reversing
+  those everywhere.
+- **`trino_render_wgpu`'s `MAX_DYNAMIC_DRAWS` is gone.** The limit is a setting now:
+  `Renderer::set_dynamic_mesh_limit`, 256 unless asked
+  (`trino_core::dynamic_mesh::DEFAULT_MESHES_PER_FRAME`).
 
 ### Changed
 
@@ -28,3 +58,13 @@ the project's side, and how to keep the old one. The notes of each release are i
 - **With captions on, the music controls reach the backend** (ADR 0075 §4): a crossfade fades and
   `pause_music` pauses. Before, `Captions::wrap` cut the first and ignored the second. The N64 keeps
   the old way.
+
+### New
+
+- Draws under a matrix that stretches unevenly or shears are lit as the mesh baked that way, on the
+  PC and the Web ([ADR 0081](docs/adr/0081-any-scale-and-mirror.md)).
+- `DrawFlags::BLEND`, `ModelParams::with_order`, `Renderer::set_dynamic_mesh_limit` and
+  `dropped_meshes` ([ADR 0082](docs/adr/0082-blend-and-order.md)). An order holds inside one batch;
+  the ADR lists what ends one.
+- Poses given as joint matrices, `Renderer::push_joint_pose`
+  ([ADR 0078](docs/adr/0078-joint-poses.md)).

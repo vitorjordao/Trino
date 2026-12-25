@@ -230,6 +230,9 @@ shipping a 3D game first**, then by cost:
   blob that lives until the batch is drawn (the RSP and the 3DS GPU path read meshes after
   the call), a vertex cap per tier, the `dynamic mesh` self-test step probing on ares and
   Azahar, and the N64's I-cache, code-size and heap checks.
+- **The rest of code-made poses** (M, #179, ADR 0078). `Renderer::push_joint_pose` gives a
+  whole pose on the PC and the Web. Left: per-joint overrides after a clip or a graph (#179
+  item 1), two-bone IK to a world target (item 3), and the rigid path on the consoles.
 - **Render targets on the consoles** (M, ADR 0046 §5). `Renderer::begin_target` draws on
   the PC and the Web; the N64 and the 3DS take the trait's default (refused) and
   `Caps::max_target_texels` is 0 there. The N64: `rdpq_attach` to an RDRAM surface that
@@ -343,6 +346,14 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — poses the game gives as joint matrices (2026-12-25, branch `feat/draw-model-joints`, GitHub #179 item 2, ADR 0078)
+
+| What | Where it is checked |
+|---|---|
+| `Renderer::push_joint_pose(model, &[Mat34], bounds) -> Option<AnimRef>` on the PC and the Web: up to 128 joints and four weights, by submesh, instanced, with the sun's shadow, linear light, layers and markers; `None` on the consoles | `crates/platform-pc/tests/joint_poses.rs`: the clip's picture byte for byte on both T&L paths; a made-up pose against the same skin moved on the CPU, shadow included; ten joints against ten loose parts; refusals |
+| The cull follows the pose (`Mesh::joint_reach`, `posed_sphere`, or the caller's box) | `crates/core/tests/wide_skeleton.rs`, `the_cull_follows_the_pose` |
+| 20 characters of 3 000 vertices: CPU skin + `draw_mesh` against the joints | ADR 0078 › Cost (`skinned_crowd_cost`) |
+
 ## Done — dynamic meshes written straight to the GPU's upload memory (2026-12-25, branch `perf/direct-dynamic-mesh`, ADR 0042 §5)
 
 | What | Where it is checked |
@@ -363,6 +374,35 @@ shipping a 3D game first**, then by cost:
 
 Not done: linear texture filtering, resolves in linear light without the post stack, the frame
 cost on a phone, the twins in `Renderer::precompile`.
+
+---
+
+## Done — blending and its order (2026-12-25, branch `feat/blend-and-order`, GitHub #266 and #222 items 6 and 7, ADR 0082)
+
+| Item | Evidence |
+|---|---|
+| `DrawFlags::BLEND`, `ModelParams::with_order`, `Caps::draw_order` | `platform-pc/tests/draw_order.rs`: sums worked out by hand, five draws from four cameras through every way of drawing |
+| `Renderer::set_dynamic_mesh_limit`, `dropped_meshes` | the same file |
+| WebGL2 and WebGPU | the `draw order` step on a read back in the browser self-test |
+
+Not done: keys for them in material files and scenes, the N64 and the 3DS, the rest of #222.
+
+---
+
+## Done — any scale and any mirror (2026-12-25, branch `fix/scale-and-mirror`, GitHub #222 items 2 and 3, ADR 0081)
+
+| Item | Evidence |
+|---|---|
+| Normals along the inverse transpose, mirrored draws rewound; both T&L paths, models, instances, dynamic meshes, skins, planar shadows | `platform-pc/tests/any_scale.rs`: ten matrices against the same mesh baked under each |
+| A plain rotation, however deep the hierarchy, keeps its bytes | `core/tests/math_helpers.rs`; every earlier golden unchanged |
+| WebGL2 and WebGPU | the `any scale` step on a read back in the browser self-test |
+| Bodies stretched or mirrored whole by the game's own joints (ADR 0078), with order, outline and shadow | the same file, against the mesh baked in that pose |
+
+After the independent review: each pair of axes measured by its own lengths (a slab was 49 degrees
+off), a leaning model's sphere by `Mat34::max_stretch`, cofactors once per joint, and tests for the
+detail layer, a model far from the origin, mirrored water and one mirrored joint.
+
+Not done: the N64 and the 3DS (`Caps::any_scale`), a rig with one mirrored limb (`double_sided`).
 
 ---
 
@@ -747,7 +787,7 @@ Not done: a per-object velocity buffer (this is a screen-space zoom blur only); 
 | Item | Evidence |
 |---|---|
 | `trino_core::dynamic_mesh` (`DynVertex`, `DynamicMesh`, `check`, `write_tmdl`, `smooth_normals`), `Renderer::draw_mesh` (default: nothing), `Caps::max_dynamic_vertices`, `FrameStats::{dynamic_meshes, dynamic_rejected}` | `crates/core/tests/dynamic_mesh.rs`: the blob reads back as the mesh and tessellates as the baked blob with the same vertices; every broken mesh refused before a byte is written; 2 000 garbage meshes refused or written valid; `renderer_defaults` |
-| `PcRenderer::draw_mesh` (PC and Web): a slot per draw of the frame, blob and GPU stream rewritten in place (`GpuTnl::write_mesh`) | `crates/platform-pc/tests/dynamic_mesh.rs`: byte for byte the baked model's frame on the GPU and the CPU path (lit, flat, translucent, textured, water); the GPU × CPU oracle; a rewritten slot shows only this frame's vertices (a mutation that skips the GPU rewrite fails it); 120 rippling frames create no buffer; broken meshes and the console profiles draw nothing, counted; `dynamic_mesh_cost` |
+| `PcRenderer::draw_mesh` (PC and Web): a slot per draw of the frame, its GPU stream or its blob rewritten in place (`GpuTnl::write_dynamic`, ADR 0042 §5) | `crates/platform-pc/tests/dynamic_mesh.rs`: byte for byte the baked model's frame on the GPU and the CPU path (lit, flat, translucent, textured, water); the GPU × CPU oracle; a rewritten slot shows only this frame's vertices (a mutation that skips the GPU rewrite fails it); 120 rippling frames create no buffer; broken meshes and the console profiles draw nothing, counted; `dynamic_mesh_cost` |
 | castle64's `dynamic mesh` self-test step | `engine_checks`: probed on the native profile on both paths, none on the console profiles; the browsers run it (counters), ares and Azahar read the caps |
 
 Not done (ADR 0042 §4): the consoles draw no dynamic meshes yet (P2 above).

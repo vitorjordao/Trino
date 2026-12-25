@@ -142,13 +142,14 @@ pub fn pc_gpu_check(
     Ok(())
 }
 
-/// Whether a draw blends (a tint or vertex alpha below 255): the CPU path
+/// Whether a draw blends (a tint or vertex alpha below 255, or
+/// [`DrawFlags::BLEND`](crate::DrawFlags::BLEND)): the CPU path
 /// sorts its triangles after the batch's opaque ones, back to front, and
 /// the GPU path its copies, by the view depth of their bounding sphere's
 /// center ([`pc_sort_depth`]). Water blends too, after both. An additive
 /// draw sorts with them whatever its alpha ([`crate::Blend::Add`]).
 pub fn pc_translucent(mesh: &Mesh, params: &ModelParams) -> bool {
-    params.water.is_none() && (params.tint.a < 255 || !mesh.opaque)
+    params.water.is_none() && (params.flags.blend() || params.tint.a < 255 || !mesh.opaque)
 }
 
 /// The view depth a translucent or additive copy sorts by on the GPU path:
@@ -173,14 +174,20 @@ pub fn pc_offscreen(ctx: &TnlContext, mesh: &Mesh, model: &Mat34) -> bool {
     };
     let c = ctx.view.mul(model).transform_point(c);
     let s = model.axis_scales_sq();
-    let r2 = r * r * s.x.max(s.y).max(s.z);
-    let outside = |d: f32, lim: f32| d < 0.0 && d * d > r2 * (lim * lim + 1.0);
-    let near = ctx.near;
-    let behind = c.z <= near && (near - c.z) * (near - c.z) >= r2;
-    let (lim_x, lim_y) = (ctx.lim_x, ctx.lim_y);
-    behind
-        || outside(lim_x * c.z - c.x, lim_x)
-        || outside(lim_x * c.z + c.x, lim_x)
-        || outside(lim_y * c.z - c.y, lim_y)
-        || outside(lim_y * c.z + c.y, lim_y)
+    let outside = |r2: f32| {
+        let past = |d: f32, lim: f32| d < 0.0 && d * d > r2 * (lim * lim + 1.0);
+        let near = ctx.near;
+        let behind = c.z <= near && (near - c.z) * (near - c.z) >= r2;
+        let (lim_x, lim_y) = (ctx.lim_x, ctx.lim_y);
+        behind
+            || past(lim_x * c.z - c.x, lim_x)
+            || past(lim_x * c.z + c.x, lim_x)
+            || past(lim_y * c.z - c.y, lim_y)
+            || past(lim_y * c.z + c.y, lim_y)
+    };
+    // The longest axis is the sphere's reach but where the axes lean on each
+    // other ([`Mat34::max_stretch`]). Only a draw about to be dropped pays
+    // for the question.
+    outside(r * r * s.x.max(s.y).max(s.z))
+        && (model.is_orthogonal() || outside(r * r * (s.x + s.y + s.z)))
 }

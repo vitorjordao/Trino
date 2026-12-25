@@ -120,6 +120,10 @@ the Expansion Pak and on the 3DS, four of twelve on the New 3DS, the PC and the 
 xtask anim check --platform <p>` prints the fold, and the editor's Graph mode previews it
 in each console's look.
 
+A pose the game gives as joint matrices (`Renderer::push_joint_pose`,
+[ADR 0078](adr/0078-joint-poses.md)) is for the PC's native profile and the Web. The consoles
+and the PC's console profiles answer `None`: draw a clip there.
+
 ### Post-processing
 
 [ADR 0033](adr/0033-post-processing-stack.md). The native profile and the Web run the

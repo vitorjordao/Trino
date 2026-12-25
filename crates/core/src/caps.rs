@@ -280,6 +280,20 @@ pub struct Caps {
     /// profile and the Web. `false` on the consoles (and the PC's console
     /// profiles), which draw nothing.
     pub triangles_2d: bool,
+    /// Does a draw's matrix place a model as if it had been baked that way,
+    /// whatever its scale (issue #222, ADR 0081)? Its normals stay square to
+    /// a surface scaled unevenly or sheared, and a mirror (a scale negative on
+    /// one axis or on three) shows the same faces. The PC's native profile and
+    /// the Web. `false` on the consoles (and the PC's console profiles): a
+    /// curved surface scaled unevenly is lit by the matrix itself, and a
+    /// mirrored model shows its inside; bake those at their size.
+    pub any_scale: bool,
+    /// Do [`crate::DrawFlags::BLEND`] and
+    /// [`crate::ModelParams::with_order`] decide which draws blend and in
+    /// what order (issues #266 and #222, ADR 0082)? The PC's native profile
+    /// and the Web. `false` on the consoles (and the PC's console profiles):
+    /// a draw blends by its alpha and sorts by its distance.
+    pub draw_order: bool,
     /// Does [`crate::SpriteParams::filter`] choose how a sprite is read
     /// (issue #249)? The PC's native profile and the Web. `false` on the
     /// consoles (and the PC's console profiles, and under the N64 look),
@@ -436,6 +450,8 @@ impl Caps {
         text_effects: false,
         scissor: false,
         triangles_2d: false,
+        any_scale: false,
+        draw_order: false,
         sprite_filter: false,
         cursor_control: false,
     };
@@ -509,6 +525,8 @@ impl Caps {
         text_effects: false,
         scissor: false,
         triangles_2d: false,
+        any_scale: false,
+        draw_order: false,
         sprite_filter: false,
         cursor_control: false,
     };
@@ -581,6 +599,8 @@ impl Caps {
         text_effects: true,
         scissor: true,
         triangles_2d: true,
+        any_scale: true,
+        draw_order: true,
         sprite_filter: true,
         cursor_control: true,
     };
@@ -643,6 +663,8 @@ impl Caps {
         text_effects: true,
         scissor: true,
         triangles_2d: true,
+        any_scale: true,
+        draw_order: true,
         sprite_filter: true,
         cursor_control: true,
     };

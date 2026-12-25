@@ -158,6 +158,9 @@ in matching pairs and keep the restriction. Never call libdragon directly from R
 
 ## Troubleshooting
 
+- No `docker`, but podman (Fedora): a two-line `docker` script ahead on `PATH` does it.
+  `run` needs `--security-opt label=disable`, or SELinux hides the mounted tree
+  (`.docker-step.sh: Permission denied`).
 - `docker not reachable` (Windows): docker runs inside WSL2 without Docker
   Desktop; the daemon may need a manual start:
   `wsl -u root -e sh -c "pgrep dockerd >/dev/null || (nohup dockerd >/var/log/dockerd.log 2>&1 &)"`

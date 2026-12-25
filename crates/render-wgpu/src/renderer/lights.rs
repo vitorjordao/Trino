@@ -128,8 +128,7 @@ pub fn reach_mask(
         return (1u32 << lights.len()) - 1;
     };
     let wc = model.transform_point(c);
-    let s = model.axis_scales_sq();
-    let rs = r * s.x.max(s.y).max(s.z).sqrt();
+    let rs = r * model.max_stretch();
     lights.iter().enumerate().fold(0, |m, (i, l)| {
         let d = l.pos - wc;
         let reach = l.radius + rs;

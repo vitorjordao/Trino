@@ -58,6 +58,8 @@ fn provided_renderer_methods_are_harmless_defaults() {
     assert!(dyn_r.joint_world(id, 0, None, &m).is_none());
     assert!(dyn_r.marker_world(id, "hand", None, &m).is_none());
     assert!(dyn_r.joint_bounds(id, 0).is_none());
+    // Nor poses given as matrices.
+    assert!(dyn_r.push_joint_pose(id, &[m], None).is_none());
     // A target without surface layers hands out none: the draw is the base.
     let layers = trino_core::SurfaceLayers::new(trino_core::SpriteId(1), 8.0);
     assert_eq!(dyn_r.surface_layers(&layers), trino_core::LayersId::NONE);

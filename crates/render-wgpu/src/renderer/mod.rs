@@ -7,6 +7,7 @@
 //!   with [`PcRenderer::read_offscreen`]. This is also the path the editor
 //!   viewport reuses in Fase 3 (render-to-texture).
 
+mod affine;
 mod ao;
 mod atmosphere;
 mod batch;
@@ -19,6 +20,7 @@ mod draw_report;
 mod gpu_timer;
 mod gpu_tnl;
 mod gpu_zones;
+mod joints;
 mod layers;
 mod lights;
 mod linear;
@@ -40,6 +42,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use web_time::Instant;
 
+use trino_core::dynamic_mesh::{DropReason, DroppedMesh};
 use trino_core::render3d::TexWrap;
 use trino_core::render3d::{
     Camera3, DEFAULT_LIGHT, Light, Mesh, MeshLayout, PcGpuReject, ScreenTri, SurfaceScratch,
@@ -54,11 +57,6 @@ use trino_core::{
 };
 
 use crate::sim::SimProfile;
-
-/// Most [`Renderer::draw_mesh`] calls one frame draws (the rest are
-/// counted in `FrameStats::dynamic_rejected`): each holds a slot, its blob
-/// and its GPU stream, for the rest of the renderer's life.
-pub const MAX_DYNAMIC_DRAWS: usize = 256;
 pub use ao::AoView;
 use batch::{
     Cmd, INSTANCE_STRIDE, Segment, SpriteMode, TRI_VERTEX_STRIDE, TexKey, TriKind, TriVertex,
@@ -548,6 +546,11 @@ pub struct PcRenderer {
     /// in use, and how many this frame used.
     dyn_slots: Vec<(u32, Vec<u8>)>,
     dyn_used: usize,
+    /// How many a frame draws (`Renderer::set_dynamic_mesh_limit`).
+    dyn_limit: usize,
+    /// The frame's `draw_mesh` calls, and those that drew nothing.
+    dyn_calls: u32,
+    dyn_dropped: Vec<DroppedMesh>,
     /// Glyph tables (`TFNT`) by font handle; the atlas is the sprite with
     /// the same handle. `Arc` so `draw_text` can lay out while drawing.
     fonts: HashMap<u32, Arc<FontEntry>>,
@@ -575,9 +578,9 @@ pub struct PcRenderer {
     /// Texture of each pending triangle (parallel to `pending_tris`; only
     /// allocated into when the batch has textured draws).
     pending_tex: Vec<Option<TexKey>>,
-    /// Per pending triangle: from an additive draw (`Blend::Add`).
+    /// Per pending triangle: how its draw blends ([`Mix`]).
     /// Materialized like `pending_tex`, once an additive draw joins.
-    pending_add: Vec<bool>,
+    pending_mix: Vec<Mix>,
     /// Per pending triangle: the glow its emissive adds past its vertex
     /// colors. Materialized like `pending_tex`, once such a draw joins.
     pending_glow: Vec<cpu_tnl::TriGlow>,
@@ -658,9 +661,13 @@ pub struct PcRenderer {
     /// of the 3D), their world triangles, and the map's passes (built on
     /// first use, again over the multisampled depth).
     map_casters: Vec<MapCaster>,
+    /// The poses the game gave as matrices this frame.
+    joint_poses: joints::JointPoses,
     /// The mapped dynamic meshes: world positions and indices, back to back.
     map_own: (Vec<[f32; 3]>, Vec<u16>),
     map_verts: Vec<[f32; 3]>,
+    /// One caster's vertices in the world (scratch).
+    map_world: Vec<[f32; 3]>,
     shadow_map: Option<shadow_map::MapPass>,
     shadow_map_ms: Option<shadow_map::MapPass>,
     /// This frame's water clock and ripples (`set_water`, cleared at
@@ -1550,6 +1557,41 @@ fn blends(tri: &ScreenTri, tex: Option<TexKey>, alpha_texture: impl Fn(u32) -> b
         || tex.is_some_and(|t| t.wrap != TexWrap::Cutout && alpha_texture(t.id))
 }
 
+/// What a draw says about blending beyond its colors, kept by each of its
+/// pending triangles.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct Mix {
+    /// `Blend::Add`.
+    add: bool,
+    /// `DrawFlags::BLEND`: blended at full alpha too.
+    blend: bool,
+    /// `gpu_tnl::order_rank`.
+    order: u8,
+}
+
+impl Mix {
+    /// A draw that says nothing.
+    const PLAIN: Mix = Mix {
+        add: false,
+        blend: false,
+        order: -trino_core::DrawFlags::ORDER_MIN as u8,
+    };
+
+    /// Of a draw with `params`; `ordered`: [`Caps::draw_order`].
+    fn of(params: &ModelParams, ordered: bool) -> Mix {
+        let add = params.blend == trino_core::Blend::Add;
+        if ordered {
+            Mix {
+                add,
+                blend: params.flags.blend(),
+                order: gpu_tnl::order_rank(params),
+            }
+        } else {
+            Mix { add, ..Mix::PLAIN }
+        }
+    }
+}
+
 /// A stretch of [`merge_back_to_front`]'s stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum BlendRun {
@@ -1560,28 +1602,30 @@ enum BlendRun {
 }
 
 /// The batch's blended work in one back-to-front stream: `cpu` (the CPU
-/// path's blended triangles, `(group, painter key)` sorted) and `gpu` (the
-/// GPU path's translucent copies, `(painter key, draw)` sorted), both
-/// keyed by [`trino_core::render3d::painter_key`] (view depth, farther
-/// first). A triangle as far as a copy goes first.
-fn merge_back_to_front(cpu: &[(u64, u64)], gpu: &[(u64, u32)]) -> Vec<BlendRun> {
-    let depth = |key: u64| key >> 32;
+/// path's blended triangles, `(group, painter key)` sorted, the group's low
+/// byte their draws' order) and `gpu` (the GPU path's translucent copies,
+/// `(order, painter key, draw)` sorted), both by their order, then by
+/// [`trino_core::render3d::painter_key`] (view depth, farther first). A
+/// triangle as far as a copy goes first.
+fn merge_back_to_front(cpu: &[(u64, u64)], gpu: &[(u8, u64, u32)]) -> Vec<BlendRun> {
+    let cpu_at = |&(group, key): &(u64, u64)| (group as u8, key >> 32);
+    let gpu_at = |&(order, key, _): &(u8, u64, u32)| (order, key >> 32);
     let (mut c, mut g) = (0, 0);
     let mut runs = Vec::new();
     while c < cpu.len() || g < gpu.len() {
-        let next_gpu = gpu.get(g).map(|&(k, _)| depth(k));
+        let next_gpu = gpu.get(g).map(gpu_at);
         let end = c + cpu[c..]
             .iter()
-            .take_while(|&&(_, k)| next_gpu.is_none_or(|n| depth(k) <= n))
+            .take_while(|k| next_gpu.is_none_or(|n| cpu_at(k) <= n))
             .count();
         if end > c {
             runs.push(BlendRun::Cpu(c..end));
             c = end;
         }
-        let next_cpu = cpu.get(c).map(|&(_, k)| depth(k));
+        let next_cpu = cpu.get(c).map(cpu_at);
         let end = g + gpu[g..]
             .iter()
-            .take_while(|&&(k, _)| next_cpu.is_none_or(|n| depth(k) < n))
+            .take_while(|k| next_cpu.is_none_or(|n| gpu_at(k) < n))
             .count();
         if end > g {
             runs.push(BlendRun::Gpu(g..end));
@@ -1596,8 +1640,9 @@ fn merge_back_to_front(cpu: &[(u64, u64)], gpu: &[(u64, u32)]) -> Vec<BlendRun> 
 /// - **opaque** triangles grouped by texture (one bind per group) and
 ///   pipeline (plain / lit), each group in painter order: the z-buffer
 ///   resolves the order between groups;
-/// - **blended** triangles (bit 62, [`blends`]) after every opaque one, in
-///   painter order across textures and pipelines: they write no depth, so
+/// - **blended** triangles (bit 62, [`blends`], or [`Mix`]) after every
+///   opaque one, by their draws' order (the low byte), then in painter
+///   order across textures and pipelines: they write no depth, so
 ///   only the order makes the nearer cover the farther, and a texture
 ///   group drawn first would have hidden the opaque triangles behind it;
 /// - **water** (bit 63) last: it blends over what the batch drew under it,
@@ -1606,7 +1651,7 @@ fn batch_keys(
     tris: &[ScreenTri],
     tex: &[Option<TexKey>],
     surf: &[Option<SurfTri>],
-    add: &[bool],
+    mix: &[Mix],
     alpha_texture: impl Fn(u32) -> bool,
 ) -> Vec<(u64, u64)> {
     let mut keys: Vec<(u64, u64)> = tris
@@ -1624,12 +1669,13 @@ fn batch_keys(
             let s = surf.get(i).copied().flatten();
             let lit = s.is_some() as u64;
             let painter = trino_core::render3d::painter_key(tri.depth, i);
+            let mix = mix.get(i).copied().unwrap_or(Mix::PLAIN);
             if s.is_some_and(|s| s.water) {
                 (1 << 63 | group << 1 | lit, painter)
-            } else if add.get(i).copied().unwrap_or(false) || blends(tri, t, &alpha_texture) {
+            } else if mix.add || mix.blend || blends(tri, t, &alpha_texture) {
                 // Additive triangles (`Blend::Add`) sort among the blended
                 // ones: adding commutes, blending over them doesn't.
-                (1 << 62, painter)
+                (1 << 62 | mix.order as u64, painter)
             } else {
                 (group << 1 | lit, painter)
             }
@@ -2922,6 +2968,9 @@ impl PcRenderer {
             meshes: HashMap::new(),
             dyn_slots: Vec::new(),
             dyn_used: 0,
+            dyn_limit: trino_core::dynamic_mesh::DEFAULT_MESHES_PER_FRAME as usize,
+            dyn_calls: 0,
+            dyn_dropped: Vec::new(),
             fonts: HashMap::new(),
             commands: Vec::new(),
             frame_stats: FrameStats::default(),
@@ -2935,7 +2984,7 @@ impl PcRenderer {
             tri_verts: Vec::new(),
             pending_tris: Vec::new(),
             pending_tex: Vec::new(),
-            pending_add: Vec::new(),
+            pending_mix: Vec::new(),
             pending_glow: Vec::new(),
             pending_paint: Vec::new(),
             pending_surf: Vec::new(),
@@ -2977,7 +3026,9 @@ impl PcRenderer {
             shadow_pipes_ms: None,
             map_casters: Vec::new(),
             map_own: Default::default(),
+            joint_poses: Default::default(),
             map_verts: Vec::new(),
+            map_world: Vec::new(),
             shadow_map: None,
             shadow_map_ms: None,
             blob_softness: None,
@@ -3073,7 +3124,10 @@ impl PcRenderer {
     /// Fill the pose cache for a layered draw (issue #136) on the serial
     /// path, before any mesh reads it (shadows, batches, CPU workers).
     fn prepare_pose(&mut self, model: ModelId, params: &ModelParams) {
-        if params.anim.is_none_or(|a| a.pose == 0) {
+        if params
+            .anim
+            .is_none_or(|a| a.pose == 0 || a.pose >= trino_core::AnimRef::JOINTS)
+        {
             return;
         }
         if let Some((tmdl, layout)) = self.meshes.get(&model.0) {
@@ -3139,6 +3193,7 @@ impl PcRenderer {
         } else if let Some(gpu) = &mut self.gpu {
             gpu.forget_mesh(id.0);
         }
+        self.joint_poses.forget(id.0);
         self.meshes.insert(id.0, (tmdl, layout));
         self.pose_cache.clear();
     }
@@ -3197,10 +3252,36 @@ impl PcRenderer {
         self.gpu.as_ref().map_or(0, |g| g.buffers_created())
     }
 
+    /// A `draw_mesh` call that draws nothing, for the frame to say.
+    fn drop_mesh(&mut self, call: u32, mesh: &DynamicMesh<'_>, reason: DropReason) {
+        self.frame_stats.dynamic_rejected += 1;
+        if self.dyn_dropped.len() < trino_core::dynamic_mesh::MAX_DROPS_LISTED {
+            self.dyn_dropped.push(DroppedMesh {
+                call,
+                vertices: mesh.vertices.len() as u32,
+                triangles: (mesh.indices.len() / 3) as u32,
+                reason,
+            });
+        }
+    }
+
     /// Vertices of this frame's dynamic meshes kept for the shadow map: a
     /// frame's own, never the ones before it (a leak shows in no picture).
     pub fn mapped_dynamic_vertices(&self) -> usize {
         self.map_own.0.len()
+    }
+
+    /// Joint matrices held for this frame's [`Renderer::push_joint_pose`]
+    /// calls.
+    pub fn joint_matrices(&self) -> usize {
+        self.joint_poses.len()
+    }
+
+    /// Models drawn at rest because their answer of
+    /// [`Renderer::push_joint_pose`] was another frame's or another model's
+    /// (each said once on stderr).
+    pub fn joint_poses_refused(&self) -> usize {
+        self.joint_poses.refused()
     }
 
     /// The frame's next dynamic slot and its key.
@@ -4303,7 +4384,7 @@ impl PcRenderer {
         self.scissor = None;
         self.pending_tris.clear();
         self.pending_tex.clear();
-        self.pending_add.clear();
+        self.pending_mix.clear();
         self.pending_glow.clear();
         self.pending_paint.clear();
         self.pending_surf.clear();
@@ -5087,6 +5168,7 @@ impl PcRenderer {
             gpu.forget_mesh(id.0);
         }
         self.pose_cache.clear();
+        self.joint_poses.forget(id.0);
         self.meshes.remove(&id.0).map_or(0, |(b, _)| b.len())
     }
 
@@ -5485,8 +5567,11 @@ impl PcRenderer {
             &self.caps,
             &self.meshes,
             &self.job_ctxs,
-            &self.poses,
-            self.pose_cache.entries(),
+            joints::Poses {
+                layered: &self.poses,
+                cache: self.pose_cache.entries(),
+                joints: &self.joint_poses,
+            },
             &jobs,
             &mut self.workers,
             self.tnl_threads,
@@ -5511,7 +5596,7 @@ impl PcRenderer {
                     self.pending_surf.extend_from_slice(&chunk.surf[at..at + n]);
                 }
                 self.tag_pending(before, n, job.texture);
-                self.tag_add(before, n, job.params.blend);
+                self.tag_mix(before, n, &job.params);
                 if n > 0
                     && let Some(glow) = chunk.glow.get(at..at + n)
                     && cpu_tnl::glows(&job.params)
@@ -5569,7 +5654,7 @@ impl PcRenderer {
             &self.pending_tris,
             &self.pending_tex,
             &self.pending_surf,
-            &self.pending_add,
+            &self.pending_mix,
             |id| self.sprites.get(&id).is_some_and(|e| e.alpha),
         );
         let order: Vec<BatchTri> = keys
@@ -5578,7 +5663,7 @@ impl PcRenderer {
                 let i = trino_core::render3d::painter_index(key);
                 let mode = if k >> 62 != 1 {
                     Mode::Opaque
-                } else if self.pending_add.get(i).copied().unwrap_or(false) {
+                } else if self.pending_mix.get(i).is_some_and(|m| m.add) {
                     Mode::Add
                 } else {
                     Mode::Blend
@@ -5617,18 +5702,18 @@ impl PcRenderer {
                     self.push_tri_runs(&order[blend_at + r.start..blend_at + r.end])
                 }
                 BlendRun::Gpu(r) => {
-                    let ids: Vec<u32> = gpu_blend[r].iter().map(|&(_, i)| i).collect();
+                    let ids: Vec<u32> = gpu_blend[r].iter().map(|&(_, _, i)| i).collect();
                     self.push_gpu_runs(&ids, false);
                 }
             }
         }
         // The water: the CPU path's, then the GPU path's, far to near.
         self.push_tri_runs(&order[water_at..]);
-        let ids: Vec<u32> = gpu_water.iter().map(|&(_, i)| i).collect();
+        let ids: Vec<u32> = gpu_water.iter().map(|&(_, _, i)| i).collect();
         self.push_gpu_runs(&ids, true);
         self.pending_tris.clear();
         self.pending_tex.clear();
-        self.pending_add.clear();
+        self.pending_mix.clear();
         self.pending_glow.clear();
         self.pending_paint.clear();
         self.pending_surf.clear();
@@ -5848,7 +5933,21 @@ impl PcRenderer {
         let mesh = Mesh::from_layout(tmdl, layout)
             .with_poses(&self.poses)
             .with_pose_cache(self.pose_cache.entries());
-        let sphere = sh::caster_sphere(mesh.bounds(), matrix);
+        let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
+        let mut sphere = sh::caster_sphere(mesh.bounds(), matrix);
+        if let (true, Some((_, r))) = (self.caps.any_scale, mesh.bounds()) {
+            sphere.1 = r * matrix.max_stretch(); // (a leaning one's too)
+        }
+        // A mirrored caster flattens from the faces it shows (the console
+        // profiles draw it as their console does).
+        let rewound = (plan == ShadowPlan::Planar
+            && self.caps.any_scale
+            && affine::Shape::of(&mesh, matrix, params.anim).mirrored)
+            .then(|| affine::rewound(&mesh));
+        let mesh = rewound
+            .as_ref()
+            .and_then(|i| mesh.with_indices(i))
+            .unwrap_or(mesh);
         match plan {
             ShadowPlan::None => {}
             ShadowPlan::Blob { radius } => {
@@ -5957,6 +6056,7 @@ impl PcRenderer {
             &spheres,
         )?;
         let mut verts = std::mem::take(&mut self.map_verts);
+        let mut world = std::mem::take(&mut self.map_world);
         verts.clear();
         let mut joints = [Mat34::IDENTITY; trino_core::POSE_JOINTS];
         for c in &self.map_casters {
@@ -5978,9 +6078,11 @@ impl PcRenderer {
             let mesh = Mesh::from_layout(tmdl, layout)
                 .with_poses(&self.poses)
                 .with_pose_cache(self.pose_cache.entries());
+            let mesh = self.joint_poses.pose(mesh, c.model, c.anim);
             let n = mesh.pose(c.anim, &mut joints);
-            verts.extend((0..mesh.index_count).map(|k| {
-                let i = mesh.index(k) as usize;
+            // Each vertex once: a triangle list names one about six times.
+            world.clear();
+            world.extend((0..mesh.vertex_count).map(|i| {
                 let p = if n > 0 {
                     mesh.posed_position(i, &joints, n)
                 } else {
@@ -5989,8 +6091,10 @@ impl PcRenderer {
                 let w = c.matrix.transform_point(p);
                 [w.x, w.y, w.z]
             }));
+            verts.extend((0..mesh.index_count).map(|k| world[mesh.index(k) as usize]));
         }
         self.map_verts = verts;
+        self.map_world = world;
         let fog = self.light.fog;
         Some(shadow_map::MapUniform {
             size,
@@ -6068,13 +6172,13 @@ impl PcRenderer {
         }
     }
 
-    /// Record whether the `added` triangles appended at `before` add
-    /// (`Blend::Add`; the list is only materialized once one does).
-    fn tag_add(&mut self, before: usize, added: usize, blend: trino_core::Blend) {
-        let add = blend == trino_core::Blend::Add;
-        if add || !self.pending_add.is_empty() {
-            self.pending_add.resize(before, false);
-            self.pending_add.extend(std::iter::repeat_n(add, added));
+    /// Record how the `added` triangles appended at `before` blend (the
+    /// list is only materialized once a draw says something).
+    fn tag_mix(&mut self, before: usize, added: usize, params: &ModelParams) {
+        let mix = Mix::of(params, self.caps.draw_order);
+        if mix != Mix::PLAIN || !self.pending_mix.is_empty() {
+            self.pending_mix.resize(before, Mix::PLAIN);
+            self.pending_mix.extend(std::iter::repeat_n(mix, added));
         }
     }
 
@@ -7810,6 +7914,7 @@ impl PcRenderer {
             return false;
         };
         let mesh = Mesh::from_layout(tmdl, layout).with_submesh(params.submesh);
+        let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
         let waves = liquid_of(&self.liquids, params.layers.0)
             .filter(|_| mesh.joint_count() == 0)
             .map_or(trino_core::water::WaveSet::FLAT, |l| {
@@ -7842,6 +7947,7 @@ impl PcRenderer {
             .with_submesh(params.submesh)
             .with_poses(&self.poses)
             .with_pose_cache(self.pose_cache.entries());
+        let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
         let n = accepted.len() as u32;
         self.draw_report
             .gpu(model.0, n, (mesh.index_count / 3) as u32);
@@ -8256,7 +8362,7 @@ impl Renderer for PcRenderer {
         self.scissor = None;
         self.pending_tris.clear();
         self.pending_tex.clear();
-        self.pending_add.clear();
+        self.pending_mix.clear();
         self.pending_glow.clear();
         self.pending_paint.clear();
         self.pending_surf.clear();
@@ -8271,6 +8377,7 @@ impl Renderer for PcRenderer {
             t.begin_frame();
         }
         self.poses.clear();
+        self.joint_poses.begin_frame();
         self.pose_cache.begin_frame();
         self.wetness = 0.0;
         self.ao = None;
@@ -8297,6 +8404,8 @@ impl Renderer for PcRenderer {
         self.cpu_jobs.clear();
         self.job_ctxs.clear();
         self.dyn_used = 0;
+        self.dyn_calls = 0;
+        self.dyn_dropped.clear();
         if let Some(gpu) = &mut self.gpu {
             gpu.begin_frame();
         }
@@ -8599,20 +8708,42 @@ impl Renderer for PcRenderer {
     }
 
     fn push_pose(&mut self, pose: &trino_core::anim::AnimPose) -> trino_core::AnimRef {
-        let (a, entry) = pose.table_entry(self.caps.anim_layers, self.poses.len());
+        // (The slots from `AnimRef::JOINTS` up name the other table's.)
+        let len = match self.poses.len() {
+            n if n + 1 < trino_core::AnimRef::JOINTS as usize => n,
+            _ => usize::MAX,
+        };
+        let (a, entry) = pose.table_entry(self.caps.anim_layers, len);
         if let Some(e) = entry {
             self.poses.push(e);
         }
         a
     }
 
+    fn push_joint_pose(
+        &mut self,
+        model: ModelId,
+        joints: &[Mat34],
+        bounds: Option<(trino_core::Vec3, trino_core::Vec3)>,
+    ) -> Option<trino_core::AnimRef> {
+        // The console profiles take none, as their consoles.
+        if !self.profile.is_native() {
+            return None;
+        }
+        let (tmdl, layout) = self.meshes.get(&model.0)?;
+        let mesh = Mesh::from_layout(tmdl, layout);
+        self.joint_poses.push(model.0, &mesh, joints, bounds)
+    }
+
     fn pose_joints(&self, model: ModelId, anim: &trino_core::AnimRef, out: &mut [Mat34]) -> usize {
         let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
             return 0;
         };
-        Mesh::from_layout(tmdl, layout)
+        let mesh = Mesh::from_layout(tmdl, layout)
             .with_poses(&self.poses)
-            .with_pose_cache(self.pose_cache.entries())
+            .with_pose_cache(self.pose_cache.entries());
+        self.joint_poses
+            .pose(mesh, model.0, Some(*anim))
             .pose_world(Some(*anim), out)
     }
 
@@ -8835,6 +8966,7 @@ impl Renderer for PcRenderer {
             .with_submesh(params.submesh)
             .with_poses(&self.poses)
             .with_pose_cache(self.pose_cache.entries());
+        let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
         if params.submesh != 0 && mesh.index_count == 0 {
             // A submesh the model does not have: nothing to draw.
             return;
@@ -9342,10 +9474,12 @@ impl Renderer for PcRenderer {
         }
         let added = self.pending_tris.len() - before;
         self.tag_pending(before, added, texkey);
-        self.tag_add(before, added, params.blend);
+        self.tag_mix(before, added, params);
     }
 
     fn draw_mesh(&mut self, mesh: &DynamicMesh<'_>, matrix: &Mat34, params: &ModelParams) {
+        let call = self.dyn_calls;
+        self.dyn_calls += 1;
         let max = self.caps.max_dynamic_vertices as usize;
         if max == 0 || mesh.vertices.len() > max {
             if self.strict {
@@ -9357,15 +9491,19 @@ impl Renderer for PcRenderer {
                     self.profile
                 );
             }
-            self.frame_stats.dynamic_rejected += 1;
+            self.drop_mesh(call, mesh, DropReason::Vertices);
             return;
         }
         let finite = matrix.m.iter().flatten().all(|v| v.is_finite());
-        if !finite || mesh.check(max).is_err() || self.dyn_used >= MAX_DYNAMIC_DRAWS {
-            self.frame_stats.dynamic_rejected += 1;
+        if !finite || mesh.check(max).is_err() {
+            self.drop_mesh(call, mesh, DropReason::Invalid);
             return;
         }
         if mesh.is_empty() {
+            return;
+        }
+        if self.dyn_used >= self.dyn_limit {
+            self.drop_mesh(call, mesh, DropReason::Limit);
             return;
         }
         let (k, key) = self.dynamic_slot();
@@ -9377,7 +9515,9 @@ impl Renderer for PcRenderer {
         let planar = params.shadow.casts() && self.shadows.tier() == ShadowTier::Planar;
         if planar || !self.gpu_tnl_active() {
             if !self.write_dynamic_blob(k, mesh) {
-                self.frame_stats.dynamic_rejected += 1;
+                // (Its slot is free again: the limit counts what is drawn.)
+                self.dyn_used -= 1;
+                self.drop_mesh(call, mesh, DropReason::Invalid);
                 return;
             }
         } else {
@@ -9409,12 +9549,27 @@ impl Renderer for PcRenderer {
         if self.cpu_jobs.len() != jobs {
             if !whole && !self.write_dynamic_blob(k, mesh) {
                 self.cpu_jobs.truncate(jobs);
+                self.frame_stats.dynamic_meshes -= 1;
+                self.drop_mesh(call, mesh, DropReason::Invalid);
             }
         } else if !whole {
             // Nothing reads the slot again: no mesh without vertices stays
             // where another call could find it.
             self.retire_dynamic(k);
         }
+    }
+
+    fn set_dynamic_mesh_limit(&mut self, meshes: u32) -> u32 {
+        if self.caps.max_dynamic_vertices == 0 {
+            return 0;
+        }
+        let granted = meshes.min(trino_core::dynamic_mesh::MAX_MESHES_PER_FRAME);
+        self.dyn_limit = granted as usize;
+        granted
+    }
+
+    fn dropped_meshes(&self) -> &[DroppedMesh] {
+        &self.dyn_dropped
     }
 
     fn draw_model_instances_with(
@@ -9490,6 +9645,7 @@ impl Renderer for PcRenderer {
                 .with_submesh(params.submesh)
                 .with_poses(&self.poses)
                 .with_pose_cache(self.pose_cache.entries());
+            let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
             if params.submesh != 0 && mesh.index_count == 0 {
                 return; // a submesh the model does not have
             }
@@ -10637,6 +10793,26 @@ mod batch_order_tests {
         // billboard), then texture 7; then the glass, far to near.
         assert_eq!(order, [3, 4, 1, 5, 2, 0]);
         assert_eq!(blended, [false, false, false, true, true, true]);
+        // A draw's say comes before the depth: 3 blends though opaque and goes
+        // first, 5 last.
+        let at = |order: i8, blend| {
+            Mix::of(
+                &ModelParams {
+                    flags: trino_core::DrawFlags::NONE
+                        .with_order(order)
+                        .when(blend, trino_core::DrawFlags::BLEND),
+                    ..ModelParams::DEFAULT
+                },
+                true,
+            )
+        };
+        let mut mix = [Mix::PLAIN; 6];
+        (mix[3], mix[5]) = (at(-8, true), at(7, false));
+        let order: Vec<usize> = batch_keys(&tris, &texs, &[], &mix, |id| id == 5)
+            .iter()
+            .map(|&(_, k)| trino_core::render3d::painter_index(k))
+            .collect();
+        assert_eq!(order, [4, 1, 3, 2, 0, 5]);
         assert!(!blends(&tris[4], texs[4], |id| id == 5));
         assert!(blends(&tris[2], texs[2], |id| id == 5));
         assert!(blends(&tris[0], None, |_| false));

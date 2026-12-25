@@ -1,7 +1,7 @@
 # ADR 0073: Stylized liquids — one mask read several times and cut into flat tones, in one pass
 
-Status: accepted for the type, the CPU reference and authoring (December 2026, #259). The GPU
-path is the next step: until it lands, every target draws a liquid as its mean color.
+Status: accepted (December 2026, #259): the type, the CPU reference, authoring, and the PC and the
+Web. The consoles draw a liquid as its mean color.
 
 ## Context
 
@@ -102,6 +102,35 @@ damaged, and the version tells it that the scene is newer than it is.
 `SceneNode::params` holds the plain form, so what doesn't know about liquids draws the mean color
 rather than nothing. The consoles' bakes and exports store only that, and `draw_nodes` has no code
 for liquids there.
+
+### 6. On the PC and the Web it is a draw like the others
+
+The shader reads a liquid where it reads the surface layers (`layered` in `layers.wgsl`): the mask
+takes the place of the layers' control texture, and the numbers the place of theirs. A draw with
+neither leaves at the same first test as before.
+
+- **Always shaded per pixel**, unlit ones too: that is the pipeline that knows where in the world a
+  pixel is, which a world plane needs. A liquid takes a light set like any lit draw, with an
+  empty lamp list where no lamp reaches it, so that far liquids share one set whatever lamps the
+  frame names around them. In a frame that has used them all it is drawn in its plain form, which is
+  counted (`FrameTimes::light_refused`) and said once on stderr.
+- **Light, fog, shadows and mirrors are those of any model.** The bands take the texture's place.
+  The relief tilts only the normal that highlights and mirrors see, so the bands stay flat, and foam
+  is matte.
+- **The tones meet in the light the draw is shaded in**: linear under `set_linear_light`, encoded
+  otherwise. Linear blending (ADR 0068) needs nothing of its own: its twins decode what the fragment
+  gives.
+- **The draw's own texture is not read.** A mesh without UVs works on a world plane. A mask that is
+  not loaded leaves the plain form.
+- **The motion is one uniform per liquid and moment**, written when the clock moves. No vertex is
+  sent again.
+- **The painted alpha is no opacity**: the tint's alpha is.
+
+The CPU T&L path shades in the same functions, from the colors carried beside each triangle's
+corners. A test shoots a ray through every pixel and compares it with the core's sum on both paths:
+at most 2/255 off, 0.3 on average.
+
+The PC's console profiles hand out no liquid, so they show what the consoles draw.
 
 ## Consequences
 

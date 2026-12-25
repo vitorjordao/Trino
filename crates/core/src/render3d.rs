@@ -1169,6 +1169,29 @@ impl<'a> Mesh<'a> {
         same.then_some(Mesh { colors, ..self })
     }
 
+    /// This mesh drawn as if its vertices were opaque: a painted liquid's
+    /// alpha ([`crate::LiquidVertex::cut`]) is no opacity.
+    pub fn as_opaque(self) -> Mesh<'a> {
+        Mesh {
+            opaque: true,
+            ..self
+        }
+    }
+
+    /// [`as_opaque`](Self::as_opaque) with `colors` in place of its own:
+    /// `None` when they are not one per vertex, all of alpha 255.
+    pub fn with_opaque_colors<'b>(self, colors: &'b [[u8; 4]]) -> Option<Mesh<'b>>
+    where
+        'a: 'b,
+    {
+        let whole = colors.len() == self.colors.len() && colors.iter().all(|c| c[3] == 255);
+        whole.then_some(Mesh {
+            colors,
+            opaque: true,
+            ..self
+        })
+    }
+
     /// Color slot of vertex `i` (`SLOT`, 0..=[`MAX_SLOT`]); 0 when the mesh
     /// has no slots.
     #[inline]

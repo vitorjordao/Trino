@@ -113,6 +113,8 @@ const STRENGTH_ONE: u32 = 16u;
 // The vertex colors weigh the draw's surface layers
 // (`SurfaceLayers::vertex_weights`) and tint nothing.
 const FLAG_PAINTED: u32 = 64u;
+// Their alpha is no opacity (a painted liquid, `LiquidVertex`).
+const FLAG_WHOLE: u32 = 1073741824u;
 // The draw lies on another surface: `surface::decal_z` for this target.
 const FLAG_DECAL: u32 = 128u;
 // `Caps::depth_step` of the PC and the Web.
@@ -297,7 +299,8 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
     var weights = vec3<f32>(1.0);
     if (flags & FLAG_PAINTED) != 0u {
         weights = vec3<f32>(v.color.rgb) / 255.0;
-        c = vec4<u32>(255u, 255u, 255u, v.color.a);
+        // (A painted liquid's alpha is its border, no opacity.)
+        c = vec4<u32>(255u, 255u, 255u, select(v.color.a, 255u, (flags & FLAG_WHOLE) != 0u));
     }
     let tint = vec4<f32>(unpack(inst.misc.x)) / 255.0;
     let lit = min(floor(vec3<f32>(c.rgb) * tint.rgb * k), vec3<f32>(255.0));
@@ -389,7 +392,7 @@ fn mesh_color(in: MeshOut) -> vec4<f32> {
     let detail = detail_factor(in.uv, in.params.y);
     // The draw's surface layers over its texture (layers.wgsl).
     let base = textureSample(t_sprite, s_sprite, in.uv);
-    let texel = vec4<f32>(layered(in.uv, base, in.weights).rgb, base.a);
+    let texel = vec4<f32>(layered(in.uv, base, in.weights, vec3<f32>(0.0)).rgb, base.a);
     var c = in.color;
     if in.params.x > 0.5 {
         c = in.color_w / in.view_z;

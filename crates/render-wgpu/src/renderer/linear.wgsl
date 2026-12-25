@@ -180,7 +180,7 @@ fn linear_color(in: LinOut) -> vec4<f32> {
     // Sampled unconditionally: textureSample requires uniform control flow.
     let base = textureSample(t_sprite, s_sprite, in.uv.xy);
     let detail = textureSample(t_detail, s_detail, in.uv.xy * max(in.uv.z, 1.0));
-    let surf = layered(in.uv.xy, base, in.weights);
+    let surf = layered(in.uv.xy, base, in.weights, in.world);
     let relief = layer_relief(in.normal, in.world, surf.w);
 
     let bits = u32(in.glow.w + 0.5);
@@ -207,7 +207,9 @@ fn linear_color(in: LinOut) -> vec4<f32> {
     let n = normalize(relief);
     let v = normalize((*l).eye.xyz - in.world);
     let wet = (*l).sun.w * smoothstep(0.55, 0.9, n.y);
-    let gloss = max(in.tint.w, wet * 0.9);
+    let gloss = liquid_gloss(max(in.tint.w, wet * 0.9));
+    // The normal the highlights and the mirror see.
+    let nh = liquid_normal(n);
 
     let to_sun = (*l).to_sun.xyz;
     let ndl = max(dot(n, to_sun), 0.0);
@@ -224,7 +226,7 @@ fn linear_color(in: LinOut) -> vec4<f32> {
     var diffuse = lin_ambient(s, n) + sun * ndl * keep;
     var shine = vec3<f32>(0.0);
     if gloss > 0.0 && ndl > 0.0 {
-        shine = sun * specular(n, to_sun, v, gloss);
+        shine = sun * specular(nh, to_sun, v, gloss);
     }
     let count = u32((*l).eye.w + 0.5);
     for (var i = 0u; i < count; i++) {
@@ -257,13 +259,13 @@ fn linear_color(in: LinOut) -> vec4<f32> {
         let nl = max(dot(n, dir), 0.0);
         diffuse += c * nl * keep;
         if gloss > 0.0 && nl > 0.0 {
-            shine += c * specular(n, dir, v, gloss);
+            shine += c * specular(nh, dir, v, gloss);
         }
     }
     var rgb = albedo * diffuse * ((*l).misc.z * (1.0 - 0.4 * wet))
         + shine * (1.0 + (albedo - 1.0) * metal) + emissive;
     if MIRRORS && (*l).up.w > 0.0 {
-        rgb += lin_mirror(s, n, v, 1.0 - gloss, vec3<f32>(0.04) + (albedo - 0.04) * metal);
+        rgb += lin_mirror(s, nh, v, 1.0 - gloss, vec3<f32>(0.04) + (albedo - 0.04) * metal);
         // A metal's share of the ambient stood in for it.
         rgb -= albedo * lin_ambient(s, n) * (metal * (*l).up.w * (*l).misc.z * (1.0 - 0.4 * wet));
     }

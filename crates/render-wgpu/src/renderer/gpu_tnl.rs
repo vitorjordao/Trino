@@ -143,6 +143,8 @@ const FLAG_LIT: u32 = 16;
 const FLAG_PAINTED: u32 = 64;
 /// The draw is a decal (`trino_core::surface::decal_z`).
 const FLAG_DECAL: u32 = 128;
+/// A painted draw's alpha is no opacity ([`whole_instance`]).
+const FLAG_WHOLE: u32 = 1 << 30;
 
 /// What a per-pixel lit draw adds to its instance: the light set it reads
 /// (`lights::LightSets::index`, 0..29, or the linear tier's `Slot::set`,
@@ -305,6 +307,15 @@ pub fn water_instance(mut inst: GpuInstance, set: u32) -> GpuInstance {
 pub fn painted_instance(mut inst: GpuInstance, painted: bool) -> GpuInstance {
     if painted {
         inst.misc[2] |= FLAG_PAINTED;
+    }
+    inst
+}
+
+/// The copy of a painted draw whose vertex alpha is no opacity (a liquid's
+/// border, `trino_core::LiquidVertex`).
+pub fn whole_instance(mut inst: GpuInstance, whole: bool) -> GpuInstance {
+    if whole {
+        inst.misc[2] |= FLAG_WHOLE;
     }
     inst
 }

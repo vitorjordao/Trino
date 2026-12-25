@@ -38,7 +38,8 @@
 //!    castle64 hub — handed to the harness (`trino_frame`), which compares
 //!    them with `tests/golden/web/`. A read back of the `draw 2d` frame is
 //!    probed here, so the scissor and the triangles are checked in a
-//!    browser; so is the `linear blend` frame's, without a post stack and under one.
+//!    browser; so are the `liquid` frame, against the core, and the
+//!    `linear blend` frame's, without a post stack and under one.
 //!
 //! `TRINO_TEST_PASS` or `TRINO_TEST_FAIL:<why>` ends the run.
 
@@ -50,6 +51,8 @@ use trino_render_wgpu::PendingRead;
 const DT: f32 = 1.0 / 60.0;
 /// The read back that is probed here, not compared with a golden.
 const DRAW_2D: &str = "draw 2d";
+/// Probed here too: the stylized liquids (ADR 0073).
+const LIQUID: &str = "liquid";
 /// Probed here too: the numbers worked out by hand (ADR 0068).
 const LINEAR_BLEND: &str = "linear blend";
 /// The same frame through the post stack, whose scene holds linear light.
@@ -710,6 +713,11 @@ impl Run {
                         self.failed = Some(e.into());
                     }
                     reads.push((DRAW_2D, Some(host.renderer.start_read_offscreen())));
+                    // The same for the `liquid` probes.
+                    if let Err(e) = castle64::selftest::liquid_frame(&mut host.renderer) {
+                        self.failed = Some(e.into());
+                    }
+                    reads.push((LIQUID, Some(host.renderer.start_read_offscreen())));
                     for (name, post) in [(LINEAR_BLEND, false), (LINEAR_BLEND_POST, true)] {
                         castle64::selftest::linear_blend_frame(&mut host.renderer, post);
                         reads.push((name, Some(host.renderer.start_read_offscreen())));
@@ -736,11 +744,18 @@ impl Run {
                                 Ok(false) => self.failed = Some(format!("{name}: no pixels")),
                                 Err(e) => self.failed = Some(format!("{name}: {e}")),
                             }
-                        } else if *name == DRAW_2D {
+                        } else if *name == DRAW_2D || *name == LIQUID {
                             let caps = host.renderer.caps();
-                            match castle64::selftest::check_draw_2d(caps, (w, h), pixel) {
-                                Ok(true) => js::log("TRINO_STEP:draw 2d probed on a read back"),
-                                Ok(false) => self.failed = Some("draw 2d: no pixels".into()),
+                            let checked = if *name == LIQUID {
+                                castle64::selftest::check_liquid(caps, (w, h), pixel)
+                            } else {
+                                castle64::selftest::check_draw_2d(caps, (w, h), pixel)
+                            };
+                            match checked {
+                                Ok(true) => {
+                                    js::log(&format!("TRINO_STEP:{name} probed on a read back"))
+                                }
+                                Ok(false) => self.failed = Some(format!("{name}: no pixels")),
                                 Err(e) => self.failed = Some(e.into()),
                             }
                         } else {

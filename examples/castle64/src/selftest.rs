@@ -1226,6 +1226,10 @@ pub fn fill_rect(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
 pub fn any_scale(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     let caps = *renderer.caps();
+    // A console profile draws no dynamic mesh, and strict mode refuses one.
+    if !caps.any_scale {
+        return Ok(false);
+    }
     for _ in 0..3 {
         any_scale_frame(renderer);
     }

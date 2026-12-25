@@ -772,14 +772,16 @@ since #122.
   `Game::closing(&mut dyn Platform)`, a no-op by default, writes what changed since the last save.
   The PC calls it once from the window's end (`exiting`: the close button, `request_quit`), after the
   recording is written and under `trino_runner_pc::closing::LIMIT` (3 s, then the process exits with
-  70); never after a smoke run, a replay or a bot. The Web calls it on `visibilitychange` (hidden) and
+  70); never after a smoke run, a replay or a bot, and on every host never before the game's first
+  update with a save to read (online ones don't count: `Neutral` has none), or it would write an
+  empty state over the player's (`closing::due`, `WebHost::note_update`). The Web calls it on `visibilitychange` (hidden) and
   `pagehide`, once per disappearance (`trino_platform_web::closing::HideCalls`), and the game may go
   on: save, take nothing down. The consoles never call it. `Headless::close()` for tests;
   `WebHost::on_closing` for a host of its own; `GAME_API_VERSION` 7.
 - **The frame time limit (2026-12-24, issue #245, ADR 0060 §5):** `RunConfig::max_dt` (PC) and
   `WebConfig::max_dt` (Web), 0.1 s by default, cut a frame's `dt`; both hosts go through
   `trino_core::frame_time::frame_dt`. `Platform::frame_seconds(dt)` is the uncut time, `dt` itself on
-  the consoles, in a replay, headless and under `TRINO_FIXED_DT`. A `TREC` holds the `dt` the game got.
+  the consoles, online, in a replay, headless and under `TRINO_FIXED_DT`. A `TREC` holds the `dt` the game got.
 - **Atmosphere (2026-12-05, ADR 0048, Bongo-Kart #84, #91):** exponential height fog lit
   by the sun over the finished 3D (aerial perspective, valley mist, the sky's halo), and
   sun shafts.

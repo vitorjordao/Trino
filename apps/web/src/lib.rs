@@ -178,6 +178,7 @@ mod web {
             }
             host.pump_groups();
             game.update_with(&mut host.platform, &players.players[0], &mut host.audio, dt);
+            host.note_update();
             session.after(game.as_ref(), &players, dt);
             host.renderer
                 .apply_access(&trino_core::Platform::access(&host.platform));

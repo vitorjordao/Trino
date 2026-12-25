@@ -216,6 +216,8 @@ pub struct WebHost {
     /// The game's last call ([`on_closing`](Self::on_closing)).
     closing: Option<ClosingCallback>,
     hidden: crate::closing::HideCalls,
+    /// The game's updates ([`note_update`](Self::note_update)).
+    updates: u64,
 }
 
 /// What [`WebHost::on_closing`] keeps.
@@ -386,6 +388,7 @@ impl WebHost {
             _observer: observer,
             closing: None,
             hidden: crate::closing::HideCalls::default(),
+            updates: 0,
             frames: 0,
             last_audio: None,
             last_input: String::new(),
@@ -713,15 +716,25 @@ impl WebHost {
 
     /// Call `f` when the page is hidden or left, best effort (issue #221):
     /// the game's `Game::closing` and what else must be written now. The
-    /// page may come back and its frames go on. Before [`run`].
+    /// page may come back and its frames go on. Never before the first
+    /// [`note_update`](Self::note_update), which a host with its own frame
+    /// must call. Before [`run`].
     pub fn on_closing(&mut self, f: impl FnMut(&mut WebHost) + 'static) {
         self.closing = Some(Box::new(f));
+    }
+
+    /// The game got an update with this host's platform: only then may it be
+    /// told that the page is going, since it reads its save there. After each
+    /// one; not after an online frame, which plays without a save.
+    /// [`run_game`] does it.
+    pub fn note_update(&mut self) {
+        self.updates += 1;
     }
 
     /// The page is going: once per disappearance, whatever the browser
     /// tells of it (`visibilitychange`, then `pagehide`).
     fn page_hidden(&mut self) {
-        if !self.hidden.hide(self.frames) {
+        if !self.hidden.hide(self.updates) {
             return;
         }
         if let Some(mut f) = self.closing.take() {
@@ -1012,6 +1025,7 @@ pub fn run_game<G: Game + 'static>(
             }
             host.pump_groups();
             game.update_with(&mut host.platform, &players.players[0], &mut host.audio, dt);
+            host.note_update();
             session.after(game, &players, dt);
             host.renderer
                 .apply_access(&trino_core::Platform::access(&host.platform));

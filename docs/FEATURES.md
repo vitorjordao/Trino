@@ -514,12 +514,14 @@ what changed since the last `save_write`.
 |---|---|---|---|
 | `Game::closing` | the close button, `request_quit`; once, at most three seconds | the page hidden or left, best effort; the game may go on and get it again | never |
 
-[ADR 0072](adr/0072-closing-call.md).
+Never before the game's first update (it reads its save there), online, in a replay or after a
+smoke run. The game may go on after it on the Web: change nothing that enters `state_hash`.
+[ADR 0072](adr/0072-closing-call.md), with what a host of your own must add.
 
 **The frame time limit** (issue #245): a frame's `dt` is cut to 0.1 s. A game that bounds its
 own catch-up sets `RunConfig::max_dt` (PC) or `WebConfig::max_dt` (Web), for example to
 `1.0 / 3.0`; `Platform::frame_seconds(dt)` is the uncut time, for menus and timers outside
-the simulation (not recorded; `dt` itself on the consoles and in a replay). The first frame
+the simulation (not recorded; `dt` itself on the consoles, online and in a replay). The first frame
 after a hidden tab or a minimized window lasts all the time away, so it reaches the game as
 one frame of `max_dt`.
 

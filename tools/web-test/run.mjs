@@ -631,6 +631,25 @@ for (const run of plan) {
         if (told < 1 || told > 1 + Math.min(ran, 1)) extra.push(`closing: ${told} calls for one hidden page (${ran} frames)`);
         await page.waitForFunction((f) => Number(globalThis.__trino.info.frames) > f + 1, frames, { timeout: 15000 });
       }
+      // A tab opened in the background and closed unseen: loaded, not one
+      // frame, so its game has not read its save and must not write one.
+      const unseen = await context.newPage();
+      await unseen.addInitScript(() => {
+        globalThis.__held = 0;
+        globalThis.requestAnimationFrame = () => ++globalThis.__held;
+      });
+      await unseen.goto(`${base}?game=castle64&backend=${run.backend}&size=640x480`);
+      // The host listens for the end before it asks for its first frame.
+      const waits = await unseen
+        .waitForFunction(() => globalThis.__held > 0, null, { timeout: 60000, polling: 100 })
+        .catch(() => null);
+      if (!waits) extra.push("closing: a page with no frames never asked for one");
+      const unseenCalls = await unseen.evaluate(() => {
+        window.dispatchEvent(new Event("pagehide"));
+        return Number(((globalThis.__trino || {}).info || {}).closing || 0);
+      });
+      if (unseenCalls !== 0) extra.push(`closing: ${unseenCalls} calls before the first update`);
+      await unseen.close();
       // A held mouse button is cancelled, not released.
       await page.mouse.down();
       await page.waitForTimeout(200);

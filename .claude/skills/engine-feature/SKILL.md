@@ -593,6 +593,11 @@ verified by `crates/core/tests/physics_{world,controller}.rs` and the self-test'
   (`trino_game_state_hash` …) and a `GAME_API_VERSION` bump. `apps/pc`'s reload build
   wraps the export in a `Game` (`HotGame`), and `headless::DynGame` forwards by hand: a
   method missing in either is silently its default.
+- **A host call that lets a game write its save waits for the game's first update** on the
+  player's own platform: the save is read there. Before it, or online (`Neutral` has no
+  save), the state is the empty one and the write erases progress (`Game::closing`, ADR
+  0072). Test it as "save 42, open, close, still 42".
+- **A watchdog starts its killer before it prints:** the thread that hangs may hold stderr.
 - **A std crate the hosts share but the platform crates may not depend on** (ggrs,
   sockets) gets its own name rule in `dep_graph.rs` (`trino-net`: core only) and plugs
   into `trino-runner-pc`, `apps/web` and the editor.

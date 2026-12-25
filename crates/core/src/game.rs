@@ -100,7 +100,12 @@ pub trait Game {
 
     /// The last call before the game ends (issue #221): write what changed
     /// since the last [`Platform::save_write`]. No update follows on the PC;
-    /// the call is not part of a recording, and a replay never makes it.
+    /// the call is not part of a recording, and a replay never makes it. It
+    /// never comes before the first update, where a game reads its save, nor
+    /// after online play, whose updates have no save.
+    ///
+    /// **Change nothing that enters [`state_hash`](Self::state_hash)**: the
+    /// game may go on (the Web), and a recording being made would diverge.
     ///
     /// - **PC:** the window's close button, [`Platform::request_quit`] and
     ///   whatever else ends the window's loop. A game that hasn't returned

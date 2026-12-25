@@ -332,8 +332,9 @@ pub trait Platform {
     /// ([`crate::frame_time`]). For time that must follow the clock (a menu's
     /// fade, a cooldown outside the simulation), not for the simulation: it
     /// is **not in a recording**. It is `dt` itself where nothing else is
-    /// known: the consoles (they keep the cut), a replay, a headless run and a
-    /// fixed step (`TRINO_FIXED_DT`).
+    /// known: the consoles (they keep the cut), online play (the game runs on
+    /// [`Neutral`](crate::replay::Neutral), at the session's step), a replay,
+    /// a headless run and a fixed step (`TRINO_FIXED_DT`).
     ///
     /// The first frame after the tab was hidden (or the window minimized,
     /// where the system stops drawing it) lasts all the time away.

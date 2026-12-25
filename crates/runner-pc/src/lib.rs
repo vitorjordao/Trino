@@ -221,6 +221,18 @@ impl RunConfig {
         }
     }
 
+    /// What a frame that took `elapsed` seconds is to the game: the update's
+    /// `dt` under [`max_dt`](Self::max_dt) and what
+    /// `Platform::frame_seconds` says ([`frame::clock`]).
+    pub fn frame_clock(
+        &self,
+        elapsed: f32,
+        fixed: Option<f32>,
+        replay: bool,
+    ) -> (f32, Option<f32>) {
+        frame::clock(elapsed, self.max_dt, fixed, replay)
+    }
+
     /// Who a crash report names: the package's marker, else the build.
     pub fn crash_info(&self) -> crash::CrashInfo {
         let profile = self
@@ -1027,6 +1039,8 @@ struct Ctx {
     title: String,
     net_label: String,
     last_frame: Instant,
+    /// The updates the game got with this platform ([`closing::due`]).
+    updates: u64,
     #[cfg(feature = "watch")]
     asset_events: std::sync::mpsc::Receiver<Vec<u32>>,
     #[cfg(feature = "watch")]
@@ -1309,6 +1323,7 @@ impl Host {
             title: cfg.title.clone(),
             net_label: String::new(),
             last_frame: Instant::now(),
+            updates: 0,
             #[cfg(feature = "watch")]
             asset_events,
             #[cfg(feature = "watch")]
@@ -1416,9 +1431,12 @@ impl ApplicationHandler for Host {
                 println!("{}", n.line());
             }
             // The game's last call (issue #221), after the recording: a game
-            // that hangs in it loses nothing the host holds. Not at the end
-            // of a smoke run or a replay, which nobody closed.
-            if self.smoke_frames.is_none() && !ctx.session.is_replay() {
+            // that hangs in it loses nothing the host holds.
+            if closing::due(
+                ctx.updates,
+                self.smoke_frames.is_some(),
+                ctx.session.is_replay(),
+            ) {
                 closing::last_call(|| ctx.game.closing(&mut ctx.platform));
                 save_audio_settings(&ctx.audio, &self.config.audio_file(), &mut ctx.audio_saved);
                 save_access_settings(
@@ -1479,11 +1497,10 @@ impl ApplicationHandler for Host {
                 let now = Instant::now();
                 // Clamp dt: pauses and window drags must not teleport.
                 let elapsed = (now - ctx.last_frame).as_secs_f32();
-                let dt = trino_core::frame_time::frame_dt(elapsed, self.config.max_dt);
-                let dt = self.fixed_dt.unwrap_or(dt);
-                let live_clock = self.fixed_dt.is_none() && !ctx.session.is_replay();
-                ctx.platform
-                    .set_frame_seconds(live_clock.then_some(elapsed));
+                let (dt, real) =
+                    self.config
+                        .frame_clock(elapsed, self.fixed_dt, ctx.session.is_replay());
+                ctx.platform.set_frame_seconds(real);
                 ctx.last_frame = now;
                 // The players (issue #67): the game's seat requests, the
                 // devices, then a recording over them.
@@ -1512,6 +1529,7 @@ impl ApplicationHandler for Host {
                 let screen = (w.min(65535) as u16, h.min(65535) as u16);
                 let net = &mut ctx.net;
                 let session = &mut ctx.session;
+                let updates = &mut ctx.updates;
                 let frame::GameTimes {
                     update_us,
                     render_us,
@@ -1523,7 +1541,8 @@ impl ApplicationHandler for Host {
                     ctx.game.as_mut(),
                     |game, platform, audio| match net {
                         // Online (issue #67): the session advances the
-                        // game; this machine's devices are its seat.
+                        // game; this machine's devices are its seat. On a
+                        // platform with no save, so not in `updates`.
                         Some(net) => {
                             if net.frame(game, platform, audio, &input, screen) {
                                 let p = *net.session.players();
@@ -1532,6 +1551,7 @@ impl ApplicationHandler for Host {
                         }
                         None => {
                             game.update_with(platform, &input, audio, dt);
+                            *updates += 1;
                             session.after(game, &players, dt);
                         }
                     },

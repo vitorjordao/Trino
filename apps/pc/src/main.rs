@@ -102,6 +102,12 @@ impl trino_core::Game for HotGame<'_> {
         hot_game::trino_game_render(self.0, renderer);
     }
     fn closing(&mut self, platform: &mut dyn trino_core::Platform) {
+        // A dylib swapped since the last update hasn't been checked yet.
+        // Ending anyway, so no panic: the last save stays.
+        if hot_game::trino_game_api_version() != trino_game_api::GAME_API_VERSION {
+            eprintln!("[trino] closing: the game dylib was built against another game-api version");
+            return;
+        }
         hot_game::trino_game_closing(self.0, platform);
     }
     fn state_hash(&self) -> Option<u64> {
@@ -164,6 +170,9 @@ struct Ctx {
     /// `TRINO_BOT`: castle64's bot plays player 1.
     bot: Option<castle64::bot::Bot>,
     last_frame: Instant,
+    /// The updates the game got (`trino_runner_pc::closing::due`). The
+    /// host's, so a hot reload doesn't reset them.
+    updates: u64,
     #[cfg(feature = "reload")]
     asset_events: std::sync::mpsc::Receiver<Vec<u32>>,
     #[cfg(feature = "reload")]
@@ -349,6 +358,7 @@ impl App {
             session,
             bot,
             last_frame: Instant::now(),
+            updates: 0,
             #[cfg(feature = "reload")]
             asset_events,
             #[cfg(feature = "reload")]
@@ -370,11 +380,8 @@ impl ApplicationHandler for App {
             ctx.session.finish();
             // The game's last call (issue #221): not for a scene, a smoke
             // run, a bot's run or a replay.
-            if self.smoke_frames.is_none()
-                && ctx.player.is_none()
-                && ctx.bot.is_none()
-                && !ctx.session.is_replay()
-            {
+            let nobody = self.smoke_frames.is_some() || ctx.player.is_some() || ctx.bot.is_some();
+            if trino_runner_pc::closing::due(ctx.updates, nobody, ctx.session.is_replay()) {
                 trino_runner_pc::closing::last_call(|| {
                     if let Some(game) = &mut ctx.showcase {
                         trino_core::Game::closing(game, &mut ctx.platform);
@@ -441,10 +448,13 @@ impl ApplicationHandler for App {
                 // Clamp dt: debugger pauses and window drags must not
                 // teleport the simulation.
                 let elapsed = (now - ctx.last_frame).as_secs_f32();
-                let dt = trino_core::frame_time::frame_dt(elapsed, trino_core::frame_time::MAX_DT);
-                let live_clock = !ctx.session.is_replay();
-                ctx.platform
-                    .set_frame_seconds(live_clock.then_some(elapsed));
+                let (dt, real) = trino_runner_pc::frame::clock(
+                    elapsed,
+                    trino_core::frame_time::MAX_DT,
+                    None,
+                    ctx.session.is_replay(),
+                );
+                ctx.platform.set_frame_seconds(real);
                 ctx.last_frame = now;
 
                 // The players (issue #67): the game's seat requests, the
@@ -500,6 +510,7 @@ impl ApplicationHandler for App {
                         recorded_update(&mut ctx.session, &players, dt),
                         true,
                     );
+                    ctx.updates += 1;
                 } else {
                     #[cfg(feature = "reload")]
                     let mut hot = {
@@ -524,6 +535,7 @@ impl ApplicationHandler for App {
                         recorded_update(&mut ctx.session, &players, dt),
                         true,
                     );
+                    ctx.updates += 1;
                 }
                 if let Some(t) = &mut self.trace {
                     t.frame();

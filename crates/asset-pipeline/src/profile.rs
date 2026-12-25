@@ -290,11 +290,11 @@ fn scene_needs(
         for item in trino_scene::resolve_for(scene, lib, 0.0, target).items {
             let p = &item.params;
             sprites.extend(p.texture);
-            sprites.extend(p.detail.map(|d| d.texture));
+            sprites.extend(p.detail.map(|d| d.sprite));
             sprites.extend(item.glow.map(|g| g.sprite));
             for s in &item.surfaces {
                 sprites.extend(s.texture);
-                sprites.extend(s.detail.map(|d| d.texture));
+                sprites.extend(s.detail.map(|d| d.sprite));
             }
             for l in &item.lod {
                 if let trino_scene::LodDraw::Impostor(path, _) = &l.draw {
@@ -387,8 +387,14 @@ mod tests {
             "[i18n]\ngroups = true\ndefault = \"en-US\"\n\
              [fonts.text]\nfile = \"f.ttf\"\nsize = 10\nchars = \"auto\"\nper_language = true\n",
             &[
-                ("assets/i18n/en-US.ron", "(lang: \"en-US\", entries: {\"a\": \"A\"})"),
-                ("assets/i18n/pt-BR.ron", "(lang: \"pt-BR\", entries: {\"a\": \"\u{c1}\"})"),
+                (
+                    "assets/i18n/en-US.ron",
+                    "(lang: \"en-US\", entries: {\"a\": \"A\"})",
+                ),
+                (
+                    "assets/i18n/pt-BR.ron",
+                    "(lang: \"pt-BR\", entries: {\"a\": \"\u{c1}\"})",
+                ),
             ],
         );
         let assets = dir.path().join("assets");

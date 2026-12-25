@@ -106,12 +106,20 @@ says what was picked; WebGPU reports `gpu=unknown` (browsers hide the adapter's 
 - `run.mjs --own-page` (xtask adds it for a template) proves the page. Give it a real
   server when headers matter: Playwright's `route.fulfill` adds a `Content-Length` of
   its own, so a "no size" test through it passes without testing anything.
+- What a page tells the engine by an event (`blur` under a "turn your device" message) is
+  lost before `ready`: nothing listens yet. And `canvas.focus()`, a tapped button or a
+  return to the tab gives the focus back. Send it again after each (`covered()`).
+- `[web] files` is published whole: `copy_files` follows links, refuses what leads out of
+  the project and leaves dot names behind. Keep a new copy of project files under the same
+  rules.
 - `Content-Length` with `Content-Encoding` counts compressed bytes; `fetch` reads decoded
   ones. itch.io and most hosts compress: never divide one by the other.
 
 - No Playwright browsers and none to install: `TRINO_SKIP_BROWSER_INSTALL=1
   TRINO_WEB_FIREFOX=/usr/bin/firefox cargo xtask test web --browsers firefox` drives the
-  system's Firefox (WebDriver BiDi, a throwaway profile).
+  system's Firefox (WebDriver BiDi, a throwaway profile). Playwright's
+  `touchscreen.tap` sends nothing there, on any page: the finger in a frame is skipped
+  and the log says so; CI's own Firefox checks it.
 
 ## Traces (issue #62)
 

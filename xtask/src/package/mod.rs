@@ -144,9 +144,67 @@ impl Plan {
     }
 }
 
+/// Set for the process that does the work of a `--json` package: the file its
+/// report goes to.
+const REPORT: &str = "TRINO_PACKAGE_REPORT";
+
+/// `--json`'s stdout is the report and nothing else, whatever the build steps
+/// and their tools print (the consoles' do, a lot): this same command runs
+/// again with its whole output on stderr, and writes the report to a file
+/// that is printed here.
+fn report_alone(project: &Project) -> ExitCode {
+    let file = project
+        .root
+        .join(format!("target/package-report-{}.json", std::process::id()));
+    let ran = (|| -> std::io::Result<bool> {
+        std::fs::create_dir_all(project.root.join("target"))?;
+        let mut again = Command::new(std::env::current_exe()?);
+        again
+            .args(std::env::args_os().skip(1))
+            .env(REPORT, std::path::absolute(&file)?)
+            .stdout(std::io::stderr());
+        Ok(again.status()?.success())
+    })();
+    let report = std::fs::read_to_string(&file);
+    let _ = std::fs::remove_file(&file);
+    let why = match (&ran, report) {
+        (_, Ok(text)) => {
+            println!("{text}");
+            return if matches!(ran, Ok(true)) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            };
+        }
+        (Err(e), _) => e.to_string(),
+        (Ok(_), Err(_)) => "it ended without a report (stderr says more)".into(),
+    };
+    println!("{}", json!({ "error": format!("package: {why}") }));
+    ExitCode::FAILURE
+}
+
+/// Print the report, or leave it for the process that asked ([`report_alone`]).
+fn report(v: &serde_json::Value) {
+    let text = serde_json::to_string_pretty(v).unwrap();
+    match std::env::var_os(REPORT) {
+        Some(file) => {
+            if let Err(e) = std::fs::write(&file, text) {
+                eprintln!("{}: {e}", Path::new(&file).display());
+            }
+        }
+        None => println!("{text}"),
+    }
+}
+
 pub fn run(project: &Project, args: &[&str]) -> ExitCode {
     let mut args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
     let json = crate::web::take_flag(&mut args, "--json");
+    let builds = args
+        .iter()
+        .any(|a| matches!(a.as_str(), "pc" | "web" | "3ds"));
+    if json && builds && std::env::var_os(REPORT).is_none() {
+        return report_alone(project);
+    }
     let result = (|| -> Result<serde_json::Value, String> {
         let out = crate::web::take_value(&mut args, "--out")?.map(PathBuf::from);
         let target = crate::web::take_value(&mut args, "--target")?;
@@ -200,13 +258,13 @@ pub fn run(project: &Project, args: &[&str]) -> ExitCode {
     match result {
         Ok(v) => {
             if json && !v.is_null() {
-                println!("{}", serde_json::to_string_pretty(&v).unwrap());
+                report(&v);
             }
             ExitCode::SUCCESS
         }
         Err(e) => {
             if json {
-                println!("{}", json!({ "error": e }));
+                report(&json!({ "error": e }));
             } else {
                 eprintln!("{e}");
             }

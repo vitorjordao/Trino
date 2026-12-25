@@ -93,9 +93,10 @@ fn ensure_target() -> Result<(), String> {
     {
         return Ok(());
     }
-    println!("[web] adding the {TARGET} target (rustup target add {TARGET})");
+    eprintln!("[web] adding the {TARGET} target (rustup target add {TARGET})");
     let ok = Command::new("rustup")
         .args(["target", "add", TARGET])
+        .stdout(std::io::stderr())
         .status()
         .is_ok_and(|s| s.success());
     if ok {
@@ -162,7 +163,7 @@ fn ensure_bindgen(project: &Project) -> Result<PathBuf, String> {
     if matches(&local) {
         return Ok(local);
     }
-    println!(
+    eprintln!(
         "[web] installing wasm-bindgen-cli {version} into {} (once; about a minute)",
         tools.display()
     );
@@ -171,6 +172,7 @@ fn ensure_bindgen(project: &Project) -> Result<PathBuf, String> {
         .arg(&version)
         .arg("--root")
         .arg(&tools)
+        .stdout(std::io::stderr())
         .status()
         .is_ok_and(|s| s.success());
     if ok && matches(&local) {
@@ -380,7 +382,10 @@ pub fn build_with(
     cmd.args(project.trace_features())
         .args(project.profile_features(&project.web_package))
         .envs(opts.env.iter().map(|(k, v)| (k, v)));
-    let ok = cmd.status().is_ok_and(|s| s.success());
+    let ok = cmd
+        .stdout(std::io::stderr())
+        .status()
+        .is_ok_and(|s| s.success());
     if !ok {
         return Err(format!(
             "cargo build -p {} --target {TARGET} failed",
@@ -405,6 +410,7 @@ pub fn build_with(
         ])
         .arg(&out)
         .arg(&wasm)
+        .stdout(std::io::stderr())
         .status()
         .is_ok_and(|s| s.success());
     if !ok {
@@ -426,7 +432,12 @@ pub fn build_with(
     };
     let page = crate::web_page::render(project, &facts)?;
     std::fs::write(out.join("index.html"), page).map_err(|e| e.to_string())?;
-    crate::web_page::copy_files(project, &out)?;
+    for f in crate::web_page::copy_files(project, &out)? {
+        eprintln!(
+            "[web] {}: left out of the build (a hidden name)",
+            f.display()
+        );
+    }
     let basis = out.join("basis");
     std::fs::create_dir_all(&basis).map_err(|e| e.to_string())?;
     for f in ["basis_transcoder.js", "basis_transcoder.wasm"] {

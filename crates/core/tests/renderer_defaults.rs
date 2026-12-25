@@ -255,6 +255,9 @@ fn param_defaults_and_constructors() {
     assert_eq!(SpriteParams::default(), SpriteParams::DEFAULT);
     assert_eq!(SpriteParams::DEFAULT.scale, Vec2::ONE);
     assert_eq!(SpriteParams::DEFAULT.region, None);
+    assert_eq!(SpriteParams::DEFAULT.filter, trino_core::TexFilter::Default);
+    // The filter sits in the padding: a recorded sprite costs what it did.
+    assert_eq!(size_of::<SpriteParams>(), 40);
     assert_eq!(TextParams::default(), TextParams::DEFAULT);
     assert_eq!(TextParams::tinted(Color::BLACK).tint, Color::BLACK);
     assert_eq!(TextParams::tinted(Color::BLACK).scale, 1.0);

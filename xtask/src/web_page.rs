@@ -117,7 +117,9 @@ pub fn render(project: &Project, facts: &Facts) -> Result<String, String> {
         }
         Some(rel) => {
             let path = project.root.join(rel);
-            let text = read(&path).map_err(|e| format!("[web] template: {e}"))?;
+            let text = resolve(&project.root, &path)
+                .and_then(|real| read(&real))
+                .map_err(|e| format!("[web] template: {e}"))?;
             project_page(&text, &path, project, facts)
         }
     }
@@ -140,15 +142,44 @@ pub fn inside_project(key: &str, value: String) -> Result<PathBuf, String> {
     }
 }
 
+/// The file or folder `path` really is, its links followed: an error when
+/// that is outside the project at `root`.
+fn resolve(root: &Path, path: &Path) -> Result<PathBuf, String> {
+    let real = |p: &Path| {
+        p.canonicalize()
+            .map_err(|e| format!("{}: {e}", p.display()))
+    };
+    let (root, to) = (real(root)?, real(path)?);
+    if to.starts_with(&root) {
+        Ok(to)
+    } else {
+        Err(format!(
+            "{} is a link out of the project, to {}",
+            path.display(),
+            to.display()
+        ))
+    }
+}
+
 /// Copy the project's loose files to the root of the build at `out`. None may
-/// take the place of a file the build writes.
-pub fn copy_files(project: &Project, out: &Path) -> Result<(), String> {
+/// take the place of a file the build writes, or come from outside the
+/// project. Names that start with a dot (`.env`, `.git`) stay behind: they are
+/// returned, for the caller to say so.
+pub fn copy_files(project: &Project, out: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut hidden = Vec::new();
     let Some(rel) = &project.web_files else {
-        return Ok(());
+        return Ok(hidden);
     };
     let from = project.root.join(rel);
     if !from.is_dir() {
         return Err(format!("[web] files: {} is not a folder", from.display()));
+    }
+    let real = resolve(&project.root, &from).map_err(|e| format!("[web] files: {e}"))?;
+    if out.canonicalize().is_ok_and(|o| o.starts_with(&real)) {
+        return Err(format!(
+            "[web] files: {} holds the build itself",
+            from.display()
+        ));
     }
     for entry in std::fs::read_dir(&from).map_err(|e| format!("{}: {e}", from.display()))? {
         let name = entry.map_err(|e| e.to_string())?.file_name();
@@ -167,22 +198,66 @@ pub fn copy_files(project: &Project, out: &Path) -> Result<(), String> {
                 from.join(&name).display()
             ));
         }
-        copy_tree(&from.join(&name), &out.join(&name))?;
     }
-    Ok(())
+    let mut copy = Copy {
+        root: &project.root,
+        real_root: resolve(&project.root, &project.root)?,
+        files: real.clone(),
+        inside: vec![real],
+        hidden: &mut hidden,
+    };
+    copy.folder(&from, out)
+        .map_err(|e| format!("[web] files: {e}"))?;
+    hidden.sort();
+    Ok(hidden)
 }
 
-fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
-    let fail = |e: std::io::Error| format!("{}: {e}", from.display());
-    if from.is_dir() {
+struct Copy<'a> {
+    root: &'a Path,
+    real_root: PathBuf,
+    /// The folder `[web] files` names.
+    files: PathBuf,
+    /// The folders being copied, outermost first.
+    inside: Vec<PathBuf>,
+    hidden: &'a mut Vec<PathBuf>,
+}
+
+impl Copy<'_> {
+    fn folder(&mut self, from: &Path, to: &Path) -> Result<(), String> {
+        let fail = |e: std::io::Error| format!("{}: {e}", from.display());
         std::fs::create_dir_all(to).map_err(fail)?;
         for entry in std::fs::read_dir(from).map_err(fail)? {
             let name = entry.map_err(fail)?.file_name();
-            copy_tree(&from.join(&name), &to.join(&name))?;
+            let (path, to) = (from.join(&name), to.join(&name));
+            if dotted(Path::new(&name)) {
+                self.hidden.push(path);
+                continue;
+            }
+            let real = resolve(self.root, &path)?;
+            // A link may also reach a hidden name elsewhere in the project.
+            let below = real
+                .strip_prefix(&self.files)
+                .or_else(|_| real.strip_prefix(&self.real_root));
+            if below.is_ok_and(dotted) {
+                self.hidden.push(path);
+            } else if !real.is_dir() {
+                std::fs::copy(&real, &to).map_err(|e| format!("{}: {e}", path.display()))?;
+            } else if self.inside.contains(&real) {
+                return Err(format!("{} links to a folder it is in", path.display()));
+            } else {
+                self.inside.push(real);
+                self.folder(&path, &to)?;
+                self.inside.pop();
+            }
         }
-        return Ok(());
+        Ok(())
     }
-    std::fs::copy(from, to).map(|_| ()).map_err(fail)
+}
+
+/// Whether a name in `path` starts with a dot.
+fn dotted(path: &Path) -> bool {
+    path.components()
+        .any(|c| matches!(c, Component::Normal(n) if n.to_string_lossy().starts_with('.')))
 }
 
 #[cfg(test)]
@@ -286,6 +361,106 @@ mod tests {
         std::fs::write(files.join("Trino.js"), "x").unwrap();
         let e = copy_files(&p, &out).unwrap_err();
         assert!(e.contains("trino.js"), "{e}");
+    }
+
+    #[test]
+    fn every_name_the_build_writes_is_reserved() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = project("files = \"files\"", "T", "d");
+        p.root = dir.path().into();
+        let (files, out) = (dir.path().join("files"), dir.path().join("out"));
+        std::fs::create_dir_all(&out).unwrap();
+        for name in [
+            "index.html",
+            "trino.js",
+            "trino.wasm",
+            "assets",
+            "basis",
+            "snippets",
+        ] {
+            std::fs::create_dir_all(files.join(name)).unwrap();
+            let e = copy_files(&p, &out).unwrap_err();
+            assert!(e.contains(&format!("the build's own {name}")), "{e}");
+            std::fs::remove_dir(files.join(name)).unwrap();
+        }
+        copy_files(&p, &out).unwrap();
+    }
+
+    #[test]
+    fn hidden_names_stay_behind_and_are_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut p = project("files = \"web/files\"", "T", "d");
+        p.root = dir.path().into();
+        let (files, out) = (dir.path().join("web/files"), dir.path().join("out"));
+        for d in [files.join(".git"), files.join("art"), out.clone()] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        for f in [".env", ".git/HEAD", "art/.secret", "art/a.png"] {
+            std::fs::write(files.join(f), "x").unwrap();
+        }
+        let left = copy_files(&p, &out).unwrap();
+        let want = [".env", ".git", "art/.secret"].map(|f| files.join(f));
+        assert_eq!(left, want);
+        assert!(out.join("art/a.png").is_file());
+        for f in [".env", ".git", "art/.secret"] {
+            assert!(!out.join(f).exists(), "{f} was copied");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_never_brings_in_what_is_outside_the_project_or_hidden() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let (root, outside) = (dir.path().join("game"), dir.path().join("private"));
+        let (files, out) = (root.join("web/files"), root.join("out"));
+        for d in [&files, &outside, &out, &root.join("art")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(outside.join("key.html"), "{{TITLE}}{{CANVAS_ID}}").unwrap();
+        std::fs::write(root.join("art/a.png"), "a").unwrap();
+        std::fs::write(root.join(".env"), "secret").unwrap();
+        let mut p = project(
+            "files = \"web/files\"\ntemplate = \"web/page.html\"",
+            "T",
+            "d",
+        );
+        p.root = root.clone();
+
+        // A link inside the project is followed; one to a hidden file is not.
+        symlink(root.join("art"), files.join("art")).unwrap();
+        symlink(root.join(".env"), files.join("env.txt")).unwrap();
+        assert_eq!(copy_files(&p, &out).unwrap(), [files.join("env.txt")]);
+        assert!(out.join("art/a.png").is_file() && !out.join("env.txt").exists());
+
+        for target in [outside.clone(), outside.join("key.html")] {
+            symlink(&target, files.join("link")).unwrap();
+            let e = copy_files(&p, &out).unwrap_err();
+            assert!(
+                e.contains("out of the project") && e.contains("link"),
+                "{e}"
+            );
+            assert!(!out.join("link").exists());
+            std::fs::remove_file(files.join("link")).unwrap();
+        }
+        symlink(&files, files.join("again")).unwrap();
+        let e = copy_files(&p, &out).unwrap_err();
+        assert!(e.contains("a folder it is in"), "{e}");
+
+        symlink(outside.join("key.html"), root.join("web/page.html")).unwrap();
+        let e = render(&p, &Facts::default()).unwrap_err();
+        assert!(
+            e.contains("[web] template") && e.contains("out of the project"),
+            "{e}"
+        );
+        // The folder itself may be the link.
+        std::fs::rename(&files, root.join("web/old")).unwrap();
+        symlink(&outside, &files).unwrap();
+        let e = copy_files(&p, &out).unwrap_err();
+        assert!(
+            e.contains("[web] files") && e.contains("out of the project"),
+            "{e}"
+        );
     }
 
     /// The page new projects get: every marker, nothing of the engine's

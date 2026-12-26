@@ -41,6 +41,10 @@ pub struct MemoryPolicy {
     /// them back ([`PcRenderer::take_wanted_meshes`]), and they stay from then
     /// on. `None`: always kept.
     pub release_meshes: Option<u32>,
+    /// The most bytes, on the GPU and beside it, of the meshes a game has kept
+    /// ([`DynamicMesh::kept`](trino_core::DynamicMesh::kept)). What doesn't fit
+    /// is sent with each draw, as a mesh that isn't kept: no picture tells.
+    pub kept_meshes: u64,
 }
 
 /// When the GPU T&L gets a mesh's vertices.
@@ -61,6 +65,7 @@ impl MemoryPolicy {
         idle_frames: None,
         idle_targets: None,
         release_meshes: None,
+        kept_meshes: 256 << 20,
     };
     pub const SAVE: MemoryPolicy = MemoryPolicy {
         release_first: true,
@@ -68,6 +73,7 @@ impl MemoryPolicy {
         idle_frames: Some(600),
         idle_targets: None,
         release_meshes: None,
+        kept_meshes: 128 << 20,
     };
 }
 

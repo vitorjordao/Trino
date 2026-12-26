@@ -13,7 +13,7 @@ use trino_core::shadow::{ShadowCast, ShadowPlane, ShadowSettings};
 use trino_core::water::Water;
 use trino_core::{
     Blend, Color, DrawFlags, DynVertex, DynamicMesh, LightShadow, LocalLight, Mat34, ModelParams,
-    Renderer, Shading, SpriteId, Transform3, Vec2, Vec3, smooth_normals,
+    RenderTarget, Renderer, Shading, SpriteId, Transform3, Vec2, Vec3, smooth_normals,
 };
 use trino_platform_pc::renderer::MemoryPolicy;
 use trino_platform_pc::{PcRenderer, SimProfile};
@@ -418,7 +418,7 @@ fn one_mesh_is_drawn_many_ways_in_a_frame() {
 }
 
 /// A mesh with vertices of another count, or other UVs, is another mesh
-/// whatever its version says; a broken one is refused, and the old one with it.
+/// whatever its version says; a broken one under a new version is refused.
 #[test]
 fn a_mesh_of_another_size_is_new_under_an_old_version() {
     let _gpu = gpu();
@@ -561,5 +561,321 @@ fn kept_meshes_count_toward_the_limit() {
         });
         let s = r.stats();
         assert_eq!((s.dynamic_meshes, s.dynamic_rejected), (3, 1));
+    }
+}
+
+/// Let go of and named again in one frame, as a level that starts over does:
+/// the new mesh shows, in that frame and after it, though its version and its
+/// sizes are the old one's.
+#[test]
+fn an_id_let_go_of_is_free_in_the_same_frame() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    let old = sheet(8, 0.0, Color::rgb(220, 60, 60));
+    let new = sheet(8, 2.0, Color::rgb(60, 220, 60));
+    let mesh = |of: &'static Vertices| DynamicMesh::new(&of.0, &of.1);
+    let (old, new) = (Box::leak(Box::new(old)), Box::leak(Box::new(new)));
+    let (old, new) = (mesh(old), mesh(new));
+    let m = at(0.0, 1.0, 0.0, Vec3::new(2.0, 2.0, 2.0));
+    let p = ModelParams {
+        shadow: ShadowCast::Mesh,
+        ..ModelParams::DEFAULT
+    };
+    let let_go = DynamicMesh::new(&[], &[]).kept(1, 0);
+    for gpu_path in [true, false] {
+        r.set_hw_tnl(gpu_path);
+        dress(&mut r, PLAIN);
+        let want = frame(&mut r, PLAIN, |r| r.draw_mesh(&new, &m, &p));
+        // (The old one drawn before it in that frame too, out of the picture.)
+        let away = at(0.0, 1.0, -60.0, Vec3::new(2.0, 2.0, 2.0));
+        for drawn_too in [false, true] {
+            let name = format!("gpu {gpu_path}, drawn too: {drawn_too}");
+            for _ in 0..2 {
+                frame(&mut r, PLAIN, |r| r.draw_mesh(&old.kept(1, 1), &m, &p));
+            }
+            let got = frame(&mut r, PLAIN, |r| {
+                if drawn_too {
+                    r.draw_mesh(&old.kept(1, 1), &away, &p);
+                }
+                r.draw_mesh(&let_go, &m, &p);
+                r.draw_mesh(&new.kept(1, 1), &m, &p);
+            });
+            same(&want, &got, &format!("{name}, its frame"));
+            for _ in 0..2 {
+                let got = frame(&mut r, PLAIN, |r| r.draw_mesh(&new.kept(1, 1), &m, &p));
+                same(&want, &got, &format!("{name}, after it"));
+            }
+            assert_eq!(r.kept_meshes(), 1, "{name}");
+            frame(&mut r, PLAIN, |r| r.draw_mesh(&let_go, &m, &p));
+            assert_eq!(r.kept_meshes(), 0, "{name}");
+        }
+    }
+}
+
+/// The first draw that needs something the mesh has not left yet (its
+/// triangles wound the other way, a normal per corner, its vertices on the
+/// CPU) comes in a later frame than the mesh: it is sent then, once.
+#[test]
+fn a_later_frame_draws_it_another_way() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    let (v, i) = sheet(8, 0.0, Color::WHITE);
+    let mesh = DynamicMesh {
+        uvs: true,
+        ..DynamicMesh::new(&v, &i)
+    };
+    let ways = draws();
+    for look in [looks()[0], looks()[2], looks()[3]] {
+        dress(&mut r, look);
+        for (k, (m, p, cutoff)) in ways.iter().enumerate() {
+            for back in [false, true] {
+                let draw = |r: &mut PcRenderer, mesh: &DynamicMesh<'_>| {
+                    r.set_alpha_cutoff(*cutoff);
+                    r.set_back_faces(back);
+                    r.draw_mesh(mesh, m, p);
+                    r.set_back_faces(false);
+                    r.set_alpha_cutoff(None);
+                };
+                let name = format!("{look:?}, way {k}, back {back}");
+                let id = 100 + k as u64 * 2 + u64::from(back);
+                let kept = mesh.kept(id, 1);
+                let want = frame(&mut r, look, |r| draw(r, &mesh));
+                // It arrives as the plainest of draws, without a shadow.
+                frame(&mut r, look, |r| {
+                    r.draw_mesh(&kept, &ways[0].0, &ModelParams::DEFAULT)
+                });
+                let got = frame(&mut r, look, |r| draw(r, &kept));
+                same(&want, &got, &format!("{name}, the first time"));
+                let got = frame(&mut r, look, |r| draw(r, &kept));
+                same(&want, &got, &format!("{name}, the second"));
+                let sent = r.frame_times().dynamic_bytes;
+                assert!(sent <= FLOOR, "{name}: {sent} bytes the second time");
+                frame(&mut r, look, |r| {
+                    r.draw_mesh(&DynamicMesh::new(&[], &[]).kept(id, 0), m, p)
+                });
+            }
+        }
+    }
+    assert_eq!(r.kept_meshes(), 0);
+}
+
+/// A mesh that can't be drawn, under a version the renderer knows: where
+/// nothing has to be read the old one is drawn, and wherever something has
+/// (no stream any more, another kind of stream, a shadow, the CPU path) the
+/// draw is refused, as a mesh that isn't kept would be.
+#[test]
+fn a_broken_mesh_under_a_known_version_is_refused() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    let made = sheet(8, 0.0, Color::WHITE);
+    let broken = &rubbish(std::slice::from_ref(&made))[0];
+    // (Only an index is wrong here: the vertices are the good ones.)
+    let index = (made.0.clone(), vec![u16::MAX; made.1.len()]);
+    let one = Vec3::new(1.0, 1.0, 1.0);
+    let (plain, mirrored) = (
+        at(0.0, 1.0, 0.0, one),
+        at(0.0, 1.0, 0.0, Vec3::new(-1.0, 1.0, 1.0)),
+    );
+    let p = ModelParams::DEFAULT;
+    let flat = ModelParams {
+        shading: Shading::Flat,
+        ..p
+    };
+    let decal = ModelParams {
+        flags: DrawFlags::DECAL,
+        ..p
+    };
+    let casts = ModelParams {
+        shadow: ShadowCast::Mesh,
+        ..p
+    };
+    let pane = ModelParams {
+        texture: Some(PANE),
+        ..p
+    };
+    // How the later draw differs, whether the GPU was refused memory between,
+    // and whether the CPU path draws.
+    let cases = [
+        ("no stream any more", plain, p, true, true),
+        ("no stream, flat", plain, flat, true, true),
+        ("flat", plain, flat, false, true),
+        ("a decal", plain, decal, false, true),
+        ("mirrored", mirrored, p, false, true),
+        ("a shadow", plain, casts, false, true),
+        ("a texture that blends", plain, pane, false, true),
+        ("the CPU path", plain, p, false, false),
+    ];
+    let mut id = 0;
+    for look in [looks()[0], looks()[2]] {
+        dress(&mut r, look);
+        for (what, m, p, forget, gpu_path) in cases {
+            for (v, i) in [broken, &index] {
+                id += 1;
+                let good = DynamicMesh {
+                    uvs: true,
+                    ..DynamicMesh::new(&made.0, &made.1)
+                };
+                let bad = DynamicMesh {
+                    uvs: true,
+                    ..DynamicMesh::new(v, i)
+                };
+                r.set_hw_tnl(true);
+                frame(&mut r, look, |r| {
+                    r.draw_mesh(&good.kept(id, 1), &plain, &ModelParams::DEFAULT)
+                });
+                if forget {
+                    r.forget_gpu_meshes();
+                }
+                r.set_hw_tnl(gpu_path);
+                let none = frame(&mut r, look, |_| ());
+                let got = frame(&mut r, look, |r| r.draw_mesh(&bad.kept(id, 1), &m, &p));
+                let s = r.stats();
+                let counts = (s.dynamic_meshes, s.dynamic_rejected);
+                assert_eq!(counts, (1, 1), "{what}, {look:?}");
+                same(&none, &got, what);
+                // The good one comes back under the same version.
+                let want = frame(&mut r, look, |r| r.draw_mesh(&good, &m, &p));
+                let got = frame(&mut r, look, |r| r.draw_mesh(&good.kept(id, 1), &m, &p));
+                same(&want, &got, &format!("{what}, good again"));
+            }
+        }
+    }
+}
+
+/// Past the policy's bytes a mesh is drawn as one that isn't kept, sent every
+/// frame, whatever is short of room: its stream, another kind of it, its
+/// vertices for a shadow or the CPU path. What is held never passes the limit,
+/// and there is room again when others go.
+#[test]
+fn what_is_held_stays_under_the_limit_of_bytes() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    let made = meshes(0.0);
+    for gpu_path in [true, false] {
+        for look in [looks()[0], looks()[3]] {
+            let mut last = u64::MAX;
+            r.set_hw_tnl(gpu_path);
+            dress(&mut r, look);
+            let want = frame(&mut r, look, |r| all(r, &made, None));
+            for limit in [0, 9_000, 40_000, 90_000, 1 << 20] {
+                let name = format!("gpu {gpu_path}, {look:?}, {limit} bytes");
+                r.set_memory_policy(MemoryPolicy {
+                    kept_meshes: limit,
+                    ..MemoryPolicy::KEEP
+                });
+                for _ in 0..3 {
+                    let got = frame(&mut r, look, |r| all(r, &made, Some(1)));
+                    same(&want, &got, &name);
+                    assert!(r.kept_mesh_bytes() <= limit, "{name}");
+                    let s = r.stats();
+                    let counts = (s.dynamic_meshes as usize, s.dynamic_rejected);
+                    assert_eq!(counts, (1 + made.len(), 0), "{name}");
+                }
+                // The more room, the less is sent; with enough, nothing.
+                let sent = u64::from(r.frame_times().dynamic_bytes);
+                assert!(sent <= last, "{name}: {sent} bytes after {last}");
+                last = sent;
+                if limit == 0 {
+                    assert_eq!(r.kept_mesh_bytes(), 0);
+                    assert_eq!(sent > u64::from(FLOOR), gpu_path, "{name}");
+                } else if limit > 90_000 {
+                    assert!(sent <= u64::from(FLOOR), "{name}: {sent}");
+                    assert!(r.kept_mesh_bytes() > 40_000, "{name}");
+                } else {
+                    assert!(r.kept_mesh_bytes() > 0, "{name}");
+                }
+            }
+            for k in 0..made.len() as u64 {
+                frame(&mut r, look, |r| {
+                    let gone = DynamicMesh::new(&[], &[]).kept(k, 0);
+                    r.draw_mesh(&gone, &Mat34::IDENTITY, &ModelParams::DEFAULT);
+                });
+            }
+            assert_eq!((r.kept_meshes(), r.kept_mesh_bytes()), (0, 0));
+        }
+    }
+}
+
+/// A picture drawn into a texture has its kept meshes too, the same ones as
+/// the screen's.
+#[test]
+fn a_render_target_draws_them() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    let made = meshes(0.0);
+    let target = RenderTarget::new("targets/kept", 160, 90);
+    let both = |r: &mut PcRenderer, version: Option<u64>| {
+        r.begin_frame(Color::BLACK);
+        let camera = Camera3 {
+            eye: Vec3::new(0.0, 5.0, -7.0),
+            target: Vec3::new(0.0, 0.2, 0.2),
+            fov_y: 60f32.to_radians(),
+            ..Camera3::DEFAULT
+        };
+        assert!(r.begin_target(&target, Color::rgb(20, 30, 60)));
+        r.set_camera(&camera);
+        r.set_light(&DEFAULT_LIGHT);
+        all(r, &made, version);
+        r.end_target();
+        r.set_camera(&camera);
+        all(r, &made, version);
+        r.end_frame();
+        let inside = r.read_target(&target).expect("the target was drawn");
+        (inside, r.read_offscreen(), r.frame_times().dynamic_bytes)
+    };
+    for gpu_path in [true, false] {
+        r.set_hw_tnl(gpu_path);
+        dress(&mut r, PLAIN);
+        let want = both(&mut r, None);
+        for step in 0..3 {
+            let got = both(&mut r, Some(1));
+            same(&want.0, &got.0, &format!("target, gpu {gpu_path}, {step}"));
+            same(&want.1, &got.1, &format!("screen, gpu {gpu_path}, {step}"));
+            assert!(step == 0 || got.2 == 0, "{} bytes again", got.2);
+        }
+    }
+}
+
+/// Strict mode reads what nothing else does, and says once that a mesh changed
+/// under its version; the picture is the same as without it.
+#[test]
+fn strict_mode_tells_of_other_data_under_an_old_version() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    let (old, new) = (sheet(8, 0.0, Color::WHITE), sheet(8, 2.0, Color::WHITE));
+    let m = at(0.0, 1.0, 0.0, Vec3::new(2.0, 2.0, 2.0));
+    let p = ModelParams::DEFAULT;
+    let show = |r: &mut PcRenderer, (v, i): &Vertices, version| {
+        frame(r, PLAIN, |r| {
+            r.draw_mesh(&DynamicMesh::new(v, i).kept(1, version), &m, &p)
+        })
+    };
+    for strict in [false, true] {
+        r.set_strict(strict);
+        let before = r.kept_meshes_changed();
+        let version = 1 + 10 * u64::from(strict);
+        let want = show(&mut r, &old, version);
+        show(&mut r, &old, version);
+        assert_eq!(r.kept_meshes_changed(), before);
+        for _ in 0..3 {
+            let got = show(&mut r, &new, version);
+            same(&want, &got, "the old mesh");
+            assert_eq!(r.kept_meshes_changed(), before + u32::from(strict));
+        }
+        show(&mut r, &new, version + 1);
+        show(&mut r, &new, version + 1);
+        assert_eq!(r.kept_meshes_changed(), before + u32::from(strict));
     }
 }

@@ -129,20 +129,28 @@ impl<'a> DynamicMesh<'a> {
     }
 
     /// The same mesh, to be kept as `id` (ADR 0095): drawn again with the
-    /// `version`, the sizes and the texture it was last drawn with, its
-    /// vertices and indices are **not read, compared or sent**. Change them
-    /// and the version together: under an old version the old mesh is drawn.
+    /// `version`, the sizes and the texture it was last drawn with, it is
+    /// **not compared, nor sent again**.
     ///
-    /// Make the call every frame, with the data: it is also what fills a
-    /// renderer whose GPU was lost, or that let the mesh go because it was
-    /// not drawn for a while. The matrix and the parameters are the call's,
+    /// Make the call every frame, with the data, and hand over **the same,
+    /// valid data for as long as the version is the same**: it may be read
+    /// again in any frame (a GPU that lost it, a mesh not drawn for a while,
+    /// the first draw that is mirrored, flat or casts a shadow). Other data
+    /// takes a version that `id` never had: under an old one, with as many
+    /// vertices and indices, the old mesh is drawn. So don't count versions
+    /// from the start again when a level starts over, unless every `id` was let
+    /// go of first. (On the PC and the Web, strict mode compares, and warns.)
+    ///
+    /// The matrix and the parameters are the call's,
     /// as always, so a mesh that moves, or changes its texture through
     /// [`ModelParams::texture`](crate::ModelParams::texture), keeps its
     /// version. One `id` may be drawn many times in a frame.
     ///
     /// To let go of it at once, draw it empty:
-    /// `DynamicMesh::new(&[], &[]).kept(id, 0)`. A target that keeps nothing
-    /// draws the mesh as any other.
+    /// `DynamicMesh::new(&[], &[]).kept(id, 0)`; the `id` is free for another
+    /// mesh from that call on. One not drawn for 600 frames goes by itself, so
+    /// a new `id` every frame holds 600 meshes. A target that keeps nothing,
+    /// or has no room for more, draws the mesh as any other.
     pub const fn kept(self, id: u64, version: u64) -> DynamicMesh<'a> {
         let _ = KeptMesh { id, version };
         DynamicMesh {

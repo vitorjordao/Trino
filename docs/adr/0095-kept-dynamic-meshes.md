@@ -21,20 +21,30 @@ r.draw_mesh(&wall, &matrix, &params);
 ```
 
 `DynamicMesh::kept(id, version)` names the mesh: `id` is any number of the game's, `version` another
-number for other content. Under the version it was last drawn with, its vertices and indices are not
-read, checked, compared or sent. The renderer never compares bytes: that is the walk the call is
-there to avoid.
+number for other content. Under the version it was last drawn with it is not compared, nor sent
+again. The renderer never compares bytes: that is the walk the call is there to avoid.
+
+**The data must stay valid, and the same, for as long as the version is the same.** Most frames don't
+look at it, but any frame may have to read it again: after the GPU's copy is gone, and at the first draw
+that needs what the mesh has not left yet (mirrored, flat, a decal, a shadow, the CPU path). It is
+checked then, and a mesh that can't be drawn is refused with `DropReason::Invalid`, as any other.
+
+- **Versions don't start over with a level.** With the old counts, uvs and texture under an old version,
+  the old mesh is drawn. Count on, or let go of every id first: an id let go of is free from that call on,
+  in the same frame too.
+- **Strict mode compares:** it keeps a digest of what each mesh was made from and says once, on stderr,
+  that one came with other data under its version (`PcRenderer::kept_meshes_changed` counts them).
 
 The call stays the one of every frame, with the data, as `write_texture`'s is (ADR 0086). So there
 is no state for the game to rebuild: a renderer that lost what it held (a lost WebGL2 context, a
-device without room, a mesh nobody drew for ten seconds) takes it from the next call.
+device without room, a mesh nobody drew for 600 frames) takes it from the next call.
 
 - The matrix and the `ModelParams` belong to the draw: a mesh that moves, changes its tint or its
   texture through `ModelParams::texture` keeps its version. One id may be drawn many times a frame.
 - Another count of vertices or indices, other UVs or another default texture is another mesh whatever
   the version says.
 - An empty mesh lets go of its id: `DynamicMesh::new(&[], &[]).kept(id, 0)`. So do 600 frames without
-  a draw.
+  a draw, which are ten seconds only at 60 a second. A new id every frame holds 600 meshes.
 - It is one of the frame's `set_dynamic_mesh_limit`, like any `draw_mesh`.
 
 ### 2. A field, not a method
@@ -55,7 +65,10 @@ profiles read `draw_mesh` as before.
   kept mesh casts as a model does, so the shadow maps see that it stood still.
 - **Two versions of one id in a frame:** the frame's draws read the buffers after the last write, so
   the second version is drawn as an ordinary dynamic mesh that frame.
-- **At most 16 384** are held. Past them a mesh is sent every frame.
+- **At most 16 384 meshes, and `MemoryPolicy::kept_meshes` bytes** of buffers and blobs together:
+  256 MiB on the PC, 128 MiB in a page (16 384 meshes of 52 KB would be 860 MB). What doesn't fit, a
+  mesh or one more stream of it, is sent with each draw as an ordinary dynamic mesh, and takes its
+  place when others go. `PcRenderer::kept_mesh_bytes` says how much is held.
 - They count in `PcRenderer::video_memory().meshes`, are dropped with every other mesh when the device
   refuses memory (ADR 0091), and do not go over to the renderer that takes a lost one's place: the
   game's next draw fills it. `WebConfig::release_meshes` leaves their blobs alone, for no file holds
@@ -68,7 +81,8 @@ profiles read `draw_mesh` as before.
   textured, cut out, stretched, mirrored and water surfaces, under the sun's map, planar and lamp
   shadows, fog, linear light and MSAA.
 - **What is sent is tested by count, not by time:** a mesh at rest is given rubbish (NaN, indices out
-  of range) under its old version, and the frame must send no byte of it and look the same.
+  of range) under its old version, and the frame must send no byte of it and look the same. (A game may
+  not do that: a draw that has to read it is refused.)
 - **Cost** (`still_mesh_cost`, release: 24 meshes of 784 vertices and 1 458 triangles, none of which
   changes; the CPU time of the drawing thread, on a machine shared with other work), per frame:
 
@@ -83,7 +97,7 @@ profiles read `draw_mesh` as before.
   come out of its blob: the calls get cheaper and that part dearer, 0.98 → 0.71 ms in all. A mesh drawn
   on the CPU path (24 panes whose texture blends) gains only its calls, 0.42 → 0.02 ms of 4.3.
 - **A game that changes the vertices and not the version sees the old mesh.** That is the price of not
-  reading them; the self-test's `kept meshes` step holds the renderer to it.
+  comparing them; the self-test's `kept meshes` step holds the renderer to it, and strict mode says so.
 - A `DynamicMesh` literal that names every field needs `..DynamicMesh::new(vertices, indices)`.
 
 ## Not done

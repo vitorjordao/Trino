@@ -3779,62 +3779,6 @@ impl PcRenderer {
         )
     }
 
-    /// `draw_mesh` of a mesh held since an earlier call (ADR 0095). What it
-    /// casts is a model's shadow, read from its blob, so the maps can tell
-    /// that it stood still.
-    fn draw_kept(
-        &mut self,
-        held: &kept::Held,
-        call: u32,
-        mesh: &DynamicMesh<'_>,
-        matrix: &Mat34,
-        params: &ModelParams,
-    ) {
-        let key = held.key;
-        // As for a slot, but what the CPU once read stays for the next frame.
-        let cast = self.shadows.tier() >= ShadowTier::Planar || !self.lamp_marks.is_empty();
-        let read = params.shadow.casts() && cast || !self.gpu_tnl_active();
-        let mut whole = self.meshes.contains_key(&key);
-        if !whole && read {
-            whole = self.write_blob(key, Vec::new(), mesh);
-            if !whole {
-                self.drop_mesh(call, mesh, DropReason::Invalid);
-                return;
-            }
-        } else if !whole {
-            self.meshes.insert(key, (Vec::new(), held.layout));
-        }
-        self.dyn_kept += 1;
-        self.frame_stats.dynamic_meshes += 1;
-        if params.shadow.casts() {
-            self.cast_shadow(ModelId(key), matrix, params);
-        }
-        let (params, on_gpu, on_cpu) = self.draw_as_model(key, matrix, params);
-        if on_gpu && let Some(gpu) = &mut self.gpu {
-            let at = (key, held.rev);
-            let bytes = gpu.keep_dynamic(&self.device, &self.queue, at, mesh, &params);
-            self.times.dynamic_bytes += bytes as u32;
-        }
-        if whole {
-            return;
-        }
-        match on_cpu {
-            Some(jobs) => {
-                if !self.write_blob(key, Vec::new(), mesh) {
-                    self.meshes.remove(&key);
-                    self.cpu_jobs.truncate(jobs);
-                    self.dyn_kept -= 1;
-                    self.frame_stats.dynamic_meshes -= 1;
-                    self.drop_mesh(call, mesh, DropReason::Invalid);
-                }
-            }
-            // (No mesh without vertices outlives the call.)
-            None => {
-                self.meshes.remove(&key);
-            }
-        }
-    }
-
     /// Take slot `k` out of `meshes`, keeping its blob's memory.
     fn retire_dynamic(&mut self, k: usize) {
         let (key, spare) = &mut self.dyn_slots[k];
@@ -11211,8 +11155,10 @@ impl Renderer for PcRenderer {
             return;
         }
         let finite = matrix.m.iter().flatten().all(|v| v.is_finite());
-        // (A kept mesh was checked when it came.)
-        if !finite || !self.kept.knows(mesh) && mesh.check(max).is_err() {
+        // (A kept mesh was checked when it came, and is again if it has to be
+        // read.)
+        let known = self.kept.knows(mesh);
+        if !finite || !known && mesh.check(max).is_err() {
             self.drop_mesh(call, mesh, DropReason::Invalid);
             return;
         }
@@ -11226,8 +11172,9 @@ impl Renderer for PcRenderer {
             self.drop_mesh(call, mesh, DropReason::Limit);
             return;
         }
-        if let Some(held) = self.keep_mesh(mesh) {
-            self.draw_kept(&held, call, mesh, matrix, params);
+        if let Some(held) = self.keep_mesh(mesh)
+            && self.draw_kept((held, known), call, mesh, matrix, params)
+        {
             return;
         }
         let (k, key) = self.dynamic_slot();

@@ -982,6 +982,63 @@ mod tests {
         }
     }
 
+    /// Prints a `== name` line before each pipeline it builds, for a driver
+    /// that says what a shader compiled to (docs/TESTING.md, "Registers of a
+    /// shader").
+    #[test]
+    #[ignore = "a measurement"]
+    fn shader_stats() {
+        let r = match pollster::block_on(super::super::PcRenderer::new_headless(
+            super::super::SimProfile::Native,
+        )) {
+            Ok(r) => r,
+            Err(e) => return eprintln!("skipping: {e}"),
+        };
+        eprintln!("adapter: {}", r.adapter_info());
+        let gpu = LinearGpu::new(&r.device, &r.globals_bgl, &r.tex3d_bgl, false);
+        let format = super::super::OFFSCREEN_FORMAT;
+        let alpha = wgpu::BlendState::ALPHA_BLENDING;
+        for lamps in [false, true] {
+            for terms in Terms::ALL {
+                for twin in [false, true] {
+                    let source = gpu.source.wgsl(terms, lamps);
+                    let twinned = source.map(|s| {
+                        if twin {
+                            super::super::blend::twin(&s)
+                        } else {
+                            s
+                        }
+                    });
+                    let [tri, mesh] = twinned.map(|s| module(&r.device, "stats", s));
+                    let name = |path: &str, fs: &str| {
+                        let lamps = if lamps { "lamps" } else { "none" };
+                        let blend = if twin { "linear" } else { "encoded" };
+                        eprintln!("== {path} {terms:?} {lamps} {blend} {fs}");
+                    };
+                    for (fs, i) in [
+                        ("fs_linear", 2),
+                        ("fs_linear_cut", 6),
+                        ("fs_linear_mul", 20),
+                    ] {
+                        name("tri", fs);
+                        super::super::lit_tri_pipeline(
+                            &r.device,
+                            &gpu.source.tri_layout,
+                            &tri,
+                            ("vs_tri_linear", fs),
+                            (format, 1),
+                            true,
+                            alpha,
+                        );
+                        name("mesh", fs);
+                        let entries = (&mesh, &gpu.source.mesh_layout, "vs_mesh_linear", fs);
+                        gpu_tnl::mesh_pipeline(&r.device, i, entries, 1, format);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn webgl2_translates_both_modules() {
         for terms in Terms::ALL {

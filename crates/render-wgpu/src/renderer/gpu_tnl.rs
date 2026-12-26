@@ -1654,7 +1654,7 @@ pub(super) fn linear_pipelines(
 
 /// The pipeline [`pipe_index`] `i` over the mesh and instance streams with
 /// these shaders.
-fn mesh_pipeline(
+pub(super) fn mesh_pipeline(
     device: &wgpu::Device,
     i: usize,
     (module, layout, vs, fs): (&wgpu::ShaderModule, &wgpu::PipelineLayout, &str, &str),

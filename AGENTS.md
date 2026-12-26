@@ -3607,3 +3607,9 @@ cargo test --workspace
 - **A baked sky's columns follow where the sky changes** (ADR 0089): a band thinner than a twentieth of
   the height falls between a `SkyTable`'s columns. And a `SkyId` kept past its frame draws the three
   colors: push the table every frame, it uploads only when it changed.
+- **No loop of texture reads inside the loop over the lights** (ADR 0084, #265): what each light worked
+  out stays in registers across every read, and an integrated GPU then runs half the waves (64 → 124
+  registers, 9.8 → 17 ms a frame) while a discrete one shows nothing. Work it out before the loop, and
+  count registers (`docs/TESTING.md` › Registers of a shader).
+- **A biased shadow caster leaves out the faces turned from the light** (ADR 0025 §13): whole, they cast
+  the width the lit side lost.

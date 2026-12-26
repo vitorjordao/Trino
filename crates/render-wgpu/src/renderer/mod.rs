@@ -358,6 +358,9 @@ pub struct PcFrameTimes {
     /// Bytes written to GPU buffers (sprite instances, triangle vertices,
     /// light sets, AO parameters).
     pub upload_bytes: u32,
+    /// Bytes of the dynamic meshes' vertices and indices written for the
+    /// GPU's T&L (`Renderer::draw_mesh`).
+    pub dynamic_bytes: u32,
     /// Screen-space AO passes run (0 or 1: the frame's 3D, once).
     pub ao_passes: u32,
     /// Pipeline changes between those draw calls (what a browser's
@@ -10453,7 +10456,8 @@ impl Renderer for PcRenderer {
             && let Some(gpu) = &mut self.gpu
         {
             let at = gpu_tnl::mesh_key(key, 0);
-            gpu.write_dynamic(&self.device, &self.queue, at, mesh);
+            let bytes = gpu.write_dynamic(&self.device, &self.queue, at, mesh, &params);
+            self.times.dynamic_bytes += bytes as u32;
         }
         let whole = (self.meshes.get(&key)).is_some_and(|(_, l)| l.has_vertices());
         if self.cpu_jobs.len() != jobs {

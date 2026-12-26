@@ -396,13 +396,13 @@ moved or not. A bias (§13) added a normal per vertex and a test per triangle.
 
   | Case | Before, ms | After, ms | Before, KB a frame | After, KB a frame |
   |---|---|---|---|---|
-  | no shadows | 0.33 | 0.33 | 25 | 25 |
-  | map | 1.61 | 0.87 | 6 413 | 1 117 |
-  | map, `normal_bias` 1 | 5.40 | 1.28 | 3 219 | 571 |
-  | the same, every caster moving | 5.31 | 5.45 | 3 219 | 3 219 |
-  | the same, a lens that zooms | 5.29 | 5.47 | 3 208 | 3 208 |
+  | no shadows | 0.26 | 0.22 | 25 | 25 |
+  | map | 1.73 | 0.94 | 6 413 | 1 117 |
+  | map, `normal_bias` 1 | 5.67 | 1.12 | 3 219 | 571 |
+  | the same, every caster moving | 5.77 | 5.62 | 3 219 | 3 219 |
+  | the same, a lens that zooms | 5.74 | 5.46 | 3 208 | 3 208 |
 
-  Median of three alternated rounds; between rounds the last two rows moved by up to 0.6 ms, more than they differ.
+  Median of three alternated rounds; the last two rows moved by up to 0.5 ms from round to round, more than they differ.
   What is still sent in rows two and three is the 12 posed casters.
 
 - **Tests:** `crates/platform-pc/tests/sun_casters.rs` counts bytes, changes each part of the state alone and holds every frame to a

@@ -2480,6 +2480,8 @@ cargo test --workspace
   and a low-pass at Nyquist are unity in the spec, so glide a stage open and remove the nodes later.
 - **`play_voice`'s `None` tells a `VoicePool` to stop a lower voice and ask again** (ADR 0075): a sound
   that is only not worth starting (a one-shot with no device) answers a voice that is already over.
+- **A deadline for a sound is counted on the audio clock, not in frames** (#302): Chromium parks an output
+  that was silent for 30 s, and the page's frames go on while it wakes (2 s on CI). No voice is stuck.
 - **An audio test never counts on the machine's device**: CI has none. `PcAudio::new_offline`, or run it
   with `ALSA_CONFIG_PATH=/dev/null` before sending.
 - **An audio buffer's length is not its frames** (ADR 0074): a clip, a ring or a chunk may hold two

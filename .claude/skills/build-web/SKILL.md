@@ -81,6 +81,8 @@ frames `showcase`, `castle64_hub`, `texture_formats`, `draw_2d` at 640×480, sin
 
 The harness then reloads (`localStorage` save still there), clicks (audio `running`) and
 presses keys (`__trino.info.input` shows them). Runs: `chromium-webgl2`,
+`chromium-webgl2-noblocks` (every compressed texture extension hidden, #309: the self-test and
+the goldens from textures decoded to RGBA8, `target=RGBA8` checked in the load's log),
 `chromium-webgpu` (skipped, not failed, when the browser gives no adapter),
 `firefox-webgl2`, `webkit-webgl2`. Goldens: mean ≤ 3/255, ≤ 2% far pixels; `--bless`
 rewrites them from the first passing run — review the PNGs, and run `web_parity`.
@@ -144,6 +146,14 @@ says what was picked; WebGPU reports `gpu=unknown` (browsers hide the adapter's 
 - Something new that a frame makes calls `note_growth()` after it, or the peak misses it.
 - Local WebGPU loses its device by itself without the SwiftShader arguments of `run.mjs`.
 - `run.mjs`' ceiling (`GPU_CEILING`) is castle64's peak at 1280x720, High: raise it on purpose.
+
+## Textures (issue #309, ADR 0093)
+
+- The pack and the bundles have a texture once: KTX2, or RGBA8 where the bake made no KTX2 of it.
+  `TRINO_ASSETS: … target= ktx2_gpu= ktx2_rgba8=` says what the browser samples.
+- On WebGL2 `target=BC` needs `s3tc`, `s3tc_srgb`, `rgtc` and `bptc` all four (wgpu's rule).
+- A KTX2 entry alone begins an asset. Loaders ask `Entry::begins_asset`; one that lists "variants" by
+  kind drops the second of two textures in a row, with no error.
 
 ## Traces (issue #62)
 

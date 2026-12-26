@@ -3,7 +3,10 @@
 use std::path::Path;
 
 use serde::Deserialize;
+use trino_core::SpriteAlpha;
 use trino_core::mip::MipAlpha;
+
+use crate::texture::bc::{BESIDE_MASTER, BLOCKS, BlockSprite};
 
 #[derive(Debug, Deserialize)]
 struct IndexFile {
@@ -46,7 +49,11 @@ pub struct LoadedSprite {
     pub id: u32,
     pub width: u32,
     pub height: u32,
+    /// The master's pixels. Empty for a sprite that ships as its blocks
+    /// alone (a package, issue #309): [`LoadedSprite::pc_pixels`] decodes them.
     pub rgba: Vec<u8>,
+    /// What its alpha is for: the master's, whatever its blocks made of it.
+    pub alpha: SpriteAlpha,
     /// What the 3DS samples from the sprite's 3DS format, when that format
     /// loses something (`crate::texture`): the PC's 3DS profile draws it.
     pub preview_3ds: Option<Vec<u8>>,
@@ -54,7 +61,8 @@ pub struct LoadedSprite {
     /// profile uploads them where the GPU samples BC.
     pub compressed: Option<CompressedSprite>,
     /// The Web's KTX2 file (a Web bake whose format for the sprite is
-    /// KTX2): what a browser loads instead of the master.
+    /// KTX2): what a browser loads instead of the master. From a Web bundle,
+    /// which has no master, `rgba` is this file decoded.
     pub ktx2: Option<Vec<u8>>,
     /// The manifest asked for a mipmap chain (`mipmaps = true`, Bongo-Kart
     /// #178; the master's `TSPM` or `TSPD` magic): the PC's native profile
@@ -335,6 +343,46 @@ fn push_entry(
     what: &dyn Fn() -> String,
 ) -> Result<(), String> {
     match kind {
+        "sprite" if bytes.starts_with(BLOCKS) => {
+            let s =
+                BlockSprite::parse(&bytes).ok_or_else(|| format!("{}: bad BCn sprite", what()))?;
+            out.sprites.push(LoadedSprite {
+                logical,
+                id,
+                width: s.width,
+                height: s.height,
+                rgba: Vec::new(),
+                alpha: s.traits.alpha,
+                preview_3ds: None,
+                compressed: Some(CompressedSprite {
+                    format: s.format,
+                    data: s.blocks.to_vec(),
+                }),
+                ktx2: None,
+                mipmaps: s.traits.chain.is_some(),
+                mip_alpha: s.traits.chain.unwrap_or_default(),
+            });
+        }
+        // A Web bundle's texture, which has no other entry.
+        "sprite_ktx2" => {
+            use crate::texture::ktx2;
+            let bad = |e: String| format!("{}: {e}", what());
+            let info = ktx2::parse(&bytes).map_err(bad)?;
+            let rgba = ktx2::decode(&bytes).map_err(bad)?;
+            out.sprites.push(LoadedSprite {
+                logical,
+                id,
+                width: info.width,
+                height: info.height,
+                alpha: SpriteAlpha::of_rgba(&rgba),
+                rgba,
+                preview_3ds: None,
+                compressed: None,
+                mipmaps: info.levels > 1,
+                mip_alpha: trino_core::mip::ktx2_mip_alpha(&bytes),
+                ktx2: Some(bytes),
+            });
+        }
         "sprite" => {
             // A truncated file must be an error, not a `split_at` panic.
             // The first bytes say which mipmap chain it asks for
@@ -370,7 +418,9 @@ fn push_entry(
             let compressed = match variants.compressed {
                 Some(bytes) => {
                     let bad = || format!("{}: bad BCn blob", what());
-                    if bytes.len() < 16 || !bytes.starts_with(b"TBCN") || bytes[4..12] != rest[0..8]
+                    if bytes.len() < 16
+                        || !bytes.starts_with(BESIDE_MASTER)
+                        || bytes[4..12] != rest[0..8]
                     {
                         return Err(bad());
                     }
@@ -397,6 +447,7 @@ fn push_entry(
                 id,
                 width,
                 height,
+                alpha: SpriteAlpha::of_rgba(&rgba),
                 rgba,
                 preview_3ds,
                 compressed,
@@ -579,6 +630,9 @@ impl BundleLoad {
             let mut variants = Vec::new();
             while self.next < b.len() {
                 let e = b.entry(self.next);
+                if e.begins_asset(&first) {
+                    break;
+                }
                 let slot = match e.kind {
                     K::SpritePreview3ds => 0,
                     K::SpriteBc => 1,

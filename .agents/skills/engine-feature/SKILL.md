@@ -440,7 +440,7 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
 
 - **A new binary format or player file gets a fuzz target** in the same PR (the
   `robustness` skill › Adding a format): `crates/fuzz/tests/targets.rs::
-  every_binary_format_has_a_target` fails on a `…MAGIC` no target names. Validate at
+  every_binary_format_has_a_target` fails on a magic no target names. Validate at
   parse (load time), never in the hot path, and use checked arithmetic for every size
   product: the consoles' `usize` is 32 bits.
 - A self-test step must **assert** what the feature does: probe pixels, read back

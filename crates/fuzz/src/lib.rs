@@ -358,7 +358,7 @@ pub const TARGETS: &[Target] = &[
     #[cfg(feature = "host")]
     Target {
         name: "pc_asset",
-        formats: &["TSPR", "TSPM", "TSPD", "TBCN", "TSND", "PC asset"],
+        formats: &["TSPR", "TSPM", "TSPD", "TBCN", "TBCS", "TSND", "PC asset"],
         run: host_targets::pc_asset,
         max_len: 1 << 16,
         seeds: Seeds::Committed,

@@ -153,6 +153,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0089](adr/0089-reflected-sky-table.md) | Under the linear-light tier, a reflected sky as a table by height and gloss (`SkyTable`, `push_sky`), the curve a spot's cone fades by (`LinearLight::cone`), and translucent draws that receive shadows (`set_translucent_shadows`) |
 | [0090](adr/0090-cost-of-a-linear-frame.md) | What a frame in linear light costs on the PC and the Web: a post stack in 32 bits by choice, the occlusion darkening in place, opaque draws near to far, a dynamic vertex uploaded once, warm-ups that queue |
 | [0091](adr/0091-web-memory.md) | The memory a page holds: a refused allocation is seen and answered with a smaller picture or a message, a lost context comes back, a mesh goes to the GPU with its first draw, no copy nor target without a user |
+| [0093](adr/0093-package-sizes.md) | A package holds one form of each texture: KTX2 on the Web, BC blocks on the PC; what a browser or an adapter without them gets; what each kind of asset weighs in the zip |
 
 ## Plans and history
 

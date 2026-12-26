@@ -689,3 +689,75 @@ fn pc_and_web_packages_hold_only_platform_assets() {
     assert!(!o.status.success());
     assert!(json(&o)["error"].as_str().unwrap().contains("deadbeef.t3x"));
 }
+
+/// Issue #309: the report says what each kind of asset weighs, and the kinds
+/// add up to the zip; each texture is in the package once.
+#[test]
+fn the_report_says_what_each_kind_weighs() {
+    let f = Fake::two_groups("");
+    // The smallest of a 4x4 picture is its pixels: ask for the blocks.
+    let formats = "formats = { web = \"KTX2-ETC1S\", pc = \"BC1\" }\n";
+    let manifest = TWO_GROUPS.replace(".png\"\n", &format!(".png\"\n{formats}"));
+    f.write("assets/manifest.toml", manifest);
+    let kinds = |r: &serde_json::Value| -> Vec<(String, u64, u64, u64)> {
+        let n = |k: &serde_json::Value, key: &str| k[key].as_u64().unwrap();
+        let of = |k: &serde_json::Value| {
+            let kind = k["kind"].as_str().unwrap().to_string();
+            (kind, n(k, "count"), n(k, "bytes"), n(k, "zipped"))
+        };
+        r["kinds"].as_array().unwrap().iter().map(of).collect()
+    };
+    let textures = |all: &[(String, u64, u64, u64)]| -> Vec<(String, u64)> {
+        let of_textures = all.iter().filter(|k| k.0.starts_with("textures"));
+        of_textures.map(|k| (k.0.clone(), k.1)).collect()
+    };
+
+    let o = f.package(&["web", "--json"], "");
+    let r = json(&o);
+    assert!(o.status.success(), "{r:#}");
+    let web = kinds(&r);
+    let files = r["files"].as_array().unwrap();
+    let sum = |key: &str| -> u64 { files.iter().map(|f| f[key].as_u64().unwrap()).sum() };
+    assert_eq!(web.iter().map(|k| k.2).sum::<u64>(), sum("bytes"));
+    assert_eq!(web.iter().map(|k| k.3).sum::<u64>(), sum("zipped"));
+    assert_eq!(textures(&web), [("textures (KTX2)".to_string(), 3)]);
+    let said = String::from_utf8_lossy(&o.stderr);
+    assert!(said.contains("what the zip holds"), "{said}");
+
+    let o = f.package(&["pc", "--json"], "");
+    let r = json(&o);
+    if !o.status.success() {
+        let err = r["error"].as_str().unwrap_or("");
+        assert!(
+            err.contains("mksquashfs") || err.contains("download"),
+            "{err}"
+        );
+        eprintln!("no AppImage tool here: the PC half is skipped ({err})");
+        return;
+    }
+    assert_eq!(
+        textures(&kinds(&r)),
+        [("textures (BC)".to_string(), 3)],
+        "{r:#}"
+    );
+}
+
+/// The project's own files may be named like the packager's, in a folder of
+/// that name: they are counted whole, never opened.
+#[test]
+fn the_projects_own_files_are_not_read_as_assets() {
+    let f = Fake::new();
+    f.write("trino.toml", format!("{TOML}files = \"web/files\"\n"));
+    f.write("web/files/demo/assets/data.pak", "PACK, of another tool");
+    f.write("web/files/demo/assets/data.tbnd", "not a bundle");
+    f.write("web/files/demo/assets/data.sound", "not a sound");
+    let o = f.package(&["web", "--json"], "");
+    let r = json(&o);
+    assert!(o.status.success(), "{r:#}");
+    let files = r["files"].as_array().unwrap();
+    let kinds = r["kinds"].as_array().unwrap();
+    let program = kinds.iter().find(|k| k["kind"] == "program").unwrap();
+    // All but the pack.
+    assert_eq!(program["count"], files.len() - 1, "{r:#}");
+    assert!(kinds.iter().all(|k| k["kind"] != "sounds"), "{r:#}");
+}

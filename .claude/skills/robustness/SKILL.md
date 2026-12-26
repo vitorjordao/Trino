@@ -91,8 +91,9 @@ test runs in the dev profile, which keeps overflow checks on.
    (`cargo_fuzz_has_a_binary_per_target` fails otherwise).
 4. `cargo xtask fuzz corpus --commit-seeds`, then `cargo test -p trino-fuzz`.
 
-`every_binary_format_has_a_target` reads every `pub const …MAGIC: [u8; 4] = b"…"` in
-`crates/core/src` and `crates/platform-web/src`: a new magic without a target fails it.
+`every_binary_format_has_a_target` reads every `pub const …: [u8; 4] = b"…"`, whatever
+its name, in `crates/core/src`, `crates/platform-web/src` and `crates/asset-pipeline/src`: a
+new magic without a target fails it. Declare one that way, on one line, or it isn't seen.
 
 ### Triage
 

@@ -101,6 +101,15 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   again (the ADR's §2).
 - **A marked lamp's shadow costs an integrated GPU much less** (PC and Web, ADR 0084, GitHub #265): the
   same picture, with half the shader's registers.
+- **A package holds each texture once** ([ADR 0093](docs/adr/0093-package-sizes.md), GitHub #309). A
+  group's bundle on the Web has the KTX2 file and no longer the raw pixels beside it; a PC package has
+  the BC blocks and no longer the RGBA8 master (`[pc] profile = "3ds"` has the master and no blocks).
+  Nothing to do, and the pictures don't change: a browser or an adapter without compressed textures
+  decodes what is there, as before. A tool of the project that reads a PC package's
+  sprites finds `LoadedSprite::rgba` empty for blocks alone (`pc_pixels()` decodes them), and a
+  `LoadedSprite` written field by field has a new one, `alpha`. `BakeOptions` has a new one, `blocks`.
+  On the Web, publish `trino.wasm` and the group files (`.tbnd`) together: a page left open from before
+  has to be reloaded, or it misses textures of the groups it loads from then on.
 - **The occlusion over a linear scene moves by up to 4/255** (PC and Web, `LinearBlend::scene`
   with a post stack, [ADR 0090](docs/adr/0090-cost-of-a-linear-frame.md) §5): most on dark colors under
   a strong occlusion. It darkens the light where it lies. Every other frame keeps its bytes.
@@ -119,6 +128,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **`package web` and `package pc` say what each kind of asset weighs in the zip** (GitHub #309):
+  textures by format, music, sounds, models, each kind of blob and the program; `kinds` in `--json`.
 - **A page on a GPU without room draws smaller, or says so** (GitHub #287): `trino-loading` `failed` has
   a `cause` (`"memory"`, `"context-lost"`) for the page to translate; the starter page does, and a
   project's own page made before can copy it. `WebConfig::{mesh_upload_budget, release_meshes, keep_bundles,

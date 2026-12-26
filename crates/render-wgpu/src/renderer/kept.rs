@@ -89,6 +89,9 @@ pub(super) struct KeptMeshes {
     made: u32,
     frame: u64,
     doomed: bool,
+    /// The keys that got other content this frame: the streams not written
+    /// again go with it.
+    changed_keys: Vec<u32>,
     /// The sum of their [`Entry::blob`].
     blobs: u64,
     /// How many were said to have changed under their version.
@@ -187,7 +190,14 @@ impl PcRenderer {
         }
         let key = match kept.held.get(&id.id) {
             Some(e) if e.drawn == frame => return None,
-            Some(e) => e.key,
+            Some(e) => {
+                // (The old streams' room is the new content's from here on.)
+                if let Some(gpu) = &mut self.gpu {
+                    gpu.unwrite_kept(e.key);
+                }
+                kept.changed_keys.push(e.key);
+                e.key
+            }
             None if kept.held.len() >= MOST => return None,
             None => kept.free.pop().unwrap_or_else(|| {
                 kept.made += 1;
@@ -329,6 +339,11 @@ impl PcRenderer {
         let kept = &mut self.kept;
         kept.frame += 1;
         let now = kept.frame;
+        for key in kept.changed_keys.drain(..) {
+            if let Some(gpu) = &mut self.gpu {
+                gpu.drop_unwritten(key);
+            }
+        }
         if !std::mem::take(&mut kept.doomed) && !now.is_multiple_of(TIDY) {
             return;
         }

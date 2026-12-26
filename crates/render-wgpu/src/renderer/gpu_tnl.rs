@@ -1171,6 +1171,30 @@ impl GpuTnl {
         }
     }
 
+    /// The kept mesh `key` has other content: what its streams hold is no
+    /// mesh's and counts no more. Their buffers stay for the ones written
+    /// again, until [`GpuTnl::drop_unwritten`].
+    pub fn unwrite_kept(&mut self, key: u32) {
+        for slot in KEPT_SLOTS {
+            if let Some(m) = self.meshes.get_mut(&mesh_key(key, slot)) {
+                self.kept_bytes -= m.held;
+                (m.held, m.rev) = (0, 0);
+            }
+        }
+    }
+
+    /// Drop the streams of the kept mesh `key` that hold no writing.
+    pub fn drop_unwritten(&mut self, key: u32) {
+        for slot in KEPT_SLOTS {
+            let at = mesh_key(key, slot);
+            if self.meshes.get(&at).is_some_and(|m| m.rev == 0)
+                && let Some(m) = self.meshes.remove(&at)
+            {
+                self.kept_bytes -= m.held;
+            }
+        }
+    }
+
     /// How many times the whole table of streams was walked to drop some.
     pub fn sweeps(&self) -> u64 {
         self.sweeps

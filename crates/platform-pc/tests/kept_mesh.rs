@@ -998,3 +998,54 @@ fn many_meshes_go_without_a_walk_of_the_table_each() {
     assert_eq!((r.kept_meshes(), r.kept_mesh_bytes()), (0, 0));
     assert_eq!(r.mesh_table_sweeps(), before);
 }
+
+/// A new version takes the room of all the old one's streams, the ones it is
+/// not drawn with too, and writes again into the buffer of the one it is.
+#[test]
+fn a_new_version_lets_go_of_the_old_streams() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    r.set_internal_size(32, 18);
+    let small = sheet(8, 0.0, Color::WHITE);
+    let same_size = sheet(8, 2.0, Color::WHITE);
+    let bigger = sheet(12, 2.0, Color::WHITE);
+    let one = Vec3::new(1.0, 1.0, 1.0);
+    let plain = at(0.0, 1.0, 0.0, one);
+    let mirrored = at(0.0, 1.0, 0.0, Vec3::new(-1.0, 1.0, 1.0));
+    let p = ModelParams::DEFAULT;
+    let flat = ModelParams {
+        shading: Shading::Flat,
+        ..p
+    };
+    let show = |r: &mut PcRenderer, (v, i): &Vertices, ways: &[(Mat34, ModelParams)], version| {
+        frame(r, PLAIN, |r| {
+            for (m, p) in ways {
+                r.draw_mesh(&DynamicMesh::new(v, i).kept(1, version), m, p);
+            }
+        });
+    };
+    let normal = [(plain, p)];
+    let all_three = [(plain, p), (mirrored, p), (plain, flat)];
+    show(&mut r, &small, &normal, 1);
+    let one_stream = r.kept_mesh_bytes();
+    show(&mut r, &small, &all_three, 1);
+    assert!(r.kept_mesh_bytes() > 3 * one_stream);
+    let buffers = r.mesh_buffers_created();
+    show(&mut r, &same_size, &normal, 2);
+    assert_eq!(r.kept_mesh_bytes(), one_stream);
+    assert_eq!(r.mesh_buffers_created(), buffers, "its buffer again");
+
+    // At the limit, a bigger version fits in the room of the old streams, none
+    // of which it can write into.
+    show(&mut r, &small, &[(mirrored, p), (plain, flat)], 3);
+    r.set_memory_policy(MemoryPolicy {
+        kept_meshes: r.kept_mesh_bytes(),
+        ..MemoryPolicy::KEEP
+    });
+    for _ in 0..2 {
+        show(&mut r, &bigger, &normal, 4);
+    }
+    assert_eq!(r.frame_times().dynamic_bytes, FLOOR, "not kept");
+}

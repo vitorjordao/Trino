@@ -230,6 +230,14 @@ impl Guard {
         }
     }
 
+    /// Whether targets may be made now. Between a refusal and the frame that
+    /// makes the smaller ones, the refused ones are still to be let go of
+    /// ([`Guard::Drain`]): made now, the new ones would go with them, and
+    /// nothing would make them again.
+    pub fn may_retarget(&self) -> bool {
+        !matches!(self, Guard::Drain(_) | Guard::Failing(_))
+    }
+
     /// The new renderer stands, or could not be made (`false`). A context lost
     /// again meanwhile is waited for like the first time, whatever became of
     /// that renderer; `Some`: there is nothing to wait for.
@@ -290,6 +298,19 @@ mod tests {
         }
         assert_eq!(waits, DRAIN_FRAMES as u32 - 1);
         assert_eq!(g, Guard::Fine);
+    }
+
+    /// The frame that was refused its targets runs on, and asks for the
+    /// canvas's size once more before it ends.
+    #[test]
+    fn no_targets_are_made_until_the_refused_ones_are_gone() {
+        let (mut g, mut l) = (Guard::Drain(DRAIN_FRAMES), heard(0));
+        assert!(!g.may_retarget());
+        while g.frame(0.0, false, &mut l) == Gate::Wait {
+            assert!(!g.may_retarget());
+        }
+        assert!(g.may_retarget());
+        assert!(!Guard::Failing(Cause::Memory).may_retarget());
     }
 
     #[test]

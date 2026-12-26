@@ -28,7 +28,9 @@ shadow maps shrink with either. The refused meshes and frame buffers are made ag
 With no step left, the page gets `trino-loading` `failed` with `cause: "memory"`, a word it translates.
 
 The gate is before anything draws: a frame between two sets of targets would draw into ones that are
-gone. `sync_size` does not keep a size whose targets were refused.
+gone. `sync_size` does not keep a size whose targets were refused. The frame that was refused runs on to
+its end, so between a refusal and the smaller targets nothing makes any (`Guard::may_retarget`), and what
+that frame uploads again counts as refused with the rest.
 
 ### 2. A lost context is called one, and comes back
 

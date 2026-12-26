@@ -73,6 +73,90 @@ fn every_clip_is_the_serial_ones_on_any_thread_count() {
     }
 }
 
+/// A game's music since tracks have two channels (ADR 0074): one that loads
+/// whole keeps both sides, one that streams keeps only its file. On workers
+/// or in turn they come out the same, and no stream is decoded at a start.
+#[test]
+fn stereo_and_streamed_tracks_are_the_serial_ones_and_no_stream_is_decoded() {
+    use trino_asset_pipeline::audio::{AudioSettings, Codec, Master, encode};
+    const RATE: u32 = 44_100;
+    let frames = RATE as usize * 4;
+    // Track `i` at a time: sides that differ (equal ones bake as mono).
+    let tones = |i: usize, frame: usize, rate: u32| {
+        let turns = frame as f64 / rate as f64 * std::f64::consts::TAU * 110.0 * (i + 1) as f64;
+        [turns.sin() as f32 * 0.5, (turns * 1.5).sin() as f32 * 0.25]
+    };
+    let track = |i: usize| {
+        let sides = (0..frames).flat_map(|f| tones(i, f, RATE)).collect();
+        let settings = AudioSettings {
+            codec: [Codec::Vorbis, Codec::Pcm][i / 2 % 2],
+            auto: false,
+            quality: 6.0,
+            stereo: true,
+            sample_rate: None,
+            stream: i % 2 == 1,
+            looped: true,
+            bus: trino_core::Bus::Music,
+        };
+        let out = encode(
+            Target::Pc,
+            &settings,
+            &Master::from_stereo(RATE, sides),
+            i as u32,
+        );
+        loaded(i, out.unwrap().blob.unwrap())
+    };
+    let list: Vec<LoadedSound> = (0..8).map(track).collect();
+    let mut serial = PcAudio::new_offline(48_000);
+    for s in &list {
+        serial.upload_music_blob(MusicId(s.id), &s.blob).unwrap();
+    }
+    for threads in [1, 3, 8] {
+        let mut start = PcAudio::new_offline(48_000);
+        let clips = decode_sounds(start.decoder(), &list, threads);
+        for (i, (s, clip)) in list.iter().zip(clips).enumerate() {
+            let clip = clip.unwrap();
+            assert_eq!(clip.channels(), 2, "{}", s.logical);
+            match clip.samples() {
+                None => assert!(s.stream, "{}", s.logical),
+                Some(got) => {
+                    assert!(!s.stream, "{} was decoded whole", s.logical);
+                    assert_eq!(got.len(), 4 * 48_000 * 2, "{}", s.logical);
+                    // Each side is its own tone, at the device's rate.
+                    for side in 0..2 {
+                        let off = |(f, v): (usize, &[f32; 2])| {
+                            f64::from(v[side] - tones(i, f, 48_000)[side]).powi(2)
+                        };
+                        let pairs = got.as_chunks::<2>().0;
+                        let sum: f64 = pairs.iter().enumerate().map(off).sum();
+                        let rms = (sum / pairs.len() as f64).sqrt();
+                        assert!(rms < 0.01, "{} side {side}: {rms}", s.logical);
+                    }
+                }
+            }
+            start.insert_music(MusicId(s.id), clip);
+            let held = start.clip_bytes(s.id, true);
+            assert_eq!(held, serial.clip_bytes(s.id, true), "{}", s.logical);
+            // (A PCM stream holds its samples as f32, at the file's rate.)
+            if s.stream && s.codec == trino_core::SoundCodec::Vorbis {
+                assert!(held <= s.blob.len(), "{}: {held} bytes", s.logical);
+            }
+        }
+        for s in &list {
+            let (mut a, mut b) = (vec![0.0; 1024], vec![0.0; 1024]);
+            for audio in [&mut start, &mut serial] {
+                audio.play_music(MusicId(s.id), true);
+            }
+            for _ in 0..8 {
+                start.render(&mut a);
+                serial.render(&mut b);
+                assert!(bits(&a) == bits(&b), "{} on {threads}", s.logical);
+            }
+            assert!(a.iter().any(|v| *v != 0.0), "{}", s.logical);
+        }
+    }
+}
+
 /// The start's own path: the same bytes held and the same mix as uploading
 /// each blob in turn.
 #[test]
@@ -241,7 +325,11 @@ fn bench_decoding_a_games_sounds() {
 /// in turn against on 8 workers. Each load is a process of its own, as a
 /// game's start is, so one's memory doesn't hide in what another freed: its
 /// wall time and, on Linux, the peak it added. The time the clips take on
-/// their own says what a machine with nothing else to do could reach.
+/// their own says what a machine with nothing else to do could reach: that
+/// sum over the workers' time is the ratio no other program can flatter (a
+/// busy machine slows the loads, never the sum). The CPU time a load took
+/// hardly moves with what else runs: as much on the workers as in turn means
+/// they don't get in each other's way, whatever the wall time says.
 #[test]
 #[ignore = "a measurement"]
 fn bench_two_hundred_ogg_clips() {
@@ -292,9 +380,9 @@ fn bench_two_hundred_ogg_clips() {
             (0..5).map(|_| one()).fold(f64::INFINITY, f64::min)
         })
         .collect();
+    let own_ms = own.iter().sum::<f64>();
     println!(
-        "{:.0} ms of decoding, the longest clip {:.1} ms",
-        own.iter().sum::<f64>(),
+        "{own_ms:.0} ms of decoding, the longest clip {:.1} ms",
         own.iter().copied().fold(0.0, f64::max)
     );
     let run = |threads: u32| {
@@ -308,8 +396,12 @@ fn bench_two_hundred_ogg_clips() {
         let text = String::from_utf8_lossy(&out.stdout).into_owned();
         assert!(out.status.success(), "{text}");
         let at = text.find("load of").unwrap_or_else(|| panic!("{text}"));
-        text[at..].lines().next().unwrap().to_string()
+        let line = text[at..].lines().next().unwrap().to_string();
+        let ms = line.split_once("workers: ").unwrap().1;
+        let ms: f64 = ms.split_once(' ').unwrap().0.parse().unwrap();
+        (ms, line)
     };
+    let (mut in_turn, mut on_workers) = (Vec::new(), Vec::new());
     for pair in 0..7 {
         // Each side goes first as often as the other; 0 = uploaded in turn.
         let sides = if pair % 2 == 0 {
@@ -318,9 +410,26 @@ fn bench_two_hundred_ogg_clips() {
             [THREADS, 0]
         };
         for threads in sides {
-            println!("{}; machine load {}", run(threads), load().trim());
+            let (ms, line) = run(threads);
+            println!("{line}; machine load {}", load().trim());
+            if threads == 0 {
+                &mut in_turn
+            } else {
+                &mut on_workers
+            }
+            .push(ms);
         }
     }
+    let median = |v: &mut Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let (before, after) = (median(&mut in_turn), median(&mut on_workers));
+    println!(
+        "median {before:.0} -> {after:.0} ms: {:.2}x; the clips' own time over it: {:.2}x",
+        before / after,
+        own_ms / after
+    );
 }
 
 /// Load `sounds` as a start does and print what it took; `threads` 0 =
@@ -328,6 +437,7 @@ fn bench_two_hundred_ogg_clips() {
 fn one_load(sounds: &[LoadedSound], threads: u32) {
     let mut audio = PcAudio::new_offline(48_000);
     let before = peak_reset();
+    let cpu = cpu_ms();
     let t = std::time::Instant::now();
     if threads == 0 {
         for s in sounds {
@@ -340,10 +450,11 @@ fn one_load(sounds: &[LoadedSound], threads: u32) {
         }
     }
     let ms = t.elapsed().as_secs_f64() * 1e3;
+    let cpu = cpu_ms().zip(cpu).map(|(after, before)| after - before);
     let peak = status_kb("VmHWM:").zip(before).map(|(p, b)| p - b);
     let held: usize = sounds.iter().map(|s| audio.clip_bytes(s.id, false)).sum();
     println!(
-        "\nload of {} clips on {threads} workers: {ms:.0} ms, peak {peak:?} KB, clips {} KB",
+        "\nload of {} clips on {threads} workers: {ms:.0} ms, CPU {cpu:?} ms, peak {peak:?} KB, clips {} KB",
         sounds.len(),
         held / 1024
     );
@@ -388,7 +499,6 @@ fn generated_oggs(n: usize) -> Vec<Vec<u8>> {
 
 fn loaded(i: usize, blob: Vec<u8>) -> LoadedSound {
     let b = SoundBlob::parse(&blob).unwrap();
-    assert!(b.codec == trino_core::SoundCodec::Vorbis && !b.stream);
     LoadedSound {
         logical: format!("sounds/generated-{i}"),
         id: i as u32 + 1,
@@ -408,6 +518,16 @@ fn status_kb(field: &str) -> Option<u64> {
     let text = std::fs::read_to_string("/proc/self/status").ok()?;
     let line = text.lines().find(|l| l.starts_with(field))?;
     line.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// The CPU time of the process's threads so far, in ms (Linux: ticks of
+/// 10 ms).
+fn cpu_ms() -> Option<u64> {
+    let text = std::fs::read_to_string("/proc/self/stat").ok()?;
+    // After the name in parentheses: field 3 on; user and system are 14, 15.
+    let mut f = text.rsplit_once(") ")?.1.split(' ').skip(11);
+    let (user, system) = (f.next()?, f.next()?);
+    Some((user.parse::<u64>().ok()? + system.parse::<u64>().ok()?) * 10)
 }
 
 /// Start the process's peak memory again from what it holds now, returned.

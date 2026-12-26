@@ -88,14 +88,17 @@ profiles read `draw_mesh` as before.
 
   | | bytes of meshes sent | the `draw_mesh` calls | the rest of the frame |
   |---|---|---|---|
-  | sent every frame | 1 263 648 | 0.29 ms | 0.17 ms |
-  | kept | 0 | 0.01 ms | 0.09 ms |
-  | sent, sun shadow | 1 263 648 | 0.59 ms | 0.39 ms |
-  | kept, sun shadow | 0 | 0.03 ms | 0.68 ms |
+  | sent every frame | 1 263 648 | 0.23 ms | 0.09 ms |
+  | kept | 0 | 0.01 ms | 0.07 ms |
+  | sent, sun shadow | 1 263 648 | 0.25 ms | 0.21 ms |
+  | kept, sun shadow | 0 | 0.01 ms | 0.27 ms |
+  | panes whose texture blends, sent | 0 | 0.41 ms | 3.03 ms |
+  | the same panes, kept | 0 | 0.01 ms | 0.08 ms |
 
   With a shadow the map is still filled from the CPU, 1.26 MB of triangles a frame, and a kept mesh's
-  come out of its blob: the calls get cheaper and that part dearer, 0.98 → 0.71 ms in all. A mesh drawn
-  on the CPU path (24 panes whose texture blends) gains only its calls, 0.42 → 0.02 ms of 4.3.
+  come out of its blob: the calls get cheaper and that part dearer, 0.46 → 0.28 ms in all. The panes
+  sent every frame are too big to be asked whether their order shows (ADR 0016 §15), so they stay on the
+  CPU path with 10 MB of triangles a frame; kept, they are asked once and go to the GPU.
 - **A game that changes the vertices and not the version sees the old mesh.** That is the price of not
   comparing them; the self-test's `kept meshes` step holds the renderer to it, and strict mode says so.
 - A `DynamicMesh` literal that names every field needs `..DynamicMesh::new(vertices, indices)`.

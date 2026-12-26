@@ -267,6 +267,11 @@ fn screens_that_stand_apart_go_to_the_gpu() {
                 .max();
             eprintln!("{look:?}, backwards {backwards}: {d}, worst {worst:?}");
             d.assert_within("screens");
+            // A moved draw is the same frame: no channel more than 1/255 off.
+            assert!(
+                worst <= Some(1),
+                "{look:?}, backwards {backwards}: {worst:?}"
+            );
             assert_eq!(d.gpu_draws, 9, "{look:?}: with the wall");
             r.set_hw_tnl(true);
             frame(&mut r, look, &scene);

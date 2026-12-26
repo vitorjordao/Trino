@@ -331,10 +331,12 @@ impl PcRenderer {
 
         // The quality as it was, dynamic resolution where it had got to.
         self.quality.refresh_hz = quality.refresh_hz;
-        self.set_msaa(*msaa > 1);
         if let Some(q) = quality.applied {
             self.apply_quality(&q);
         }
+        // (After the preset, which has one of its own: a host may have chosen
+        // another since.)
+        self.set_msaa(*msaa > 1);
         self.dynres = dynres.take();
         self.quality = *quality;
         self.rebuild_scene_targets(false);

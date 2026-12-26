@@ -34,6 +34,7 @@ game ──► trino-core ◄── trino-platform-{pc,n64,3ds,web}      apps/* 
 | `crates/scene` | Scenes, prefabs and materials (RON): load, migrate, resolve per platform, export to code |
 | `crates/editor` | The egui editor |
 | `crates/runner-pc` | A ready-made PC host for standalone projects |
+| `crates/golden` | Golden images: compare with a committed PNG, bless; shared by xtask and games' tests |
 | `crates/net` (`trino-net`) | Rollback sessions over ggrs: UDP, WebRTC, a simulated network, the lobby. Hosts use it; games see only `Platform::players` ([ADR 0036](adr/0036-players-replays-netplay.md)) |
 | `crates/trace` (`trino-trace`) | Host-side trace tools: `TRINO_TRACE` logs to Perfetto JSON, statistics, diffs ([ADR 0030](adr/0030-unified-profiler.md)) |
 | `apps/{pc,n64,3ds,web}` | Thin binaries that join a game to a backend (`apps/web` is a wasm module and its page) |

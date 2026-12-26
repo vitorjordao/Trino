@@ -45,8 +45,12 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use trino_core::replay::Session;
-use trino_core::{DeviceKind, Game, HwTier, PlayersInput, Seats, Vec2};
-use trino_platform_pc::{PcAudio, PcPlatform, PcRenderer, SimProfile};
+// In this module's signatures, so a project's test needs no other crate.
+pub use trino_core::{Button, HwTier, InputState, PlayersInput};
+pub use trino_platform_pc::SimProfile;
+
+use trino_core::{DeviceKind, Game, Seats, Vec2};
+use trino_platform_pc::{PcAudio, PcPlatform, PcRenderer};
 
 use crate::GroupLoader;
 

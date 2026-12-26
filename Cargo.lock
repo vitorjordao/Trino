@@ -4486,6 +4486,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "trino-golden"
+version = "0.2.0-dev.1"
+dependencies = [
+ "png",
+ "tempfile",
+]
+
+[[package]]
 name = "trino-install"
 version = "0.2.0-dev.1"
 dependencies = [
@@ -4583,6 +4591,7 @@ dependencies = [
  "tempfile",
  "trino-asset-pipeline",
  "trino-core",
+ "trino-golden",
  "trino-net",
  "trino-platform-pc",
  "ureq",
@@ -5795,6 +5804,7 @@ dependencies = [
  "trino-asset-pipeline",
  "trino-core",
  "trino-game-api",
+ "trino-golden",
  "trino-install",
  "trino-net",
  "trino-platform-pc",

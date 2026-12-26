@@ -80,5 +80,8 @@ bin = "{{name}}-3ds"
 # speedup = false
 
 [test]
+# Frames the PC tests compare with tests/golden/pc/<name>.png (pc/tests/golden.rs):
+# `cargo trino test pc` fails if no test compares one of these.
+{{pc_goldens}}
 # 30 fps in emulated N64 time (the self-test's TRINO_FRAME lines).
 n64_max_frame_us = 33333

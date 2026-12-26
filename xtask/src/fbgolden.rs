@@ -95,49 +95,9 @@ impl FbCapture {
     }
 }
 
-pub fn write_png(path: &Path, w: u32, h: u32, rgba: &[u8]) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    }
-    let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    let mut writer = enc.write_header().map_err(|e| e.to_string())?;
-    writer.write_image_data(rgba).map_err(|e| e.to_string())
-}
+pub use trino_golden::{read_png, write_png};
 
-pub fn read_png(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
-    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut dec = png::Decoder::new(std::io::BufReader::new(file));
-    dec.set_transformations(png::Transformations::EXPAND);
-    let mut reader = dec.read_info().map_err(|e| e.to_string())?;
-    let mut buf = vec![0; reader.output_buffer_size().ok_or("png too large")?];
-    let info = reader.next_frame(&mut buf).map_err(|e| e.to_string())?;
-    buf.truncate(info.buffer_size());
-    if info.color_type != png::ColorType::Rgba {
-        return Err(format!("{}: expected RGBA", path.display()));
-    }
-    Ok((info.width, info.height, buf))
-}
-
-/// How far two frames are apart: mean of the per-pixel largest channel
-/// difference, and the fraction of pixels differing by more than
-/// [`FAR`] (a different color, not a rounding or edge-coverage step).
-pub fn distance(a: &[u8], b: &[u8]) -> (f32, f32) {
-    let diffs: Vec<u8> = a
-        .chunks(4)
-        .zip(b.chunks(4))
-        .map(|(a, b)| (0..3).map(|i| a[i].abs_diff(b[i])).max().unwrap())
-        .collect();
-    let n = diffs.len().max(1) as f32;
-    let mean = diffs.iter().map(|&d| d as f32).sum::<f32>() / n;
-    let far = diffs.iter().filter(|&&d| d > FAR).count() as f32 / n;
-    (mean, far)
-}
-
-/// A channel difference above this is a different color.
-pub const FAR: u8 = 32;
+use trino_golden::{Goldens, Outcome, Tolerance};
 
 /// Like [`check`], within a tolerance: for emulators whose GPU output
 /// depends on the host renderer (Azahar's OpenGL backend differs between a
@@ -152,41 +112,26 @@ pub fn check_close(
     max_mean: f32,
     max_far: f32,
 ) -> Result<String, String> {
-    let dir = root.join("tests/golden").join(target);
-    let path = dir.join(format!("{name}.png"));
-    let (w, h, rgba) = img;
-    if bless {
-        write_png(&path, w, h, &rgba)?;
-        return Ok(format!("blessed {}", path.display()));
+    let tolerance = Tolerance {
+        mean: max_mean,
+        far: max_far,
+    };
+    let goldens = Goldens::new(root, target).tolerance(tolerance).bless(bless);
+    let path = goldens.path(name);
+    match goldens.check(name, &img).map_err(|e| e.to_string())? {
+        Outcome::Blessed => Ok(format!("blessed {}", path.display())),
+        Outcome::Matches { mean, far } => Ok(format!(
+            "{}: mean diff {mean:.2}, {:.2}% far pixels (limits {max_mean}, {:.1}%)",
+            path.display(),
+            far * 100.0,
+            max_far * 100.0
+        )),
     }
-    if !path.exists() {
-        return Err(format!(
-            "{} missing — run with --bless once and commit it",
-            path.display()
-        ));
-    }
-    let (gw, gh, golden) = read_png(&path)?;
-    let actual = dir.join("actual").join(format!("{name}.png"));
-    if (gw, gh) != (w, h) {
-        write_png(&actual, w, h, &rgba)?;
-        return Err(format!("{} differs in size", path.display()));
-    }
-    let (mean, far) = distance(&rgba, &golden);
-    let msg = format!(
-        "{}: mean diff {mean:.2}, {:.2}% far pixels (limits {max_mean}, {:.1}%)",
-        path.display(),
-        far * 100.0,
-        max_far * 100.0
-    );
-    if mean <= max_mean && far <= max_far {
-        return Ok(msg);
-    }
-    write_png(&actual, w, h, &rgba)?;
-    Err(format!("{msg}; actual written to {}", actual.display()))
 }
 
-/// Compare (or with `bless`, write) `tests/golden/<target>/<name>.png`.
-/// On mismatch the actual image goes to `.../actual/<name>.png`.
+/// Compare (or with `bless`, write) `tests/golden/<target>/<name>.png`,
+/// every byte equal. On mismatch the actual image goes to
+/// `.../actual/<name>.png`.
 pub fn check(
     root: &Path,
     target: &str,
@@ -194,43 +139,14 @@ pub fn check(
     img: (u32, u32, Vec<u8>),
     bless: bool,
 ) -> Result<String, String> {
-    let dir = root.join("tests/golden").join(target);
-    let path = dir.join(format!("{name}.png"));
-    let (w, h, rgba) = img;
-    if bless {
-        write_png(&path, w, h, &rgba)?;
-        return Ok(format!("blessed {}", path.display()));
+    let goldens = Goldens::new(root, target)
+        .tolerance(Tolerance::EXACT)
+        .bless(bless);
+    let path = goldens.path(name);
+    match goldens.check(name, &img).map_err(|e| e.to_string())? {
+        Outcome::Blessed => Ok(format!("blessed {}", path.display())),
+        Outcome::Matches { .. } => Ok(format!("{} matches", path.display())),
     }
-    if !path.exists() {
-        return Err(format!(
-            "{} missing — run with --bless once and commit it",
-            path.display()
-        ));
-    }
-    let (gw, gh, golden) = read_png(&path)?;
-    let differ = if (gw, gh) != (w, h) {
-        usize::MAX
-    } else {
-        rgba.chunks(4)
-            .zip(golden.chunks(4))
-            .filter(|(a, b)| a != b)
-            .count()
-    };
-    if differ == 0 {
-        return Ok(format!("{} matches", path.display()));
-    }
-    let actual = dir.join("actual").join(format!("{name}.png"));
-    write_png(&actual, w, h, &rgba)?;
-    Err(format!(
-        "{} differs ({} pixels); actual written to {}",
-        path.display(),
-        if differ == usize::MAX {
-            "size".to_string()
-        } else {
-            differ.to_string()
-        },
-        actual.display()
-    ))
 }
 
 #[cfg(test)]
@@ -329,7 +245,7 @@ mod tests {
         px[5] ^= 0x0800;
         let changed = capture(&dump(4, 2, &px)).image().unwrap();
         let err = check(root.path(), "n64", "frame", changed, false).unwrap_err();
-        assert!(err.contains("differs (1 pixels)"), "{err}");
+        assert!(err.contains("differs (1 of 8 pixels)"), "{err}");
         assert!(
             root.path()
                 .join("tests/golden/n64/actual/frame.png")
@@ -339,7 +255,7 @@ mod tests {
         // A different size is reported as such.
         let small = capture(&dump(2, 1, &PX[..2])).image().unwrap();
         let err = check(root.path(), "n64", "frame", small, false).unwrap_err();
-        assert!(err.contains("differs (size"), "{err}");
+        assert!(err.contains("differs in size"), "{err}");
     }
 
     #[test]
@@ -382,7 +298,7 @@ mod tests {
             .chunks(4)
             .flat_map(|p| [p[0], p[1] + 2, p[2], p[3]])
             .collect();
-        assert_eq!(distance(&near, &base), (2.0, 0.0));
+        assert_eq!(trino_golden::distance(&near, &base), (2.0, 0.0));
         let ok = check_close(root.path(), "3ds", "hub", (w, h, near), false, 2.0, 0.02).unwrap();
         assert!(ok.contains("mean diff 2.00"), "{ok}");
 
@@ -390,11 +306,11 @@ mod tests {
         let mut far = base.clone();
         far[0] = far[0].wrapping_add(100);
         far[4] = far[4].wrapping_add(100);
-        let (_, frac) = distance(&far, &base);
+        let (_, frac) = trino_golden::distance(&far, &base);
         assert!((frac - 2.0 / 64.0).abs() < 1e-6);
         let err =
             check_close(root.path(), "3ds", "hub", (w, h, far), false, 2.0, 0.02).unwrap_err();
-        assert!(err.contains("actual written to"), "{err}");
+        assert!(err.contains("new picture: "), "{err}");
         assert!(
             root.path()
                 .join("tests/golden/3ds/actual/hub.png")

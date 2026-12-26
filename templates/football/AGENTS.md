@@ -85,3 +85,18 @@ Rules that keep it running on the N64 at 30 fps:
 - After changing how a match plays or looks: re-pin
   `selftest::EXPECTED_HASH` (`cargo test` prints the new one), then re-bless
   the goldens (`cargo trino test n64 --bless`, `cargo trino test 3ds --bless`).
+
+## Golden frames
+
+A PC test can compare a frame with a PNG committed in `tests/golden/pc/`:
+`trino_runner_pc::golden` (a dev-dependency feature of `pc/`) with a `Headless` run, which
+needs no window. The test goes in `pc/tests/`; the engine's `docs/COOKBOOK.md` has it whole.
+
+```
+cargo test -p {{name}}-pc                   # compare; no GPU: skipped (TRINO_REQUIRE_GPU=1 fails)
+TRINO_BLESS=1 cargo test -p {{name}}-pc     # write the PNGs again: look at them, then commit
+cargo trino test pc                      # every test, and [test] pc_goldens in trino.toml
+```
+
+A failure names the distance and its limit and leaves the new picture and the difference
+in `tests/golden/pc/actual/`.

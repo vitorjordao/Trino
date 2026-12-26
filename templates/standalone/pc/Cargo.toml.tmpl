@@ -24,3 +24,7 @@ steam = ["trino-runner-pc/steam"]
 [dependencies]
 {{name}} = { workspace = true }
 trino-runner-pc = { workspace = true }
+
+[dev-dependencies]
+# `trino_runner_pc::golden`: frames compared with committed PNGs, in tests only.
+trino-runner-pc = { workspace = true, features = ["golden"] }

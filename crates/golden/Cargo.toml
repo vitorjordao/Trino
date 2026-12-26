@@ -1,0 +1,17 @@
+[package]
+name = "trino-golden"
+description = "Compare a frame with a committed PNG: tolerance, bless switch, the new picture and the difference on disk."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+# xtask (the consoles' goldens) and games' tests (`trino-runner-pc`, feature
+# `golden`) share this crate. Keep it free of the engine: xtask can't link the
+# PC platform (its audio needs ALSA, which the console jobs don't have).
+[dependencies]
+png = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

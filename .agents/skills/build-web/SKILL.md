@@ -142,7 +142,8 @@ says what was picked; WebGPU reports `gpu=unknown` (browsers hide the adapter's 
 - A new field of `PcRenderer` or `Memory` is decided in `renderer/take_over.rs` (it does not compile
   before): carried to the renderer made after a lost context, or a reason why not. Something a game
   sets once and never again is carried; give it a line in `platform-pc/tests/take_over.rs`.
-- `?pack=bytes` loads the pack as a page with bytes of its own does (`load_pack_bytes`), for the check.
+- `?pack=bytes` loads the pack as a page with bytes of its own does (`load_pack_bytes`), `?pack=two` one more after
+  it by its address, `?pack=again` tries an address without a pack first: for the check.
 - Something new that a frame makes calls `note_growth()` after it, or the peak misses it.
 - Local WebGPU loses its device by itself without the SwiftShader arguments of `run.mjs`.
 - `run.mjs`' ceiling (`GPU_CEILING`) is castle64's peak at 1280x720, High: raise it on purpose.

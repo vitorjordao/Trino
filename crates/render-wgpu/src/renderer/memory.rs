@@ -115,8 +115,9 @@ pub(super) struct Memory {
     /// The targets are gone or refused: make them again at any size.
     pub stale: bool,
     pub errors: Arc<Errors>,
-    /// This GPU refused something: nothing is kept only to be sent less often,
-    /// or it would come back and be refused again.
+    /// This GPU refused something: no still caster is kept to be sent less
+    /// often, and no kept mesh's stream stays while it is out of view. Else
+    /// they would add up again, and be refused again.
     pub refused: bool,
     /// Bytes of mesh a frame's draws may send up before the others wait.
     pub mesh_budget: Option<u32>,

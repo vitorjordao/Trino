@@ -10,7 +10,7 @@
 //! to be written from it, a stream or a blob the mesh doesn't have (yet, or any
 //! more); it is checked then, like any other.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use trino_core::render3d::MeshLayout;
 use trino_core::{DynamicMesh, Mat34, ModelId, ModelParams, ShadowCast, SpriteId, StateHasher};
@@ -45,6 +45,8 @@ struct Entry {
     rev: u64,
     /// The frame of its last draw.
     drawn: u64,
+    /// The last one its stream was drawn in.
+    streamed: u64,
     /// The game let go of it: it goes with the frame, and stands for nothing
     /// drawn from then on.
     doomed: bool,
@@ -203,6 +205,7 @@ impl PcRenderer {
             layout: held.layout,
             rev: held.rev,
             drawn: frame,
+            streamed: frame,
             doomed: false,
             blob: 0,
             digest,
@@ -255,6 +258,9 @@ impl PcRenderer {
         let (params, on_gpu, on_cpu) = self.draw_as_model(key, matrix, params);
         let mut drawn = true;
         let room = self.kept_room();
+        if on_gpu && let Some(e) = self.kept.held.get_mut(&id) {
+            e.streamed = e.drawn;
+        }
         if on_gpu && let Some(gpu) = &mut self.gpu {
             let (at, data) = ((key, held.rev), (mesh, good));
             match gpu.keep_dynamic(&self.device, &self.queue, at, data, &params, room) {
@@ -343,5 +349,16 @@ impl PcRenderer {
             }
         }
         self.kept.free.extend(gone);
+        // A GPU that refused something holds what is in view: the others'
+        // streams go, and come back when they are drawn again.
+        if self.memory.refused && now.is_multiple_of(TIDY) {
+            let unseen = |e: &&Entry| now - e.streamed > TIDY;
+            let out: HashSet<u32> = (self.kept.held.values().filter(unseen))
+                .map(|e| e.key)
+                .collect();
+            if let Some(gpu) = self.gpu.as_mut().filter(|_| !out.is_empty()) {
+                gpu.forget_meshes(|key| !out.contains(&key));
+            }
+        }
     }
 }

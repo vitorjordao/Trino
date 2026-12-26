@@ -497,6 +497,42 @@ fn a_kept_mesh_comes_back_and_is_counted() {
     assert_eq!(same_again(&mut next, "in another renderer"), sent);
 }
 
+/// A GPU that refused something holds the kept meshes in view: one that the
+/// game goes on drawing off the picture gives its stream back, and shows again
+/// the moment it is seen.
+#[test]
+fn after_a_refusal_what_is_out_of_view_is_not_held() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    let (v, i) = sheet(8, 0.0, Color::WHITE);
+    let mesh = DynamicMesh::new(&v, &i);
+    let p = ModelParams::DEFAULT;
+    let shot = |r: &mut PcRenderer, seen: bool| {
+        let away = at(0.0, 1.0, if seen { 0.0 } else { -60.0 }, Vec3::ONE);
+        let here = at(-1.0, 1.0, 0.0, Vec3::ONE);
+        frame(r, PLAIN, |r| {
+            r.draw_mesh(&mesh.kept(1, 1), &here, &p);
+            r.draw_mesh(&mesh.kept(2, 1), &away, &p);
+        })
+    };
+    let want = shot(&mut r, true);
+    let both = r.kept_mesh_bytes();
+    for _ in 0..200 {
+        shot(&mut r, false);
+    }
+    assert_eq!(r.kept_mesh_bytes(), both, "with room both stay");
+    r.forget_gpu_meshes();
+    for n in 0..200 {
+        shot(&mut r, n < 2);
+        let held = r.kept_mesh_bytes();
+        assert!(held > 0 && (n < 130 || held == both / 2), "{n}: {held}");
+    }
+    same(&want, &shot(&mut r, true), "seen again");
+    assert_eq!(r.kept_mesh_bytes(), both);
+}
+
 /// An empty mesh lets go of its id once the frame is drawn, and so does not
 /// being drawn for a long while.
 #[test]

@@ -71,7 +71,9 @@ profiles read `draw_mesh` as before.
   place when others go. `PcRenderer::kept_mesh_bytes` says how much is held.
 - They count in `PcRenderer::video_memory().meshes`, are dropped with every other mesh when the device
   refuses memory (ADR 0091), and do not go over to the renderer that takes a lost one's place: the
-  game's next draw fills it. `WebConfig::release_meshes` leaves their blobs alone, for no file holds
+  game's next draw fills it. After a refusal the streams of those out of view for 64 frames go too: what is
+  held is then what the frame needs, as with meshes that aren't kept, and they don't add up to be refused
+  again. `WebConfig::release_meshes` leaves their blobs alone, for no file holds
   a second copy.
 
 ## Consequences

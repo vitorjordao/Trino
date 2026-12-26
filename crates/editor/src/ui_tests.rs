@@ -20,6 +20,15 @@ use egui_kittest::kittest::Queryable;
 
 use crate::app::App;
 
+/// The app moves by value through eframe's and the tests' closures, several
+/// copies in one frame of a debug build, on a test thread's 2 MB. Its
+/// renderers (25 KB each) are on the heap.
+#[test]
+fn the_app_is_small_enough_to_move() {
+    let size = std::mem::size_of::<App>();
+    assert!(size <= 48 * 1024, "App is {size} bytes: box what grew");
+}
+
 /// Runs from the repo root (the editor's asset root is the cwd).
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]

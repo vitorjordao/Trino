@@ -87,13 +87,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       # cpal needs ALSA headers to build; golden tests need a software
-      # Vulkan adapter (lavapipe); the smoke run needs an X server and
+      # Vulkan adapter (lavapipe), the test of a PC without Vulkan Mesa's EGL
+      # (llvmpipe); the smoke run needs an X server and
       # winit's keyboard support needs libxkbcommon-x11.
       - name: Install Linux system deps
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libudev-dev mesa-vulkan-drivers xvfb libxkbcommon-x11-0
+          sudo apt-get install -y libasound2-dev libudev-dev mesa-vulkan-drivers libegl1 libgl1-mesa-dri xvfb libxkbcommon-x11-0
       - name: Tests (Linux — golden images required)
         if: runner.os == 'Linux'
         run: cargo test --workspace

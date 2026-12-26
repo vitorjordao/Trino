@@ -114,7 +114,7 @@ unless a source is named.
 | Subsystem | PC (native) | Web | N64 | 3DS |
 |---|---|---|---|---|
 | 3D vertex work | WGSL vertex stage for most draws; the rest on up to 8 CPU workers past 2048 triangles ([ADR 0016](adr/0016-pc-hardware-tnl.md)) | the same renderer; the CPU T&L on one thread ([ADR 0019](adr/0019-web-target.md)) | Trino's RSP overlays for most draws, the rest on the 93 MHz CPU ([ADR 0007](adr/0007-n64-rsp-tnl.md), [0018](adr/0018-n64-rsp-coverage-and-water.md)) | the PICA200's vertex shader for static meshes, the rest on the ARM11 ([ADR 0012](adr/0012-console-hardware-paths-and-honest-n64-timing.md)) |
-| Rasterizer, depth | wgpu (Vulkan, Metal, DX12), `Depth32Float`, opt-in 4× MSAA | WebGPU or WebGL2 (no MSAA on WebGL2) | the RDP, 16-bit z buffer (18-bit z compressed), 16-bit color | citro3d, 24-bit depth, per-vertex depth |
+| Rasterizer, depth | wgpu (Vulkan, Metal, DX12; OpenGL where there is none, without MSAA), `Depth32Float`, opt-in 4× MSAA | WebGPU or WebGL2 (no MSAA on WebGL2) | the RDP, 16-bit z buffer (18-bit z compressed), 16-bit color | citro3d, 24-bit depth, per-vertex depth |
 | Picture | the window, over the quality preset's render scale | the canvas | 320x240 | 400x240 top + 320x240 touch screen |
 | Local lights | per pixel, 8 | per pixel, 8 | per vertex, 2 | per vertex, 4 |
 | Shadows | shadow map | shadow map | blobs, 2 planar casters a frame | planar, stencil-merged |

@@ -336,6 +336,10 @@ pub struct FrameStats {
     /// [`Renderer::begin_target`] calls refused (see its docs), on the
     /// backends that draw targets.
     pub targets_rejected: u32,
+    /// [`Renderer::write_texture`] calls that uploaded, since the frame
+    /// before, and the bytes of their pixels: 0 while every version stands.
+    pub texture_uploads: u32,
+    pub texture_upload_bytes: u32,
 }
 
 /// How a 3D surface reacts to light. Evaluated per vertex by the engine's
@@ -492,9 +496,11 @@ pub struct ModelParams {
     /// or the tier's pick. Doesn't change the draw itself.
     pub shadow: crate::shadow::ShadowCast,
     /// How the draw's color meets what is behind it: [`Blend::Alpha`] (the
-    /// default: opaque, or blended by the tint's and the vertices' alpha)
-    /// or [`Blend::Add`] (light added: sparks, flames, glows, lasers).
-    /// Ignored by water surfaces, which blend their own way.
+    /// default: opaque, or blended by the tint's and the vertices' alpha),
+    /// [`Blend::Add`] (light added: sparks, flames, glows, lasers) or
+    /// [`Blend::Multiply`] (multiplies what is behind it: shadows, tints,
+    /// stains, where [`crate::Caps::draw_modes`] is true). Ignored by water
+    /// surfaces, which blend their own way.
     pub blend: Blend,
     /// Up to three textures over [`texture`](Self::texture), weighed by a
     /// control texture and blended by height, with relief on the per-pixel
@@ -654,6 +660,19 @@ pub enum Blend {
     /// own place. Split the mesh where it crosses, into two models or two
     /// submeshes drawn apart, to give each part its own (ADR 0016 §14).
     Add,
+    /// Multiplies what is behind it: `dst · (src · a + 1 − a)` (issue #222,
+    /// ADR 0085). White (`1, 1, 1`) or zero alpha leaves the frame untouched;
+    /// full-alpha black turns it black. Depth tested, never written; drawn
+    /// after the batch's opaque draws, sorted with the translucent and
+    /// additive ones by [`ModelParams::order`] then distance. Fog fades the
+    /// draw toward white (multiplying by 1) instead of the fog color, in
+    /// both base and linear light.
+    ///
+    /// Where [`crate::Caps::draw_modes`] is true (PC native and the Web),
+    /// both in encoded blending and under
+    /// [`Renderer::set_linear_blend`]. The consoles and the PC's console
+    /// profiles ignore it (falling back to opaque/alpha).
+    Multiply,
 }
 
 /// How a draw's texture is sampled ([`ModelParams::filter`]; for a 2D
@@ -1257,6 +1276,36 @@ pub trait Renderer {
     /// textures. `TexFilter::Default` restores the target's own default.
     fn set_texture_filter(&mut self, _filter: TexFilter) {}
 
+    /// Per-draw alpha cutoff for subsequent opaque textured 3D draws (models,
+    /// instances, dynamic meshes and shadow-map casters; issue #222, ADR
+    /// 0085).
+    ///
+    /// - `None` (the default, **cleared at [`begin_frame`](Self::begin_frame)**):
+    ///   existing behavior — only cutout-mask textures discard below 0.5,
+    ///   and smooth-alpha textures blend.
+    /// - `Some(c)` (clamped to `0.0..=1.0`, `NaN` → `0.5`): opaque textured
+    ///   draws discard fragments with alpha below `c` and write depth, even
+    ///   when the texture has smooth alpha; their casters on the shadow maps
+    ///   (the sun's and the marked lamps', [`set_light_shadows`](
+    ///   Self::set_light_shadows)) discard with the same threshold so holes
+    ///   match in the shadow.
+    ///
+    /// Does not end the 3D batch. Where [`Caps::draw_modes`] is true (PC
+    /// native and the Web); the consoles and their PC profiles ignore it.
+    fn set_alpha_cutoff(&mut self, _cutoff: Option<f32>) {}
+
+    /// Draw only back faces (`only == true`) for subsequent single-sided 3D
+    /// draws (`ModelParams::double_sided == false`), used for inverted-hull
+    /// outlines (issue #222, ADR 0085). Composes with mirrored matrices
+    /// (`Caps::any_scale`): a mirrored model with `back_faces == true` still
+    /// draws its real back faces. `double_sided: true` still draws both
+    /// sides.
+    ///
+    /// **Cleared at [`begin_frame`](Self::begin_frame)** (`false`). Does not
+    /// end the 3D batch. Where [`Caps::draw_modes`] is true (PC native and
+    /// the Web); the consoles and their PC profiles ignore it.
+    fn set_back_faces(&mut self, _only: bool) {}
+
     /// The water clock and ripples for this frame's
     /// [`water`](ModelParams::water) draws ([`crate::water`]): `time` in
     /// seconds drives the swell and the flowing layers, and the first
@@ -1430,6 +1479,46 @@ pub trait Renderer {
     /// texture: later draws that sample the target's sprite show them. A
     /// no-op without an open target; `end_frame` ends one left open.
     fn end_target(&mut self) {}
+
+    /// Give `sprite` the pixels of `image`: a texture the game makes while
+    /// it runs ([`crate::runtime_texture`], issue #222, ADR 0086). It then
+    /// goes wherever a [`SpriteId`] does, in 2D and 3D. The first write
+    /// creates it; another size replaces it.
+    ///
+    /// **Call it every frame, before the draws.** With the `version` the
+    /// texture already has, at the same size, the pixels aren't read and
+    /// nothing is uploaded ([`FrameStats::texture_upload_bytes`]): change
+    /// the number when they change. One written this frame shows this frame.
+    ///
+    /// A refusal says why and leaves the texture as it was. Up to
+    /// [`Caps::max_runtime_textures`] are held at a time, of
+    /// [`Caps::max_runtime_texels`] in all: 0 on the consoles, where this
+    /// default refuses. The pixels are read during the call.
+    fn write_texture(
+        &mut self,
+        _sprite: SpriteId,
+        _image: &crate::runtime_texture::TextureImage<'_>,
+        _version: u64,
+    ) -> Result<crate::runtime_texture::TextureWrite, crate::runtime_texture::TextureRefused> {
+        Err(crate::runtime_texture::TextureRefused::Unsupported)
+    }
+
+    /// Free a texture of [`write_texture`](Self::write_texture) once the
+    /// frame is drawn: draws of this frame, before or after the call, still
+    /// show it, and its room under the ceilings comes back with the next
+    /// one. Writing it again in the same frame keeps it. `false` when there
+    /// is none (a baked sprite is not the game's to free).
+    fn destroy_texture(&mut self, _sprite: SpriteId) -> bool {
+        false
+    }
+
+    /// The version `sprite` holds, when it is a texture of
+    /// [`write_texture`](Self::write_texture): for a game whose pixels cost
+    /// something to make. `None` after a destroy, and on a renderer that was
+    /// made anew.
+    fn texture_version(&self, _sprite: SpriteId) -> Option<u64> {
+        None
+    }
 
     /// Draw `sprite` as a camera-facing quad at world position `pos` (its
     /// center) — z-tested and fogged like the 3D around it, batched with

@@ -88,6 +88,14 @@ pub fn engine_checks(
         if draw_order(renderer)? {
             platform.log("TRINO_STEP:draw order probed\n");
         }
+        platform.log("TRINO_STEP:draw modes\n");
+        if draw_modes(renderer)? {
+            platform.log("TRINO_STEP:draw modes probed cutoff, back faces and multiply\n");
+        }
+        platform.log("TRINO_STEP:runtime textures\n");
+        if runtime_textures(renderer)? {
+            platform.log("TRINO_STEP:runtime textures probed\n");
+        }
     }
     platform.log("TRINO_STEP:ui layout\n");
     if ui_layout(renderer, platform)? {
@@ -1397,6 +1405,283 @@ pub fn check_draw_order(
     // veil; without the order the ink, nearer, covers it.
     if got.r.abs_diff(108) > 3 || got.g.abs_diff(28) > 3 || got.b.abs_diff(19) > 3 {
         return Err("draw order: the far veil isn't over the near ink");
+    }
+    Ok(true)
+}
+
+/// The `draw modes` step (ADR 0085): a cutoff the game picks, only the back
+/// faces under a mirror, and a draw that multiplies.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn draw_modes(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    let caps = *renderer.caps();
+    if !caps.draw_modes {
+        return Ok(false);
+    }
+    for _ in 0..3 {
+        draw_modes_frame(renderer);
+    }
+    let size = (caps.screen_width.into(), caps.screen_height.into());
+    check_draw_modes(&caps, size, |x, y| renderer.read_pixel(x, y))
+}
+
+/// What the `draw modes` frame is cleared to.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const DRAW_MODES_BG: Color = Color::rgb(40, 120, 200);
+
+/// One frame of the `draw modes` step, for a caller that reads it back itself.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn draw_modes_frame(renderer: &mut dyn Renderer) {
+    use trino_core::{Blend, DynVertex, DynamicMesh, Mat34, Shading};
+    renderer.begin_frame(DRAW_MODES_BG);
+    renderer.set_camera(&trino_core::render3d::Camera3 {
+        eye: Vec3::new(0.0, 0.0, -4.0),
+        target: Vec3::ZERO,
+        fov_y: core::f32::consts::FRAC_PI_2,
+        ..trino_core::render3d::Camera3::DEFAULT
+    });
+    let n = Vec3::new(0.0, 0.0, -1.0);
+    // A sheet facing the camera, two units a side, its texture upright.
+    let sheet = [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)].map(|(x, y)| DynVertex {
+        uv: Vec2::new(0.5 + 0.5 * x, 0.5 - 0.5 * y),
+        ..DynVertex::new(Vec3::new(x, y, 0.0), n, Color::WHITE)
+    });
+    let front = DynamicMesh::new(&sheet, &[0, 1, 2, 0, 2, 3]);
+    let back = DynamicMesh::new(&sheet, &[0, 2, 1, 0, 3, 2]);
+    let leaf = front.textured(FORMAT_CARDS[0].0);
+    let at = |x: f32, y: f32, scale: Vec3| {
+        Mat34::from_rotation_scale_translation(Vec3::ZERO, scale, Vec3::new(x, y, 0.0))
+    };
+    let one = Vec3::new(1.0, 1.0, 1.0);
+    // Red, green, blue and a clear quarter, the lower right one.
+    let card = ModelParams {
+        shading: Shading::Unlit,
+        filter: TexFilter::Point,
+        ..ModelParams::DEFAULT
+    };
+    renderer.set_alpha_cutoff(Some(0.0));
+    renderer.draw_mesh(&leaf, &at(-1.5, 1.5, one), &card);
+    renderer.set_alpha_cutoff(None);
+    renderer.draw_mesh(&leaf, &at(1.5, 1.5, one), &card);
+    let plain = |c: Color| ModelParams {
+        shading: Shading::Unlit,
+        ..ModelParams::tinted(c)
+    };
+    // Mirrored on one axis: outside stays outside.
+    let mirror = Vec3::new(-1.0, 1.0, 1.0);
+    renderer.set_back_faces(true);
+    renderer.draw_mesh(&front, &at(-1.5, -1.5, mirror), &plain(Color::WHITE));
+    renderer.draw_mesh(&back, &at(1.5, -1.5, mirror), &plain(Color::WHITE));
+    renderer.set_back_faces(false);
+    let stain = ModelParams {
+        blend: Blend::Multiply,
+        ..plain(Color::rgb(128, 255, 64))
+    };
+    let small = Vec3::new(0.3, 0.3, 1.0);
+    renderer.draw_mesh(&front, &at(0.0, 0.0, small), &stain);
+    renderer.end_frame();
+}
+
+/// The pixels of a [`draw_modes_frame`] drawn at `size`, `read` giving them:
+/// `Ok(false)` where it can't, or the target ignores the three modes.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_draw_modes(
+    caps: &trino_core::Caps,
+    size: (u32, u32),
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    if !caps.draw_modes {
+        return Ok(false);
+    }
+    // World units at the sheets' depth to pixels: eight units high.
+    let (w, h) = (size.0 as f32, size.1 as f32);
+    let mut near = |x: f32, y: f32, want: Color| {
+        let px = (w * 0.5 + x * h * 0.125) as u32;
+        let py = (h * 0.5 - y * h * 0.125) as u32;
+        read(px, py).map(|got| {
+            got.r.abs_diff(want.r) <= 4
+                && got.g.abs_diff(want.g) <= 4
+                && got.b.abs_diff(want.b) <= 4
+        })
+    };
+    let bg = DRAW_MODES_BG;
+    // Where, the color, whether it must be that one, and what else it says.
+    let probes = [
+        (2.0, 1.0, bg, true, "draw modes: a hole without a cutoff"),
+        (-1.0, 1.0, bg, false, "draw modes: a cutoff of nothing"),
+        (-1.5, -1.5, bg, true, "draw modes: a mirrored front face"),
+        (
+            1.5,
+            -1.5,
+            Color::WHITE,
+            true,
+            "draw modes: a mirrored back face",
+        ),
+        (
+            0.0,
+            0.0,
+            Color::rgb(20, 120, 50),
+            true,
+            "draw modes: a multiply draw",
+        ),
+    ];
+    for (x, y, want, same, what) in probes {
+        match near(x, y, want) {
+            None => return Ok(false),
+            Some(hit) if hit != same => return Err(what),
+            _ => {}
+        }
+    }
+    Ok(true)
+}
+
+/// The `runtime textures` step (ADR 0086): what a frame writes it shows, in
+/// 2D and in 3D, the same version uploads nothing, and a target that makes
+/// none says so.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn runtime_textures(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    use trino_core::TextureRefused;
+    let caps = *renderer.caps();
+    if caps.max_runtime_textures == 0 {
+        let refused = write_canvas(renderer, 0) == Err(TextureRefused::Unsupported);
+        return if refused && !renderer.destroy_texture(CANVAS) {
+            Ok(false)
+        } else {
+            Err("runtime textures: a target that makes none took one")
+        };
+    }
+    for version in 0..3 {
+        runtime_textures_frame(renderer, version)?;
+    }
+    let size = (caps.screen_width.into(), caps.screen_height.into());
+    let probed = check_runtime_textures(&caps, size, 2, |x, y| renderer.read_pixel(x, y))?;
+    // The same version again: the same picture, and not a byte.
+    runtime_textures_frame(renderer, 2)?;
+    if renderer.stats().texture_upload_bytes != 0 {
+        return Err("runtime textures: an unchanged one was uploaded");
+    }
+    if probed {
+        check_runtime_textures(&caps, size, 2, |x, y| renderer.read_pixel(x, y))?;
+    }
+    if !renderer.destroy_texture(CANVAS) || renderer.texture_version(CANVAS).is_some() {
+        return Err("runtime textures: the destroy");
+    }
+    renderer.begin_frame(Color::BLACK);
+    renderer.end_frame();
+    Ok(probed)
+}
+
+/// The texture the `runtime textures` step writes.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const CANVAS: SpriteId = SpriteId::from_path("runtime/selftest");
+
+/// The left and the right half of the step's picture `version`.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn canvas_colors(version: u64) -> [Color; 2] {
+    let v = (version % 3) as u8;
+    [
+        Color::rgb(250 - v * 100, 40, 60 * v),
+        Color::rgb(30, 90 * v, 240),
+    ]
+}
+
+/// How wide it is: version 1 is written over version 0's texture, version 2
+/// needs another.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn canvas_width(version: u64) -> u32 {
+    [4, 4, 8][(version % 3) as usize]
+}
+
+/// Write its two halves.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn write_canvas(
+    renderer: &mut dyn Renderer,
+    version: u64,
+) -> Result<trino_core::TextureWrite, trino_core::TextureRefused> {
+    let (w, h) = (canvas_width(version) as usize, 4);
+    let colors = canvas_colors(version);
+    let mut rgba = [255u8; 8 * 4 * 4];
+    for (i, p) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let c = colors[(i % w * 2 / w).min(1)];
+        *p = [c.r, c.g, c.b, 255];
+    }
+    let image = trino_core::TextureImage {
+        width: w as u32,
+        height: h as u32,
+        rgba: &rgba[..w * h * 4],
+    };
+    renderer.write_texture(CANVAS, &image, version)
+}
+
+/// One frame of the `runtime textures` step, for a caller that reads it back
+/// itself: picture `version` on a sheet, and as a sprite in the corner.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn runtime_textures_frame(
+    renderer: &mut dyn Renderer,
+    version: u64,
+) -> Result<(), &'static str> {
+    use trino_core::{DynVertex, DynamicMesh, Mat34};
+    renderer.begin_frame(Color::rgb(0, 60, 0));
+    renderer.set_camera(&trino_core::render3d::Camera3 {
+        eye: Vec3::new(0.0, 0.0, -4.0),
+        target: Vec3::ZERO,
+        fov_y: core::f32::consts::FRAC_PI_2,
+        ..trino_core::render3d::Camera3::DEFAULT
+    });
+    if write_canvas(renderer, version).is_err() {
+        return Err("runtime textures: a write was refused");
+    }
+    let n = Vec3::new(0.0, 0.0, -1.0);
+    let v = [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)].map(|(x, y)| DynVertex {
+        uv: Vec2::new(0.5 + 0.5 * x, 0.5 - 0.5 * y),
+        ..DynVertex::new(Vec3::new(x, y, 0.0), n, Color::WHITE)
+    });
+    let params = ModelParams {
+        shading: Shading::Unlit,
+        filter: TexFilter::Point,
+        ..ModelParams::DEFAULT
+    };
+    let mesh = DynamicMesh::new(&v, &[0, 1, 2, 0, 2, 3]).textured(CANVAS);
+    renderer.draw_mesh(&mesh, &Mat34::IDENTITY, &params);
+    let sprite = SpriteParams {
+        scale: Vec2::new(4.0, 4.0),
+        ..SpriteParams::DEFAULT
+    };
+    renderer.draw_sprite(CANVAS, Vec2::ZERO, &sprite);
+    renderer.end_frame();
+    Ok(())
+}
+
+/// The pixels of a [`runtime_textures_frame`] of `version` drawn at `size`,
+/// `read` giving them: `Ok(false)` where it can't.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_runtime_textures(
+    caps: &trino_core::Caps,
+    size: (u32, u32),
+    version: u64,
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    if caps.max_runtime_textures == 0 {
+        return Ok(false);
+    }
+    let [left, right] = canvas_colors(version);
+    // Half a unit beside the middle, eight units high; the sprite is 16
+    // pixels wide at least.
+    let (x, y, d) = (size.0 / 2, size.1 / 2, size.1 / 16);
+    let wide = canvas_width(version) * 4;
+    let probes = [
+        (x - d, y, left, "runtime textures: the model"),
+        (x + d, y, right, "runtime textures: the model"),
+        (2, 8, left, "runtime textures: the sprite"),
+        (wide - 3, 8, right, "runtime textures: the sprite"),
+    ];
+    for (x, y, want, what) in probes {
+        let Some(got) = read(x, y) else {
+            return Ok(false);
+        };
+        let off = |a: u8, b: u8| a.abs_diff(b) > 3;
+        if off(got.r, want.r) || off(got.g, want.g) || off(got.b, want.b) {
+            return Err(what);
+        }
     }
     Ok(true)
 }

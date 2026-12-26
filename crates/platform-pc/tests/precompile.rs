@@ -12,14 +12,16 @@
 use trino_asset_pipeline::primitive::{Pivot, Primitive, Shape};
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT};
 use trino_core::{
-    AmbientOcclusion, Atmosphere, Color, CvdMode, Material, ModelId, ModelParams, PostSettings,
-    PrecompileRequest, Renderer, ShadowCast, ShadowPlane, ShadowSettings, Transform3, Vec3,
+    AmbientOcclusion, Atmosphere, Blend, Color, CvdMode, DynVertex, DynamicMesh, Material, ModelId,
+    ModelParams, PostSettings, PrecompileRequest, Renderer, ShadowCast, ShadowPlane,
+    ShadowSettings, SpriteId, Transform3, Vec2, Vec3,
 };
 use trino_platform_pc::renderer::RendererOptions;
 use trino_platform_pc::{PcRenderer, SimProfile};
 
 const FLOOR: ModelId = ModelId(1);
 const CRATE: ModelId = ModelId(2);
+const LEAF: SpriteId = SpriteId(3);
 
 /// One GPU test at a time (parallel headless devices crash some drivers).
 fn gpu() -> std::sync::MutexGuard<'static, ()> {
@@ -48,6 +50,10 @@ fn headless_on(profile: SimProfile, options: &RendererOptions) -> Option<PcRende
                     size: [0.8, 0.8, 0.8],
                 }),
             );
+            let holes: Vec<u8> = (0..16u8)
+                .flat_map(|k| [90, 160, 60, if k % 2 == 0 { 255 } else { 90 }])
+                .collect();
+            r.upload_sprite(LEAF, 4, 4, &holes);
             // The setup's own pipelines (the GPU T&L path the uploads
             // built) belong to the first frame: draw it.
             r.begin_frame(Color::BLACK);
@@ -143,6 +149,35 @@ fn frame_air(r: &mut PcRenderer, ao: bool, post: Option<PostSettings>, air: bool
             ..ModelParams::DEFAULT
         },
     );
+    // The draw modes of ADR 0085: a leaf cut in the scene and in the map, a
+    // hull from behind, a stain.
+    let v = [(-0.5, 0.0), (-0.5, 1.0), (0.5, 1.0), (0.5, 0.0)].map(|(x, y)| DynVertex {
+        uv: Vec2::new(x, y),
+        ..DynVertex::new(
+            Vec3::new(x, y, 0.0),
+            Vec3::new(0.0, 0.0, -1.0),
+            Color::WHITE,
+        )
+    });
+    let leaf = DynamicMesh::new(&v, &[0, 1, 2, 0, 2, 3]).textured(LEAF);
+    let cast = ModelParams {
+        shadow: ShadowCast::Mesh,
+        double_sided: true,
+        ..ModelParams::DEFAULT
+    };
+    r.set_alpha_cutoff(Some(0.6));
+    r.draw_mesh(&leaf, &at(Vec3::new(-1.5, 0.3, 0.0)), &cast);
+    r.set_alpha_cutoff(None);
+    r.set_back_faces(true);
+    let hull = ModelParams::tinted(Color::BLACK);
+    let m = at(Vec3::new(1.5, 0.1, 0.0));
+    r.draw_model_matrix(CRATE, &m, Material::VertexLit, &hull);
+    r.set_back_faces(false);
+    let stain = ModelParams {
+        blend: Blend::Multiply,
+        ..ModelParams::tinted(Color::rgb(200, 90, 90))
+    };
+    r.draw_mesh(&leaf, &at(Vec3::new(0.0, 0.2, -1.5)), &stain);
     r.end_frame();
     r.frame_times().pipelines
 }

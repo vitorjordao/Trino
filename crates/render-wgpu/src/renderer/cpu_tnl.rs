@@ -18,7 +18,7 @@ use trino_core::render3d::{
     tessellate_with,
 };
 use trino_core::{
-    Caps, Color, EmissiveStrength, Mat34, Mesh, ModelParams, Shading, Vec3, surface, trace,
+    Blend, Caps, Color, EmissiveStrength, Mat34, Mesh, ModelParams, Shading, Vec3, surface, trace,
 };
 
 use super::affine::{Placed, Pose};
@@ -75,6 +75,11 @@ pub struct CpuJob {
     pub swell: Option<trino_core::water::WaveSet>,
     /// How far the draw's texture has scrolled (`UvScroll::offset`).
     pub offset: [u16; 2],
+    /// Only the back faces (`Renderer::set_back_faces`, ADR 0085).
+    pub back_faces: bool,
+    /// The first alpha an opaque textured draw keeps
+    /// (`Renderer::set_alpha_cutoff`, ADR 0085), 0..=255.
+    pub cutoff: Option<u8>,
 }
 
 /// What the emissive of a triangle's draw adds to each corner's color when
@@ -291,12 +296,17 @@ fn run_job(
     let joints = mesh.pose(job.params.anim, &mut scratch.skin[..]);
     let joints = &scratch.skin[..joints];
     let shape = Pose::of(&mesh, joints).under(&mesh, &job.matrix);
-    let mesh = if shape.plain() {
-        mesh
-    } else {
-        let placed = scratch.placed.mesh(mesh, &job.matrix, joints, shape);
+    let behind = job.back_faces && !job.params.double_sided;
+    let mesh = if !shape.plain() {
+        let placed = scratch
+            .placed
+            .mesh(mesh, &job.matrix, joints, shape, behind);
         job.matrix = Mat34::IDENTITY;
         placed
+    } else if behind {
+        scratch.placed.seen_from_behind(mesh)
+    } else {
+        mesh
     };
     let job = &job;
     let mesh = match &job.swell {
@@ -304,6 +314,13 @@ fn run_job(
         None => mesh,
     };
     let mut ctx = &ctxs[job.ctx as usize];
+    // A multiply draw fades to white in the fog, by its alpha (the linear
+    // tier does it per pixel).
+    let fades = fades(job, ctx).then(|| (ctx.light().fog, ctx.without_fog()));
+    if let Some((_, clear)) = &fades {
+        ctx = clear;
+    }
+    let first = out.tris.len();
     // A painted job: its colors as weights first (the unlit color of each
     // vertex of the stream, under a white tint), then the same stream drawn
     // from a white mesh. The colors decide neither culling nor splitting
@@ -398,7 +415,7 @@ fn run_job(
         tris.push(tri);
         surf.push(Some(SurfTri { v: *v, ..s }));
     };
-    match job.kind {
+    let stats = match job.kind {
         JobKind::Plain => tessellate_with(
             ctx,
             &mut scratch.tnl,
@@ -470,7 +487,32 @@ fn run_job(
             }
         }
         JobKind::Ready(_) => unreachable!(),
+    };
+    if let Some((fog, _)) = &fades {
+        for tri in &mut out.tris[first..] {
+            for (c, z) in tri.colors.iter_mut().zip(tri.w) {
+                let f = ((z - fog.near) / (fog.far - fog.near)).clamp(0.0, 1.0);
+                c.a = (c.a as f32 * (1.0 - f) + 0.5) as u8;
+            }
+        }
     }
+    stats
+}
+
+/// Does the fog take `job`'s alpha instead of its color
+/// (`trino_core::Blend::Multiply`)?
+fn fades(job: &CpuJob, ctx: &TnlContext) -> bool {
+    let linear = matches!(
+        job.kind,
+        JobKind::Lit {
+            linear: Some(_),
+            ..
+        }
+    );
+    job.params.blend == Blend::Multiply
+        && job.params.water.is_none()
+        && !linear
+        && ctx.light().fog.enabled()
 }
 
 /// Does the emissive of a draw go past the T&L's vertex colors?
@@ -614,6 +656,8 @@ mod tests {
                     whole: false,
                     swell: None,
                     offset: [0, 0],
+                    back_faces: false,
+                    cutoff: None,
                 }
             })
             .collect();
@@ -659,6 +703,8 @@ mod tests {
             whole: false,
             swell: None,
             offset: [0, 0],
+            back_faces: false,
+            cutoff: None,
         };
         let jobs: Vec<CpuJob> = [900, 10, 10, 10, 500, 500, 2000, 1, 1]
             .into_iter()

@@ -120,9 +120,11 @@ const FLAG_SWELL: u32 = 2147483648u;
 // The draw lies on another surface: `surface::decal_z` for this target.
 const FLAG_DECAL: u32 = 128u;
 // Of `GpuInstance::misc.w`: the matrix scales unevenly or shears
-// (`xform_normal`), and it mirrors.
+// (`xform_normal`), the triangles are wound the other way, and the fog
+// takes the draw's alpha (`Blend::Multiply`).
 const FLAG_SKEWED: u32 = 65536u;
-const FLAG_MIRRORED: u32 = 131072u;
+const FLAG_REWOUND: u32 = 131072u;
+const FLAG_MULTIPLY: u32 = 262144u;
 // `Caps::depth_step` of the PC and the Web.
 const DEPTH_STEP: f32 = 1.0 / 4194304.0;
 // A weight byte's step (`Mesh::influences`' `1 / 255`).
@@ -139,8 +141,8 @@ struct MeshOut {
     @location(1) color_w: vec4<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) view_z: f32,
-    // x: 1 = affine color, y: the detail layer's UV scale.
-    @location(4) @interpolate(flat) params: vec2<f32>,
+    // x: 1 = affine color, y: the detail layer's UV scale, z: alpha cutoff.
+    @location(4) @interpolate(flat) params: vec3<f32>,
     // What the vertex weighs the draw's layers with (white: nothing).
     @location(5) weights: vec3<f32>,
 };
@@ -288,7 +290,7 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
         let c1 = vec3<f32>(inst.m0.y, inst.m1.y, inst.m2.y);
         let c2 = vec3<f32>(inst.m0.z, inst.m1.z, inst.m2.z);
         n = cross(c1, c2) * v.face.x + cross(c2, c0) * v.face.y + cross(c0, c1) * v.face.z;
-        if (inst.misc.w & FLAG_MIRRORED) != 0u {
+        if (inst.misc.w & FLAG_REWOUND) != 0u {
             n = -n; // wound the other way
         }
     }
@@ -355,15 +357,21 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
         // to cut.
         rgb = lit + vec3<f32>(glow.rgb) * (f32(glow.a) / f32(STRENGTH_ONE));
     }
-    let alpha = floor(f32(c.a) * tint.a);
+    var alpha = floor(f32(c.a) * tint.a);
     // Fog per vertex by view depth (`Setup::fog`, truncated like
     // `lerp_color`), interpolated like the CPU path's vertex colors: the
     // oracle. Per pixel looked better on big floors the CPU path doesn't
     // split, and missed the CPU frame by 2.7/255 on the showcase river.
+    // A multiply draw (ADR 0085) fades to white, which multiplies by one:
+    // the fog takes its alpha, so a dark texture fades too.
     var fogged = rgb;
     if ctx.fog_color.w > 0.5 {
         let f = clamp((p.z - ctx.fog_range.x) / (ctx.fog_range.y - ctx.fog_range.x), 0.0, 1.0);
-        fogged = floor(rgb + (ctx.fog_color.rgb - rgb) * f);
+        if (inst.misc.w & FLAG_MULTIPLY) != 0u {
+            alpha = alpha * (1.0 - f);
+        } else {
+            fogged = floor(rgb + (ctx.fog_color.rgb - rgb) * f);
+        }
     }
     let color = vec4<f32>(fogged, alpha) / 255.0;
 
@@ -398,9 +406,10 @@ fn mesh_vertex(v: MeshIn, inst: InstIn) -> MeshVert {
     );
     out.uv = v.uv + vec2<f32>(scroll) / 65536.0;
     out.view_z = p.z;
-    out.params = vec2<f32>(
+    out.params = vec3<f32>(
         select(0.0, 1.0, (flags & FLAG_AFFINE) != 0u),
         bitcast<f32>(inst.misc.w & 0xFF800000u),
+        cut_at(inst.palette.w >> 24u),
     );
     out.weights = weights;
     var mv: MeshVert;
@@ -427,9 +436,28 @@ fn detail_factor(uv: vec2<f32>, scale: f32) -> vec4<f32> {
     return vec4<f32>(1.0);
 }
 
+// `Blend::Multiply` (ADR 0085): what the frame is multiplied by, white where
+// the draw's alpha is 0, and never past white (a float target would take it).
+// `blend::twin` mixes in linear light instead.
+fn mul_mix(c: vec4<f32>) -> vec4<f32> {
+    let by = min(c.rgb, vec3<f32>(1.0));
+    return vec4<f32>(mix(vec3<f32>(1.0), by, c.a), 1.0);
+}
+
+// Where a cutout draw's alpha is cut (ADR 0085): halfway below `first`, the
+// first alpha (0..=255) it keeps, so no rounding decides for a texel.
+fn cut_at(first: u32) -> f32 {
+    return select((f32(first) - 0.5) / 255.0, 0.5, first == 128u);
+}
+
 @fragment
 fn fs_mesh(in: MeshOut) -> @location(0) vec4<f32> {
     return mesh_color(in);
+}
+
+@fragment
+fn fs_mesh_mul(in: MeshOut) -> @location(0) vec4<f32> {
+    return mul_mix(mesh_color(in));
 }
 
 fn mesh_color(in: MeshOut) -> vec4<f32> {
@@ -445,14 +473,15 @@ fn mesh_color(in: MeshOut) -> vec4<f32> {
     return texel * c * detail;
 }
 
-// A texture whose alpha is a mask (`SpriteAlpha::Cutout`: a fence, leaves):
-// cut at half alpha and opaque, so it writes depth like any opaque draw
-// instead of blending back to front on the CPU path. Its own pipelines:
-// a `discard` in `fs_mesh` would cost every draw its early depth test.
+// A texture whose alpha is a mask (`SpriteAlpha::Cutout`: a fence, leaves;
+// or any one under `Renderer::set_alpha_cutoff`): cut and opaque, so it
+// writes depth like any opaque draw instead of blending back to front on the
+// CPU path. Its own pipelines: a `discard` in `fs_mesh` would cost every
+// draw its early depth test.
 @fragment
 fn fs_mesh_cut(in: MeshOut) -> @location(0) vec4<f32> {
     let c = mesh_color(in);
-    if c.a < 0.5 {
+    if c.a < in.params.z {
         discard;
     }
     return vec4<f32>(c.rgb, 1.0);

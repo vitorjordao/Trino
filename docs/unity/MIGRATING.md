@@ -303,7 +303,11 @@ evaluates. Start with the built-in shaders, which are most of a project:
 | Decal, or an offset that avoids z-fighting | `decal: true` on a quad in the surface's plane | **Today**; projecting one over any geometry is not planned |
 | Normal map | — | Not planned; bake the detail into the texture or use `detail` |
 | Transparent, additive | Tint alpha below 255, `blend: Add` | **Today** |
-| Two sided | `double_sided` | **Today** |
+| Transparent, multiply | `Blend::Multiply` in code (PC and Web, [ADR 0085](../adr/0085-cutoff-back-faces-multiply.md)); not in material files. The consoles draw it as alpha | **Today** |
+| Alpha clipping, its threshold | A mask is cut at one half; `Renderer::set_alpha_cutoff` before the draw sets another, and the mapped shadow gets the same holes (PC and Web) | **Today** |
+| A texture written by a script (`Texture2D.SetPixels32` and `Apply`) | `Renderer::write_texture` with a version ([ADR 0086](../adr/0086-runtime-textures.md), PC and Web); no mipmaps | **Today** |
+| Render face: Both | `double_sided` | **Today** |
+| Render face: Back (an outline by an inverted hull) | `Renderer::set_back_faces(true)` before the draw, `false` after it (PC and Web) | **Today** |
 
 Then take each custom shader and ask, in this order:
 

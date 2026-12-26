@@ -1247,6 +1247,10 @@ left to choose:
   `WebHost::retry_full_size()`.
 - `WebConfig::keep_bundles = true` keeps each group's file in memory, for a page that must load a
   level again without a network.
+- `WebConfig::idle_targets = Some(600)` lets a render target go after that many frames unused. Only
+  for a game that draws each target in the frames that show it.
+- After a lost context a render target is empty until it is drawn again. A page with a picture drawn
+  once (a portrait, a map) draws it again now and then, or each time its screen opens.
 - `__trino.info.vram` (the `TRINO_VRAM` line) says what is held, by kind, and the peak;
   `mesh_burst` is the longest frame of first draws.
 

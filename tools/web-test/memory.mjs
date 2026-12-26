@@ -27,13 +27,18 @@ export function countGpu(options) {
         .sort((a, b) => b.bytes - a.bytes)
         .slice(0, 24)
         .map((h) => [h.what, h.bytes]),
+    // The objects refused that the page still has: each is an empty texture or
+    // buffer something draws with.
+    empty: () => [...empty.values()],
   });
   const held = new Map();
+  const empty = new Map();
   let next = 1;
   const ids = new WeakMap();
   const id = (o) => ids.get(o) || (ids.set(o, next), next++);
   const free = (o) => {
     const k = o && id(o);
+    empty.delete(k);
     const h = held.get(k);
     if (!h) return;
     held.delete(k);
@@ -46,6 +51,7 @@ export function countGpu(options) {
     if (gpu.bytes + bytes > gpu.limit) {
       gpu.denied++;
       gpu.last_denied = what;
+      empty.set(id(o), what);
       return false;
     }
     held.set(id(o), { kind, bytes, what });
@@ -144,6 +150,7 @@ export function countGpu(options) {
         for (const h of held.values()) gpu[h.kind] -= h.bytes;
         gpu.bytes = 0;
         held.clear();
+        empty.clear();
       },
       true,
     );
@@ -253,7 +260,7 @@ async function frames(page, n, timeout = 120000) {
 const gpu = (page) =>
   page.evaluate(() => {
     const { limit, bytes, peak, textures, buffers, denied, uploaded, asked, last_denied } = globalThis.__gpu;
-    return { limit, bytes, peak, textures, buffers, denied, uploaded, asked, last_denied, top: globalThis.__gpu.top() };
+    return { limit, bytes, peak, textures, buffers, denied, uploaded, asked, last_denied, top: globalThis.__gpu.top(), empty: globalThis.__gpu.empty() };
   });
 const vram = (line) => {
   const m = /bytes=(\d+) \(targets (\d+) textures (\d+) meshes (\d+) buffers (\d+)\) peak=(\d+).* canvas=(\d+)x(\d+) fit=([\d.]+)\/([\d.]+)/.exec(line || "");
@@ -268,12 +275,12 @@ const vram = (line) => {
 export async function memoryCheck(browser, url, { webgl2 = true, ceiling = Infinity } = {}) {
   const bad = [];
   const out = {};
-  const open = async (limit, log) => {
+  const open = async (limit, log, query = "") => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
     await context.addInitScript(countGpu, { limit });
     const page = await context.newPage();
     page.on("console", (m) => log && log.push(m.text()));
-    await page.goto(url);
+    await page.goto(query ? url + (url.includes("?") ? "&" : "?") + query : url);
     await page.waitForFunction(
       () => ["ready", "failed"].includes(((globalThis.__trino || {}).loading || {}).phase),
       null,
@@ -337,6 +344,8 @@ export async function memoryCheck(browser, url, { webgl2 = true, ceiling = Infin
     } else if (share < 0.1) bad.push(`${what} memory: the page was told nothing`);
     else if (!v || v.scene * v.canvas >= 1) bad.push(`${what} memory: the targets kept their size`);
     else if ((await colors(page)) < 8) bad.push(`${what} memory: an empty canvas and no message`);
+    // (WebGPU: an object goes with the page's garbage collector.)
+    else if (webgl2 && g.empty.length) bad.push(`${what} memory: still empty: ${g.empty}`);
     if (lines.some((l) => /panicked/.test(l))) bad.push(`${what} memory: ${lines.find((l) => /panicked/.test(l))}`);
     await page.context().close();
   }
@@ -366,6 +375,55 @@ export async function memoryCheck(browser, url, { webgl2 = true, ceiling = Infin
   out.restored = { phase: t.phase, colors: [before, after] };
   if (t.phase === "failed") bad.push(`a restored context: ${t.error}`);
   else if (after < before / 3) bad.push(`a restored context: ${after} colors on the canvas, ${before} before`);
+  // Taken away and given back between two animation frames, twice: no frame
+  // ever sees `isContextLost()`, and the engine must know all the same. The
+  // second time the GPU has less room than the assets need beside full targets.
+  // The page fetched the pack itself: nobody but the host has its bytes.
+  await page.context().close();
+  page = await open(Infinity, lines, "pack=bytes");
+  await frames(page, 30);
+  const { textures } = vram((await info(page)).vram);
+  const blink = (share) =>
+    page.evaluate(async (share) => {
+      const raf = window.requestAnimationFrame;
+      const held = [];
+      window.requestAnimationFrame = (f) => held.push(f);
+      while (!held.length) await new Promise((r) => setTimeout(r, 5));
+      const canvas = document.querySelector("canvas");
+      const gl = canvas.getContext("webgl2");
+      const heard = (what) => new Promise((r) => canvas.addEventListener(what, () => setTimeout(r, 0), { once: true }));
+      const ext = gl.getExtension("WEBGL_lose_context");
+      const { bytes } = globalThis.__gpu;
+      const lost = heard("webglcontextlost");
+      ext.loseContext();
+      await lost;
+      const back = heard("webglcontextrestored");
+      ext.restoreContext();
+      await back;
+      globalThis.__gpu.limit = share ? Math.round(bytes * share) : Infinity;
+      globalThis.__gpu.denied = 0;
+      globalThis.__trino.info.context = "";
+      const unseen = !gl.isContextLost();
+      window.requestAnimationFrame = raf;
+      held.forEach((f) => raf.call(window, f));
+      return unseen;
+    }, share);
+  for (const share of [0, 0.3]) {
+    const what = share ? "a loss no frame saw, little memory" : "a loss no frame saw";
+    if (!(await blink(share))) bad.push(`${what}: the context was still lost: the check proves nothing`);
+    await page
+      .waitForFunction(() => globalThis.__trino.info.context === "restored", null, { timeout: 60000 })
+      .catch(() => bad.push(`${what}: the game did not come back (${lines.slice(-4).join(" | ")})`));
+    await frames(page, 45);
+    [g, v, t] = [await gpu(page), vram((await info(page)).vram), await told(page)];
+    const now = await colors(page);
+    out[what] = { phase: t.phase, colors: now, denied: g.denied, fit: v && [v.scene, v.canvas], textures: v && [textures, v.textures], empty: g.empty };
+    if (t.phase === "failed") bad.push(`${what}: ${t.error}`);
+    else if (now < before / 3) bad.push(`${what}: ${now} colors on the canvas, ${before} before`);
+    if (v && v.textures < textures) bad.push(`${what}: ${v.textures} bytes of textures, ${textures} before`);
+    if (share && !g.denied) bad.push(`${what}: nothing was refused: the check proves nothing`);
+    if (g.empty.length) bad.push(`${what}: still empty: ${g.empty}`);
+  }
   // Taken for good: said as what it is.
   await page.evaluate(() => {
     const gl = document.querySelector("canvas").getContext("webgl2");

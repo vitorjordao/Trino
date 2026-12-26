@@ -39,6 +39,7 @@ mod shadow;
 mod shadow_map;
 mod sky;
 mod stereo;
+mod take_over;
 mod tri2d;
 pub use stereo::{FLIP_FRAMES as STEREO_FLIP_FRAMES, StereoView};
 mod upscale;
@@ -924,6 +925,8 @@ pub struct PcRenderer {
     /// it.
     warm_float: wgpu::TextureFormat,
     warm_waiting: std::collections::VecDeque<precompile::Asked>,
+    /// Every request made, for a renderer that takes over from this one.
+    asked: Vec<trino_core::PrecompileRequest>,
     /// What is drawn once per pixel over a scene without alpha.
     layer: Option<once::LayerTarget>,
     /// Stereoscopic 3D (issue #63, the 3DS profile): this frame's
@@ -1325,6 +1328,12 @@ fn water_pipelines(
     [make("fs_water"), make("fs_water_vertex")]
 }
 
+impl MsaaTargets {
+    fn bytes(&self) -> u64 {
+        memory::view_bytes(&self.color) + memory::texture_bytes(&self.depth_tex)
+    }
+}
+
 impl WaterGpu {
     fn depth_copy(device: &wgpu::Device, size: (u32, u32), samples: u32) -> wgpu::Texture {
         // A render attachment too: multisampled textures must be one
@@ -1438,10 +1447,15 @@ impl WaterGpu {
         of(&self.depth_copy) + self.ms.as_ref().map_or(0, |ms| of(&ms.depth_copy))
     }
 
+    /// Free the copies on the GPU at once. The one-texel stand-ins stay: the
+    /// water of a render target binds one whatever the screen's size, and
+    /// [`hold_depth`](Self::hold_depth) keeps a texture of the size it wants.
     fn destroy_targets(&self) {
-        self.depth_copy.destroy();
-        if let Some(ms) = &self.ms {
-            ms.depth_copy.destroy();
+        let ms = self.ms.as_ref().map(|ms| &ms.depth_copy);
+        for copy in [Some(&self.depth_copy), ms].into_iter().flatten() {
+            if (copy.width(), copy.height()) != Self::NONE {
+                copy.destroy();
+            }
         }
     }
 
@@ -3420,6 +3434,7 @@ impl PcRenderer {
             parked: FloatPasses::default(),
             warm_float: post::HDR_FORMAT,
             warm_waiting: Default::default(),
+            asked: Vec::new(),
             layer: None,
             stereo: stereo::Stereo::new(),
             stereo_start: Box::new(TopState {
@@ -3561,6 +3576,8 @@ impl PcRenderer {
         }
         self.joint_poses.forget(id.0);
         self.memory.kept.forget(id.0);
+        self.memory.kept.whole(id, tmdl.len());
+        self.memory.grown = true;
         self.meshes.insert(id.0, (tmdl, layout));
         self.mesh_written(id.0);
         self.pose_cache.clear();
@@ -3826,6 +3843,8 @@ impl PcRenderer {
         if self.warm.is_idle() && self.warm_waiting.is_empty() {
             self.warm = precompile::Warmup::default();
         }
+        self.asked.retain(|a| a != request);
+        self.asked.push(*request);
         // The post stack's passes are for one precision: the one named last.
         let packed = request.precision == trino_core::ScenePrecision::Bits32;
         let float = (request.all_settings || packed).then(|| self.float_for(packed));
@@ -4961,10 +4980,12 @@ impl PcRenderer {
                 _ => {}
             }
         }
+        self.note_growth();
         if self.memory.policy.release_first {
             // The old ones first: two sets at once are what a small GPU
             // has no room for.
             self.water.destroy_targets();
+            self.layer = None;
             if let Some(s) = self.scene.take() {
                 s.destroy();
             }
@@ -4974,13 +4995,19 @@ impl PcRenderer {
             }
             let _ = self.device.poll(wgpu::PollType::Poll);
         }
-        self.scene = need.then(|| {
+        let scene = need.then(|| {
             upscale::SceneTargets::new(&self.device, extent, size, format, self.view_formats)
         });
-        let alloc = self.scene_extent();
+        let alloc = scene.as_ref().map_or(self.internal_size, |s| s.extent);
+        let msaa = (self.msaa > 1).then(|| self.new_msaa_targets(alloc));
         self.water.resize(&self.device, alloc);
-        if self.msaa > 1 {
-            self.msaa_targets = Some(self.new_msaa_targets(alloc));
+        // (Under `release_first` there are no old ones by now.)
+        self.note_beside(
+            scene.as_ref().map_or(0, |s| s.bytes()) + msaa.as_ref().map_or(0, |m| m.bytes()),
+        );
+        self.scene = scene;
+        if msaa.is_some() {
+            self.msaa_targets = msaa;
         }
         for ao in [&mut self.ao_pass, &mut self.ao_pass_ms]
             .into_iter()
@@ -5770,13 +5797,16 @@ impl PcRenderer {
         }
     }
 
-    /// A frame ended: let go of the targets nobody used for a while
-    /// ([`MemoryPolicy::idle_frames`]).
+    /// A frame ended: let go of what nobody used for a while: the water's
+    /// copies of the depth ([`MemoryPolicy::idle_frames`]) and, when the host
+    /// said so, the game's targets ([`MemoryPolicy::idle_targets`]).
     fn free_idle_targets(&mut self) {
-        let Some(limit) = self.memory.policy.idle_frames else {
+        if let Some(limit) = self.memory.policy.idle_frames {
+            self.water.age(&self.device, limit);
+        }
+        let Some(limit) = self.memory.policy.idle_targets else {
             return;
         };
-        self.water.age(&self.device, limit);
         for t in self.targets.values_mut() {
             t.idle = t.idle.saturating_add(1);
         }
@@ -5834,6 +5864,7 @@ impl PcRenderer {
         alpha: SpriteAlpha,
     ) {
         self.sprite_rev += 1;
+        self.memory.grown = true;
         // (A game's own texture there gives way; its next write is refused.)
         self.runtime.forget(id.0);
         let compressed = format != OFFSCREEN_FORMAT;
@@ -5957,6 +5988,7 @@ impl PcRenderer {
     /// returns the GPU bytes it held. Later draws of the handle draw nothing
     /// and count `FrameStats::not_loaded`.
     pub fn remove_sprite(&mut self, id: SpriteId) -> u64 {
+        self.note_growth();
         self.runtime.forget(id.0);
         let sets = (&self.layer_sets[..], &self.liquids[..]);
         self.tex3d.retain(|k, _| !binds_sprite(k, id.0, sets));
@@ -5965,12 +5997,13 @@ impl PcRenderer {
 
     /// Free a mesh ([`PcRenderer::remove_sprite`]); returns its TMDL bytes.
     pub fn remove_mesh(&mut self, id: ModelId) -> usize {
+        self.note_growth();
         if let Some(gpu) = &mut self.gpu {
             gpu.forget_mesh(id.0);
         }
         self.pose_cache.clear();
         self.joint_poses.forget(id.0);
-        self.memory.kept.forget(id.0);
+        self.memory.kept.gone(id);
         self.meshes.remove(&id.0).map_or(0, |(b, _)| b.len())
     }
 

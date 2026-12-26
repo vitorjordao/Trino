@@ -435,17 +435,37 @@ pub(super) struct LinearGpu {
 }
 
 impl LinearGpu {
-    /// The sun's and the lamps' maps, and their end.
+    /// The sun's and the lamps' maps, and the sky tables.
     pub(super) fn bytes(&self) -> u64 {
-        self.light.bytes() + self.lamps.as_ref().map_or(0, |l| l.bytes())
+        self.light.bytes()
+            + self.lamps.as_ref().map_or(0, |l| l.bytes())
+            + super::memory::texture_bytes(&self.skies.0)
     }
 
-    /// (`bg` holds the old maps until the next frame that draws one.)
-    pub(super) fn release(&mut self) {
+    /// Let go of them, the ones `bg` holds too: the next frame that draws one
+    /// makes it again.
+    pub(super) fn release(&mut self, device: &wgpu::Device) {
         self.light.release();
         if let Some(l) = &mut self.lamps {
             l.release();
         }
+        self.map = shadow_map::map_texture(device, 1);
+        self.lamp_view = lamp_map::array_view(&lamp_map::array(device, 1, 2));
+        self.skies.0 = sky::texture(device, false);
+        self.skies.1 = self.skies.0.create_view(&Default::default());
+        self.rebind(device);
+    }
+
+    fn rebind(&mut self, device: &wgpu::Device) {
+        self.bg = bind(
+            device,
+            &self.bgl,
+            &self.sets,
+            &self.params,
+            (&self.map, &self.compare),
+            (&self.lamp_params, &self.lamp_view),
+            &self.skies,
+        );
     }
 }
 
@@ -798,6 +818,7 @@ impl LinearGpu {
             if self.skies.0.width() < sky::WIDTH {
                 self.skies.0 = sky::texture(device, true);
                 self.skies.1 = self.skies.0.create_view(&Default::default());
+                skies.forget_texture();
                 rebind = true;
             }
             uploaded += skies.upload(queue, &self.skies.0);
@@ -851,15 +872,7 @@ impl LinearGpu {
             }
         }
         if rebind {
-            self.bg = bind(
-                device,
-                &self.bgl,
-                &self.sets,
-                &self.params,
-                (&self.map, &self.compare),
-                (&self.lamp_params, &self.lamp_view),
-                &self.skies,
-            );
+            self.rebind(device);
         }
         (uploaded, faces)
     }

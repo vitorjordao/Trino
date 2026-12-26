@@ -85,7 +85,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **On the Web a group's bundle leaves memory once the group is up**, and a lost WebGL2 context comes
   back: both read the file again through the browser's cache when they need it. A group loaded again
   therefore takes some frames, and a page that drives several frames inside one browser task never
-  sees it ready; `WebConfig::keep_bundles = true` keeps the old way.
+  sees it ready; `WebConfig::keep_bundles = true` keeps the old way. What the game and the player had
+  set on the renderer comes back with it; the picture of a render target does not, until it is drawn
+  again (the ADR's §2).
 - **The occlusion over a linear scene moves by up to 4/255** (PC and Web, `LinearBlend::scene`
   with a post stack, [ADR 0090](docs/adr/0090-cost-of-a-linear-frame.md) §5): most on dark colors under
   a strong occlusion. It darkens the light where it lies. Every other frame keeps its bytes.
@@ -106,8 +108,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 - **A page on a GPU without room draws smaller, or says so** (GitHub #287): `trino-loading` `failed` has
   a `cause` (`"memory"`, `"context-lost"`) for the page to translate; the starter page does, and a
-  project's own page made before can copy it. `WebConfig::{mesh_upload_budget, release_meshes, keep_bundles}`,
-  `PcRenderer::{video_memory, video_memory_peak}` and `__trino.info.vram`.
+  project's own page made before can copy it. `WebConfig::{mesh_upload_budget, release_meshes, keep_bundles,
+  idle_targets}`, `PcRenderer::{video_memory, video_memory_peak}` and `__trino.info.vram`.
 - **Typed tuning tables** ([ADR 0087](docs/adr/0087-tuning-tables.md), GitHub #184): `[tuning.<name>]`
   in the manifest names a RON file that declares its types and its tables. `cargo xtask tuning export`
   writes it as `const` Rust (`build`, `run` and `watch` do it first), and a file edited without it

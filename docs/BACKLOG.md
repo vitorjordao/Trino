@@ -382,13 +382,14 @@ cost on a phone, the twins in `Renderer::precompile`.
 | Item | Evidence |
 |---|---|
 | A refused allocation: smaller targets, or a message with a cause; a lost context comes back | `tools/web-test/memory.mjs` in Chromium (WebGL2, WebGPU) and Firefox, which refuses past a limit |
+| A loss no frame saw, in a hidden tab or during the restore; the new renderer takes the old one's settings over | `platform-web/src/memory.rs`, `platform-pc/tests/take_over.rs`, the browser check |
 | A mesh goes up with its first draw; a preload and a budget per frame | `platform-pc/tests/memory_policy.rs`, the same pictures as before |
 | The CPU's copy of a mesh the GPU holds can go (`WebConfig::release_meshes`) | the same file, and the browser check |
 | A bundle goes once its group is up; unused targets are not made, or go | `platform-web/src/bundles.rs`, `memory_policy.rs` |
 | The peak in `TRINO_VRAM`, with a ceiling | `run.mjs`' `GPU_CEILING` |
 
 Not done: 16-bit indices and a smaller vertex for static meshes (168 bytes a triangle), the memory check
-in WebKit.
+in WebKit, a signal to a game that drew a render target once that its picture went with a lost context.
 
 ---
 

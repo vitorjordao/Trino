@@ -1089,8 +1089,11 @@ since #122.
   - `WebConfig::release_meshes` (off): the CPU's copy of a mesh the GPU holds goes; a late reader
     (a shadow, `inspect_model`) waits for a second read of the file.
   - A group's bundle goes once the group is up (`WebConfig::keep_bundles` keeps it: a loop that loads
-    a group twice inside one browser task needs it, no request is answered there). The water's depth copy and render targets go after
-    600 frames without use.
+    a group twice inside one browser task needs it, no request is answered there). The water's depth copy goes after 600 frames
+    without use; render targets stay unless `WebConfig::idle_targets` says a number.
+  - After a lost context the new renderer takes the old one's settings over (`renderer/take_over.rs`):
+    a new field of `PcRenderer` does not compile until it is decided there. Render targets are empty
+    until drawn again.
   - `PcRenderer::video_memory`, `TRINO_VRAM`, `__trino.info.vram`; `tools/web-test/memory.mjs`.
 - **Render targets (2026-11-24, ADR 0046, Bongo-Kart #184):** a small scene drawn into a
   texture that a sprite or a model then samples (mirrors, monitors, stadium screens).
@@ -3680,6 +3683,10 @@ cargo test --workspace
 - **WebGL2 refuses an allocation in silence** (ADR 0091): only `getError` tells, and wgpu never asks. A
   browser frees a deleted texture between two of its tasks, so release, wait some animation frames,
   then make the smaller one; and nothing may draw in between (the quality bench once did, and panicked).
+- **A context can be lost and given back between two frames** (ADR 0091 §2): `isContextLost()` is false
+  again and every texture is gone. Count the event, never poll the state.
+- **A destroyed 1x1 stand-in comes back**: a texture made again only "when the size changes" is not
+  made for the same size, and wgpu panics at the submit. Never destroy a stand-in.
 - **A test plate must be seen** (#287): a sheet wound the other way, or water with no texture, draws
   nothing, and "both pictures are equal" passes. Assert that the picture changes without it.
 - **JSON has no `Infinity`**: an init script's `{ limit: Infinity }` arrives as `null`, which is 0.

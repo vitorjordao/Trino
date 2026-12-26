@@ -100,8 +100,12 @@ impl Cause {
     }
 }
 
-/// How long a lost context may take to come back, ms.
+/// How long a lost context may take to come back, ms of a page that gets
+/// animation frames ([`FRAME_MS`]).
 pub const RESTORE_MS: f64 = 10_000.0;
+/// The most one animation frame adds to that wait, ms: a hidden tab gets none,
+/// and its browser may give the context back only once it is shown again.
+pub const FRAME_MS: f64 = 1_000.0;
 /// Play for so long after a restored context, ms, and the count of losses
 /// starts over.
 pub const CALM_MS: f64 = 60_000.0;
@@ -112,6 +116,47 @@ pub const MAX_LOSSES: u32 = 3;
 /// the GPU is through with it.
 pub const DRAIN_FRAMES: u8 = 3;
 
+/// The losses the page heard of. The browser may take the context away and
+/// give it back between two animation frames, or in a hidden tab: a frame that
+/// asks `isContextLost()` then sees a context like any other, with nothing on
+/// it. So each one heard of counts until a new renderer stands on what came
+/// after it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Losses {
+    heard: u32,
+    /// Those a new renderer was made for.
+    handled: u32,
+    /// Those of a story that is over ([`CALM_MS`]).
+    past: u32,
+}
+
+impl Losses {
+    /// `webglcontextlost`, or a WebGPU device that went.
+    pub fn hear(&mut self) {
+        self.heard += 1;
+    }
+
+    /// The renderer stands on a context that was lost since.
+    pub fn news(&self) -> bool {
+        self.heard != self.handled
+    }
+
+    /// Losses without a calm while in between.
+    pub fn count(&self) -> u32 {
+        self.heard - self.past
+    }
+
+    /// The renderer made next is for the context as it is now.
+    fn handle(&mut self) {
+        self.handled = self.heard;
+    }
+
+    /// Played on for a while: the next loss is a new story.
+    pub fn calm(&mut self) {
+        self.past = self.handled;
+    }
+}
+
 /// Where the host is with its GPU memory.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Guard {
@@ -119,8 +164,9 @@ pub enum Guard {
     Fine,
     /// The refused targets are gone; so many frames until the next ones.
     Drain(u8),
-    /// The context is lost, since this animation frame's time (ms).
-    Lost { since: Option<f64> },
+    /// The context is lost: the last animation frame's time and how long the
+    /// page has waited (ms).
+    Lost { last: f64, waited: f64 },
     /// It is back: a new renderer is on its way.
     Restoring,
     /// The page is told by the next animation frame.
@@ -143,29 +189,34 @@ pub enum Gate {
 }
 
 impl Guard {
-    /// An animation frame at `now` (ms). `lost`: the context is lost now.
-    pub fn frame(&mut self, now: f64, lost: bool, losses: u32) -> Gate {
+    /// An animation frame at `now` (ms). `lost`: the context is lost now;
+    /// `losses`: those heard of so far.
+    pub fn frame(&mut self, now: f64, lost: bool, losses: &mut Losses) -> Gate {
         match *self {
             Guard::Failed(_) | Guard::Restoring => Gate::Wait,
             Guard::Failing(cause) => {
                 *self = Guard::Failed(cause);
                 Gate::Fail(cause)
             }
-            Guard::Lost { since } => {
-                let since = since.unwrap_or(now);
-                *self = Guard::Lost { since: Some(since) };
-                if losses >= MAX_LOSSES || (lost && now - since > RESTORE_MS) {
+            Guard::Lost { last, waited } => {
+                let waited = waited + (now - last).clamp(0.0, FRAME_MS);
+                *self = Guard::Lost { last: now, waited };
+                if losses.count() >= MAX_LOSSES || (lost && waited > RESTORE_MS) {
                     *self = Guard::Failed(Cause::ContextLost);
                     Gate::Fail(Cause::ContextLost)
                 } else if lost {
                     Gate::Wait
                 } else {
                     *self = Guard::Restoring;
+                    losses.handle();
                     Gate::Restore
                 }
             }
-            _ if lost => {
-                *self = Guard::Lost { since: Some(now) };
+            _ if lost || losses.news() => {
+                *self = Guard::Lost {
+                    last: now,
+                    waited: 0.0,
+                };
                 Gate::Wait
             }
             Guard::Drain(n) if n > 1 => {
@@ -177,6 +228,17 @@ impl Guard {
                 Gate::Run
             }
         }
+    }
+
+    /// The new renderer stands, or could not be made (`false`). A context lost
+    /// again meanwhile is waited for like the first time, whatever became of
+    /// that renderer; `Some`: there is nothing to wait for.
+    pub fn restored(&mut self, made: bool, lost: bool, losses: &Losses) -> Option<Cause> {
+        if made || lost || losses.news() {
+            *self = Guard::Fine;
+            return None;
+        }
+        Some(Cause::ContextLost)
     }
 }
 
@@ -213,11 +275,17 @@ mod tests {
         assert_eq!(scaled((0, 9), 0.35), (0, 9));
     }
 
+    fn heard(n: u32) -> Losses {
+        let mut l = Losses::default();
+        (0..n).for_each(|_| l.hear());
+        l
+    }
+
     #[test]
     fn refused_targets_wait_until_the_browser_freed_them() {
         let mut g = Guard::Drain(DRAIN_FRAMES);
         let mut waits = 0;
-        while g.frame(0.0, false, 0) == Gate::Wait {
+        while g.frame(0.0, false, &mut heard(0)) == Gate::Wait {
             waits += 1;
         }
         assert_eq!(waits, DRAIN_FRAMES as u32 - 1);
@@ -226,37 +294,85 @@ mod tests {
 
     #[test]
     fn the_smallest_refused_is_told_once() {
-        let mut g = Guard::Failing(Cause::Memory);
-        assert_eq!(g.frame(0.0, false, 0), Gate::Fail(Cause::Memory));
-        assert_eq!(g.frame(1.0, false, 0), Gate::Wait);
+        let (mut g, mut l) = (Guard::Failing(Cause::Memory), heard(0));
+        assert_eq!(g.frame(0.0, false, &mut l), Gate::Fail(Cause::Memory));
+        assert_eq!(g.frame(1.0, false, &mut l), Gate::Wait);
     }
 
     #[test]
     fn a_lost_context_comes_back_or_the_page_is_told() {
-        let mut g = Guard::Fine;
-        assert_eq!(g.frame(100.0, true, 1), Gate::Wait);
-        assert_eq!(g.frame(200.0, true, 1), Gate::Wait);
-        assert_eq!(g.frame(300.0, false, 1), Gate::Restore);
-        assert_eq!(g.frame(400.0, false, 1), Gate::Wait);
+        let (mut g, mut l) = (Guard::Fine, heard(1));
+        assert_eq!(g.frame(100.0, true, &mut l), Gate::Wait);
+        assert_eq!(g.frame(200.0, true, &mut l), Gate::Wait);
+        assert_eq!(g.frame(300.0, false, &mut l), Gate::Restore);
+        assert_eq!(g.frame(400.0, false, &mut l), Gate::Wait);
+        assert_eq!(g.restored(true, false, &l), None);
+        assert_eq!(g.frame(500.0, false, &mut l), Gate::Run);
 
-        let mut g = Guard::Fine;
-        g.frame(100.0, true, 1);
-        assert_eq!(g.frame(100.0 + RESTORE_MS, true, 1), Gate::Wait);
-        assert_eq!(
-            g.frame(101.0 + RESTORE_MS, true, 1),
-            Gate::Fail(Cause::ContextLost)
-        );
+        let (mut g, mut l) = (Guard::Fine, heard(1));
+        let frames = (RESTORE_MS / 100.0) as u32;
+        for i in 0..=frames {
+            assert_eq!(g.frame(f64::from(i) * 100.0, true, &mut l), Gate::Wait);
+        }
+        let late = RESTORE_MS + 100.0;
+        assert_eq!(g.frame(late, true, &mut l), Gate::Fail(Cause::ContextLost));
         // Told once.
-        assert_eq!(g.frame(1e9, false, 1), Gate::Wait);
+        assert_eq!(g.frame(1e9, false, &mut l), Gate::Wait);
+    }
+
+    /// Hidden for an hour with its context lost, the page still waits for the
+    /// browser when it is shown again.
+    #[test]
+    fn a_hidden_tab_is_no_wait() {
+        let (mut g, mut l) = (Guard::Fine, heard(1));
+        g.frame(0.0, true, &mut l);
+        assert_eq!(g.frame(3_600_000.0, true, &mut l), Gate::Wait);
+        assert_eq!(g.frame(3_600_016.0, false, &mut l), Gate::Restore);
+    }
+
+    /// Taken away and given back between two frames: no frame ever sees it
+    /// lost, and the renderer is dead all the same.
+    #[test]
+    fn a_loss_no_frame_saw_is_handled_too() {
+        for start in [Guard::Fine, Guard::Drain(DRAIN_FRAMES)] {
+            let (mut g, mut l) = (start, heard(0));
+            l.hear();
+            assert_eq!(g.frame(10.0, false, &mut l), Gate::Wait);
+            assert_eq!(g.frame(20.0, false, &mut l), Gate::Restore);
+            assert_eq!(g.restored(true, false, &l), None);
+            // Once: the calm that follows forgets it, and is no news.
+            assert_eq!(g.frame(30.0, false, &mut l), Gate::Run);
+            l.calm();
+            assert_eq!((l.count(), l.news()), (0, false));
+            assert_eq!(g.frame(40.0, false, &mut l), Gate::Run);
+            l.hear();
+            assert_eq!(l.count(), 1);
+            assert_eq!(g.frame(50.0, false, &mut l), Gate::Wait);
+        }
+    }
+
+    /// Lost again while the new renderer is made: that one is dead too, and
+    /// one that could not be made for it is no reason to give up.
+    #[test]
+    fn a_loss_during_the_restore_starts_it_over() {
+        for made in [true, false] {
+            let (mut g, mut l) = (Guard::Fine, heard(1));
+            g.frame(0.0, true, &mut l);
+            assert_eq!(g.frame(10.0, false, &mut l), Gate::Restore);
+            l.hear();
+            assert_eq!(g.frame(20.0, true, &mut l), Gate::Wait);
+            assert_eq!(g.restored(made, false, &l), None);
+            assert_eq!(g.frame(30.0, false, &mut l), Gate::Wait);
+            assert_eq!(g.frame(40.0, false, &mut l), Gate::Restore);
+            // Nothing lost, and no renderer: told.
+            assert_eq!(g.restored(false, false, &l), Some(Cause::ContextLost));
+        }
     }
 
     #[test]
     fn a_context_lost_again_and_again_is_not_restored_for_ever() {
-        let mut g = Guard::Fine;
-        g.frame(0.0, true, MAX_LOSSES);
-        assert_eq!(
-            g.frame(1.0, false, MAX_LOSSES),
-            Gate::Fail(Cause::ContextLost)
-        );
+        let (mut g, mut l) = (Guard::Fine, heard(MAX_LOSSES));
+        g.frame(0.0, true, &mut l);
+        assert_eq!(g.frame(1.0, false, &mut l), Gate::Fail(Cause::ContextLost));
     }
 }

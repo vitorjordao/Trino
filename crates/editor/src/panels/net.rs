@@ -43,7 +43,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 row(
                     ui,
                     "Local players",
-                    egui::Slider::new(&mut net.max_players, 1..=4),
+                    theme::slider(&mut net.max_players, 1..=4),
                 );
                 ui.horizontal(|ui| {
                     ui.label("Mode");
@@ -56,13 +56,13 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                     row(
                         ui,
                         "Rollback window",
-                        egui::Slider::new(&mut net.cfg.max_rollback, 1..=16).suffix(" frames"),
+                        theme::slider(&mut net.cfg.max_rollback, 1..=16).suffix(" frames"),
                     );
                 });
                 row(
                     ui,
                     "Input delay",
-                    egui::Slider::new(&mut net.cfg.input_delay, 0..=10).suffix(" frames"),
+                    theme::slider(&mut net.cfg.input_delay, 0..=10).suffix(" frames"),
                 );
                 ui.horizontal(|ui| {
                     let save = ui.add_enabled(
@@ -98,17 +98,17 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 row(
                     ui,
                     "Latency",
-                    egui::Slider::new(&mut net.latency_ms, 0..=300).suffix(" ms"),
+                    theme::view_slider(&mut net.latency_ms, 0..=300).suffix(" ms"),
                 );
                 row(
                     ui,
                     "Jitter",
-                    egui::Slider::new(&mut net.jitter_ms, 0..=50).suffix(" ms"),
+                    theme::view_slider(&mut net.jitter_ms, 0..=50).suffix(" ms"),
                 );
                 row(
                     ui,
                     "Loss",
-                    egui::Slider::new(&mut net.loss_percent, 0.0..=20.0).suffix(" %"),
+                    theme::view_slider(&mut net.loss_percent, 0.0..=20.0).suffix(" %"),
                 );
             });
             ui.add_space(6.0);
@@ -209,7 +209,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
 
 /// A labeled slider row; the slider is named "<label> value" for screen
 /// readers and the UI tests.
-fn row(ui: &mut egui::Ui, label: &str, slider: egui::Slider<'_>) {
+fn row(ui: &mut egui::Ui, label: &str, slider: theme::Slider<'_>) {
     ui.horizontal(|ui| {
         ui.label(label);
         let r = ui.add(slider);

@@ -87,7 +87,7 @@ fn range(ui: &mut egui::Ui, label: &str, v: &mut (f32, f32), speed: f64, suffix:
     theme::prop(ui, label, |ui| {
         let a = ui
             .add(
-                egui::DragValue::new(&mut v.0)
+                theme::drag(&mut v.0)
                     .speed(speed)
                     .suffix(suffix)
                     .max_decimals(2),
@@ -96,7 +96,7 @@ fn range(ui: &mut egui::Ui, label: &str, v: &mut (f32, f32), speed: f64, suffix:
             .changed();
         let b = ui
             .add(
-                egui::DragValue::new(&mut v.1)
+                theme::drag(&mut v.1)
                     .speed(speed)
                     .suffix(suffix)
                     .max_decimals(2),
@@ -132,7 +132,7 @@ pub fn editor(ui: &mut egui::Ui, def: &mut ParticlesDef, sprites: &[String]) -> 
     });
     theme::prop(ui, "Rate", |ui| {
         changed |= ui
-            .add(egui::Slider::new(&mut def.rate, 0.0..=200.0).suffix("/s"))
+            .add(theme::slider(&mut def.rate, 0.0..=200.0).suffix("/s"))
             .changed();
     });
     changed |= range(ui, "Life", &mut def.life, 0.02, " s");
@@ -141,7 +141,7 @@ pub fn editor(ui: &mut egui::Ui, def: &mut ParticlesDef, sprites: &[String]) -> 
     changed |= theme::vec3_row(ui, "Direction", &mut def.direction, 0.02, "");
     theme::prop(ui, "Cone", |ui| {
         changed |= ui
-            .add(egui::Slider::new(&mut def.spread, 0.0..=180.0).suffix("°"))
+            .add(theme::slider(&mut def.spread, 0.0..=180.0).suffix("°"))
             .changed();
     });
     changed |= theme::vec3_row(ui, "Gravity", &mut def.gravity, 0.05, "");
@@ -153,16 +153,12 @@ pub fn editor(ui: &mut egui::Ui, def: &mut ParticlesDef, sprites: &[String]) -> 
     });
     theme::prop(ui, "Flipbook", |ui| {
         changed |= ui
-            .add(
-                egui::DragValue::new(&mut def.frames)
-                    .range(0..=64)
-                    .suffix(" frames"),
-            )
+            .add(theme::drag(&mut def.frames).range(0..=64).suffix(" frames"))
             .changed();
         if def.frames > 0 {
             for v in def.frame_size.iter_mut() {
                 changed |= ui
-                    .add(egui::DragValue::new(v).range(1.0..=256.0).suffix(" px"))
+                    .add(theme::drag(v).range(1.0..=256.0).suffix(" px"))
                     .changed();
             }
         }
@@ -172,7 +168,7 @@ pub fn editor(ui: &mut egui::Ui, def: &mut ParticlesDef, sprites: &[String]) -> 
     }
     theme::prop(ui, "Max", |ui| {
         changed |= ui
-            .add(egui::DragValue::new(&mut def.max).range(1..=MAX_PARTICLES))
+            .add(theme::drag(&mut def.max).range(1..=MAX_PARTICLES))
             .on_hover_text("The most particles alive at once (every platform unless capped)")
             .changed();
     });
@@ -223,7 +219,7 @@ fn caps(ui: &mut egui::Ui, def: &mut ParticlesDef) -> bool {
                 cap.max = own.then_some(base);
             }
             if let Some(m) = &mut cap.max {
-                ui.add(egui::DragValue::new(m).range(0..=MAX_PARTICLES).speed(0.5));
+                ui.add(theme::drag(m).range(0..=MAX_PARTICLES).speed(0.5));
             } else {
                 ui.label(RichText::new(format!("= {base}")).color(c::TEXT_FAINT));
             }
@@ -346,7 +342,7 @@ pub fn asset(app: &mut App, ui: &mut egui::Ui, name: &str) {
         if ui.button(format!("{} Burst", icon::SPARKLE)).clicked() {
             v.system.burst(v.burst);
         }
-        ui.add(egui::DragValue::new(&mut v.burst).range(1..=MAX_PARTICLES as usize))
+        ui.add(theme::drag(&mut v.burst).range(1..=MAX_PARTICLES as usize))
             .on_hover_text("Particles per burst");
         ui.checkbox(&mut v.system.emitting, "Emitting");
         if ui

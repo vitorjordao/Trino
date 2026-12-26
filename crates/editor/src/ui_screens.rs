@@ -819,7 +819,7 @@ pub fn place(area: egui::Rect, ppp: f32, top: (u32, u32), bottom: Option<(u32, u
 /// the clicks and the tests read.
 pub struct UiPreview {
     render_state: RenderState,
-    renderer: PcRenderer,
+    renderer: Box<PcRenderer>,
     /// The picture sampled whole-pixel and smoothed (shown smaller than it
     /// is).
     textures: [egui::TextureId; 2],
@@ -852,7 +852,7 @@ impl UiPreview {
     fn new(render_state: RenderState, profile: SimProfile) -> UiPreview {
         let device = wgpu::Device::clone(&render_state.device);
         let queue = wgpu::Queue::clone(&render_state.queue);
-        let renderer = PcRenderer::with_device(device, queue, profile);
+        let renderer = Box::new(PcRenderer::with_device(device, queue, profile));
         let textures = register(&render_state, &renderer);
         let size = renderer.internal_size();
         UiPreview {
@@ -896,7 +896,7 @@ impl UiPreview {
         lang: Option<&str>,
         target: &UiTarget,
     ) {
-        let r = &mut self.renderer;
+        let r = &mut *self.renderer;
         if let Some((w, h)) = target.size {
             r.set_internal_size(w, h);
         }

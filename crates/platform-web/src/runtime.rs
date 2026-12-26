@@ -205,6 +205,8 @@ pub struct WebHost {
     frames: u64,
     last_audio: Option<bool>,
     last_input: String,
+    /// The mouse or finger's buttons last told.
+    last_buttons: u8,
     /// The fingers as last published (`__trino.info.touches`).
     last_touches: String,
     last_fingers: (trino_core::PointerSource, usize),
@@ -406,6 +408,7 @@ impl WebHost {
             frames: 0,
             last_audio: None,
             last_input: String::new(),
+            last_buttons: 0,
             last_touches: String::new(),
             last_fingers: Default::default(),
             last_device: None,
@@ -685,8 +688,8 @@ impl WebHost {
             self.audio.unlock();
         }
         self.publish_host_services();
-        let px = self.input.shared.borrow().pointer_px;
-        self.input.pointer = px.and_then(|(x, y)| self.renderer.window_to_pointer(x, y));
+        self.input
+            .frame_pointer(|x, y| self.renderer.window_to_pointer(x, y));
         self.input.frame_touches(|at, screen| {
             self.renderer
                 .window_to_touch(at.x as f64, at.y as f64, screen)
@@ -740,6 +743,14 @@ impl WebHost {
             let text = format!("touch={} mobile={}", device.0 as u8, device.1 as u8);
             crate::js::trino_info("device", &text);
             self.last_device = Some(device);
+        }
+        // `__trino.info.buttons`, on a change: which are down (bit 0 is
+        // `Primary`), and where.
+        if state.pointer_bits() != self.last_buttons {
+            self.last_buttons = state.pointer_bits();
+            let at = state.pointer.unwrap_or_default();
+            let text = format!("{} {:.0},{:.0}", self.last_buttons, at.x, at.y);
+            crate::js::trino_info("buttons", &text);
         }
         if summary != self.last_input {
             crate::js::trino_info("input", &summary);

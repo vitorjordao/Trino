@@ -82,6 +82,11 @@ cargo xtask editor                                           # the editor's laun
   whose self-test plays a scripted match and checks the sim hash, plus a `trino.toml`
   with `n64_max_frame_us` and golden lists, the goldens under `tests/golden/`, and the
   project's AGENTS.md.
+  - **The blank overlay** (`templates/blank/`) is a PC golden and its test (#202):
+    `pc/tests/golden.rs` and `tests/golden/pc/pause.png`. It compares the pause menu, not
+    the title, which shows the project's name. Rewrite it with `TRINO_BLESS=1 cargo test -p
+    xtask --test standalone standalone_project`. The demos get the dev-dependency and a
+    commented `pc_goldens` line, no PNG.
   - **After changing how the match plays or looks:** re-pin
     `solid_eleven::selftest::EXPECTED_HASH`, then re-bless the goldens.
   - **To re-bless:** scaffold a project, run `cargo xtask test n64|3ds --project

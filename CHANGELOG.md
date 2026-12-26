@@ -58,6 +58,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **With captions on, the music controls reach the backend** (ADR 0075 §4): a crossfade fades and
   `pause_music` pauses. Before, `Captions::wrap` cut the first and ignored the second. The N64 keeps
   the old way.
+- **A mouse click shorter than a frame reaches the game** (PC and Web, ADR 0045 §4, GitHub #291):
+  its button is down for one frame, where it was pressed, and up in the next, where it was let go.
+  Before, it was lost. Several between two frames are one, and a lost focus cancels one the game
+  hasn't seen. A pad button tapped between two frames of the PC reads down once too (the browsers
+  give a pad's state only, so there it is still lost). Longer clicks read as before.
+- **A shadow caster with vertices and no triangle no longer panics** under a lamp marked with
+  `set_light_shadows` (PC and Web): it casts nothing.
 
 ### New
 
@@ -68,6 +75,14 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `tuning diff <rev>` prints the change as a Markdown table. With `live = true` a running PC game
   takes a saved file through `trino_core::tuning::Live`; the N64, the 3DS and the Web use the
   constants.
+- **Golden frames in a game's own tests** (GitHub #202,
+  [the recipe](docs/COOKBOOK.md#compare-a-frame-with-a-committed-picture)):
+  `trino_runner_pc::golden`, behind the feature `golden` for `[dev-dependencies]`, compares a
+  frame of a `Headless` run with `tests/golden/pc/<name>.png` within a tolerance;
+  `TRINO_BLESS=1` writes the PNG again. `trino.toml` takes `[test] pc_goldens`, and `cargo
+  trino test pc` fails when no test compares a listed one. New blank projects start with such
+  a test. `trino_runner_pc::headless` now also exports `SimProfile`, `PlayersInput`,
+  `InputState`, `Button` and `HwTier`.
 - Draws under a matrix that stretches unevenly or shears are lit as the mesh baked that way, on the
   PC and the Web ([ADR 0081](docs/adr/0081-any-scale-and-mirror.md)).
 - `DrawFlags::BLEND`, `ModelParams::with_order`, `Renderer::set_dynamic_mesh_limit` and

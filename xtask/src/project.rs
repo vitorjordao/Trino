@@ -57,6 +57,8 @@
 //! runtime = "auto"        # PC: shader precompile workers, group decoding
 //!
 //! [test]
+//! pc_goldens = ["title"]           # tests/golden/pc/<name>.png: `test pc` fails unless a
+//!                                 # test compares each (trino_runner_pc::golden)
 //! n64_goldens = ["level"]         # TRINO_FB dumps compared in order
 //! n3ds_goldens = ["level"]        # (tests/golden/<n64|3ds>/<name>.png)
 //! n64_max_frame_us = 33333       # gate on TRINO_FRAME lines (30 fps)
@@ -275,6 +277,9 @@ pub struct PackageProfile {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TestConfig {
+    /// What the project's own tests compare on the PC (issue #202).
+    #[serde(default)]
+    pub pc_goldens: Vec<String>,
     #[serde(default)]
     pub n64_goldens: Vec<String>,
     #[serde(default)]
@@ -1084,6 +1089,7 @@ bin = "my-game-3ds"
 icon = "assets/icon.png"
 
 [test]
+pc_goldens = ["title", "menu/options"]
 n64_goldens = ["level"]
 n64_max_frame_us = 33333
 watch = ["game"]
@@ -1111,6 +1117,7 @@ watch = ["game"]
             PathBuf::from("/g/target/armv6k-nintendo-3ds/release/my-game-3ds.elf")
         );
         assert_eq!(p.n3ds_icon, Some(PathBuf::from("/g/assets/icon.png")));
+        assert_eq!(p.test.pc_goldens, ["title", "menu/options"]);
         assert_eq!(p.test.n64_goldens, ["level"]);
         assert_eq!(p.test.n64_max_frame_us, Some(33333));
         assert_eq!(p.watch, ["game"]);

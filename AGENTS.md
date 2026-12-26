@@ -673,6 +673,12 @@ since #122.
   smoke with no X server. A frame's body (groups, update, access, render, the meter, the
   screenshot) is `trino_runner_pc::frame`, shared by `run`, `apps/pc` and the harness: change
   it there, not in a loop.
+- **Golden frames of a game's own tests (2026-12-25, GitHub #202):** `trino_runner_pc::golden` (feature
+  `golden`, dev-dependencies only): `Goldens::new(root, "pc").check("pause", &run.frame())` against
+  `tests/golden/pc/pause.png`; `TRINO_BLESS=1` rewrites; a failure leaves the new picture and the
+  difference in `actual/`. `trino.toml [test] pc_goldens`: `test pc` fails when no test compares a listed
+  name (`xtask/src/pc_goldens.rs`). The blank template has one (`templates/blank/`); rewrite its PNG with
+  `TRINO_BLESS=1 cargo test -p xtask --test standalone standalone_project`. Recipe: `docs/COOKBOOK.md`.
 - **Mipmaps (2026-11-23, ADR 0043 §1, Bongo-Kart #178):** `mipmaps = true` on a sprite
   gives the PC and the Web a chain (`trino_core::mip`: 2×2 means in linear light, alpha
   weighted, down to 4 texels; powers of two only). The PC's `<id>.bc` holds every level and
@@ -1968,6 +1974,7 @@ rebinding still works.
 | `crates/install` | `trino-install`: the managed editor install that follows `main` (layout per OS, `git` with timeouts, check, fast-forward + rebuild with rollback); xtask and the editor's updater call it. No dependencies |
 | `crates/scene` | Scenes, prefabs, materials (RON), resolve → draw list, codegen |
 | `crates/runner-pc` | Ready-made PC host (window, renderer, audio, asset bake) for standalone projects |
+| `crates/golden` | `trino-golden`: a picture against a committed PNG (tolerance, bless, the difference on disk). xtask's console and browser goldens and games' tests (`trino_runner_pc::golden`) share it; xtask can't use the runner, which links ALSA |
 | `crates/trace` | Host-side trace tools (`trino-trace`): `TRINO_TRACE` logs → Perfetto/Chrome JSON, per-zone statistics and diffs (xtask and the editor) |
 | `crates/unity` | `trino-unity`: reads and validates a Unity export (`trino-unity-export` v1: canonical JSON, `.tuxb`, SHA-256 names, references, the check groups); xtask uses it for `unity check-export` and `unity import` (#173). Host only, no dependencies |
 | `crates/asset-pipeline` | Asset baking (sprites, audio, glTF → TMDL + skeleton, fake objects) + watching |
@@ -2521,7 +2528,13 @@ cargo test --workspace
 - **Key taps are latched until the next read** (ADR 0045 §4): `PcInput::poll` /
   `keyboard_state` and the Web's `Keyboard::state` clear them. A host that reads the
   keyboard twice in one frame gives the second read no taps; read it once and share the
-  `InputState`.
+  `InputState`. Mouse buttons go through `trino_core::PointerLatch` (#291), which also holds the
+  *place*: the pointer has often moved on by the time the frame reads the click.
+- **An empty range of a wgpu buffer is a panic** (`slice(..0)`), not an empty draw: a pass that
+  gathers vertices guards the vertices, not the list of its casters (a mesh may have no triangle).
+- **A probe on the axis of its scene can't see a flip** (the browsers' lamp shadow): put the light,
+  the blocker and the read pixel at three heights, and give each of a table's entries (two lamps)
+  its own color.
 - **A ggrs batch's last advance is not always a new frame.** A rollback can re-simulate
   up to the current frame and add none; `trino_net::run_requests` decides by ggrs's
   frame numbers (`FrameClock`). Effects keyed on "the newest advance" doubled a sound.
@@ -3491,6 +3504,8 @@ cargo test --workspace
   an emissive and then multiplied its strength, the test did the same, and a strong emission lost
   most of its light unseen (16 came out as 3.3). Take the reference from the core and hold one
   case to numbers worked out by hand; a field that exists in two tiers gets a test comparing them.
+- **A template's golden must not show the project's name** (#202): the title screen does, so the blank
+  template's test compares the pause menu. Changing that menu, the hero sprite or the font moves the PNG.
 - Do not add dependencies to `trino-core` — the dep-graph test will fail, and the crate
   must compile for MIPS bare metal.
 - Screen space is X-right, **Y-down**, origin top-left; stick input is Y-up.

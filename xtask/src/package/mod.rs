@@ -1769,6 +1769,15 @@ mod tests {
         std::fs::write(root.join("groups/level1.tbnd"), b.finish()).unwrap();
         audit_pc_assets(root, "native").unwrap();
 
+        // An index that names a preview is rejected even without the file: the
+        // loader reads whatever the index lists.
+        let index = std::fs::read_to_string(root.join("index.toml")).unwrap();
+        let cited = format!("{index}preview_3ds = \"00000001.3ds.sprite\"\n");
+        std::fs::write(root.join("index.toml"), cited).unwrap();
+        let e = audit_pc_assets(root, "native").unwrap_err();
+        assert!(e.contains("index.toml lists `preview_3ds`"), "{e}");
+        std::fs::write(root.join("index.toml"), index).unwrap();
+
         // Console files are rejected for a native PC package.
         for bad in [
             "00000001.3ds.sprite",

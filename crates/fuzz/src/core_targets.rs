@@ -435,6 +435,19 @@ pub fn tscn(data: &[u8]) {
             for r in scene.receivers() {
                 keep(r);
             }
+            // v16's lights (issue #176), through the picker a game uses.
+            keep(scene.validate_lights().is_ok());
+            let lights = scene.lights();
+            let mut world = trino_core::EntityStore::<32>::new();
+            world.spawn_iter(scene.nodes());
+            let view = trino_core::LightView::new(&scene.camera(), trino_core::Vec2::new(4.0, 3.0));
+            let mut picker = trino_core::LightPicker::new();
+            for dt in [f32::INFINITY, 0.1] {
+                let sources = world.light_sources(lights, 1);
+                picker.pick(&view, &trino_core::Caps::PC, dt, sources);
+                assert!(picker.lights().iter().all(|l| l.intensity.is_finite()));
+            }
+            keep(picker.shadows().count());
             for node in scene.nodes().take(4096) {
                 keep(node.position());
                 keep(node.world_aabb());
@@ -474,6 +487,10 @@ pub fn tscn(data: &[u8]) {
             physics_section(&view);
             keep(view.validate_props());
             keep(view.validate_surfaces());
+            // The same answer as the scene's own.
+            let whole = view.validate_lights();
+            let scene = trino_core::BakedScene::parse(bytes).map(|s| s.validate_lights());
+            assert!(scene.is_err() || scene == Ok(whole));
             props_section(&view.props_section());
             keep(view.props(0).map(|p| p.len()));
         }

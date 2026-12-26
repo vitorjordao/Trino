@@ -68,10 +68,14 @@ use trino_core::{
 /// Receivers a showcase level keeps (no allocator on the consoles).
 pub const MAX_RECEIVERS: usize = 8;
 
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub mod lanterns;
 pub mod panel;
 pub mod river;
 
 #[allow(clippy::all)]
+// (The consoles' builds don't read its `LIGHTS`.)
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), allow(dead_code))]
 #[rustfmt::skip]
 mod scene {
     include!("showcase_gen.rs");
@@ -255,6 +259,10 @@ pub struct ShowcaseGame {
     pub shadows: Option<ShadowSettings>,
     receivers: [ShadowPlane; MAX_RECEIVERS],
     n_receivers: u8,
+    /// The scene's lamps (issue #176). Left out of the consoles' builds: no
+    /// scene of theirs has any.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    lamps: Lamps,
     /// Coin pickup particles (billboards).
     sparks: ParticleSystem<32>,
     /// Droplets where things enter the river.
@@ -317,6 +325,21 @@ pub struct ShowcaseGame {
     /// from the platform; instanced per step (16 bytes a slot, not a
     /// `MeshInstance`'s 120: the N64 keeps this game in its heap).
     meshes: [Option<(u32, &'static [u8], EntityId)>; MAX_MESHES],
+}
+
+/// The scene's lights and which of them light the frame.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+struct Lamps {
+    lights: trino_core::SceneLights,
+    picker: trino_core::LightPicker,
+}
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+impl Lamps {
+    const NONE: Lamps = Lamps {
+        lights: trino_core::SceneLights::NONE,
+        picker: trino_core::LightPicker::new(),
+    };
 }
 
 /// Mesh colliders a scene can hold.
@@ -405,6 +428,8 @@ impl ShowcaseGame {
         game.stereo = scene::STEREO;
         game.post = scene::POST;
         game.set_shadows(scene::SHADOWS, scene::RECEIVERS.iter().copied());
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        game.set_lights(scene::LIGHTS);
         game
     }
 
@@ -423,6 +448,15 @@ impl ShowcaseGame {
         }
     }
 
+    /// The lights the level's nodes carry (`LIGHTS`, or the baked scene's).
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn set_lights(&mut self, lights: trino_core::SceneLights) {
+        self.lamps = Lamps {
+            lights,
+            ..Lamps::NONE
+        };
+    }
+
     // snippet: baked-scene
     /// The level from the baked `TSCN` blob — the same scene loaded at
     /// runtime (data-driven levels; no rebuild to change the layout).
@@ -436,6 +470,8 @@ impl ShowcaseGame {
             screen,
         );
         game.set_shadows(baked.shadows(), baked.receivers());
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        game.set_lights(baked.lights());
         game
     }
     // snippet: end
@@ -487,6 +523,8 @@ impl ShowcaseGame {
             shadows: None,
             receivers: [ShadowPlane::ground(0.0); MAX_RECEIVERS],
             n_receivers: 0,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            lamps: Lamps::NONE,
             sparks: ParticleSystem::new(SPARKS, 0x5EED),
             splash: ParticleSystem::new(SPLASH, 0x5A1A),
             ripples: RippleBuffer::new(),
@@ -573,6 +611,8 @@ impl ShowcaseGame {
             core::ptr::addr_of_mut!((*p).receivers)
                 .write([ShadowPlane::ground(0.0); MAX_RECEIVERS]);
             core::ptr::addr_of_mut!((*p).n_receivers).write(0);
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            core::ptr::addr_of_mut!((*p).lamps).write(Lamps::NONE);
             core::ptr::addr_of_mut!((*p).sparks).write(ParticleSystem::new(SPARKS, 0x5EED));
             core::ptr::addr_of_mut!((*p).splash).write(ParticleSystem::new(SPLASH, 0x5A1A));
             core::ptr::addr_of_mut!((*p).ripples).write(RippleBuffer::new());
@@ -638,6 +678,8 @@ impl ShowcaseGame {
         self.stereo = scene::STEREO;
         self.post = scene::POST;
         self.set_shadows(scene::SHADOWS, scene::RECEIVERS.iter().copied());
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        self.set_lights(scene::LIGHTS);
     }
 
     /// [`Self::from_scene`] into this game, in place: every field is set
@@ -682,6 +724,8 @@ impl ShowcaseGame {
             shadows,
             receivers: _,
             n_receivers,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            lamps,
             sparks,
             splash,
             ripples,
@@ -714,6 +758,10 @@ impl ShowcaseGame {
             meshes,
         } = self;
         *robots = [None; ROBOTS];
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        {
+            *lamps = Lamps::NONE;
+        }
         // snippet: spawn-scene
         world.clear();
         // The first `character` body (issue #66) is the hero's controller.
@@ -1500,6 +1548,8 @@ impl Game for ShowcaseGame {
     }
 
     fn render(&mut self, r: &mut dyn Renderer) {
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        let dt = self.dt_since_render;
         if self.dt_since_render > 0.0 {
             self.frame_dt += (self.dt_since_render - self.frame_dt) * 0.125;
             self.dt_since_render = 0.0;
@@ -1522,6 +1572,14 @@ impl Game for ShowcaseGame {
         // The scene's shadows and receivers (cleared every frame).
         r.set_shadows(self.shadows.as_ref());
         r.set_shadow_receivers(&self.receivers[..self.n_receivers as usize]);
+        // The scene's lamps, where their entities are.
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        {
+            let view = trino_core::LightView::new(&camera, self.screen).measured_from(self.pos);
+            let lamps = self.world.light_sources(self.lamps.lights, u64::MAX);
+            self.lamps.picker.pick(&view, r.caps(), dt, lamps);
+            self.lamps.picker.apply(r);
+        }
         // The river's clock and ripples (cleared every frame, like AO).
         r.set_water(self.time, self.ripples.as_slice());
         // Everything the editor placed (animated clips included), coins

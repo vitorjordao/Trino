@@ -40,6 +40,8 @@ pub struct ScenePlayer {
     /// high contrast.
     access: trino_core::access::AccessSettings,
     access_data: trino_core::access::AccessBlob,
+    /// The scene's lights in the frame (issue #176).
+    lamps: trino_core::LightPicker,
 }
 
 /// Sum of modification times of everything a scene depends on.
@@ -115,6 +117,7 @@ impl ScenePlayer {
             reported: Vec::new(),
             access: trino_core::access::AccessSettings::default(),
             access_data: trino_core::access::AccessBlob::default(),
+            lamps: trino_core::LightPicker::new(),
         };
         player.report();
         Ok(player)
@@ -146,6 +149,8 @@ impl ScenePlayer {
                 self.lib = load_library();
                 self.graphs.clear();
                 self.reported.clear();
+                // A light's id is its place in the scene, which just changed.
+                self.lamps.clear();
                 println!("scene reloaded ({})", self.path.display());
                 self.report();
             }
@@ -228,6 +233,10 @@ impl ScenePlayer {
         let caps = r.caps();
         let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
         let visible = resolved.visible_cells(&camera, screen);
+        let view = trino_core::LightView::new(&camera, screen);
+        let sources = resolved.light_sources(visible);
+        self.lamps.pick(&view, caps, dt, sources);
+        self.lamps.apply(r);
         for item in &resolved.items {
             if !trino_core::vis::in_view(item.cell, visible) {
                 continue;

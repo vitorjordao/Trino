@@ -710,12 +710,13 @@ pub struct TestOptions {
 /// per-pixel difference and share of far pixels (`fbgolden::distance`).
 /// Browsers rasterize, filter and resolve on their own GPU paths
 /// (SwiftShader, llvmpipe, WebKit's), like Azahar on different hosts.
-pub const GOLDENS: [&str; 5] = [
+pub const GOLDENS: [&str; 6] = [
     "showcase",
     "castle64_hub",
     "texture_formats",
     "draw_2d",
     "linear_sky",
+    "scene_lights",
 ];
 pub const MAX_MEAN: f32 = 3.0;
 pub const MAX_FAR: f32 = 0.02;

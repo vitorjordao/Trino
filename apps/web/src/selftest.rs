@@ -34,8 +34,8 @@
 //!    to its star.
 //! 4. Solid Eleven's scripted match (its own asset pack): the sim hash must
 //!    equal the PC's and the consoles' (`solid_eleven::selftest`).
-//! 5. Golden frames read back at 640×480 — the showcase river and the
-//!    castle64 hub — handed to the harness (`trino_frame`), which compares
+//! 5. Golden frames read back at 640×480 — the showcase river, the
+//!    castle64 hub, a scene's lamps (ADR 0088) — handed to the harness (`trino_frame`), which compares
 //!    them with `tests/golden/web/`. A read back of the `draw 2d` frame is
 //!    probed here, so the scissor and the triangles are checked in a
 //!    browser; so are the `liquid` frame, against the core, the `any
@@ -759,6 +759,10 @@ impl Run {
                         "texture_formats",
                         Some(host.renderer.start_read_offscreen()),
                     ));
+                    // Twenty lamps of a scene, the eight picked and the
+                    // spot's shadow, from exported code (issue #176).
+                    showcase::lanterns::frame(&mut host.renderer);
+                    reads.push(("scene_lights", Some(host.renderer.start_read_offscreen())));
                     // The `draw 2d` probes, on a frame read back over the
                     // next frames: in place, a browser gives no pixel.
                     if let Err(e) = castle64::selftest::draw_2d_frame(&mut host.renderer) {

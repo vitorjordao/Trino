@@ -96,6 +96,7 @@ fn frame(r: &mut PcRenderer, name: &str) -> Vec<u8> {
         "texture_formats" => castle64::selftest::draw_texture_formats(r, true),
         "draw_2d" => castle64::selftest::draw_2d_frame(r).unwrap(),
         "linear_sky" => castle64::linear_sky::linear_sky_frame(r),
+        "scene_lights" => showcase::lanterns::frame(r),
         other => panic!("no frame {other}"),
     }
     r.read_offscreen()
@@ -115,6 +116,7 @@ fn the_browsers_frames_are_the_pc_renderers() {
         "texture_formats",
         "draw_2d",
         "linear_sky",
+        "scene_lights",
     ] {
         let golden = root.join("tests/golden/web").join(format!("{name}.png"));
         let (w, h, want) = read_png(&golden).unwrap();

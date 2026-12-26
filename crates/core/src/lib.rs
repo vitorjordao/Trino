@@ -79,6 +79,7 @@ pub mod runtime_texture;
 pub mod save;
 pub mod scalar;
 pub mod scene;
+pub mod scene_light;
 pub mod services;
 pub mod shadow;
 pub mod sky_table;
@@ -193,6 +194,9 @@ pub use runtime_texture::{TextureImage, TextureRefused, TextureWrite};
 pub use scene::{
     BakedScene, LodLevel, LodPick, Lods, NODE_SURFACES_BYTES, NodeAccess, NodeOutline, SceneNode,
     SubmeshSurfaces, Tags, node_access, node_surfaces,
+};
+pub use scene_light::{
+    LampShadow, LightPicker, LightSource, LightView, SceneLight, SceneLights, node_lights,
 };
 pub use services::{
     AchievementId, AchievementInfo, AchievementList, AchievementState, AchievementTable,

@@ -30,7 +30,7 @@
 //! (another `schema`), cut short, with bytes to spare or with a value that is
 //! not one of its type is refused, and the game keeps what it had.
 
-use crate::{BlobId, Color, Platform, Vec2, Vec3};
+use crate::{Color, Platform, Vec2, Vec3};
 
 pub const TTUN_MAGIC: &[u8; 4] = b"TTUN";
 /// The blob layout's version (not the table's own `version`).
@@ -215,7 +215,7 @@ impl<T: Tuning> Live<T> {
     /// Take the table's blob if it is a new one; whether the values may have
     /// changed. Costs a lookup when nothing did.
     pub fn refresh(&mut self, platform: &dyn Platform) -> bool {
-        let Some(blob) = platform.blob(BlobId::from_path(T::NAME)) else {
+        let Some(blob) = platform.blob(crate::BlobId::from_path(T::NAME)) else {
             return false;
         };
         // Blobs live as long as the program, so a new one has another address.

@@ -54,7 +54,10 @@ fn the_rust_is_written_once_and_again_only_when_the_file_changes() {
     let m = load(dir.path()).unwrap();
     let rust = dir.path().join("game/src/shop.rs");
     assert_eq!(stale(&m, dir.path()).unwrap().len(), 1, "not written yet");
-    assert_eq!(export(&m, dir.path()).unwrap(), [rust.clone()]);
+    assert_eq!(
+        export(&m, dir.path()).unwrap().as_slice(),
+        std::slice::from_ref(&rust)
+    );
     let code = std::fs::read_to_string(&rust).unwrap();
     for part in [
         "pub struct Item {\n    pub price: i32,\n}",
@@ -112,12 +115,12 @@ fn the_pc_alone_bakes_a_live_table_and_a_bad_one_stops_it() {
     put(dir.path(), "assets/manifest.toml", ENTRY);
     let shared = "assets/shared/tuning/shop.tuning.ron";
     put(dir.path(), shared, &TABLE.replace("10", "1.5"));
-    let e = bake(Platform::Pc).err().expect("a bad value").to_string();
+    let e = bake(Platform::Pc).expect_err("a bad value").to_string();
     assert!(e.contains(&format!("{shared}:4:")), "{e}");
     // One set of constants for every target.
     put(dir.path(), shared, TABLE);
     put(dir.path(), "assets/n64/tuning/shop.tuning.ron", TABLE);
-    let e = bake(Platform::Pc).err().expect("an override").to_string();
+    let e = bake(Platform::Pc).expect_err("an override").to_string();
     assert!(e.contains("no per-platform override"), "{e}");
     let e = stale(&load(dir.path()).unwrap(), dir.path()).unwrap_err();
     assert!(e.contains("no per-platform override"), "{e}");

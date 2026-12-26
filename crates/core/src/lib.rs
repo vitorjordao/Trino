@@ -128,7 +128,7 @@ pub use group::{GroupId, GroupTable, LoadState, MemoryReport};
 pub use i18n::{Arg, LangId, LangTag, Localizer, StrKey};
 pub use image::RgbaImage;
 pub use impostor::Impostor;
-pub use input::{Button, Input, InputState, Key, KeySet, PointerButton};
+pub use input::{Button, Input, InputState, Key, KeySet, PointerButton, PointerLatch};
 pub use lamp_shadow::LightShadow;
 pub use layers::{LayerBlend, LayersId, SurfaceLayer, SurfaceLayers};
 pub use light::{

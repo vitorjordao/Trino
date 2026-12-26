@@ -155,6 +155,22 @@ its WASD stick direction read down too. Held keys are unaffected. This is
 `PcInput::handle_key` / `keyboard_state` on the PC and `keys::Keyboard::state` on the Web.
 The consoles poll their pads once a frame and have no events to latch.
 
+**The mouse's buttons too** (GitHub #291), through one `trino_core::PointerLatch` for the PC and the
+Web. A click is also a place, and the pointer has often moved on by the time a slow frame reads it:
+
+- the frame after a short click has the button down where it was pressed, the next one has it up
+  where it was let go, and the pointer is live again in the third;
+- several clicks between two reads are one, the last. A press that comes while a short click still
+  owes its release waits one frame, or two clicks would read as one drag;
+- a lost focus cancels a click no frame has read (`pointer_cancelled`), as it does a held button. One
+  already read as down keeps its release: the player did let go;
+- a press that a frame saw is never latched, so input without a click this short, and every
+  recording of it, reads as before.
+
+Fingers never had the gap (`TouchTracker` gives each landing its `Began` frame). On the PC a pad
+button's press event counts for the read it arrives in; the browsers' Gamepad API gives states and
+no events, so a tap between two of its reads can't be known.
+
 ## 5. Saving an image (Bongo-Kart #183)
 
 ### Context

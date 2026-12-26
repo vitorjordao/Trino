@@ -2472,7 +2472,8 @@ cargo test --workspace
 - **Key taps are latched until the next read** (ADR 0045 §4): `PcInput::poll` /
   `keyboard_state` and the Web's `Keyboard::state` clear them. A host that reads the
   keyboard twice in one frame gives the second read no taps; read it once and share the
-  `InputState`.
+  `InputState`. Mouse buttons go through `trino_core::PointerLatch` (#291), which also holds the
+  *place*: the pointer has often moved on by the time the frame reads the click.
 - **A ggrs batch's last advance is not always a new frame.** A rollback can re-simulate
   up to the current frame and add none; `trino_net::run_requests` decides by ggrs's
   frame numbers (`FrameClock`). Effects keyed on "the newest advance" doubled a sound.

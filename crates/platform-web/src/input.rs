@@ -23,7 +23,7 @@ use std::rc::Rc;
 
 use trino_core::{
     Button, DeviceKind, GamepadStatus, Input, InputState, PadFamily, PlayersInput, PointerButton,
-    Rumble, RumbleSupport, Seats, TouchPoint, TouchTracker, Vec2,
+    PointerLatch, Rumble, RumbleSupport, Seats, TouchPoint, TouchTracker, Vec2,
 };
 
 use crate::platform::KeyRequest;
@@ -39,7 +39,9 @@ pub(crate) struct Shared {
     keyboard: Keyboard,
     /// The pointer in the canvas's device pixels, `None` off the canvas.
     pub(crate) pointer_px: Option<(f64, f64)>,
-    buttons: [bool; 3],
+    /// The mouse's buttons, a click shorter than a frame included (issue
+    /// #291); each place is a `pointer_px`.
+    mouse: PointerLatch<Option<(f64, f64)>>,
     /// A held button was let go of by the page, not the player: no click.
     cancelled_press: bool,
     wheel: f32,
@@ -77,8 +79,7 @@ impl Shared {
     /// releases go elsewhere.
     fn release_all(&mut self) {
         self.keyboard.release_all();
-        self.cancelled_press |= self.buttons != [false; 3];
-        self.buttons = [false; 3];
+        self.cancelled_press |= self.mouse.cancel();
         self.touches.cancel_all();
     }
 
@@ -104,9 +105,10 @@ fn page_micros() -> Option<u64> {
 
 pub struct WebInput {
     pub(crate) shared: Rc<RefCell<Shared>>,
-    /// The game's picture: the runtime maps `pointer_px` through the
-    /// renderer before each poll.
-    pub(crate) pointer: Option<(Vec2, u8)>,
+    /// This frame's pointer in game pixels and its buttons
+    /// ([`WebInput::frame_pointer`]).
+    pointer: Option<(Vec2, u8)>,
+    buttons: u8,
     /// This frame's fingers in game pixels, and the one that is the pointer
     /// ([`WebInput::frame_touches`]).
     fingers: InputState,
@@ -351,13 +353,14 @@ impl WebInput {
                 }
                 let mut s = s.borrow_mut();
                 s.mark_gesture();
-                if let Some(slot) = match e.button() {
-                    0 => Some(0),
-                    2 => Some(1),
-                    1 => Some(2),
+                if let Some(button) = match e.button() {
+                    0 => Some(PointerButton::Primary),
+                    2 => Some(PointerButton::Secondary),
+                    1 => Some(PointerButton::Middle),
                     _ => None,
                 } {
-                    s.buttons[slot] = down;
+                    let at = s.pointer_px;
+                    s.mouse.button(button, down, at);
                     s.from_touch = false;
                 }
             }));
@@ -431,6 +434,7 @@ impl WebInput {
         WebInput {
             shared,
             pointer: None,
+            buttons: 0,
             fingers: InputState::IDLE,
             finger: None,
             finger_cancelled: false,
@@ -441,6 +445,16 @@ impl WebInput {
             on_lock_reject,
             _listeners: listeners,
         }
+    }
+
+    /// Take this frame's mouse, `map` turning the canvas's device pixels into
+    /// the game's. Once a frame, before [`Input::poll_players`].
+    pub(crate) fn frame_pointer(&mut self, map: impl FnOnce(f64, f64) -> Option<(Vec2, u8)>) {
+        let mut s = self.shared.borrow_mut();
+        let now = s.pointer_px;
+        let (buttons, px) = s.mouse.frame(now);
+        self.buttons = buttons;
+        self.pointer = px.and_then(|(x, y)| map(x, y));
     }
 
     /// Take this frame's fingers, `map` turning the canvas's device pixels
@@ -746,16 +760,7 @@ impl WebInput {
     fn keyboard_state(&mut self) -> InputState {
         let mut s = self.shared.borrow_mut();
         let mut state = s.keyboard.state();
-        for (i, b) in [
-            PointerButton::Primary,
-            PointerButton::Secondary,
-            PointerButton::Middle,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            state.set_pointer_button(b, s.buttons[i]);
-        }
+        state.set_pointer_bits(self.buttons);
         state.wheel = std::mem::take(&mut s.wheel);
         if let Some((p, screen)) = self.pointer {
             state.pointer = Some(p);

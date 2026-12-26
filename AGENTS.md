@@ -935,6 +935,18 @@ since #122.
   - **Scenes:** `environment.linear_blend`, codegen `LINEAR_BLEND`; not in TSCN. Editor: scene
     settings › Linear Light.
   - **Tests:** `crates/{core,platform-pc}/tests/linear_blend.rs`; the browsers probe a read back.
+- **The cost of a linear frame (2026-12-26, ADR 0090, issue #300):** PC native and Web.
+  - `PostSettings::precision` (`ScenePrecision::{Bits64, Bits32}`; scenes: `post: (precision: Bits32)`):
+    `Rg11b10Ufloat` for the scene, its MSAA color, the second color and the bloom chain; 64 bits by
+    default, where the adapter can't, and for a clear with an alpha. `precompile` builds one
+    precision's passes (`with_precision`); the other's are parked (`set_float`).
+  - **No alpha at 32 bits:** a draw that marks the scene's alpha (planar shadows, translucent outlined
+    text) goes through a layer (`renderer/once.rs`). A new one that does joins it.
+  - The occlusion multiplies a linear scene in place (`ao::linear_wgsl`); opaque GPU draws go near to
+    far by octave of depth (`gpu_tnl::band`, `with_order` first); a dynamic mesh's vertex goes up once
+    (`shares_vertices`; not for flat shading or decals, which read `MeshVertex::face`).
+  - Tests: `crates/platform-pc/tests/{scene_bits,linear_frame}.rs`; the measurement by zone is
+    `linear_frame_by_zone` (ignored, `--features trino-core/trace`).
 - **Surface layers (2026-12-05, ADR 0047, Bongo-Kart #82):** up to three textures over a
   draw's texture, weighed by a control texture (R, G, B), blended by height, overlay or
   multiply; the base untiled by a second turned sample where the control's A says; the
@@ -1683,8 +1695,8 @@ since #122.
   - **Zones:** the N64, 3DS and PC renderers' stage sites (begin, draw, sort, submit,
     `rsp queue`, 2D, end, present, encode, queue submit) and the hosts' update/render/audio;
     counters per frame (draws, tris, RSP/GPU draws); the PC's GPU passes from timestamp
-    queries (`renderer/gpu_zones.rs`: scene, shadow map, AO, sun shafts, atmosphere, post,
-    upscale, 2D, VI, CVD).
+    queries (`renderer/gpu_zones.rs::ZONES`: the maps, scene, the AO's three parts, sun shafts,
+    atmosphere, bloom, speed blur, composite, upscale, 2D, VI, CVD).
   - **Tools:** the host crate `trino-trace` (collect, Chrome/Perfetto JSON both ways,
     `SessionStats`, `Diff`); `cargo xtask trace collect|report|diff [--json]`; `test
     n64|3ds|web` write `target/traces/<platform>.json` (+ `.log`); `--trace` on `run pc`
@@ -2522,6 +2534,10 @@ cargo test --workspace
   *place*: the pointer has often moved on by the time the frame reads the click.
 - **An empty range of a wgpu buffer is a panic** (`slice(..0)`), not an empty draw: a pass that
   gathers vertices guards the vertices, not the list of its casters (a mesh may have no triangle).
+- **An index of 65,535 ends the strip on WebGL2**, triangle lists included, and no other backend shows
+  it (ADR 0090 §7): keep a 16-bit indexed mesh under 65,536 vertices.
+- **wgpu's GL backend lists no `RG11B10UFLOAT_RENDERABLE`** though WebGL2 draws the format (ADR 0090
+  §3): ask the format's own capabilities there, the feature on WebGPU.
 - **A probe on the axis of its scene can't see a flip** (the browsers' lamp shadow): put the light,
   the blocker and the read pixel at three heights, and give each of a table's entries (two lamps)
   its own color.

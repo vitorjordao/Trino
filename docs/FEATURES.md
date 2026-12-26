@@ -88,6 +88,11 @@ an inverted hull, mirrored or not; and `Blend::Multiply` darkens or tints what i
 nothing in fog. The consoles cut at one half, draw front faces and take a multiply as an ordinary
 blend.
 
+A frame in linear light can cost half its color memory
+([ADR 0090](adr/0090-cost-of-a-linear-frame.md)): `PostSettings::precision` at `Bits32` draws the
+post stack's scene and its bloom in 32 bits a pixel where the adapter can, with coarser steps.
+Opaque draws go from near to far, and `with_order` puts a sky or a sea after them.
+
 A game can write its own textures while it runs, on the PC and the Web
 ([ADR 0086](adr/0086-runtime-textures.md)): a canvas, a player's emblem, a minimap.
 `write_texture` takes a handle, the pixels and a version; the same version uploads nothing, a new

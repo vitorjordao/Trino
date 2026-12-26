@@ -1,0 +1,115 @@
+# ADR 0090: the cost of a frame in linear light
+
+Status: accepted (December 2026). Issue #300. A field in `PostSettings`, one in
+`PrecompileRequest`; scenes write it only when it isn't the default.
+
+## Context
+
+On an integrated GPU a frame is mostly memory traffic. A linear scene (ADR 0068) with MSAA, a
+shadow map, occlusion, an atmosphere and bloom moves a 64-bit color many times, some of them for
+nothing: an effect that only multiplies read the whole scene and wrote it elsewhere, a dynamic mesh
+went up three times over, and walls were shaded behind walls.
+
+## Decisions
+
+### 1. 32 bits a pixel, where the game chooses the post stack
+
+`PostSettings::precision` is `ScenePrecision::Bits64` (the default, the same bytes as before) or
+`Bits32`: `Rg11b10Ufloat` for the scene, its multisampled color, the second scene color and the
+bloom chain. It is a look as much as a cost, so it sits with the look, in the settings a game
+already passes and a scene already writes (`post: (precision: Bits32)`), and not in the quality
+preset, where a player would change the picture's steps without knowing.
+
+A float of 11 bits has 6 of mantissa, one of 10 (blue) has 5: a step of 1/64 or 1/32 of the value.
+GPUs cut a write rather than round it, so the picture is a little darker: 1.2/255 on average, 6 at
+worst, with every effect on over a linear scene; 2.0 and 8 where the scene holds encoded values,
+whose steps are wider to the eye. **It is meant for a scene in linear light.** Nothing is dithered.
+A wide, slow gradient is where to look before choosing it.
+
+### 2. No alpha
+
+What wrote or read the scene's alpha:
+
+| What | With 64 bits | With 32 |
+|---|---|---|
+| planar shadows, darkening a pixel once | mark the pixel's alpha, then darken what is marked | drawn into a layer, then put over the scene once |
+| translucent outlined text under the last 3D draw | the same marks | the same layer |
+| the composite, which hands the scene's alpha on | the clear's alpha | 1: a clear with another alpha keeps 64 bits |
+| the shadow map, atmosphere and blend copies | pass it through | nothing to pass |
+
+Blob shadows, glass, additive and multiply draws read their own alpha, never the scene's. The layer
+(`renderer/once.rs`) is an 8-bit color of the scene's size, made when a frame needs it and let go
+30 frames after; `PcFrameTimes::once_layers` counts its uses. Each splits the scene's pass, so a
+game with a planar shadow under every batch gains less.
+
+### 3. Where it falls back
+
+To 64 bits, byte for byte: an adapter that can't draw, blend, filter and resolve the format, and a
+clear whose alpha isn't 255. WebGPU needs `rg11b10ufloat-renderable`. WebGL2 has the format with
+`EXT_color_buffer_float`, but its backend lists no such feature, so there the format's own
+capabilities decide (`packed_renders`).
+
+### 4. Passes for one precision
+
+A pipeline is built for a format. The passes of the format not in use are kept aside, so going
+back and forth builds nothing twice; `PrecompileRequest::with_precision` says which to build ahead,
+one or the other, never both. The runners' own warm-up at the start builds the 64-bit ones: a game
+on 32 bits turns it off (`RunConfig::precompile`) and asks for its own while it loads.
+
+### 5. The occlusion multiplies in place
+
+Over a linear scene it read one color, encoded, multiplied, decoded and wrote the other. It now
+multiplies by `decode(0.7 · ao) / decode(0.7)` with the blender, as planar shadows do (ADR 0068): exact
+for an encoded 0.7, a step or two away elsewhere. One pass as before, but no second color for a game
+with neither mapped base shadow nor atmosphere, and no read of the scene. The shadow map's and the
+atmosphere's sums are not a product, and keep the second color.
+
+### 6. Near to far
+
+The opaque draws of a batch on the GPU path went by state alone. They now go by the order
+the game gave (`with_order`, which so far moved only translucent draws), the solid before those with
+holes, then by **octave of depth**, and by state inside an octave. Octaves, not meters: a world drawn
+at 1/64 has as many. The depth is that of the bounding sphere's center, the nearest copy's for an
+instanced call. A sky or a sea at a high order is shaded where nothing covers it.
+
+The picture is the same, but for two surfaces at the very same depth in different octaves, where the
+farther center now wins. The price is draw calls: a mesh drawn in five octaves takes five.
+
+### 7. A dynamic mesh's vertex goes up once
+
+With the mesh's own indices, 16 bits each. Three vertices a triangle remain for flat shading and
+decals, which read the triangle's normal; for a mesh of 65,536 vertices, as WebGL2 always takes
+index 65,535 for a restart; and where sharing saves nothing. `PcFrameTimes::dynamic_bytes` counts.
+
+### 8. Zones
+
+`ao` and `post` were too wide to tell what an effect cost. The parts of a frame are now `sun map`,
+`lamp maps`, `scene`, `shadow apply`, `ao raw`, `ao blur`, `ao apply`, `sun shafts`, `atmosphere`,
+`bloom`, `speed blur`, `composite`, `upscale`, `2d`.
+
+## Measured
+
+`linear_frame_by_zone` (`crates/platform-pc/tests/linear_frame.rs`, ignored) draws one linear scene
+with every effect and a sheet of 39,200 triangles written each frame, the old way and the new turn
+about. At 1920 x 1080:
+
+| | Before | 32 bits | Near to far | Shared vertices | All |
+|---|---|---|---|---|---|
+| float targets, 1x | 38.7 MB | 19.3 MB | 38.7 MB | 38.7 MB | 19.3 MB |
+| float targets, 4x MSAA | 105.0 MB | 52.5 MB | 105.0 MB | 105.0 MB | 52.5 MB |
+| dynamic mesh, a frame | 6,585 KB | 6,585 KB | 6,585 KB | 1,348 KB | 1,348 KB |
+| draw calls | 6 | 6 | 18 | 6 | 18 |
+| GPU frame, 1x | 0.725 ms | 0.708 | 0.687 | 0.714 | 0.660 |
+| GPU frame, 4x MSAA | 1.295 ms | 1.251 | 1.260 | 1.284 | 1.210 |
+
+The bytes are what this decision is about. **The times are a sign only:** they are of a discrete GPU
+(Radeon RX 7800 XT) with bandwidth to spare, and say that nothing got slower. The integrated GPUs
+the issue is about are still to be measured, with the command in the `profiling` skill. The old
+occlusion is no longer in the build, so the table leaves its gain out: every column has the new one.
+
+## Not done
+
+- A stencil for what is drawn once, instead of a layer: the depth format has none, and changing it
+  touches every pipeline.
+- Dithering the 32-bit writes, which would hide the steps and cost every fragment.
+- Splitting the scene's zone into opaque and blended: they share a pass.

@@ -69,6 +69,16 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   give a pad's state only, so there it is still lost). Longer clicks read as before.
 - **A shadow caster with vertices and no triangle no longer panics** under a lamp marked with
   `set_light_shadows` (PC and Web): it casts nothing.
+- **The occlusion over a linear scene moves by a step or two of 255** (PC and Web, `LinearBlend::scene`
+  with a post stack, [ADR 0090](docs/adr/0090-cost-of-a-linear-frame.md) §5): it multiplies the light
+  where it lies. Every other frame keeps its bytes.
+- **The opaque draws of a batch go from near to far** (PC and Web, ADR 0090 §6): the picture is the
+  same and less of it is shaded twice. A frame may take a few more draw calls. Two opaque
+  surfaces at exactly the same depth may swap which one shows: give one `DrawFlags::DECAL`.
+  `with_order` now counts among opaque draws too: a sky or a sea at a high order is drawn last.
+- **The trace's GPU zones `ao`, `post` and `shadow map` are now their parts** (ADR 0090 §8): `ao raw`,
+  `ao blur`, `ao apply`; `bloom`, `speed blur`, `composite`; `sun map`, `lamp maps`, `shadow apply`. A
+  script that reads the old names has to change.
 
 ### New
 
@@ -78,6 +88,14 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   unchanged. `Audio::set_music_width(0..=1)` narrows a stereo track, its layers and a crossfade
   toward their average (0). `AudioFeatures::{music_voice, music_width}` say where; on the consoles the
   first returns `None` and the second does nothing.
+- **A post stack in half the memory, by choice** (PC and Web, GitHub #300,
+  [ADR 0090](docs/adr/0090-cost-of-a-linear-frame.md)): `PostSettings { precision:
+  ScenePrecision::Bits32, .. }`, or `post: (precision: Bits32)` in a scene, for games whose scene is in
+  linear light, on GPUs short of memory bandwidth. The picture has coarser steps and is about 1/255 darker.
+  A game that warms its pipelines asks with `PrecompileRequest::with_precision`. 64 bits stay the
+  default, byte for byte.
+- **`draw_mesh` uploads each vertex once** (PC and Web), with nothing to change; flat shading and
+  decals still take three a triangle.
 - **Golden frames in a game's own tests** (GitHub #202,
   [the recipe](docs/COOKBOOK.md#compare-a-frame-with-a-committed-picture)):
   `trino_runner_pc::golden`, behind the feature `golden` for `[dev-dependencies]`, compares a

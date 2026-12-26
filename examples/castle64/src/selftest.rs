@@ -3145,8 +3145,76 @@ pub const AUDIO_STREAM_FRAMES: u32 = 60;
 pub const AUDIO_STREAM_MIN_SAMPLES: u32 = 4_000;
 /// Frames a ramp gets to settle (attack and release are 50 ms).
 const AUDIO_DUCK_FRAMES: u32 = 15;
-/// Frames a one-shot gets to finish before decoding counts as stalled.
+/// Frames a one-shot gets to finish before decoding counts as stalled, where
+/// the backend has no clock (the consoles).
 const AUDIO_SOUND_TIMEOUT: u32 = 120;
+/// The same on the audio clock, in seconds, where it has one.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const AUDIO_SOUND_SECONDS: f64 = 2.0;
+/// Frames the audio clock may stand still before the output counts as gone
+/// (half a minute).
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const AUDIO_STILL_FRAMES: u32 = 1_800;
+
+/// Whether a sound that still plays should have ended by now, asked once a
+/// frame from the one after it started. Counted on the audio clock where there
+/// is one: a page's frames go on while its output makes no sound, and a sound
+/// nobody plays can't end (issue #302).
+#[derive(Clone, Copy, Default)]
+struct SoundWait {
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    start: f64,
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    last: f64,
+    frames: u32,
+}
+
+impl SoundWait {
+    /// For a sound started now.
+    fn new(audio: &dyn trino_core::Audio) -> Self {
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        let _ = audio;
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        let start = audio.audio_clock().unwrap_or(0.0);
+        SoundWait {
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            start,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            last: start,
+            frames: 0,
+        }
+    }
+
+    /// One frame more: `late` for a sound that had `times` a beep's time,
+    /// another error for an output that stands still.
+    fn frame(
+        &mut self,
+        audio: &dyn trino_core::Audio,
+        times: u32,
+        late: &'static str,
+    ) -> Result<(), &'static str> {
+        self.frames += 1;
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if let Some(t) = audio.audio_clock() {
+            if t > self.last {
+                (self.last, self.frames) = (t, 0);
+            }
+            return if t - self.start > times as f64 * AUDIO_SOUND_SECONDS {
+                Err(late)
+            } else if self.frames > AUDIO_STILL_FRAMES {
+                Err("audio: the output stands still (its clock doesn't move)")
+            } else {
+                Ok(())
+            };
+        }
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        let _ = audio;
+        if self.frames > times * AUDIO_SOUND_TIMEOUT {
+            return Err(late);
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum CodecPhase {
@@ -3170,6 +3238,7 @@ pub struct AudioCodecs {
     phase: CodecPhase,
     frames: u32,
     voice: Option<trino_core::VoiceId>,
+    wait: SoundWait,
     volumes: [f32; trino_core::Bus::COUNT],
     base: trino_core::AudioStats,
     /// The stats after the stream played (what the runners log).
@@ -3191,6 +3260,7 @@ impl AudioCodecs {
             phase: CodecPhase::Start,
             frames: 0,
             voice: None,
+            wait: SoundWait::default(),
             volumes: [1.0; trino_core::Bus::COUNT],
             base: trino_core::AudioStats::default(),
             streamed: trino_core::AudioStats::default(),
@@ -3238,10 +3308,12 @@ impl AudioCodecs {
                         self.start_sound(audio, i + 1)?;
                     } else {
                         audio.play_music(AUDIO_OPUS, false);
+                        self.wait = SoundWait::new(audio);
                         self.enter(CodecPhase::Opus);
                     }
-                } else if self.frames > AUDIO_SOUND_TIMEOUT {
-                    return Err("audio codecs: a sound never finished (decoding stalled)");
+                } else {
+                    let late = "audio codecs: a sound never finished (decoding stalled)";
+                    self.wait.frame(audio, 1, late)?;
                 }
             }
             CodecPhase::Opus => {
@@ -3253,8 +3325,9 @@ impl AudioCodecs {
                     audio.play_music(AUDIO_STREAM, false);
                     self.base = audio.audio_stats();
                     self.enter(CodecPhase::Stream);
-                } else if self.frames > AUDIO_SOUND_TIMEOUT {
-                    return Err("audio codecs: the Opus/codec track never finished");
+                } else {
+                    let late = "audio codecs: the Opus/codec track never finished";
+                    self.wait.frame(audio, 1, late)?;
                 }
             }
             CodecPhase::Stream => {
@@ -3336,6 +3409,7 @@ impl AudioCodecs {
             return Err(what);
         }
         self.voice = Some(v);
+        self.wait = SoundWait::new(audio);
         self.enter(CodecPhase::Sound(i));
         Ok(())
     }
@@ -3429,6 +3503,7 @@ pub struct AudioControl {
     frames: u32,
     features: trino_core::AudioFeatures,
     voice: Option<trino_core::VoiceId>,
+    wait: SoundWait,
     started: u32,
     /// Position and stream samples when a music check began.
     held: f32,
@@ -3453,6 +3528,7 @@ impl AudioControl {
             frames: 0,
             features: trino_core::AudioFeatures::NONE,
             voice: None,
+            wait: SoundWait::default(),
             started: 0,
             held: 0.0,
             streamed: 0,
@@ -3504,8 +3580,9 @@ impl AudioControl {
                         }
                         self.after_pitch(audio, now_us)?;
                     }
-                } else if self.frames > 4 * AUDIO_SOUND_TIMEOUT {
-                    return Err("audio control: a pitched sound never finished");
+                } else {
+                    self.wait
+                        .frame(audio, 4, "audio control: a pitched sound never finished")?;
                 }
             }
             #[cfg(not(target_os = "none"))]
@@ -3525,8 +3602,12 @@ impl AudioControl {
                         }
                         self.bus_or_music(audio, now_us)?;
                     }
-                } else if self.frames > 8 * AUDIO_SOUND_TIMEOUT {
-                    return Err("audio control: a wide-pitched sound never finished");
+                } else {
+                    self.wait.frame(
+                        audio,
+                        8,
+                        "audio control: a wide-pitched sound never finished",
+                    )?;
                 }
             }
             #[cfg(not(target_os = "none"))]
@@ -3554,6 +3635,7 @@ impl AudioControl {
                         return Err("audio control: the bus didn't resume");
                     }
                     self.started = now_us;
+                    self.wait = SoundWait::new(audio);
                     self.enter(ControlPhase::BusResumed);
                 }
             }
@@ -3566,8 +3648,9 @@ impl AudioControl {
                         return Err("audio control: a held voice didn't go on from where it was");
                     }
                     self.music(audio)?;
-                } else if self.frames > 8 * AUDIO_SOUND_TIMEOUT {
-                    return Err("audio control: a resumed voice never finished");
+                } else {
+                    self.wait
+                        .frame(audio, 8, "audio control: a resumed voice never finished")?;
                 }
             }
             ControlPhase::Play => {
@@ -3665,6 +3748,7 @@ impl AudioControl {
             .play_voice(AUDIO_PITCH_SOUND, &params, false)
             .ok_or("audio control: no voice for the pitched sound")?;
         self.voice = Some(v);
+        self.wait = SoundWait::new(audio);
         self.started = now_us;
         self.enter(phase);
         Ok(())

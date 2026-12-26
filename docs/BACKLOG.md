@@ -392,6 +392,20 @@ in WebKit.
 
 ---
 
+## Done — typed tuning tables (2026-12-25, branch `feat/tuning-tables`, GitHub #184, ADR 0087)
+
+| Item | Evidence |
+|---|---|
+| A renamed field stops the compiler with the RON file and its line | `xtask/tests/tuning_cli.rs` runs `cargo check` on it |
+| `tuning diff` prints two revisions as a Markdown table | the same file, over a repository of its own |
+| A saved table changes the running PC game, nothing compiled | `xtask/tests/tuning_live.rs`: the platformer's hero walks at the new speed |
+| An edit bakes the table alone; the consoles and the Web bake none | `asset-pipeline/tests/record.rs` |
+
+Not done: ranges, enums, lists of any length, asset handles as a type, live reload in the browser, an
+editor panel.
+
+---
+
 ## Done — textures a game writes while it runs (2026-12-25, branch `feat/runtime-textures`, GitHub #222 item 1, ADR 0086)
 
 | Item | Evidence |

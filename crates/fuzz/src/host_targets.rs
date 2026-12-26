@@ -208,6 +208,12 @@ pub fn ron(data: &[u8]) {
     keep(s::physics::PhysicsSettings::from_ron(t).is_ok());
     keep(s::anim::AnimGraphDef::from_ron(t).is_ok());
     keep(s::anim::ScriptDef::from_ron(t).is_ok());
+    if let Ok(d) = s::tuning::TuningDef::from_ron(t) {
+        let blob = d.to_blob();
+        let opened = trino_core::tuning::TuningReader::open(&blob, d.schema());
+        assert_eq!(opened.expect("a written TTUN opens").0, d.version);
+        keep(d.to_rust("table", t, "a.ron", "a.ron").is_ok());
+    }
     keep(s::i18n::parse_csv(t).map(|r| r.len()));
 }
 

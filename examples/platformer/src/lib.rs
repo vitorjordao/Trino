@@ -18,10 +18,11 @@
 #![cfg_attr(any(target_os = "none", target_os = "horizon"), no_std)]
 
 use trino_core::tilemap::tile;
+use trino_core::tuning::Live;
 use trino_core::{
     Audio, Button, Camera3, Color, Game, InputState, Material, ModelId, ModelParams, MusicId,
-    Renderer, SoundId, SpriteId, SpriteParams, TILE_SIZE, Tilemap, Transform3, Vec2, Vec3,
-    move_and_collide,
+    Platform, Renderer, SoundId, SpriteId, SpriteParams, TILE_SIZE, Tilemap, Transform3, Vec2,
+    Vec3, move_and_collide,
 };
 
 pub const LEVEL: &str = include_str!("level1.txt");
@@ -42,11 +43,15 @@ pub const CUBE: ModelId = ModelId::from_path("models/cube");
 pub const HERO_SIZE: Vec2 = Vec2::new(12.0, 15.0);
 const HERO_SPRITE_SIZE: f32 = 16.0;
 
-const MOVE_SPEED: f32 = 100.0;
-const GRAVITY: f32 = 600.0;
-const JUMP_VELOCITY: f32 = -250.0;
-const MAX_FALL: f32 = 300.0;
 const MAX_COINS: usize = 64;
+
+// snippet: cookbook-tuning-include
+/// The balance (`assets/shared/tuning/platformer.tuning.ron`): constants, and
+/// on the PC a table that follows the file while the game runs (ADR 0087).
+pub mod tuning {
+    include!("tuning_gen.rs");
+}
+// snippet: end
 
 const SKY: Color = Color::rgb(92, 148, 252);
 
@@ -73,6 +78,7 @@ pub struct PlatformerGame {
     time: f32,
     music_started: bool,
     prev: InputState,
+    pub tuning: Live<tuning::Platformer>,
 }
 
 impl PlatformerGame {
@@ -115,6 +121,7 @@ impl PlatformerGame {
             time: 0.0,
             music_started: false,
             prev: InputState::default(),
+            tuning: Live::new(),
         }
     }
 
@@ -151,6 +158,19 @@ impl PlatformerGame {
 }
 
 impl Game for PlatformerGame {
+    fn update_with(
+        &mut self,
+        platform: &mut dyn Platform,
+        input: &InputState,
+        audio: &mut dyn Audio,
+        dt: f32,
+    ) {
+        // snippet: cookbook-tuning-refresh
+        self.tuning.refresh(platform);
+        self.update(input, audio, dt);
+        // snippet: end
+    }
+
     fn update(&mut self, input: &InputState, audio: &mut dyn Audio, dt: f32) {
         if !self.music_started {
             self.music_started = true;
@@ -174,7 +194,7 @@ impl Game for PlatformerGame {
         if input.is_down(Button::DpadRight) {
             dir = 1.0;
         }
-        self.vel.x = dir * MOVE_SPEED;
+        self.vel.x = dir * self.tuning.hero.speed;
         if dir < -0.01 {
             self.face_left = true;
         } else if dir > 0.01 {
@@ -182,10 +202,10 @@ impl Game for PlatformerGame {
         }
 
         if self.on_ground && input.just_pressed(&self.prev, Button::A) {
-            self.vel.y = JUMP_VELOCITY;
+            self.vel.y = -self.tuning.hero.jump;
             audio.play_sound(SND_JUMP);
         }
-        self.vel.y = (self.vel.y + GRAVITY * dt).min(MAX_FALL);
+        self.vel.y = (self.vel.y + self.tuning.world.gravity * dt).min(self.tuning.world.max_fall);
 
         let moved = move_and_collide(&self.map, self.pos, HERO_SIZE, self.vel * dt);
         self.pos = moved.pos;
@@ -202,7 +222,7 @@ impl Game for PlatformerGame {
         // Coins.
         for i in 0..self.coin_count {
             let (pos, alive) = self.coins[i];
-            if alive && self.hero_rect_overlaps(pos + Vec2::new(8.0, 8.0), 5.0) {
+            if alive && self.hero_rect_overlaps(pos + Vec2::new(8.0, 8.0), self.tuning.coin.reach) {
                 self.coins[i].1 = false;
                 self.collected += 1;
                 audio.play_sound(SND_COIN);
@@ -210,7 +230,7 @@ impl Game for PlatformerGame {
         }
 
         // Goal.
-        if self.hero_rect_overlaps(self.flag + Vec2::new(8.0, 8.0), 7.0) {
+        if self.hero_rect_overlaps(self.flag + Vec2::new(8.0, 8.0), self.tuning.flag.reach) {
             self.state = GameState::Won;
             audio.play_sound(SND_WIN);
             audio.stop_music();

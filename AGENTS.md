@@ -1859,6 +1859,16 @@ since #122.
   - **CI:** `.github/workflows/robustness.yml` nightly (Miri on trino-core, ASan on core and
     the pipeline, six fuzz shards × 10 min per target under ASan).
 
+- **Typed tuning tables (2026-12-25, ADR 0087, issue #184):** `[tuning.<name>]` (`file`, `rust`, `live`):
+  a RON file with `version`, its `types` and its `tables` → `const` Rust (`Tuning::BAKED`), committed.
+  - `cargo xtask tuning export` writes it; `build`, `run` and `watch` do it first. A generated `const`
+    (`tuning::fresh`) stops a plain `cargo build` at the RON file's line when the two differ.
+  - `Live<T>` in the game's state + `refresh(platform)`: the PC follows the blob `tuning/<name>`
+    (`TTUN`, `live = true`); other fields or damaged: refused, `TRINO_TUNING:`, the values stay. On the
+    N64, the 3DS and the Web it is empty and reads the constants.
+  - Code: `core/src/tuning.rs`, `scene/src/tuning.rs` (parser, blob, Rust, diff),
+    `asset-pipeline/src/tuning.rs`, `xtask/src/tuning.rs`. Example: the platformer. Tests:
+    `xtask/tests/tuning_{cli,live}.rs`.
 - **Fixed step and a seeded generator for ported simulations (2026-12-21, ADR 0051, GitHub
   #182):** `trino_core::FixedStep` (`new(hz)`, `with_max_steps`, `advance(dt)` →
   `Steps { count, alpha, dropped }`, `step_dt`, `reset`) counts integer microseconds, so the
@@ -2094,6 +2104,7 @@ cargo xtask anim export <name> --out x.tang [--dir <project>]     # a graph's ba
 cargo xtask anim export <name> --rust x.rs [--static NAME] [--dir <project>]   # its decoded tables as static Rust: no parser linked (#138)
 cargo xtask model inspect models/x --anim --compressed [--json]    # + root motion, events, ANMC bytes and errors per clip
 cargo xtask particles new <name> --sprite sprites/x | check | inspect <name> [--json]   # particle effects as text
+cargo xtask tuning check | export | diff <rev> [<rev>]   # balance tables ([tuning.*]): problems by file:line, their constants, what changed as Markdown
 cargo xtask curve check <file.curve.ron>.. | export <in.curve.ron> <out.rs> [--name N]   # keyframe curves as text, exported as const Rust
 cargo xtask impostor new <name> --model models/x [--views N --pitch DEG --tile PX]   # pre-render a billboard atlas
 cargo xtask impostor bake <name>|--all | check | list [--json]                     # re-render / stale check / list
@@ -2252,6 +2263,8 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A tuning table's `rust` never goes in a crate xtask links** (ADR 0087): castle64, the showcase and
+  Solid Eleven's stale constants would stop xtask from compiling, and it is what writes them.
 - **A compressed answer's `Content-Length` is no total for `fetch`** (ADR 0071): it counts the
   compressed bytes, the page reads the decoded ones. `Progress::new` drops it; a page divides by
   the sizes the build wrote (`{{WASM_BYTES}}`, `{{PACK_BYTES}}`).
@@ -2484,6 +2497,8 @@ cargo test --workspace
   and a low-pass at Nyquist are unity in the spec, so glide a stage open and remove the nodes later.
 - **`play_voice`'s `None` tells a `VoicePool` to stop a lower voice and ask again** (ADR 0075): a sound
   that is only not worth starting (a one-shot with no device) answers a voice that is already over.
+- **A deadline for a sound is counted on the audio clock, not in frames** (#302): Chromium parks an output
+  that was silent for 30 s, and the page's frames go on while it wakes (2 s on CI). No voice is stuck.
 - **An audio test never counts on the machine's device**: CI has none. `PcAudio::new_offline`, or run it
   with `ALSA_CONFIG_PATH=/dev/null` before sending.
 - **An audio buffer's length is not its frames** (ADR 0074): a clip, a ring or a chunk may hold two

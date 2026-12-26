@@ -1674,6 +1674,10 @@ pub fn watch(p: &Project, accurate: bool, hw: &crate::hwtier::Options) -> ExitCo
         }
         while rx.try_recv().is_ok() {}
         println!("[3ds] change detected, rebuilding...");
+        if let Err(e) = crate::tuning::refresh(&p.root) {
+            eprintln!("[3ds] {e}");
+            continue;
+        }
         if build(p, false) == ExitCode::SUCCESS {
             let _ = child.kill();
             let _ = child.wait();

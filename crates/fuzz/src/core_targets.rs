@@ -482,6 +482,35 @@ pub fn tscn(data: &[u8]) {
     drop(unsafe { Box::from_raw(ptr) });
 }
 
+/// TTUN (issue #184): the header, then the payload read as a struct of every
+/// kind of field, over and over: a table of any shape, and one that ends
+/// anywhere.
+pub fn ttun(data: &[u8]) {
+    use trino_core::tuning::{TuningError, TuningReader};
+    let schema = data
+        .get(8..12)
+        .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let Ok((version, mut r)) = TuningReader::open(data, schema) else {
+        return;
+    };
+    keep(version);
+    assert!(matches!(
+        TuningReader::open(data, !schema),
+        Err(TuningError::Schema)
+    ));
+    fn round(r: &mut TuningReader<'_>) -> Option<()> {
+        keep(r.text()?);
+        keep((r.f32()?, r.i32()?, r.bool()?, r.vec2()?, r.vec3()?));
+        keep((r.color()?, r.list::<_, 3>(|r| r.f32())?));
+        Some(())
+    }
+    let mut rounds = 0;
+    while !r.is_empty() && round(&mut r).is_some() {
+        rounds += 1;
+    }
+    assert!(rounds <= data.len(), "every round reads something");
+}
+
 /// TPFX: the effect, a system built from it, a burst and a few updates.
 pub fn tpfx(data: &[u8]) {
     let Ok(effect) = trino_core::Effect::parse(data) else {

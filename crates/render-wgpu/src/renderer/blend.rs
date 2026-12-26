@@ -8,8 +8,9 @@
 //!   `Rgba16Float` holds linear light from its clear to the composite, so
 //!   *every* draw into it goes through a twin, the opaque ones too, and
 //!   nothing is copied. The full-screen effects over it (shadow map,
-//!   occlusion, atmosphere) compute their encoded sums in the shader,
-//!   reading one scene color and writing the other ([`over_wgsl`]).
+//!   atmosphere) compute their encoded sums in the shader, reading one
+//!   scene color and writing the other ([`over_wgsl`]); the occlusion
+//!   multiplies it where it lies (`ao::linear_wgsl`).
 //! - **[`Route::View`]**: the picture's own 8-bit texture seen as sRGB. The
 //!   blender decodes, mixes and encodes; nothing is copied. Every backend
 //!   that can view a texture in another format (Vulkan, Metal, D3D12,
@@ -89,14 +90,10 @@ fn fs_shadow_apply_linear(in: TriOut) -> @location(0) vec4<f32> {
 /// The sum an effect's pipeline would ask of the blender.
 #[derive(Clone, Copy)]
 pub(super) enum Sum {
-    /// `src · dst` (the occlusion).
-    Multiply,
     /// `src · a + dst · (1 - a)` (the shadow map).
     Alpha,
     /// `src + dst · (1 - a)` (the atmosphere).
     Premultiplied,
-    /// `src` (the occlusion's mask).
-    Replace,
 }
 
 /// The effect `source` with, for each of `entries` (its fragment entry
@@ -114,11 +111,9 @@ pub(super) fn over_wgsl(source: &str, entries: &[(&str, &str, Sum)]) -> String {
         let at = source.find(&head).expect("an effect's entry point");
         let body = &source[at + head.len()..];
         let body = &body[..body.find("\n}\n").expect("its end") + 3];
-        let (skip, rgb) = match sum {
-            Sum::Multiply => ("vec4<f32>(1.0)", "e * c.rgb"),
-            Sum::Alpha => ("vec4<f32>(0.0)", "c.rgb * c.a + e * (1.0 - c.a)"),
-            Sum::Premultiplied => ("vec4<f32>(0.0)", "c.rgb + e * (1.0 - c.a)"),
-            Sum::Replace => ("vec4<f32>(1.0)", "c.rgb"),
+        let rgb = match sum {
+            Sum::Alpha => "c.rgb * c.a + e * (1.0 - c.a)",
+            Sum::Premultiplied => "c.rgb + e * (1.0 - c.a)",
         };
         out.push_str(&format!(
             "\nfn {name}_src(in: FullOut) -> vec4<f32> {{{}\n\
@@ -127,7 +122,7 @@ pub(super) fn over_wgsl(source: &str, entries: &[(&str, &str, Sum)]) -> String {
              let c = {name}_src(in);\n    \
              let e = blend_encode(under.rgb);\n    \
              return vec4<f32>(blend_decode({rgb}), under.a);\n}}\n",
-            body.replace("discard;", &format!("return {skip};")),
+            body.replace("discard;", "return vec4<f32>(0.0);"),
         ));
     }
     out

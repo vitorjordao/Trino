@@ -915,6 +915,8 @@ fn the_effects_over_a_linear_scene_keep_their_picture() {
                 let (few, by) = match (scale == 1.0, *name) {
                     // Its taps fall between the texels of an edge.
                     (true, "speed blur") => (3000, 5),
+                    // Multiplied in light, exact at one value alone.
+                    (true, "occlusion") => (64, 2),
                     // And a few of the bloom's.
                     (true, _) => (8, 2),
                     (false, _) => (9000, 32),
@@ -1453,7 +1455,7 @@ fn the_second_scene_color_is_given_back() {
     };
     let draw = |r: &mut PcRenderer| {
         r.set_post(Some(&PostSettings::DEFAULT));
-        r.set_ambient_occlusion(Some(&AmbientOcclusion::DEFAULT));
+        r.set_atmosphere(Some(&Atmosphere::DUSK));
         r.set_camera(&camera(H as f32));
         r.draw_model_matrix(BLOCK, &at(0.0, 0.0, 0.0), Material::VertexLit, &UNLIT);
     };
@@ -1791,6 +1793,52 @@ fn the_occlusion_mask_is_the_same_picture() {
         let grey = grey.filter(|p| (40..230).contains(&p[0])).count();
         assert!(grey > 300, "msaa {msaa}: the mask shows: {grey}");
         assert_eq!(far(&old, &new, 1), 0, "msaa {msaa}");
+    }
+}
+
+/// Over a linear scene the occlusion multiplies the light where it lies: no
+/// second scene color is made, and each pixel is its light by the factor
+/// that takes an encoded 0.7 to 0.7 of the mask, worked out here from the
+/// mask's grey.
+#[test]
+fn the_occlusion_darkens_a_linear_scene_in_place() {
+    use trino_core::post::{decode, encode};
+    let _g = gpu();
+    let Some(mut f) = fixture("in-place") else {
+        return;
+    };
+    let draw = |ao: bool| {
+        move |r: &mut PcRenderer| {
+            r.set_post(Some(&PostSettings::DEFAULT));
+            r.set_ambient_occlusion(ao.then_some(&AmbientOcclusion::DEFAULT));
+            corner(r);
+        }
+    };
+    for msaa in [false, true] {
+        set_way(&mut f.r, Way { msaa, ..PLAIN });
+        let bare = frame(&mut f, Some(SCENE), draw(false));
+        let got = frame(&mut f, Some(SCENE), draw(true));
+        assert_eq!(f.r.scene_memory().second, 0, "msaa {msaa}: no second color");
+        f.r.set_ao_view(AoView::Mask);
+        let mask = frame(&mut f, Some(SCENE), draw(true));
+        assert_eq!(
+            f.r.scene_memory().second,
+            0,
+            "msaa {msaa}: nor for the mask"
+        );
+        f.r.set_ao_view(AoView::Game);
+        let v = |b: u8| b as f32 / 255.0;
+        let (mut dark, mut worst) = (0, 0);
+        for ((bare, got), ao) in bare.iter().zip(&got).zip(&mask) {
+            let share = decode(0.7 * v(*ao)) / decode(0.7);
+            let want = encode(decode(v(*bare)) * share) * 255.0;
+            worst = worst.max((want.round() as u8).abs_diff(*got));
+            dark += (*bare > got.saturating_add(8)) as u32;
+        }
+        println!("msaa {msaa}: {dark} darkened, worst {worst}");
+        assert!(dark > 1000, "msaa {msaa}: it shows ({dark})");
+        // (The mask's own rounding moves a light color by one more.)
+        assert!(worst <= 2, "msaa {msaa}: {worst}");
     }
 }
 

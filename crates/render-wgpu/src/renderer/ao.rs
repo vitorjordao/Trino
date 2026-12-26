@@ -141,15 +141,89 @@ pub(crate) fn wgsl(multisampled: bool, webgl2: bool) -> String {
     }
 }
 
-/// [`wgsl`] with the composites over a scene of linear light (`blend.rs`).
-pub(crate) fn over_wgsl(multisampled: bool, webgl2: bool) -> String {
-    use super::blend::Sum;
-    super::blend::over_wgsl(
-        &wgsl(multisampled, webgl2),
-        &[
-            ("fs_apply", "fs_over_apply", Sum::Multiply),
-            ("fs_apply", "fs_over_mask", Sum::Replace),
-        ],
+/// [`wgsl`] with the composites over a scene of linear light. It is darkened
+/// where it lies, by a factor, as the planar shadows are (`blend.rs`,
+/// `SHADOW_AT`): an encoded value of 0.7 gets the encoded product exactly,
+/// the others within a step or two, and the scene is neither read nor
+/// copied.
+pub(crate) fn linear_wgsl(multisampled: bool, webgl2: bool) -> String {
+    let mut source = wgsl(multisampled, webgl2);
+    source.push_str(super::blend::DECODE);
+    source.push_str(
+        "
+@fragment
+fn fs_apply_linear(in: FullOut) -> @location(0) vec4<f32> {
+    let at = vec3<f32>(0.7);
+    let ao = occlusion_at(vec2<i32>(in.clip.xy));
+    return vec4<f32>(blend_decode(at * ao) / blend_decode(at), 1.0);
+}
+
+@fragment
+fn fs_mask_linear(in: FullOut) -> @location(0) vec4<f32> {
+    let ao = occlusion_at(vec2<i32>(in.clip.xy));
+    return vec4<f32>(blend_decode(vec3<f32>(ao)), 1.0);
+}
+",
+    );
+    source
+}
+
+/// frame × occlusion; the frame's alpha stays.
+const MULTIPLY: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Dst,
+        dst_factor: wgpu::BlendFactor::Zero,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::Zero,
+        dst_factor: wgpu::BlendFactor::One,
+        operation: wgpu::BlendOperation::Add,
+    },
+};
+
+/// One full-screen pass of the module.
+fn pipeline(
+    device: &wgpu::Device,
+    shader: &wgpu::ShaderModule,
+    bgl: &wgpu::BindGroupLayout,
+    label: &str,
+    entry: &str,
+    format: wgpu::TextureFormat,
+    blend: Option<wgpu::BlendState>,
+) -> wgpu::RenderPipeline {
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("trino-ao-layout"),
+        bind_group_layouts: &[Some(bgl)],
+        immediate_size: 0,
+    });
+    crate::renderer::pipes::render(
+        device,
+        wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some("vs_full"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: None,
+            multisample: wgpu::MultisampleState::default(),
+            multiview_mask: None,
+            cache: None,
+        },
     )
 }
 
@@ -169,7 +243,7 @@ pub(super) struct AoPass {
     kind: (bool, bool),
     /// The scene color it writes.
     format: wgpu::TextureFormat,
-    over: Option<[super::blend::Over; 2]>,
+    linear: Option<[wgpu::RenderPipeline; 2]>,
 }
 
 impl AoPass {
@@ -222,53 +296,8 @@ impl AoPass {
             label: Some("trino-ao-bgl"),
             entries: &entries,
         });
-        let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("trino-ao-layout"),
-            bind_group_layouts: &[Some(&bgl)],
-            immediate_size: 0,
-        });
         let pipeline = |label: &str, entry: &str, format, blend| {
-            crate::renderer::pipes::render(
-                device,
-                wgpu::RenderPipelineDescriptor {
-                    label: Some(label),
-                    layout: Some(&layout),
-                    vertex: wgpu::VertexState {
-                        module: &shader,
-                        entry_point: Some("vs_full"),
-                        compilation_options: Default::default(),
-                        buffers: &[],
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module: &shader,
-                        entry_point: Some(entry),
-                        compilation_options: Default::default(),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format,
-                            blend,
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
-                    }),
-                    primitive: wgpu::PrimitiveState::default(),
-                    depth_stencil: None,
-                    multisample: wgpu::MultisampleState::default(),
-                    multiview_mask: None,
-                    cache: None,
-                },
-            )
-        };
-        // frame × occlusion; the frame's alpha stays.
-        let multiply = wgpu::BlendState {
-            color: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::Dst,
-                dst_factor: wgpu::BlendFactor::Zero,
-                operation: wgpu::BlendOperation::Add,
-            },
-            alpha: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::Zero,
-                dst_factor: wgpu::BlendFactor::One,
-                operation: wgpu::BlendOperation::Add,
-            },
+            pipeline(device, &shader, &bgl, label, entry, format, blend)
         };
         AoPass {
             nearest: webgl2.then(|| super::nearest_sampler(device)),
@@ -281,12 +310,12 @@ impl AoPass {
             ao: pipeline("trino-ao", "fs_ao", AO_FORMAT, None),
             blur_h: pipeline("trino-ao-blur-h", "fs_blur_h", AO_FORMAT, None),
             blur_v: pipeline("trino-ao-blur-v", "fs_blur_v", AO_FORMAT, None),
-            apply: pipeline("trino-ao-apply", "fs_apply", color_format, Some(multiply)),
+            apply: pipeline("trino-ao-apply", "fs_apply", color_format, Some(MULTIPLY)),
             mask: pipeline("trino-ao-mask", "fs_apply", color_format, None),
             bgl,
             targets: None,
             kind: (multisampled, webgl2),
-            over: None,
+            linear: None,
             format: color_format,
         }
     }
@@ -370,8 +399,7 @@ impl AoPass {
 
     /// Record the passes: occlusion from `depth`, the two blurs, then the
     /// composite into `color` (multiplied, or replaced by the mask).
-    /// `under`: the scene holds linear light; read there, the composite
-    /// writes `color` whole. Returns the bytes uploaded.
+    /// `linear`: the scene holds linear light. Returns the bytes uploaded.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn encode(
         &mut self,
@@ -380,7 +408,7 @@ impl AoPass {
         encoder: &mut wgpu::CommandEncoder,
         depth: &wgpu::TextureView,
         color: &wgpu::TextureView,
-        under: Option<&wgpu::TextureView>,
+        linear: bool,
         params: &AoUniform,
     ) -> u32 {
         let ao_size = params.ao_size();
@@ -418,18 +446,24 @@ impl AoPass {
         run(encoder, &self.ao, &t.from_tmp, &t.raw, clear);
         run(encoder, &self.blur_h, &t.from_raw, &t.tmp, clear);
         run(encoder, &self.blur_v, &t.from_tmp, &t.raw, clear);
-        if let Some(from) = under {
-            let over = self.over.get_or_insert_with(|| {
-                let source = over_wgsl(self.kind.0, self.kind.1);
+        let composite = if linear {
+            let pipes = self.linear.get_or_insert_with(|| {
+                let source = linear_wgsl(self.kind.0, self.kind.1);
                 let shader = super::blend::module(device, "trino-ao (linear scene)", source);
-                ["fs_over_apply", "fs_over_mask"]
-                    .map(|fs| super::blend::Over::new(device, &shader, fs, &self.bgl, self.format))
+                [
+                    ("fs_apply_linear", Some(MULTIPLY)),
+                    ("fs_mask_linear", None),
+                ]
+                .map(|(entry, blend)| {
+                    pipeline(device, &shader, &self.bgl, entry, entry, self.format, blend)
+                })
             });
-            let views = (from, color);
-            over[params.mask as usize].encode(device, encoder, &t.from_raw, views, params.size);
-            return bytes.len() as u32;
-        }
-        let composite = if params.mask { &self.mask } else { &self.apply };
+            &pipes[params.mask as usize]
+        } else if params.mask {
+            &self.mask
+        } else {
+            &self.apply
+        };
         let load = (wgpu::LoadOp::Load, params.size);
         run(encoder, composite, &t.from_raw, color, load);
         bytes.len() as u32

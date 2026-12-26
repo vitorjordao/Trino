@@ -7631,12 +7631,6 @@ impl PcRenderer {
                 },
                 mask,
             };
-            // A scene of linear light: read here, written there.
-            let turned = match &mut self.scene {
-                Some(t) if linear_scene => Some(t.turn(&self.device)),
-                _ => None,
-            };
-            let under = turned.as_ref().map(|(from, _)| from);
             let (color, scene_depth) = match (&self.scene, scene_pass) {
                 (Some(t), true) => (&t.color_view, &t.depth_view),
                 _ => (&self.offscreen_view, &self.depth_view),
@@ -7673,7 +7667,7 @@ impl PcRenderer {
                 &mut encoder,
                 depth,
                 color,
-                under,
+                linear_scene,
                 &params,
             );
             self.times.ao_passes += 1;
@@ -11725,7 +11719,7 @@ mod webgl2_tests {
                 blend::twin(&linear::mesh_wgsl(linear::Terms::Measured)),
             ),
             ("copies", blend::copy_wgsl(false)),
-            ("occlusion", ao::over_wgsl(false, true)),
+            ("occlusion", ao::linear_wgsl(false, true)),
             ("atmosphere", atmosphere::over_wgsl(false, true)),
             ("shadow map", shadow_map::over_wgsl(false, true)),
             ("once per pixel", once::wgsl(false)),

@@ -61,10 +61,8 @@ folder ends byte for byte a clean bake's. To bake everything: `cargo xtask asset
 `TRINO_BAKE=full` for a run of the game or of `cargo xtask assets`, or the editor's Assets ›
 Reimport All (the editor doesn't read the variable). A rebuilt program also bakes everything once
 when the project's cargo target folder is not the one beside its `Cargo.lock`, or a library of the
-bake is a folder (`[patch]`, or `paths` in a cargo configuration). **`paths` is not always seen**
-(#250): not for a library below a published one (`ttf-parser`, through `ab_glyph`), nor for any
-library when the engine is a git dependency. There, bake everything after each edit of the library,
-or use `[patch]`.
+bake is a folder (`[patch]`, or `paths` in a cargo configuration). `paths` given on the command
+line (`--config`) is not always seen: put it in `.cargo/config.toml`, or use `[patch]`.
 
 ## Texture formats
 

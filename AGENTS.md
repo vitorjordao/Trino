@@ -442,8 +442,8 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   With the lock file not known for sure (a moved target folder, #234) or a library of the bake in a
   folder (`[patch]`, `paths` in a cargo configuration), the program itself is the version: each
   rebuild bakes everything once. A path dependency in another repository changes nothing.
-  `paths` is missed (#250) for a library below a published one (`ttf-parser`) and, with the
-  engine as a git dependency, for any: `--full` after each edit there, or `[patch]`.
+  `paths` is read from cargo's configuration files too (#250, `record/config.rs`); given only as
+  `--config 'paths=..'` it can be missed: `--full` after each edit there, or `[patch]`.
 
 Ranked next steps: `docs/BACKLOG.md`. N64 throughput is no longer the top risk for
 castle64. Next for the RSP path: clipping on the RSP, smooth skins on the overlay, and a

@@ -111,6 +111,27 @@ pub fn generated() -> Vec<(&'static str, String, Vec<u8>)> {
             .to_vec(),
     );
 
+    // A tuning table: one round of the target's fields (issue #184).
+    let mut fields = 2u32.to_le_bytes().to_vec();
+    fields.extend("hi".bytes());
+    fields.extend(2.5f32.to_le_bytes());
+    fields.extend((-3i32).to_le_bytes());
+    fields.push(1);
+    for v in [1.0f32, 2.0, 3.0, 4.0, 5.0] {
+        fields.extend(v.to_le_bytes());
+    }
+    fields.extend([9, 8, 7, 255]);
+    for v in [0.1f32, 0.2, 0.3] {
+        fields.extend(v.to_le_bytes());
+    }
+    let mut table = trino_core::tuning::TTUN_MAGIC.to_vec();
+    for word in [trino_core::tuning::TTUN_FORMAT, 0x1234_5678, 3] {
+        table.extend(word.to_le_bytes());
+    }
+    table.extend((fields.len() as u32).to_le_bytes());
+    table.extend(fields);
+    put("ttun", "table", table);
+
     // A trace packet.
     let mut ring = trino_core::trace::TraceRing::<64>::default();
     ring.zone("frame", 0, 10, 200);

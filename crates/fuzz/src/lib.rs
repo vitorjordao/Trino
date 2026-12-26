@@ -88,6 +88,13 @@ pub const TARGETS: &[Target] = &[
         seeds: Seeds::Magic(&[b"TPFX"]),
     },
     Target {
+        name: "ttun",
+        formats: &["TTUN"],
+        run: c::ttun,
+        max_len: 4096,
+        seeds: Seeds::Magic(&[b"TTUN"]),
+    },
+    Target {
         name: "timp",
         formats: &["TIMP"],
         run: c::timp,
@@ -322,7 +329,13 @@ pub const TARGETS: &[Target] = &[
     #[cfg(feature = "host")]
     Target {
         name: "ron",
-        formats: &["material RON", "ui RON", "i18n RON", "achievements RON"],
+        formats: &[
+            "material RON",
+            "ui RON",
+            "i18n RON",
+            "achievements RON",
+            "tuning RON",
+        ],
         run: host_targets::ron,
         max_len: 1 << 15,
         seeds: Seeds::Files(&[

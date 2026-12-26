@@ -465,7 +465,8 @@ hashed with `Rng::hash_into`): the cookbook has the recipes for a fixed-step loo
 and sequences as data, and checkpoints as a copy of plain state. Rotations (`Quat`, `EulerOrder`), the scalar helpers a port
 needs (`scalar::lerp`, `smooth_damp`, `move_towards`…), keyframe `Curve`s authored as
 `*.curve.ron`, and color `Gradient`s are in the core; a particle effect reads them through
-`ParticleLook`.
+`ParticleLook`. The balance is a typed table (`[tuning.*]`, [ADR 0087](adr/0087-tuning-tables.md)): RON
+checked by line, constants on every target, changed in the running game on the PC.
 
 | | PC | Web | N64 | 3DS |
 |---|---|---|---|---|

@@ -510,6 +510,25 @@ pub fn order_rank(params: &ModelParams) -> u8 {
     (params.order() - trino_core::DrawFlags::ORDER_MIN) as u8
 }
 
+/// The band of distance an opaque draw is sorted by: its depth's octave (8
+/// to 16 m, 16 to 32 m, ..), so a world drawn at a reduced scale has as many.
+/// Sorting by the depth itself would break the runs that share an instanced
+/// call; a scene has a handful of octaves.
+fn band(depth: f32) -> u32 {
+    depth.max(0.0).to_bits() >> 23
+}
+
+/// What opaque draws go by before their state: the game's order, the solid
+/// before those with holes (which can't be told hidden before they are
+/// shaded), near before far. `bands`: `PcRenderer::set_opaque_bands`.
+fn opaque_rank(order: u8, cutout: bool, depth: f32, bands: bool) -> (u8, bool, u32) {
+    if bands {
+        (order, cutout, band(depth))
+    } else {
+        (0, cutout, 0)
+    }
+}
+
 /// The key of a resident mesh stream: the model's handle and the submesh it
 /// holds, as [`trino_core::MeshLayout::submesh_slot`] gives it (0: the whole
 /// mesh). A model with submeshes keeps one stream per submesh, so a draw of
@@ -617,6 +636,8 @@ pub struct GpuTnl {
     /// mesh growing past its buffer): a mesh rewritten every frame in
     /// place adds none.
     buffers_created: u64,
+    /// Opaque draws go near to far ([`band`]); a test compares without.
+    pub bands: bool,
     /// Bytes between two context blocks (the device's uniform offset
     /// alignment), and the alignment of a joint block's start.
     ctx_stride: u64,
@@ -835,6 +856,7 @@ impl GpuTnl {
             ms_pipelines: None,
             hdr_pipelines: [None, None],
             meshes: HashMap::new(),
+            bands: true,
             buffers_created: 0,
             ctx_stride,
             joint_align: a,
@@ -1139,7 +1161,7 @@ impl GpuTnl {
             mirrored: false,
             pass: key.pass,
             order: order_rank(key.params),
-            depth: 0.0,
+            depth: f32::INFINITY,
             first: self.pending_inst.len() as u32,
             count: 0,
         };
@@ -1159,11 +1181,16 @@ impl GpuTnl {
                     run = GpuDraw {
                         first: at,
                         count: 0,
+                        depth: f32::INFINITY,
                         ..run
                     };
                 }
                 run.mirrored = shape.mirrored;
                 run.count += 1;
+                // The nearest copy's: the call hides what is behind that one.
+                let mv = Mat34 { m: inst.model_view };
+                let depth = trino_core::render3d::pc_sort_depth(key.mesh, &mv, ctx.near());
+                run.depth = run.depth.min(depth);
                 continue;
             }
             let mv = Mat34 { m: inst.model_view };
@@ -1195,8 +1222,10 @@ impl GpuTnl {
         self.pending.iter().any(|d| d.pass != MeshPass::Opaque)
     }
 
-    /// Close the current batch's opaque draws: sort them by pipeline,
-    /// texture, mesh, context and joints, merge the runs into instanced
+    /// Close the current batch's opaque draws: sort them by their order
+    /// ([`order_rank`]), the solid ones before those with holes, from near to
+    /// far by [`band`], so that what is hidden is seldom shaded, and in a
+    /// band by pipeline, texture, mesh, context and joints; merge the runs into instanced
     /// draw calls and return the frame's draw calls it added. The batch's
     /// translucent, additive and water draws wait for [`GpuTnl::emit`].
     pub fn flush_opaque(&mut self) -> Range<u32> {
@@ -1209,10 +1238,11 @@ impl GpuTnl {
         let mut order: Vec<usize> = (0..pending.len())
             .filter(|&i| pending[i].pass == MeshPass::Opaque)
             .collect();
+        let bands = self.bands;
         order.sort_by_key(|&i| {
             let d = &pending[i];
             (
-                d.cutout,
+                opaque_rank(d.order, d.cutout, d.depth, bands),
                 d.lit,
                 d.linear,
                 d.double_sided,
@@ -1879,6 +1909,37 @@ mod tests {
         assert!(!shares_vertices(4, 6, &flat), "a face of its own");
         assert!(shares_vertices(4, 6, &p));
         assert!(!shares_vertices(6, 6, &p), "nothing is shared");
+    }
+
+    /// The game's order first, then solid before holes, then near to far.
+    #[test]
+    fn opaque_draws_go_by_order_then_holes_then_distance() {
+        let rank = |params: ModelParams, cutout, depth| {
+            opaque_rank(order_rank(&params), cutout, depth, true)
+        };
+        let p = ModelParams::DEFAULT;
+        let sky = p.with_order(7);
+        let queue = [
+            rank(p.with_order(-1), true, 100.0),
+            rank(p, false, 3.0),
+            rank(p, false, 100.0),
+            rank(p, true, 3.0),
+            rank(p, true, 100.0),
+            rank(sky, false, 3.0),
+        ];
+        assert!(queue.is_sorted_by(|a, b| a < b), "{queue:?}");
+        assert_eq!(rank(p, false, 9.0), rank(p, false, 15.0), "state decides");
+    }
+
+    /// A band is an octave of depth, whatever the world's scale.
+    #[test]
+    fn a_band_is_an_octave() {
+        assert_eq!(band(8.0), band(15.9));
+        assert_eq!(band(16.0), band(8.0) + 1);
+        assert_eq!(band(64.0), band(8.0) + 3);
+        assert_eq!(band(8.0 / 64.0), band(12.0 / 64.0));
+        assert!(band(0.05) < band(1.0) && band(0.0) == 0);
+        assert!(band(f32::INFINITY) > band(1e30));
     }
 
     /// A dynamic mesh's vertices are shared where nothing asks for three a

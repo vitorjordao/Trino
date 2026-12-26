@@ -961,6 +961,8 @@ pub struct PcRenderer {
     /// records, on adapters with timestamps.
     gpu_zones: Option<gpu_zones::GpuZones>,
     gpu_zones_tried: bool,
+    /// Opaque draws from near to far (`set_opaque_bands`).
+    opaque_bands: bool,
     host_frame_us: Option<u32>,
     last_gpu_us: u32,
     /// Bilinear 3D textures' sampler with the quality's anisotropy (`None`
@@ -3350,6 +3352,7 @@ impl PcRenderer {
             gpu_timer_tried: false,
             gpu_zones: None,
             gpu_zones_tried: false,
+            opaque_bands: true,
             host_frame_us: None,
             last_gpu_us: 0,
             tex3d_aniso: None,
@@ -4397,6 +4400,12 @@ impl PcRenderer {
             set.ao.invalidate();
             set.map.invalidate();
         }
+    }
+
+    /// **Test hook:** `false`: the opaque draws of a batch go by their state
+    /// alone, as before ADR 0090, and not from near to far.
+    pub fn set_opaque_bands(&mut self, on: bool) {
+        self.opaque_bands = on;
     }
 
     /// **Test hook:** the copy targets linear blending made so far.
@@ -5918,6 +5927,7 @@ impl PcRenderer {
             self.blend_space(false);
         }
         if let Some(g) = self.gpu.as_mut().filter(|g| g.has_opaque()) {
+            g.bands = self.opaque_bands;
             let r = g.flush_opaque();
             self.commands.push(Cmd::Meshes {
                 first: r.start,

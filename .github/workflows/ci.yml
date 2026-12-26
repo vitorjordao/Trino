@@ -250,9 +250,11 @@ jobs:
         if: runner.os != 'Linux'
         shell: bash
         run: cargo xtask package pc --project target/test-projects/ci-ship --steam --itch --smoke --json > target/package.json
+      # Also when packaging failed: the reason is in the report, on no log.
       - name: Show the report
+        if: ${{ !cancelled() }}
         shell: bash
-        run: cat target/package.json
+        run: if [ -f target/package.json ]; then cat target/package.json; else echo "no report was written"; fi
       # The .exe's icon and version resource, as Windows reads them.
       - name: Windows version information
         if: runner.os == 'Windows'

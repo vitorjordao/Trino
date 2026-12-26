@@ -773,7 +773,8 @@ pub struct PcRenderer {
     /// look at `end_frame` — see [`PcRenderer::set_vi_dedither`].
     vi_dedither: bool,
     vi_pipeline: wgpu::RenderPipeline,
-    vi_tex: wgpu::Texture,
+    /// The VI pass's scratch, from its first run on (the N64 look alone).
+    vi_tex: Option<wgpu::Texture>,
     /// What it holds and how it saves (`memory.rs`).
     memory: memory::Memory,
     /// The color-vision simulation view (issue #60): off unless a tool
@@ -998,6 +999,11 @@ struct WaterGpu {
     bg: wgpu::BindGroup,
     /// WebGL2's nearest sampler for the depth copy (`depth_as_float`).
     nearest: Option<wgpu::Sampler>,
+    /// The scene's size: what a depth copy takes once water reads one. Until
+    /// then, and after a while without water, it is one texel to bind.
+    size: (u32, u32),
+    /// Frames since the last per-pixel water.
+    idle: u32,
     /// `fs_water`: the per-pixel tier (native).
     per_pixel: wgpu::RenderPipeline,
     /// `fs_water_vertex`: the console tiers' combiner (N64 look, 3DS).
@@ -1254,12 +1260,12 @@ impl WaterGpu {
     }
 
     /// Builds the multisampled set once (MSAA turned on).
-    fn ensure_ms(&mut self, device: &wgpu::Device, size: (u32, u32)) {
+    fn ensure_ms(&mut self, device: &wgpu::Device) {
         if self.ms.is_some() {
             return;
         }
         let built = Self::ms_pipelines(device, &self.groups);
-        self.install_ms(device, size, built);
+        self.install_ms(device, built);
     }
 
     /// The multisampled set's layout and pipelines: the part of
@@ -1290,13 +1296,12 @@ impl WaterGpu {
     fn install_ms(
         &mut self,
         device: &wgpu::Device,
-        size: (u32, u32),
         (bgl, [per_pixel, vertex]): (wgpu::BindGroupLayout, [wgpu::RenderPipeline; 2]),
     ) {
         if self.ms.is_some() {
             return;
         }
-        let depth_copy = Self::depth_copy(device, size, MSAA_SAMPLES);
+        let depth_copy = Self::depth_copy(device, Self::NONE, MSAA_SAMPLES);
         let bg = Self::bind_group(device, &bgl, &self.buf, &depth_copy, None);
         self.ms = Some(WaterMs {
             bgl,
@@ -1319,19 +1324,43 @@ impl WaterGpu {
         }
     }
 
-    /// A new size: new depth copies (and their bind groups).
+    /// The size of a depth copy nobody reads.
+    const NONE: (u32, u32) = (1, 1);
+
+    /// A new size: the next water makes its depth copy again.
     fn resize(&mut self, device: &wgpu::Device, size: (u32, u32)) {
-        self.depth_copy = Self::depth_copy(device, size, 1);
-        self.bg = Self::bind_group(
-            device,
-            &self.bgl,
-            &self.buf,
-            &self.depth_copy,
-            self.nearest.as_ref(),
-        );
-        if let Some(ms) = &mut self.ms {
-            ms.depth_copy = Self::depth_copy(device, size, MSAA_SAMPLES);
-            ms.bg = Self::bind_group(device, &ms.bgl, &self.buf, &ms.depth_copy, None);
+        self.size = size;
+        self.hold_depth(device, false, Self::NONE);
+        self.hold_depth(device, true, Self::NONE);
+    }
+
+    /// The depth copy the per-pixel water of this frame reads (`ms`: the
+    /// multisampled one), at the scene's size.
+    fn ensure_depth(&mut self, device: &wgpu::Device, ms: bool) {
+        self.idle = 0;
+        self.hold_depth(device, ms, self.size);
+    }
+
+    /// A frame ended: without water for `limit` of them, its copies go.
+    fn age(&mut self, device: &wgpu::Device, limit: u32) {
+        self.idle = self.idle.saturating_add(1);
+        if self.idle == limit {
+            self.resize(device, self.size);
+        }
+    }
+
+    /// One depth copy at `size`, and the bind group that reads it.
+    fn hold_depth(&mut self, device: &wgpu::Device, ms: bool, size: (u32, u32)) {
+        let is = |t: &wgpu::Texture| (t.width(), t.height()) == size;
+        if !ms {
+            if !is(&self.depth_copy) {
+                self.depth_copy = Self::depth_copy(device, size, 1);
+                let (copy, nearest) = (&self.depth_copy, self.nearest.as_ref());
+                self.bg = Self::bind_group(device, &self.bgl, &self.buf, copy, nearest);
+            }
+        } else if let Some(w) = self.ms.as_mut().filter(|w| !is(&w.depth_copy)) {
+            w.depth_copy = Self::depth_copy(device, size, MSAA_SAMPLES);
+            w.bg = Self::bind_group(device, &w.bgl, &self.buf, &w.depth_copy, None);
         }
     }
 }
@@ -1467,6 +1496,8 @@ struct TargetTex {
     view: wgpu::TextureView,
     depth_view: wgpu::TextureView,
     globals_bg: wgpu::BindGroup,
+    /// Frames since it was last drawn or shown.
+    idle: u32,
 }
 
 /// The second screen's own target, globals and blit source.
@@ -2875,7 +2906,7 @@ impl PcRenderer {
             1,
             OFFSCREEN_FORMAT,
         );
-        let water_depth = WaterGpu::depth_copy(&device, internal_size, 1);
+        let water_depth = WaterGpu::depth_copy(&device, WaterGpu::NONE, 1);
         let water_nearest = limits.webgl2.then(|| nearest_sampler(&device));
         let water = WaterGpu {
             bg: WaterGpu::bind_group(
@@ -2889,6 +2920,8 @@ impl PcRenderer {
             bgl: water_bgl,
             buf: water_buf,
             depth_copy: water_depth,
+            size: internal_size,
+            idle: 0,
             per_pixel: water_per_pixel,
             vertex: water_vertex,
             groups: [globals_bgl.clone(), tex3d_bgl.clone(), lights_bgl.clone()],
@@ -2994,7 +3027,6 @@ impl PcRenderer {
                 cache: None,
             },
         );
-        let vi_tex = create_vi_target(&device, internal_size);
 
         let white_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("trino-white"),
@@ -3248,7 +3280,7 @@ impl PcRenderer {
             flash_monitor: trino_core::FlashMonitor::new(),
             flash_frames: 0,
             vi_pipeline,
-            vi_tex,
+            vi_tex: None,
             memory: memory::Memory::new(),
             strict,
             safe_area: None,
@@ -4002,8 +4034,7 @@ impl PcRenderer {
                 }
             }
             B::WaterMs(bgl, p) => {
-                let size = self.scene_extent();
-                self.water.install_ms(&self.device, size, (bgl, p));
+                self.water.install_ms(&self.device, (bgl, p));
             }
         }
     }
@@ -4226,7 +4257,7 @@ impl PcRenderer {
             ));
         }
         if samples > 1 {
-            self.water.ensure_ms(&self.device, self.scene_extent());
+            self.water.ensure_ms(&self.device);
             if let Some(gpu) = &mut self.gpu {
                 gpu.ensure_ms(&self.device, samples);
             }
@@ -5306,8 +5337,48 @@ impl PcRenderer {
                 view,
                 depth_view,
                 globals_bg,
+                idle: 0,
             },
         );
+    }
+
+    /// The render targets `segments` show are in use.
+    fn note_shown_targets(&mut self, segments: &[Segment]) {
+        let sets = (&self.layer_sets[..], &self.liquids[..]);
+        let gpu = self.gpu.as_ref();
+        for (id, t) in self.targets.iter_mut().filter(|(_, t)| t.idle > 0) {
+            let binds = |k: &TexKey| binds_sprite(k, *id, sets);
+            let shown = segments.iter().any(|s| match s {
+                Segment::Sprites { sprite, .. } | Segment::Triangles2d { sprite, .. } => {
+                    sprite == id
+                }
+                Segment::Tris { texture, .. } => texture.as_ref().is_some_and(binds),
+                Segment::Meshes { first, count, .. } => {
+                    gpu.is_some_and(|g| g.textures(*first, *count).any(binds))
+                }
+                Segment::Space(_) => false,
+            });
+            if shown {
+                t.idle = 0;
+            }
+        }
+    }
+
+    /// A frame ended: let go of the targets nobody used for a while
+    /// ([`MemoryPolicy::idle_frames`]).
+    fn free_idle_targets(&mut self) {
+        let Some(limit) = self.memory.policy.idle_frames else {
+            return;
+        };
+        self.water.age(&self.device, limit);
+        for t in self.targets.values_mut() {
+            t.idle = t.idle.saturating_add(1);
+        }
+        let idle = |(id, t): (&u32, &TargetTex)| (t.idle > limit).then_some(*id);
+        for id in self.targets.iter().filter_map(idle).collect::<Vec<_>>() {
+            self.remove_sprite(SpriteId(id));
+            self.targets.remove(&id);
+        }
     }
 
     /// **Test hook:** `target`'s last picture (RGBA8, rows from the top),
@@ -6892,7 +6963,7 @@ impl PcRenderer {
             }
             if self.hdr_sets[i].is_none() {
                 if ms {
-                    self.water.ensure_ms(&self.device, self.scene_extent());
+                    self.water.ensure_ms(&self.device);
                 }
                 self.hdr_sets[i] = Some(Box::new(post::build_hdr_set(
                     &self.device,
@@ -7094,6 +7165,7 @@ impl PcRenderer {
             self.queue.write_buffer(&self.lights_buf, 0, &lights);
             self.times.upload_bytes += lights.len() as u32;
         }
+        self.note_shown_targets(&segments);
         // The first water segment: the water sets go up, and the per-pixel
         // tier copies the scene's depth before it (its soft foam reads it).
         let first_water = segments.iter().position(|s| {
@@ -7245,6 +7317,9 @@ impl PcRenderer {
             && self.msaa_targets.is_some()
             && self.ms_pipelines.is_some()
             && (!scaled || scene_pass);
+        if depth_copy_at.is_some() {
+            self.water.ensure_depth(&self.device, ms);
+        }
         if !self.linear_sets.is_empty() {
             let hdr = scene_pass
                 && self
@@ -7707,9 +7782,10 @@ impl PcRenderer {
             if let Some(z) = &mut zones {
                 z.mark(&mut encoder, "vi");
             }
-            let vi_view = self
+            let vi_tex = self
                 .vi_tex
-                .create_view(&wgpu::TextureViewDescriptor::default());
+                .get_or_insert_with(|| create_vi_target(&self.device, self.internal_size));
+            let vi_view = vi_tex.create_view(&wgpu::TextureViewDescriptor::default());
             {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("trino-vi-pass"),
@@ -7732,7 +7808,7 @@ impl PcRenderer {
                 pass.draw(0..3, 0..1);
             }
             encoder.copy_texture_to_texture(
-                self.vi_tex.as_image_copy(),
+                vi_tex.as_image_copy(),
                 self.offscreen_tex.as_image_copy(),
                 wgpu::Extent3d {
                     width: self.internal_size.0,
@@ -9034,6 +9110,9 @@ impl Renderer for PcRenderer {
             return false;
         }
         self.ensure_target(target);
+        if let Some(t) = self.targets.get_mut(&target.sprite.0) {
+            t.idle = 0;
+        }
         self.target = Some((target.sprite.0, clear));
         self.scissor = None;
         true
@@ -10748,6 +10827,7 @@ impl Renderer for PcRenderer {
         self.pipes_at_begin = built;
         self.last_times = self.times;
         self.note_memory();
+        self.free_idle_targets();
     }
 
     fn draw_text(&mut self, font: FontId, pos: Vec2, text: &str, params: &TextParams) {

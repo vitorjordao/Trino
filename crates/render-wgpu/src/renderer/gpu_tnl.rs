@@ -984,6 +984,12 @@ impl GpuTnl {
         self.meshes.retain(|k, _| (*k >> 8) != model as u64);
     }
 
+    /// The textures of the draw calls `first..first + count`.
+    pub fn textures(&self, first: u32, count: u32) -> impl Iterator<Item = &TexKey> {
+        let calls = &self.batches[first as usize..(first + count) as usize];
+        calls.iter().filter_map(|b| b.texture.as_ref())
+    }
+
     /// Any of them may be the one the GPU refused.
     pub fn forget_meshes(&mut self) {
         self.meshes.clear();

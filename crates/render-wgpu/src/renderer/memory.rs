@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::{PcFrameTimes, PcRenderer, create_targets, create_vi_target};
+use super::{PcFrameTimes, PcRenderer, create_targets};
 
 /// What the renderer does to hold less video memory. Pictures are the same
 /// under either.
@@ -19,6 +19,13 @@ pub struct MemoryPolicy {
     pub release_first: bool,
     /// When a mesh goes up to the GPU T&L.
     pub meshes: MeshUpload,
+    /// Frames without use after which a render target of the game
+    /// ([`Renderer::begin_target`](trino_core::Renderer::begin_target), neither
+    /// drawn nor shown) and the water's copies of the depth are let go of.
+    /// `begin_target` makes it again; one shown again without being drawn
+    /// first shows nothing. `None`: kept until they are asked for in another
+    /// size.
+    pub idle_frames: Option<u32>,
 }
 
 /// When the GPU T&L gets a mesh's vertices.
@@ -36,10 +43,12 @@ impl MemoryPolicy {
     pub const KEEP: MemoryPolicy = MemoryPolicy {
         release_first: false,
         meshes: MeshUpload::AtLoad,
+        idle_frames: None,
     };
     pub const SAVE: MemoryPolicy = MemoryPolicy {
         release_first: true,
         meshes: MeshUpload::FirstDraw,
+        idle_frames: Some(600),
     };
 }
 
@@ -165,8 +174,9 @@ impl PcRenderer {
 
     /// The video memory held now.
     pub fn video_memory(&self) -> VideoMemory {
-        let own = [&self.offscreen_tex, &self.depth_tex, &self.vi_tex];
-        let mut targets: u64 = own.into_iter().map(texture_bytes).sum();
+        let own = [&self.offscreen_tex, &self.depth_tex];
+        let vi = self.vi_tex.as_ref();
+        let mut targets: u64 = own.into_iter().chain(vi).map(texture_bytes).sum();
         targets += self.water.target_bytes();
         targets += self.scene.as_ref().map_or(0, |s| s.bytes());
         if let Some(m) = &self.msaa_targets {
@@ -273,7 +283,11 @@ impl PcRenderer {
     pub(super) fn free_targets(&mut self) {
         // What a finished frame still held.
         self.poll_gpu();
-        for t in [&self.offscreen_tex, &self.depth_tex, &self.vi_tex] {
+        let vi = self.vi_tex.take();
+        for t in [&self.offscreen_tex, &self.depth_tex]
+            .into_iter()
+            .chain(&vi)
+        {
             t.destroy();
         }
         self.water.destroy_targets();
@@ -308,7 +322,7 @@ impl PcRenderer {
         self.offscreen_view = view;
         self.depth_view = depth;
         self.depth_tex = depth_tex;
-        self.vi_tex = create_vi_target(&self.device, size);
+        self.vi_tex = None;
     }
 
     /// The targets the full-screen passes made for themselves.

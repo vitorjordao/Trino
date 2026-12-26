@@ -1200,6 +1200,25 @@ Those are the pack's bytes. `trino.wasm` comes before it and is often the bigger
 the starter page counts it itself, and uses the two size markers so its bar has a real
 total on any server.
 
+**A page on a phone with little memory** ([ADR 0091](adr/0091-web-memory.md)). The engine draws
+smaller when the GPU has no room and starts over after a lost context, by itself. What is
+left to choose:
+
+- A door that opens on many models never seen before makes one long frame: their vertices go
+  up with their first draw. Call `trino_core::preload_model(r, model)` for them behind the
+  loading screen (it does nothing on the other targets), or set
+  `WebConfig::mesh_upload_budget = Some(bytes)`: a model past it is not drawn until a later
+  frame has room.
+- `WebConfig::release_meshes = true` (`?release_meshes=1`) drops the page's copy of a model the
+  GPU holds. A shadow or an `inspect_model` that starts later goes without for a moment, while
+  the file is read again.
+- After a refusal the picture stays small. A host of its own that leaves a big level calls
+  `WebHost::retry_full_size()`.
+- `WebConfig::keep_bundles = true` keeps each group's file in memory, for a page that must load a
+  level again without a network.
+- `__trino.info.vram` (the `TRINO_VRAM` line) says what is held, by kind, and the peak;
+  `mesh_burst` is the longest frame of first draws.
+
 **What a phone needs**, all in the starter page:
 
 - **Sideways.** `screen.orientation.lock("landscape")` works only in fullscreen, and not

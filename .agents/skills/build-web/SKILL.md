@@ -121,6 +121,21 @@ says what was picked; WebGPU reports `gpu=unknown` (browsers hide the adapter's 
   `touchscreen.tap` sends nothing there, on any page: the finger in a frame is skipped
   and the log says so; CI's own Firefox checks it.
 
+## Memory (issue #287, ADR 0091)
+
+- `renderer/memory.rs` holds the policy (`KEEP` on the PC, `SAVE` on the Web) and the count
+  (`video_memory`); `platform-web/src/memory.rs` the browser-free half of what a refusal or a lost
+  context leads to (`Ladder`, `Guard`), which host tests run; `runtime.rs` asks and acts.
+- See it: `__trino.info.vram`, the console's `TRINO_VRAM` line. `tools/web-test/memory.mjs <url>
+  [webgl2|webgpu] [chromium|firefox]` runs the check alone against a served build: it wraps the
+  browser's calls, counts every texture and buffer, and refuses past a limit.
+- A new pass with targets of its own joins `pass_bytes` and `free_targets` (memory.rs), or the count
+  is short and a shrink leaves it whole. The check compares the engine's count with the outside one.
+- A new reader of a mesh's vertices on the CPU calls `kept.read(id)` first: with `release_meshes`
+  the vertices may be gone, and a slice of nothing draws nothing without a word.
+- Local WebGPU loses its device by itself without the SwiftShader arguments of `run.mjs`.
+- `run.mjs`' ceiling (`GPU_CEILING`) is castle64's peak at 1280x720, High: raise it on purpose.
+
 ## Traces (issue #62)
 
 Every browser run's `trace` self-test step prints `TRINO_TRACE:selftest …` on the console;

@@ -1033,6 +1033,20 @@ since #122.
   still a hard cut: art needs a transparent texel, in its own color, inside the region. Tests:
   `crates/platform-pc/tests/sprite_filter.rs`, the `draw 2d` step (a turned card with each filter,
   probed on a read back in the browsers, golden `tests/golden/web/draw_2d.png`).
+- **The memory a page holds (2026-12-26, ADR 0091, issue #287):** the Web's renderer runs
+  `MemoryPolicy::SAVE` (the PC's `KEEP` is the old behavior). Pictures are the same.
+  - The host asks the GPU after new targets and after each group whether it had room. Refused:
+    everything a size makes goes, then smaller targets (`platform-web/src/memory.rs::Ladder`); with
+    none left `trino-loading` says `failed`, `cause: "memory"`. A lost WebGL2 context comes back
+    with a new renderer, else `cause: "context-lost"`.
+  - A mesh goes up with its first draw, in that frame. `trino_core::preload_model(r, model)`, or
+    `WebConfig::mesh_upload_budget` (a mesh past it is not drawn yet), for a view full of new ones.
+  - `WebConfig::release_meshes` (off): the CPU's copy of a mesh the GPU holds goes; a late reader
+    (a shadow, `inspect_model`) waits for a second read of the file.
+  - A group's bundle goes once the group is up (`WebConfig::keep_bundles` keeps it: a loop that loads
+    a group twice inside one browser task needs it, no request is answered there). The water's depth copy and render targets go after
+    600 frames without use.
+  - `PcRenderer::video_memory`, `TRINO_VRAM`, `__trino.info.vram`; `tools/web-test/memory.mjs`.
 - **Render targets (2026-11-24, ADR 0046, Bongo-Kart #184):** a small scene drawn into a
   texture that a sprite or a model then samples (mirrors, monitors, stadium screens).
   - **API:** `RenderTarget::new("targets/mirror", w, h)` names it, and its `sprite` handle
@@ -3594,3 +3608,9 @@ cargo test --workspace
   Draw several, the one with the field off first and last, then under the post stack.
 - A `Renderer` that wraps another must forward every defaulted method: a missing
   `set_scissor`/`scissor`/`draw_text_fx` draws unclipped plain text with no error.
+- **WebGL2 refuses an allocation in silence** (ADR 0091): only `getError` tells, and wgpu never asks. A
+  browser frees a deleted texture between two of its tasks, so release, wait some animation frames,
+  then make the smaller one; and nothing may draw in between (the quality bench once did, and panicked).
+- **A test plate must be seen** (#287): a sheet wound the other way, or water with no texture, draws
+  nothing, and "both pictures are equal" passes. Assert that the picture changes without it.
+- **JSON has no `Infinity`**: an init script's `{ limit: Infinity }` arrives as `null`, which is 0.

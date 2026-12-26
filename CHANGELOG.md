@@ -69,9 +69,21 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   give a pad's state only, so there it is still lost). Longer clicks read as before.
 - **A shadow caster with vertices and no triangle no longer panics** under a lamp marked with
   `set_light_shadows` (PC and Web): it casts nothing.
+- **On the Web a model's vertices go to the GPU with its first draw**, not as it loads
+  ([ADR 0091](docs/adr/0091-web-memory.md), GitHub #287): what a level loads and does not show takes no
+  video memory. Pictures don't change; a frame that shows many new models takes longer. A game with a
+  loading screen can call `trino_core::preload_model(r, model)` behind it.
+- **On the Web a group's bundle leaves memory once the group is up**, and a lost WebGL2 context comes
+  back: both read the file again through the browser's cache when they need it. A group loaded again
+  therefore takes some frames, and a page that drives several frames inside one browser task never
+  sees it ready; `WebConfig::keep_bundles = true` keeps the old way.
 
 ### New
 
+- **A page on a GPU without room draws smaller, or says so** (GitHub #287): `trino-loading` `failed` has
+  a `cause` (`"memory"`, `"context-lost"`) for the page to translate; the starter page does, and a
+  project's own page made before can copy it. `WebConfig::{mesh_upload_budget, release_meshes, keep_bundles}`,
+  `PcRenderer::{video_memory, video_memory_peak}` and `__trino.info.vram`.
 - **A stereo stinger without the engine's duck, and the music's width** (PC and Web, ADR 0074 §8,
   GitHub #297). `Audio::play_music_voice(music, &params, looped)` plays a `[music.*]` asset as a voice:
   a volume, the bus, the hold and the rest of the voice calls, and no duck. `play_stinger` is

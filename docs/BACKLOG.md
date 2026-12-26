@@ -377,6 +377,21 @@ cost on a phone, the twins in `Renderer::precompile`.
 
 ---
 
+## Done — the memory a page holds (2026-12-26, branch `feat/web-memory`, GitHub #287, ADR 0091)
+
+| Item | Evidence |
+|---|---|
+| A refused allocation: smaller targets, or a message with a cause; a lost context comes back | `tools/web-test/memory.mjs` in Chromium (WebGL2, WebGPU) and Firefox, which refuses past a limit |
+| A mesh goes up with its first draw; a preload and a budget per frame | `platform-pc/tests/memory_policy.rs`, the same pictures as before |
+| The CPU's copy of a mesh the GPU holds can go (`WebConfig::release_meshes`) | the same file, and the browser check |
+| A bundle goes once its group is up; unused targets are not made, or go | `platform-web/src/bundles.rs`, `memory_policy.rs` |
+| The peak in `TRINO_VRAM`, with a ceiling | `run.mjs`' `GPU_CEILING` |
+
+Not done: 16-bit indices and a smaller vertex for static meshes (168 bytes a triangle), the memory check
+in WebKit.
+
+---
+
 ## Done — textures a game writes while it runs (2026-12-25, branch `feat/runtime-textures`, GitHub #222 item 1, ADR 0086)
 
 | Item | Evidence |

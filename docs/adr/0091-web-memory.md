@@ -23,7 +23,8 @@ The host asks once after it made targets, and once after each group's assets wen
 frame that allocated nothing. After a refusal it lets go of every target, waits some animation frames
 (a browser frees a GL object between two of its tasks, not inside one), and makes smaller ones, down a
 fixed ladder (`platform-web/src/memory.rs::Ladder`): the 3D's own targets first, then the canvas; the
-shadow maps shrink with either. The refused meshes and frame buffers are made again.
+shadow maps shrink with either. The refused meshes and frame buffers are made again; the triangles
+of the sun's still casters (ADR 0025 §14) are not, until another renderer takes over.
 
 With no step left, the page gets `trino-loading` `failed` with `cause: "memory"`, a word it translates.
 

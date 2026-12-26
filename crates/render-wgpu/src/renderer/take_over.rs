@@ -359,6 +359,8 @@ impl PcRenderer {
             stale: _,
             // The old device's.
             errors: _,
+            // (The new GPU memory may have the room.)
+            refused: _,
             mesh_budget,
             mesh_burst,
             peak,

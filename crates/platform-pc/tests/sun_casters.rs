@@ -623,10 +623,10 @@ fn what_is_kept_is_counted_and_let_go() {
     assert!(r.read_offscreen() == was);
 }
 
-/// Buffers the GPU may have refused, and a renderer that goes on for one
-/// whose device was lost: what was kept is made again, the picture the same.
+/// Targets made again, a model in another's place, and a renderer that goes
+/// on for one whose device was lost: the picture is the same.
 #[test]
-fn lost_buffers_and_a_new_renderer_start_over() {
+fn other_targets_and_a_new_renderer_start_over() {
     let _gpu = gpu();
     let (Some(mut r), Some(mut next)) = (renderer(16 << 20), renderer(16 << 20)) else {
         return;
@@ -635,10 +635,6 @@ fn lost_buffers_and_a_new_renderer_start_over() {
         let w = World { bias, ..WORLD };
         settle(&mut r, &w);
         let want = frame(&mut r, &w).0;
-        r.forget_gpu_meshes();
-        let (img, sent) = frame(&mut r, &w);
-        assert!(img == want && sent > 0, "forgotten, bias {bias}");
-        settle(&mut r, &w);
         r.release_targets();
         r.rebuild_targets();
         assert!(frame(&mut r, &w).0 == want, "other targets, bias {bias}");
@@ -659,4 +655,41 @@ fn lost_buffers_and_a_new_renderer_start_over() {
     assert!(img == want && sent > 3 * CUT_VERT, "taken over");
     settle(&mut next, &w);
     assert!(frame(&mut next, &w).0 == want);
+}
+
+/// The GPU refused an allocation: what is kept may be what had no room, so it
+/// goes and stays away, whatever the smaller targets leave free. Else it
+/// would be refused again and again, down to the smallest picture. Only
+/// another renderer keeps casters again.
+#[test]
+fn a_refusal_ends_the_keeping_until_another_renderer() {
+    let _gpu = gpu();
+    let (Some(mut r), Some(mut next)) = (renderer(16 << 20), renderer(16 << 20)) else {
+        return;
+    };
+    let w = World { bias: 1.5, ..WORLD };
+    let moved = frame(&mut r, &w).1;
+    settle(&mut r, &w);
+    let (want, still) = frame(&mut r, &w);
+    assert!(still < moved, "{still} of {moved}: they are kept");
+    // What the Web's host does.
+    r.set_memory_fit(1.0, 1.0);
+    r.forget_gpu_meshes();
+    r.release_targets();
+    r.rebuild_targets();
+    let mut held = 0;
+    for n in 0..100 {
+        let (img, sent) = frame(&mut r, &w);
+        assert!(img == want && sent == moved, "frame {n}: {sent} of {moved}");
+        // (The first frame makes the frame's own buffers again.)
+        let now = r.allocations();
+        assert!(n == 0 || now == held, "frame {n}: the host would ask again");
+        held = now;
+    }
+    next.take_over(r);
+    load(&mut next);
+    assert_eq!(frame(&mut next, &w).1, moved);
+    settle(&mut next, &w);
+    let (img, sent) = frame(&mut next, &w);
+    assert!(img == want && sent == still, "{sent}, not {still}");
 }

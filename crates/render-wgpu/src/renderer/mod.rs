@@ -7153,7 +7153,7 @@ impl PcRenderer {
         let mut sun = std::mem::take(&mut self.sun_casters);
         let mut world = std::mem::take(&mut self.map_world);
         let mut state = Vec::new();
-        let limit = self.memory.policy.shadow_casters;
+        let limit = self.memory.shadow_casters();
         let held = sun.bytes();
         sun.begin();
         let mut joints = [Mat34::IDENTITY; trino_core::POSE_JOINTS];

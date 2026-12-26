@@ -43,7 +43,8 @@ pub struct MemoryPolicy {
     pub release_meshes: Option<u32>,
     /// The most bytes the triangles of still casters may take on the GPU for
     /// the sun's shadow map, once for all of them (ADR 0025 §14). A caster
-    /// past it is sent again every frame, as one that moves is.
+    /// past it is sent again every frame, as one that moves is; so is every one
+    /// once the GPU refused something ([`PcRenderer::forget_gpu_meshes`]).
     pub shadow_casters: u64,
 }
 
@@ -108,6 +109,9 @@ pub(super) struct Memory {
     /// The targets are gone or refused: make them again at any size.
     pub stale: bool,
     pub errors: Arc<Errors>,
+    /// This GPU refused something: nothing is kept only to be sent less often,
+    /// or it would come back and be refused again.
+    pub refused: bool,
     /// Bytes of mesh a frame's draws may send up before the others wait.
     pub mesh_budget: Option<u32>,
     /// The frame that sent the most: bytes, meshes, microseconds.
@@ -192,6 +196,7 @@ impl Memory {
             maps: 1.0,
             stale: false,
             errors: Arc::default(),
+            refused: false,
             mesh_budget: None,
             mesh_burst: (0, 0, 0),
             peak: VideoMemory::default(),
@@ -202,6 +207,15 @@ impl Memory {
 }
 
 impl Memory {
+    /// The most bytes of still casters to keep.
+    pub fn shadow_casters(&self) -> u64 {
+        if self.refused {
+            0
+        } else {
+            self.policy.shadow_casters
+        }
+    }
+
     /// Whether a mesh of `bytes` may go up for a draw of this frame; else the
     /// draw waits, and is counted. The first of a frame always may, whatever
     /// its size.
@@ -672,8 +686,10 @@ impl PcRenderer {
     }
 
     /// Any mesh or frame buffer may be the refused one: each goes up again
-    /// when it is next drawn.
+    /// when it is next drawn. The triangles of the sun's still casters don't
+    /// come back while this renderer lives: they are sent each frame.
     pub fn forget_gpu_meshes(&mut self) {
+        self.memory.refused = true;
         self.forget_frame_buffers();
         self.memory.kept.up.clear();
         if let Some(g) = &mut self.gpu {

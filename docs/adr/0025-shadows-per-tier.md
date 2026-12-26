@@ -387,8 +387,9 @@ moved or not. A bias (§13) added a normal per vertex and a test per triangle.
 - **Memory.** 36 bytes a solid triangle, 72 a cut one: what the frame's buffer held, once for every caster
   that rests. `MemoryPolicy::shadow_casters` bounds it (64 MB; 16 MB under `SAVE`, the Web); a caster past it
   is sent each frame and asks for room again after 32 to 63 frames, not all in the same one. The frame's buffer shrinks after 64 frames four times too big. Both are in `VideoMemory::buffers` and
-  `allocations`, so the Web asks the GPU whether it had room, and a refusal (`forget_gpu_meshes`) or a
-  renderer that takes over starts them again.
+  `allocations`, so the Web asks the GPU whether it had room. After a refusal (`forget_gpu_meshes`) nothing is
+  kept any more: it would come back 8 frames later and, if it was what had no room, take the page down one step
+  of its ladder after another (ADR 0091 §1). A renderer that takes over keeps casters again.
 - **Draws.** Neighbors in a buffer join: a level kept in one go is a draw per block. One whose casters leave and
   enter the box splits into more (`PcFrameTimes::caster_draws`; `caster_bytes` is what was sent).
 - **Always sent:** dynamic meshes (`draw_mesh`: the game writes them each frame), and a caster whose holes scroll.

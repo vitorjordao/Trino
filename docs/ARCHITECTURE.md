@@ -350,6 +350,12 @@ a depth map (six faces a point light, one a narrow spot, `renderer/lamp_map.rs`)
 term, read as `trino_core::lamp_shadow::LampMap` says. A face is drawn again only when a caster it
 sees, or the lamp, changed ([ADR 0084](adr/0084-shadows-of-marked-lamps.md)).
 
+In the place of the three colors a light may mirror a `SkyTable` (`trino_core::sky_table`): what each
+roughness gathers around each height, baked once on the CPU, eight a frame in one small texture
+(`renderer/sky.rs`), read once per pixel. `LinearLight::cone` picks the curve a spot fades by, and
+`Renderer::set_translucent_shadows` lets translucent draws take the shadows opaque ones do
+([ADR 0089](adr/0089-reflected-sky-table.md)).
+
 ### Linear blending (issue #238)
 
 `Renderer::set_linear_blend` (cleared at `begin_frame`, a no-op by default) puts the translucent
@@ -360,16 +366,17 @@ through a copy of it where no such view exists (WebGL2). The pipelines are twins
 ones whose fragments decode their color (`renderer/blend.rs`). There, opaque pixels, the clear
 and the MSAA resolve stay encoded. Under the post stack, asking for `scene` instead makes the
 whole float scene
-hold linear light from its clear to the composite: one pass of twins, no copy, and the shadow
-map, occlusion and atmosphere read the scene and write their sum into a second target
-(`SceneTargets::turn`). `trino_core::lit::{over, add}` are the reference. Details in [ADR 0068](adr/0068-linear-blending.md).
+hold linear light from its clear to the composite: one pass of twins, no copy. The occlusion
+multiplies it where it lies; the shadow map and the atmosphere read the scene and write their sum
+into a second target (`SceneTargets::turn`). `trino_core::lit::{over, add}` are the reference. Details in [ADR 0068](adr/0068-linear-blending.md).
 
 ### Post-processing per tier (issue #64)
 
 `Renderer::set_post` (cleared at `begin_frame`, a no-op by default) asks for exposure, a
 tonemap (none, Reinhard, ACES, AgX, Khronos PBR Neutral), bloom, a grading LUT, vignette and grain. On the
 `PostTier::Full` tier (the PC's native profile, the Web) the 3D up to the frame's last 3D
-draw goes into an `Rgba16Float` scene target with an HDR twin of every scene pipeline;
+draw goes into an `Rgba16Float` scene target (`Rg11b10Ufloat` by choice, `PostSettings::precision`,
+[ADR 0090](adr/0090-cost-of-a-linear-frame.md)) with an HDR twin of every scene pipeline;
 bloom (a dual-filter chain) and one composite write the picture the HUD draws on. On the
 `Baked` tier (N64, 3DS, the PC's console profiles) nothing runs at frame time: the bake
 grades the colors of the assets that name a LUT (`grading`) and a scene's environment

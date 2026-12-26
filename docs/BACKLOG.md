@@ -211,9 +211,9 @@ shipping a 3D game first**, then by cost:
     (ADR 0010 §4): the throne room's star went from 0.14 ms to 1.3 ms. Add one or two
     point lights to `rsp_trino.S` (per-vertex distance, `vrsq`, falloff), behind the
     oracle and a CPU-vs-RSP pixel check, then drop `RspReject::LocalLight` for them.
-14. **Lights in scenes and the editor** (S–M). A `light` component (point/spot, color,
-    radius) in scene files, codegen and TSCN, gizmos and a preview in the Scene view
-    (the showcase's lamp posts would light up).
+14. **Lights in scenes: what is left** (S). Done in ADR 0088: the `light` component, the choice,
+    the editor and the budget. Left: `unity import` mapping the export's lights, and the
+    showcase's lamp posts carrying one.
 15. **Grow the 3DS GPU path** (M, ADR 0012). Textured meshes (alpha-tested first, then
     the blended ones in painter order), fog in `tnl3d.v.pica`, rigid skeletons (joint
     matrices as uniforms), local lights per vertex in the shader. Then measure on a
@@ -392,6 +392,21 @@ in WebKit.
 
 ---
 
+## Done — lights in scenes (2026-12-26, branch `feat/scene-lights`, GitHub #176, ADR 0088)
+
+| Item | Evidence |
+|---|---|
+| `light` on an entity (scene v10, prefab v8), TSCN v16 only for a scene with one, `LIGHTS` in exported code | `scene/tests/scene_lights.rs`; `no_props_golden.rs` and `tscn_ladder.rs`: every other scene keeps its bytes |
+| `LightPicker`: 8, 4 or 2 of twenty, no flicker along a camera's path, faded handovers, a despawned lamp dark at once | `core/tests/scene_lights.rs` |
+| Pictures on the PC, the Web and both console profiles; the spot's shadow; the exported code draws the file's picture | `xtask/tests/scene_lights.rs`, goldens `scene_lights_*`, the browsers' `scene_lights` |
+| Budget per platform | the same file |
+| Menu, Inspector, gizmo, undo | `editor/src/ui_tests.rs` |
+
+Not done: Unity's lights in `unity import`, a layer mask (the engine has no light layers), a spot's
+shadow measured on an integrated GPU.
+
+---
+
 ## Done — typed tuning tables (2026-12-25, branch `feat/tuning-tables`, GitHub #184, ADR 0087)
 
 | Item | Evidence |
@@ -403,8 +418,6 @@ in WebKit.
 
 Not done: ranges, enums, lists of any length, asset handles as a type, live reload in the browser, an
 editor panel.
-
----
 
 ## Done — textures a game writes while it runs (2026-12-25, branch `feat/runtime-textures`, GitHub #222 item 1, ADR 0086)
 
@@ -488,7 +501,7 @@ Not done: a filter in UI screens and scene sprites, the N64 and the 3DS.
 | No mark: the old frame byte for byte, nothing drawn | the same file |
 | Browsers | the `lamp shadow` frames of `apps/web`, read back and held to the core |
 
-Not done: scenes and the Inspector (no light component yet, #176 item 1), more than two lamps,
+Not done here: scenes and the Inspector (since done, ADR 0088); more than two lamps,
 render targets.
 
 ## Done — a measured rim, and a metal's own highlights (2026-12-25, branch `feat/linear-grazing`, GitHub #247, ADR 0083)

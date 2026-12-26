@@ -915,6 +915,8 @@ fn the_effects_over_a_linear_scene_keep_their_picture() {
                 let (few, by) = match (scale == 1.0, *name) {
                     // Its taps fall between the texels of an edge.
                     (true, "speed blur") => (3000, 5),
+                    // Multiplied in light, exact at one value alone.
+                    (true, "occlusion") => (64, 2),
                     // And a few of the bloom's.
                     (true, _) => (8, 2),
                     (false, _) => (9000, 32),
@@ -1453,7 +1455,7 @@ fn the_second_scene_color_is_given_back() {
     };
     let draw = |r: &mut PcRenderer| {
         r.set_post(Some(&PostSettings::DEFAULT));
-        r.set_ambient_occlusion(Some(&AmbientOcclusion::DEFAULT));
+        r.set_atmosphere(Some(&Atmosphere::DUSK));
         r.set_camera(&camera(H as f32));
         r.draw_model_matrix(BLOCK, &at(0.0, 0.0, 0.0), Material::VertexLit, &UNLIT);
     };
@@ -1794,8 +1796,64 @@ fn the_occlusion_mask_is_the_same_picture() {
     }
 }
 
+/// Over a linear scene the occlusion multiplies the light where it lies: no
+/// second scene color is made, and each pixel is near the *encoded* product
+/// of its color and the mask's grey, from dark colors to white and at the
+/// strongest intensity.
+#[test]
+fn the_occlusion_darkens_a_linear_scene_in_place() {
+    let _g = gpu();
+    let Some(mut f) = fixture("in-place") else {
+        return;
+    };
+    let strong = AmbientOcclusion {
+        intensity: 2.0,
+        ..AmbientOcclusion::DEFAULT
+    };
+    let draw = |grey: u8, ao: bool| {
+        move |r: &mut PcRenderer| {
+            r.set_post(Some(&PostSettings::DEFAULT));
+            r.set_ambient_occlusion(ao.then_some(&strong));
+            corner_in(r, Color::rgb(grey, grey, grey));
+        }
+    };
+    for msaa in [false, true] {
+        set_way(&mut f.r, Way { msaa, ..PLAIN });
+        f.r.set_ao_view(AoView::Mask);
+        let mask = frame(&mut f, Some(SCENE), draw(255, true));
+        assert_eq!(f.r.scene_memory().second, 0, "msaa {msaa}: the mask");
+        f.r.set_ao_view(AoView::Game);
+        let darkest = mask.as_chunks::<4>().0.iter().map(|p| p[0]).min();
+        assert!(darkest < Some(100), "a strong occlusion: {darkest:?}");
+        let mut brightest = 0;
+        for grey in [0, 12, 26, 51, 90, 128, 200, 255] {
+            let bare = frame(&mut f, Some(SCENE), draw(grey, false));
+            let got = frame(&mut f, Some(SCENE), draw(grey, true));
+            assert_eq!(f.r.scene_memory().second, 0, "msaa {msaa}: no second color");
+            let (mut dark, mut worst) = (0, 0.0f32);
+            for ((bare, got), ao) in bare.iter().zip(&got).zip(&mask) {
+                let want = *bare as f32 * (*ao as f32 / 255.0);
+                worst = worst.max((want - *got as f32).abs());
+                dark += (*bare > got.saturating_add(4)) as u32;
+                brightest = brightest.max(*bare);
+            }
+            println!("msaa {msaa}, {grey}: {dark} darkened, worst {worst}");
+            assert!(grey < 20 || dark > 300, "{grey}: it shows ({dark})");
+            // (4 of the sum's, and the rounding of the two pictures.)
+            assert!(worst <= 5.0, "msaa {msaa}, {grey}: {worst}");
+        }
+        assert!(brightest > 200, "up to a bright color: {brightest}");
+    }
+}
+
 /// A block standing on a floor: a corner for the occlusion.
 fn corner(r: &mut PcRenderer) {
+    corner_in(r, UNLIT.tint);
+}
+
+/// [`corner`] in one tint.
+fn corner_in(r: &mut PcRenderer, tint: Color) {
+    let look = ModelParams { tint, ..UNLIT };
     r.set_camera(&Camera3 {
         eye: Vec3::new(0.0, 2.2, -5.0),
         target: Vec3::new(0.0, 0.6, 0.0),
@@ -1806,13 +1864,13 @@ fn corner(r: &mut PcRenderer) {
         Vec3::new(8.0, 8.0, 8.0),
         Vec3::ZERO,
     );
-    r.draw_model_matrix(BLOCK, &flat, Material::VertexLit, &UNLIT);
+    r.draw_model_matrix(BLOCK, &flat, Material::VertexLit, &look);
     let wall = Mat34::from_rotation_scale_translation(
         Vec3::ZERO,
         Vec3::new(4.0, 2.0, 1.0),
         Vec3::new(0.0, 1.0, 1.0),
     );
-    r.draw_model_matrix(BLOCK, &wall, Material::VertexLit, &UNLIT);
+    r.draw_model_matrix(BLOCK, &wall, Material::VertexLit, &look);
 }
 
 /// An adapter without float targets (some WebGL2 browsers) keeps the post

@@ -172,19 +172,16 @@ pub(super) struct AtmosPass {
     /// The depth's kind ([`wgsl`]), and the composite over a scene of
     /// linear light, built with the first one.
     kind: (bool, bool),
+    /// The scene color it writes.
+    format: wgpu::TextureFormat,
     over: Option<super::blend::Over>,
 }
 
 impl AtmosPass {
-    /// Its shaft targets' video memory, and their end (made again by the
-    /// next frame with shafts).
+    /// Its shaft targets' video memory.
     pub(super) fn bytes(&self) -> u64 {
         let of = super::memory::view_bytes;
         self.targets.as_ref().map_or(0, |t| of(&t.a) + of(&t.b))
-    }
-
-    pub(super) fn release(&mut self) {
-        self.targets = None;
     }
 }
 
@@ -195,6 +192,11 @@ pub(super) struct AtmosWork {
 }
 
 impl AtmosPass {
+    /// Let go of the shafts' targets, which the next frame makes again.
+    pub(super) fn release(&mut self) {
+        self.targets = None;
+    }
+
     /// `color_format`: the scene color it blends over; `multisampled`: the
     /// depth it reads is the MSAA depth target (each pixel's first
     /// sample); `hdr`: the adapter renders half floats (the shafts' format).
@@ -349,6 +351,7 @@ impl AtmosPass {
             targets: None,
             kind,
             over: None,
+            format: color_format,
         }
     }
 
@@ -499,7 +502,13 @@ impl AtmosPass {
                 let source = over_wgsl(self.kind.0, self.kind.1);
                 let label = "trino-atmosphere (linear scene)";
                 let shader = super::blend::module(device, label, source);
-                super::blend::Over::new(device, &shader, "fs_over_composite", &self.bgl)
+                super::blend::Over::new(
+                    device,
+                    &shader,
+                    "fs_over_composite",
+                    &self.bgl,
+                    self.format,
+                )
             });
             over.encode(device, encoder, &composite_bg, (from, color), params.size);
         } else {

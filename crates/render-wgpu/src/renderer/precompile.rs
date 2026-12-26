@@ -63,6 +63,30 @@ pub(crate) enum JobKind {
     LampMap,
 }
 
+impl JobKind {
+    /// Its pipelines draw into the float scene, so they are for one of its
+    /// formats ([`Inputs::float`]).
+    pub fn over_float(self) -> bool {
+        match self {
+            JobKind::Hdr(_) | JobKind::HdrGpu(_) | JobKind::Post => true,
+            JobKind::Atmosphere(hdr, _) => hdr,
+            JobKind::Linear(v) => v.hdr,
+            _ => false,
+        }
+    }
+}
+
+/// A request behind the one that runs.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Asked {
+    pub request: trino_core::PrecompileRequest,
+    /// The float scene's format it names; `None`: the frames' when its turn
+    /// comes.
+    pub float: Option<wgpu::TextureFormat>,
+    /// Its second turn, for what builds on the first one's passes.
+    pub again: bool,
+}
+
 /// What a job built.
 pub(crate) enum Built {
     MsScene(Box<[wgpu::RenderPipeline; super::SCENE_PIPES]>),
@@ -111,6 +135,8 @@ pub(crate) struct Inputs {
     pub water_bgl: wgpu::BindGroupLayout,
     /// The adapter renders `Rgba16Float` (the post stack's chain format).
     pub hdr: bool,
+    /// The float scene's format these jobs build for.
+    pub float: wgpu::TextureFormat,
     /// The linear-light tier's layouts, where the request asks for it.
     pub linear: Option<linear::LinearSource>,
 }
@@ -148,11 +174,7 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
             ms,
             Box::new(atmosphere::AtmosPass::new(
                 d,
-                if hdr {
-                    post::HDR_FORMAT
-                } else {
-                    OFFSCREEN_FORMAT
-                },
+                if hdr { i.float } else { OFFSCREEN_FORMAT },
                 ms,
                 i.webgl2 && !ms,
                 i.hdr,
@@ -173,6 +195,7 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
                 (&i.water_groups, &i.water_bgl),
                 ms,
                 i.webgl2,
+                i.float,
             )),
         ),
         JobKind::HdrGpu(ms) => {
@@ -181,9 +204,9 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
                 .as_ref()
                 .expect("planned only with the GPU T&L path built");
             let samples = if ms { MSAA_SAMPLES } else { 1 };
-            Built::HdrGpu(ms, gpu_tnl::pipelines(d, src, samples, post::HDR_FORMAT))
+            Built::HdrGpu(ms, gpu_tnl::pipelines(d, src, samples, i.float))
         }
-        JobKind::Post => Built::Post(Box::new(post::PostPass::new(d, i.hdr))),
+        JobKind::Post => Built::Post(Box::new(post::PostPass::new(d, i.hdr.then_some(i.float)))),
         JobKind::Stereo(view) => {
             Built::Stereo(view, stereo::build_pipeline(d, &i.stereo_layout, view))
         }
@@ -209,7 +232,10 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
         JobKind::Linear(v) => {
             let src = (i.linear.as_ref()).expect("planned only with the linear tier asked for");
             let shaders = src.shaders(d, v.terms, v.lamps);
-            Built::Linear(v, Box::new(src.build(d, &shaders, v.format(), v.samples())))
+            Built::Linear(
+                v,
+                Box::new(src.build(d, &shaders, v.format(i.float), v.samples())),
+            )
         }
         JobKind::LampMap => Built::LampMap(Box::new(lamp_map::LampPass::new(d, &i.tnl_groups[1]))),
     }
@@ -245,10 +271,12 @@ struct Queue {
     running: Vec<JobKind>,
 }
 
-/// The state of the last request.
+/// The jobs of the requests since it was last idle, one request at a time.
 #[derive(Default)]
 pub(crate) struct Warmup {
     queue: Arc<Mutex<Queue>>,
+    /// The request's jobs, done or not.
+    jobs: Vec<JobKind>,
     inputs: Option<Arc<Inputs>>,
     #[cfg(not(target_arch = "wasm32"))]
     rx: Option<std::sync::mpsc::Receiver<(JobKind, Built)>>,
@@ -257,7 +285,10 @@ pub(crate) struct Warmup {
     total: u32,
     done: u32,
     threads: u32,
-    started: Option<Instant>,
+    /// When the first of these requests started; `running`: the time since
+    /// still counts.
+    began: Option<Instant>,
+    running: bool,
     elapsed_us: u32,
 }
 
@@ -271,13 +302,19 @@ impl Warmup {
         lock(&self.queue).running.len() as u32
     }
 
+    /// The request still going asked for `kind`: installed, or a
+    /// [`wait_for`](Self::wait_for) away.
+    pub fn asked(&self, kind: JobKind) -> bool {
+        !self.is_idle() && self.jobs.contains(&kind)
+    }
+
     /// Nothing queued or running.
     pub fn is_idle(&self) -> bool {
         self.done >= self.total
     }
 
     pub fn status(&self) -> trino_core::PrecompileStatus {
-        let elapsed_us = match (self.started, self.is_idle()) {
+        let elapsed_us = match (self.began, self.is_idle()) {
             (Some(t), false) => t.elapsed().as_micros().min(u32::MAX as u128) as u32,
             _ => self.elapsed_us,
         };
@@ -290,27 +327,28 @@ impl Warmup {
     }
 
     /// Start `jobs` on up to `threads` workers (the Web runs them in
-    /// [`poll`](Self::poll), one per call). The previous request must be
-    /// finished ([`finish`](Self::finish)).
+    /// [`poll`](Self::poll), one per call). The jobs before must be over;
+    /// these count behind them.
     // One thread on the Web, whose wgpu handles are not `Send`.
     #[cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
     pub fn start(&mut self, jobs: Vec<JobKind>, inputs: Inputs, threads: u32) {
         debug_assert!(self.is_idle(), "finish the last request first");
-        self.total = jobs.len() as u32;
-        self.done = 0;
-        self.started = Some(Instant::now());
-        self.elapsed_us = 0;
+        let count = jobs.len() as u32;
+        self.total += count;
+        self.began.get_or_insert_with(Instant::now);
+        self.running = true;
         let inputs = Arc::new(inputs);
+        self.jobs.clone_from(&jobs);
         lock(&self.queue).pending = jobs.into();
         self.inputs = Some(inputs.clone());
         #[cfg(target_arch = "wasm32")]
         {
             let _ = threads;
-            self.threads = (self.total > 0) as u32;
+            self.threads = (count > 0) as u32;
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let n = threads.max(1).min(self.total);
+            let n = threads.max(1).min(count);
             self.threads = n;
             let (tx, rx) = std::sync::mpsc::channel();
             self.rx = Some(rx);
@@ -323,6 +361,23 @@ impl Warmup {
                         .expect("spawn a precompile worker")
                 })
                 .collect();
+        }
+        self.settle();
+    }
+
+    /// Frames and requests moved to the float format `float`: the queued
+    /// jobs for another are not built. (One a worker holds is.)
+    pub fn abandon(&mut self, float: wgpu::TextureFormat) {
+        if self.inputs.as_ref().is_none_or(|i| i.float == float) {
+            return;
+        }
+        {
+            let mut q = lock(&self.queue);
+            let before = q.pending.len();
+            q.pending.retain(|k| !k.over_float());
+            // (`asked`: one a worker holds ends in the parked passes.)
+            self.jobs.retain(|k| !k.over_float());
+            self.total -= (before - q.pending.len()) as u32;
         }
         self.settle();
     }
@@ -393,8 +448,8 @@ impl Warmup {
         out
     }
 
-    /// Run every remaining job to the end (blocking requests, a new
-    /// request, drop) and return the results.
+    /// Run every remaining job to the end (blocking requests, drop) and
+    /// return the results.
     pub fn finish(&mut self) -> Vec<Built> {
         let mut out = Vec::new();
         #[cfg(target_arch = "wasm32")]
@@ -430,7 +485,7 @@ impl Warmup {
         if !self.is_idle() {
             return;
         }
-        if let Some(t) = self.started.take() {
+        if let (Some(t), true) = (self.began, std::mem::take(&mut self.running)) {
             self.elapsed_us = t.elapsed().as_micros().min(u32::MAX as u128) as u32;
         }
         self.inputs = None;

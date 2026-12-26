@@ -93,6 +93,13 @@ pub struct WebConfig {
     /// default: they go once the group is up, and come again from the
     /// browser's cache or the server.
     pub keep_bundles: bool,
+    /// The pipelines the page builds ahead, one pass a frame from the first
+    /// one: `EVERYTHING` by default, the post stack's for a 64-bit scene. A
+    /// game under `PostSettings::precision: Bits32` says so here
+    /// (`EVERYTHING.with_precision(ScenePrecision::Bits32)`), or its first
+    /// frames build theirs at once; its linear tier too (`with_linear`).
+    /// `None`: only what the game asks for (`Renderer::precompile`).
+    pub precompile: Option<trino_core::PrecompileRequest>,
 }
 
 impl WebConfig {
@@ -138,6 +145,7 @@ impl WebConfig {
             mesh_upload_budget: query.get("mesh_budget").and_then(|v| v.parse().ok()),
             release_meshes: query.get("release_meshes").is_some_and(|v| v != "0"),
             keep_bundles: false,
+            precompile: Some(trino_core::PrecompileRequest::EVERYTHING),
         }
     }
 }
@@ -364,7 +372,9 @@ impl WebHost {
         set_up(&mut renderer, &config);
         // The lazily built pipelines, one per frame from the first one
         // (issue #101: no threads here, a WebGL2 link stalls the page).
-        renderer.precompile(&trino_core::PrecompileRequest::EVERYTHING);
+        if let Some(request) = &config.precompile {
+            renderer.precompile(request);
+        }
         crate::js::trino_info("adapter", &renderer.adapter_info());
         crate::js::log(&format!(
             "TRINO_WEB: adapter=\"{}\" profile={:?} canvas={}x{} dpr={dpr} msaa={}",

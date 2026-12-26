@@ -132,7 +132,9 @@ pub fn stale(manifest: &Manifest, project: &Path) -> Result<Vec<Stale>, String> 
         match code {
             Ok(code) => {
                 let rust = project.join(&decl.rust);
-                if std::fs::read_to_string(&rust).ok().as_ref() != Some(&code) {
+                // A checkout on Windows may have given it `\r\n`.
+                let old = std::fs::read_to_string(&rust).map(|t| t.replace('\r', ""));
+                if old.ok().as_ref() != Some(&code) {
                     out.push(Stale {
                         name: name.clone(),
                         rust,

@@ -490,6 +490,26 @@ groups = ["level1"]              # default ["boot"]: loaded at boot, always resi
   (`trino_core::post::grade_mix` is the reference). Declare both as `[luts.*]`; the
   consoles keep their baked `grading`.
 
+## Tuning tables (issue #184, ADR 0087)
+
+The balance of a game goes in `assets/shared/tuning/<name>.tuning.ron` (its `types`, its `tables`, a
+`version`), never in new `const`s:
+
+```toml
+[tuning.enemies]
+file = "tuning/enemies.tuning.ron"
+rust = "game/src/enemies_tuning.rs"   # generated; include! it and commit it
+live = true                           # the PC follows the file (Live<T> in the game's state)
+```
+
+1. Edit the RON, raise `version` when the balance is a new one.
+2. `cargo xtask tuning check` (each problem as `file:line:column`), then `tuning export`.
+3. `cargo xtask tuning diff origin/main` → paste the table in the pull request.
+
+A compiler error that names a `.tuning.ron` line means the export is missing, not that the Rust is
+wrong. Never edit the generated file. A field renamed under a running game is refused
+(`TRINO_TUNING:`) until the game is built again.
+
 ## Verify
 
 1. `cargo xtask assets pc` (bakes what changed; `--full` bakes everything) (and `cargo xtask build n64|3ds` when toolchains exist) — format

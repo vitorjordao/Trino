@@ -25,9 +25,8 @@ fn tuning(project: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_xtask"))
         .arg("tuning")
         .args(args)
-        .arg("--project")
-        .arg(project)
-        .current_dir(root())
+        .current_dir(project)
+        .env_remove("TRINO_PROJECT")
         .output()
         .unwrap()
 }
@@ -52,7 +51,11 @@ fn put(root: &Path, rel: &str, text: &str) {
 /// A project in a folder of its repository, as a game in a bigger one is.
 fn project(repo: &Path) -> PathBuf {
     let p = repo.join("game");
-    put(&p, "trino.toml", "[project]\nname = \"shop\"\n");
+    put(
+        &p,
+        "trino.toml",
+        "[project]\nname = \"shop\"\ntitle = \"Shop\"\nplatforms = [\"pc\"]\n",
+    );
     put(
         &p,
         "assets/manifest.toml",
@@ -103,19 +106,31 @@ fn diff_prints_the_table_of_two_revisions() {
         .replace("price: 10", "price: 12")
         .replace("version: 1", "version: 2");
     put(&p, FILE, &new);
-    git(dir.path(), &["commit", "-q", "-a", "-m", "two"]);
+    // A table the first revision's manifest didn't have.
+    let manifest = std::fs::read_to_string(p.join("assets/manifest.toml")).unwrap();
+    let more = "[tuning.odds]\nfile = \"tuning/odds.tuning.ron\"\nrust = \"src/odds.rs\"\n";
+    put(&p, "assets/manifest.toml", &format!("{manifest}\n{more}"));
+    put(
+        &p,
+        "assets/shared/tuning/odds.tuning.ron",
+        "(version: 1, types: (Chance: (luck: F32)), tables: (day: Chance(luck: 0.5)))",
+    );
+    git(dir.path(), &["add", "."]);
+    git(dir.path(), &["commit", "-q", "-m", "two"]);
     put(&p, FILE, &new.replace("0.25", "0.3"));
 
+    let odds = "### `tuning/odds` (new, version 1)\n\n| Field | Before | After |\n\
+                |---|---|---|\n| `day.luck` | — | `0.5` |\n\n";
     let two = "### `tuning/shop` (version 1 → 2)\n\n| Field | Before | After |\n\
                |---|---|---|\n| `sword.price` | `10` | `12` |\n";
     let o = tuning(&p, &["diff", "HEAD~1", "HEAD"]);
     assert!(o.status.success(), "{}", text(&o.stderr));
-    assert_eq!(text(&o.stdout), two);
+    assert_eq!(text(&o.stdout), format!("{odds}{two}"));
     // Against what is on disk.
     let o = tuning(&p, &["diff", "HEAD~1"]);
     assert_eq!(
         text(&o.stdout),
-        format!("{two}| `axe.odds` | `0.25` | `0.3` |\n")
+        format!("{odds}{two}| `axe.odds` | `0.25` | `0.3` |\n")
     );
     let o = tuning(&p, &["diff", "HEAD", "HEAD"]);
     assert_eq!(text(&o.stdout), "No tuning value changed.\n");
@@ -132,14 +147,44 @@ fn the_engines_own_tables_are_written() {
     assert!(o.status.success(), "{}", text(&o.stderr));
 }
 
-/// `cargo check` of a crate that holds the generated file: it compiles, and
-/// a renamed field stops it at the RON file's line.
+/// Every kind of field, with numbers that a rounded print would move.
+const KINDS: &str = r#"(
+    version: 7,
+    types: (
+        Foe: (
+            name: Text, speed: F32, health: I32, boss: Bool, home: Vec3, aim: Vec2, tint: Color,
+            drops: List(Drop, 2), grid: List(List(I32, 2), 3), odds: List(F32, 20),
+        ),
+        Drop: (item: Text, chance: F32),
+    ),
+    tables: (
+        grunt: Foe(
+            name: "a \"g\" \\ {é}", speed: 0.1, health: -2147483648, boss: true,
+            home: (1, -2.5, 1e-7), aim: (16777217, 3.1415927), tint: (1, 2, 3),
+            drops: [(item: "", chance: 0.33333334), (item: "b", chance: 1)],
+            grid: [[1, 2], [3, 4], [5, 6]],
+            odds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20.0001],
+        ),
+        brute: Foe(
+            name: "", speed: 3e38, health: 1, boss: false, home: (0, 0, 0), aim: (0, 0),
+            tint: (9, 8, 7, 6), drops: [(item: "", chance: 0), (item: "", chance: 0)],
+            grid: [[0, 0], [0, 0], [0, 0]],
+            odds: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        ),
+    ),
+)
+"#;
+
+/// A program that holds the generated Rust: its constants are the values the
+/// blob gives, and once a field is renamed in the RON file rustc stops at the
+/// file's line.
 #[test]
 fn a_renamed_field_stops_the_compiler_at_its_line() {
     let base = root().join("target/test-projects");
     std::fs::create_dir_all(&base).unwrap();
     let dir = tempfile::tempdir_in(&base).unwrap();
     let p = project(dir.path());
+    put(&p, FILE, KINDS);
     put(
         &p,
         "Cargo.toml",
@@ -151,36 +196,38 @@ fn a_renamed_field_stops_the_compiler_at_its_line() {
     );
     put(
         &p,
-        "src/lib.rs",
-        "#![no_std]\n#![deny(warnings)]\nmod shop {\n    include!(\"shop.rs\");\n}\n\
-         use trino_core::tuning::{Live, Tuning};\n\
-         const _: () = assert!(shop::Shop::BAKED.axe.price == 20);\n\
-         pub fn odds(t: &Live<shop::Shop>) -> f32 {\n    t.sword.odds\n}\n",
+        "src/main.rs",
+        "#![deny(warnings)]\nmod shop {\n    include!(\"shop.rs\");\n}\n\
+         use shop::Shop;\nuse trino_core::tuning::{Tuning, parse};\n\
+         const _: () = assert!(Shop::BAKED.brute.health == 1 && Shop::VERSION == 7);\n\
+         fn main() {\n    let blob = std::fs::read(\"shop.ttun\").unwrap().leak();\n    \
+         assert_eq!(parse::<Shop>(blob), Ok((7, *Shop::BAKED)));\n}\n",
     );
-    assert!(tuning(&p, &["export"]).status.success());
-    let cargo = || {
+    let def = trino_scene::tuning::TuningDef::from_ron(KINDS).unwrap();
+    std::fs::write(p.join("shop.ttun"), def.to_blob()).unwrap();
+    let o = tuning(&p, &["export"]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let cargo = |what: &str| {
         let o = Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()))
-            .args(["check", "--offline", "--quiet"])
+            .args([what, "--offline", "--quiet"])
             .current_dir(&p)
-            .env(
-                "CARGO_TARGET_DIR",
-                root().join("target/test-projects/guard"),
-            )
+            .env("CARGO_TARGET_DIR", base.join("tuning-guard"))
             .output()
             .unwrap();
         (o.status.success(), text(&o.stderr))
     };
-    let (ok, e) = cargo();
+    let (ok, e) = cargo("run");
     assert!(ok, "{e}");
-    put(
-        &p,
-        FILE,
-        &TABLE.replace("sword: Item(price", "sword: Item(prize"),
-    );
-    let (ok, e) = cargo();
+    put(&p, FILE, &KINDS.replace("speed: 0.1", "sped: 0.1"));
+    let (ok, e) = cargo("build");
     assert!(!ok, "stale constants compiled");
+    let line = KINDS
+        .lines()
+        .position(|l| l.contains("speed: 0.1"))
+        .unwrap()
+        + 1;
     assert!(
-        e.contains(&format!("{FILE}:5: this line is not the one")),
+        e.contains(&format!("{FILE}:{line}: this line is not the one")),
         "{e}"
     );
     assert!(e.contains("cargo xtask tuning export"), "{e}");

@@ -478,11 +478,11 @@ fn assets_pc_bakes_the_repo_manifest() {
     assert_eq!(kind("font"), fonts);
     assert_eq!(kind("mixer"), mix);
     assert_eq!(kind("sprite"), declared(&["sprites"]) + fonts);
-    // Baked scenes (TSCN), particle effects (TPFX) and grading LUTs (TLUT)
-    // are blobs, served like any other blob.
+    // Baked scenes (TSCN), particle effects (TPFX), grading LUTs (TLUT) and
+    // live tuning tables (TTUN) are blobs, served like any other blob.
     assert_eq!(
         kind("blob"),
-        declared(&["blobs", "scenes", "particles", "luts"])
+        declared(&["blobs", "scenes", "particles", "luts", "tuning"])
             + ui
             + access
             + services

@@ -67,6 +67,9 @@ fn the_rust_is_written_once_and_again_only_when_the_file_changes() {
     }
     assert!(export(&m, dir.path()).unwrap().is_empty());
 
+    std::fs::write(&rust, code.replace('\n', "\r\n")).unwrap();
+    assert!(export(&m, dir.path()).unwrap().is_empty(), "Windows' ends");
+
     // A comment is not a reason to compile the game again.
     let file = "assets/shared/tuning/shop.tuning.ron";
     put(dir.path(), file, &format!("// Prices.\n{TABLE}"));
@@ -109,12 +112,12 @@ fn the_pc_alone_bakes_a_live_table_and_a_bad_one_stops_it() {
     put(dir.path(), "assets/manifest.toml", ENTRY);
     let shared = "assets/shared/tuning/shop.tuning.ron";
     put(dir.path(), shared, &TABLE.replace("10", "1.5"));
-    let e = bake(Platform::Pc).err().expect("a bad value");
+    let e = bake(Platform::Pc).err().expect("a bad value").to_string();
     assert!(e.contains(&format!("{shared}:4:")), "{e}");
     // One set of constants for every target.
     put(dir.path(), shared, TABLE);
     put(dir.path(), "assets/n64/tuning/shop.tuning.ron", TABLE);
-    let e = bake(Platform::Pc).err().expect("an override");
+    let e = bake(Platform::Pc).err().expect("an override").to_string();
     assert!(e.contains("no per-platform override"), "{e}");
     let e = stale(&load(dir.path()).unwrap(), dir.path()).unwrap_err();
     assert!(e.contains("no per-platform override"), "{e}");

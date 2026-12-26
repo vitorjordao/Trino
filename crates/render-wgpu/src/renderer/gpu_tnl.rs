@@ -1128,6 +1128,9 @@ impl GpuTnl {
         if have.is_none_or(|m| m.rev != rev) {
             // (The same words under an old version may be other data.)
             if !good() {
+                // Left under slot 0, it would go with the next draw of the
+                // mesh to the stream that one is given.
+                while self.pending.pop_if(|d| d.model == recorded).is_some() {}
                 return Kept::Invalid;
             }
             let old = have.map_or(0, |m| m.held);

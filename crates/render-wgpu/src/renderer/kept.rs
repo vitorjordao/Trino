@@ -276,7 +276,6 @@ impl PcRenderer {
             let (at, data) = ((key, held.rev), (mesh, good));
             match gpu.keep_dynamic(&self.device, &self.queue, at, data, &params, room) {
                 gpu_tnl::Kept::Sent(bytes) => self.times.dynamic_bytes += bytes as u32,
-                // (Its draw is recorded, and no stream is ever under slot 0.)
                 gpu_tnl::Kept::Invalid => drawn = false,
                 gpu_tnl::Kept::Full => {
                     let (k, slot) = self.dynamic_slot();

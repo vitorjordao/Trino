@@ -1049,3 +1049,34 @@ fn a_new_version_lets_go_of_the_old_streams() {
     }
     assert_eq!(r.frame_times().dynamic_bytes, FLOOR, "not kept");
 }
+
+/// A refused draw is not drawn: the next draw of the same id, which gives its
+/// own draw a stream, does not take it along.
+#[test]
+fn a_refused_draw_does_not_ride_on_the_next_one() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    let made = sheet(8, 0.0, Color::WHITE);
+    let broken = &rubbish(std::slice::from_ref(&made))[0];
+    let one = Vec3::new(1.0, 1.0, 1.0);
+    let (left, right) = (at(-1.0, 1.0, 0.0, one), at(1.0, 1.0, 0.0, one));
+    let p = ModelParams::DEFAULT;
+    let flat = ModelParams {
+        shading: Shading::Flat,
+        ..p
+    };
+    let good = DynamicMesh::new(&made.0, &made.1);
+    let bad = DynamicMesh::new(&broken.0, &broken.1);
+    dress(&mut r, PLAIN);
+    frame(&mut r, PLAIN, |r| r.draw_mesh(&good.kept(1, 1), &right, &p));
+    let want = frame(&mut r, PLAIN, |r| r.draw_mesh(&good, &right, &p));
+    let got = frame(&mut r, PLAIN, |r| {
+        r.draw_mesh(&bad.kept(1, 1), &left, &flat);
+        r.draw_mesh(&bad.kept(1, 1), &right, &p);
+    });
+    let s = r.stats();
+    assert_eq!((s.dynamic_meshes, s.dynamic_rejected), (2, 1));
+    same(&want, &got, "the refused one shows");
+}

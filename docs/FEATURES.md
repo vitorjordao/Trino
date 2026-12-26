@@ -88,6 +88,16 @@ an inverted hull, mirrored or not; and `Blend::Multiply` darkens or tints what i
 nothing in fog. The consoles cut at one half, draw front faces and take a multiply as an ordinary
 blend.
 
+A frame in linear light can cost half its color memory
+([ADR 0090](adr/0090-cost-of-a-linear-frame.md)): `PostSettings::precision` at `Bits32` draws the
+post stack's scene and its bloom in 32 bits a pixel where the adapter can, with coarser steps.
+Opaque draws go from near to far, and `with_order` puts a sky or a sea after them.
+
+Under `linear_light` surfaces can mirror a sky of any shape by height, thin bright horizon included
+(`SkyTable`, `push_sky`), a spot fades by the curve the game picks (`LinearLight::cone`), and glass
+or smoke can take the shadows that fall on it (`set_translucent_shadows`): PC and Web,
+[ADR 0089](adr/0089-reflected-sky-table.md).
+
 A game can write its own textures while it runs, on the PC and the Web
 ([ADR 0086](adr/0086-runtime-textures.md)): a canvas, a player's emblem, a minimap.
 `write_texture` takes a handle, the pixels and a version; the same version uploads nothing, a new
@@ -411,6 +421,7 @@ best it can afford.
 | | PC / Web | N64 | 3DS |
 |---|---|---|---|
 | `LocalLight` (`set_local_lights`) | per pixel, 8 a frame, highlights and wet floors | per vertex, 2 (a lit draw leaves the RSP) | per vertex, 4 |
+| Lights in scenes (the `light` component, `LightPicker`) | the best 8 from the camera, 2 of them with a shadow | the best 2, when the game calls the picker | the best 4 |
 | `ModelParams::shadow` | a shadow map with PCF | a blob per caster, 2 planar casters a frame | planar, stencil-merged |
 | Ambient occlusion | screen-space (`set_ambient_occlusion`) | baked into vertex colors (`ao = {..}` in the manifest) | baked |
 | `ModelParams::water` | per pixel: Fresnel, glint, foam | per vertex, the RDP's two-cycle blend, its own RSP overlay | a PICA200 vertex program |
@@ -420,7 +431,7 @@ best it can afford.
 *The same three features on three tiers, from the PC's native, N64 and 3DS profiles
 (goldens `lights_*`, `water_*` and `shadows_*` in [`tests/golden/pc`](../tests/golden/pc)).*
 
-Read more: ADRs [0010](adr/0010-local-lights-per-tier.md),
+Read more: ADRs [0010](adr/0010-local-lights-per-tier.md), [0088](adr/0088-scene-lights.md),
 [0025](adr/0025-shadows-per-tier.md), [0014](adr/0014-ambient-occlusion-per-tier.md),
 [0015](adr/0015-water-surfaces-per-tier.md), [0011](adr/0011-texture-filter-and-detail.md)
 (texture filter and detail layer).

@@ -205,6 +205,23 @@ rules in mind:
 
 See `scenes/interior.scene.ron` for a working portal example.
 
+### Lights (scene v10, prefab v8; issue #176, ADR 0088)
+
+- `light: Some(())` on an entity is a white point light that reaches 6 m; change `color`,
+  `intensity`, `radius`, or `kind: Spot(inner: 20.0, outer: 30.0)` (half-angles, degrees). It shines
+  along the entity's +Z: `rot: (90.0, 0.0, 0.0)` points it down. Its reach ignores the entity's scale.
+- Put as many as the place needs: a frame gets the best 8 (PC, Web), 4 (3DS) or 2 (N64) from the
+  camera. `cargo xtask scene budget <scene> --platform n64` names them and the ones left dark; a lamp
+  that must be lit on the N64 wants a short `radius` on its neighbors or a bright bulb material.
+- The per-vertex targets light a floor only where it has vertices: cut it in tiles of about the
+  lamp's reach / 2, or draw a pool decal (`ground_pool`).
+- `shadow: Some(())` casts one, for the two that matter most, on the PC and the Web, only under
+  `environment.linear_light`; `scene check` warns without it. What stands in its way needs its own
+  `shadow: Some((cast: Mesh))`, as for the sun: a pillar without it casts nothing, and nothing warns.
+- A game hands them over itself, each frame: `LightPicker::{pick, apply}` over
+  `EntityStore::light_sources(LIGHTS, cells)`. Exported code without that call is dark. The editor, the
+  scene player and `scene shot` do it for you.
+
 ### Linear light on the PC and the Web (issue #185, ADR 0067)
 
 - `environment.linear_light: Some(())` lights per pixel in linear light with the scene's own
@@ -237,6 +254,9 @@ See `scenes/interior.scene.ron` for a working portal example.
 - To match a picture made elsewhere (ADR 0083): `grazing: 1.0` (under a `reflection`) strengthens
   the rim of faces seen edge-on, `metal_shine: 1.0` gives metals the glTF model's highlights
   (GGX), at any gloss; both are 0 by default.
+- `cone: Smooth` (an S) or `cone: Squared` (the ramp squared) picks how spots fade toward their
+  outer angle (ADR 0089); left out, each `falloff` keeps its own. A sky that three colors can't
+  hold is a `SkyTable`, baked and pushed by the game's code, not a scene field.
 - Codegen writes `LINEAR_LIGHT`; TSCN carries none.
 
 ### Post-processing and glow (issue #64, ADR 0033)

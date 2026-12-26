@@ -31,9 +31,18 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
   Vertices the game mirrors itself and draws with a plain matrix are not affected: keep reversing
   those everywhere.
+- **Export scenes to code again** (`cargo xtask scene export`): `SceneNode` has a new field, `light`,
+  that code exported before doesn't write, and every module now has `LIGHTS`. `Entity` has the field
+  too: build one with `..Entity::EMPTY`. Scene files (now v10) and prefabs (v8) from before load as
+  they did, and baked scenes without a light are the same bytes.
 - **`trino_render_wgpu`'s `MAX_DYNAMIC_DRAWS` is gone.** The limit is a setting now:
   `Renderer::set_dynamic_mesh_limit`, 256 unless asked
   (`trino_core::dynamic_mesh::DEFAULT_MESHES_PER_FRAME`).
+- **`LinearLight` has two more fields, `cone` and `sky_table`, and `LinearPasses` one, `sky_table`**
+  (ADR 0089). A literal that names every field ends in `..LinearLight::DEFAULT` now
+  (`..LinearPasses::default()`). A scene exported as Rust with a `linear_light` is written again with
+  `cargo xtask scene export`. The picture doesn't change. `LocalFalloff::cone` is gone:
+  `ConeFade::Falloff.at(t, falloff)`, `t` from the outer angle's cosine (0) to the inner one's (1).
 
 ### Changed
 
@@ -69,6 +78,21 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   give a pad's state only, so there it is still lost). Longer clicks read as before.
 - **A shadow caster with vertices and no triangle no longer panics** under a lamp marked with
   `set_light_shadows` (PC and Web): it casts nothing.
+- **The occlusion over a linear scene moves by up to 4/255** (PC and Web, `LinearBlend::scene`
+  with a post stack, [ADR 0090](docs/adr/0090-cost-of-a-linear-frame.md) §5): most on dark colors under
+  a strong occlusion. It darkens the light where it lies. Every other frame keeps its bytes.
+- **The opaque draws of a batch go from near to far** (PC and Web, ADR 0090 §6): the picture is the
+  same and less of it is shaded twice. A frame may take a few more draw calls. Of two opaque
+  surfaces at exactly the same depth, which one shows may now change as the camera walks (a flicker):
+  give the one that should show `DrawFlags::DECAL` or `with_order(1)`.
+  `with_order` now counts among opaque draws too: a sky or a sea at a high order is drawn last.
+- **The trace's GPU zones `ao`, `post` and `shadow map` are now their parts** (ADR 0090 §8): `ao raw`,
+  `ao blur`, `ao apply`; `bloom`, `speed blur`, `composite`; `sun map`, `lamp maps`, `shadow apply`. A
+  script that reads the old names has to change.
+
+- **A `Renderer::precompile` made while another runs waits behind it** (PC and Web, ADR 0090 §4)
+  instead of finishing it in that frame, and one for the other precision takes the queued passes of the
+  first off. `precompile_status` covers both.
 
 ### New
 
@@ -85,6 +109,38 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   unchanged. `Audio::set_music_width(0..=1)` narrows a stereo track, its layers and a crossfade
   toward their average (0). `AudioFeatures::{music_voice, music_width}` say where; on the consoles the
   first returns `None` and the second does nothing.
+- **A sky of any shape for surfaces to mirror** (PC and Web, under `set_linear_light`, GitHub #299,
+  [ADR 0089](docs/adr/0089-reflected-sky-table.md)): `SkyTable::bake(&|height| color)` once,
+  only where `caps().linear_light` (it is slow, and the consoles read no table), and
+  `light.sky_table = r.push_sky(&table)` each frame. Where the sky has a thin bright horizon, a
+  polished metal goes from 29/255 off to 0.2. The three colors stay the short form, unchanged. Ask
+  for the shaders at the load with `LinearPasses::with_sky_table`; they draw the frames without a table
+  too.
+- **`LinearLight::cone`** (also `cone:` in a scene's `linear_light`): how a spot fades toward its
+  outer angle, `Smooth` (an S) or `Squared` (the ramp squared), whatever the lamps' falloff. The
+  default is what each falloff did.
+- **`Renderer::set_translucent_shadows`**: the translucent draws after it take the sun's and the
+  marked lamps' shadows under the linear light. Off by default; they still cast none by it.
+- **A post stack in half the memory, by choice** (PC and Web, GitHub #300,
+  [ADR 0090](docs/adr/0090-cost-of-a-linear-frame.md)): `PostSettings { precision:
+  ScenePrecision::Bits32, .. }`, or `post: (precision: Bits32)` in a scene, for games whose scene is in
+  linear light, on GPUs short of memory bandwidth. The picture has coarser steps and is about 1/255 darker.
+  A game that warms its pipelines asks with `PrecompileRequest::with_precision`; on the Web it also says
+  so in the new `WebConfig::precompile`, which the page builds from its first frame. 64 bits stay the
+  default, byte for byte. The editor's views draw it too.
+- **`draw_mesh` uploads each vertex once** (PC and Web), with nothing to change; flat shading and
+  decals still take three a triangle.
+- **Lights in scenes** (GitHub #176, [ADR 0088](docs/adr/0088-scene-lights.md)). An entity's
+  `light` is a point or a spot light that follows it, with the shadow of ADR 0084 if it asks for one:
+  GameObject › Light in the editor, `light: Some((kind: Spot(inner: 20.0, outer: 30.0), radius: 8.0))`
+  in the file. A target evaluates 8 of them (the PC and the Web), 4 (the 3DS) or 2 (the N64), so a game
+  keeps a `trino_core::LightPicker` and each frame calls
+  `picker.pick(&LightView::new(&camera, screen), r.caps(), dt, world.light_sources(LIGHTS, u64::MAX))`
+  and `picker.apply(r)`: the same lights from frame to frame, faded when one takes another's place.
+  `apply` replaces the lights the game set itself (the module docs of `trino_core::scene_light` add
+  both), and a cut of the camera calls `picker.clear()`. A game that sets its lights itself and calls no
+  picker changes nothing. `cargo xtask scene budget` names the ones each
+  platform draws.
 - **Golden frames in a game's own tests** (GitHub #202,
   [the recipe](docs/COOKBOOK.md#compare-a-frame-with-a-committed-picture)):
   `trino_runner_pc::golden`, behind the feature `golden` for `[dev-dependencies]`, compares a

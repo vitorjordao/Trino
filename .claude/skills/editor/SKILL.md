@@ -323,6 +323,11 @@ model (`platforms = [..]`): `App::console_models` bakes those, as `scene budget`
 
 The Scene view draws collider, cell and portal wireframes.
 
+**Lights** (ADR 0088): GameObject › Light, or Add component › Light. The selected one draws its reach
+(three circles, or the cone and the ring of its full strength: `viewport::light_lines`); both views are
+lit by the ones their platform picks from their camera, without fades, so a still view is the same
+picture however it got there. The HUD says `lights: 2 of 20 ..., 18 in view stay dark`.
+
 Live-edit check: start the editor with `TRINO_EDITOR_ECHO_LOG=1` in the background, edit a
 `.material.ron` / `.prefab.ron` / scene, and watch for `… updated` / `… reloaded` lines.
 

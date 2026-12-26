@@ -107,6 +107,29 @@ impl RenderCam {
         }
     }
 
+    /// The lights of a frame in render space, and their shadows: positions,
+    /// reaches and biases are lengths.
+    pub fn lamps(
+        &self,
+        picker: &trino_core::LightPicker,
+    ) -> (Vec<trino_core::LocalLight>, Vec<trino_core::LightShadow>) {
+        let s = self.scale;
+        let at = |p| self.world.transform_point(p);
+        let lights = picker.lights().iter().map(|l| trino_core::LocalLight {
+            pos: at(l.pos),
+            radius: l.radius * s,
+            ..*l
+        });
+        let shadows = picker.shadows().map(|l| trino_core::LightShadow {
+            pos: at(l.pos),
+            radius: l.radius * s,
+            bias: l.bias * s,
+            near: l.near * s,
+            ..l
+        });
+        (lights.collect(), shadows.collect())
+    }
+
     pub fn fog(&self, fog: trino_core::Fog) -> trino_core::Fog {
         if fog.far <= fog.near {
             return fog;

@@ -237,3 +237,30 @@ fn the_surface_path_emits_the_same_triangles_plus_each_vertex_surface() {
         );
     }
 }
+
+/// `reach_mask`, what the per-pixel renderer marks a draw with and `scene
+/// budget` counts: one bit a light, and a matrix that leans reaches further
+/// than its longest axis says.
+#[test]
+fn the_reach_mask_has_a_bit_per_light_and_follows_a_leaning_matrix() {
+    use trino_core::light::reach_mask;
+    let mut blob = cube_tmdl();
+    let whole = trino_core::Mesh::from_tmdl(&blob).unwrap();
+    let nowhere = [LocalLight::point(Vec3::ONE * 99.0, Color::WHITE, 1.0); 3];
+    let all = reach_mask(&whole, &Mat34::IDENTITY, &nowhere);
+    assert_eq!(all, 0b111, "a mesh without bounds takes every light");
+    section(&mut blob, b"BNDS", &bnds(Vec3::ZERO, 0.87));
+    let mesh = trino_core::Mesh::from_tmdl(&blob).unwrap();
+    let (center, radius) = mesh.bounds().unwrap();
+    let lamp = |away: f32| LocalLight::point(center + Vec3::new(away, 0.0, 0.0), Color::WHITE, 1.0);
+    let lights = [lamp(radius + 0.9), lamp(radius + 1.1), lamp(-radius - 0.9)];
+    assert_eq!(reach_mask(&mesh, &Mat34::IDENTITY, &lights), 0b101);
+    assert_eq!(reach_mask(&mesh, &Mat34::IDENTITY, &[]), 0);
+    // x += y: its axes are at most 1.41 long, and it takes a point 1.62 away.
+    let mut lean = Mat34::IDENTITY;
+    lean.m[0][1] = 1.0;
+    let at = lean.transform_point(center) + Vec3::new(radius * 1.55 + 0.9, 0.0, 0.0);
+    let far = LocalLight::point(at, Color::WHITE, 1.0);
+    assert!(radius * lean.max_scale() + 1.0 < radius * 1.55 + 0.9);
+    assert_eq!(reach_mask(&mesh, &lean, &[far]), 1);
+}

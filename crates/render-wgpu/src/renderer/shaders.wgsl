@@ -167,6 +167,18 @@ fn fs_fade_paint(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(rgb, 1.0);
 }
 
+// Both at once, into a layer of its own over a scene without an alpha
+// (once.rs): the marks' draws, so the last one over a pixel wins, with its
+// color and how much of it lands.
+@fragment
+fn fs_fade_layer(in: VsOut) -> @location(0) vec4<f32> {
+    let t = textureSample(t_sprite, s_sprite, in.uv);
+    if t.a < 0.5 {
+        discard;
+    }
+    return vec4<f32>(t.rgb * in.tint.rgb, 1.0 - in.tint.a);
+}
+
 // Free-form 2D triangles (`draw_triangles_2d`, tri2d.rs): a color and a
 // texel per corner, over the sprites' texture group. Untextured ones sample
 // the 1x1 white texture.

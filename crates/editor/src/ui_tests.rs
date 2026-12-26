@@ -20,6 +20,15 @@ use egui_kittest::kittest::Queryable;
 
 use crate::app::App;
 
+/// The app moves by value through eframe's and the tests' closures, several
+/// copies in one frame of a debug build, on a test thread's 2 MB. Its
+/// renderers (25 KB each) are on the heap.
+#[test]
+fn the_app_is_small_enough_to_move() {
+    let size = std::mem::size_of::<App>();
+    assert!(size <= 48 * 1024, "App is {size} bytes: box what grew");
+}
+
 /// Runs from the repo root (the editor's asset root is the cwd).
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
@@ -1696,7 +1705,7 @@ fn asset_groups_chips_requires_cells_and_memory() {
     h.state_mut().cmds.push(Cmd::Save);
     h.run_steps(3);
     let saved = std::fs::read_to_string(tmp.path().join("scenes/showcase.scene.ron")).unwrap();
-    assert!(saved.contains("version: 9"), "migrated on save");
+    assert!(saved.contains("version: 10"), "migrated on save");
     assert!(
         saved.contains("requires: [\n        \"boot\",\n        \"selftest_level\",\n    ],"),
         "{}",
@@ -5379,7 +5388,7 @@ fn palette_slots_and_outlines_in_the_inspector() {
     let text = std::fs::read_to_string("scenes/showcase.scene.ron").unwrap();
     assert!(text.contains("Semantic(\"castle64.door.red\")"), "{text}");
     assert!(text.contains("outline: Some("), "{text}");
-    assert!(text.contains("version: 9"), "{text}");
+    assert!(text.contains("version: 10"), "{text}");
     // Edited outside: the slot's color and the outline's width follow.
     let mut outside = trino_scene::Scene::from_ron(&text).unwrap();
     let card = &mut outside.entities[i];
@@ -5527,4 +5536,154 @@ fn the_inspector_shows_the_authored_angle_of_a_box_turned_past_45_degrees() {
         t.contains("turned 30.0° about Y") && !t.contains("stored"),
         "{t}"
     );
+}
+
+/// Lights in the editor (issue #176, ADR 0088): created from the menu's
+/// command, edited in the Inspector, seen in both views, undone, and added to
+/// an entity that has none.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_scene_light_is_created_edited_drawn_and_undone() {
+    use crate::app::Cmd;
+    use trino_scene::{LightComponent, LightKindDef};
+    let Some((mut h, _tmp, repo)) = temp_project_app(egui::vec2(1600.0, 1000.0)) else {
+        return;
+    };
+    let light = |h: &Harness<'static, App>, name: &str| {
+        let scene = &h.state().doc.scene;
+        scene.get(&find(scene, name)).unwrap().light.clone()
+    };
+    let view = |h: &Harness<'static, App>| h.state().scene_view.stats.lamps;
+    h.run_steps(3);
+    assert_eq!(view(&h), 0);
+    let before = h.state().doc.scene.clone();
+    h.state_mut().cmds.push(Cmd::Create {
+        parent: None,
+        entity: Box::new(crate::panels::hierarchy::new_light(true, [1.0, 0.0, 2.0])),
+    });
+    h.run_steps(4);
+    let made = light(&h, "spot light").expect("a spot");
+    assert_eq!(made.kind, LightKindDef::SPOT);
+    assert_eq!(view(&h), 1, "the Scene view is lit by it");
+    // It is selected: the Inspector shows it. A cone typed in.
+    let set = |h: &mut Harness<'static, App>, name: &str, to: f64| {
+        h.get_by_label(name).scroll_to_me();
+        h.run_steps(4);
+        let node = h.get_by_label(name);
+        node.click();
+        h.run_steps(2);
+        h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+        h.event(egui::Event::Text(format!("{to}")));
+        h.run_steps(2);
+        h.key_press(egui::Key::Enter);
+        h.run_steps(3);
+    };
+    set(&mut h, "Light reach", 9.0);
+    set(&mut h, "Spot outer angle", 15.0);
+    let edited = light(&h, "spot light").unwrap();
+    assert_eq!(edited.radius, 9.0);
+    // The inner cone never passes the outer one.
+    let cone = LightKindDef::Spot {
+        inner: 15.0,
+        outer: 15.0,
+    };
+    assert_eq!(edited.kind, cone);
+    click(&mut h, "Casts a shadow");
+    h.run_steps(3);
+    assert!(light(&h, "spot light").unwrap().shadow.is_some());
+    // The Game view's budget counts it.
+    h.state_mut()
+        .cmds
+        .push(Cmd::FocusTab(crate::app::Tab::Game));
+    h.run_steps(6);
+    let budgets = &h.state().budgets.as_ref().unwrap().1;
+    let pc = trino_scene::Target::Pc;
+    let all = crate::budget::Ships::ALL;
+    let lines = crate::budget::platform_lines_on(budgets, &|_| None, pc, all);
+    for label in ["N64", "3DS", "PC"] {
+        let want = format!("{label} lights: 1 of 1");
+        assert!(lines.iter().any(|l| l.0.starts_with(&want)), "{lines:?}");
+    }
+    assert_eq!(h.state().game_view.stats.lamps, 1);
+    // Back, one edit at a time.
+    for want in [
+        Some(edited),
+        Some(LightComponent {
+            radius: 9.0,
+            ..made.clone()
+        }),
+        Some(made),
+    ] {
+        h.state_mut().cmds.push(Cmd::Undo);
+        h.run_steps(3);
+        assert_eq!(light(&h, "spot light"), want);
+    }
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.run_steps(3);
+    assert_eq!(h.state().doc.scene, before);
+    assert_eq!(h.state().game_view.stats.lamps, 0, "dark again");
+    // One a file has the other way round: showing it changes nothing, an edit
+    // of the cone does.
+    let mut odd = crate::panels::hierarchy::new_light(true, [1.0, 0.0, 2.0]);
+    let crossed = LightKindDef::Spot {
+        inner: 40.0,
+        outer: 30.0,
+    };
+    odd.light.as_mut().unwrap().kind = crossed;
+    h.state_mut().cmds.push(Cmd::Create {
+        parent: None,
+        entity: Box::new(odd),
+    });
+    h.run_steps(8);
+    h.get_by_label("Spot inner angle").scroll_to_me();
+    h.run_steps(4);
+    assert_eq!(light(&h, "spot light").unwrap().kind, crossed, "only shown");
+    set(&mut h, "Spot outer angle", 25.0);
+    let cone = LightKindDef::Spot {
+        inner: 25.0,
+        outer: 25.0,
+    };
+    assert_eq!(light(&h, "spot light").unwrap().kind, cone);
+    // On an entity that is there.
+    let rock = find(&h.state().doc.scene, "rock-1");
+    h.state_mut().cmds.push(Cmd::Select(Some(rock)));
+    h.run_steps(3);
+    click(&mut h, "Add component");
+    h.get_by_label(&format!("{}  Light", crate::theme::icon::LIGHTBULB))
+        .click_accesskit();
+    h.run_steps(3);
+    assert_eq!(light(&h, "rock-1"), Some(LightComponent::default()));
+    h.state_mut().cmds.push(Cmd::Save);
+    h.run_steps(3);
+    let text = std::fs::read_to_string("scenes/showcase.scene.ron").unwrap();
+    assert!(text.contains("light: Some("), "{text}");
+    leave_temp_project(&repo);
+}
+
+/// The gizmo of a light draws where the engine's light ends.
+#[test]
+fn a_lights_gizmo_is_its_reach_and_its_cone() {
+    use trino_core::{Color, LocalLight, Vec3};
+    let len = |v: Vec3| v.dot(v).sqrt();
+    let at = Vec3::new(1.0, 2.0, 3.0);
+    let point = LocalLight::point(at, Color::WHITE, 4.0);
+    let lines = crate::viewport::light_lines(&point);
+    assert_eq!(lines.len(), 3 * 48);
+    for p in lines.iter().flatten() {
+        assert!((len(*p - at) - 4.0).abs() < 1e-4);
+    }
+    let dir = Vec3::new(0.0, -0.6, 0.8);
+    let (inner, outer) = (0.3f32, 0.5f32);
+    let spot = LocalLight::spot(at, dir, inner, outer, Color::WHITE, 5.0);
+    let lines = crate::viewport::light_lines(&spot);
+    let angle = |p: Vec3| (p - at).normalized().dot(dir).clamp(-1.0, 1.0).acos();
+    let mut rims = [0; 2];
+    for p in lines.iter().flatten().filter(|p| len(**p - at) > 1e-6) {
+        assert!((len(*p - at) - 5.0).abs() < 1e-4, "at its reach");
+        let a = angle(*p);
+        let near = |half: f32| (a - half).abs() < 2e-3;
+        assert!(near(inner) || near(outer), "{a}");
+        rims[near(outer) as usize] += 1;
+    }
+    assert_eq!(rims, [96, 96 + 4], "both rings, and the cone's four sides");
 }

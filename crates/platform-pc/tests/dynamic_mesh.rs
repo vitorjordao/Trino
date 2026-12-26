@@ -687,8 +687,8 @@ fn the_gpu_stream_is_rewritten_in_place() {
     draw(&mut r, 32, 0.0);
     assert_eq!(
         r.mesh_buffers_created(),
-        first + 1,
-        "growing takes one new buffer"
+        first + 2,
+        "growing takes one new buffer of vertices and one of indices"
     );
     for f in 0..30 {
         draw(&mut r, 32 - f % 8, f as f32 * 0.1);
@@ -696,9 +696,77 @@ fn the_gpu_stream_is_rewritten_in_place() {
     draw(&mut r, 8, 0.0);
     assert_eq!(
         r.mesh_buffers_created(),
-        first + 1,
-        "a smaller mesh fits the buffer"
+        first + 2,
+        "a smaller mesh fits the buffers"
     );
+}
+
+/// Each vertex goes to the GPU once, with the mesh's indices, unless the
+/// draw reads each triangle's own normal; whatever goes, the picture is the
+/// baked model's byte for byte, mirrored, from behind and with an odd count
+/// of triangles too.
+#[test]
+fn each_vertex_is_written_once() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let (v, mut i) = sheet(9, 3.0, 0.3, Color::WHITE, Color::rgb(30, 100, 220));
+    i.truncate(i.len() - 3);
+    assert_eq!(i.len() % 2, 1, "a word holds two indices");
+    let baked = ModelId(0x77);
+    r.upload_mesh(baked, blob(&DynamicMesh::new(&v, &i)));
+    let once = (v.len() * 56 + (i.len() + 1) * 2) as u32;
+    let thrice = (i.len() * 56) as u32;
+    assert!(once * 3 < thrice);
+    let p = ModelParams::DEFAULT;
+    let flat = ModelParams {
+        shading: Shading::Flat,
+        ..p
+    };
+    let decal = ModelParams {
+        flags: trino_core::DrawFlags::DECAL,
+        ..p
+    };
+    let glass = ModelParams {
+        tint: Color::rgba(255, 220, 180, 120),
+        double_sided: true,
+        ..p
+    };
+    let mirror =
+        Mat34::from_rotation_scale_translation(Vec3::ZERO, Vec3::new(-1.0, 1.0, 1.0), Vec3::ZERO);
+    let mut seen = Vec::new();
+    for (what, params, bytes) in [
+        ("gouraud", &p, once),
+        ("flat", &flat, thrice),
+        ("decal", &decal, thrice),
+        ("glass", &glass, once),
+        ("gouraud again", &p, once),
+    ] {
+        for (mirrored, behind) in [(false, false), (true, false), (false, true), (true, true)] {
+            let m = at(0.0, 0.2, 0.0, 0.4);
+            let m = if mirrored { m.mul(&mirror) } else { m };
+            let mut frame = |dynamic: bool| {
+                begin(&mut r);
+                r.set_back_faces(behind);
+                if dynamic {
+                    r.draw_mesh(&DynamicMesh::new(&v, &i), &m, params);
+                } else {
+                    r.draw_model_matrix(baked, &m, Material::VertexLit, params);
+                }
+                r.end_frame();
+                assert_eq!(r.stats().tnl.pc_gpu_draws, 1, "{what}");
+                let want = if dynamic { bytes } else { 0 };
+                assert_eq!(r.frame_times().dynamic_bytes, want, "{what}");
+                r.read_offscreen()
+            };
+            let (got, want) = (frame(true), frame(false));
+            assert!(got == want, "{what}, mirrored {mirrored}, behind {behind}");
+            seen.push(got);
+        }
+    }
+    // (The sheet faces the camera: its front, its back, and those mirrored.)
+    assert!(seen[0] != seen[2] && seen[0] != seen[1], "the ways differ");
 }
 
 /// Meshes that can't be drawn draw nothing and are counted: a NaN

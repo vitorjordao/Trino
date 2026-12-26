@@ -34,14 +34,15 @@
 //!    to its star.
 //! 4. Solid Eleven's scripted match (its own asset pack): the sim hash must
 //!    equal the PC's and the consoles' (`solid_eleven::selftest`).
-//! 5. Golden frames read back at 640×480 — the showcase river and the
-//!    castle64 hub — handed to the harness (`trino_frame`), which compares
+//! 5. Golden frames read back at 640×480 — the showcase river, the
+//!    castle64 hub, a scene's lamps (ADR 0088) — handed to the harness (`trino_frame`), which compares
 //!    them with `tests/golden/web/`. A read back of the `draw 2d` frame is
 //!    probed here, so the scissor and the triangles are checked in a
 //!    browser; so are the `liquid` frame, against the core, the `any
 //!    scale`, `draw order`, `draw modes` and `runtime textures` frames' and
 //!    the `linear blend` frame's, without a post stack and under one, and the
-//!    three `lamp shadow` frames, against the core.
+//!    three `lamp shadow` frames, against the core. The `linear sky` frame is
+//!    both: probed against the core and a golden.
 //!
 //! `TRINO_TEST_PASS` or `TRINO_TEST_FAIL:<why>` ends the run.
 
@@ -67,10 +68,19 @@ const RUNTIME_TEXTURES: [&str; 3] = [
     "runtime textures, rewritten",
     "runtime textures, resized",
 ];
-/// Probed here too: the numbers worked out by hand (ADR 0068).
-const LINEAR_BLEND: &str = "linear blend";
-/// The same frame through the post stack, whose scene holds linear light.
-const LINEAR_BLEND_POST: &str = "linear blend under post";
+/// Probed here too: the numbers worked out by hand (ADR 0068), then the same
+/// frame through the post stack, whose scene holds linear light in 64 bits a
+/// pixel and in 32 (ADR 0090).
+const LINEAR_BLEND: [&str; castle64::selftest::LINEAR_BLEND_FRAMES.len()] = [
+    "linear blend",
+    "linear blend under post",
+    "linear blend under post, 32 bits",
+];
+/// Planar shadows over a scene without an alpha (ADR 0090).
+const PLANAR_ONCE: &str = "planar shadows, 32 bits";
+/// And a sky mirrored by table, an ambient's horizon, a cone and a pane in
+/// the shadow (ADR 0089): a golden too.
+const LINEAR_SKY: &str = "linear sky";
 /// A marked lamp's shadow (ADR 0084): blocked, at a strength of 0.6 with
 /// the map kept, and let go with the map drawn again.
 const LAMP_SHADOWS: [&str; castle64::selftest::LAMP_SHADOW_FRAMES.len()] =
@@ -749,6 +759,10 @@ impl Run {
                         "texture_formats",
                         Some(host.renderer.start_read_offscreen()),
                     ));
+                    // Twenty lamps of a scene, the eight picked and the
+                    // spot's shadow, from exported code (issue #176).
+                    showcase::lanterns::frame(&mut host.renderer);
+                    reads.push(("scene_lights", Some(host.renderer.start_read_offscreen())));
                     // The `draw 2d` probes, on a frame read back over the
                     // next frames: in place, a browser gives no pixel.
                     if let Err(e) = castle64::selftest::draw_2d_frame(&mut host.renderer) {
@@ -773,14 +787,40 @@ impl Run {
                         }
                         reads.push((name, Some(host.renderer.start_read_offscreen())));
                     }
-                    for (name, post) in [(LINEAR_BLEND, false), (LINEAR_BLEND_POST, true)] {
+                    let frames = castle64::selftest::LINEAR_BLEND_FRAMES;
+                    for (name, post) in LINEAR_BLEND.into_iter().zip(frames) {
                         castle64::selftest::linear_blend_frame(&mut host.renderer, post);
                         reads.push((name, Some(host.renderer.start_read_offscreen())));
+                    }
+                    castle64::selftest::planar_once_frame(&mut host.renderer);
+                    reads.push((PLANAR_ONCE, Some(host.renderer.start_read_offscreen())));
+                    let (packed, scene) = (
+                        host.renderer.post_packed(),
+                        host.renderer.scene_memory().scene,
+                    );
+                    js::log(&format!(
+                        "TRINO_SCENE_BITS: 32-bit float targets {packed}, {scene} bytes a scene \
+                         of {}x{}",
+                        GOLDEN.0, GOLDEN.1,
+                    ));
+                    // WebGL2's one extension brings both float formats, so a
+                    // browser with the wide one has the small one too
+                    // (WebGPU's is a feature of its own: it may be missing).
+                    let gl = host.renderer.adapter_info().contains("(Gl)");
+                    let bytes = if packed { 4 } else { 8 };
+                    if (gl && packed != host.renderer.post_hdr())
+                        || (packed && scene != u64::from(GOLDEN.0 * GOLDEN.1) * bytes)
+                    {
+                        self.failed = Some(format!(
+                            "scene bits: a 32-bit scene took {scene} bytes (packed {packed})"
+                        ));
                     }
                     for (i, name) in LAMP_SHADOWS.into_iter().enumerate() {
                         castle64::selftest::lamp_shadow_frame(&mut host.renderer, i);
                         reads.push((name, Some(host.renderer.start_read_offscreen())));
                     }
+                    castle64::linear_sky::linear_sky_frame(&mut host.renderer);
+                    reads.push((LINEAR_SKY, Some(host.renderer.start_read_offscreen())));
                     host.renderer.set_internal_size(saved.0, saved.1);
                     host.renderer.set_msaa(msaa);
                     return Flow::Continue;
@@ -795,8 +835,16 @@ impl Run {
                             px.get(at..at + 4)
                                 .map(|p| Color::rgba(p[0], p[1], p[2], p[3]))
                         };
-                        if *name == LINEAR_BLEND || *name == LINEAR_BLEND_POST {
-                            match castle64::selftest::check_linear_blend(pixel) {
+                        let linear = LINEAR_BLEND.iter().position(|n| n == name);
+                        if linear.is_some() || *name == PLANAR_ONCE {
+                            let checked = match linear {
+                                Some(i) => castle64::selftest::check_linear_blend(
+                                    castle64::selftest::LINEAR_BLEND_FRAMES[i],
+                                    pixel,
+                                ),
+                                None => castle64::selftest::check_planar_once((w, h), pixel),
+                            };
+                            match checked {
                                 Ok(true) => {
                                     js::log(&format!("TRINO_STEP:{name} probed on a read back"))
                                 }
@@ -811,8 +859,10 @@ impl Run {
                                 Ok(false) => self.failed = Some(format!("{name}: no pixels")),
                                 Err(e) => self.failed = Some(e.into()),
                             }
-                        } else if [DRAW_2D, LIQUID, ANY_SCALE, DRAW_ORDER, DRAW_MODES]
-                            .contains(name)
+                        } else if [
+                            DRAW_2D, LIQUID, ANY_SCALE, DRAW_ORDER, DRAW_MODES, LINEAR_SKY,
+                        ]
+                        .contains(name)
                             || RUNTIME_TEXTURES.contains(name)
                         {
                             let caps = host.renderer.caps();
@@ -828,6 +878,9 @@ impl Run {
                             {
                                 let check = castle64::selftest::check_runtime_textures;
                                 check(caps, (w, h), v as u64, pixel)
+                            } else if *name == LINEAR_SKY {
+                                js::trino_frame("linear_sky", w, h, &px);
+                                castle64::linear_sky::check_linear_sky(caps, (w, h), pixel)
                             } else {
                                 // A golden too: the turned cards (#249).
                                 js::trino_frame("draw_2d", w, h, &px);

@@ -43,6 +43,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   (`..LinearPasses::default()`). A scene exported as Rust with a `linear_light` is written again with
   `cargo xtask scene export`. The picture doesn't change. `LocalFalloff::cone` is gone:
   `ConeFade::Falloff.at(t, falloff)`, `t` from the outer angle's cosine (0) to the inner one's (1).
+- **`ShadowSettings` has one more field, `normal_bias`, and `PrecompileRequest` one, `linear_blend`.** A
+  literal that names every field ends in `..ShadowSettings::DEFAULT` or `..PrecompileRequest::EVERYTHING`
+  now. A scene exported as Rust with `shadows` is written again with `cargo xtask scene export`. The picture
+  doesn't change.
 
 ### Changed
 
@@ -88,6 +92,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   sees it ready; `WebConfig::keep_bundles = true` keeps the old way. What the game and the player had
   set on the renderer comes back with it; the picture of a render target does not, until it is drawn
   again (the ADR's §2).
+- **A marked lamp's shadow costs an integrated GPU much less** (PC and Web, ADR 0084, GitHub #265): the
+  same picture, with half the shader's registers.
 - **The occlusion over a linear scene moves by up to 4/255** (PC and Web, `LinearBlend::scene`
   with a post stack, [ADR 0090](docs/adr/0090-cost-of-a-linear-frame.md) §5): most on dark colors under
   a strong occlusion. It darkens the light where it lies. Every other frame keeps its bytes.
@@ -99,10 +105,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **The trace's GPU zones `ao`, `post` and `shadow map` are now their parts** (ADR 0090 §8): `ao raw`,
   `ao blur`, `ao apply`; `bloom`, `speed blur`, `composite`; `sun map`, `lamp maps`, `shadow apply`. A
   script that reads the old names has to change.
-
-- **A `Renderer::precompile` made while another runs waits behind it** (PC and Web, ADR 0090 §4)
-  instead of finishing it in that frame, and one for the other precision takes the queued passes of the
-  first off. `precompile_status` covers both.
+- **A `Renderer::precompile` made while another runs waits behind it** (PC and Web, ADR 0031, ADR 0090
+  §4, GitHub #307) instead of finishing it in that frame, and one for the other precision takes the
+  queued passes of the first off. `PrecompileMode::Blocking` still returns with everything built.
+  `precompile_status` covers every request, and its `total` may grow when a waiting one is planned.
 
 ### New
 
@@ -110,6 +116,14 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   a `cause` (`"memory"`, `"context-lost"`) for the page to translate; the starter page does, and a
   project's own page made before can copy it. `WebConfig::{mesh_upload_budget, release_meshes, keep_bundles,
   idle_targets}`, `PcRenderer::{video_memory, video_memory_peak}` and `__trino.info.vram`.
+- **The linear blend's pipelines at the load** (PC and Web, ADR 0031, GitHub #307):
+  `PrecompileRequest::with_linear_blend(blend)`, for a game that calls `set_linear_blend`. Without it its
+  first frame, the first one after a change of antialiasing and the first one with a marked lamp build
+  them.
+- **`ShadowSettings::normal_bias`** (PC and Web, the sun's map, ADR 0025 §13, GitHub #308): casters
+  pulled in along their normals where the sun grazes them, in texels, for art made under such shadows.
+  0, the default, changes nothing. A sloping floor doesn't shadow itself under a soft edge either. Also in
+  scenes and the Inspector.
 - **Typed tuning tables** ([ADR 0087](docs/adr/0087-tuning-tables.md), GitHub #184): `[tuning.<name>]`
   in the manifest names a RON file that declares its types and its tables. `cargo xtask tuning export`
   writes it as `const` Rust (`build`, `run` and `watch` do it first), and a file edited without it

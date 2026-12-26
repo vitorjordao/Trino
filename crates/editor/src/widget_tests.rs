@@ -1274,6 +1274,7 @@ fn hand_written_ao_shadows_stereo_and_post_settings_are_not_altered_by_being_sho
         distance: 0.5,
         soft_growth: 9.0,
         fade_distance: 2000.0,
+        normal_bias: 99.0,
         ..ShadowsDef::default()
     };
     let mut h = Harness::new_ui_state(
@@ -1329,11 +1330,14 @@ fn the_shadows_card_edits_soft_growth_and_fade_height() {
     assert!(h.query_by_label("Fade height").is_some());
     h.state_mut().as_mut().unwrap().soft_growth = 0.5;
     h.state_mut().as_mut().unwrap().fade_distance = 3.0;
+    assert!(h.query_by_label("Normal bias").is_some());
+    h.state_mut().as_mut().unwrap().normal_bias = 1.0;
     h.run();
     h.get_by_label("Reset to defaults").click();
     h.run();
     let s = h.state().unwrap();
     assert_eq!((s.soft_growth, s.fade_distance), (0.0, 0.0));
+    assert_eq!(s.normal_bias, 0.0);
 }
 
 #[test]

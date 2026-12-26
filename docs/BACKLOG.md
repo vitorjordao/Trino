@@ -373,7 +373,7 @@ shipping a 3D game first**, then by cost:
 | Scenes `linear_blend`, codegen, scene settings › Linear Light | `scene/tests/linear_light.rs`, `editor/src/ui_tests.rs` |
 
 Not done: linear texture filtering, resolves in linear light without the post stack, the frame
-cost on a phone, the twins in `Renderer::precompile`.
+cost on a phone.
 
 ---
 

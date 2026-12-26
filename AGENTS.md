@@ -915,7 +915,8 @@ since #122.
     is redrawn only when what it shows changed (`PcFrameTimes::lamp_faces`); whatever new input a
     caster's triangles get must join `lamp_map::Caster::state` (a cut one's textures are there by
     `SpriteEntry::rev`, which every write of a sprite's pixels raises). The modules of a marked frame are
-    `linear::lamps_on`'s; `PrecompileRequest::with_linear(LinearPasses)` builds them at the load.
+    `linear::lamps_on`'s; `PrecompileRequest::with_linear(LinearPasses)` builds them at the load,
+    `with_linear_blend(blend)` the linear blend's twins too (#307).
   - **Sky table, cone curve, translucent receivers (ADR 0089, #299):** `SkyTable::bake(&|height|
     color)` once and `light.sky_table = r.push_sky(&table)` every frame mirror any sky by height
     instead of the three colors (eight a frame; the id is that frame's; past them or without a
@@ -1298,6 +1299,11 @@ since #122.
     along the light and fades the shadow (WebGL2 reads the map through a second float
     binding); blobs fade over `fade_distance` when set. Solid Eleven opts in. Not in
     TSCN v5.
+  - **Casters pulled along their normals (2026-12-26, #308, ADR 0025 §13):**
+    `ShadowSettings::normal_bias` (texels of the sun's map, 0 by default): where the sun grazes a
+    caster its shadow is narrower than itself (`shadow::caster_pull`), and the receiver's own offset
+    is off: `lit::ShadowLookup::rise` lets a slope gain the depth the filter reaches instead (the
+    core, `linear.wgsl` and `shadow_map.wgsl`: change all three). Also in scenes and the Inspector. Tests: `crates/platform-pc/tests/caster_bias.rs`.
 - **Accessibility (2026-10-19, ADR 0027, GitHub #60, `docs/ACCESSIBILITY.md`):** the
   player's settings and what honors them on every target.
   - **Core (`trino_core::access`, `no_std`):** `AccessSettings` (`cvd`, `text_scale`
@@ -3693,3 +3699,13 @@ cargo test --workspace
 - **A baked sky's columns follow where the sky changes** (ADR 0089): a band thinner than a twentieth of
   the height falls between a `SkyTable`'s columns. And a `SkyId` kept past its frame draws the three
   colors: push the table every frame, it uploads only when it changed.
+- **No loop of texture reads inside the loop over the lights** (ADR 0084, #265): what each light worked
+  out stays in registers across every read, and an integrated GPU then runs half the waves (64 → 124
+  registers, 9.8 → 17 ms a frame) while a discrete one shows nothing. Work it out before the loop, and
+  count registers (`docs/TESTING.md` › Registers of a shader).
+- **A self-shadow test covers the widest filter and the lowest sun**, not a hard edge at 45°: a slope
+  needs slack for as far as the filter reaches (ADR 0025 §13).
+- **After a merge by hand, an unused function is a lost call**: `warm_wait` kept its first lines and
+  dropped the wait itself, and only the compiler's warning said so.
+- **A biased shadow caster leaves out the faces turned from the light** (ADR 0025 §13): whole, they cast
+  the width the lit side lost.

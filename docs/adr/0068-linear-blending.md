@@ -156,8 +156,8 @@ WGSL from the original's (each fragment entry point becomes a function, called b
 that decodes), so a change to the shading can't reach one and miss the other. The
 linear-light tier's are kept twice, with its reflection's code and without
 ([ADR 0069](0069-linear-environment-reflection.md)), as its own pipelines are. Pipelines are built
-when a frame first needs them and are not in `Renderer::precompile`'s list, like the linear-light
-tier's: draw one frame under it while the game loads.
+when a frame first needs them, or while the game loads: `PrecompileRequest::with_linear_blend` puts them in
+the list ([ADR 0031](0031-shader-precompilation-and-thread-budget.md)).
 
 ### 8. Scene files say it, TSCN does not
 
@@ -245,7 +245,8 @@ part divided by 16 and the CPU's whole, as a frame pays it. (An earlier table he
   blends, and the second target.
 
 - **First use:** the first frame that blends in linear light builds its pipelines: 32 to 40 ms on a
-  quiet machine, 95 to 330 on a loaded one. Draw one while the game loads.
+  quiet machine, 95 to 330 on a loaded one. Ask for them at the load:
+  `PrecompileRequest::with_linear_blend` (ADR 0031).
 - **Numbers:** every kind of draw of §1 within 1/255 of the sums of §2 over 34 combinations of
   route, T&L path, MSAA, post, render scale and dynamic resolution, and
   `linear_blend_copies` 0 in every post frame that asks for `scene` alone, or has views.

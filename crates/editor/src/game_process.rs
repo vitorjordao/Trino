@@ -39,6 +39,8 @@ pub struct GameProcess {
     /// It ended (reaped): its status and when, while the last lines are
     /// still read.
     ended: Option<(ExitStatus, Instant)>,
+    /// How long the readers get to finish after it: [`LAST_WORDS`].
+    last_words: Duration,
     /// The second being counted and the lines shown in it.
     window: (Instant, usize),
     /// Lines not shown since the last report.
@@ -174,6 +176,7 @@ impl GameProcess {
             first_error: None,
             last: None,
             ended: None,
+            last_words: LAST_WORDS,
             window: (Instant::now(), 0),
             hidden: 0,
         })
@@ -238,7 +241,7 @@ impl GameProcess {
         // Its last lines say why it failed: report the end once they are
         // read, or after a moment when something still holds the pipes.
         if let Some((status, at)) = self.ended
-            && (!open || at.elapsed() >= LAST_WORDS)
+            && (!open || at.elapsed() >= self.last_words)
         {
             polled.skipped += std::mem::take(&mut self.hidden);
             let why = self.first_error.take().or_else(|| self.last.take());
@@ -281,10 +284,17 @@ impl Drop for GameProcess {
 mod tests {
     use super::*;
 
+    /// More than a reader thread waits for its turn on a crowded machine:
+    /// CI's ran neither of them within [`LAST_WORDS`], twice. The pipes of
+    /// what these tests start close with it, so nobody waits this long.
+    const PATIENT: Duration = Duration::from_secs(30);
+
     fn finish(mut p: GameProcess) -> (Vec<String>, Exit, bool) {
+        p.last_words = PATIENT;
         let mut lines = Vec::new();
         let mut building = true;
-        for _ in 0..600 {
+        let started = Instant::now();
+        while started.elapsed() < PATIENT * 2 {
             let polled = p.poll();
             lines.extend(polled.lines);
             building &= p.building;
@@ -403,9 +413,10 @@ mod tests {
             "game",
         )
         .unwrap();
+        p.last_words = PATIENT;
         let started = Instant::now();
         let (mut shown, mut skipped, mut error) = (0, 0, false);
-        for _ in 0..600 {
+        while started.elapsed() < PATIENT * 2 {
             let polled = p.poll();
             shown += polled.lines.len();
             skipped += polled.skipped;

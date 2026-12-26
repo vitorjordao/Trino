@@ -891,6 +891,10 @@ pub struct ShadowsDef {
     /// 0025's, a blob over 4 × its radius + 1 m, the map never).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub fade_distance: f32,
+    /// How far the map tier pulls its casters in along their normals, map
+    /// texels (0: not at all; `trino_core::ShadowSettings::normal_bias`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub normal_bias: f32,
 }
 
 fn is_zero(v: &f32) -> bool {
@@ -948,6 +952,7 @@ impl Default for ShadowsDef {
             color: default_shadow_color(),
             soft_growth: 0.0,
             fade_distance: 0.0,
+            normal_bias: 0.0,
         }
     }
 }
@@ -964,6 +969,7 @@ impl ShadowsDef {
             color: trino_core::Color::rgba(r, g, b, a),
             soft_growth: self.soft_growth,
             fade_distance: self.fade_distance,
+            normal_bias: self.normal_bias,
         }
         .clamped()
     }
@@ -2299,6 +2305,7 @@ mod tests {
             color: [10, 20, 30, 120],
             soft_growth: 0.15,
             fade_distance: 3.0,
+            normal_bias: 1.25,
         });
         let mut floor = Entity::new("floor");
         floor.shadow = Some(ShadowComponent {
@@ -2326,12 +2333,14 @@ mod tests {
         assert_eq!((s.map_size, s.distance, s.softness), (1024, 25.0, 90));
         assert_eq!(s.color, trino_core::Color::rgba(10, 20, 30, 120));
         assert_eq!((s.soft_growth, s.fade_distance), (0.15, 3.0));
+        assert_eq!(s.normal_bias, 1.25);
         assert!(text.contains("soft_growth: 0.15") && text.contains("fade_distance: 3.0"));
         let mut plain = Scene::new("plain");
         plain.environment.shadows = Some(ShadowsDef::default());
         let plain = plain.to_ron();
         assert!(plain.contains("softness") && !plain.contains("soft_growth"));
         assert!(!plain.contains("fade_distance"), "0 is not written");
+        assert!(!plain.contains("normal_bias"), "0 is not written");
         let casts: Vec<_> = tuned
             .entities
             .iter()

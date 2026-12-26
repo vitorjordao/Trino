@@ -221,7 +221,7 @@ pub fn to_rust_graded(
     // every frame (the PC and the Web run it; the consoles ignore it).
     let post = match env.core_post() {
         Some(p) => format!(
-            "Some(PostSettings {{\n    exposure: {},\n    tonemap: Tonemap::{:?},\n    bloom: {},\n    grading: {},\n    grading_to: {},\n    grading_mix: {},\n    vignette: {},\n    grain: {},\n}})",
+            "Some(PostSettings {{\n    exposure: {},\n    tonemap: Tonemap::{:?},\n    bloom: {},\n    grading: {},\n    grading_to: {},\n    grading_mix: {},\n    vignette: {},\n    grain: {},\n    precision: trino_core::ScenePrecision::{:?},\n}})",
             f(p.exposure),
             p.tonemap,
             match p.bloom {
@@ -243,7 +243,8 @@ pub fn to_rust_graded(
             },
             f(p.grading_mix),
             f(p.vignette),
-            f(p.grain)
+            f(p.grain),
+            p.precision
         ),
         None => "None".into(),
     };

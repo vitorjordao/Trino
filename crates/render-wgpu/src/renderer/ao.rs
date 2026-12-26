@@ -167,6 +167,8 @@ pub(super) struct AoPass {
     /// The depth's kind ([`wgsl`]), and `apply` and `mask` over a scene of
     /// linear light, built with the first one.
     kind: (bool, bool),
+    /// The scene color it writes.
+    format: wgpu::TextureFormat,
     over: Option<[super::blend::Over; 2]>,
 }
 
@@ -285,6 +287,7 @@ impl AoPass {
             targets: None,
             kind: (multisampled, webgl2),
             over: None,
+            format: color_format,
         }
     }
 
@@ -420,7 +423,7 @@ impl AoPass {
                 let source = over_wgsl(self.kind.0, self.kind.1);
                 let shader = super::blend::module(device, "trino-ao (linear scene)", source);
                 ["fs_over_apply", "fs_over_mask"]
-                    .map(|fs| super::blend::Over::new(device, &shader, fs, &self.bgl))
+                    .map(|fs| super::blend::Over::new(device, &shader, fs, &self.bgl, self.format))
             });
             let views = (from, color);
             over[params.mask as usize].encode(device, encoder, &t.from_raw, views, params.size);

@@ -421,6 +421,7 @@ fn codegen_and_tscn_carry_post_and_glows() {
         grading_mix: 0.4,
         vignette: 0.25,
         grain: 0.0,
+        precision: trino_scene::PrecisionDef::Bits32,
         enabled: true,
     });
     let (code, _) = codegen::to_rust(&scene, &lib);
@@ -430,7 +431,8 @@ fn codegen_and_tscn_carry_post_and_glows() {
              tonemap: Tonemap::Aces,\n    bloom: Some(Bloom {{ threshold: 0.8, intensity: 0.6, \
              radius: 0.6 }}),\n    grading: Some(LutId({:#010x})),\n    \
              grading_to: Some(LutId({:#010x})),\n    grading_mix: 0.4,\n    vignette: 0.25,\n    \
-             grain: 0.0,\n}});",
+             grain: 0.0,\n    \
+             precision: trino_core::ScenePrecision::Bits32,\n}});",
             trino_core::asset_id("luts/dusk"),
             trino_core::asset_id("luts/selftest")
         )),

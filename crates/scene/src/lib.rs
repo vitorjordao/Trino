@@ -198,6 +198,41 @@ pub struct PostDef {
     /// Film grain, 0..=1.
     #[serde(default)]
     pub grain: f32,
+    /// Bits a pixel of the 3D takes under the stack: `Bits64` (the
+    /// default) or `Bits32`, half the memory traffic with coarser steps and
+    /// no alpha (PC and Web).
+    #[serde(default, skip_serializing_if = "PrecisionDef::is_default")]
+    pub precision: PrecisionDef,
+}
+
+/// [`trino_core::ScenePrecision`] in files.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum PrecisionDef {
+    #[default]
+    Bits64,
+    Bits32,
+}
+
+impl PrecisionDef {
+    pub const ALL: [PrecisionDef; 2] = [PrecisionDef::Bits64, PrecisionDef::Bits32];
+
+    fn is_default(&self) -> bool {
+        *self == PrecisionDef::default()
+    }
+
+    pub const fn core(self) -> trino_core::ScenePrecision {
+        match self {
+            PrecisionDef::Bits64 => trino_core::ScenePrecision::Bits64,
+            PrecisionDef::Bits32 => trino_core::ScenePrecision::Bits32,
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            PrecisionDef::Bits64 => "64 bits",
+            PrecisionDef::Bits32 => "32 bits",
+        }
+    }
 }
 
 impl Default for PostDef {
@@ -212,6 +247,7 @@ impl Default for PostDef {
             grading_mix: 0.0,
             vignette: 0.0,
             grain: 0.0,
+            precision: PrecisionDef::Bits64,
         }
     }
 }
@@ -228,6 +264,7 @@ impl PostDef {
             grading_mix: self.grading_mix,
             vignette: self.vignette,
             grain: self.grain,
+            precision: self.precision.core(),
         }
         .clamped()
     }

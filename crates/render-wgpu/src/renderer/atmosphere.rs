@@ -172,6 +172,8 @@ pub(super) struct AtmosPass {
     /// The depth's kind ([`wgsl`]), and the composite over a scene of
     /// linear light, built with the first one.
     kind: (bool, bool),
+    /// The scene color it writes.
+    format: wgpu::TextureFormat,
     over: Option<super::blend::Over>,
 }
 
@@ -336,6 +338,7 @@ impl AtmosPass {
             targets: None,
             kind,
             over: None,
+            format: color_format,
         }
     }
 
@@ -486,7 +489,13 @@ impl AtmosPass {
                 let source = over_wgsl(self.kind.0, self.kind.1);
                 let label = "trino-atmosphere (linear scene)";
                 let shader = super::blend::module(device, label, source);
-                super::blend::Over::new(device, &shader, "fs_over_composite", &self.bgl)
+                super::blend::Over::new(
+                    device,
+                    &shader,
+                    "fs_over_composite",
+                    &self.bgl,
+                    self.format,
+                )
             });
             over.encode(device, encoder, &composite_bg, (from, color), params.size);
         } else {

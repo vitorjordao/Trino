@@ -67,10 +67,16 @@ const RUNTIME_TEXTURES: [&str; 3] = [
     "runtime textures, rewritten",
     "runtime textures, resized",
 ];
-/// Probed here too: the numbers worked out by hand (ADR 0068).
-const LINEAR_BLEND: &str = "linear blend";
-/// The same frame through the post stack, whose scene holds linear light.
-const LINEAR_BLEND_POST: &str = "linear blend under post";
+/// Probed here too: the numbers worked out by hand (ADR 0068), then the same
+/// frame through the post stack, whose scene holds linear light in 64 bits a
+/// pixel and in 32 (ADR 0090).
+const LINEAR_BLEND: [&str; castle64::selftest::LINEAR_BLEND_FRAMES.len()] = [
+    "linear blend",
+    "linear blend under post",
+    "linear blend under post, 32 bits",
+];
+/// Planar shadows over a scene without an alpha (ADR 0090).
+const PLANAR_ONCE: &str = "planar shadows, 32 bits";
 /// A marked lamp's shadow (ADR 0084): blocked, at a strength of 0.6 with
 /// the map kept, and let go with the map drawn again.
 const LAMP_SHADOWS: [&str; castle64::selftest::LAMP_SHADOW_FRAMES.len()] =
@@ -773,9 +779,33 @@ impl Run {
                         }
                         reads.push((name, Some(host.renderer.start_read_offscreen())));
                     }
-                    for (name, post) in [(LINEAR_BLEND, false), (LINEAR_BLEND_POST, true)] {
+                    let frames = castle64::selftest::LINEAR_BLEND_FRAMES;
+                    for (name, post) in LINEAR_BLEND.into_iter().zip(frames) {
                         castle64::selftest::linear_blend_frame(&mut host.renderer, post);
                         reads.push((name, Some(host.renderer.start_read_offscreen())));
+                    }
+                    castle64::selftest::planar_once_frame(&mut host.renderer);
+                    reads.push((PLANAR_ONCE, Some(host.renderer.start_read_offscreen())));
+                    let (packed, scene) = (
+                        host.renderer.post_packed(),
+                        host.renderer.scene_memory().scene,
+                    );
+                    js::log(&format!(
+                        "TRINO_SCENE_BITS: 32-bit float targets {packed}, {scene} bytes a scene \
+                         of {}x{}",
+                        GOLDEN.0, GOLDEN.1,
+                    ));
+                    // WebGL2's one extension brings both float formats, so a
+                    // browser with the wide one has the small one too
+                    // (WebGPU's is a feature of its own: it may be missing).
+                    let gl = host.renderer.adapter_info().contains("(Gl)");
+                    let bytes = if packed { 4 } else { 8 };
+                    if (gl && packed != host.renderer.post_hdr())
+                        || (packed && scene != u64::from(GOLDEN.0 * GOLDEN.1) * bytes)
+                    {
+                        self.failed = Some(format!(
+                            "scene bits: a 32-bit scene took {scene} bytes (packed {packed})"
+                        ));
                     }
                     for (i, name) in LAMP_SHADOWS.into_iter().enumerate() {
                         castle64::selftest::lamp_shadow_frame(&mut host.renderer, i);
@@ -795,8 +825,16 @@ impl Run {
                             px.get(at..at + 4)
                                 .map(|p| Color::rgba(p[0], p[1], p[2], p[3]))
                         };
-                        if *name == LINEAR_BLEND || *name == LINEAR_BLEND_POST {
-                            match castle64::selftest::check_linear_blend(pixel) {
+                        let linear = LINEAR_BLEND.iter().position(|n| n == name);
+                        if linear.is_some() || *name == PLANAR_ONCE {
+                            let checked = match linear {
+                                Some(i) => castle64::selftest::check_linear_blend(
+                                    castle64::selftest::LINEAR_BLEND_FRAMES[i],
+                                    pixel,
+                                ),
+                                None => castle64::selftest::check_planar_once((w, h), pixel),
+                            };
+                            match checked {
                                 Ok(true) => {
                                     js::log(&format!("TRINO_STEP:{name} probed on a read back"))
                                 }

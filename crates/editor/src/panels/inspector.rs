@@ -3728,6 +3728,24 @@ pub(crate) fn scene_post(
     theme::prop(ui, "Grain", |ui| {
         ui.add(theme::slider(&mut p.grain, 0.0..=1.0));
     });
+    theme::prop(ui, "Precision", |ui| {
+        egui::ComboBox::from_id_salt("post-precision")
+            .selected_text(p.precision.label())
+            .show_ui(ui, |ui| {
+                for v in trino_scene::PrecisionDef::ALL {
+                    ui.selectable_value(&mut p.precision, v, v.label());
+                }
+            })
+            .response
+            .on_hover_text(
+                "Bits a pixel of the 3D takes under the stack (PC and Web). 32 bits halve \
+                 its memory traffic, most of a frame's cost on an integrated GPU; slow \
+                 gradients can show steps, which a little grain hides.",
+            )
+            .widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Post precision")
+            });
+    });
     if ui.small_button("Reset to defaults").clicked() {
         *p = trino_scene::PostDef::default();
     }

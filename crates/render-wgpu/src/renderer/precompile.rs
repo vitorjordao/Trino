@@ -111,6 +111,8 @@ pub(crate) struct Inputs {
     pub water_bgl: wgpu::BindGroupLayout,
     /// The adapter renders `Rgba16Float` (the post stack's chain format).
     pub hdr: bool,
+    /// The float scene's format these jobs build for.
+    pub float: wgpu::TextureFormat,
     /// The linear-light tier's layouts, where the request asks for it.
     pub linear: Option<linear::LinearSource>,
 }
@@ -148,11 +150,7 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
             ms,
             Box::new(atmosphere::AtmosPass::new(
                 d,
-                if hdr {
-                    post::HDR_FORMAT
-                } else {
-                    OFFSCREEN_FORMAT
-                },
+                if hdr { i.float } else { OFFSCREEN_FORMAT },
                 ms,
                 i.webgl2 && !ms,
                 i.hdr,
@@ -173,6 +171,7 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
                 (&i.water_groups, &i.water_bgl),
                 ms,
                 i.webgl2,
+                i.float,
             )),
         ),
         JobKind::HdrGpu(ms) => {
@@ -181,9 +180,9 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
                 .as_ref()
                 .expect("planned only with the GPU T&L path built");
             let samples = if ms { MSAA_SAMPLES } else { 1 };
-            Built::HdrGpu(ms, gpu_tnl::pipelines(d, src, samples, post::HDR_FORMAT))
+            Built::HdrGpu(ms, gpu_tnl::pipelines(d, src, samples, i.float))
         }
-        JobKind::Post => Built::Post(Box::new(post::PostPass::new(d, i.hdr))),
+        JobKind::Post => Built::Post(Box::new(post::PostPass::new(d, i.hdr.then_some(i.float)))),
         JobKind::Stereo(view) => {
             Built::Stereo(view, stereo::build_pipeline(d, &i.stereo_layout, view))
         }
@@ -209,7 +208,10 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
         JobKind::Linear(v) => {
             let src = (i.linear.as_ref()).expect("planned only with the linear tier asked for");
             let shaders = src.shaders(d, v.terms, v.lamps);
-            Built::Linear(v, Box::new(src.build(d, &shaders, v.format(), v.samples())))
+            Built::Linear(
+                v,
+                Box::new(src.build(d, &shaders, v.format(i.float), v.samples())),
+            )
         }
         JobKind::LampMap => Built::LampMap(Box::new(lamp_map::LampPass::new(d, &i.tnl_groups[1]))),
     }

@@ -25,6 +25,7 @@ mod lamp_map;
 mod layers;
 mod lights;
 mod linear;
+mod once;
 pub(crate) mod pipes;
 mod post;
 pub use post::PostView;
@@ -253,6 +254,8 @@ struct BackendLimits {
     /// The adapter can't render or blend `Rgba16Float` (WebGL2 without
     /// `EXT_color_buffer_float`): the post stack runs over an 8-bit scene.
     no_float_targets: bool,
+    /// Nor `Rg11b10Ufloat` ([`packed_renders`]).
+    no_packed_targets: bool,
     /// A texture can't be viewed in another format (wgpu's GL backends):
     /// linear blending copies the picture instead (`blend.rs`).
     no_view_formats: bool,
@@ -381,10 +384,68 @@ pub struct PcFrameTimes {
     /// `Renderer::set_atmosphere`), and of those, the ones with sun shafts.
     pub atmospheres: u32,
     pub sun_shafts: u32,
+    /// Layers drawn (planar shadows and translucent outlined texts under
+    /// the frame's last 3D, over a scene of `ScenePrecision::Bits32`, which
+    /// has no alpha to draw them once per pixel by): a pass each, and one
+    /// more of the scene.
+    pub once_layers: u32,
     /// Render pipelines the render thread compiled during this frame
     /// (lazy first uses; 0 once a full [`PcRenderer::precompile`] ran:
     /// `TRINO_FRAME`'s `pipes=`, issue #101).
     pub pipelines: u32,
+}
+
+/// Bytes of the color textures a frame's 3D goes through
+/// ([`PcRenderer::scene_memory`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SceneMemory {
+    /// The scene's color (under a post stack or a render scale).
+    pub scene: u64,
+    /// Its second one, for the effects that read what they cover.
+    pub second: u64,
+    /// The multisampled color.
+    pub msaa: u64,
+    /// The bloom's chain and the speed blur's gather.
+    pub chain: u64,
+    /// Linear blending's copies.
+    pub copies: u64,
+    /// `PcFrameTimes::layers`' texture.
+    pub layer: u64,
+}
+
+impl SceneMemory {
+    pub fn total(&self) -> u64 {
+        self.scene + self.second + self.msaa + self.chain + self.copies + self.layer
+    }
+}
+
+/// The passes built for one float format of the scene, put aside while
+/// frames draw in the other ([`PcRenderer::set_float`]).
+#[derive(Default)]
+struct FloatPasses {
+    sets: [Option<Box<post::HdrSet>>; 2],
+    post: Option<post::PostPass>,
+    atmos: [Option<atmosphere::AtmosPass>; 2],
+    mesh: [Option<[wgpu::RenderPipeline; gpu_tnl::MESH_PIPES]>; 2],
+    blend: [Option<blend::BlendSet>; 2],
+    linear: Vec<Option<linear::LinearPipes>>,
+}
+
+/// Whether a device of an adapter draws and blends in
+/// [`post::PACKED_FORMAT`]: by what the format can do there, and by the
+/// WebGPU feature that allows it, which the GL backend doesn't list.
+fn packed_renders(format: &wgpu::TextureFormatFeatures, feature: bool, gl: bool) -> bool {
+    let usages = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+    let flags =
+        wgpu::TextureFormatFeatureFlags::BLENDABLE | wgpu::TextureFormatFeatureFlags::FILTERABLE;
+    let multisampled = format
+        .flags
+        .contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE)
+        && format.flags.sample_count_supported(MSAA_SAMPLES);
+    (feature || gl)
+        && format.allowed_usages.contains(usages)
+        && format.flags.contains(flags)
+        && (gl || multisampled)
 }
 
 /// Where the renderer keeps what outlives a run (issue #101).
@@ -794,6 +855,16 @@ pub struct PcRenderer {
     post_seed: u32,
     /// The adapter renders and blends `Rgba16Float`.
     hdr_ok: bool,
+    /// The adapter blends into [`post::PACKED_FORMAT`] too.
+    packed_ok: bool,
+    /// The float format the scene's passes are for now
+    /// (`PostSettings::precision`), and the other one's, once built.
+    float: wgpu::TextureFormat,
+    parked: FloatPasses,
+    /// The format the running warm-up builds for.
+    warm_float: wgpu::TextureFormat,
+    /// What is drawn once per pixel over a scene without alpha.
+    layer: Option<once::LayerTarget>,
     /// Stereoscopic 3D (issue #63, the 3DS profile): this frame's
     /// recording and eye, the state each eye's replay starts from, how the
     /// eyes are shown and the simulated 3D slider
@@ -1801,19 +1872,9 @@ fn batch_keys(
     keys
 }
 
-fn scene_pipelines(
-    device: &wgpu::Device,
-    src: &SceneSources,
-    samples: u32,
-    format: wgpu::TextureFormat,
-) -> [wgpu::RenderPipeline; SCENE_PIPES] {
-    let SceneSources {
-        shader,
-        sprite_layout,
-        tri_layout,
-        lit_layout,
-    } = src;
-    let instance_attrs = [
+/// A sprite instance's attributes (`batch::Instance`).
+fn instance_attributes() -> [wgpu::VertexAttribute; 7] {
+    [
         wgpu::VertexAttribute {
             format: wgpu::VertexFormat::Float32x2,
             offset: 0,
@@ -1849,7 +1910,22 @@ fn scene_pipelines(
             offset: 20,
             shader_location: 6,
         },
-    ];
+    ]
+}
+
+fn scene_pipelines(
+    device: &wgpu::Device,
+    src: &SceneSources,
+    samples: u32,
+    format: wgpu::TextureFormat,
+) -> [wgpu::RenderPipeline; SCENE_PIPES] {
+    let SceneSources {
+        shader,
+        sprite_layout,
+        tri_layout,
+        lit_layout,
+    } = src;
+    let instance_attrs = instance_attributes();
 
     let make_sprite_pipeline = |samples: u32, fragment: &str, blend, write_mask| {
         crate::renderer::pipes::render(
@@ -2053,6 +2129,9 @@ enum MsPass {
     /// depth are stored, nothing resolves yet.
     Hold,
 }
+
+/// A full-screen draw of one texture.
+type FullDraw = (wgpu::RenderPipeline, wgpu::BindGroup);
 
 /// The multisampled color and depth of the scene pass (resolved into the
 /// offscreen target).
@@ -2392,6 +2471,8 @@ impl PcRenderer {
     /// directly as an egui texture (render-to-texture, zero copies).
     pub fn with_device(device: wgpu::Device, queue: wgpu::Queue, profile: SimProfile) -> Self {
         let limits = BackendLimits {
+            no_packed_targets: !(device.features())
+                .contains(wgpu::Features::RG11B10UFLOAT_RENDERABLE),
             no_view_formats: blend::copies_forced()
                 || device.adapter_info().backend == wgpu::Backend::Gl,
             ..BackendLimits::default()
@@ -2426,6 +2507,15 @@ impl PcRenderer {
         // limits: no storage buffers, 16 KB uniform blocks, no sampling of
         // multisampled depth.
         let float = adapter.get_texture_format_features(post::HDR_FORMAT);
+        // (The GL backend lists the 32-bit float format's use, which WebGL2
+        // has with `EXT_color_buffer_float`, and not the feature; WebGPU
+        // can't use it without.)
+        let packed = wgpu::Features::RG11B10UFLOAT_RENDERABLE;
+        let packed_ok = packed_renders(
+            &adapter.get_texture_format_features(post::PACKED_FORMAT),
+            adapter.features().contains(packed),
+            info.backend == wgpu::Backend::Gl,
+        );
         let limits = BackendLimits {
             webgl2: cfg!(target_arch = "wasm32") && info.backend == wgpu::Backend::Gl,
             no_float_targets: !float
@@ -2434,6 +2524,7 @@ impl PcRenderer {
                 || !float
                     .flags
                     .contains(wgpu::TextureFormatFeatureFlags::BLENDABLE),
+            no_packed_targets: !packed_ok,
             no_view_formats: blend::copies_forced()
                 || !adapter
                     .get_downlevel_capabilities()
@@ -2449,7 +2540,8 @@ impl PcRenderer {
         // Timestamps time the GPU's frame for dynamic resolution (#55).
         let mut wanted = wgpu::Features::TEXTURE_COMPRESSION_ETC2
             | wgpu::Features::TEXTURE_COMPRESSION_ASTC
-            | wgpu::Features::TIMESTAMP_QUERY;
+            | wgpu::Features::TIMESTAMP_QUERY
+            | packed;
         // A persistent pipeline cache where the driver offers one (Vulkan,
         // issue #101), only when the host gives it a folder.
         if options.pipeline_cache_dir.is_some() {
@@ -3197,6 +3289,11 @@ impl PcRenderer {
             post_used: false,
             post_seed: 0,
             hdr_ok: !limits.no_float_targets,
+            packed_ok: !limits.no_float_targets && !limits.no_packed_targets,
+            float: post::HDR_FORMAT,
+            parked: FloatPasses::default(),
+            warm_float: post::HDR_FORMAT,
+            layer: None,
             stereo: stereo::Stereo::new(),
             stereo_start: Box::new(TopState {
                 camera: Camera3::default(),
@@ -3571,6 +3668,12 @@ impl PcRenderer {
         for b in self.warm.finish() {
             self.warm_install(b);
         }
+        // The post stack's passes for one precision: the one asked for, or
+        // the one the frames draw with.
+        let packed = request.precision == trino_core::ScenePrecision::Bits32
+            || (!request.all_settings && self.float == post::PACKED_FORMAT);
+        self.set_float(self.float_for(packed));
+        self.warm_float = self.float;
         let jobs = self.precompile_plan(request);
         if jobs.is_empty() {
             // Nothing left: this request's status says so (0 jobs).
@@ -3869,12 +3972,21 @@ impl PcRenderer {
             water_groups: self.water.groups.clone(),
             water_bgl: self.water.bgl.clone(),
             hdr: self.hdr_ok,
+            float: self.float,
         }
     }
 
     /// Put a built pass where the lazy code looks for it (an existing one
     /// stays: the frame built it first).
     fn warm_install(&mut self, built: precompile::Built) {
+        // (Frames may have moved to the other precision since the request.)
+        let float = self.float;
+        self.set_float(self.warm_float);
+        self.install_built(built);
+        self.set_float(float);
+    }
+
+    fn install_built(&mut self, built: precompile::Built) {
         use precompile::Built as B;
         match built {
             B::MsScene(p) => {
@@ -4201,7 +4313,7 @@ impl PcRenderer {
     /// frame drew under it (nothing was built).
     pub fn linear_blend_bytes(&self) -> Option<u64> {
         let spare = self.scene.as_ref().filter(|s| s.spare.is_some());
-        let spare = spare.map_or(0, |s| u64::from(s.extent.0) * u64::from(s.extent.1) * 8);
+        let spare = spare.map_or(0, |s| s.color_bytes());
         self.blend_gpu.as_ref().map(|g| g.bytes() + spare)
     }
 
@@ -4212,6 +4324,76 @@ impl PcRenderer {
     pub fn disable_float_targets(&mut self) {
         debug_assert!(self.post_pass.is_none(), "a post frame was drawn");
         self.hdr_ok = false;
+    }
+
+    /// **Test hook:** as on an adapter that can't blend into the 32-bit
+    /// float format: `ScenePrecision::Bits32` draws in 64 bits.
+    pub fn disable_packed_targets(&mut self) {
+        self.packed_ok = false;
+    }
+
+    /// `ScenePrecision::Bits32` draws in 32 bits on this GPU.
+    pub fn post_packed(&self) -> bool {
+        self.hdr_ok && self.packed_ok
+    }
+
+    /// Bytes of the color textures the 3D goes through (what
+    /// `PostSettings::precision` halves).
+    pub fn scene_memory(&self) -> SceneMemory {
+        let msaa = self.msaa_targets.as_ref().map_or(0, |t| {
+            let size = t.depth_tex.size();
+            let texels = u64::from(size.width) * u64::from(size.height);
+            texels * post::texel(t.format) * u64::from(MSAA_SAMPLES)
+        });
+        SceneMemory {
+            scene: self.scene.as_ref().map_or(0, |s| s.color_bytes()),
+            second: (self.scene.as_ref().filter(|s| s.spare.is_some()))
+                .map_or(0, |s| s.color_bytes()),
+            msaa,
+            chain: self.post_pass.as_ref().map_or(0, post::PostPass::bytes),
+            copies: self.blend_gpu.as_ref().map_or(0, |g| g.bytes()),
+            layer: self.layer.as_ref().map_or(0, once::LayerTarget::bytes),
+        }
+    }
+
+    /// The float format a frame draws in (`packed`: it asked for 32 bits).
+    fn float_for(&self, packed: bool) -> wgpu::TextureFormat {
+        if packed && self.packed_ok {
+            post::PACKED_FORMAT
+        } else {
+            post::HDR_FORMAT
+        }
+    }
+
+    /// Draw the float scenes in `float` from here on: the passes of the
+    /// format before are put aside, and the ones built for this one (by a
+    /// frame, or a [`precompile`](Self::precompile)) take their place.
+    fn set_float(&mut self, float: wgpu::TextureFormat) {
+        if float == self.float {
+            return;
+        }
+        self.float = float;
+        let p = &mut self.parked;
+        std::mem::swap(&mut self.hdr_sets, &mut p.sets);
+        std::mem::swap(&mut self.post_pass, &mut p.post);
+        for ms in [false, true] {
+            let slot = &mut self.atmos_passes[atmos_slot(true, ms)];
+            std::mem::swap(slot, &mut p.atmos[ms as usize]);
+        }
+        if let Some(g) = &mut self.gpu {
+            g.swap_hdr(&mut p.mesh);
+        }
+        if let Some(g) = &mut self.blend_gpu {
+            g.set_float(float, &mut p.blend);
+        }
+        if let Some(g) = &mut self.linear_gpu {
+            g.swap_hdr(&mut p.linear);
+        }
+        // (Their groups hold the depth of when they last drew.)
+        for set in self.hdr_sets.iter_mut().flatten() {
+            set.ao.invalidate();
+            set.map.invalidate();
+        }
     }
 
     /// **Test hook:** the copy targets linear blending made so far.
@@ -4449,7 +4631,7 @@ impl PcRenderer {
         let post = native && self.post_targets;
         let need = scaled || post;
         let format = if post && self.hdr_ok {
-            post::HDR_FORMAT
+            self.float
         } else {
             OFFSCREEN_FORMAT
         };
@@ -4895,11 +5077,7 @@ impl PcRenderer {
     /// The scene's color is the post stack's HDR target (`scene_pass`: the
     /// 3D draws into the scene targets this frame).
     fn scene_is_hdr(&self, scene_pass: bool) -> bool {
-        scene_pass
-            && self
-                .scene
-                .as_ref()
-                .is_some_and(|t| t.format == post::HDR_FORMAT)
+        scene_pass && self.scene.as_ref().is_some_and(|t| post::is_hdr(t.format))
     }
 
     /// The post stack's scene holds linear light this frame, from its clear
@@ -6762,7 +6940,7 @@ impl PcRenderer {
     /// The multisampled color's format: HDR while the post stack draws.
     fn msaa_format(&self) -> wgpu::TextureFormat {
         if self.post_targets && self.hdr_ok {
-            post::HDR_FORMAT
+            self.float
         } else {
             OFFSCREEN_FORMAT
         }
@@ -6781,17 +6959,21 @@ impl PcRenderer {
     /// Before a main-screen frame: the scene targets, the multisampled
     /// color and the pipelines the post stack draws with (`on`), or back
     /// to the plain frame once it stops.
-    fn prepare_post(&mut self, on: bool) {
+    fn prepare_post(&mut self, on: bool, packed: bool) {
         use precompile::JobKind as J;
-        if on != self.post_targets {
-            self.post_targets = on;
+        if on {
+            self.set_float(self.float_for(packed));
+        }
+        let turned = on != self.post_targets;
+        self.post_targets = on;
+        let want = self.msaa_format();
+        if turned || (on && self.scene.as_ref().is_some_and(|s| s.format != want)) {
             self.rebuild_scene_targets(false);
         }
-        let want = self.msaa_format();
         // Linear blending that copies reads the multisampled color.
         self.msaa_sampled |= self.commands.contains(&Cmd::Space(true))
-            && !(self.scene_asked && want == post::HDR_FORMAT)
-            && self.blend_route(want == post::HDR_FORMAT) == blend::Route::Copy;
+            && !(self.scene_asked && post::is_hdr(want))
+            && self.blend_route(post::is_hdr(want)) == blend::Route::Copy;
         let sampled = self.msaa_sampled;
         if self
             .msaa_targets
@@ -6830,6 +7012,7 @@ impl PcRenderer {
                     (&self.water.groups, &self.water.bgl),
                     ms,
                     self.webgl2,
+                    self.float,
                 )));
             }
             if self.gpu.as_ref().is_some_and(|g| !g.has_hdr(ms)) {
@@ -6840,7 +7023,7 @@ impl PcRenderer {
             {
                 let src = g.ms_source();
                 let samples = if ms { MSAA_SAMPLES } else { 1 };
-                let p = gpu_tnl::pipelines(&self.device, &src, samples, post::HDR_FORMAT);
+                let p = gpu_tnl::pipelines(&self.device, &src, samples, self.float);
                 g.install_hdr(ms, p);
             }
         }
@@ -6862,7 +7045,12 @@ impl PcRenderer {
         // targets and pipelines (or their removal once it stops).
         let post_frame = if second { None } else { self.frame_post() };
         if !second {
-            self.prepare_post(post_frame.is_some());
+            // A picture with an alpha of its own keeps it: the scene's 32
+            // bits have none.
+            let packed = post_frame.as_ref().is_some_and(|(p, _)| {
+                p.precision == trino_core::ScenePrecision::Bits32 && self.clear.a == 255
+            });
+            self.prepare_post(post_frame.is_some(), packed);
         }
         if self.strict {
             // With two screens, the main screen's counts are in `main_*`:
@@ -7176,11 +7364,7 @@ impl PcRenderer {
             && self.ms_pipelines.is_some()
             && (!scaled || scene_pass);
         if !self.linear_sets.is_empty() {
-            let hdr = scene_pass
-                && self
-                    .scene
-                    .as_ref()
-                    .is_some_and(|t| t.format == post::HDR_FORMAT);
+            let hdr = scene_pass && self.scene.as_ref().is_some_and(|t| post::is_hdr(t.format));
             let (lamp_marks, lamp_maps) = if second || self.lamp_marks.is_empty() {
                 Default::default()
             } else {
@@ -7209,7 +7393,7 @@ impl PcRenderer {
             let gpu = self.linear_gpu.as_mut().expect("just made");
             let debug = (self.shadow_view == ShadowView::Debug).then_some(ShadowView::DEBUG_COLOR);
             gpu.shadowed = variant.lamps;
-            gpu.ensure(&self.device, variant);
+            gpu.ensure(&self.device, variant, self.float);
             let (meshes, all, owned) = (&self.meshes, &self.lamp_casters, &self.map_own);
             let mut world = Vec::new();
             let map_cuts = &self.map_cuts;
@@ -7369,11 +7553,7 @@ impl PcRenderer {
                 * 0.5;
             // With MSAA the composite reads the multisampled depth (its
             // first sample), as the AO does; into an HDR scene, its twin.
-            let hdr = scene_pass
-                && self
-                    .scene
-                    .as_ref()
-                    .is_some_and(|t| t.format == post::HDR_FORMAT);
+            let hdr = scene_pass && self.scene.as_ref().is_some_and(|t| post::is_hdr(t.format));
             let (pass, depth) = match (&self.msaa_targets, ms) {
                 (Some(t), true) if hdr => (
                     &mut self.hdr_sets[1].as_mut().expect("prepare_post").map,
@@ -7464,11 +7644,7 @@ impl PcRenderer {
             // With MSAA the occlusion reads the multisampled depth (its
             // first sample); its own pass, as its bind groups hold the view.
             // Into an HDR scene, its twin.
-            let hdr = scene_pass
-                && self
-                    .scene
-                    .as_ref()
-                    .is_some_and(|t| t.format == post::HDR_FORMAT);
+            let hdr = scene_pass && self.scene.as_ref().is_some_and(|t| post::is_hdr(t.format));
             let (pass, depth) = match (&self.msaa_targets, ms) {
                 (Some(t), true) if hdr => (
                     &mut self.hdr_sets[1].as_mut().expect("prepare_post").ao,
@@ -7521,11 +7697,7 @@ impl PcRenderer {
                 _ => scene_depth,
             };
             let hdr = self.scene_is_hdr(scene_pass);
-            let format = if hdr {
-                post::HDR_FORMAT
-            } else {
-                OFFSCREEN_FORMAT
-            };
+            let format = if hdr { self.float } else { OFFSCREEN_FORMAT };
             let pass = self.atmos_passes[atmos_slot(hdr, ms)].get_or_insert_with(|| {
                 atmosphere::AtmosPass::new(&self.device, format, ms, self.webgl2, self.hdr_ok)
             });
@@ -7557,9 +7729,10 @@ impl PcRenderer {
             let speed = self.frame_speed_blur(bloom_only);
             let lut = settings.grading.and_then(|id| self.luts.get(&id));
             let lut_b = settings.grading_to.and_then(|id| self.luts.get(&id));
+            let float = self.hdr_ok.then_some(self.float);
             let pass = self
                 .post_pass
-                .get_or_insert_with(|| post::PostPass::new(&self.device, self.hdr_ok));
+                .get_or_insert_with(|| post::PostPass::new(&self.device, float));
             if let Some(scene) = &self.scene {
                 let work = pass.encode(
                     &self.device,
@@ -7774,6 +7947,7 @@ impl PcRenderer {
                 &self.sources,
                 (&self.water.groups, &self.water.bgl),
                 self.webgl2,
+                self.float,
             )
         });
         let any = |f: fn(&Segment) -> bool| segments.iter().any(f);
@@ -7825,8 +7999,168 @@ impl PcRenderer {
         ms: MsPass,
         space: &mut bool,
     ) -> (u32, u32) {
-        let runs = batch::spaces(segments, space);
+        let no_alpha = dest == Dest::Main
+            && scene
+            && (self.scene.as_ref()).is_some_and(|t| t.format == post::PACKED_FORMAT);
+        if !no_alpha || !once::any(segments) {
+            return self.record_spaces(encoder, dest, scene, segments, load, ms, space, None);
+        }
+        // What the scene's alpha would draw once per pixel: each group in a
+        // layer, the scene's pass cut around it (`once.rs`).
         let msaa = ms != MsPass::Off && self.msaa_targets.is_some() && self.ms_pipelines.is_some();
+        let (mut draws, mut switches) = (0, 0);
+        let mut load = load;
+        let mut lead = None;
+        for (before, group) in once::split(segments) {
+            let mode = match group {
+                Some(_) if ms != MsPass::Off => MsPass::Hold,
+                _ => ms,
+            };
+            let over = lead.take();
+            let (d, s) = self.record_spaces(
+                encoder,
+                dest,
+                scene,
+                before,
+                load,
+                mode,
+                space,
+                over.as_ref(),
+            );
+            (draws, switches) = (draws + d, switches + s);
+            load = (wgpu::LoadOp::Load, wgpu::LoadOp::Load);
+            if let Some((kind, group)) = group {
+                let linear = self.linear_scene(scene) || *space;
+                batch::spaces(group, space);
+                let (d, view) = self.record_layer(encoder, kind, group, msaa);
+                draws += d;
+                let set = self.hdr_sets[msaa as usize].as_ref();
+                lead = set
+                    .and_then(|h| h.layer.as_ref())
+                    .map(|p| (linear, p.composite(&self.device, kind, linear, &view)));
+                self.times.once_layers += 1;
+            }
+        }
+        (draws, switches)
+    }
+
+    /// A pass that draws `group` into the layer's texture, under the
+    /// scene's depth. Returns its draw calls and the texture.
+    fn record_layer(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        kind: once::LayerKind,
+        group: &[Segment],
+        msaa: bool,
+    ) -> (u32, wgpu::TextureView) {
+        let extent = self.scene_extent();
+        if !self.layer.as_ref().is_some_and(|l| l.fits(extent, msaa)) {
+            let _pipes = pipes::scope(&self.pipe_entry);
+            self.layer = Some(once::LayerTarget::new(&self.device, extent, msaa));
+        }
+        let target = self.layer.as_mut().expect("just made");
+        target.idle = 0;
+        let view = target.view.clone();
+        let set = self.hdr_sets[msaa as usize].as_ref();
+        let (Some(scene), Some(pipes)) = (&self.scene, set.and_then(|h| h.layer.as_ref())) else {
+            return (0, view);
+        };
+        let depth = match &self.msaa_targets {
+            Some(t) if msaa => &t.depth,
+            _ => &scene.depth_view,
+        };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("trino-layer-pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+                depth_slice: None,
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: depth,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        if scene.size != scene.extent {
+            let (w, h) = scene.size;
+            pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
+        }
+        pass.set_bind_group(0, &self.globals_bg, &[]);
+        let mut draws = 0;
+        match kind {
+            once::LayerKind::Shadow => {
+                pass.set_pipeline(&pipes.shadow);
+                pass.set_vertex_buffer(0, self.tri_buf.slice(..));
+                pass.set_bind_group(1, &self.white_bg, &[]);
+            }
+            once::LayerKind::Text => {
+                pass.set_pipeline(&pipes.text);
+                pass.set_vertex_buffer(0, self.instance_buf.slice(..));
+            }
+        }
+        for segment in group {
+            match segment {
+                Segment::Tris {
+                    first,
+                    count,
+                    kind: TriKind::ShadowMark,
+                    ..
+                } => {
+                    pass.draw(*first..*first + *count, 0..1);
+                    draws += 1;
+                }
+                Segment::Sprites {
+                    sprite,
+                    instances,
+                    clip,
+                    mode: SpriteMode::FadeMark,
+                    ..
+                } => {
+                    let area = batch::scissor_pixels(*clip, self.internal_size, scene.size);
+                    let (Some(entry), Some((x, y, w, h))) = (self.sprites.get(sprite), area) else {
+                        continue;
+                    };
+                    pass.set_scissor_rect(x, y, w, h);
+                    pass.set_bind_group(1, &entry.bind_group, &[]);
+                    pass.draw(0..4, instances.clone());
+                    draws += 1;
+                }
+                _ => {}
+            }
+        }
+        drop(pass);
+        (draws, view)
+    }
+
+    /// The passes of one stretch, as [`record_runs`](Self::record_runs)
+    /// says. `lead`: a layer to put over the scene first, and whether it
+    /// mixes in linear light.
+    #[allow(clippy::too_many_arguments)]
+    fn record_spaces(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        dest: Dest,
+        scene: bool,
+        segments: &[Segment],
+        load: (wgpu::LoadOp<wgpu::Color>, wgpu::LoadOp<f32>),
+        ms: MsPass,
+        space: &mut bool,
+        lead: Option<&(bool, FullDraw)>,
+    ) -> (u32, u32) {
+        let mut runs = batch::spaces(segments, space);
+        let msaa = ms != MsPass::Off && self.msaa_targets.is_some() && self.ms_pipelines.is_some();
+        let over = lead.map(|(_, draw)| draw);
         if dest == Dest::Main && self.linear_scene(scene) {
             let Some(color) = self.pass_color(dest, scene, msaa) else {
                 return (0, 0);
@@ -7834,10 +8168,34 @@ impl PcRenderer {
             self.ensure_blend(segments, true, msaa, blend::Route::View);
             self.times.linear_blend_passes += 1;
             let target = Some(&color);
-            return self.record_segments(encoder, dest, scene, segments, load, ms, target, None);
+            return self.record_segments(
+                encoder,
+                dest,
+                scene,
+                segments,
+                load,
+                ms,
+                target,
+                [None, over],
+            );
+        }
+        // The layer goes over it in the space its draws were in.
+        if let Some((linear, _)) = lead
+            && runs.first().is_none_or(|r| r.0 != *linear)
+        {
+            runs.insert(0, (*linear, &[]));
         }
         if !runs.iter().any(|(linear, _)| *linear) {
-            return self.record_segments(encoder, dest, scene, segments, load, ms, None, None);
+            return self.record_segments(
+                encoder,
+                dest,
+                scene,
+                segments,
+                load,
+                ms,
+                None,
+                [None, over],
+            );
         }
         let hdr = dest == Dest::Main && self.scene_is_hdr(scene);
         let route = self.blend_route(hdr);
@@ -7905,7 +8263,7 @@ impl PcRenderer {
                 (color_load, depth_load),
                 mode,
                 linear.then_some(&target),
-                copy,
+                [copy, over.filter(|_| i == 0)],
             );
             draws += d;
             switches += s;
@@ -7920,8 +8278,8 @@ impl PcRenderer {
     /// clearing color and depth. Returns the GPU draw calls and the
     /// pipeline changes between them. `linear`: the target whose blender
     /// works in linear light, drawn into in place of that color by the
-    /// pipelines' twins; `copy`: a full-screen draw first
-    /// ([`record_runs`](Self::record_runs)).
+    /// pipelines' twins; `first`: full-screen draws before the
+    /// segments (a copy of the picture, a layer over it).
     #[allow(clippy::too_many_arguments)]
     fn record_segments(
         &self,
@@ -7932,7 +8290,7 @@ impl PcRenderer {
         (color_load, depth_load): (wgpu::LoadOp<wgpu::Color>, wgpu::LoadOp<f32>),
         ms: MsPass,
         linear_target: Option<&wgpu::TextureView>,
-        copy: Option<&(wgpu::RenderPipeline, wgpu::BindGroup)>,
+        first: [Option<&FullDraw>; 2],
     ) -> (u32, u32) {
         let second = dest != Dest::Main;
         let (color_view, depth_view, globals_bg) = match (dest, &self.second, &self.scene) {
@@ -7978,12 +8336,7 @@ impl PcRenderer {
             ),
         };
         // The post stack's HDR scene: every pipeline's twin (issue #64).
-        let hdr = !second
-            && scene
-            && self
-                .scene
-                .as_ref()
-                .is_some_and(|t| t.format == post::HDR_FORMAT);
+        let hdr = !second && scene && self.scene.as_ref().is_some_and(|t| post::is_hdr(t.format));
         let hdr_set = if hdr {
             self.hdr_sets[ms.is_some() as usize].as_deref()
         } else {
@@ -8077,7 +8430,7 @@ impl PcRenderer {
                 pass.set_viewport(0.0, 0.0, t.size.0 as f32, t.size.1 as f32, 0.0, 1.0);
             }
         }
-        if let Some((pipeline, from)) = copy {
+        for (pipeline, from) in first.into_iter().flatten() {
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, from, &[]);
             pass.draw(0..3, 0..1);
@@ -8899,6 +9252,12 @@ impl Renderer for PcRenderer {
         }
         if let Some(t) = &mut self.scene {
             t.begin_frame();
+        }
+        if let Some(l) = &mut self.layer {
+            l.idle += 1;
+            if l.idle > blend::TARGET_IDLE {
+                self.layer = None;
+            }
         }
         self.poses.clear();
         self.joint_poses.begin_frame();
@@ -11369,6 +11728,7 @@ mod webgl2_tests {
             ("occlusion", ao::over_wgsl(false, true)),
             ("atmosphere", atmosphere::over_wgsl(false, true)),
             ("shadow map", shadow_map::over_wgsl(false, true)),
+            ("once per pixel", once::wgsl(false)),
         ] {
             let n = glsl_es_300(&source).unwrap_or_else(|e| panic!("{name} (linear blend): {e}"));
             assert!(n > 0, "{name}");
@@ -11390,6 +11750,35 @@ mod webgl2_tests {
         // texture's `textureLoad`, which is why the map read is rewritten.
         let raw = glsl_es_300(&map(&depth_as_float(wgsl))).unwrap_err();
         assert!(raw.contains("textureLoad"), "{raw}");
+    }
+
+    /// 32-bit float targets only where the adapter draws, blends, filters
+    /// and resolves them, and only with WebGPU's feature: WebGL2's backend
+    /// has none to list, and says what the format does.
+    #[test]
+    fn packed_targets_need_every_use_the_scene_makes() {
+        use wgpu::TextureFormatFeatureFlags as F;
+        use wgpu::TextureUsages as U;
+        let all = wgpu::TextureFormatFeatures {
+            allowed_usages: U::RENDER_ATTACHMENT | U::TEXTURE_BINDING | U::COPY_SRC,
+            flags: F::BLENDABLE | F::FILTERABLE | F::MULTISAMPLE_RESOLVE | F::MULTISAMPLE_X4,
+        };
+        assert!(packed_renders(&all, true, false), "WebGPU, Vulkan");
+        assert!(packed_renders(&all, false, true), "WebGL2");
+        assert!(!packed_renders(&all, false, false), "WebGPU without it");
+        for missing in [
+            F::BLENDABLE,
+            F::FILTERABLE,
+            F::MULTISAMPLE_RESOLVE,
+            F::MULTISAMPLE_X4,
+        ] {
+            let mut less = all;
+            less.flags -= missing;
+            assert!(!packed_renders(&less, true, false), "without {missing:?}");
+        }
+        let mut less = all;
+        less.allowed_usages -= U::RENDER_ATTACHMENT;
+        assert!(!packed_renders(&less, true, true));
     }
 
     /// The transform adds one nearest sampler per depth texture, at the

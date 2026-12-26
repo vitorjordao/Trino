@@ -4697,26 +4697,134 @@ pub fn linear_blend(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
     if !renderer.caps().linear_blend {
         return Ok(DynamicProbe::NoneHere);
     }
-    for post in [false, true] {
+    for post in LINEAR_BLEND_FRAMES {
         linear_blend_frame(renderer, post);
-        if !check_linear_blend(|x, y| renderer.read_pixel(x, y))? {
+        if !check_linear_blend(post, |x, y| renderer.read_pixel(x, y))? {
             return Ok(DynamicProbe::Skipped);
         }
     }
+    planar_once_frame(renderer);
+    let size = (renderer.caps().screen_width, renderer.caps().screen_height);
+    check_planar_once((size.0 as u32, size.1 as u32), |x, y| {
+        renderer.read_pixel(x, y)
+    })?;
     Ok(DynamicProbe::Probed)
 }
 
-/// [`linear_blend_frame`]'s pixels against [`LINEAR_BLEND_PROBES`], within
-/// 1/255; `false` where `read` gives none.
+/// The step's frames: without a post stack, and through one whose scene has
+/// 64 bits a pixel, then 32 (`ScenePrecision`, ADR 0090).
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-pub fn check_linear_blend(
+pub const LINEAR_BLEND_FRAMES: [Option<trino_core::ScenePrecision>; 3] = [
+    None,
+    Some(trino_core::ScenePrecision::Bits64),
+    Some(trino_core::ScenePrecision::Bits32),
+];
+
+/// Two planar shadows, one over the other, in a scene of 32 bits a pixel:
+/// it has no alpha to mark who darkened a pixel, and the overlap is still
+/// as dark as one shadow (ADR 0090).
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn planar_once_frame(renderer: &mut dyn Renderer) {
+    use trino_core::{DynVertex, DynamicMesh, ShadowCast, ShadowPlane, ShadowSettings, ShadowTier};
+    renderer.begin_frame(Color::BLACK);
+    renderer.set_post(Some(&trino_core::PostSettings {
+        precision: trino_core::ScenePrecision::Bits32,
+        ..trino_core::PostSettings::DEFAULT
+    }));
+    renderer.set_camera(&PLANAR_ONCE_CAMERA);
+    renderer.set_light(&trino_core::Light {
+        dir: Vec3::new(0.0, -0.7, -0.7),
+        ..DEFAULT_LIGHT
+    });
+    renderer.set_shadows(Some(&ShadowSettings {
+        tier_max: ShadowTier::Planar,
+        color: Color::rgba(0, 0, 0, 128),
+        ..ShadowSettings::DEFAULT
+    }));
+    renderer.set_shadow_receivers(&[ShadowPlane::ground(0.0)]);
+    let flat = |half: f32| {
+        [(-half, -half), (half, -half), (half, half), (-half, half)].map(|(x, z)| {
+            DynVertex::new(Vec3::new(x, 0.0, z), Vec3::new(0.0, 1.0, 0.0), Color::WHITE)
+        })
+    };
+    let (floor, tile) = (flat(4.0), flat(0.5));
+    let params = |shadow| ModelParams {
+        shadow,
+        ..flat_gray(200, trino_core::Blend::Alpha)
+    };
+    let mut quad = |v: &[DynVertex], at: Vec3, shadow| {
+        let at = Transform3 {
+            position: at,
+            ..Transform3::default()
+        };
+        let mesh = DynamicMesh::new(v, &[0, 1, 2, 0, 2, 3]);
+        let params = ModelParams {
+            double_sided: true,
+            ..params(shadow)
+        };
+        renderer.draw_mesh(&mesh, &at.matrix(), &params);
+    };
+    quad(&floor, Vec3::ZERO, ShadowCast::None);
+    for x in [-0.25, 0.25] {
+        quad(&tile, Vec3::new(x, 0.5, 1.0), ShadowCast::Mesh);
+    }
+    renderer.end_frame();
+}
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const PLANAR_ONCE_CAMERA: Camera3 = Camera3 {
+    eye: Vec3::new(0.0, 3.0, -4.0),
+    target: Vec3::ZERO,
+    ..Camera3::DEFAULT
+};
+
+/// [`planar_once_frame`]'s pixels: the floor by itself, under one shadow and
+/// under both. `false` where `read` gives none.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_planar_once(
+    size: (u32, u32),
     mut read: impl FnMut(u32, u32) -> Option<Color>,
 ) -> Result<bool, &'static str> {
+    let mut seen = [0u8; 3];
+    for (seen, x) in seen.iter_mut().zip([1.5, 0.5, 0.0]) {
+        let screen = Vec2::new(size.0 as f32, size.1 as f32);
+        let at = PLANAR_ONCE_CAMERA.world_to_screen(Vec3::new(x, 0.0, 0.25), screen);
+        let at = at.ok_or("planar shadows: a probe is off the picture")?;
+        let Some(c) = read(at.x as u32, at.y as u32) else {
+            return Ok(false);
+        };
+        *seen = c.g;
+    }
+    let [lit, one, both] = seen;
+    if lit < 190 {
+        return Err("planar shadows: the floor is not lit beside them");
+    }
+    if !(80..=125).contains(&one) {
+        return Err("planar shadows: one shadow doesn't darken the floor by half");
+    }
+    if one.abs_diff(both) > 3 {
+        return Err("planar shadows: the overlap is not as dark as one shadow");
+    }
+    Ok(true)
+}
+
+/// [`linear_blend_frame`]'s pixels against [`LINEAR_BLEND_PROBES`], within
+/// 1/255 (3 for a scene of 32 bits, whose writes are cut to 5 or 6 bits and
+/// an exponent); `false` where `read` gives none.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_linear_blend(
+    post: Option<trino_core::ScenePrecision>,
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    let by = match post {
+        Some(trino_core::ScenePrecision::Bits32) => 3,
+        _ => 1,
+    };
     for (x, y, want, why) in LINEAR_BLEND_PROBES {
         let Some(got) = read(x, y) else {
             return Ok(false);
         };
-        let far = |a: u8, b: u8| a.abs_diff(b) > 1;
+        let far = |a: u8, b: u8| a.abs_diff(b) > by;
         if far(got.r, want.r) || far(got.g, want.g) || far(got.b, want.b) {
             return Err(why);
         }
@@ -4759,7 +4867,7 @@ pub const LINEAR_BLEND_PROBES: [(u32, u32, Color, &str); 4] = [
 /// `post`: through a post stack that changes nothing, whose scene then holds
 /// linear light; the numbers are the same.
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-pub fn linear_blend_frame(renderer: &mut dyn Renderer, post: bool) {
+pub fn linear_blend_frame(renderer: &mut dyn Renderer, post: Option<trino_core::ScenePrecision>) {
     use trino_core::lit::LinearBlend;
     use trino_core::{Blend, DynVertex, DynamicMesh};
     let caps = *renderer.caps();
@@ -4771,7 +4879,11 @@ pub fn linear_blend_frame(renderer: &mut dyn Renderer, post: bool) {
         ..Camera3::DEFAULT
     };
     renderer.begin_frame(Color::rgb(22, 22, 46));
-    renderer.set_post(post.then_some(&trino_core::PostSettings::DEFAULT));
+    let post = post.map(|precision| trino_core::PostSettings {
+        precision,
+        ..trino_core::PostSettings::DEFAULT
+    });
+    renderer.set_post(post.as_ref());
     renderer.set_camera(&camera);
     renderer.set_linear_blend(Some(&LinearBlend::ALL));
     // Screen pixels to the plane 2 m ahead, by the engine's own projection.

@@ -863,6 +863,11 @@ impl GpuTnl {
         self.hdr_pipelines[ms as usize].is_some()
     }
 
+    /// Swap the HDR pipelines with `parked` ones, of the other precision.
+    pub fn swap_hdr(&mut self, parked: &mut [Option<[wgpu::RenderPipeline; MESH_PIPES]>; 2]) {
+        std::mem::swap(&mut self.hdr_pipelines, parked);
+    }
+
     /// HDR pipelines (kept if already set).
     pub fn install_hdr(&mut self, ms: bool, pipes: [wgpu::RenderPipeline; MESH_PIPES]) {
         self.hdr_pipelines[ms as usize].get_or_insert(pipes);

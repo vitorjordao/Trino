@@ -159,8 +159,8 @@ pub use players::{
     PlayerSetup, PlayersInput, PlayersRequest, Seats, first_seat,
 };
 pub use post::{
-    Bloom, Glow, GlowMode, Lut, LutError, LutId, PostSettings, PostTier, SpeedBlur, Tonemap,
-    draw_glow,
+    Bloom, Glow, GlowMode, Lut, LutError, LutId, PostSettings, PostTier, ScenePrecision, SpeedBlur,
+    Tonemap, draw_glow,
 };
 pub use precompile::{LinearPasses, PrecompileMode, PrecompileRequest, PrecompileStatus};
 pub use props::{NO_NODE, PropKind, PropList, PropValue, Props, PropsError, PropsSection};

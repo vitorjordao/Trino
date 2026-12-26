@@ -364,9 +364,10 @@ impl Variant {
         self.terms as usize * 8 + self.lamps as usize * 4 + self.hdr as usize * 2 + self.ms as usize
     }
 
-    pub fn format(self) -> wgpu::TextureFormat {
+    /// `float`: the post stack's scene's.
+    pub fn format(self, float: wgpu::TextureFormat) -> wgpu::TextureFormat {
         if self.hdr {
-            super::post::HDR_FORMAT
+            float
         } else {
             super::OFFSCREEN_FORMAT
         }
@@ -637,13 +638,13 @@ impl LinearGpu {
     }
 
     /// Build the pipelines of `v` if they are missing.
-    pub(super) fn ensure(&mut self, device: &wgpu::Device, v: Variant) {
+    pub(super) fn ensure(&mut self, device: &wgpu::Device, v: Variant, float: wgpu::TextureFormat) {
         if self.pipes(v).is_some() {
             return;
         }
         let shaders = self.shaders[v.lamps as usize][v.terms as usize]
             .get_or_insert_with(|| self.source.shaders(device, v.terms, v.lamps));
-        let built = (self.source).build(device, shaders, v.format(), v.samples());
+        let built = (self.source).build(device, shaders, v.format(float), v.samples());
         self.pipes[v.slot()] = Some(built);
     }
 
@@ -651,6 +652,24 @@ impl LinearGpu {
     /// was faster.
     pub(super) fn install(&mut self, v: Variant, pipes: LinearPipes) {
         self.pipes[v.slot()].get_or_insert(pipes);
+    }
+
+    /// Swap the float scenes' pipelines with `parked` ones, of the other
+    /// precision.
+    pub(super) fn swap_hdr(&mut self, parked: &mut Vec<Option<LinearPipes>>) {
+        parked.resize_with(Variant::COUNT, || None);
+        for (slot, other) in self
+            .pipes
+            .iter_mut()
+            .zip(parked)
+            .enumerate()
+            .filter_map(|(i, p)| {
+                // (`Variant::slot`'s HDR bit.)
+                (i & 2 != 0).then_some(p)
+            })
+        {
+            std::mem::swap(slot, other);
+        }
     }
 
     pub(super) fn has_lamp_pass(&self) -> bool {

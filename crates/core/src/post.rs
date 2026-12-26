@@ -146,6 +146,30 @@ impl LutId {
     }
 }
 
+/// How many bits a pixel of the post stack's 3D takes
+/// ([`PostSettings::precision`]): its target, the bloom's chain and every
+/// copy of them.
+///
+/// On an integrated GPU, whose memory is the system's, that target is much
+/// of a frame's cost: each layer drawn over another reads and writes it.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum ScenePrecision {
+    /// `Rgba16Float`: ten bits of mantissa a channel, and an alpha.
+    #[default]
+    Bits64,
+    /// `Rg11b10Ufloat`: half the bytes, no alpha. Red and green keep six
+    /// bits of mantissa and blue five, so a step is at most 1.6 % (blue
+    /// 3.1 %) of the light it stands on, finest where the scene holds
+    /// linear light (`lit::LinearBlend::scene`): over encoded values the
+    /// brightest steps are wider than the picture's own. A slow gradient
+    /// can show them; [`PostSettings::grain`] hides them.
+    ///
+    /// The frame falls back to [`Bits64`](Self::Bits64) where the GPU can't
+    /// blend into the format, and where the frame's clear color is
+    /// translucent (the picture then carries an alpha).
+    Bits32,
+}
+
 /// One frame's post-processing ([`crate::Renderer::set_post`]).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct PostSettings {
@@ -168,6 +192,11 @@ pub struct PostSettings {
     pub vignette: f32,
     /// Film grain (monochrome, changes every frame), 0..=1.
     pub grain: f32,
+    /// The bits a pixel of the 3D takes under the stack (issue #300). The
+    /// Full tier only. Choose it once: a change builds the passes of the
+    /// other format ([`crate::PrecompileRequest::with_precision`] ahead of
+    /// it) and makes new targets.
+    pub precision: ScenePrecision,
 }
 
 impl PostSettings {
@@ -182,6 +211,7 @@ impl PostSettings {
         grading_mix: 0.0,
         vignette: 0.0,
         grain: 0.0,
+        precision: ScenePrecision::Bits64,
     };
 
     /// A filmic start: AgX, a soft bloom, a light vignette.
@@ -194,6 +224,7 @@ impl PostSettings {
         grading_mix: 0.0,
         vignette: 0.2,
         grain: 0.0,
+        precision: ScenePrecision::Bits64,
     };
 
     /// The settings with every field in its valid range (NaN takes the
@@ -216,6 +247,7 @@ impl PostSettings {
             grading_mix: fix(self.grading_mix, 0.0, 1.0, 0.0),
             vignette: fix(self.vignette, 0.0, 1.0, 0.0),
             grain: fix(self.grain, 0.0, 1.0, 0.0),
+            precision: self.precision,
         }
     }
 }

@@ -363,10 +363,14 @@ moved or not. A bias (§13) added a normal per vertex and a test per triangle.
   and what cuts its holes (submesh, texture and how it is sampled, scroll, cutoff). Under a bias also the
   direction to the sun, the pull's reach in world units and whether both sides cast. All of it as bits, compared
   whole; a hash only finds it.
-- **Still means the same state as the frame before.** Such a caster is placed once more, into a span of a
+- **Still means the same state for 8 frames in a row.** Such a caster is placed once more, into a span of a
   kept buffer (`sun_casters.rs`), and costs a comparison from then on. Any other goes into the frame's own
-  buffer, written whole, as before: what moves never makes a hole in the kept ones. A posed caster is
-  posed each frame to know its joints, and placed only when they changed.
+  buffer, written whole, as before. A posed caster is posed each frame to know its joints, and placed only
+  when they changed.
+- **What moves in steps is not still.** A simulation at 60 Hz on a screen of 120, or at 50 Hz on one of 60, shows
+  a mover the same in two frames running. With two frames for a rest, each of its places was kept and never
+  used again. Movers of up to 8 frames a step (30 Hz at 240) never touch the kept buffers; a slower one
+  leaves its places soon (Holes, below).
 - **The same map.** The vertices come from the same functions, and a depth map holds the nearest whatever
   the order, so the picture is the old one byte for byte.
 - **The texel stays.** `map_fit`'s box depends on the lens, the picture's shape, the distance and the map's
@@ -376,11 +380,13 @@ moved or not. A bias (§13) added a normal per vertex and a test per triangle.
   none of them is in the state.
 - **Holes.** The kept buffers are blocks, each with a list of free runs that join again. The first has 64 KB and
   each new one is as big as all before it, up to 1 MB: blocks of 1 MB from the start put a small page's peak over
-  the Web's ceiling (`tools/web-test/memory.mjs`). An empty block is freed. Every 64 frames, casters unseen for 600 go, and when more than half of what is held (past 1 MB) is
-  holes, the emptiest block is given up and its casters move to the others. 600 frames without a map free it all.
+  the Web's ceiling (`tools/web-test/memory.mjs`). An empty block is freed. Every 64 frames, casters unseen
+  for 8 times the frames they were of use go (600 at most: one never used again goes at once), and when more
+  than half of what is held (past 1 MB) is holes, the emptiest block is given up and its casters move to the
+  others. 600 frames without a map free it all.
 - **Memory.** 36 bytes a solid triangle, 72 a cut one: what the frame's buffer held, once for every caster
   that rests. `MemoryPolicy::shadow_casters` bounds it (64 MB; 16 MB under `SAVE`, the Web); a caster past it
-  is sent each frame. The frame's buffer shrinks after 64 frames four times too big. Both are in `VideoMemory::buffers` and
+  is sent each frame and asks for room again after 32 to 63 frames, not all in the same one. The frame's buffer shrinks after 64 frames four times too big. Both are in `VideoMemory::buffers` and
   `allocations`, so the Web asks the GPU whether it had room, and a refusal (`forget_gpu_meshes`) or a
   renderer that takes over starts them again.
 - **Draws.** Neighbors in a buffer join: a level kept in one go is a draw per block. One whose casters leave and
@@ -396,14 +402,19 @@ moved or not. A bias (§13) added a normal per vertex and a test per triangle.
 
   | Case | Before, ms | After, ms | Before, KB a frame | After, KB a frame |
   |---|---|---|---|---|
-  | no shadows | 0.26 | 0.22 | 25 | 25 |
-  | map | 1.73 | 0.94 | 6 413 | 1 117 |
-  | map, `normal_bias` 1 | 5.67 | 1.12 | 3 219 | 571 |
-  | the same, every caster moving | 5.77 | 5.62 | 3 219 | 3 219 |
-  | the same, a lens that zooms | 5.74 | 5.46 | 3 208 | 3 208 |
+  | no shadows | 0.22 | 0.32 | 25 | 25 |
+  | map | 1.74 | 0.96 | 6 413 | 1 160 |
+  | map, `normal_bias` 1 | 5.66 | 1.52 | 3 219 | 593 |
+  | the same, every caster moving | 5.62 | 5.75 | 3 219 | 3 219 |
+  | the same, moving every second frame | 5.55 | 5.73 | 3 219 | 3 219 |
+  | the same, a lens that zooms | 5.59 | 5.73 | 3 208 | 3 208 |
+  | still, room for a third (`shadow_casters` 1 MB) | 5.56 | 4.14 | 3 219 | 2 228 |
+  | still, room for next to none (64 KB) | 5.56 | 5.77 | 3 219 | 3 163 |
 
-  Median of three alternated rounds; the last two rows moved by up to 0.5 ms from round to round, more than they differ.
-  What is still sent in rows two and three is the 12 posed casters.
+  Median of three alternated rounds on a busy machine: one case moved by up to 0.9 ms from round to round, so
+  only the still rows and the one with room for a third say anything. What is still sent in rows two and three is the 12 posed casters, and
+  those that come into the box as the camera turns. Moving every second frame held 70 MB of buffers with two
+  frames for a rest, and holds 4 MB (the frame's own) with 8.
 
 - **Tests:** `crates/platform-pc/tests/sun_casters.rs` counts bytes, changes each part of the state alone and holds every frame to a
   renderer that keeps nothing; the store's own accounts are unit tests.

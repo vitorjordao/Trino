@@ -3,7 +3,8 @@
 //! casters and 12 posed ones under a camera that turns, without shadows,
 //! with a map, and with a map whose casters are pulled in
 //! ([`ShadowSettings::normal_bias`]); then the cases that keep nothing:
-//! every caster moving, and a lens that zooms (another texel each frame).
+//! every caster moving, each frame or every second one, and a lens that zooms
+//! (another texel each frame); then a level past `MemoryPolicy::shadow_casters`.
 
 use std::time::Instant;
 
@@ -13,6 +14,7 @@ use trino_core::{
     AnimRef, ClipId, Color, DynVertex, DynamicMesh, Mat34, Material, ModelId, ModelParams,
     Renderer, ShadowCast, ShadowSettings, Transform3, Vec3,
 };
+use trino_platform_pc::renderer::MemoryPolicy;
 use trino_platform_pc::{PcRenderer, SimProfile};
 
 /// The CPU time this thread ran, µs (not the wall's, which a busy machine
@@ -80,10 +82,15 @@ struct Case {
     bias: Option<f32>,
     moving: bool,
     zoom: bool,
+    /// Frames between two steps of what moves.
+    every: u32,
+    /// `MemoryPolicy::shadow_casters`.
+    limit: u64,
 }
 
 fn frame(r: &mut PcRenderer, c: &Case, n: u32) {
     let t = n as f32 / 60.0;
+    let stepped = (n / c.every * c.every) as f32 / 60.0;
     r.begin_frame(Color::BLACK);
     let turn = 0.3 * t;
     r.set_camera(&Camera3 {
@@ -117,7 +124,7 @@ fn frame(r: &mut PcRenderer, c: &Case, n: u32) {
         let (x, z) = ((k % 20) as f32 * 4.0 - 38.0, (k / 20) as f32 * 4.0 - 34.0);
         let m = Transform3 {
             position: Vec3::new(x, 0.0, z),
-            rotation: Vec3::new(0.0, k as f32 + if c.moving { t } else { 0.0 }, 0.0),
+            rotation: Vec3::new(0.0, k as f32 + if c.moving { stepped } else { 0.0 }, 0.0),
             ..Transform3::default()
         }
         .matrix();
@@ -139,10 +146,13 @@ fn frame(r: &mut PcRenderer, c: &Case, n: u32) {
     r.end_frame();
 }
 
-#[test]
-#[ignore = "a measurement: run alone, in release"]
-fn the_suns_map_by_case() {
+/// With `limit` for `MemoryPolicy::shadow_casters`, and nothing kept yet.
+fn renderer(limit: u64) -> PcRenderer {
     let mut r = pollster::block_on(PcRenderer::new_headless(SimProfile::Native)).unwrap();
+    r.set_memory_policy(MemoryPolicy {
+        shadow_casters: limit,
+        ..MemoryPolicy::KEEP
+    });
     r.set_internal_size(1920, 1080);
     let up = Vec3::new(0.0, 1.0, 0.0);
     let quad = [(-60.0, -60.0), (-60.0, 60.0), (60.0, 60.0), (60.0, -60.0)]
@@ -157,11 +167,19 @@ fn the_suns_map_by_case() {
     }
     let rig = chain(20, 41, 32, 1.8, Binding::Two, 20);
     r.upload_mesh(RIG, rig.encode().unwrap());
+    r
+}
+
+#[test]
+#[ignore = "a measurement: run alone, in release"]
+fn the_suns_map_by_case() {
     let case = |name, bias| Case {
         name,
         bias,
         moving: false,
         zoom: false,
+        every: 1,
+        limit: 64 << 20,
     };
     let cases = [
         case("no shadows", None),
@@ -175,8 +193,25 @@ fn the_suns_map_by_case() {
             zoom: true,
             ..case("bias 1, zoom", Some(1.0))
         },
+        Case {
+            moving: true,
+            every: 2,
+            ..case("bias 1, every two", Some(1.0))
+        },
+        // Room for a third of the level, and for next to none.
+        Case {
+            limit: 1 << 20,
+            ..case("bias 1, 1 MB", Some(1.0))
+        },
+        Case {
+            limit: 64 << 10,
+            ..case("bias 1, 64 KB", Some(1.0))
+        },
     ];
     for c in &cases {
+        let mut r = renderer(c.limit);
+        let (mut held, mut most) = (r.allocations(), 0);
+        let mut grown = 0;
         let (mut cpu, mut sent, mut calls) = (Vec::new(), 0u64, 0);
         for n in 0..WARM + FRAMES {
             let start = Instant::now();
@@ -185,21 +220,28 @@ fn the_suns_map_by_case() {
             let us = thread_us(start) - t0;
             // (Nothing waits for the GPU inside the time.)
             let _ = r.read_pixel(0, 0);
-            if n >= WARM {
+            if n < WARM {
+                held = r.allocations();
+            } else {
                 cpu.push(us);
                 sent += u64::from(r.frame_times().upload_bytes);
                 calls += r.frame_times().draw_calls;
+                grown += u32::from(r.allocations() != held);
+                held = r.allocations();
+                most = most.max(r.video_memory().buffers);
             }
         }
         cpu.sort_by(f64::total_cmp);
         let at = |q: usize| cpu[cpu.len() * q / 100] / 1000.0;
         println!(
-            "SUN {:<20} cpu ms p50 {:6.3} p95 {:6.3}  sent {:9.1} KB/frame  scene calls {}",
+            "SUN {:<20} cpu ms p50 {:6.3} p95 {:6.3}  sent {:9.1} KB/frame  scene calls {}  buffers {} KB, grown in {} frames",
             c.name,
             at(50),
             at(95),
             sent as f64 / f64::from(FRAMES) / 1024.0,
             calls / FRAMES,
+            most >> 10,
+            grown,
         );
     }
 }

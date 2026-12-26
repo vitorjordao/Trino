@@ -19,6 +19,10 @@ const FLOOR: ModelId = ModelId(0x3170);
 const POST: ModelId = ModelId(0x3171);
 const RIG: ModelId = ModelId(0x3172);
 const LEAF: ModelId = ModelId(0x3173);
+/// Two tubes side by side, a submesh each, without a texture of their own.
+const PAIR: ModelId = ModelId(0x3174);
+/// Frames until what is still is kept (the last one places it).
+const STILL: u32 = 9;
 const HOLES: [SpriteId; 2] = [
     SpriteId::from_path("runtime/holes-a"),
     SpriteId::from_path("runtime/holes-b"),
@@ -50,6 +54,40 @@ fn tube(r: f32, sides: u16) -> (Vec<DynVertex>, Vec<u16>) {
         i.extend([a, a + 1, b, b, a + 1, b + 1]);
     }
     (v, i)
+}
+
+fn pair() -> Vec<u8> {
+    let (mut v, mut i) = (Vec::new(), Vec::new());
+    for x in [-0.5, 0.5] {
+        let (mut tv, ti) = tube(0.35, 24);
+        for (k, v) in tv.iter_mut().enumerate() {
+            v.uv = Vec2::new((k / 2) as f32 / 12.0, v.position.y);
+            v.position.x += x;
+        }
+        let base = v.len() as u16;
+        v.append(&mut tv);
+        i.extend(ti.iter().map(|k| k + base));
+    }
+    let mesh = DynamicMesh {
+        uvs: true,
+        ..DynamicMesh::new(&v, &i)
+    };
+    let mut blob = vec![0; mesh.tmdl_len().unwrap()];
+    mesh.write_tmdl(&mut blob).unwrap();
+    let mut body = 2u32.to_le_bytes().to_vec();
+    let half = i.len() as u32 / 2;
+    for k in 0..2 {
+        for w in [k * half, half, 0, k, 1] {
+            body.extend(w.to_le_bytes());
+        }
+        for f in [0.0f32, 0.0, 0.0, 9.0] {
+            body.extend(f.to_le_bytes());
+        }
+    }
+    blob.extend(b"SUBM");
+    blob.extend((body.len() as u32).to_le_bytes());
+    blob.extend(body);
+    blob
 }
 
 /// A sheet `size` a side lying at `y`, its normal up.
@@ -105,6 +143,7 @@ fn load(r: &mut PcRenderer) {
     let (v, i) = tube(0.3, 24);
     r.upload_mesh(POST, bake(&v, &i));
     r.upload_mesh(LEAF, sheet(1.6, 1.2));
+    r.upload_mesh(PAIR, pair());
     r.upload_mesh(
         RIG,
         chain(8, 12, 12, 1.6, Binding::Two, 20).encode().unwrap(),
@@ -125,6 +164,8 @@ struct World {
     clock: f32,
     cutoff: Option<f32>,
     clamp: bool,
+    /// The part of the pair that has the holes.
+    part: usize,
     filter: TexFilter,
     sun: Vec3,
     bias: f32,
@@ -147,6 +188,7 @@ const WORLD: World = World {
     clock: 1.5,
     cutoff: Some(0.5),
     clamp: false,
+    part: 1,
     filter: TexFilter::Point,
     sun: Vec3::new(0.5, -1.0, 0.4),
     bias: 0.0,
@@ -215,7 +257,7 @@ fn end(r: &mut PcRenderer) -> (Vec<u8>, u32) {
     (r.read_offscreen(), r.frame_times().caster_bytes)
 }
 
-/// A post, a posed rig and a sheet with holes; the bytes sent for them.
+/// A post, a posed rig, a sheet with holes and a pair with holes in a part; the bytes sent for them.
 fn frame(r: &mut PcRenderer, w: &World) -> (Vec<u8>, u32) {
     begin(r, w);
     let p = caster(w);
@@ -239,14 +281,17 @@ fn frame(r: &mut PcRenderer, w: &World) -> (Vec<u8>, u32) {
     }
     let sheet = place(Vec3::new(2.4, 0.0, 0.0), Vec3::ZERO, Vec3::ONE);
     r.draw_model_matrix(LEAF, &sheet, v, &leaf);
+    let side = place(Vec3::new(0.0, 0.0, 2.5), Vec3::ZERO, Vec3::ONE);
+    r.draw_model_matrix(PAIR, &side, v, &leaf.only_submesh(w.part - 1));
     r.set_alpha_cutoff(None);
     end(r)
 }
 
 /// Until all that is still is kept.
 fn settle(r: &mut PcRenderer, w: &World) {
-    frame(r, w);
-    frame(r, w);
+    for _ in 0..STILL {
+        frame(r, w);
+    }
     assert_eq!(frame(r, w).1, 0, "still, and sent again");
 }
 
@@ -262,7 +307,7 @@ fn a_kept_caster_knows_what_it_was_made_from() {
     };
     type Change = fn(&mut World);
     // What changes, and whether any triangle does.
-    let changes: [(&str, Change, bool); 17] = [
+    let changes: [(&str, Change, bool); 18] = [
         ("place", |w| w.post.x += 0.4, true),
         ("turn", |w| w.turn.z = 0.7, true),
         ("stretch", |w| w.scale = Vec3::new(1.0, 1.0, 2.5), true),
@@ -272,6 +317,7 @@ fn a_kept_caster_knows_what_it_was_made_from() {
         ("scroll", |w| w.clock = 0.75, true),
         ("cutoff off", |w| w.cutoff = None, true),
         ("wrap", |w| w.clamp = true, true),
+        ("part", |w| w.part = 2, true),
         ("filter", |w| w.filter = TexFilter::Bilinear, true),
         ("sun", |w| w.sun = Vec3::new(-0.6, -1.0, 0.1), false),
         ("map size", |w| w.map = 256, false),
@@ -306,7 +352,7 @@ fn a_kept_caster_knows_what_it_was_made_from() {
             assert_eq!(sent > 0, moves, "{what}: {sent} bytes");
             // (A closed post casts the same from both sides, or nearly.)
             assert!(img != old || what.starts_with("both"), "{what}: no change");
-            frame(&mut kept, &w);
+            settle(&mut kept, &w);
             let (img, sent) = frame(&mut kept, &w);
             assert!(img == want && sent == 0, "{what}: again, {sent} bytes");
             let (img, _) = frame(&mut kept, &base);
@@ -395,10 +441,10 @@ fn a_still_caster_is_never_sent_again() {
             end(r).1
         };
         let what = format!("bias {bias}, linear {linear}, msaa {msaa}");
-        for n in 0..3 {
+        for n in 0..STILL {
             shot(&mut r, n, None, false);
         }
-        for n in 3..100 {
+        for n in STILL..100 {
             assert_eq!(shot(&mut r, n, None, false), 0, "{what}, frame {n}");
         }
         let runs = r.frame_times().caster_draws;
@@ -412,9 +458,15 @@ fn a_still_caster_is_never_sent_again() {
             let sent = shot(&mut r, n, None, true);
             assert!(sent > 0 && sent <= rig, "{what}: {sent} for one rig");
         }
-        for n in 0..4 {
-            shot(&mut r, n, None, false);
+        // In steps longer than a frame: 60 Hz at 120, and 50 Hz at 60.
+        let held = r.allocations();
+        for n in 0..60 {
+            for step in [n / 2, n - n / 6] {
+                let sent = shot(&mut r, n, Some(step as f32 * 0.03 + 1.0), false);
+                assert!(sent > 0 && sent <= post, "{what}: {sent} in steps");
+            }
         }
+        assert_eq!(r.allocations(), held, "{what}: what steps is kept");
     }
 }
 
@@ -426,7 +478,7 @@ fn a_still_caster_is_never_sent_again() {
 fn every_way_of_casting_is_the_same_picture() {
     let _gpu = gpu();
     let (Some(mut kept), Some(mut small), Some(mut fresh)) =
-        (renderer(64 << 20), renderer(1 << 20), renderer(0))
+        (renderer(64 << 20), renderer(100 << 10), renderer(0))
     else {
         return;
     };
@@ -451,6 +503,19 @@ fn every_way_of_casting_is_the_same_picture() {
             })
             .collect();
         r.draw_model_instances(POST, &copies, &p);
+        // Solid and cut in one: in little room, one part may find it alone.
+        r.set_alpha_cutoff(Some(0.5));
+        let holed = ModelParams {
+            texture: Some(HOLES[0]),
+            filter: TexFilter::Point,
+            ..p
+        };
+        for k in 0..12 {
+            let at = Vec3::new(k as f32 * 0.7 - 4.0, 0.0, 0.2);
+            let m = place(at, Vec3::new(0.0, t, 0.0), Vec3::ONE * 0.5);
+            r.draw_model_matrix(PAIR, &m, Material::VertexLit, &holed.only_submesh(k % 2));
+        }
+        r.set_alpha_cutoff(None);
         // Leaning: a stretch over a turn.
         let lean = place(
             Vec3::new(-2.5, 0.0, -1.5),
@@ -480,13 +545,15 @@ fn every_way_of_casting_is_the_same_picture() {
             for r in [&mut kept, &mut small, &mut fresh] {
                 r.set_hw_tnl(hw);
             }
-            for (n, t) in [0.0, 0.0, 0.0, 0.3, 0.3, 0.3, 0.0].into_iter().enumerate() {
+            let still = STILL as usize + 1;
+            for n in 0..2 * still + 2 {
+                let t = [0.0, 0.3, 0.0][n / still];
                 let what = format!("{w:?}, hw {hw}, frame {n}");
                 let (want, all) = shot(&mut fresh, &w, t);
                 let (img, sent) = shot(&mut kept, &w, t);
                 assert!(img == want, "{what}");
                 assert!(shot(&mut small, &w, t).0 == want, "little room: {what}");
-                if [2, 5].contains(&n) {
+                if n < 2 * still && n % still == still - 1 {
                     let own = 12 * 2 * 3 * VERT;
                     assert!(sent > 0 && sent <= own, "{what}: {sent} of {all}");
                 }
@@ -517,7 +584,7 @@ fn what_is_kept_is_counted_and_let_go() {
     };
     let bare = r.video_memory().buffers;
     let one = 1000 * 2 * 3 * VERT;
-    for _ in 0..3 {
+    for _ in 0..STILL {
         shot(&mut r, 10);
     }
     let (sent, held) = (shot(&mut r, 10), r.video_memory().buffers - bare);
@@ -525,7 +592,7 @@ fn what_is_kept_is_counted_and_let_go() {
     assert!(held >= u64::from(10 * one), "{held} bytes counted for ten");
     let before = r.allocations();
     // 40 × 72 KB is past 2 MB: the rest goes each frame.
-    for _ in 0..3 {
+    for _ in 0..STILL {
         shot(&mut r, 40);
     }
     let sent = shot(&mut r, 40);

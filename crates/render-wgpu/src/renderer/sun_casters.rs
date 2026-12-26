@@ -2,10 +2,12 @@
 //!
 //! Every caster is known by its **state**: all that its world triangles come
 //! from (`PcRenderer::shadow_map_frame` writes it). One that had the same
-//! state the frame before is still: its triangles go into a span of a *kept*
-//! buffer, once, and from then on the caster costs a comparison. Any other
-//! goes with the frame's *loose* ones, written whole each frame, so what
-//! moves never touches the kept buffers.
+//! state for [`STILL`] frames in a row is still: its triangles go into a span
+//! of a *kept* buffer, once, and from then on the caster costs a comparison.
+//! Any other goes with the frame's *loose* ones, written whole each frame. So
+//! what moves never touches the kept buffers, nor does what moves in steps
+//! longer than a frame (a simulation at 60 Hz on a screen of 120), up to
+//! `STILL` frames a step.
 //!
 //! The kept buffers are blocks of [`FIRST`] to [`BLOCK`] bytes, each new one as
 //! big as all before it, so a small scene holds little; each has its list of
@@ -14,7 +16,7 @@
 //! Nothing here changes a picture: the same vertices are drawn, and a depth
 //! map doesn't tell the order of its triangles.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
 use std::ops::Range;
 
@@ -25,9 +27,17 @@ use super::shadow_map::{CasterTris, CutShadowVert, Draws};
 const BLOCK: u64 = 1 << 20;
 /// Bytes of the first one.
 const FIRST: u64 = 1 << 16;
-/// Frames with a map after which an unseen caster loses its span, and frames
-/// without one after which everything goes.
+/// Frames in a row a caster was the same before it is kept.
+const STILL: i32 = 8;
+/// The most frames with a map an unseen caster keeps its span, and the
+/// frames without one after which everything goes.
 const IDLE: u64 = 600;
+/// An unseen caster keeps its span for so many times the frames it was of
+/// use: one that never was goes at the next look.
+const WORTH: u64 = 8;
+/// Frames a caster that found no room doesn't ask again: from this many to
+/// twice as many, by its hash, so they don't all ask in the same frame.
+const WAIT: i32 = 32;
 /// Frames between two looks for idle casters and holes.
 const TIDY: u64 = 64;
 /// Frames a loose buffer four times too big stays.
@@ -135,7 +145,10 @@ impl Pool {
         let to = self.staged.len();
         match self.writes.last_mut() {
             Some((b, first, bytes))
+                // (The last bytes may be of a caster that found no room for
+                // the rest of it: they are no one's.)
                 if *b == block
+                    && bytes.end == from
                     && u64::from(*first) * stride + bytes.len() as u64
                         == u64::from(at.start) * stride =>
             {
@@ -185,12 +198,13 @@ impl Pool {
                 ));
             }
         }
+        let mut sent = 0;
         for (block, first, bytes) in self.writes.drain(..) {
             if let Some(b) = &self.buffers[block] {
+                sent += bytes.len() as u32;
                 queue.write_buffer(b, u64::from(first) * stride, &self.staged[bytes]);
             }
         }
-        let sent = self.staged.len() as u32;
         self.staged.clear();
         sent
     }
@@ -241,7 +255,8 @@ impl Loose {
 struct Kept {
     /// Compared whole: its hash finds it and proves nothing.
     state: Box<[u32]>,
-    /// The last frame that drew it.
+    /// The frame it was kept, and the last one that drew it.
+    since: u64,
     seen: u64,
     solid: Option<Span>,
     cut: Vec<(TexKey, Span)>,
@@ -257,13 +272,14 @@ pub(super) struct SunCasters {
     without: u64,
     hasher: RandomState,
     kept: HashMap<u64, Kept>,
-    /// The states of the last frame's loose casters, and this one's.
-    before: HashSet<u64>,
-    now: HashSet<u64>,
+    /// The states of the last frame's loose casters, and this one's, with the
+    /// frames in a row each was there (less than none: it waits for room).
+    before: HashMap<u64, i32>,
+    now: HashMap<u64, i32>,
     pools: [Pool; 2],
     loose: CasterTris,
     loose_bufs: [Loose; 2],
-    /// A caster found no room: the unseen ones go at once.
+    /// A caster found no room: the unseen ones go, before it asks again.
     full: bool,
     /// One caster's triangles (scratch).
     one: CasterTris,
@@ -282,7 +298,8 @@ impl SunCasters {
         self.cut.clear();
         std::mem::swap(&mut self.before, &mut self.now);
         self.now.clear();
-        if std::mem::take(&mut self.full) {
+        if self.full && self.frame.is_multiple_of(STILL as u64) {
+            self.full = false;
             let last = self.frame - 1;
             self.drop_if(|k| k.seen < last);
         }
@@ -292,8 +309,8 @@ impl SunCasters {
     }
 
     fn tidy(&mut self) {
-        let old = self.frame.saturating_sub(IDLE);
-        self.drop_if(|k| k.seen < old);
+        let last = self.frame - 1;
+        self.drop_if(|k| last - k.seen > IDLE.min(WORTH * (k.seen - k.since)));
         for kind in [SOLID, CUT] {
             let Some(block) = self.pools[kind].sparse(STRIDES[kind]) else {
                 continue;
@@ -304,7 +321,7 @@ impl SunCasters {
                 _ => k.cut.iter().any(|(_, s)| there(s)),
             });
             // (Still, as far as anyone knows: they are kept again at once.)
-            self.before.extend(moved);
+            self.before.extend(moved.into_iter().map(|h| (h, STILL)));
         }
     }
 
@@ -349,8 +366,9 @@ impl SunCasters {
             }
             return;
         }
-        if !(free && self.before.contains(&hash)) {
-            self.now.insert(hash);
+        let same = self.before.get(&hash).copied().unwrap_or(0);
+        if !free || same < STILL {
+            self.now.insert(hash, same + 1);
             emit(&mut self.loose);
             return;
         }
@@ -358,9 +376,10 @@ impl SunCasters {
         one.clear();
         emit(&mut one);
         if !self.keep(hash, state, &one, limit) {
-            // No room: it asks again next frame.
+            // No room: it asks again in a while.
             self.full = true;
-            self.now.insert(hash);
+            self.now
+                .insert(hash, STILL - WAIT - (hash % WAIT as u64) as i32);
             self.loose.append(&one);
         }
         self.one = one;
@@ -369,6 +388,7 @@ impl SunCasters {
     fn keep(&mut self, hash: u64, state: &[u32], tris: &CasterTris, limit: u64) -> bool {
         let mut k = Kept {
             state: state.into(),
+            since: self.frame,
             seen: self.frame,
             solid: None,
             cut: Vec::new(),
@@ -513,33 +533,226 @@ mod tests {
         assert_eq!((b.free.len(), b.used()), (1, 0));
     }
 
-    /// Without a GPU: the accounts of a store whose casters come and go.
-    fn frame(s: &mut SunCasters, states: impl Iterator<Item = u32>, limit: u64) -> usize {
+    /// What the writes of [`frame_of`] leave in the kept buffers.
+    type Gpu = [HashMap<usize, Vec<u8>>; 2];
+
+    /// Without a GPU: a frame of casters, each its state and its solid and
+    /// cut vertices, that all say whose they are. Its writes are done in
+    /// `gpu`, inside their blocks. How many casters were placed.
+    fn frame_of(
+        s: &mut SunCasters,
+        casters: impl Iterator<Item = (u32, usize, usize)>,
+        limit: u64,
+        gpu: &mut Gpu,
+    ) -> usize {
         s.begin();
         let mut emitted = 0;
-        for k in states {
+        for (k, solid, cut) in casters {
             s.add(&[k], limit, |out| {
                 emitted += 1;
-                let n = 3 * (100 + k as usize % 700);
-                out.solid.resize(out.solid.len() + n, [k as f32; 3]);
+                out.solid.resize(out.solid.len() + solid, [k as f32; 3]);
+                let from = out.cut.len() as u32;
+                out.cut.resize(out.cut.len() + cut, cut_vert(k));
+                if cut > 0 {
+                    out.runs.push((texture(), from..from + cut as u32));
+                }
             });
         }
-        for p in &mut s.pools {
+        for (kind, p) in s.pools.iter_mut().enumerate() {
+            gpu[kind].retain(|b, _| p.blocks.get(*b).is_some_and(Option::is_some));
+            for (block, first, bytes) in p.writes.drain(..) {
+                let b = p.blocks[block].as_ref().expect("a block that is there");
+                let size = (u64::from(b.size) * STRIDES[kind]) as usize;
+                let (at, len) = ((u64::from(first) * STRIDES[kind]) as usize, bytes.len());
+                assert!(at + len <= size, "{len} bytes at {at} of {size}");
+                let buffer = gpu[kind].entry(block).or_default();
+                buffer.resize(size, 0);
+                buffer[at..at + len].copy_from_slice(&p.staged[bytes]);
+            }
             p.staged.clear();
-            p.writes.clear();
         }
         emitted
     }
 
+    fn cut_vert(k: u32) -> CutShadowVert {
+        CutShadowVert {
+            pos: [k as f32; 3],
+            uv: [0.5; 2],
+            cutoff: 0.5,
+        }
+    }
+
+    fn texture() -> TexKey {
+        TexKey::billboard(1, trino_core::TexFilter::Point)
+    }
+
+    /// Every kept caster has its own vertices, and nobody else's, in `gpu`.
+    fn check(s: &SunCasters, gpu: &Gpu) {
+        let there = |kind: usize, at: &Span| {
+            let [a, b] = [at.at.start, at.at.end].map(|v| (u64::from(v) * STRIDES[kind]) as usize);
+            &gpu[kind][&at.block][a..b]
+        };
+        for k in s.kept.values() {
+            let id = k.state[0];
+            if let Some(at) = &k.solid {
+                let want = vec![[id as f32; 3]; at.at.len()];
+                let same = there(SOLID, at) == bytemuck::cast_slice::<_, u8>(&want);
+                assert!(same, "the solid part of {id}");
+            }
+            for (_, at) in &k.cut {
+                let want = vec![cut_vert(id); at.at.len()];
+                let same = there(CUT, at) == bytemuck::cast_slice::<_, u8>(&want);
+                assert!(same, "the cut part of {id}");
+            }
+        }
+    }
+
+    /// Solid casters of 300 to 2,397 vertices.
+    fn frame(s: &mut SunCasters, states: impl Iterator<Item = u32>, limit: u64) -> usize {
+        let casters = states.map(|k| (k, 3 * (100 + k as usize % 700), 0));
+        frame_of(s, casters, limit, &mut Default::default())
+    }
+
+    /// Until what is still is kept.
+    fn settle(s: &mut SunCasters, states: Range<u32>, limit: u64) {
+        for _ in 0..=STILL {
+            assert_eq!(frame(s, states.clone(), limit), states.len());
+        }
+    }
+
+    /// The part of a caster that found room, given back as the rest found
+    /// none, is in nobody's write: not in the one of the caster before it,
+    /// that the one after it goes on.
     #[test]
-    fn what_stays_is_placed_twice_and_never_again() {
+    fn what_found_no_room_is_written_nowhere() {
+        let (mut s, mut gpu) = (SunCasters::default(), Gpu::default());
+        // A fills the first block's end but for C's place; B's solid part
+        // opens a second one, and its cut part is past the limit.
+        let casters = [(1, 3000, 0), (2, 1200, 0), (3, 3000, 3000), (4, 600, 0)];
+        for _ in 0..=STILL {
+            frame_of(&mut s, casters.into_iter(), 150_000, &mut gpu);
+        }
+        let mut kept: Vec<u32> = s.kept.values().map(|k| k.state[0]).collect();
+        kept.sort_unstable();
+        assert_eq!(kept, [1, 2, 4], "all but the one with holes");
+        assert_eq!(s.kept_bytes(), FIRST / 12 * 12, "one block");
+        check(&s, &gpu);
+    }
+
+    /// Casters of both parts that come, rest and go in a store that is too
+    /// small for them: what is kept is always right.
+    #[test]
+    fn a_tight_store_never_mixes_its_casters() {
+        let mut rng = trino_core::Rng::new(317);
+        let (mut placed, mut refused) = (0, 0);
+        for limit in [100_000, 150_000, 400_000, 3 * BLOCK] {
+            let (mut s, mut gpu) = (SunCasters::default(), Gpu::default());
+            let mut casters: Vec<(u32, usize, usize)> = Vec::new();
+            for n in 0..150 * STILL as u32 {
+                if n.is_multiple_of(STILL as u32 / 2) {
+                    casters.retain(|_| rng.next_u32() % 8 != 0);
+                    for k in 0..rng.next_u32() % 12 {
+                        let [a, b] = [0; 2].map(|_| 3 * (rng.next_u32() % 800) as usize);
+                        let (a, b) = match rng.next_u32() % 3 {
+                            0 => (a, 0),
+                            1 => (0, b),
+                            _ => (a, b),
+                        };
+                        casters.push((n * 100 + k, a, b));
+                    }
+                }
+                frame_of(&mut s, casters.iter().copied(), limit, &mut gpu);
+                assert!(s.kept_bytes() <= limit);
+                check(&s, &gpu);
+                placed += s.kept.values().filter(|k| k.since == s.frame).count();
+                refused += s.now.values().filter(|w| **w <= STILL - WAIT).count();
+            }
+        }
+        assert!(placed > 500 && refused > 500, "{placed}, {refused}");
+    }
+
+    /// Movers that stay for some frames between two steps, as a simulation
+    /// slower than the screen has them, are never kept, and the buffers
+    /// don't change.
+    #[test]
+    fn what_moves_in_steps_is_never_kept() {
+        type Step = fn(u32) -> u32;
+        let steps: [(&str, Step); 4] = [
+            ("60 Hz at 120", |n| n / 2),
+            ("50 Hz at 60: one frame in six again", |n| n - n / 6),
+            ("60 Hz at 144", |n| n * 60 / 144),
+            ("30 Hz at 240", |n| n / 8),
+        ];
+        for (what, step) in steps {
+            let mut s = SunCasters::default();
+            settle(&mut s, 0..50, u64::MAX);
+            let held = s.kept_bytes();
+            for n in 0..1500 {
+                let movers = (0..20).map(|k| 1000 + 20 * step(n) + k);
+                let placed = frame(&mut s, (0..50).chain(movers), u64::MAX);
+                assert_eq!(placed, 20, "{what}");
+                assert_eq!((s.kept.len(), s.kept_bytes()), (50, held), "{what}");
+            }
+        }
+    }
+
+    /// One that rests for a moment, over and over, leaves its old places
+    /// soon; one that was there for long waits `IDLE` frames.
+    #[test]
+    fn what_was_of_little_use_goes_soon() {
         let mut s = SunCasters::default();
-        assert_eq!(
-            frame(&mut s, 0..50, u64::MAX),
-            50,
-            "seen for the first time"
-        );
-        assert_eq!(frame(&mut s, 0..50, u64::MAX), 50, "still: into the kept");
+        let rest = STILL as u32 + 4;
+        settle(&mut s, 0..1, u64::MAX);
+        for _ in 0..200 {
+            frame(&mut s, 0..1, u64::MAX);
+        }
+        let mut most = 0;
+        for n in 0..500 {
+            frame(&mut s, std::iter::once(1 + n / rest), u64::MAX);
+            most = most.max(s.kept.len());
+        }
+        let last = TIDY as usize + WORTH as usize * 4;
+        assert!(most <= 3 + last / rest as usize, "{most} kept");
+        assert_eq!(frame(&mut s, 0..1, u64::MAX), 0, "still there");
+    }
+
+    /// Past the limit, those without room ask again now and then, not all in
+    /// a frame, and get it once there is some.
+    #[test]
+    fn who_found_no_room_waits_before_it_asks_again() {
+        let mut s = SunCasters::default();
+        let limit = 2 * BLOCK;
+        settle(&mut s, 0..500, limit);
+        let rest = 500 - s.kept.len();
+        assert!(rest > 200, "{rest}");
+        let asked = |s: &SunCasters| {
+            s.now
+                .iter()
+                .filter(|(h, w)| **w == STILL - WAIT - (*h % WAIT as u64) as i32)
+                .count()
+        };
+        assert_eq!(asked(&s), rest, "all of them, the first time");
+        let mut all = 0;
+        for _ in 0..2 * WAIT {
+            assert_eq!(frame(&mut s, 0..500, limit), rest);
+            let n = asked(&s);
+            assert!(n < rest / 4, "{n} of {rest} in a frame");
+            all += n;
+        }
+        assert!(all >= rest && all <= 2 * rest, "{all} for {rest}");
+        // Those that were kept leave.
+        let kept: Vec<u32> = s.kept.values().map(|k| k.state[0]).collect();
+        let left: Vec<u32> = (0..500).filter(|k| !kept.contains(k)).take(100).collect();
+        for _ in 0..4 * WAIT {
+            frame(&mut s, left.iter().copied(), limit);
+        }
+        assert_eq!(frame(&mut s, left.iter().copied(), limit), 0, "room now");
+    }
+
+    #[test]
+    fn what_stays_is_placed_until_it_is_still_and_never_again() {
+        let mut s = SunCasters::default();
+        settle(&mut s, 0..50, u64::MAX);
         assert!(s.loose.solid.is_empty());
         let used = 12 * (0..50).map(|k| 3 * (100 + k)).sum::<u64>();
         assert!(
@@ -590,8 +803,7 @@ mod tests {
     fn a_full_store_leaves_the_rest_to_the_frame() {
         let mut s = SunCasters::default();
         let limit = 2 * BLOCK;
-        frame(&mut s, 0..500, limit);
-        frame(&mut s, 0..500, limit);
+        settle(&mut s, 0..500, limit);
         let (kept, rest) = (s.kept.len(), frame(&mut s, 0..500, limit));
         assert!(s.kept_bytes() <= limit && kept > 0);
         assert_eq!(kept + rest, 500, "each caster is there once");
@@ -602,8 +814,7 @@ mod tests {
     #[test]
     fn a_hash_alone_is_no_caster() {
         let mut s = SunCasters::default();
-        frame(&mut s, 7..8, u64::MAX);
-        frame(&mut s, 7..8, u64::MAX);
+        settle(&mut s, 7..8, u64::MAX);
         let k = s.kept.values_mut().next().unwrap();
         k.state = [8].into();
         assert_eq!(frame(&mut s, 7..8, u64::MAX), 1);

@@ -1320,8 +1320,8 @@ since #122.
     is off: `lit::ShadowLookup::rise` lets a slope gain the depth the filter reaches instead (the
     core, `linear.wgsl` and `shadow_map.wgsl`: change all three). Also in scenes and the Inspector. Tests: `crates/platform-pc/tests/caster_bias.rs`.
   - **Still casters stay on the GPU (2026-12-26, #308, ADR 0025 §14):** `renderer/sun_casters.rs` keeps the
-    world triangles of a caster whose state (`shadow_map_frame`) was the same the frame before; one that
-    moves goes in the frame's own buffer. Bounded by `MemoryPolicy::shadow_casters` (0 keeps none: the
+    world triangles of a caster whose state (`shadow_map_frame`) was the same for 8 frames in a row; one that
+    moves, in steps longer than a frame too, goes in the frame's own buffer. Bounded by `MemoryPolicy::shadow_casters` (0 keeps none: the
     tests' reference); `PcFrameTimes::{caster_bytes, caster_draws}`. Tests: `crates/platform-pc/tests/sun_casters.rs`;
     the measurement is `sun_casters_bench` (ignored, release).
 - **Accessibility (2026-10-19, ADR 0027, GitHub #60, `docs/ACCESSIBILITY.md`):** the

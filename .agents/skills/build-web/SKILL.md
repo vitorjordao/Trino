@@ -73,7 +73,7 @@ castle64 settle/walk/jump + the bot's Green Hills run, `quality bench` (#55: the
 calibration one rAF per frame, each preset's median of frame intervals, ≤ 3 s, the
 renderer restored; `TRINO_STEP:quality bench low=… pick=… elapsed_ms=…`), Solid Eleven's scripted match
 (`TRINO_SE_HASH` must equal `solid_eleven::selftest::EXPECTED_HASH`), then the golden
-frames `showcase`, `castle64_hub`, `texture_formats` at 640×480, single-sampled.
+frames `showcase`, `castle64_hub`, `texture_formats`, `draw_2d` at 640×480, single-sampled.
 
 The harness then reloads (`localStorage` save still there), clicks (audio `running`) and
 presses keys (`__trino.info.input` shows them). Runs: `chromium-webgl2`,

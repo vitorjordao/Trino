@@ -1425,3 +1425,24 @@ fn the_liquid_probes_pass_on_the_pc_and_the_web_profile() {
         }
     }
 }
+
+/// The `draw 2d` step where the sprite filter is on (issue #249): the
+/// console profiles above leave it out, and with it the turned cards.
+#[test]
+fn the_draw_2d_step_probes_the_sprite_filter_where_it_is_on() {
+    for profile in [SimProfile::Native, SimProfile::Web] {
+        let save_dir = tempfile::tempdir().unwrap();
+        let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        assert!(trino_core::Renderer::caps(&renderer).sprite_filter);
+        for (w, h) in [(640, 480), (480, 272), (1280, 720)] {
+            renderer.set_internal_size(w, h);
+            assert_eq!(
+                castle64::selftest::draw_2d(&mut renderer),
+                Ok(true),
+                "{profile:?} at {w}x{h}"
+            );
+        }
+    }
+}

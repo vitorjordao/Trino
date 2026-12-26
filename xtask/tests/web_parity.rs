@@ -125,6 +125,7 @@ fn frame(r: &mut PcRenderer, name: &str) -> Vec<u8> {
             }
         }
         "texture_formats" => castle64::selftest::draw_texture_formats(r, true),
+        "draw_2d" => castle64::selftest::draw_2d_frame(r).unwrap(),
         other => panic!("no frame {other}"),
     }
     r.read_offscreen()
@@ -138,7 +139,7 @@ fn the_browsers_frames_are_the_pc_renderers() {
     };
     let dump = std::env::var("TRINO_PARITY_DUMP").is_ok();
     let mut failures = Vec::new();
-    for name in ["showcase", "castle64_hub", "texture_formats"] {
+    for name in ["showcase", "castle64_hub", "texture_formats", "draw_2d"] {
         let golden = root.join("tests/golden/web").join(format!("{name}.png"));
         let (w, h, want) = read_png(&golden);
         assert_eq!((w, h), SIZE, "{}", golden.display());

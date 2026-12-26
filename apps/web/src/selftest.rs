@@ -802,6 +802,8 @@ impl Run {
                             } else if *name == DRAW_ORDER {
                                 castle64::selftest::check_draw_order(caps, (w, h), pixel)
                             } else {
+                                // A golden too: the turned cards (#249).
+                                js::trino_frame("draw_2d", w, h, &px);
                                 castle64::selftest::check_draw_2d(caps, (w, h), pixel)
                             };
                             match checked {

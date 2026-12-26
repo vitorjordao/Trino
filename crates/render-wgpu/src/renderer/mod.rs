@@ -39,6 +39,7 @@ mod shadow;
 mod shadow_map;
 mod sky;
 mod stereo;
+mod sun_casters;
 mod take_over;
 mod tri2d;
 pub use stereo::{FLIP_FRAMES as STEREO_FLIP_FRAMES, StereoView};
@@ -332,6 +333,11 @@ pub struct PcFrameTimes {
     /// Shadow map passes run (0 or 1: the light pass and its composite,
     /// the frame's 3D, once).
     pub shadow_maps: u32,
+    /// Bytes of casters' triangles sent for the sun's map: those that moved,
+    /// and those that came to rest (a still caster sends none, ADR 0025 §14).
+    /// The draws of the map.
+    pub caster_bytes: u32,
+    pub caster_draws: u32,
     /// Faces of the marked lamps' shadow maps drawn
     /// (`Renderer::set_light_shadows`: 6 for a point light, 1 for a narrow
     /// spot); 0 while what they show stays as it was.
@@ -833,8 +839,8 @@ pub struct PcRenderer {
     joint_poses: joints::JointPoses,
     /// The mapped dynamic meshes.
     map_own: OwnMeshes,
-    /// The mapped casters' triangles in the world.
-    map_tris: shadow_map::CasterTris,
+    /// The mapped casters' triangles in the world, on the GPU.
+    sun_casters: sun_casters::SunCasters,
     /// The parts of the casters, the sun's and the lamps', that their textures
     /// cut (`set_alpha_cutoff`).
     map_cuts: Vec<shadow_map::CasterCut>,
@@ -3393,7 +3399,7 @@ impl PcRenderer {
             mesh_revs: HashMap::new(),
             mesh_rev: 0,
             map_own: Default::default(),
-            map_tris: Default::default(),
+            sun_casters: Default::default(),
             map_cuts: Vec::new(),
             sprite_rev: 0,
             sampling_rev: 0,
@@ -7119,8 +7125,8 @@ impl PcRenderer {
         cuts.then_some(first)
     }
 
-    /// The Map tier's frame: the casters' world triangles into `map_tris`
-    /// (posed, every triangle of each caster over the box) and the
+    /// The Map tier's frame: the triangles of the casters over the box
+    /// into `sun_casters` (posed, whole; a still one's are there) and the
     /// composite's parameters for a `size` picture (its focal length set by
     /// the caller). `None` without a mapped caster.
     fn shadow_map_frame(&mut self, size: (u32, u32)) -> Option<shadow_map::MapUniform> {
@@ -7140,9 +7146,12 @@ impl PcRenderer {
             map_size as u16,
             &spheres,
         )?;
-        let mut tris = std::mem::take(&mut self.map_tris);
+        let mut sun = std::mem::take(&mut self.sun_casters);
         let mut world = std::mem::take(&mut self.map_world);
-        tris.clear();
+        let mut state = Vec::new();
+        let limit = self.memory.policy.shadow_casters;
+        let held = sun.bytes();
+        sun.begin();
         let mut joints = [Mat34::IDENTITY; trino_core::POSE_JOINTS];
         let pull = (s.normal_bias > 0.0).then(|| Pull {
             to_light: (self.light.dir * -1.0).normalized(),
@@ -7164,7 +7173,8 @@ impl PcRenderer {
             }
             let cuts = &self.map_cuts[c.cuts.clone()];
             if let Some(own) = &c.own {
-                own_triangles(&self.map_own, own, cuts, &mut tris, pull);
+                // (Written by the game each frame: nothing says it is the same.)
+                own_triangles(&self.map_own, own, cuts, sun.loose(), pull);
                 continue;
             }
             let Some((tmdl, layout)) = self.meshes.get(&c.model) else {
@@ -7176,14 +7186,33 @@ impl PcRenderer {
             let mesh = self.joint_poses.pose(mesh, c.model, c.anim);
             let n = mesh.pose(c.anim, &mut joints);
             let joints = &joints[..n];
-            world_triangles(&mesh, joints, &c.matrix, cuts, &mut world, &mut tris, pull);
+            // All that its triangles come from. (Not the texture's pixels: the
+            // map is drawn through them each frame.)
+            state.clear();
+            let rev = self.mesh_revs.get(&c.model).copied().unwrap_or(0);
+            geometry_state(&mut state, c.model, rev, &c.matrix, joints);
+            state.push(cuts.len() as u32);
+            state.extend(cuts.iter().flat_map(shadow_map::CasterCut::state));
+            if let Some((p, both)) = pull {
+                let l = p.to_light;
+                state.extend([l.x, l.y, l.z, p.reach].map(f32::to_bits));
+                state.push(both as u32);
+            }
+            sun.add(&state, limit, |out| {
+                world_triangles(&mesh, joints, &c.matrix, cuts, &mut world, out, pull)
+            });
         }
         self.map_world = world;
+        let sent = sun.finish(&self.device, &self.queue);
+        self.times.caster_bytes += sent;
+        self.times.upload_bytes += sent;
+        self.memory.grown |= sun.bytes() != held;
         // (Their groups are made here, where the renderer is free.)
-        for (texture, _) in &tris.runs {
+        for texture in sun.textures() {
             self.tex3d_group(*texture);
         }
-        self.map_tris = tris;
+        self.times.caster_draws += sun.draw_count() as u32;
+        self.sun_casters = sun;
         let fog = self.light.fog;
         Some(shadow_map::MapUniform {
             size,
@@ -7249,27 +7278,16 @@ impl PcRenderer {
                 vec![c.model, rev as u32, (rev >> 32) as u32, u32::MAX]
             } else {
                 let rev = self.mesh_revs.get(&c.model).copied().unwrap_or(0);
-                let mut s = vec![c.model, rev as u32, (rev >> 32) as u32, n as u32];
-                for m in core::iter::once(&c.matrix).chain(&joints[..n]) {
-                    s.extend(m.m.iter().flatten().map(|v| v.to_bits()));
-                }
+                let mut s = Vec::new();
+                geometry_state(&mut s, c.model, rev, &c.matrix, &joints[..n]);
                 s
             };
             // Its holes: another picture in the texture is another caster.
             state.push(c.cuts.len() as u32);
             for cut in &self.map_cuts[c.cuts.clone()] {
-                let t = &cut.texture;
-                let rev = self.sprites.get(&t.id).map_or(0, |e| e.rev);
-                state.extend([
-                    cut.submesh as u32 | (t.wrap as u32) << 8 | (t.filter as u32) << 16,
-                    t.id,
-                    rev as u32,
-                    (rev >> 32) as u32,
-                    self.sampling_rev,
-                    cut.shift[0].to_bits(),
-                    cut.shift[1].to_bits(),
-                    cut.cutoff.to_bits(),
-                ]);
+                let rev = self.sprites.get(&cut.texture.id).map_or(0, |e| e.rev);
+                state.extend(cut.state());
+                state.extend([rev as u32, (rev >> 32) as u32, self.sampling_rev]);
             }
             casters.push(lamp_map::Caster {
                 sphere: c.sphere,
@@ -7847,7 +7865,7 @@ impl PcRenderer {
         // The atmosphere (ADR 0048) runs at the split too, after the AO.
         let atmos = if second { None } else { self.frame_atmos(ao) };
         let scaled = !second && self.scene.is_some();
-        // The Map tier's casters (their world triangles into `map_tris`)
+        // The Map tier's casters (their world triangles into `sun_casters`)
         // and the box over the view: its passes run at the split too,
         // before the AO.
         let map = if second {
@@ -8003,12 +8021,7 @@ impl PcRenderer {
                 emit: &mut emit,
                 textures: &self.tex3d,
             });
-            let runs = self.map_tris.grouped(&self.tex3d);
-            let casters = shadow_map::Casters {
-                verts: &self.map_tris.solid,
-                cut: &self.map_tris.cut,
-                runs: &runs,
-            };
+            let casters = self.sun_casters.draws(&self.tex3d);
             // (Nothing is encoded yet: the first map's zone is the frame's
             // first.)
             let mut maps = 0;
@@ -8017,7 +8030,7 @@ impl PcRenderer {
                 &self.queue,
                 &mut encoder,
                 &self.linear_sets,
-                linear_map.as_ref().map(|m| (m, casters)),
+                linear_map.as_ref().map(|m| (m, &casters)),
                 debug,
                 lamps,
                 &mut |e, label| {
@@ -8186,17 +8199,12 @@ impl PcRenderer {
                     scene_depth,
                 ),
             };
-            let runs = self.map_tris.grouped(&self.tex3d);
-            let casters = shadow_map::Casters {
-                verts: &self.map_tris.solid,
-                cut: &self.map_tris.cut,
-                runs: &runs,
-            };
+            let casters = self.sun_casters.draws(&self.tex3d);
             self.times.upload_bytes += pass.encode(
                 &self.device,
                 &self.queue,
                 &mut encoder,
-                casters,
+                &casters,
                 depth,
                 color,
                 under,
@@ -11714,6 +11722,7 @@ impl Renderer for PcRenderer {
         self.times.pipelines = built.wrapping_sub(self.pipes_at_begin);
         self.pipes_at_begin = built;
         self.last_times = self.times;
+        self.sun_casters.age();
         self.note_memory();
         self.free_idle_targets();
         self.release_read_meshes();
@@ -11928,6 +11937,15 @@ struct MapCaster {
     cuts: std::ops::Range<usize>,
     /// Drawn double-sided: the light sees the faces that turn away from it.
     both: bool,
+}
+
+/// What the world triangles of a caster of `model` come from, but for its
+/// holes: the mesh as last written, where it is and how it is posed.
+fn geometry_state(out: &mut Vec<u32>, model: u32, rev: u64, matrix: &Mat34, joints: &[Mat34]) {
+    out.extend([model, rev as u32, (rev >> 32) as u32, joints.len() as u32]);
+    for m in core::iter::once(matrix).chain(joints) {
+        out.extend(m.m.iter().flatten().map(|v| v.to_bits()));
+    }
 }
 
 /// The parts `mesh` is drawn in, as [`ModelParams::submesh`] names them: its

@@ -149,7 +149,7 @@ fn the_suns_map_by_case() {
         .map(|(x, z)| DynVertex::new(Vec3::new(x, 0.0, z), up, Color::WHITE));
     r.upload_mesh(FLOOR, bake(&quad, &[0, 1, 2, 0, 2, 3]));
     for k in 0..KINDS {
-        // 192 to 896 triangles.
+        // 192 to 832 triangles.
         r.upload_mesh(
             ModelId(0x3160 + k),
             lathe(6 + k as u16 * 2, if k % 2 == 0 { 16 } else { 12 }),

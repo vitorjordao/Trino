@@ -41,6 +41,10 @@ pub struct MemoryPolicy {
     /// them back ([`PcRenderer::take_wanted_meshes`]), and they stay from then
     /// on. `None`: always kept.
     pub release_meshes: Option<u32>,
+    /// The most bytes the triangles of still casters may take on the GPU for
+    /// the sun's shadow map, once for all of them (ADR 0025 §14). A caster
+    /// past it is sent again every frame, as one that moves is.
+    pub shadow_casters: u64,
 }
 
 /// When the GPU T&L gets a mesh's vertices.
@@ -61,6 +65,7 @@ impl MemoryPolicy {
         idle_frames: None,
         idle_targets: None,
         release_meshes: None,
+        shadow_casters: 64 << 20,
     };
     pub const SAVE: MemoryPolicy = MemoryPolicy {
         release_first: true,
@@ -68,6 +73,7 @@ impl MemoryPolicy {
         idle_frames: Some(600),
         idle_targets: None,
         release_meshes: None,
+        shadow_casters: 16 << 20,
     };
 }
 
@@ -82,7 +88,8 @@ pub struct VideoMemory {
     pub textures: u64,
     /// Meshes resident for the GPU T&L.
     pub meshes: u64,
-    /// The frame's vertex and instance buffers.
+    /// The frame's vertex and instance buffers, and the triangles of the
+    /// sun's casters.
     pub buffers: u64,
 }
 
@@ -305,7 +312,8 @@ impl PcRenderer {
             meshes: self.resident_mesh_bytes(),
             buffers: self.instance_capacity
                 + self.tri_capacity
-                + self.tri2d_buf.as_ref().map_or(0, |b| b.size()),
+                + self.tri2d_buf.as_ref().map_or(0, |b| b.size())
+                + self.sun_casters.bytes(),
         }
     }
 
@@ -319,6 +327,7 @@ impl PcRenderer {
             self.instance_capacity,
             self.tri_capacity,
             self.tri2d_buf.as_ref().map_or(0, |b| b.size()),
+            self.sun_casters.bytes(),
         ];
         let mix = |h: u64, v: u64| (h ^ v).wrapping_mul(0x100_0000_01b3).rotate_left(23);
         buffers.into_iter().fold(textures, mix)
@@ -434,6 +443,7 @@ impl PcRenderer {
     fn forget_frame_buffers(&mut self) {
         (self.instance_capacity, self.tri_capacity) = (0, 0);
         self.tri2d_buf = None;
+        self.sun_casters.clear();
     }
 
     fn poll_gpu(&self) {

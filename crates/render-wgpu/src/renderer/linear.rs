@@ -808,7 +808,7 @@ impl LinearGpu {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         sets: &LinearSets,
-        map: Option<(&shadow_map::MapUniform, shadow_map::Casters<'_>)>,
+        map: Option<(&shadow_map::MapUniform, &shadow_map::Draws<'_>)>,
         debug: Option<Color>,
         lamps: Option<LampFrame<'_>>,
         zone: super::gpu_zones::Mark<'_>,

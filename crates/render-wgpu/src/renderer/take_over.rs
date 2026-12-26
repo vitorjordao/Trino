@@ -171,7 +171,7 @@ impl PcRenderer {
             map_casters: _,
             joint_poses: _,
             map_own: _,
-            map_tris: _,
+            sun_casters: _,
             map_cuts: _,
             cast_surfaces: _,
             lamp_marks: _,

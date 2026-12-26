@@ -63,6 +63,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   Before, it was lost. Several between two frames are one, and a lost focus cancels one the game
   hasn't seen. A pad button tapped between two frames of the PC reads down once too (the browsers
   give a pad's state only, so there it is still lost). Longer clicks read as before.
+- **A shadow caster with vertices and no triangle no longer panics** under a lamp marked with
+  `set_light_shadows` (PC and Web): it casts nothing.
 
 ### New
 

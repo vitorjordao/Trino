@@ -704,6 +704,76 @@ fn a_still_map_is_kept_and_a_moved_one_drawn_again() {
     step("spot moved", &moved, &[lamp, spot], &|n| n == 1);
 }
 
+/// A mesh of vertices and no triangle, marked as a caster, casts nothing:
+/// alone in the faces to draw it once had wgpu refuse an empty vertex buffer.
+#[test]
+fn a_caster_without_triangles_casts_nothing() {
+    const POINTS: ModelId = ModelId(0x8402);
+    let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let points = [v(-0.5, 0.0, 0.0), v(0.5, 0.0, 0.0), v(0.0, 0.5, 0.0)]
+        .map(|p| DynVertex::new(p, v(0.0, 0.0, -1.0), Color::WHITE));
+    let points = DynamicMesh::new(&points, &[]);
+    let mut blob = vec![0; points.tmdl_len().unwrap()];
+    points.write_tmdl(&mut blob).unwrap();
+    r.upload_mesh(POINTS, blob);
+    let caster = ModelParams {
+        shadow: ShadowCast::Mesh,
+        ..ModelParams::DEFAULT
+    };
+    let floor = [room()[0].with(|p| p.shadow = ShadowCast::None)];
+    let shadows = [LightShadow::of(&LAMP)];
+    let f = View {
+        slabs: &floor,
+        lamps: &[LAMP],
+        shadows: &shadows,
+        linear: DIM,
+    };
+    let near = |x: f32, mirror: f32| {
+        Transform3 {
+            position: v(LAMP.pos.x + x, LAMP.pos.y - 0.6, LAMP.pos.z),
+            rotation: Vec3::ZERO,
+            scale: v(mirror, 1.0, 1.0),
+        }
+        .matrix()
+    };
+    for gpu in [true, false] {
+        r.set_hw_tnl(gpu);
+        let bare = frame(&mut r, &f);
+        // Alone, as a model and as a dynamic mesh, then beside a real caster:
+        // under the lamp's map and under the sun's.
+        for sun in [false, true] {
+            for beside in [false, true] {
+                let mut shot = |empty: bool, x: f32| {
+                    start(&mut r, &f);
+                    r.set_shadows(sun.then_some(&ShadowSettings::DEFAULT));
+                    draw(&mut r, f.slabs);
+                    if empty {
+                        for mirror in [1.0, -1.0] {
+                            let at = near(x, mirror);
+                            r.draw_model_matrix(POINTS, &at, Material::VertexLit, &caster);
+                            r.draw_mesh(&points, &at, &caster);
+                        }
+                    }
+                    if beside {
+                        draw(&mut r, &room()[2..3]);
+                    }
+                    r.end_frame();
+                    (faces_drawn(&r), r.read_offscreen())
+                };
+                let (_, want) = shot(false, 0.0);
+                let (faces, got) = shot(true, 0.1);
+                let what = format!("GPU path {gpu}, sun {sun}, beside {beside}");
+                assert!(faces > 0, "{what}: the maps were kept, nothing tested");
+                assert!(got == want, "{what}: something was cast");
+                assert!(beside || got == bare || sun, "{what}: another picture");
+            }
+        }
+    }
+}
+
 /// A mesh written again under the same handle casts its new shape.
 #[test]
 fn a_rewritten_mesh_casts_its_new_shape() {

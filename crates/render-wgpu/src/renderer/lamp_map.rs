@@ -287,6 +287,11 @@ impl LampPass {
                         emit(c.source, &mut verts);
                         (start, verts.len() as u32)
                     });
+                    // (A mesh without triangles: nothing to draw, and maybe
+                    // no vertex in the frame.)
+                    if span.0 == span.1 {
+                        continue;
+                    }
                     match runs.last_mut() {
                         Some((_, end)) if *end == span.0 => *end = span.1,
                         _ => runs.push(span),

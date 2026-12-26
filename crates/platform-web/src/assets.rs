@@ -187,6 +187,42 @@ pub(crate) fn load(
     Ok(r)
 }
 
+/// Those of the models `wanted` that `pack_bytes` holds.
+pub(crate) fn models(pack_bytes: &[u8], wanted: &[ModelId]) -> Vec<(ModelId, Vec<u8>)> {
+    let entries = pack::parse(pack_bytes).unwrap_or_default();
+    let models = entries.iter().filter(|e| e.kind == Kind::Model);
+    models
+        .filter(|e| wanted.contains(&ModelId(e.id)))
+        .map(|e| (ModelId(e.id), e.bytes.to_vec()))
+        .collect()
+}
+
+/// The renderer's assets of `pack_bytes`, uploaded again (issue #287): the
+/// GPU had no room the first time, or the renderer is a new one.
+pub(crate) fn put_back(
+    pack_bytes: &[u8],
+    renderer: &mut PcRenderer,
+    target: TextureTarget,
+) -> Result<(), String> {
+    for e in pack::parse(pack_bytes)? {
+        match e.kind {
+            Kind::Sprite => upload_tspr(renderer, SpriteId(e.id), e.bytes)?,
+            Kind::SpriteKtx2 => {
+                upload_ktx2(renderer, SpriteId(e.id), e.bytes, target)?;
+            }
+            Kind::Model => {
+                renderer.upload_mesh(ModelId(e.id), e.bytes.to_vec());
+            }
+            Kind::Font => renderer.upload_font(FontId(e.id), e.bytes.to_vec()),
+            Kind::Blob => {
+                renderer.take_lut_blob(e.id, e.bytes);
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Upload a `TSPR`/`TSPM`/`TSPD` sprite: the last two with their mipmap
 /// chain (Bongo-Kart #178).
 pub(crate) fn upload_tspr(

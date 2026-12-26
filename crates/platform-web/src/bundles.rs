@@ -3,12 +3,13 @@
 //! one at a time. The page's half (`groups`) sends the requests and uploads
 //! what comes out; the host tests send them to a server of their own.
 //!
-//! The page keeps the bytes of a bundle that arrived, so a level loaded
-//! again needs no network. What it does not keep is a failure (issue #236):
-//! a request that failed, or a bundle that arrived damaged, is forgotten,
-//! and the group's next load (after `unload_group`, as
-//! [`trino_core::GroupTable`] says) sends a new request that skips the
-//! browser's cache.
+//! The page keeps a bundle's bytes only until the group is up and the GPU had
+//! room for it ([`Bundles::confirmed`], issue #287): what is decoded is held
+//! by the renderer and the audio. A level loaded again takes the bundle from
+//! the browser's HTTP cache ([`Cache::Kept`]), which asks the server only when
+//! it kept none. What nobody keeps is a failure (issue #236): after a request
+//! that failed, or a bundle that arrived damaged, the group's next load (after
+//! `unload_group`, as [`trino_core::GroupTable`] says) skips that cache.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -20,17 +21,29 @@ use trino_core::{GroupId, GroupTable, HwTier, LoadState};
 /// A download in flight: its bytes (or error) once the browser has them.
 pub type Slot = Rc<RefCell<Option<Result<Vec<u8>, String>>>>;
 
+/// Where an answer may come from.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cache {
+    /// As the browser sees fit: the first time.
+    #[default]
+    Default,
+    /// It was here before: the browser's copy, however old, so that a level
+    /// comes back from the build it was played on.
+    Kept,
+    /// The last answer was no good: the server's, never the browser's.
+    Skip,
+}
+
 /// A bundle to fetch into `slot`.
 pub struct Request {
     pub url: String,
-    /// The last answer was no good: don't take one the browser kept.
-    pub fresh: bool,
+    pub cache: Cache,
     pub slot: Slot,
 }
 
 enum Download {
     Pending(Slot),
-    Ready(Rc<[u8]>),
+    Ready(Rc<Vec<u8>>),
 }
 
 /// The groups' states and downloads.
@@ -43,13 +56,17 @@ pub struct Bundles {
     downloads: HashMap<u32, Download>,
     /// Groups whose last download was no good.
     spoiled: HashSet<u32>,
+    /// Groups whose bundle was here, whole.
+    seen: HashSet<u32>,
     current: Option<Cursor>,
+    /// Every bundle that arrived stays ([`Bundles::set_keep`]).
+    keep: bool,
 }
 
 /// A group being decoded: its bundle and the next entry.
 struct Cursor {
     group: GroupId,
-    bytes: Rc<[u8]>,
+    bytes: Rc<Vec<u8>>,
     next: usize,
     done: u64,
     total: u64,
@@ -98,8 +115,14 @@ impl Bundles {
         self.pack_url.as_deref()
     }
 
+    /// Where `g`'s bundle is.
+    pub fn url(&self, g: GroupId) -> Option<String> {
+        let name = self.names.get(&g.0)?;
+        Some(crate::pack::bundle_url(self.pack_url.as_deref()?, name))
+    }
+
     /// `Platform::load_group`: a load that begins fetches the bundle with
-    /// `send`, unless the page has it or it is on its way.
+    /// `send`, unless its bytes are still here or on their way.
     pub fn load(&mut self, g: GroupId, send: impl FnOnce(Request)) -> LoadState {
         let begins = self.table.state(g) == LoadState::Unloaded;
         let state = self.table.request_load(g);
@@ -115,16 +138,65 @@ impl Bundles {
             None => {}
         }
         let slot = Slot::default();
-        match (self.names.get(&g.0), self.pack_url.as_deref()) {
-            (Some(name), Some(pack)) => send(Request {
-                url: crate::pack::bundle_url(pack, name),
-                fresh: self.spoiled.contains(&g.0),
+        match self.url(g) {
+            Some(url) => send(Request {
+                url,
+                cache: if self.spoiled.contains(&g.0) {
+                    Cache::Skip
+                } else if self.seen.contains(&g.0) {
+                    Cache::Kept
+                } else {
+                    Cache::Default
+                },
                 slot: slot.clone(),
             }),
             _ => *slot.borrow_mut() = Some(Err("no pack URL for its bundle".into())),
         }
         self.downloads.insert(g.0, Download::Pending(slot));
         state
+    }
+
+    /// The GPU had no room for `g`'s assets (issue #287): free them and load
+    /// it again. The game sees it loading.
+    pub fn reload(&mut self, g: GroupId, send: impl FnOnce(Request)) {
+        if matches!(
+            self.table.state(g),
+            LoadState::Ready | LoadState::Loading { .. }
+        ) {
+            self.table.request_unload(g);
+            self.load(g, send);
+        }
+    }
+
+    /// The GPU had room for what `g` put up: its bundle is not needed again.
+    pub fn confirmed(&mut self, g: GroupId) {
+        if !self.keep && self.table.state(g) == LoadState::Ready {
+            self.downloads.remove(&g.0);
+        }
+    }
+
+    /// Keep the bytes of every bundle that arrives, so its group loads again
+    /// without a request; `false` lets go of those no load is reading.
+    pub fn set_keep(&mut self, keep: bool) {
+        self.keep = keep;
+        if !keep {
+            let table = &self.table;
+            self.downloads.retain(|&g, d| {
+                matches!(d, Download::Pending(_))
+                    || matches!(table.state(GroupId(g)), LoadState::Loading { .. })
+            });
+        }
+    }
+
+    /// The bytes of bundles held now.
+    pub fn held_bytes(&self) -> usize {
+        self.downloads
+            .values()
+            .map(|d| match d {
+                Download::Ready(b) => b.len(),
+                Download::Pending(_) => 0,
+            })
+            .sum()
     }
 
     /// `Platform::unload_group`.
@@ -139,19 +211,28 @@ impl Bundles {
         if self.current.as_ref().is_some_and(|c| c.group == g) {
             self.current = None;
         }
+        // (One asked for again meanwhile starts over from the same bytes.)
+        if !self.keep
+            && self.table.state(g) == LoadState::Unloaded
+            && matches!(self.downloads.get(&g.0), Some(Download::Ready(_)))
+        {
+            self.downloads.remove(&g.0);
+        }
         Some(g)
     }
 
     /// `g`'s bundle once downloaded (`None`: still on its way). An error is
     /// told once and forgotten.
-    fn download(&mut self, g: GroupId) -> Option<Result<Rc<[u8]>, String>> {
+    fn download(&mut self, g: GroupId) -> Option<Result<Rc<Vec<u8>>, String>> {
         let done = match self.downloads.get(&g.0)? {
             Download::Ready(b) => return Some(Ok(b.clone())),
             Download::Pending(slot) => slot.borrow_mut().take()?,
         };
         Some(match done {
             Ok(bytes) => {
-                let bytes: Rc<[u8]> = bytes.into();
+                let bytes = Rc::new(bytes);
+                self.spoiled.remove(&g.0);
+                self.seen.insert(g.0);
                 self.downloads.insert(g.0, Download::Ready(bytes.clone()));
                 Ok(bytes)
             }
@@ -216,7 +297,21 @@ impl Bundles {
     }
 }
 
-fn open(g: GroupId, bytes: Rc<[u8]>, tier: HwTier) -> Result<Cursor, String> {
+/// Every asset of `g`'s bundle, decoded in turn.
+pub fn assets(
+    g: GroupId,
+    bytes: Vec<u8>,
+    tier: HwTier,
+    mut each: impl FnMut(Asset) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut cur = open(g, Rc::new(bytes), tier)?;
+    while let Some(a) = step(&mut cur, tier)? {
+        each(a)?;
+    }
+    Ok(())
+}
+
+fn open(g: GroupId, bytes: Rc<Vec<u8>>, tier: HwTier) -> Result<Cursor, String> {
     let b = Bundle::parse(&bytes).map_err(|e| e.label().to_string())?;
     if b.group() != g.0 {
         return Err("the bundle is another group's".into());
@@ -320,8 +415,8 @@ mod tests {
     struct Page {
         b: Bundles,
         answers: Vec<Result<Vec<u8>, String>>,
-        /// Every request sent: its address, and whether it skips the cache.
-        sent: Vec<(String, bool)>,
+        /// Every request sent: its address, and where from.
+        sent: Vec<(String, Cache)>,
         /// Answers wait for [`Page::arrive`].
         slow: bool,
         waiting: Vec<(Slot, Result<Vec<u8>, String>)>,
@@ -344,7 +439,16 @@ mod tests {
             let (sent, waiting) = (&mut self.sent, &mut self.waiting);
             let answers = &mut self.answers;
             self.b.load(g, |r| {
-                sent.push((r.url, r.fresh));
+                sent.push((r.url, r.cache));
+                waiting.push((r.slot, answers.remove(0)));
+            })
+        }
+
+        fn reload(&mut self, g: GroupId) {
+            let (sent, waiting) = (&mut self.sent, &mut self.waiting);
+            let answers = &mut self.answers;
+            self.b.reload(g, |r| {
+                sent.push((r.url, r.cache));
                 waiting.push((r.slot, answers.remove(0)));
             })
         }
@@ -397,7 +501,7 @@ mod tests {
         assert_eq!(p.settle(LEVEL), LoadState::Ready);
         assert_eq!(p.loaded, [7, 9]);
         let url = "assets/g.level1.tbnd".to_string();
-        assert_eq!(p.sent, [(url.clone(), false), (url, true)]);
+        assert_eq!(p.sent, [(url.clone(), Cache::Default), (url, Cache::Skip)]);
     }
 
     #[test]
@@ -419,22 +523,70 @@ mod tests {
             assert!(p.loaded.is_empty(), "nothing of it stays");
             assert_eq!(p.settle(LEVEL), LoadState::Ready, "{why}");
             assert_eq!(p.loaded, [7, 9]);
-            let fresh: Vec<bool> = p.sent.iter().map(|s| s.1).collect();
-            assert_eq!(fresh, [false, true], "past the browser's cache");
+            let from: Vec<Cache> = p.sent.iter().map(|s| s.1).collect();
+            assert_eq!(from, [Cache::Default, Cache::Skip]);
         }
     }
 
     #[test]
-    fn a_group_that_loaded_needs_no_network_again() {
-        let mut p = Page::new(vec![Ok(bundle_of(LEVEL))]);
+    fn a_group_that_loaded_comes_back_from_the_browsers_cache() {
+        let mut p = Page::new(vec![Ok(bundle_of(LEVEL)); 3]);
         for _ in 0..3 {
             assert_eq!(p.settle(LEVEL), LoadState::Ready);
             assert_eq!(p.loaded, [7, 9]);
             p.b.unload(LEVEL);
             p.frame();
             assert!(p.loaded.is_empty());
+            assert_eq!(p.b.held_bytes(), 0, "a level left behind holds nothing");
         }
-        assert_eq!(p.sent.len(), 1);
+        let from: Vec<Cache> = p.sent.iter().map(|s| s.1).collect();
+        assert_eq!(from, [Cache::Default, Cache::Kept, Cache::Kept]);
+    }
+
+    /// The whole bundle stays only as long as the GPU may still refuse it.
+    #[test]
+    fn a_ready_groups_bundle_goes_once_the_gpu_had_room() {
+        let mut p = Page::new(vec![Ok(bundle_of(LEVEL)); 2]);
+        assert_eq!(p.settle(LEVEL), LoadState::Ready);
+        assert_eq!(p.b.held_bytes(), bundle_of(LEVEL).len());
+        p.b.confirmed(LEVEL);
+        assert_eq!(p.b.held_bytes(), 0);
+        assert_eq!(p.settle(LEVEL), LoadState::Ready);
+        assert_eq!(p.sent.len(), 1, "a ready group asks for nothing");
+        // Refused after all, with something else: it is fetched again.
+        p.reload(LEVEL);
+        p.frame();
+        assert_eq!(p.b.table.state(LEVEL), LoadState::Ready);
+        assert_eq!((p.sent.len(), p.sent[1].1), (2, Cache::Kept));
+        // Not one that is still decoding.
+        let mut p = Page::new(vec![Ok(bundle_of(LEVEL))]);
+        p.load(LEVEL);
+        p.arrive();
+        assert!(matches!(p.b.next(HwTier::Base), Some(Step::Asset { .. })));
+        p.b.confirmed(LEVEL);
+        p.frame();
+        assert_eq!(p.b.table.state(LEVEL), LoadState::Ready);
+    }
+
+    /// `WebConfig::keep_bundles`: one request, however often a level loads.
+    #[test]
+    fn a_page_that_keeps_its_bundles_asks_once() {
+        let mut p = Page::new(vec![Ok(bundle_of(LEVEL)); 2]);
+        p.b.set_keep(true);
+        for _ in 0..3 {
+            assert_eq!(p.settle(LEVEL), LoadState::Ready);
+            p.b.confirmed(LEVEL);
+            p.b.unload(LEVEL);
+            while p.b.take_free().is_some() {}
+        }
+        assert_eq!(
+            (p.sent.len(), p.b.held_bytes()),
+            (1, bundle_of(LEVEL).len())
+        );
+        p.b.set_keep(false);
+        assert_eq!(p.b.held_bytes(), 0);
+        assert_eq!(p.settle(LEVEL), LoadState::Ready);
+        assert_eq!(p.sent.len(), 2);
     }
 
     /// Bytes that arrived whole are kept although the page couldn't upload
@@ -450,6 +602,25 @@ mod tests {
         p.b.unload(LEVEL);
         assert_eq!(p.settle(LEVEL), LoadState::Ready);
         assert_eq!(p.sent.len(), 1);
+    }
+
+    /// The GPU refused what a group uploaded: it goes up again, whole, and
+    /// the game never sees it ready in between.
+    #[test]
+    fn a_refused_group_loads_again_from_its_bytes() {
+        let mut p = Page::new(vec![Ok(bundle_of(LEVEL))]);
+        assert_eq!(p.settle(LEVEL), LoadState::Ready);
+        p.reload(LEVEL);
+        assert!(matches!(p.b.table.state(LEVEL), LoadState::Loading { .. }));
+        p.frame();
+        assert_eq!(p.b.table.state(LEVEL), LoadState::Ready);
+        assert_eq!(p.loaded, [7, 9]);
+        assert_eq!(p.sent.len(), 1);
+        // One the game let go of stays gone.
+        p.b.unload(LEVEL);
+        p.frame();
+        p.reload(LEVEL);
+        assert_eq!(p.b.table.state(LEVEL), LoadState::Unloaded);
     }
 
     #[test]
@@ -496,7 +667,7 @@ mod tests {
         p.slow = false;
         assert_eq!(p.settle(LEVEL), LoadState::Ready);
         assert_eq!((p.sent.len(), p.why.len()), (2, 0));
-        assert!(p.sent[1].1, "past the browser's cache");
+        assert_eq!(p.sent[1].1, Cache::Skip);
     }
 
     #[test]

@@ -25,6 +25,8 @@ mod lamp_map;
 mod layers;
 mod lights;
 mod linear;
+mod memory;
+pub use memory::{MemoryPolicy, MeshUpload, VideoMemory};
 mod once;
 pub(crate) mod pipes;
 mod post;
@@ -37,6 +39,7 @@ mod shadow;
 mod shadow_map;
 mod sky;
 mod stereo;
+mod take_over;
 mod tri2d;
 pub use stereo::{FLIP_FRAMES as STEREO_FLIP_FRAMES, StereoView};
 mod upscale;
@@ -337,6 +340,14 @@ pub struct PcFrameTimes {
     /// targets' included (issue #185): 20 share a uniform block, a frame
     /// holds 320.
     pub linear_states: u32,
+    /// Meshes the frame's draws sent up to the GPU, their bytes and the time
+    /// ([`MeshUpload::FirstDraw`]; a load's own are not in it).
+    pub mesh_uploads: u32,
+    pub mesh_upload_bytes: u32,
+    pub mesh_upload_us: u32,
+    /// Draws left out: their mesh waits for a frame with room
+    /// ([`PcRenderer::set_mesh_upload_budget`]).
+    pub meshes_waiting: u32,
     /// Draws past those states: lit by the base light, without shadow.
     pub linear_refused: u32,
     /// Draws the per-pixel tier had no light set left for: the frame (or
@@ -870,7 +881,10 @@ pub struct PcRenderer {
     /// look at `end_frame` — see [`PcRenderer::set_vi_dedither`].
     vi_dedither: bool,
     vi_pipeline: wgpu::RenderPipeline,
-    vi_tex: wgpu::Texture,
+    /// The VI pass's scratch, from its first run on (the N64 look alone).
+    vi_tex: Option<wgpu::Texture>,
+    /// What it holds and how it saves (`memory.rs`).
+    memory: memory::Memory,
     /// The color-vision simulation view (issue #60): off unless a tool
     /// asks ([`PcRenderer::set_cvd_view`], `TRINO_CVD`).
     cvd_view: trino_core::CvdMode,
@@ -911,6 +925,8 @@ pub struct PcRenderer {
     /// it.
     warm_float: wgpu::TextureFormat,
     warm_waiting: std::collections::VecDeque<precompile::Asked>,
+    /// Every request made, for a renderer that takes over from this one.
+    asked: Vec<trino_core::PrecompileRequest>,
     /// What is drawn once per pixel over a scene without alpha.
     layer: Option<once::LayerTarget>,
     /// Stereoscopic 3D (issue #63, the 3DS profile): this frame's
@@ -1107,6 +1123,11 @@ struct WaterGpu {
     bg: wgpu::BindGroup,
     /// WebGL2's nearest sampler for the depth copy (`depth_as_float`).
     nearest: Option<wgpu::Sampler>,
+    /// The scene's size: what a depth copy takes once water reads one. Until
+    /// then, and after a while without water, it is one texel to bind.
+    size: (u32, u32),
+    /// Frames since the last per-pixel water.
+    idle: u32,
     /// `fs_water`: the per-pixel tier (native).
     per_pixel: wgpu::RenderPipeline,
     /// `fs_water_vertex`: the console tiers' combiner (N64 look, 3DS).
@@ -1307,6 +1328,12 @@ fn water_pipelines(
     [make("fs_water"), make("fs_water_vertex")]
 }
 
+impl MsaaTargets {
+    fn bytes(&self) -> u64 {
+        memory::view_bytes(&self.color) + memory::texture_bytes(&self.depth_tex)
+    }
+}
+
 impl WaterGpu {
     fn depth_copy(device: &wgpu::Device, size: (u32, u32), samples: u32) -> wgpu::Texture {
         // A render attachment too: multisampled textures must be one
@@ -1363,12 +1390,12 @@ impl WaterGpu {
     }
 
     /// Builds the multisampled set once (MSAA turned on).
-    fn ensure_ms(&mut self, device: &wgpu::Device, size: (u32, u32)) {
+    fn ensure_ms(&mut self, device: &wgpu::Device) {
         if self.ms.is_some() {
             return;
         }
         let built = Self::ms_pipelines(device, &self.groups);
-        self.install_ms(device, size, built);
+        self.install_ms(device, built);
     }
 
     /// The multisampled set's layout and pipelines: the part of
@@ -1399,13 +1426,12 @@ impl WaterGpu {
     fn install_ms(
         &mut self,
         device: &wgpu::Device,
-        size: (u32, u32),
         (bgl, [per_pixel, vertex]): (wgpu::BindGroupLayout, [wgpu::RenderPipeline; 2]),
     ) {
         if self.ms.is_some() {
             return;
         }
-        let depth_copy = Self::depth_copy(device, size, MSAA_SAMPLES);
+        let depth_copy = Self::depth_copy(device, Self::NONE, MSAA_SAMPLES);
         let bg = Self::bind_group(device, &bgl, &self.buf, &depth_copy, None);
         self.ms = Some(WaterMs {
             bgl,
@@ -1416,19 +1442,60 @@ impl WaterGpu {
         });
     }
 
-    /// A new size: new depth copies (and their bind groups).
+    fn target_bytes(&self) -> u64 {
+        let of = memory::texture_bytes;
+        of(&self.depth_copy) + self.ms.as_ref().map_or(0, |ms| of(&ms.depth_copy))
+    }
+
+    /// Free the copies on the GPU at once. The one-texel stand-ins stay: the
+    /// water of a render target binds one whatever the screen's size, and
+    /// [`hold_depth`](Self::hold_depth) keeps a texture of the size it wants.
+    fn destroy_targets(&self) {
+        let ms = self.ms.as_ref().map(|ms| &ms.depth_copy);
+        for copy in [Some(&self.depth_copy), ms].into_iter().flatten() {
+            if (copy.width(), copy.height()) != Self::NONE {
+                copy.destroy();
+            }
+        }
+    }
+
+    /// The size of a depth copy nobody reads.
+    const NONE: (u32, u32) = (1, 1);
+
+    /// A new size: the next water makes its depth copy again.
     fn resize(&mut self, device: &wgpu::Device, size: (u32, u32)) {
-        self.depth_copy = Self::depth_copy(device, size, 1);
-        self.bg = Self::bind_group(
-            device,
-            &self.bgl,
-            &self.buf,
-            &self.depth_copy,
-            self.nearest.as_ref(),
-        );
-        if let Some(ms) = &mut self.ms {
-            ms.depth_copy = Self::depth_copy(device, size, MSAA_SAMPLES);
-            ms.bg = Self::bind_group(device, &ms.bgl, &self.buf, &ms.depth_copy, None);
+        self.size = size;
+        self.hold_depth(device, false, Self::NONE);
+        self.hold_depth(device, true, Self::NONE);
+    }
+
+    /// The depth copy the per-pixel water of this frame reads (`ms`: the
+    /// multisampled one), at the scene's size.
+    fn ensure_depth(&mut self, device: &wgpu::Device, ms: bool) {
+        self.idle = 0;
+        self.hold_depth(device, ms, self.size);
+    }
+
+    /// A frame ended: without water for `limit` of them, its copies go.
+    fn age(&mut self, device: &wgpu::Device, limit: u32) {
+        self.idle = self.idle.saturating_add(1);
+        if self.idle == limit {
+            self.resize(device, self.size);
+        }
+    }
+
+    /// One depth copy at `size`, and the bind group that reads it.
+    fn hold_depth(&mut self, device: &wgpu::Device, ms: bool, size: (u32, u32)) {
+        let is = |t: &wgpu::Texture| (t.width(), t.height()) == size;
+        if !ms {
+            if !is(&self.depth_copy) {
+                self.depth_copy = Self::depth_copy(device, size, 1);
+                let (copy, nearest) = (&self.depth_copy, self.nearest.as_ref());
+                self.bg = Self::bind_group(device, &self.bgl, &self.buf, copy, nearest);
+            }
+        } else if let Some(w) = self.ms.as_mut().filter(|w| !is(&w.depth_copy)) {
+            w.depth_copy = Self::depth_copy(device, size, MSAA_SAMPLES);
+            w.bg = Self::bind_group(device, &w.bgl, &self.buf, &w.depth_copy, None);
         }
     }
 }
@@ -1446,6 +1513,15 @@ fn default_filter(profile: SimProfile) -> TexFilter {
 /// Does a 3D texture key sample sprite `id` (its base, its detail layer or
 /// one of its surface layers)? Re-uploading or freeing the sprite drops
 /// the bind groups that hold its old view.
+impl PcFrameTimes {
+    /// A draw sent `mesh` up, from `t0` on.
+    fn mesh_up(&mut self, mesh: &Mesh, t0: Instant) {
+        self.mesh_uploads += 1;
+        self.mesh_upload_bytes += gpu_tnl::stream_bytes(mesh);
+        self.mesh_upload_us += t0.elapsed().as_micros() as u32;
+    }
+}
+
 fn binds_sprite(
     k: &TexKey,
     id: u32,
@@ -1555,6 +1631,8 @@ struct TargetTex {
     view: wgpu::TextureView,
     depth_view: wgpu::TextureView,
     globals_bg: wgpu::BindGroup,
+    /// Frames since it was last drawn or shown.
+    idle: u32,
 }
 
 /// The second screen's own target, globals and blit source.
@@ -2993,7 +3071,7 @@ impl PcRenderer {
             1,
             OFFSCREEN_FORMAT,
         );
-        let water_depth = WaterGpu::depth_copy(&device, internal_size, 1);
+        let water_depth = WaterGpu::depth_copy(&device, WaterGpu::NONE, 1);
         let water_nearest = limits.webgl2.then(|| nearest_sampler(&device));
         let water = WaterGpu {
             bg: WaterGpu::bind_group(
@@ -3007,6 +3085,8 @@ impl PcRenderer {
             bgl: water_bgl,
             buf: water_buf,
             depth_copy: water_depth,
+            size: internal_size,
+            idle: 0,
             per_pixel: water_per_pixel,
             vertex: water_vertex,
             groups: [globals_bgl.clone(), tex3d_bgl.clone(), lights_bgl.clone()],
@@ -3112,7 +3192,6 @@ impl PcRenderer {
                 cache: None,
             },
         );
-        let vi_tex = create_vi_target(&device, internal_size);
 
         let white_tex = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("trino-white"),
@@ -3355,6 +3434,7 @@ impl PcRenderer {
             parked: FloatPasses::default(),
             warm_float: post::HDR_FORMAT,
             warm_waiting: Default::default(),
+            asked: Vec::new(),
             layer: None,
             stereo: stereo::Stereo::new(),
             stereo_start: Box::new(TopState {
@@ -3374,7 +3454,8 @@ impl PcRenderer {
             flash_monitor: trino_core::FlashMonitor::new(),
             flash_frames: 0,
             vi_pipeline,
-            vi_tex,
+            vi_tex: None,
+            memory: memory::Memory::new(),
             strict,
             safe_area: None,
             window_safe: [0.0; 4],
@@ -3467,7 +3548,13 @@ impl PcRenderer {
         };
         // Resident on the GPU at register when the GPU T&L path is on;
         // otherwise (and after a re-upload) at its first GPU draw.
-        if self.gpu_tnl_active() {
+        if self.gpu_tnl_active() && self.memory.policy.meshes == MeshUpload::FirstDraw {
+            // The pipelines still come with the load, not with a draw.
+            self.ensure_gpu_tnl();
+            if let Some(gpu) = &mut self.gpu {
+                gpu.forget_mesh(id.0);
+            }
+        } else if self.gpu_tnl_active() {
             let mesh = Mesh::from_layout(&tmdl, &layout);
             self.ensure_gpu_tnl();
             if let Some(gpu) = &mut self.gpu {
@@ -3475,11 +3562,7 @@ impl PcRenderer {
                 // submesh (the old ones go: the count may have changed); one
                 // without, the whole mesh under slot 0.
                 gpu.forget_mesh(id.0);
-                let slots = match layout.submesh_count() {
-                    0 => 0..=0,
-                    n => 1..=n as u8,
-                };
-                for slot in slots {
+                for slot in gpu_tnl::slots(&layout) {
                     gpu.upload_mesh(
                         &self.device,
                         &self.queue,
@@ -3492,6 +3575,9 @@ impl PcRenderer {
             gpu.forget_mesh(id.0);
         }
         self.joint_poses.forget(id.0);
+        self.memory.kept.forget(id.0);
+        self.memory.kept.whole(id, tmdl.len());
+        self.memory.grown = true;
         self.meshes.insert(id.0, (tmdl, layout));
         self.mesh_written(id.0);
         self.pose_cache.clear();
@@ -3516,6 +3602,27 @@ impl PcRenderer {
     /// the native profile, not the N64 look)?
     pub fn hw_tnl(&self) -> bool {
         self.gpu_tnl_active()
+    }
+
+    /// `id`'s streams on the GPU, those that aren't there yet.
+    fn make_resident(&mut self, id: u32) {
+        if !self.gpu_tnl_active() {
+            return;
+        }
+        self.ensure_gpu_tnl();
+        let (Some((tmdl, layout)), Some(gpu)) = (self.meshes.get(&id), &mut self.gpu) else {
+            return;
+        };
+        if !layout.has_vertices() {
+            return;
+        }
+        let mesh = Mesh::from_layout(tmdl, layout);
+        for slot in gpu_tnl::slots(layout) {
+            let key = gpu_tnl::mesh_key(id, slot);
+            if !gpu.has_mesh(key) {
+                gpu.upload_mesh(&self.device, &self.queue, key, &mesh.with_submesh(slot));
+            }
+        }
     }
 
     /// The [`PcRenderer::set_hw_tnl`] switch itself (on a console profile
@@ -3594,6 +3701,8 @@ impl PcRenderer {
         let k = self.dyn_used;
         if k == self.dyn_slots.len() {
             let key = ModelId::from_path(&format!("trino/dynamic-mesh/{k}")).0;
+            // (Its vertices are the game's, each frame's its own.)
+            self.memory.kept.read(key);
             self.dyn_slots.push((key, Vec::new()));
             self.draw_report.name(key, &format!("dynamic mesh {k}"));
         }
@@ -3734,6 +3843,8 @@ impl PcRenderer {
         if self.warm.is_idle() && self.warm_waiting.is_empty() {
             self.warm = precompile::Warmup::default();
         }
+        self.asked.retain(|a| a != request);
+        self.asked.push(*request);
         // The post stack's passes are for one precision: the one named last.
         let packed = request.precision == trino_core::ScenePrecision::Bits32;
         let float = (request.all_settings || packed).then(|| self.float_for(packed));
@@ -4235,8 +4346,7 @@ impl PcRenderer {
                 }
             }
             B::WaterMs(bgl, p) => {
-                let size = self.scene_extent();
-                self.water.install_ms(&self.device, size, (bgl, p));
+                self.water.install_ms(&self.device, (bgl, p));
             }
         }
     }
@@ -4441,17 +4551,12 @@ impl PcRenderer {
     pub fn set_internal_size(&mut self, width: u32, height: u32) {
         let max = self.device.limits().max_texture_dimension_2d.min(8192);
         let size = (width.clamp(16, max), height.clamp(16, max));
-        if size == self.internal_size {
+        // Targets the GPU refused are no targets, whatever their size.
+        if size == self.internal_size && !std::mem::take(&mut self.memory.stale) {
             return;
         }
-        let (tex, view, depth, depth_tex) = create_targets(&self.device, size, self.view_formats);
-        self.blit_bind_group =
-            create_blit_bind_group(&self.device, &self.sprite_bgl, &view, &self.blit_sampler);
-        self.offscreen_tex = tex;
-        self.offscreen_view = view;
-        self.depth_view = depth;
-        self.depth_tex = depth_tex;
-        self.vi_tex = create_vi_target(&self.device, size);
+        self.memory.stale = false;
+        self.make_picture(size);
         self.internal_size = size;
         // The 3D's targets follow the picture (at the render scale).
         self.rebuild_scene_targets(true);
@@ -4496,7 +4601,7 @@ impl PcRenderer {
             ));
         }
         if samples > 1 {
-            self.water.ensure_ms(&self.device, self.scene_extent());
+            self.water.ensure_ms(&self.device);
             if let Some(gpu) = &mut self.gpu {
                 gpu.ensure_ms(&self.device, samples);
             }
@@ -4605,7 +4710,7 @@ impl PcRenderer {
         // that hold the depth of when they last drew).
         for set in p.sets.iter_mut().flatten() {
             set.ao.invalidate();
-            set.map.invalidate();
+            set.map.release();
         }
         if let Some(post) = &mut p.post {
             post.release();
@@ -4841,13 +4946,18 @@ impl PcRenderer {
         let max = self.device.limits().max_texture_dimension_2d.min(8192);
         let native = self.profile.is_native();
         let size = if native {
-            upscale::scene_size(self.internal_size, self.quality.scale, max)
+            upscale::scene_size(
+                self.internal_size,
+                self.quality.scale * self.memory.fit,
+                max,
+            )
         } else {
             self.internal_size
         };
         let range = self.dynres.as_ref().filter(|_| native).map(|c| c.range().1);
         let extent = range.map_or(size, |top| {
-            let e = upscale::scene_size(self.internal_size, top.max(self.quality.scale), max);
+            let top = top.max(self.quality.scale) * self.memory.fit;
+            let e = upscale::scene_size(self.internal_size, top, max);
             (e.0.max(size.0), e.1.max(size.1))
         });
         let scaled = range.is_some() || size != self.internal_size;
@@ -4870,13 +4980,34 @@ impl PcRenderer {
                 _ => {}
             }
         }
-        self.scene = need.then(|| {
+        self.note_growth();
+        if self.memory.policy.release_first {
+            // The old ones first: two sets at once are what a small GPU
+            // has no room for.
+            self.water.destroy_targets();
+            self.layer = None;
+            if let Some(s) = self.scene.take() {
+                s.destroy();
+            }
+            if let Some(m) = self.msaa_targets.take() {
+                m.color.texture().destroy();
+                m.depth_tex.destroy();
+            }
+            let _ = self.device.poll(wgpu::PollType::Poll);
+        }
+        let scene = need.then(|| {
             upscale::SceneTargets::new(&self.device, extent, size, format, self.view_formats)
         });
-        let alloc = self.scene_extent();
+        let alloc = scene.as_ref().map_or(self.internal_size, |s| s.extent);
+        let msaa = (self.msaa > 1).then(|| self.new_msaa_targets(alloc));
         self.water.resize(&self.device, alloc);
-        if self.msaa > 1 {
-            self.msaa_targets = Some(self.new_msaa_targets(alloc));
+        // (Under `release_first` there are no old ones by now.)
+        self.note_beside(
+            scene.as_ref().map_or(0, |s| s.bytes()) + msaa.as_ref().map_or(0, |m| m.bytes()),
+        );
+        self.scene = scene;
+        if msaa.is_some() {
+            self.msaa_targets = msaa;
         }
         for ao in [&mut self.ao_pass, &mut self.ao_pass_ms]
             .into_iter()
@@ -5639,8 +5770,51 @@ impl PcRenderer {
                 view,
                 depth_view,
                 globals_bg,
+                idle: 0,
             },
         );
+    }
+
+    /// The render targets `segments` show are in use.
+    fn note_shown_targets(&mut self, segments: &[Segment]) {
+        let sets = (&self.layer_sets[..], &self.liquids[..]);
+        let gpu = self.gpu.as_ref();
+        for (id, t) in self.targets.iter_mut().filter(|(_, t)| t.idle > 0) {
+            let binds = |k: &TexKey| binds_sprite(k, *id, sets);
+            let shown = segments.iter().any(|s| match s {
+                Segment::Sprites { sprite, .. } | Segment::Triangles2d { sprite, .. } => {
+                    sprite == id
+                }
+                Segment::Tris { texture, .. } => texture.as_ref().is_some_and(binds),
+                Segment::Meshes { first, count, .. } => {
+                    gpu.is_some_and(|g| g.textures(*first, *count).any(binds))
+                }
+                Segment::Space(_) => false,
+            });
+            if shown {
+                t.idle = 0;
+            }
+        }
+    }
+
+    /// A frame ended: let go of what nobody used for a while: the water's
+    /// copies of the depth ([`MemoryPolicy::idle_frames`]) and, when the host
+    /// said so, the game's targets ([`MemoryPolicy::idle_targets`]).
+    fn free_idle_targets(&mut self) {
+        if let Some(limit) = self.memory.policy.idle_frames {
+            self.water.age(&self.device, limit);
+        }
+        let Some(limit) = self.memory.policy.idle_targets else {
+            return;
+        };
+        for t in self.targets.values_mut() {
+            t.idle = t.idle.saturating_add(1);
+        }
+        let idle = |(id, t): (&u32, &TargetTex)| (t.idle > limit).then_some(*id);
+        for id in self.targets.iter().filter_map(idle).collect::<Vec<_>>() {
+            self.remove_sprite(SpriteId(id));
+            self.targets.remove(&id);
+        }
     }
 
     /// **Test hook:** `target`'s last picture (RGBA8, rows from the top),
@@ -5690,6 +5864,7 @@ impl PcRenderer {
         alpha: SpriteAlpha,
     ) {
         self.sprite_rev += 1;
+        self.memory.grown = true;
         // (A game's own texture there gives way; its next write is refused.)
         self.runtime.forget(id.0);
         let compressed = format != OFFSCREEN_FORMAT;
@@ -5813,6 +5988,7 @@ impl PcRenderer {
     /// returns the GPU bytes it held. Later draws of the handle draw nothing
     /// and count `FrameStats::not_loaded`.
     pub fn remove_sprite(&mut self, id: SpriteId) -> u64 {
+        self.note_growth();
         self.runtime.forget(id.0);
         let sets = (&self.layer_sets[..], &self.liquids[..]);
         self.tex3d.retain(|k, _| !binds_sprite(k, id.0, sets));
@@ -5821,11 +5997,13 @@ impl PcRenderer {
 
     /// Free a mesh ([`PcRenderer::remove_sprite`]); returns its TMDL bytes.
     pub fn remove_mesh(&mut self, id: ModelId) -> usize {
+        self.note_growth();
         if let Some(gpu) = &mut self.gpu {
             gpu.forget_mesh(id.0);
         }
         self.pose_cache.clear();
         self.joint_poses.forget(id.0);
+        self.memory.kept.gone(id);
         self.meshes.remove(&id.0).map_or(0, |(b, _)| b.len())
     }
 
@@ -6587,6 +6765,7 @@ impl PcRenderer {
                 params.shadow,
                 trino_core::ShadowCast::Mesh | trino_core::ShadowCast::Auto { .. }
             )
+            && self.memory.kept.read(model.0)
             && let Some((tmdl, layout)) = self.meshes.get(&model.0)
         {
             let mesh = Mesh::from_layout(tmdl, layout);
@@ -6609,6 +6788,10 @@ impl PcRenderer {
         }
         let plan = self.shadows.plan(params.shadow);
         if plan == ShadowPlan::None {
+            return;
+        }
+        // (A blob is made from the sphere alone.)
+        if matches!(plan, ShadowPlan::Planar | ShadowPlan::Map) && !self.memory.kept.read(model.0) {
             return;
         }
         let screen = self.current_screen_size();
@@ -6798,7 +6981,7 @@ impl PcRenderer {
         }
         let s = *self.shadows.settings()?;
         let max = self.device.limits().max_texture_dimension_2d;
-        let map_size = shadow_map::map_size(s.map_size, self.quality.shadows, max);
+        let map_size = self.fit_map(shadow_map::map_size(s.map_size, self.quality.shadows, max));
         let spheres: Vec<_> = self.map_casters.iter().map(|c| c.sphere).collect();
         let aspect = size.0 as f32 / size.1.max(1) as f32;
         let fit = trino_core::shadow::map_fit(
@@ -6871,7 +7054,7 @@ impl PcRenderer {
         let mut marks = self.linear_sets.marked(&self.lamp_marks);
         marks.truncate(self.caps.max_shadowed_lights as usize);
         let max = self.device.limits().max_texture_dimension_2d;
-        let size = lamp_map::face_size(self.quality.shadows, max);
+        let size = self.fit_map(lamp_map::face_size(self.quality.shadows, max));
         let taps = shadow_map::taps(self.quality.shadows);
         let maps = marks.iter().map(|m| LampMap::new(m, size, taps)).collect();
         (marks, maps)
@@ -7230,7 +7413,7 @@ impl PcRenderer {
             }
             if self.hdr_sets[i].is_none() {
                 if ms {
-                    self.water.ensure_ms(&self.device, self.scene_extent());
+                    self.water.ensure_ms(&self.device);
                 }
                 self.hdr_sets[i] = Some(Box::new(post::build_hdr_set(
                     &self.device,
@@ -7438,6 +7621,7 @@ impl PcRenderer {
             self.queue.write_buffer(&self.lights_buf, 0, &lights);
             self.times.upload_bytes += lights.len() as u32;
         }
+        self.note_shown_targets(&segments);
         // The first water segment: the water sets go up, and the per-pixel
         // tier copies the scene's depth before it (its soft foam reads it).
         let first_water = segments.iter().position(|s| {
@@ -7589,6 +7773,9 @@ impl PcRenderer {
             && self.msaa_targets.is_some()
             && self.ms_pipelines.is_some()
             && (!scaled || scene_pass);
+        if depth_copy_at.is_some() {
+            self.water.ensure_depth(&self.device, ms);
+        }
         if !self.linear_sets.is_empty() {
             let hdr = scene_pass && self.scene.as_ref().is_some_and(|t| post::is_hdr(t.format));
             let (lamp_marks, lamp_maps) = if second || self.lamp_marks.is_empty() {
@@ -8052,9 +8239,10 @@ impl PcRenderer {
             if let Some(z) = &mut zones {
                 z.mark(&mut encoder, "vi");
             }
-            let vi_view = self
+            let vi_tex = self
                 .vi_tex
-                .create_view(&wgpu::TextureViewDescriptor::default());
+                .get_or_insert_with(|| create_vi_target(&self.device, self.internal_size));
+            let vi_view = vi_tex.create_view(&wgpu::TextureViewDescriptor::default());
             {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("trino-vi-pass"),
@@ -8077,7 +8265,7 @@ impl PcRenderer {
                 pass.draw(0..3, 0..1);
             }
             encoder.copy_texture_to_texture(
-                self.vi_tex.as_image_copy(),
+                vi_tex.as_image_copy(),
                 self.offscreen_tex.as_image_copy(),
                 wgpu::Extent3d {
                     width: self.internal_size.0,
@@ -9048,6 +9236,10 @@ impl PcRenderer {
             .with_poses(&self.poses)
             .with_pose_cache(self.pose_cache.entries());
         let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
+        let resident = self.gpu.as_ref().is_some_and(|g| g.has_mesh(key));
+        if !resident && !(self.memory).admits(gpu_tnl::stream_bytes(&mesh), &mut self.times) {
+            return;
+        }
         let n = accepted.len() as u32;
         self.draw_report
             .gpu(model.0, n, (mesh.index_count / 3) as u32);
@@ -9090,8 +9282,10 @@ impl PcRenderer {
                 self.webgl2,
             )
         });
-        if !gpu.has_mesh(key) {
+        if !resident {
+            let t0 = Instant::now();
             gpu.upload_mesh(&self.device, &self.queue, key, &mesh);
+            self.times.mesh_up(&mesh, t0);
         }
         if self.msaa > 1 {
             gpu.ensure_ms(&self.device, self.msaa);
@@ -9562,6 +9756,9 @@ impl Renderer for PcRenderer {
             return false;
         }
         self.ensure_target(target);
+        if let Some(t) = self.targets.get_mut(&target.sprite.0) {
+            t.idle = 0;
+        }
         self.target = Some((target.sprite.0, clear));
         self.scissor = None;
         true
@@ -9897,8 +10094,59 @@ impl Renderer for PcRenderer {
         let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
             return false;
         };
+        if !self.memory.kept.read(model.0) {
+            return false;
+        }
         f(&Mesh::from_layout(tmdl, layout).with_markers(tmdl));
         true
+    }
+
+    // (None of these reads a vertex: they answer for a mesh without them too.)
+    fn joint_world(
+        &self,
+        model: ModelId,
+        joint: usize,
+        anim: Option<trino_core::AnimRef>,
+        matrix: &Mat34,
+    ) -> Option<Mat34> {
+        let mut w = [Mat34::IDENTITY; trino_core::POSE_JOINTS];
+        let n = match anim {
+            Some(a) => self.pose_joints(model, &a, &mut w),
+            None => {
+                let (tmdl, layout) = self.meshes.get(&model.0)?;
+                Mesh::from_layout(tmdl, layout).pose_world(None, &mut w)
+            }
+        };
+        (joint < n).then(|| matrix.mul(&w[joint]))
+    }
+
+    fn marker_world(
+        &self,
+        model: ModelId,
+        name: &str,
+        anim: Option<trino_core::AnimRef>,
+        matrix: &Mat34,
+    ) -> Option<Mat34> {
+        let (tmdl, layout) = self.meshes.get(&model.0)?;
+        let mesh = Mesh::from_layout(tmdl, layout).with_markers(tmdl);
+        let m = mesh.marker(name)?;
+        match m.joint {
+            None => Some(matrix.mul(&m.local)),
+            Some(j) => self
+                .joint_world(model, j, anim, matrix)
+                .map(|w| w.mul(&m.local)),
+        }
+    }
+
+    fn joint_bounds(
+        &self,
+        model: ModelId,
+        joint: usize,
+    ) -> Option<(trino_core::Vec3, trino_core::Vec3)> {
+        let (tmdl, layout) = self.meshes.get(&model.0)?;
+        Mesh::from_layout(tmdl, layout)
+            .with_markers(tmdl)
+            .joint_bounds(joint)
     }
 
     fn set_local_lights(&mut self, lights: &[LocalLight]) {
@@ -10275,7 +10523,15 @@ impl Renderer for PcRenderer {
                 });
                 // (A dynamic mesh's stream is `draw_mesh`'s to write.)
                 if has_vertices && !gpu.has_mesh(gpu_key) {
+                    if !self
+                        .memory
+                        .admits(gpu_tnl::stream_bytes(&mesh), &mut self.times)
+                    {
+                        return;
+                    }
+                    let t0 = Instant::now();
                     gpu.upload_mesh(&self.device, &self.queue, gpu_key, &mesh);
+                    self.times.mesh_up(&mesh, t0);
                 }
                 if self.msaa > 1 {
                     gpu.ensure_ms(&self.device, self.msaa);
@@ -10302,6 +10558,10 @@ impl Renderer for PcRenderer {
                 return;
             }
             if native {
+                if !self.memory.kept.read(model.0) {
+                    self.times.meshes_waiting += 1;
+                    return;
+                }
                 if let Err(r) = decided {
                     self.pc_gpu_off[r.index()] += 1;
                     self.draw_report
@@ -10507,7 +10767,15 @@ impl Renderer for PcRenderer {
                 });
                 // (A dynamic mesh's stream is `draw_mesh`'s to write.)
                 if has_vertices && !gpu.has_mesh(gpu_key) {
+                    if !self
+                        .memory
+                        .admits(gpu_tnl::stream_bytes(&mesh), &mut self.times)
+                    {
+                        return;
+                    }
+                    let t0 = Instant::now();
                     gpu.upload_mesh(&self.device, &self.queue, gpu_key, &mesh);
+                    self.times.mesh_up(&mesh, t0);
                 }
                 if self.msaa > 1 {
                     gpu.ensure_ms(&self.device, self.msaa);
@@ -10535,6 +10803,10 @@ impl Renderer for PcRenderer {
                 self.frame_stats.tnl.pc_gpu_tris += (mesh.index_count / 3) as u32;
                 self.draw_report
                     .gpu(model.0, 1, (mesh.index_count / 3) as u32);
+                return;
+            }
+            if !self.memory.kept.read(model.0) {
+                self.times.meshes_waiting += 1;
                 return;
             }
             if let Err(r) = decided {
@@ -10801,6 +11073,10 @@ impl Renderer for PcRenderer {
             self.draw_model_matrix(model, matrix, material, &p);
             self.cast_surfaces.clear();
         }
+    }
+
+    fn preload_model(&mut self, model: ModelId) {
+        self.make_resident(model.0);
     }
 
     fn draw_model_instances_with(
@@ -11271,6 +11547,9 @@ impl Renderer for PcRenderer {
         self.times.pipelines = built.wrapping_sub(self.pipes_at_begin);
         self.pipes_at_begin = built;
         self.last_times = self.times;
+        self.note_memory();
+        self.free_idle_targets();
+        self.release_read_meshes();
     }
 
     fn draw_text(&mut self, font: FontId, pos: Vec2, text: &str, params: &TextParams) {

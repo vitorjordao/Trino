@@ -104,6 +104,15 @@ pub(super) struct CvdPass {
 }
 
 impl CvdPass {
+    pub(super) fn bytes(&self) -> u64 {
+        let of = |s: &Scratch| super::memory::texture_bytes(&s.tex);
+        self.scratch.iter().flatten().map(of).sum()
+    }
+
+    pub(super) fn release(&mut self) {
+        self.scratch = [None, None];
+    }
+
     pub fn new(device: &wgpu::Device) -> CvdPass {
         let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("trino-cvd-bgl"),

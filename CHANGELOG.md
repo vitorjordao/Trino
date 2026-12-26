@@ -78,6 +78,16 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   give a pad's state only, so there it is still lost). Longer clicks read as before.
 - **A shadow caster with vertices and no triangle no longer panics** under a lamp marked with
   `set_light_shadows` (PC and Web): it casts nothing.
+- **On the Web a model's vertices go to the GPU with its first draw**, not as it loads
+  ([ADR 0091](docs/adr/0091-web-memory.md), GitHub #287): what a level loads and does not show takes no
+  video memory. Pictures don't change; a frame that shows many new models takes longer. A game with a
+  loading screen can call `trino_core::preload_model(r, model)` behind it.
+- **On the Web a group's bundle leaves memory once the group is up**, and a lost WebGL2 context comes
+  back: both read the file again through the browser's cache when they need it. A group loaded again
+  therefore takes some frames, and a page that drives several frames inside one browser task never
+  sees it ready; `WebConfig::keep_bundles = true` keeps the old way. What the game and the player had
+  set on the renderer comes back with it; the picture of a render target does not, until it is drawn
+  again (the ADR's §2).
 - **The occlusion over a linear scene moves by up to 4/255** (PC and Web, `LinearBlend::scene`
   with a post stack, [ADR 0090](docs/adr/0090-cost-of-a-linear-frame.md) §5): most on dark colors under
   a strong occlusion. It darkens the light where it lies. Every other frame keeps its bytes.
@@ -96,6 +106,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **A page on a GPU without room draws smaller, or says so** (GitHub #287): `trino-loading` `failed` has
+  a `cause` (`"memory"`, `"context-lost"`) for the page to translate; the starter page does, and a
+  project's own page made before can copy it. `WebConfig::{mesh_upload_budget, release_meshes, keep_bundles,
+  idle_targets}`, `PcRenderer::{video_memory, video_memory_peak}` and `__trino.info.vram`.
 - **Typed tuning tables** ([ADR 0087](docs/adr/0087-tuning-tables.md), GitHub #184): `[tuning.<name>]`
   in the manifest names a RON file that declares its types and its tables. `cargo xtask tuning export`
   writes it as `const` Rust (`build`, `run` and `watch` do it first), and a file edited without it

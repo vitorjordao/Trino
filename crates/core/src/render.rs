@@ -931,6 +931,19 @@ impl Screen {
     }
 }
 
+/// Have `model` ready on the GPU before its first draw (issue #287). In a
+/// browser a mesh goes up with the first draw that shows it; a door that opens
+/// on a hall full of new ones holds that frame. Call it for them behind the
+/// loading screen, or a few a frame while the player walks up. Nothing to do
+/// on the other targets, whose meshes are there from the load on.
+#[inline]
+pub fn preload_model(r: &mut dyn Renderer, model: ModelId) {
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    r.preload_model(model);
+    #[cfg(any(target_os = "none", target_os = "horizon"))]
+    let _ = (r, model);
+}
+
 /// What every platform backend implements.
 ///
 /// Call order per frame: `begin_frame` → any number of draws → `end_frame`.
@@ -1515,6 +1528,11 @@ pub trait Renderer {
     /// texture: later draws that sample the target's sprite show them. A
     /// no-op without an open target; `end_frame` ends one left open.
     fn end_target(&mut self) {}
+
+    /// Send `model`'s vertices to the GPU now instead of with its first draw
+    /// ([`preload_model`], which a game calls: it compiles everywhere).
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    fn preload_model(&mut self, _model: ModelId) {}
 
     /// Give `sprite` the pixels of `image`: a texture the game makes while
     /// it runs ([`crate::runtime_texture`], issue #222, ADR 0086). It then

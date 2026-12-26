@@ -408,6 +408,10 @@ impl LinearBlendGpu {
         self.sets[hdr as usize][ms as usize].as_ref()
     }
 
+    pub fn release(&mut self) {
+        self.between.clear();
+    }
+
     /// Draw the float scenes in `float` from here on, with the pipelines in
     /// `parked` (built for it before, or none), which takes the ones of the
     /// format before.

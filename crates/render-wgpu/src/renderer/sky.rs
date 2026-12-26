@@ -82,6 +82,11 @@ impl Skies {
         }
     }
 
+    /// The texture is a new one: every table goes up again.
+    pub fn forget_texture(&mut self) {
+        self.stale = [true; SkyId::MAX];
+    }
+
     /// Bring `texture` up to date with this frame's tables. Returns the bytes
     /// uploaded.
     pub fn upload(&mut self, queue: &wgpu::Queue, texture: &wgpu::Texture) -> u32 {

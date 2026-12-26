@@ -510,6 +510,19 @@ pub fn order_rank(params: &ModelParams) -> u8 {
     (params.order() - trino_core::DrawFlags::ORDER_MIN) as u8
 }
 
+/// The streams a model of `layout` is resident as ([`mesh_key`]'s slots).
+pub fn slots(layout: &trino_core::MeshLayout) -> std::ops::RangeInclusive<u8> {
+    match layout.submesh_count() {
+        0 => 0..=0,
+        n => 1..=n as u8,
+    }
+}
+
+/// The bytes `mesh`'s stream takes on the GPU.
+pub fn stream_bytes(mesh: &Mesh) -> u32 {
+    mesh.index_count as u32 * MESH_VERTEX_STRIDE as u32
+}
+
 /// The band of distance an opaque draw is sorted by: its depth's octave (8
 /// to 16 m, 16 to 32 m, ..), so a world drawn at a reduced scale has as many.
 /// Sorting by the depth itself would break the runs that share an instanced
@@ -1095,6 +1108,18 @@ impl GpuTnl {
     /// A model with submeshes keeps one stream per submesh: all of them go.
     pub fn forget_mesh(&mut self, model: u32) {
         self.meshes.retain(|k, _| (*k >> 8) != model as u64);
+    }
+
+    /// The textures of the draw calls `first..first + count`.
+    pub fn textures(&self, first: u32, count: u32) -> impl Iterator<Item = &TexKey> {
+        let calls = &self.batches[first as usize..(first + count) as usize];
+        calls.iter().filter_map(|b| b.texture.as_ref())
+    }
+
+    /// Any of them may be the one the GPU refused, but those of the models
+    /// `sure` says.
+    pub fn forget_meshes(&mut self, sure: impl Fn(u32) -> bool) {
+        self.meshes.retain(|k, _| sure((*k >> 8) as u32));
     }
 
     /// Whether the stream under `key` ([`mesh_key`]) is resident.

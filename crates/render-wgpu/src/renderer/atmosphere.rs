@@ -177,6 +177,14 @@ pub(super) struct AtmosPass {
     over: Option<super::blend::Over>,
 }
 
+impl AtmosPass {
+    /// Its shaft targets' video memory.
+    pub(super) fn bytes(&self) -> u64 {
+        let of = super::memory::view_bytes;
+        self.targets.as_ref().map_or(0, |t| of(&t.a) + of(&t.b))
+    }
+}
+
 /// What [`AtmosPass::encode`] did.
 pub(super) struct AtmosWork {
     pub upload: u32,

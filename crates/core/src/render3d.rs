@@ -404,7 +404,8 @@ impl MeshLayout {
     }
 
     /// Whether the mesh has vertices to read
-    /// ([`without_vertices`](Self::without_vertices)).
+    /// ([`without_vertices`](Self::without_vertices),
+    /// [`Mesh::without_vertices`]).
     pub fn has_vertices(&self) -> bool {
         self.positions.len != 0 || self.vertex_count == 0
     }
@@ -944,6 +945,60 @@ impl<'a> Mesh<'a> {
         }
     }
 
+    /// What is left of this mesh, `blob`'s, once a GPU holds its vertices
+    /// (issue #287): the bytes to keep, in pieces handed to `keep` in order,
+    /// and their layout. Every fact a draw is decided by is still there, and
+    /// the skeleton, the clips, the submeshes, the markers and the joint
+    /// boxes; the vertices, their weights and the triangles are not
+    /// ([`MeshLayout::has_vertices`]: reading one panics). Not in a console
+    /// build.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub fn without_vertices(&self, blob: &[u8], keep: &mut dyn FnMut(&[u8])) -> MeshLayout {
+        let none = Span { at: 0, len: 0 };
+        let mut end = 0;
+        let mut span = |part: &[u8]| {
+            keep(part);
+            let at = end;
+            end += part.len();
+            Span {
+                at,
+                len: part.len(),
+            }
+        };
+        let submeshes = span(self.submeshes.as_flattened());
+        let skeleton = self.skeleton.map(|k| SkeletonLayout {
+            joint_of_vertex: none,
+            joints: span(k.joints),
+            joint_count: k.joint_count,
+            clips: span(k.clips),
+            clip_count: k.clip_count,
+            compressed: k.compressed,
+            ik: k.ik,
+        });
+        // Where `with_markers` looks for them: after everything else.
+        let named = (*self).with_markers(blob);
+        for (tag, body) in [(b"MRKR", named.markers), (b"JBND", named.joint_bounds)] {
+            if !body.is_empty() {
+                keep(tag);
+                keep(&(body.len() as u32).to_le_bytes());
+                keep(body);
+            }
+        }
+        MeshLayout {
+            positions: none,
+            normals: none,
+            colors: none,
+            indices: none,
+            uvs: self.uvs.map(|_| none),
+            blend: self.blend.map(|_| none),
+            wide: self.wide.map(|_| none),
+            slots: self.slots.map(|_| none),
+            submeshes,
+            skeleton,
+            ..self.layout(blob)
+        }
+    }
+
     /// This mesh with its markers and joint boxes (`MRKR`, `JBND`) read
     /// from `blob`, the bytes it was laid out from. [`MeshLayout`] keeps
     /// no span for them (a layout is held per model and per memo slot on
@@ -957,6 +1012,12 @@ impl<'a> Mesh<'a> {
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn with_markers(mut self, blob: &'a [u8]) -> Self {
         let mut at = 12 + self.vertex_count * 28 + self.index_count * 2;
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if self.positions.is_empty() && self.vertex_count > 0 {
+            // (`without_vertices` keeps them after these.)
+            at = self.submeshes.as_flattened().len()
+                + self.skeleton.map_or(0, |k| k.joints.len() + k.clips.len());
+        }
         while blob.len() >= at + 8 {
             let len = rd_u32(blob, at + 4) as usize;
             let Some(body) = blob.get(at + 8..).and_then(|b| b.get(..len)) else {
@@ -1105,8 +1166,13 @@ impl<'a> Mesh<'a> {
             Some(s) => {
                 let first = s.first_index as usize;
                 let n = s.index_count as usize;
+                #[cfg(any(target_os = "none", target_os = "horizon"))]
+                let indices = &self.indices[first..first + n];
+                // (A mesh `without_vertices` has none.)
+                #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                let indices = self.indices.get(first..first + n).unwrap_or(&[]);
                 Mesh {
-                    indices: &self.indices[first..first + n],
+                    indices,
                     index_count: n,
                     texture: s.texture.or(self.texture),
                     bounds: Some(s.bounds),

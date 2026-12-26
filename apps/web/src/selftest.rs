@@ -181,6 +181,9 @@ impl GroupRetry {
         let pack = host
             .set_groups_beside("assets/not-here.pak")
             .ok_or("asset groups: no pack to fetch them beside")?;
+        // The consoles' check loads and unloads inside one task of the
+        // browser, where no request is ever answered.
+        host.keep_bundles(true);
         host.platform.load_group(castle64::selftest::LEVEL);
         Ok(GroupRetry {
             pack,
@@ -397,6 +400,8 @@ fn groups_frame(host: &mut WebHost, frames: u32) -> Result<bool, String> {
         "TRINO_STEP:asset groups took {}ms",
         (host.platform.now_micros() - t0) / 1000
     ));
+    // The soak asks for its bundle each time, as a game's page does.
+    host.keep_bundles(false);
     Ok(true)
 }
 

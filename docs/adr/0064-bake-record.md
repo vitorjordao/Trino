@@ -43,9 +43,9 @@ sprite brought all of it back.
   Two programs that bake the same bytes keep each other's record. The program's own identity (what
   the stamp uses) would drop it on every rebuild of the game, the case this is for. It is the
   fallback wherever something the bytes come from can't be named: the sources are not beside the
-  crate, a library is a folder (a `[patch]`, or `paths` in a cargo configuration where the check
-  below sees it), or the lock file is not known (next). A program
-  known only by itself bakes everything once after each rebuild, and never keeps an old asset.
+  crate, a library is a folder (a `[patch]`, or `paths` in a cargo configuration), or the lock
+  file is not known (next). A program known only by itself bakes everything once after each
+  rebuild, and never keeps an old asset.
 - **The lock file is the built workspace's**, found from the build's output folder
   (`<workspace>/target`). With the engine as a submodule the game's build goes by the game's
   `Cargo.lock`, not by `engine/Cargo.lock`, which lies nearer to the crate; the editor and
@@ -69,21 +69,33 @@ sprite brought all of it back.
     test, a program copied elsewhere) goes by itself too, and so does one that includes a file of a
     package that isn't its dependency.
 - **A library replaced without a trace in the lock file.** Checked with cargo 1.100:
-  - `paths = [..]` builds a folder while the lock file keeps the published checksum. The check is
-    that no library of the bake that the lock file has only as a published one is in
-    `<program>.d`. **It catches** a library that a package in a folder depends on directly: with
-    the engine in a folder (a path dependency, a submodule), the pipeline's own dependencies, such
-    as `hound`. It is the same wherever `paths` is set: the project's configuration, one it takes
-    in with `include`, `CARGO_HOME`'s, or `--config`. A library the bake doesn't use changes
-    nothing. **Not seen** (#250), because the folder is not in `<program>.d`, so an edit there
-    keeps the old assets:
-    - a library below a published one (`ttf-parser`, which comes in through `ab_glyph`);
-    - any library when the engine is a git dependency (`cargo xtask new --standalone --git`).
+  - `paths = [..]` builds a folder while the lock file keeps the published checksum. Two checks,
+    when the program bakes. The first is that no library of the bake that the lock file has only as
+    a published one is in `<program>.d`. **It catches** a library that a package in a folder depends
+    on directly: with the engine in a folder (a path dependency, a submodule), the pipeline's own
+    dependencies, such as `hound`. It is the same wherever `paths` is set: the project's
+    configuration, one it takes in with `include`, `CARGO_HOME`'s, or `--config`. A library the bake
+    doesn't use changes nothing. **It misses** a library below a published one (`ttf-parser`, which
+    comes in through `ab_glyph`) and any library when the engine is a git dependency (`cargo xtask
+    new --standalone --git`): their folders are not in `<program>.d`.
+  - So the second check (#250, `record/config.rs`) reads the key itself, where cargo reads it: the
+    configurations above the workspace and above the folder the program was started in,
+    `CARGO_HOME`'s, and the files they `include`. An entry whose folder holds a library of the bake,
+    or that can't be read, leaves the program to its own identity: each rebuild bakes everything
+    once. An entry with other libraries changes nothing, and a project without the key pays for a
+    look at those few files, once per program (0.2 ms, debug build).
 
-    In these two cases bake everything after each edit (`cargo xtask assets pc --full`, or
-    `TRINO_BAKE=full` for a run of the game), or use `[patch]` instead of `paths`. `build.rs`
-    can't stand in by reading the configuration: cargo doesn't run it again when `paths` starts to
-    replace a library below a published one.
+    Not `build.rs`: cargo doesn't run it again when `paths` starts to replace a library below a
+    published one, and watching files that may not exist would run it on every build. Two other ways
+    were measured and left out: the library's folder in the program's own bytes (the places its
+    panics name) is not there for every library, nor in a stripped program, and is a search through
+    500 MB in a debug xtask; cargo's files per library in `target/` have no documented layout and
+    keep entries of earlier builds.
+
+    **Not seen:** in those same two cases, the key given on the command line
+    (`--config 'paths=[..]'`) or in a configuration removed since the program was built and run
+    without cargo. There, bake everything after each edit (`cargo xtask assets pc --full`, or
+    `TRINO_BAKE=full` for a run of the game), or use `[patch]`.
   - A `[patch]` in a configuration or in `--config` takes the source out of the lock file, like one
     in `Cargo.toml`.
   - A `[source]` replaced by a registry or a mirror must give the lock file's checksum. One

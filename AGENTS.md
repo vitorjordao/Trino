@@ -442,8 +442,8 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   With the lock file not known for sure (a moved target folder, #234) or a library of the bake in a
   folder (`[patch]`, `paths` in a cargo configuration), the program itself is the version: each
   rebuild bakes everything once. A path dependency in another repository changes nothing.
-  `paths` is missed (#250) for a library below a published one (`ttf-parser`) and, with the
-  engine as a git dependency, for any: `--full` after each edit there, or `[patch]`.
+  `paths` is read from cargo's configuration files too (#250, `record/config.rs`); given only as
+  `--config 'paths=..'` it can be missed: `--full` after each edit there, or `[patch]`.
 
 Ranked next steps: `docs/BACKLOG.md`. N64 throughput is no longer the top risk for
 castle64. Next for the RSP path: clipping on the RSP, smooth skins on the overlay, and a
@@ -760,7 +760,10 @@ since #122.
     averaged.
   - A pan is a balance: a side only turns down. On the Web a stereo playback takes
     `Place::Balance`, never a `StereoPannerNode` (its stereo rule adds a side into the other).
-  - Tests: `crates/{platform-pc,asset-pipeline}/tests/audio_stereo.rs`,
+  - `play_music_voice(music, &params, looped)` (#297): a `[music.*]` asset as a voice, a stereo stinger
+    with a volume and no duck. `set_music_width(0..=1)`: 1 the file, 0 its average; layers and
+    crossfades too. PC and Web (`AudioFeatures::{music_voice, music_width}`), ADR 0074 §8.
+  - Tests: `crates/platform-pc/tests/audio_width.rs`, `crates/{platform-pc,asset-pipeline}/tests/audio_stereo.rs`,
     `crates/platform-pc/tests/audio_stereo_memory.rs`, the browsers' `stereo music` step.
 - **The output device comes back, voice positions, fading layers (2026-12-25, ADR 0075, GitHub
   #269):**

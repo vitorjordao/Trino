@@ -58,6 +58,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **With captions on, the music controls reach the backend** (ADR 0075 §4): a crossfade fades and
   `pause_music` pauses. Before, `Captions::wrap` cut the first and ignored the second. The N64 keeps
   the old way.
+- **A library of the bake replaced through `paths` is always seen** (ADR 0064, GitHub #250) when the
+  key is in a cargo configuration file: also one below a published library, and with the engine as a
+  git dependency. Before, an edit to such a library kept the old assets until `--full`. A project
+  without the key bakes as before.
 - **A mouse click shorter than a frame reaches the game** (PC and Web, ADR 0045 §4, GitHub #291):
   its button is down for one frame, where it was pressed, and up in the next, where it was let go.
   Before, it was lost. Several between two frames are one, and a lost focus cancels one the game
@@ -75,6 +79,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `tuning diff <rev>` prints the change as a Markdown table. With `live = true` a running PC game
   takes a saved file through `trino_core::tuning::Live`; the N64, the 3DS and the Web use the
   constants.
+- **A stereo stinger without the engine's duck, and the music's width** (PC and Web, ADR 0074 §8,
+  GitHub #297). `Audio::play_music_voice(music, &params, looped)` plays a `[music.*]` asset as a voice:
+  a volume, the bus, the hold and the rest of the voice calls, and no duck. `play_stinger` is
+  unchanged. `Audio::set_music_width(0..=1)` narrows a stereo track, its layers and a crossfade
+  toward their average (0). `AudioFeatures::{music_voice, music_width}` say where; on the consoles the
+  first returns `None` and the second does nothing.
 - **Golden frames in a game's own tests** (GitHub #202,
   [the recipe](docs/COOKBOOK.md#compare-a-frame-with-a-committed-picture)):
   `trino_runner_pc::golden`, behind the feature `golden` for `[dev-dependencies]`, compares a

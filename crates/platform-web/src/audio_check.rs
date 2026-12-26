@@ -56,14 +56,27 @@ async fn run() -> Result<(), String> {
             [l, r]
         })
         .collect();
-    for pan in [0.0f32, -1.0, 1.0, 0.5, -0.25] {
-        let (l, r) = render(&stereo, 2, pan).await?;
+    let cases = [
+        (0.0f32, 1.0f32),
+        (-1.0, 1.0),
+        (1.0, 1.0),
+        (0.5, 1.0),
+        (-0.25, 1.0),
+        // The sides close in on their average, before the pan (#297).
+        (0.0, 0.0),
+        (0.0, 0.5),
+        (0.5, 0.25),
+    ];
+    for (pan, width) in cases {
+        let (l, r) = render(&stereo, 2, pan, width).await?;
         let (gl, gr) = balance(pan);
         for i in 0..FRAMES {
             let (sl, sr) = source(i);
+            let (mid, side) = ((sl + sr) / 2.0, (sl - sr) / 2.0 * width);
+            let (sl, sr) = (mid + side, mid - side);
             if (l[i] - sl * gl).abs() > LIMIT || (r[i] - sr * gr).abs() > LIMIT {
                 return Err(format!(
-                    "pan {pan}, sample {i}: left {} right {}, not {} and {}",
+                    "pan {pan}, width {width}, sample {i}: left {} right {}, not {} and {}",
                     l[i],
                     r[i],
                     sl * gl,
@@ -75,7 +88,7 @@ async fn run() -> Result<(), String> {
     // A mono track beside it: both sides alike, as loud as a stereo track
     // whose sides are equal.
     let mono: Vec<f32> = (0..FRAMES).map(|i| source(i).0).collect();
-    let (l, r) = render(&mono, 1, 0.0).await?;
+    let (l, r) = render(&mono, 1, 0.0, 1.0).await?;
     for i in 0..FRAMES {
         let want = mono[i] * STEREO_CENTER;
         if (l[i] - want).abs() > LIMIT || (r[i] - want).abs() > LIMIT {
@@ -178,11 +191,12 @@ async fn rendered(ctx: &OfflineAudioContext) -> Result<AudioBuffer, String> {
         .unchecked_into())
 }
 
-/// What `samples` sound like at `pan`: (left, right).
+/// What `samples` sound like at `pan` and `width`: (left, right).
 async fn render(
     samples: &[f32],
     channels: usize,
     pan: f32,
+    width: f32,
 ) -> Result<(Vec<f32>, Vec<f32>), String> {
     let js = |e: wasm_bindgen::JsValue| format!("{e:?}");
     let ctx = OfflineAudioContext::new_with_number_of_channels_and_length_and_sample_rate(
@@ -195,7 +209,7 @@ async fn render(
     let buf = audio_buffer(base, RATE, channels, samples).ok_or("no audio buffer")?;
     let source = base.create_buffer_source().map_err(js)?;
     source.set_buffer(Some(&buf));
-    let _place = Place::new(base, &source, &base.destination(), channels, pan)
+    let _place = Place::new(base, &source, &base.destination(), channels, pan, width)
         .ok_or("the graph was refused")?;
     source.start().map_err(js)?;
     let done = rendered(&ctx).await?;
@@ -209,9 +223,13 @@ const K: f32 = STEREO_CENTER;
 /// Three constant tracks: what sounds says which play.
 const TRACKS: [f32; 3] = [0.5, 0.25, 0.125];
 const SOFT: usize = 4_800;
+/// Two stereo tracks, 0.5 on the left alone and 0.25 on the right alone.
+const ONE: MusicId = MusicId(10);
+const OTHER: MusicId = MusicId(11);
 
-/// `samples` as a streamed PCM blob, which opens a decoder per playback.
-fn streamed(samples: &[f32]) -> Vec<u8> {
+/// `samples` (interleaved `channels`) as a streamed PCM blob, which opens a
+/// decoder per playback.
+fn streamed(samples: &[f32], channels: u8) -> Vec<u8> {
     let payload: Vec<u8> = samples
         .iter()
         .flat_map(|s| ((s * 32_768.0) as i16).to_le_bytes())
@@ -221,17 +239,24 @@ fn streamed(samples: &[f32]) -> Vec<u8> {
         bus: Bus::Music,
         looped: true,
         stream: true,
-        channels: 1,
+        channels,
         sample_rate: RATE,
-        frames: samples.len() as u32,
+        frames: (samples.len() / channels as usize) as u32,
         payload: &payload,
     };
     [&blob.header()[..], &payload].concat()
 }
 
-/// What the backend plays over an offline context after `set`, whose calls
-/// all come at its clock's 0: the left side's first `2 * SOFT` samples.
+/// [`played_sides`]' left one.
 async fn played(set: impl FnOnce(&mut WebAudio) -> Result<(), String>) -> Result<Vec<f32>, String> {
+    Ok(played_sides(set).await?.0)
+}
+
+/// What the backend plays over an offline context after `set`, whose calls
+/// all come at its clock's 0: each side's first `2 * SOFT` samples.
+async fn played_sides(
+    set: impl FnOnce(&mut WebAudio) -> Result<(), String>,
+) -> Result<(Vec<f32>, Vec<f32>), String> {
     let js = |e: wasm_bindgen::JsValue| format!("{e:?}");
     let ctx = OfflineAudioContext::new_with_number_of_channels_and_length_and_sample_rate(
         2,
@@ -244,11 +269,18 @@ async fn played(set: impl FnOnce(&mut WebAudio) -> Result<(), String>) -> Result
     for (i, v) in TRACKS.iter().enumerate() {
         a.upload_music(MusicId(i as u32), RATE, &[*v; SOFT]);
     }
-    a.upload_music_blob(MusicId(9), &streamed(&[TRACKS[1]; SOFT]))?;
+    a.upload_music_blob(MusicId(9), &streamed(&[TRACKS[1]; SOFT], 1))?;
+    for (id, sides) in [(ONE, [0.5, 0.0]), (OTHER, [0.0, 0.25])] {
+        a.upload_music_blob(id, &streamed(&[sides; SOFT].concat(), 2))?;
+    }
     let rise: Vec<f32> = (0..SOFT).map(|i| i as f32 / SOFT as f32).collect();
     a.upload_sound(SoundId(1), RATE, &rise);
     set(&mut a)?;
-    let got = rendered(&ctx).await?.get_channel_data(0).map_err(js)?;
+    let done = rendered(&ctx).await?;
+    let got = (
+        done.get_channel_data(0).map_err(js)?,
+        done.get_channel_data(1).map_err(js)?,
+    );
     // Until here: its nodes and their callbacks are the backend's.
     drop(a);
     Ok(got)
@@ -371,6 +403,82 @@ async fn backend() -> Result<(), String> {
             _ if i < soon => 0.0,
             _ if cancel || i < 3_000 => K * TRACKS[0],
             _ => K * TRACKS[2],
+        })?;
+    }
+    music_voice(soon).await?;
+    width(soon).await
+}
+
+/// A stereo track as a voice (#297): its sides at the game's volume, the
+/// music under it at its own level, where a stinger takes it down.
+async fn music_voice(soon: usize) -> Result<(), String> {
+    let (l, r) = played_sides(|w| {
+        w.play_music(MusicId(0), true);
+        let half = SoundParams {
+            volume: 0.5,
+            ..SoundParams::DEFAULT
+        };
+        let v = w.play_music_voice(ONE, &half, false).ok_or("no voice")?;
+        // The music's own width and stop are not the voice's.
+        w.set_music_width(0.0);
+        if !w.voice_playing(v) || w.stinger_playing() {
+            return Err("a track isn't a voice".into());
+        }
+        Ok(())
+    })
+    .await?;
+    let edges = [0, soon, soon + SOFT];
+    let on = |i: usize| (soon..soon + SOFT).contains(&i);
+    hold("a voice's left side", &l, &edges, |i| {
+        K * (TRACKS[0] + if on(i) { 0.25 } else { 0.0 })
+    })?;
+    hold("a voice's right side", &r, &edges, |_| K * TRACKS[0])
+}
+
+/// The music's width (#297) on layers and through a crossfade, asked for
+/// before the tracks start and after.
+async fn width(soon: usize) -> Result<(), String> {
+    for (width, before) in [(0.0f32, true), (0.0, false), (0.5, true), (0.5, false)] {
+        // Once a glide of 10 ms has long settled.
+        let from = if before { soon } else { 5_000 };
+        // `l` and `r` as the width leaves them.
+        let sides = |l: f32, r: f32| {
+            let (mid, side) = ((l + r) / 2.0, (l - r) / 2.0 * width);
+            (K * (mid + side), K * (mid - side))
+        };
+        let check = |what: &str, got: (Vec<f32>, Vec<f32>), want: &dyn Fn(usize) -> (f32, f32)| {
+            let what = format!("width {width} ({before}) {what}");
+            let late = |i: usize| i + from;
+            hold(&what, &got.0[from..], &[0], |i| want(late(i)).0)?;
+            hold(&what, &got.1[from..], &[0], |i| want(late(i)).1)
+        };
+        let set = |w: &mut WebAudio, play: &dyn Fn(&mut WebAudio)| {
+            if before {
+                w.set_music_width(width);
+            }
+            play(w);
+            w.set_music_width(width);
+            Ok(())
+        };
+        let got = played_sides(|w| {
+            set(w, &|w| {
+                w.play_music_layers(&[ONE, OTHER], true);
+                w.set_music_layer(1, 1.0, 0);
+            })
+        })
+        .await?;
+        check("on layers", got, &|_| sides(0.5, 0.25))?;
+        // 100 ms from the new track's start: the old one fades as wide.
+        let got = played_sides(|w| {
+            set(w, &|w| {
+                w.play_music(ONE, true);
+                w.crossfade_music(OTHER, true, 100, false);
+            })
+        })
+        .await?;
+        check("in a crossfade", got, &|i| {
+            let t = ((i - soon) as f32 / SOFT as f32).min(1.0);
+            sides(0.5 * (1.0 - t), 0.25 * t)
         })?;
     }
     Ok(())

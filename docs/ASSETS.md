@@ -61,10 +61,8 @@ folder ends byte for byte a clean bake's. To bake everything: `cargo xtask asset
 `TRINO_BAKE=full` for a run of the game or of `cargo xtask assets`, or the editor's Assets ›
 Reimport All (the editor doesn't read the variable). A rebuilt program also bakes everything once
 when the project's cargo target folder is not the one beside its `Cargo.lock`, or a library of the
-bake is a folder (`[patch]`, or `paths` in a cargo configuration). **`paths` is not always seen**
-(#250): not for a library below a published one (`ttf-parser`, through `ab_glyph`), nor for any
-library when the engine is a git dependency. There, bake everything after each edit of the library,
-or use `[patch]`.
+bake is a folder (`[patch]`, or `paths` in a cargo configuration). `paths` given on the command
+line (`--config`) is not always seen: put it in `.cargo/config.toml`, or use `[patch]`.
 
 ## Texture formats
 
@@ -327,6 +325,13 @@ music play on; `resume_bus` goes on from the same sample). Both are the PC's and
 holds a bus too, the N64 does neither, and `audio_features()` says which: a game checks
 `filters(&kind)` and `bus_pause` and does without (ADR 0061). `set_music_pan` places the music in the
 stereo field on every target.
+
+On the PC and the Web a stereo track has two more calls
+([ADR 0074 §8](adr/0074-stereo-music.md)). `play_music_voice(music, &params, looped)` plays a
+`[music.*]` asset as a voice: a stereo stinger at your volume that ducks nothing, for a game that
+ducks its own music (`play_stinger` always takes the music to 0.3). `set_music_width(0..=1)` narrows
+the music: 1 is the file, 0 its average on both sides, on every layer and through a crossfade. The
+consoles do neither: ask `audio_features().music_voice` and fall back to `play_stinger`.
 
 The player's own volumes come from the game (`Audio::set_bus_volume`/`set_bus_muted`, e.g.
 an options menu): the PC keeps them per game in `target/save/<save_name>.audio`; console games

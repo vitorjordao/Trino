@@ -274,6 +274,7 @@ backend mixes alike. `Audio::play_sound`, `play_sound_with` (positional voices),
 | Bus filters | low-pass, high-pass, band-pass | the same, as `BiquadFilterNode`s | none | none |
 | `pause_bus` | yes | yes | no | yes |
 | Stereo music (`[music.*]`) | yes | yes | averaged to mono | averaged to mono |
+| A stereo track as a voice (`play_music_voice`), the music's width (`set_music_width`) | yes | yes | no | no |
 | Music pan | yes (a stereo track: balance) | the same | yes | yes |
 | Pitch range | 0.25..=4 | 0.25..=4 | 0.5..=2 (at most 44.1 kHz) | 0.5..=2 |
 

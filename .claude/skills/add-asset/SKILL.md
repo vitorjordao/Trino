@@ -62,7 +62,9 @@ and the Web ship the file's bytes unchanged (no second lossy pass); `codec = "vo
 `sample_rate` other than the master's bake from the decoded samples, and so do the consoles.
 `audio inspect` says "shipped as it is". **Filters and holds** are runtime calls, not assets:
 `set_bus_filter(bus, LowPass | HighPass | BandPass)` and `pause_bus` are the PC's and the Web's (the 3DS
-holds a bus; the N64 neither), `set_music_pan` is everywhere; ask `audio_features()` first.
+holds a bus; the N64 neither), `set_music_pan` is everywhere; ask `audio_features()` first. A stereo
+stinger over music the game ducks itself is `play_music_voice` (a voice: volume, no duck), and
+`set_music_width` narrows a stereo track toward its average: PC and Web (ADR 0074 §8).
 
 **Pitched sounds** (`SoundParams::pitch`, ADR 0044): an engine loop, skids or coins that
 vary by pitch. The N64 plays a channel at most at the output's 44.1 kHz, so bake them

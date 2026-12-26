@@ -496,3 +496,42 @@ fn replaced_layers_fade_without_a_jump() {
     assert!((render(&mut a, 1)[0][0] - 0.3).abs() < 1e-6);
     assert_eq!(a.audio_stats().voices, 1);
 }
+
+/// A stereo track played as a voice (issue #297) goes on from its sample too,
+/// at its volume and beside music that isn't ducked, loaded or streamed.
+#[test]
+fn a_music_voice_comes_back_where_it_was() {
+    let src = ramp(N);
+    for stream in [false, true] {
+        let bench = Bench::new();
+        let mut a = PcAudio::with_device(bench.clone());
+        a.upload_music(MusicId(1), vec![0.5; N]);
+        if stream {
+            a.upload_music_blob(MusicId(2), &blob(src.clone(), Codec::Pcm))
+                .unwrap();
+        } else {
+            a.upload_music_stereo(MusicId(2), src.clone());
+        }
+        a.play_music(MusicId(1), true);
+        let half = SoundParams {
+            volume: 0.5,
+            ..SoundParams::DEFAULT
+        };
+        let v = a.play_music_voice(MusicId(2), &half, false).unwrap();
+        let mut got = bench.pull(1000);
+        bench.unplug(&a);
+        assert!(a.voice_playing(v), "stream {stream}");
+        // One asked for now is over, not refused: nothing plays it later.
+        let late = a.play_music_voice(MusicId(2), &half, false).unwrap();
+        assert!(!a.voice_playing(late));
+        bench.plug(&a);
+        got.extend(bench.pull(1000));
+        for (i, f) in got.iter().enumerate() {
+            for side in 0..2 {
+                let want = 0.5 + 0.5 * src[i * 2 + side];
+                let off = (f[side] - want).abs();
+                assert!(off < 1e-4, "stream {stream}, frame {i}, side {side}: {off}");
+            }
+        }
+    }
+}

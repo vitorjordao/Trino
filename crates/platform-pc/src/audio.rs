@@ -16,7 +16,8 @@
 //! **Pitch, music control and filters** (Bongo-Kart #175, #177): a voice
 //! reads its samples at its own rate (linear interpolation between them);
 //! music can pause, report its position, crossfade, play as layers that
-//! fade in and out; a bus can go through a low-pass. With none of them in
+//! fade in and out; a bus can go through a low-pass; a stereo track's sides
+//! can close in on their average (issue #297). With none of them in
 //! use the mix is the one before, sample for sample.
 //!
 //! **Baked sounds** come as `TSN2` blobs ([`PcAudio::upload_sound_blob`]):
@@ -169,6 +170,9 @@ pub mod mixer {
         pub gains: (f32, f32),
         /// Music: its layer's gain and crossfade (1 for everything else).
         pub level: Ramp,
+        /// Music in two channels: how far apart its sides are (1: as they
+        /// are, 0: their average on both).
+        pub width: Ramp,
         /// Music: held by `pause_music` (nothing read, nothing mixed).
         pub paused: bool,
         /// Music: the layer it is (0 for a lone track).
@@ -229,6 +233,7 @@ pub mod mixer {
                 bus,
                 gains,
                 level: Ramp::ONE,
+                width: Ramp::ONE,
                 paused: false,
                 layer: 0,
                 leaving: false,
@@ -346,6 +351,19 @@ pub mod mixer {
             scratch: &mut Vec<f32>,
         ) -> (u64, bool) {
             let frames = out.len() / 2;
+            let w0 = self.width.value;
+            let w1 = self.width.advance(frames);
+            let narrows = w0 != 1.0 || w1 != 1.0;
+            // Width 1 passes the sides on untouched, to the bit.
+            let sides = |i: usize, [l, r]: [f32; 2]| {
+                if narrows {
+                    let w = w0 + (w1 - w0) * (i as f32 / frames.max(1) as f32);
+                    let (own, other) = ((1.0 + w) * 0.5, (1.0 - w) * 0.5);
+                    [l * own + r * other, r * own + l * other]
+                } else {
+                    [l, r]
+                }
+            };
             let ramp = k0 != 1.0 || k1 != 1.0;
             let gain = |i: usize| {
                 if ramp {
@@ -357,7 +375,7 @@ pub mod mixer {
             match &self.source {
                 Source::Pcm(data) => {
                     self.pos = if self.channels == 2 {
-                        self.read_stereo(data, out, (gl, gr), gain)
+                        self.read_stereo(data, out, (gl, gr), gain, sides)
                     } else {
                         self.read_mono(data, out, (gl, gr), ramp, gain)
                     };
@@ -367,7 +385,7 @@ pub mod mixer {
                     // The clip's scale goes with its gains, once a buffer.
                     let gains = (gl * scale, gr * scale);
                     self.pos = if self.channels == 2 {
-                        self.read_stereo(data, out, gains, gain)
+                        self.read_stereo(data, out, gains, gain, sides)
                     } else {
                         self.read_mono(data, out, gains, ramp, gain)
                     };
@@ -382,6 +400,7 @@ pub mod mixer {
                         let read = scratch[..n].as_chunks::<2>().0;
                         for (i, (frame, s)) in pairs.zip(read).enumerate() {
                             let k = gain(i);
+                            let s = sides(i, *s);
                             frame[0] += s[0] * k * gl;
                             frame[1] += s[1] * k * gr;
                         }
@@ -407,6 +426,7 @@ pub mod mixer {
             out: &mut [f32],
             (gl, gr): (f32, f32),
             gain: impl Fn(usize) -> f32,
+            sides: impl Fn(usize, [f32; 2]) -> [f32; 2],
         ) -> f64 {
             let data = data.as_chunks::<2>().0;
             let len = data.len();
@@ -434,6 +454,7 @@ pub mod mixer {
                     r += (b[1] - r) * frac;
                 }
                 let k = gain(i);
+                let [l, r] = sides(i, [l, r]);
                 frame[0] += l * gl * k;
                 frame[1] += r * gr * k;
                 pos += step;
@@ -634,6 +655,9 @@ pub mod mixer {
             self.lp.run(buf);
         }
     }
+
+    /// Milliseconds the music takes to a new width: no click.
+    pub const WIDTH_GLIDE_MS: u32 = 10;
 
     /// Milliseconds a filter takes to fade between two shapes.
     pub const FILTER_FADE_MS: u32 = 5;
@@ -933,6 +957,8 @@ struct Shared {
     next_id: u32,
     /// The music's pan ([`Audio::set_music_pan`]): new tracks start there.
     music_pan: f32,
+    /// And its width ([`Audio::set_music_width`]).
+    music_width: f32,
 }
 
 impl Shared {
@@ -959,6 +985,9 @@ impl Shared {
         let mut v =
             Voice::new(id, source, looped, kind, bus, gains, length).with_channels(channels);
         v.clip = Some(clip);
+        if kind == Kind::Music {
+            v.width = Ramp::at(self.music_width);
+        }
         self.mixer.voices.push(v);
         self.mixer.voices.last_mut().expect("just pushed")
     }
@@ -1165,6 +1194,7 @@ impl PcAudio {
             mixer: Mixer::new(44_100),
             next_id: 0,
             music_pan: 0.0,
+            music_width: 1.0,
         }));
 
         let (output, sample_rate) = match Output::start(device, shared.clone()) {
@@ -1197,6 +1227,7 @@ impl PcAudio {
                 mixer: Mixer::new(sample_rate),
                 next_id: 0,
                 music_pan: 0.0,
+                music_width: 1.0,
             })),
             sounds: HashMap::new(),
             music: HashMap::new(),
@@ -1454,6 +1485,35 @@ impl PcAudio {
         });
     }
 
+    /// A steerable voice over `clip`, at a time of the mixer's clock.
+    fn start_voice(
+        &mut self,
+        clip: Clip,
+        params: &SoundParams,
+        looped: bool,
+        at: f64,
+    ) -> Option<VoiceId> {
+        // As `play_sound_with`: with no device only a loop waits, or a time
+        // still ahead on a clock that will move again. A voice that is over,
+        // not a refusal: a `VoicePool` would stop a loop for it.
+        let ahead = self.has_clock() && self.with_mixer(|s| s.frame_at(at) > s.mixer.clock)?;
+        if !looped && !self.pulled() && !ahead {
+            return self.with_mixer(|s| VoiceId(s.new_id()));
+        }
+        if self.with_mixer(|s| s.mixer.voices.len())? >= MAX_VOICES {
+            return None;
+        }
+        let source = self.source(&clip, looped)?;
+        let bus = params.bus.unwrap_or(clip.bus);
+        self.with_mixer(|s| {
+            let start = s.frame_at(at);
+            let v = s.push(source, looped, Kind::Sfx, bus, params.gains());
+            v.start = start;
+            v.rate = params.rate_in(&FEATURES);
+            VoiceId(v.id)
+        })
+    }
+
     /// Give a streamed `voice` its new source, `played` frames in. A decoder
     /// nobody reads any more is let go: the old one, or the new one when the
     /// voice ended meanwhile (false).
@@ -1693,25 +1753,17 @@ impl Audio for PcAudio {
             return None;
         }
         let clip = self.sounds.get(&sound.0)?.clone();
-        // As `play_sound_with`: with no device only a loop waits, or a time
-        // still ahead on a clock that will move again. A voice that is over,
-        // not a refusal: a `VoicePool` would stop a loop for it.
-        let ahead = self.has_clock() && self.with_mixer(|s| s.frame_at(at) > s.mixer.clock)?;
-        if !looped && !self.pulled() && !ahead {
-            return self.with_mixer(|s| VoiceId(s.new_id()));
-        }
-        if self.with_mixer(|s| s.mixer.voices.len())? >= MAX_VOICES {
-            return None;
-        }
-        let source = self.source(&clip, looped)?;
-        let bus = params.bus.unwrap_or(clip.bus);
-        self.with_mixer(|s| {
-            let start = s.frame_at(at);
-            let v = s.push(source, looped, Kind::Sfx, bus, params.gains());
-            v.start = start;
-            v.rate = params.rate_in(&FEATURES);
-            VoiceId(v.id)
-        })
+        self.start_voice(clip, params, looped, at)
+    }
+
+    fn play_music_voice(
+        &mut self,
+        music: MusicId,
+        params: &SoundParams,
+        looped: bool,
+    ) -> Option<VoiceId> {
+        let clip = self.music.get(&music.0)?.clone();
+        self.start_voice(clip, params, looped, 0.0)
     }
 
     fn set_voice(&mut self, voice: VoiceId, params: &SoundParams) {
@@ -2003,6 +2055,37 @@ impl Audio for PcAudio {
 
     fn music_pan(&self) -> f32 {
         self.with_mixer(|s| s.music_pan).unwrap_or(0.0)
+    }
+
+    fn set_music_width(&mut self, width: f32) {
+        let width = if width.is_nan() {
+            1.0
+        } else {
+            width.clamp(0.0, 1.0)
+        };
+        let glide = frames_of(mixer::WIDTH_GLIDE_MS, self.sample_rate);
+        self.with_mixer(|s| {
+            // Asked for again on every frame, a glide keeps its pace.
+            if s.music_width == width {
+                return;
+            }
+            s.music_width = width;
+            let Mixer {
+                voices,
+                buses,
+                clock,
+                ..
+            } = &mut s.mixer;
+            for v in voices.iter_mut().filter(|v| v.kind == Kind::Music) {
+                // One that waits or is held comes in at the new width.
+                let silent = v.paused || buses.held(v.bus) || v.start > *clock;
+                v.width.to(width, if silent { 0 } else { glide });
+            }
+        });
+    }
+
+    fn music_width(&self) -> f32 {
+        self.with_mixer(|s| s.music_width).unwrap_or(1.0)
     }
 
     fn pause_bus(&mut self, bus: Bus) {

@@ -5,7 +5,7 @@
 //!
 //! - **inside the draw**, when at most one of its triangles covers any pixel
 //!   ([`Shape::of`]: a flat mesh, or a convex one seen from one side), or when
-//!   it adds or multiplies;
+//!   it adds (a multiplying one gets no such pass);
 //! - **around it**, when nothing else in the batch that blends has a place
 //!   among its triangles' ([`Reach`]): not in their span of the painter's
 //!   order, or not on the same part of the picture.

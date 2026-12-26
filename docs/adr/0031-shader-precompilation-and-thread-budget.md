@@ -222,6 +222,22 @@ JSON the two tests write. The `loading.gif` is a loading screen whose bar is
 - The N64 and 3DS builds now assemble their shaders in parallel. Their output files are
   unchanged.
 
+## The linear blend, and a request behind another (GitHub #307)
+
+- `PrecompileRequest::with_linear_blend(blend)` adds what `set_linear_blend` draws with (ADR 0068): every
+  draw's twin, lit and not, in each format and sample count the request covers, with `with_linear`'s
+  passes the linear tier's and the marked lamps', and the effects drawn over a linear scene (the
+  occlusion, the shadow map, the atmosphere). A request without it builds what it built.
+- **What is built over another pass takes a second turn.** The path's twins over the float scene and the
+  effects' composites over a linear one need the pass they go with. The request is planned again when
+  its first turn ends, and those are the jobs left.
+- **There is one queue**, the renderer's `warm_waiting` (ADR 0090 §4): each request is planned when its
+  turn comes, so nothing is built twice, for the lights, the blend and the precision alike. A job taken
+  off by a change of precision takes the blend's with it. `precompile_status` covers every request; one
+  that waits counts as a single job until it is planned, so `total` may grow: ask `is_done()`.
+- A worker that panics leaves its job to the frame that needs it, and the next request gets its turn.
+  Before, the frame that waited for that job never came back.
+
 ## Tests
 
 - `crates/platform-pc/tests/precompile.rs`:

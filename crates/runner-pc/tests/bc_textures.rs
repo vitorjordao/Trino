@@ -247,3 +247,83 @@ fn a_chain_made_at_upload_is_the_one_the_sprite_asks_for() {
         assert!(apart > Some(8), "{}: {apart:?} apart", s.logical);
     }
 }
+
+/// A fence: binary alpha, which the GPU path cuts at half.
+fn fence() -> Vec<u8> {
+    let mut px = master(false);
+    for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        p[3] = if i % 8 < 4 { 0 } else { 255 };
+    }
+    px
+}
+
+/// A frame of every sprite: near and flat, and on the far wall with its
+/// chain. Its transparent parts show what the alpha class picked.
+fn frames(r: &mut PcRenderer, sprites: &[LoadedSprite]) -> Vec<Vec<u8>> {
+    let mut out = vec![render(r, sprites)];
+    out.extend(sprites.iter().map(|s| far_wall(r, SpriteId(s.id))));
+    out
+}
+
+/// Issue #309: a package's sprites are their BC blocks, with no master. The
+/// frame is the one a development bake draws, on both T&L paths, where the
+/// GPU samples BC and where it doesn't.
+#[test]
+fn a_package_of_blocks_alone_draws_the_same_frame() {
+    use trino_asset_pipeline::{BakeOptions, bake_with_options};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("assets");
+    let mut manifest = "version = 1\n".to_string();
+    for (name, px, format, more) in [
+        ("solid", master(false), "BC1", ""),
+        ("fence", fence(), "BC7", "mipmaps = true\n"),
+        ("smoke", master(true), "BC3", ""),
+        (
+            "stones",
+            stones(),
+            "BC7",
+            "mipmaps = true\nmip_alpha = \"data\"\n",
+        ),
+    ] {
+        write_png(&root.join(format!("shared/sprites/{name}.png")), &px);
+        manifest += &format!(
+            "[sprites.{name}]\nfile = \"sprites/{name}.png\"\n{more}\
+             formats = {{ n64 = \"RGBA5551\", pc = \"{format}\" }}\n"
+        );
+    }
+    std::fs::write(root.join("manifest.toml"), manifest).unwrap();
+    let load = |name: &str, opts: BakeOptions| {
+        let out = dir.path().join(name);
+        bake_with_options(&root, Platform::Pc, &out, opts).unwrap_or_else(|e| panic!("{e}"));
+        let mut s = load_dir(&out, None).unwrap().sprites;
+        s.sort_by_key(|s| s.logical.clone());
+        s
+    };
+    let dev = load("dev", BakeOptions::dev(2));
+    let lean = load("lean", BakeOptions::for_pc_package("native", 2));
+    assert!(dev.iter().all(|s| !s.rgba.is_empty()));
+    assert!(lean.iter().all(|s| s.rgba.is_empty()));
+
+    for bc in [true, false] {
+        for gpu in [true, false] {
+            let (Some(mut a), Some(mut b)) = (renderer(), renderer()) else {
+                return;
+            };
+            for r in [&mut a, &mut b] {
+                r.set_bc(bc);
+                r.set_hw_tnl(gpu);
+            }
+            let (want, got) = (frames(&mut a, &dev), frames(&mut b, &lean));
+            for (i, (want, got)) in want.iter().zip(&got).enumerate() {
+                assert!(want == got, "frame {i} differs (bc {bc}, gpu T&L {gpu})");
+                assert!(
+                    want.as_chunks::<4>().0.iter().any(|p| p[..3] != want[..3]),
+                    "frame {i} shows nothing"
+                );
+            }
+            // The textures take the same memory: blocks, or 4 bytes a texel.
+            assert_eq!(a.sprite_memory().bytes, b.sprite_memory().bytes);
+            assert_eq!(b.sprite_memory().compressed > 0, b.supports_bc());
+        }
+    }
+}

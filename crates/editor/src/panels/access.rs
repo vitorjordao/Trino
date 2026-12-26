@@ -76,7 +76,7 @@ pub fn simulation(ui: &mut egui::Ui, s: &mut AccessSettings) -> bool {
     ui.horizontal_wrapped(|ui| {
         ui.label(RichText::new("UI text").size(12.0).color(c::TEXT_WEAK));
         ui.add(
-            egui::Slider::new(&mut s.text_scale, 100..=200)
+            theme::view_slider(&mut s.text_scale, 100..=200)
                 .step_by(25.0)
                 .suffix(" %"),
         );

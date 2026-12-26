@@ -111,6 +111,15 @@ mod web {
             crate::selftest::start(host);
             return Ok(());
         }
+        // `?groups=a,b`: asset groups loaded beside the game, for the check of a
+        // lost context (tools/web-test/memory.mjs).
+        let mut groups: Vec<_> = query.get("groups").map_or(Vec::new(), |names| {
+            let ids = names.split(',').map(trino_core::GroupId::from_name);
+            ids.collect()
+        });
+        for g in &groups {
+            trino_core::Platform::load_group(&mut host.platform, *g);
+        }
         // The progress in `localStorage` (issue #121), but never in a smoke
         // run (`?frames`), a replay or a recording.
         let saves = !query.has("frames") && !query.has("replay") && !query.has("record");
@@ -143,6 +152,15 @@ mod web {
             let game = &mut *game.borrow_mut();
             if let Some(screen) = host.sync_size() {
                 game.resize(screen);
+            }
+            let state = |g: &_| trino_core::Platform::group_state(&host.platform, *g);
+            if !groups.is_empty()
+                && groups
+                    .iter()
+                    .all(|g| state(g) == trino_core::LoadState::Ready)
+            {
+                trino_platform_web::js::trino_info("groups", "ready");
+                groups.clear();
             }
             let live = host.poll_players();
             if let Some(n) = &mut net {

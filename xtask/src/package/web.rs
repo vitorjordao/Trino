@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::json;
 
-use super::{build_date, commit, crate_info, say, zip};
+use super::{build_date, commit, crate_info, say, weights, zip};
 use crate::project::{Project, Target};
 use crate::web::{BuildOptions, WasmOpt};
 
@@ -96,6 +96,11 @@ pub fn web(
             bytes.len()
         ),
     );
+    let index = project.root.join("target/assets/web/index.toml");
+    let kinds = weights::by_kind(&files, &built, "", "assets", &weights::names(&index))?;
+    for line in weights::lines(&kinds) {
+        say(json, &line);
+    }
     let push = itch.then(|| push_line(project, &archive, &version));
     if let Some(p) = &push {
         say(json, &format!("[package] itch.io, to run yourself: {p}"));
@@ -115,6 +120,7 @@ pub fn web(
             .iter()
             .map(|f| json!({ "path": f.path, "bytes": f.bytes, "zipped": f.zipped }))
             .collect::<Vec<_>>(),
+        "kinds": weights::json(&kinds),
         "profile": project.active.as_ref().map(|a| a.json()),
         "itch": push.map(|p| json!({ "push": p })),
     }))
@@ -194,8 +200,20 @@ fn audit_web_dir(
                 let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
                 let bundle = trino_core::bundle::Bundle::parse(&bytes)
                     .map_err(|e| format!("{rel}: {e:?}"))?;
+                let mut masters = std::collections::BTreeSet::new();
                 for e in bundle.entries() {
                     use trino_core::bundle::EntryKind as K;
+                    if e.kind == K::Sprite {
+                        masters.insert(e.id);
+                    }
+                    if e.kind == K::SpriteKtx2 && masters.contains(&e.id) {
+                        return Err(format!(
+                            "Web package assets: `{rel}` holds the texture {:08x} twice, as KTX2 \
+                             and as its RGBA8 master, which no browser reads (re-bake the Web \
+                             assets)",
+                            e.id
+                        ));
+                    }
                     if matches!(e.kind, K::SpritePreview3ds | K::SpriteBc | K::ModelGraded) {
                         return Err(format!(
                             "Web package assets: `{rel}` holds non-Web entry `{}` (re-bake Web \
@@ -318,6 +336,31 @@ mod tests {
         b.add_inline(trino_core::bundle::EntryKind::SpriteKtx2, 1, None, b"k");
         std::fs::write(dir.join("assets/trino.level1.tbnd"), b.finish()).unwrap();
         audit_web_assets(&dir, None).unwrap();
+
+        // One texture twice, as KTX2 and as pixels (issue #309). Another
+        // texture's pixels in front of it are not that.
+        let twice = |ids: [u32; 2]| {
+            let mut b = trino_asset_pipeline::groups::BundleBuilder::new(
+                "level1",
+                trino_asset_pipeline::groups::Compression::None,
+            );
+            b.add_inline(trino_core::bundle::EntryKind::Sprite, ids[0], None, b"s");
+            b.add_inline(
+                trino_core::bundle::EntryKind::SpriteKtx2,
+                ids[1],
+                None,
+                b"k",
+            );
+            std::fs::write(dir.join("assets/trino.level1.tbnd"), b.finish()).unwrap();
+            audit_web_assets(&dir, None)
+        };
+        twice([1, 2]).unwrap();
+        let e = twice([1, 1]).unwrap_err();
+        assert!(
+            e.contains("trino.level1.tbnd` holds the texture 00000001 twice"),
+            "{e}"
+        );
+        twice([2, 1]).unwrap();
 
         // A file intentionally published via `[web] files` is allowed even
         // if its extension resembles a console/PC one.

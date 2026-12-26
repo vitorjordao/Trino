@@ -373,7 +373,7 @@ shipping a 3D game first**, then by cost:
 | Scenes `linear_blend`, codegen, scene settings › Linear Light | `scene/tests/linear_light.rs`, `editor/src/ui_tests.rs` |
 
 Not done: linear texture filtering, resolves in linear light without the post stack, the frame
-cost on a phone, the twins in `Renderer::precompile`.
+cost on a phone.
 
 ---
 
@@ -390,6 +390,19 @@ cost on a phone, the twins in `Renderer::precompile`.
 
 Not done: 16-bit indices and a smaller vertex for static meshes (168 bytes a triangle), the memory check
 in WebKit, a signal to a game that drew a render target once that its picture went with a lost context.
+
+---
+
+## Done — a schema for props, and more instance overrides (2026-12-26, branch `feat/props-inspector`, GitHub #175, ADR 0092)
+
+| Item | Evidence |
+|---|---|
+| `assets/props.schema.ron`; `scene check`, the bake and the export hold every `props` to it | `scene/tests/props_schema.rs`, `xtask/tests/scene_cli.rs` |
+| Inspector › Props, the gizmos, undo; a refused value shown and left alone; the layout at 960x600 | `editor/src/ui_tests.rs` |
+| A save changes the lines that changed, comments kept | `scene/tests/props_schema.rs`, `editor/src/ui_tests.rs` |
+| An instance's own place, shadow and collider for a part; a stale one reported; older files bake the same bytes | `scene/tests/instance_overrides.rs` |
+
+Not done: `unity import` still unpacks an instance that moves a part; gizmos are drawn, not dragged.
 
 ---
 
@@ -650,7 +663,7 @@ second weight set (`JOINTS_1`).
   with a v11 seed).
 - **Showcase:** an invisible warp pad reads `to` (a reference), `lift` and `keep_speed`.
 - **Follow-up candidates:**
-  - the Inspector and gizmos for props, and the project-level schema they need (#175);
+  - ~~the Inspector and gizmos for props, and the project-level schema they need~~ (done, #175);
   - ~~the Unity importer writing them from a scene (#173)~~ (done, below);
   - the N64 and 3DS builds were type-checked, not run in ares or Azahar.
 

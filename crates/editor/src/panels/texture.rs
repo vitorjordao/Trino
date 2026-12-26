@@ -199,7 +199,7 @@ fn settings(
         }
         if let Some(mut v) = edit.or(declared) {
             let r = ui.add(
-                egui::DragValue::new(&mut v)
+                theme::drag(&mut v)
                     .range(10.0..=60.0)
                     .speed(0.1)
                     .max_decimals(1)
@@ -534,7 +534,7 @@ fn preview(
     });
     theme::prop(ui, "Zoom", |ui| {
         ui.add(
-            egui::Slider::new(zoom, 1.0..=8.0)
+            theme::view_slider(zoom, 1.0..=8.0)
                 .logarithmic(true)
                 .max_decimals(1)
                 .suffix("×"),

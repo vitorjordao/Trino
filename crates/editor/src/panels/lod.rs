@@ -87,7 +87,7 @@ pub fn ui(
         ui.horizontal(|ui| {
             changed |= ui
                 .add(
-                    egui::DragValue::new(&mut level.distance)
+                    theme::drag(&mut level.distance)
                         .speed(0.25)
                         .range(0.0..=10_000.0)
                         .suffix(" m"),
@@ -204,7 +204,7 @@ pub fn ui(
             ui.horizontal(|ui| {
                 // The track plus its value box (~70 px with the suffix).
                 ui.spacing_mut().slider_width = (ui.available_width() - 80.0).clamp(30.0, 220.0);
-                ui.add(egui::Slider::new(&mut d, 0.0..=max).suffix(" m"))
+                ui.add(theme::view_slider(&mut d, 0.0..=max).suffix(" m"))
                     .on_hover_text("Preview distance");
             });
         }
@@ -301,7 +301,7 @@ fn platform_at(ui: &mut egui::Ui, n: usize, t: Target, level: &mut LodDef) -> bo
     if let Some(LodAt::At(d)) = slot {
         changed |= ui
             .add(
-                egui::DragValue::new(d)
+                theme::drag(d)
                     .speed(0.25)
                     .range(0.0..=10_000.0)
                     .suffix(" m"),

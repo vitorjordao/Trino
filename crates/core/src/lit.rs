@@ -658,6 +658,12 @@ pub struct ShadowLookup {
     pub taps: u32,
     /// [`crate::ShadowSettings::distance`].
     pub distance: f32,
+    /// Under a normal bias, whose points stay where they are: the map depth
+    /// a surface at 45° to the sun gains across the whole map
+    /// ([`crate::shadow::ShadowMapFit::across`]). The compares reach that
+    /// much deeper over their own width, or a slope would shadow itself.
+    /// 0: `offset` takes the point off its surface instead.
+    pub across: f32,
 }
 
 impl ShadowLookup {
@@ -678,7 +684,23 @@ impl ShadowLookup {
             spacing: (1.0 + softness as f32 / 255.0 * 1.5) / size.max(1) as f32,
             taps,
             distance,
+            across: 0.0,
         }
+    }
+
+    /// The map depth a surface of normal `n` gains toward the sun from the
+    /// point to the farthest texel its compares read, less what the light
+    /// pass's slope bias already gives.
+    fn rise(&self, n: Vec3, ndl: f32) -> f32 {
+        if self.across <= 0.0 {
+            return 0.0;
+        }
+        let texel = 1.0 / self.size.max(1) as f32;
+        let reach = (self.taps as f32 - 1.0) * 0.5 * self.spacing + texel;
+        let m = &self.matrix.m;
+        let along = |r: [f32; 4]| Vec3::new(r[0], r[1], r[2]).dot(n).abs();
+        let (x, y) = (along(m[0]), along(m[1]));
+        self.across * (reach * (x + y) - 1.5 * texel * x.max(y)) / ndl.max(0.01)
     }
 
     /// How much of the sun reaches the point `pos` of unit normal `n` at
@@ -705,7 +727,7 @@ impl ShadowLookup {
         if edge >= 1.0 || m.z >= 1.0 {
             return 1.0;
         }
-        let reference = m.z - self.bias;
+        let reference = m.z - self.bias - self.rise(n, ndl);
         let (u, v) = (m.x * 0.5 + 0.5, 0.5 - m.y * 0.5);
         let half = (self.taps as f32 - 1.0) * 0.5;
         let mut lit = 0.0;

@@ -18,6 +18,80 @@
 //! with alpha" without a shader per format. A white mask goes BC3 (its
 //! color endpoints are exact), a gray image BC1.
 
+use trino_core::SpriteAlpha;
+use trino_core::mip::MipAlpha;
+
+/// The first bytes of a `.bc` file that sits beside its RGBA8 master (then
+/// u32 width, u32 height, u32 [`BcFormat::code`], the blocks).
+pub const BESIDE_MASTER: &[u8; 4] = b"TBCN";
+
+/// The first bytes of a `.bc` file that is the whole sprite, as a package
+/// ships it (issue #309): the same, with [`Traits`] in 4 bytes before the
+/// blocks.
+pub const BLOCKS: &[u8; 4] = b"TBCS";
+
+/// What a sprite's master says of it and its blocks don't.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Traits {
+    /// The mipmap chain it asks for: the blocks then hold every level.
+    pub chain: Option<MipAlpha>,
+    /// The master's alpha. Compression moves alpha, and with it the class.
+    pub alpha: SpriteAlpha,
+}
+
+const CHAINS: [Option<MipAlpha>; 3] = [None, Some(MipAlpha::Opacity), Some(MipAlpha::Data)];
+const ALPHAS: [SpriteAlpha; 3] = [SpriteAlpha::Opaque, SpriteAlpha::Cutout, SpriteAlpha::Blend];
+
+/// A [`BLOCKS`] file.
+pub struct BlockSprite<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub format: BcFormat,
+    pub traits: Traits,
+    pub blocks: &'a [u8],
+}
+
+impl<'a> BlockSprite<'a> {
+    pub fn write(&self) -> Vec<u8> {
+        let mut out = BLOCKS.to_vec();
+        for v in [self.width, self.height, self.format.code()] {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        let chain = CHAINS.iter().position(|&c| c == self.traits.chain);
+        let alpha = ALPHAS.iter().position(|&a| a == self.traits.alpha);
+        let index = |i: Option<usize>| i.expect("every value is listed") as u8;
+        out.extend_from_slice(&[index(chain), index(alpha), 0, 0]);
+        out.extend_from_slice(self.blocks);
+        out
+    }
+
+    /// `None` when `file` is not a whole one.
+    pub fn parse(file: &'a [u8]) -> Option<BlockSprite<'a>> {
+        let (head, blocks) = file.split_at_checked(20)?;
+        let u32_at = |at: usize| u32::from_le_bytes(head[at..at + 4].try_into().unwrap());
+        let (width, height) = (u32_at(4), u32_at(8));
+        let traits = Traits {
+            chain: *CHAINS.get(head[16] as usize)?,
+            alpha: *ALPHAS.get(head[17] as usize)?,
+        };
+        let format = BcFormat::from_code(u32_at(12))?;
+        let levels = match traits.chain {
+            Some(_) => trino_core::mip::levels(width, height) as usize,
+            None => 1,
+        };
+        let whole = head.starts_with(BLOCKS)
+            && BcFormat::fits(width, height)
+            && format.levels(width, height, blocks)?.len() == levels;
+        whole.then_some(BlockSprite {
+            width,
+            height,
+            format,
+            traits,
+            blocks,
+        })
+    }
+}
+
 /// A PC block-compressed format, as the manifest names it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum BcFormat {

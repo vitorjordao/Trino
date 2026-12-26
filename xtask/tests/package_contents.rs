@@ -573,6 +573,7 @@ fn lean_pc_package_bake_of_example_loads_and_runs_with_strict_and_demo() {
                 assert_ne!(e.kind, trino_core::bundle::EntryKind::SpritePreview3ds);
                 assert_ne!(e.kind, trino_core::bundle::EntryKind::ModelGraded);
                 assert_ne!(e.kind, trino_core::bundle::EntryKind::SpriteKtx2);
+                assert_ne!(e.kind, trino_core::bundle::EntryKind::SpriteBc);
             }
         }
     }
@@ -580,6 +581,8 @@ fn lean_pc_package_bake_of_example_loads_and_runs_with_strict_and_demo() {
     assert!(!index.contains("preview_3ds ="));
     assert!(!index.contains("graded ="));
     assert!(!index.contains("n64_format ="));
+    assert!(!index.contains("compressed ="));
+    assert!(index.contains(".bc\""), "no texture ships as blocks");
 
     // Web bundles hold no 3DS, N64 or PC BCn entries.
     let mut web_files = Vec::new();

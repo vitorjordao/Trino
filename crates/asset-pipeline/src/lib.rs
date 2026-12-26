@@ -59,8 +59,8 @@ pub mod watch;
 
 pub use ao::{AoBake, AoDecl, bake_vertex_ao};
 pub use bake::{
-    BakeError, BakeOptions, BakeReport, bake_all, bake_all_with, bake_for_run, bake_recorded,
-    bake_with_options,
+    BakeError, BakeOptions, BakeReport, Blocks, bake_all, bake_all_with, bake_for_run,
+    bake_recorded, bake_with_options,
 };
 pub use bake::{decode_master, decode_png};
 pub use font::{BakedFont, FontDecl, bake_font};

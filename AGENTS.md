@@ -622,7 +622,18 @@ since #122.
   `scene export` writes `PROPS_BYTES` + `PROPS` (the TSCN section's bytes). Core reader:
   `trino_core::props` (`PropsSection`, `Props`, never panics, no allocation),
   `BakedScene::props(node)`. The showcase's `warp-pad` reads three fields.
-  Inspector (#175) and Unity importer (#173) are not done.
+- **Props schema and instance overrides (2026-12-26, ADR 0092, issue #175):** scene v11, prefab v9,
+  TSCN unchanged.
+  - `assets/props.schema.ron` (`trino_scene::schema`, `Library::props_schema`): kinds and fields, each
+    with a `default` (its variant is the type), `min`, `max`, `unit`, `help`, `gizmo`. `scene check`, the
+    bake and the export refuse what it does not allow. It is never baked and fills nothing in.
+    Without it: as before, and no Props section in the Inspector.
+  - Editor: `panels/props.rs`, `viewport::prop_lines` (metres, not scaled by the entity).
+  - `Override::{transform, shadow, collider}`; `Override::problems` says what is stale.
+  - `Scene::to_ron_over(disk)` / `Prefab::to_ron_over`: a save edits the text on disk in place
+    (`scene/src/splice.rs`), list items moving with their comments, checked by parsing it again; else the
+    whole canonical text. `lost_comments` is what the editor then says it lost.
+  - Tests: `crates/scene/tests/{props_schema,save_over,instance_overrides}.rs`, `ui_tests.rs`.
 - **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest
   `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
   bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;
@@ -915,7 +926,8 @@ since #122.
     is redrawn only when what it shows changed (`PcFrameTimes::lamp_faces`); whatever new input a
     caster's triangles get must join `lamp_map::Caster::state` (a cut one's textures are there by
     `SpriteEntry::rev`, which every write of a sprite's pixels raises). The modules of a marked frame are
-    `linear::lamps_on`'s; `PrecompileRequest::with_linear(LinearPasses)` builds them at the load.
+    `linear::lamps_on`'s; `PrecompileRequest::with_linear(LinearPasses)` builds them at the load,
+    `with_linear_blend(blend)` the linear blend's twins too (#307).
   - **Sky table, cone curve, translucent receivers (ADR 0089, #299):** `SkyTable::bake(&|height|
     color)` once and `light.sky_table = r.push_sky(&table)` every frame mirror any sky by height
     instead of the three colors (eight a frame; the id is that frame's; past them or without a
@@ -1174,6 +1186,10 @@ since #122.
   bar, a rotate prompt, fullscreen and texts per language. `test web` checks it
   (`run.mjs --own-page`). `cargo xtask package web [--itch]` zips a clean release build
   (`xtask/src/package/web.rs`), with `wasm-opt` only where the machine has it.
+  **Sizes (2026-12-26, ADR 0093, issue #309):** a package has each texture once: KTX2 on the Web (a browser
+  without compressed formats decodes it: the harness's `chromium-webgl2-noblocks` run), the BC blocks
+  alone on the PC (`Blocks::Alone`, a `TBCS` file; the 3DS profile keeps the master); the packager
+  prints what each kind of asset weighs (`package/weights.rs`, `kinds` in `--json`).
   **Content profiles:** `[package.<name>] groups`, `features` and `package … --profile <name>`
   ship `boot` and those groups (`asset-pipeline/src/profile.rs`, applied in `Manifest::load`);
   `xtask/src/package/profile.rs` reads the packaged files back; a missing group is named, and
@@ -1298,6 +1314,11 @@ since #122.
     along the light and fades the shadow (WebGL2 reads the map through a second float
     binding); blobs fade over `fade_distance` when set. Solid Eleven opts in. Not in
     TSCN v5.
+  - **Casters pulled along their normals (2026-12-26, #308, ADR 0025 §13):**
+    `ShadowSettings::normal_bias` (texels of the sun's map, 0 by default): where the sun grazes a
+    caster its shadow is narrower than itself (`shadow::caster_pull`), and the receiver's own offset
+    is off: `lit::ShadowLookup::rise` lets a slope gain the depth the filter reaches instead (the
+    core, `linear.wgsl` and `shadow_map.wgsl`: change all three). Also in scenes and the Inspector. Tests: `crates/platform-pc/tests/caster_bias.rs`.
 - **Accessibility (2026-10-19, ADR 0027, GitHub #60, `docs/ACCESSIBILITY.md`):** the
   player's settings and what honors them on every target.
   - **Core (`trino_core::access`, `no_std`):** `AccessSettings` (`cvd`, `text_scale`
@@ -2311,6 +2332,15 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **egui's `DragValue` (a slider's number too) stores its shown text again when the focus leaves**, clamped
+  and rounded, with nothing typed; `clamp_existing_to_range(false)` doesn't stop it. The editor uses
+  `theme::drag`, `slider` and `view_slider` only (`no_number_box_goes_around_the_theme`), and a test of a
+  value "only shown" also tabs through it.
+- **A list edited as text is matched by name, never by index** (ADR 0092 §5): reordered entities swapped
+  their values under comments that stayed. When in doubt an item is new, and the lost comment is said.
+- **A new optional field in scene or prefab RON still bumps the version** (ADR 0092): serde drops a
+  field an older engine doesn't know, and a moved part would be drawn in the prefab's place with no
+  error. Its golden for "old files bake the same" is written by the code from before the change.
 - **A tuning table's `rust` never goes in a crate xtask links** (ADR 0087): castle64, the showcase and
   Solid Eleven's stale constants would stop xtask from compiling, and it is what writes them.
 - **Exported or baked lights are data until the game hands them over** (ADR 0088): `draw_nodes` and
@@ -3689,7 +3719,22 @@ cargo test --workspace
   made for the same size, and wgpu panics at the submit. Never destroy a stand-in.
 - **A test plate must be seen** (#287): a sheet wound the other way, or water with no texture, draws
   nothing, and "both pictures are equal" passes. Assert that the picture changes without it.
+- **A bundle's KTX2 entry is an asset, not a variant of the entry before it** (ADR 0093): the bundles hold
+  no raw master now. A loader asks `Entry::begins_asset`; one that skips "variant kinds" loses every
+  second texture without an error.
+- **`LoadedSprite::rgba` may be empty** (ADR 0093): a PC package has the BC blocks alone. Read
+  `pc_pixels()` for pixels and `alpha` for what the alpha is for.
 - **JSON has no `Infinity`**: an init script's `{ limit: Infinity }` arrives as `null`, which is 0.
 - **A baked sky's columns follow where the sky changes** (ADR 0089): a band thinner than a twentieth of
   the height falls between a `SkyTable`'s columns. And a `SkyId` kept past its frame draws the three
   colors: push the table every frame, it uploads only when it changed.
+- **No loop of texture reads inside the loop over the lights** (ADR 0084, #265): what each light worked
+  out stays in registers across every read, and an integrated GPU then runs half the waves (64 → 124
+  registers, 9.8 → 17 ms a frame) while a discrete one shows nothing. Work it out before the loop, and
+  count registers (`docs/TESTING.md` › Registers of a shader).
+- **A self-shadow test covers the widest filter and the lowest sun**, not a hard edge at 45°: a slope
+  needs slack for as far as the filter reaches (ADR 0025 §13).
+- **After a merge by hand, an unused function is a lost call**: `warm_wait` kept its first lines and
+  dropped the wait itself, and only the compiler's warning said so.
+- **A biased shadow caster leaves out the faces turned from the light** (ADR 0025 §13): whole, they cast
+  the width the lit side lost.

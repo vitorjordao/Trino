@@ -147,7 +147,7 @@ pub(super) fn params(maps: &[LampMap]) -> [f32; PARAMS_BYTES as usize / 4] {
             m.size as f32,
             m.spacing,
             m.taps as f32,
-            0.0,
+            m.far,
             f.x,
             f.y,
             f.z,

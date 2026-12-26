@@ -24,7 +24,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import zlib from "node:zlib";
-import { memoryCheck, releaseCheck } from "./memory.mjs";
+import { memoryCheck, releaseCheck, textureLossCheck } from "./memory.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => {
@@ -85,6 +85,29 @@ const until = async (page, key, pattern) => {
     return "";
   }
 };
+
+// A WebGL2 browser without one compressed texture format.
+const hideBlocks = () => {
+  const gl = WebGL2RenderingContext.prototype;
+  const { getExtension, getSupportedExtensions } = gl;
+  const blocks = /compress/i;
+  gl.getSupportedExtensions = function () {
+    return getSupportedExtensions.call(this).filter((name) => !blocks.test(name));
+  };
+  gl.getExtension = function (name) {
+    return blocks.test(name) ? null : getExtension.call(this, name);
+  };
+};
+// What the pack's load said of its textures: every KTX2 file up, as RGBA8.
+// Returns what went wrong.
+function noblocksBad(log) {
+  const line = log.find((l) => l.includes("TRINO_ASSETS:")) || "";
+  const told = Object.fromEntries([...line.matchAll(/(\w+)=(\w+)/g)].map((m) => [m[1], m[2]]));
+  // A small project may have no KTX2 file at all.
+  const some = smoke || told.ktx2 > 0;
+  const good = some && told.target === "RGBA8" && told.ktx2_rgba8 === told.ktx2 && told.ktx2_gpu === "0";
+  return good ? [] : [`no compressed format, but the load said "${line}"`];
+}
 
 // Events in one task, so no frame runs between them.
 const blurAndFocus = () => {
@@ -489,6 +512,9 @@ const plan = [];
 for (const b of browsers) {
   if (b === "chromium") {
     plan.push({ name: "chromium-webgl2", browser: "chromium", backend: "webgl2", args: [] });
+    // A browser that samples no compressed texture (issue #309): the same
+    // frames, from KTX2 files decoded to RGBA8.
+    plan.push({ name: "chromium-webgl2-noblocks", browser: "chromium", backend: "webgl2", noblocks: true, args: [] });
     // The full Chromium (not the headless shell, which has no WebGPU
     // adapter): the machine's GPU, or SwiftShader's Vulkan on a GPU-less
     // Linux runner.
@@ -568,6 +594,7 @@ for (const run of plan) {
     );
 
     await context.addInitScript(recordLoading);
+    if (run.noblocks) await context.addInitScript(hideBlocks);
     // What the page asks `fetch` for, and with which cache mode: only the
     // browser sees the option (a failed group's next download, issue #236).
     await context.addInitScript(() => {
@@ -677,7 +704,7 @@ for (const run of plan) {
       const first = log.slice(0, log.findIndex((l) => l.phase === "ready") + 1 || undefined);
       const bad = smoke ? loadingBad(first) : [];
       r.loading = { events: log.length, last: first.filter((l) => l.phase === "download").pop() };
-      if (own_page) bad.push(...(await ownPageCheck(browser, `${base}?backend=${run.backend}`)));
+      if (own_page && !run.noblocks) bad.push(...(await ownPageCheck(browser, `${base}?backend=${run.backend}`)));
       if (bad.length) {
         r.pass = false;
         r.error = `loading: ${bad.join("; ")}`;
@@ -699,7 +726,19 @@ for (const run of plan) {
       }
     }
 
-    if (r.pass) {
+    if (r.pass && run.noblocks) {
+      const bad = noblocksBad(log);
+      if (!smoke) {
+        const loss = await textureLossCheck(browser, `${base}?game=castle64&quality=high&backend=${run.backend}`, hideBlocks);
+        r.memory = loss.out;
+        bad.push(...loss.bad.map((b) => `a lost context: ${b}`));
+      }
+      r.pass = bad.length === 0;
+      r.error = bad.join("; ");
+    }
+
+    // The rest is not of textures: the other runs have it.
+    if (r.pass && !run.noblocks) {
       // 2) The save the self-test wrote is still there after a reload,
       // and the game reads it (castle64 boots with it).
       // The save's A/B slots (issue #68: `<key>.a`, `<key>.b`).
@@ -894,6 +933,7 @@ for (const run of plan) {
           await memoryCheck(browser, at, { webgl2: run.backend === "webgl2", ceiling }),
           await releaseCheck(browser, at),
         ];
+        if (run.backend === "webgl2") checks.push(await textureLossCheck(browser, at));
         r.memory = Object.assign({}, ...checks.map((c) => c.out));
         console.log(`[web-test] ${run.name}: castle64 asks for ${r.memory.peak} bytes of video memory at most (ceiling ${ceiling})`);
         extra.push(...checks.flatMap((c) => c.bad).map((b) => `memory: ${b}`));

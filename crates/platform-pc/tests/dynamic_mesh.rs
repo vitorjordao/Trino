@@ -361,10 +361,15 @@ fn a_dynamic_mesh_draws_the_pixels_of_the_baked_model() {
                 "{name}: on the GPU path, but the see-through texture's"
             );
         }
-        let differ = want.iter().zip(&got).filter(|(a, b)| a != b).count();
-        assert_eq!(
-            differ, 0,
-            "{name}: {differ} bytes differ from the baked models' frame"
+        let off = want.iter().zip(&got).map(|(a, b)| a.abs_diff(*b));
+        let (differ, worst) = (off.clone().filter(|d| *d > 0).count(), off.max().unwrap());
+        // (Metal: a dynamic mesh sends each vertex once, by indices, the
+        // baked one each corner, and CI's Mac rounded 89 bytes apart.)
+        let metal = r.adapter_info().contains("(Metal)");
+        println!("{name}: {differ} bytes differ, by up to {worst}/255");
+        assert!(
+            worst <= u8::from(metal && gpu_path),
+            "{name}: {differ} bytes differ from the baked models' frame, by up to {worst}/255"
         );
         assert!(
             want.chunks(4).any(|p| p[2] > 180 && p[0] < 120),

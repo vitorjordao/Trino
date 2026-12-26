@@ -5,7 +5,7 @@
 //!
 //! The Vulkan loader reads its driver list once, so the frame without one is
 //! drawn by this same test in a child process. Linux only: elsewhere the
-//! system's own API is always there.
+//! system normally has its own API.
 #![cfg(target_os = "linux")]
 
 mod common;
@@ -16,7 +16,7 @@ use trino_core::{
     AmbientOcclusion, AoQuality, Color, Fog, Material, ModelId, ModelParams, Renderer,
     ShadowSettings, Transform3, Vec2, Vec3, Water,
 };
-use trino_platform_pc::{PcRenderer, SimProfile};
+use trino_platform_pc::{PcRenderer, RendererError, SimProfile};
 
 const FLOOR: ModelId = ModelId(0x2001);
 const CRATE: ModelId = ModelId(0x2002);
@@ -97,8 +97,12 @@ fn frame(r: &mut PcRenderer) -> Vec<u8> {
 #[test]
 fn a_pc_without_vulkan_draws_the_same_picture() {
     if let Ok(out) = std::env::var(CHILD) {
-        let Ok(mut r) = pollster::block_on(PcRenderer::new_headless(SimProfile::Native)) else {
-            return;
+        let mut r = match pollster::block_on(PcRenderer::new_headless(SimProfile::Native)) {
+            Ok(r) => r,
+            // No file: the parent skips. A device that doesn't open is a
+            // failure.
+            Err(RendererError::NoAdapter(_)) => return,
+            Err(e) => panic!("{e}"),
         };
         let img = frame(&mut r);
         std::fs::write(&out, img).unwrap();
@@ -108,7 +112,8 @@ fn a_pc_without_vulkan_draws_the_same_picture() {
     let Some(mut r) = common::headless(SimProfile::Native) else {
         return;
     };
-    let out = std::env::temp_dir().join(format!("trino-native-gl-{}", std::process::id()));
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("frame");
     let run = std::process::Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -123,13 +128,15 @@ fn a_pc_without_vulkan_draws_the_same_picture() {
     let text = String::from_utf8_lossy(&run.stderr);
     assert!(run.status.success(), "without Vulkan:\n{text}");
     let adapter_file = format!("{}.adapter", out.display());
-    let Ok(adapter) = std::fs::read_to_string(&adapter_file) else {
+    let Ok(adapter) = std::fs::read_to_string(adapter_file) else {
+        assert!(
+            std::env::var("TRINO_REQUIRE_GPU").is_err(),
+            "TRINO_REQUIRE_GPU set but there is no GL adapter (Mesa's EGL)"
+        );
         eprintln!("skipping: no GL adapter either");
         return;
     };
     let gl = std::fs::read(&out).unwrap();
-    std::fs::remove_file(&out).unwrap();
-    std::fs::remove_file(adapter_file).unwrap();
     assert!(adapter.contains("Gl"), "the child drew with {adapter}");
 
     // (MSAA is off there: the edges differ.)

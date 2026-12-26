@@ -481,8 +481,8 @@ What a browser changes:
   depth texture, so the SSAO and the water read the depth through a nearest sampler and
   the water's depth copy is drawn (`renderer/depth_blit.rs`). The picture is the same:
   `tests/golden/web/` holds every browser and the PC to it.
-  A PC without a Vulkan driver runs on that same GL backend and goes the same way, MSAA
-  included.
+  A PC without a Vulkan driver runs on that same GL backend and goes the same way: no MSAA
+  there either.
 - **Shadows:** the PC's shadow map ([ADR 0025](adr/0025-shadows-per-tier.md)). On WebGL2
   the composite reads the scene's depth through the same nearest sampler as the SSAO.
 - **No threads:** the parallel CPU T&L runs on one worker (wasm without

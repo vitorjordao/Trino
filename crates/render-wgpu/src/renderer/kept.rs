@@ -197,9 +197,10 @@ impl PcRenderer {
                 e.digest = None;
                 kept.changed += 1;
                 eprintln!(
-                    "strict mode: the kept mesh {} has other data under its version {}: the old \
-                     mesh is drawn. Give other data another version, also after a level starts \
-                     over (DynamicMesh::kept).",
+                    "strict mode: the kept mesh {} has other data under its version {}: what is \
+                     held of the old one is drawn, and this data only where nothing is (past \
+                     MemoryPolicy::kept_meshes, or a copy let go of). Give other data another \
+                     version, also after a level starts over (DynamicMesh::kept).",
                     id.id, id.version
                 );
             }

@@ -687,6 +687,10 @@ impl WebHost {
             return;
         }
         if self.guard != Guard::Fine {
+            // The frame that was refused its targets ran on: what it sent
+            // again was refused too.
+            self.renderer.forget_gpu_meshes();
+            self.renderer.doubt_runtime_textures();
             return;
         }
         match self.no_room() {
@@ -900,6 +904,10 @@ impl WebHost {
     /// Targets of the size the canvas has now, when it is another one or they
     /// were refused. Whether there was anything to do.
     fn resize(&mut self) -> bool {
+        // `retarget` stays set: the gate makes them once the old ones are gone.
+        if !self.guard.may_retarget() {
+            return false;
+        }
         let changed = self.apply_size();
         self.resized |= changed == Some(true);
         changed.is_some()

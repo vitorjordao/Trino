@@ -626,8 +626,8 @@ mod tests {
     #[test]
     fn what_found_no_room_is_written_nowhere() {
         let (mut s, mut gpu) = (SunCasters::default(), Gpu::default());
-        // A fills the first block's end but for C's place; B's solid part
-        // opens a second one, and its cut part is past the limit.
+        // 1 and 2 leave the first block room for 4 alone; the solid part of
+        // 3 opens a second one, and its cut part is past the limit.
         let casters = [(1, 3000, 0), (2, 1200, 0), (3, 3000, 3000), (4, 600, 0)];
         for _ in 0..=STILL {
             frame_of(&mut s, casters.into_iter(), 150_000, &mut gpu);

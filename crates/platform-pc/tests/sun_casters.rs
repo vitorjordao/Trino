@@ -460,9 +460,10 @@ fn a_still_caster_is_never_sent_again() {
         }
         // In steps longer than a frame: 60 Hz at 120, and 50 Hz at 60.
         let held = r.allocations();
-        for n in 0..60 {
-            for step in [n / 2, n - n / 6] {
-                let sent = shot(&mut r, n, Some(step as f32 * 0.03 + 1.0), false);
+        let steps: [fn(u32) -> u32; 2] = [|n| n / 2, |n| n - n / 6];
+        for (step, x) in steps.into_iter().zip([1.0, -3.0]) {
+            for n in 0..60 {
+                let sent = shot(&mut r, n, Some(step(n) as f32 * 0.03 + x), false);
                 assert!(sent > 0 && sent <= post, "{what}: {sent} in steps");
             }
         }

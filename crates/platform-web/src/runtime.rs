@@ -74,6 +74,12 @@ pub struct WebConfig {
     /// `RunConfig::max_dt`). A hidden tab gets no frames: the first one back
     /// lasts this long. `Platform::frame_seconds` is the uncut time.
     pub max_dt: f32,
+    /// The most bytes of new meshes a frame's draws send to the GPU (a
+    /// triangle takes 168): the draws past it show nothing until a later frame
+    /// has room. `None`, the default: whatever is drawn is there at once, and
+    /// a view full of new meshes takes a longer frame
+    /// ([`trino_core::preload_model`] is the other way out).
+    pub mesh_upload_budget: Option<u32>,
 }
 
 impl WebConfig {
@@ -116,6 +122,7 @@ impl WebConfig {
             unix: query.get("unix").and_then(|v| v.trim().parse().ok()),
             keep_input: !deterministic,
             max_dt: trino_core::frame_time::MAX_DT,
+            mesh_upload_budget: query.get("mesh_budget").and_then(|v| v.parse().ok()),
         }
     }
 }
@@ -672,8 +679,9 @@ impl WebHost {
             self.renderer.video_memory_peak(),
         );
         let fit = self.ladder.fit();
+        let (bytes, meshes, us) = self.renderer.mesh_upload_burst();
         format!(
-            "TRINO_VRAM: bytes={} peak={} canvas={}x{} fit={}/{}",
+            "TRINO_VRAM: bytes={} peak={} canvas={}x{} fit={}/{} mesh_burst={bytes}b/{meshes}/{us}us",
             line(now),
             line(peak),
             self.applied.0,
@@ -1223,6 +1231,7 @@ fn listen_for_losses(canvas: &HtmlCanvasElement) -> Rc<Cell<u32>> {
 /// What a page's renderer gets before its first asset.
 fn set_up(renderer: &mut PcRenderer, config: &WebConfig) {
     renderer.set_memory_policy(MemoryPolicy::SAVE);
+    renderer.set_mesh_upload_budget(config.mesh_upload_budget);
     renderer.watch_memory();
     renderer.set_msaa(config.msaa);
     renderer.set_cvd_view(config.cvd);

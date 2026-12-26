@@ -7,7 +7,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use super::{PcRenderer, create_targets, create_vi_target};
+use super::{PcFrameTimes, PcRenderer, create_targets, create_vi_target};
 
 /// What the renderer does to hold less video memory. Pictures are the same
 /// under either.
@@ -17,14 +17,29 @@ pub struct MemoryPolicy {
     /// for a moment there is no picture instead of two. Whoever holds
     /// [`PcRenderer::offscreen_view`] must take it again before it draws.
     pub release_first: bool,
+    /// When a mesh goes up to the GPU T&L.
+    pub meshes: MeshUpload,
+}
+
+/// When the GPU T&L gets a mesh's vertices.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MeshUpload {
+    /// As it is loaded: no draw waits for it, seen or not.
+    AtLoad,
+    /// With its first draw inside the view (or
+    /// [`Renderer::preload_model`](trino_core::Renderer::preload_model)): a
+    /// level's unseen half takes no video memory.
+    FirstDraw,
 }
 
 impl MemoryPolicy {
     pub const KEEP: MemoryPolicy = MemoryPolicy {
         release_first: false,
+        meshes: MeshUpload::AtLoad,
     };
     pub const SAVE: MemoryPolicy = MemoryPolicy {
         release_first: true,
+        meshes: MeshUpload::FirstDraw,
     };
 }
 
@@ -56,6 +71,10 @@ pub(super) struct Memory {
     /// The targets are gone or refused: make them again at any size.
     pub stale: bool,
     pub errors: Arc<Errors>,
+    /// Bytes of mesh a frame's draws may send up before the others wait.
+    pub mesh_budget: Option<u32>,
+    /// The frame that sent the most: bytes, meshes, microseconds.
+    pub mesh_burst: (u32, u32, u32),
     /// The most ever held at the end of a frame.
     pub peak: VideoMemory,
 }
@@ -67,8 +86,24 @@ impl Memory {
             fit: 1.0,
             stale: false,
             errors: Arc::default(),
+            mesh_budget: None,
+            mesh_burst: (0, 0, 0),
             peak: VideoMemory::default(),
         }
+    }
+}
+
+impl Memory {
+    /// Whether a mesh of `bytes` may go up for a draw of this frame; else the
+    /// draw waits, and is counted. The first of a frame always may, whatever
+    /// its size.
+    pub fn admits(&self, bytes: u32, times: &mut PcFrameTimes) -> bool {
+        let full = |b| times.mesh_uploads > 0 && times.mesh_upload_bytes.saturating_add(bytes) > b;
+        if self.mesh_budget.is_some_and(full) {
+            times.meshes_waiting += 1;
+            return false;
+        }
+        true
     }
 }
 
@@ -111,6 +146,21 @@ impl PcRenderer {
 
     pub fn memory_policy(&self) -> MemoryPolicy {
         self.memory.policy
+    }
+
+    /// Let a frame's draws send at most `bytes` of new meshes up, so that a
+    /// view full of them doesn't hold one frame: the others are **not
+    /// drawn** until a later frame has room ([`PcFrameTimes::meshes_waiting`]).
+    /// `None`, the default: every mesh drawn is there at once. Without effect
+    /// under [`MeshUpload::AtLoad`].
+    pub fn set_mesh_upload_budget(&mut self, bytes: Option<u32>) {
+        self.memory.mesh_budget = bytes;
+    }
+
+    /// The frame whose draws sent the most meshes up so far: their bytes, how
+    /// many, and the microseconds that took.
+    pub fn mesh_upload_burst(&self) -> (u32, u32, u32) {
+        self.memory.mesh_burst
     }
 
     /// The video memory held now.
@@ -176,6 +226,10 @@ impl PcRenderer {
         let now = self.video_memory();
         if now.total() > self.memory.peak.total() {
             self.memory.peak = now;
+        }
+        let t = &self.last_times;
+        if t.mesh_upload_bytes > self.memory.mesh_burst.0 {
+            self.memory.mesh_burst = (t.mesh_upload_bytes, t.mesh_uploads, t.mesh_upload_us);
         }
     }
 

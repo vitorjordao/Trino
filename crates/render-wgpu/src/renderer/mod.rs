@@ -26,7 +26,7 @@ mod layers;
 mod lights;
 mod linear;
 mod memory;
-pub use memory::{MemoryPolicy, VideoMemory};
+pub use memory::{MemoryPolicy, MeshUpload, VideoMemory};
 pub(crate) mod pipes;
 mod post;
 pub use post::PostView;
@@ -335,6 +335,14 @@ pub struct PcFrameTimes {
     /// targets' included (issue #185): 20 share a uniform block, a frame
     /// holds 320.
     pub linear_states: u32,
+    /// Meshes the frame's draws sent up to the GPU, their bytes and the time
+    /// ([`MeshUpload::FirstDraw`]; a load's own are not in it).
+    pub mesh_uploads: u32,
+    pub mesh_upload_bytes: u32,
+    pub mesh_upload_us: u32,
+    /// Draws left out: their mesh waits for a frame with room
+    /// ([`PcRenderer::set_mesh_upload_budget`]).
+    pub meshes_waiting: u32,
     /// Draws past those states: lit by the base light, without shadow.
     pub linear_refused: u32,
     /// Draws the per-pixel tier had no light set left for: the frame (or
@@ -1341,6 +1349,15 @@ fn default_filter(profile: SimProfile) -> TexFilter {
 /// Does a 3D texture key sample sprite `id` (its base, its detail layer or
 /// one of its surface layers)? Re-uploading or freeing the sprite drops
 /// the bind groups that hold its old view.
+impl PcFrameTimes {
+    /// A draw sent `mesh` up, from `t0` on.
+    fn mesh_up(&mut self, mesh: &Mesh, t0: Instant) {
+        self.mesh_uploads += 1;
+        self.mesh_upload_bytes += gpu_tnl::stream_bytes(mesh);
+        self.mesh_upload_us += t0.elapsed().as_micros() as u32;
+    }
+}
+
 fn binds_sprite(
     k: &TexKey,
     id: u32,
@@ -3324,7 +3341,13 @@ impl PcRenderer {
         };
         // Resident on the GPU at register when the GPU T&L path is on;
         // otherwise (and after a re-upload) at its first GPU draw.
-        if self.gpu_tnl_active() {
+        if self.gpu_tnl_active() && self.memory.policy.meshes == MeshUpload::FirstDraw {
+            // The pipelines still come with the load, not with a draw.
+            self.ensure_gpu_tnl();
+            if let Some(gpu) = &mut self.gpu {
+                gpu.forget_mesh(id.0);
+            }
+        } else if self.gpu_tnl_active() {
             let mesh = Mesh::from_layout(&tmdl, &layout);
             self.ensure_gpu_tnl();
             if let Some(gpu) = &mut self.gpu {
@@ -3332,11 +3355,7 @@ impl PcRenderer {
                 // submesh (the old ones go: the count may have changed); one
                 // without, the whole mesh under slot 0.
                 gpu.forget_mesh(id.0);
-                let slots = match layout.submesh_count() {
-                    0 => 0..=0,
-                    n => 1..=n as u8,
-                };
-                for slot in slots {
+                for slot in gpu_tnl::slots(&layout) {
                     gpu.upload_mesh(
                         &self.device,
                         &self.queue,
@@ -3373,6 +3392,27 @@ impl PcRenderer {
     /// the native profile, not the N64 look)?
     pub fn hw_tnl(&self) -> bool {
         self.gpu_tnl_active()
+    }
+
+    /// `id`'s streams on the GPU, those that aren't there yet.
+    fn make_resident(&mut self, id: u32) {
+        if !self.gpu_tnl_active() {
+            return;
+        }
+        self.ensure_gpu_tnl();
+        let (Some((tmdl, layout)), Some(gpu)) = (self.meshes.get(&id), &mut self.gpu) else {
+            return;
+        };
+        if !layout.has_vertices() {
+            return;
+        }
+        let mesh = Mesh::from_layout(tmdl, layout);
+        for slot in gpu_tnl::slots(layout) {
+            let key = gpu_tnl::mesh_key(id, slot);
+            if !gpu.has_mesh(key) {
+                gpu.upload_mesh(&self.device, &self.queue, key, &mesh.with_submesh(slot));
+            }
+        }
     }
 
     /// The [`PcRenderer::set_hw_tnl`] switch itself (on a console profile
@@ -8482,6 +8522,10 @@ impl PcRenderer {
             .with_poses(&self.poses)
             .with_pose_cache(self.pose_cache.entries());
         let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
+        let resident = self.gpu.as_ref().is_some_and(|g| g.has_mesh(key));
+        if !resident && !(self.memory).admits(gpu_tnl::stream_bytes(&mesh), &mut self.times) {
+            return;
+        }
         let n = accepted.len() as u32;
         self.draw_report
             .gpu(model.0, n, (mesh.index_count / 3) as u32);
@@ -8524,8 +8568,10 @@ impl PcRenderer {
                 self.webgl2,
             )
         });
-        if !gpu.has_mesh(key) {
+        if !resident {
+            let t0 = Instant::now();
             gpu.upload_mesh(&self.device, &self.queue, key, &mesh);
+            self.times.mesh_up(&mesh, t0);
         }
         if self.msaa > 1 {
             gpu.ensure_ms(&self.device, self.msaa);
@@ -9686,7 +9732,15 @@ impl Renderer for PcRenderer {
                 });
                 // (A dynamic mesh's stream is `draw_mesh`'s to write.)
                 if has_vertices && !gpu.has_mesh(gpu_key) {
+                    if !self
+                        .memory
+                        .admits(gpu_tnl::stream_bytes(&mesh), &mut self.times)
+                    {
+                        return;
+                    }
+                    let t0 = Instant::now();
                     gpu.upload_mesh(&self.device, &self.queue, gpu_key, &mesh);
+                    self.times.mesh_up(&mesh, t0);
                 }
                 if self.msaa > 1 {
                     gpu.ensure_ms(&self.device, self.msaa);
@@ -9918,7 +9972,15 @@ impl Renderer for PcRenderer {
                 });
                 // (A dynamic mesh's stream is `draw_mesh`'s to write.)
                 if has_vertices && !gpu.has_mesh(gpu_key) {
+                    if !self
+                        .memory
+                        .admits(gpu_tnl::stream_bytes(&mesh), &mut self.times)
+                    {
+                        return;
+                    }
+                    let t0 = Instant::now();
                     gpu.upload_mesh(&self.device, &self.queue, gpu_key, &mesh);
+                    self.times.mesh_up(&mesh, t0);
                 }
                 if self.msaa > 1 {
                     gpu.ensure_ms(&self.device, self.msaa);
@@ -10211,6 +10273,10 @@ impl Renderer for PcRenderer {
             self.draw_model_matrix(model, matrix, material, &p);
             self.cast_surfaces.clear();
         }
+    }
+
+    fn preload_model(&mut self, model: ModelId) {
+        self.make_resident(model.0);
     }
 
     fn draw_model_instances_with(

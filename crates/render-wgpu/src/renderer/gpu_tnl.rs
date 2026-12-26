@@ -484,6 +484,19 @@ pub fn order_rank(params: &ModelParams) -> u8 {
     (params.order() - trino_core::DrawFlags::ORDER_MIN) as u8
 }
 
+/// The streams a model of `layout` is resident as ([`mesh_key`]'s slots).
+pub fn slots(layout: &trino_core::MeshLayout) -> std::ops::RangeInclusive<u8> {
+    match layout.submesh_count() {
+        0 => 0..=0,
+        n => 1..=n as u8,
+    }
+}
+
+/// The bytes `mesh`'s stream takes on the GPU.
+pub fn stream_bytes(mesh: &Mesh) -> u32 {
+    mesh.index_count as u32 * MESH_VERTEX_STRIDE as u32
+}
+
 /// The key of a resident mesh stream: the model's handle and the submesh it
 /// holds, as [`trino_core::MeshLayout::submesh_slot`] gives it (0: the whole
 /// mesh). A model with submeshes keeps one stream per submesh, so a draw of
@@ -971,6 +984,7 @@ impl GpuTnl {
         self.meshes.retain(|k, _| (*k >> 8) != model as u64);
     }
 
+    /// Any of them may be the one the GPU refused.
     pub fn forget_meshes(&mut self) {
         self.meshes.clear();
     }

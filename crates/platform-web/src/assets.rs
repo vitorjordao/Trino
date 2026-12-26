@@ -187,6 +187,16 @@ pub(crate) fn load(
     Ok(r)
 }
 
+/// Those of the models `wanted` that `pack_bytes` holds.
+pub(crate) fn models(pack_bytes: &[u8], wanted: &[ModelId]) -> Vec<(ModelId, Vec<u8>)> {
+    let entries = pack::parse(pack_bytes).unwrap_or_default();
+    let models = entries.iter().filter(|e| e.kind == Kind::Model);
+    models
+        .filter(|e| wanted.contains(&ModelId(e.id)))
+        .map(|e| (ModelId(e.id), e.bytes.to_vec()))
+        .collect()
+}
+
 /// The renderer's assets of `pack_bytes`, uploaded again (issue #287): the
 /// GPU had no room the first time, or the renderer is a new one.
 pub(crate) fn put_back(

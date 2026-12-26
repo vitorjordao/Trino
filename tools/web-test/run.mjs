@@ -24,6 +24,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import zlib from "node:zlib";
+import { memoryCheck, releaseCheck } from "./memory.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => {
@@ -518,6 +519,12 @@ for (const b of browsers) {
 
 const engines = { chromium, firefox, webkit };
 
+// The most video memory castle64 may ask for at 1280x720 on High (issue #287):
+// it asks for 24.3 MB, and asked for 26.8 when every mesh went up with the load
+// and every target was made at once.
+// WebGPU's has 4x MSAA.
+const GPU_CEILING = { webgl2: 24_600_000, webgpu: 27_600_000 };
+
 fs.mkdirSync(out, { recursive: true });
 const results = { url: base, runs: [] };
 
@@ -685,9 +692,10 @@ for (const run of plan) {
       );
       r.group_fetches = bundles.map((f) => `${f.url.split("/").pop()} ${f.cache}`);
       const modes = bundles.map((f) => f.cache).join(",");
-      if (modes !== "default,reload") {
+      // Once it is up its bytes are gone (#287): a later visit reads the browser's copy.
+      if (!/^default,reload(,force-cache)*$/.test(modes)) {
         r.pass = false;
-        r.error = `a failed group's downloads used the cache modes "${modes}", not "default,reload"`;
+        r.error = `a failed group's downloads used the cache modes "${modes}", not "default,reload" and then "force-cache"`;
       }
     }
 
@@ -875,6 +883,20 @@ for (const run of plan) {
         const touch = await touchCheck(browser, run, `${base}?${game}backend=${run.backend}`);
         r.touches = touch.log;
         if (touch.bad.length) extra.push(`touch: ${touch.bad.join(", ")} (${touch.log.join(" | ")})`);
+      }
+
+      // 8) A GPU with little memory, or none left (issue #287). Not in WebKit.
+      if (!smoke && run.browser !== "webkit") {
+        const at = `${base}?game=castle64&quality=high&backend=${run.backend}`;
+        const ceiling = GPU_CEILING[run.backend];
+        // One after the other: Firefox draws only the page in front.
+        const checks = [
+          await memoryCheck(browser, at, { webgl2: run.backend === "webgl2", ceiling }),
+          await releaseCheck(browser, at),
+        ];
+        r.memory = Object.assign({}, ...checks.map((c) => c.out));
+        console.log(`[web-test] ${run.name}: castle64 asks for ${r.memory.peak} bytes of video memory at most (ceiling ${ceiling})`);
+        extra.push(...checks.flatMap((c) => c.bad).map((b) => `memory: ${b}`));
       }
       if (extra.length) {
         r.pass = false;

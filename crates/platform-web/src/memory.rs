@@ -13,18 +13,23 @@
 pub struct Fit {
     pub scene: f32,
     pub canvas: f32,
+    /// On the sides of the shadow maps, which may be the biggest of all.
+    pub maps: f32,
 }
 
 impl Fit {
     pub const FULL: Fit = Fit {
         scene: 1.0,
         canvas: 1.0,
+        maps: 1.0,
     };
 }
 
 /// The 3D first: the HUD keeps its sharpness.
 const SCENE: [f32; 3] = [1.0, 0.75, 0.5];
 const CANVAS: [f32; 4] = [1.0, 0.75, 0.5, 0.35];
+/// With every step of either.
+const MAPS: [f32; 4] = [1.0, 0.5, 0.25, 0.125];
 
 /// The sizes tried, each smaller than the one before.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -38,6 +43,7 @@ impl Ladder {
         Fit {
             scene: SCENE[self.scene],
             canvas: CANVAS[self.canvas],
+            maps: MAPS[(self.scene + self.canvas).min(MAPS.len() - 1)],
         }
     }
 
@@ -96,6 +102,9 @@ impl Cause {
 
 /// How long a lost context may take to come back, ms.
 pub const RESTORE_MS: f64 = 10_000.0;
+/// Play for so long after a restored context, ms, and the count of losses
+/// starts over.
+pub const CALM_MS: f64 = 60_000.0;
 /// Losses after which the page is told instead of starting over again.
 pub const MAX_LOSSES: u32 = 3;
 /// Animation frames between letting go of the refused targets and making
@@ -184,12 +193,13 @@ mod tests {
             let mut steps = 0;
             while let Some(f) = l.shrink(apart) {
                 assert!(f.scene <= before.scene && f.canvas <= before.canvas);
-                assert!(f != before);
+                assert!(f.maps < before.maps || f.maps == 0.125);
+                assert!(f.scene * f.canvas < before.scene * before.canvas);
                 before = f;
                 steps += 1;
             }
             assert_eq!(steps, if apart { 5 } else { 3 });
-            assert_eq!(before.canvas, 0.35);
+            assert_eq!((before.canvas, before.maps), (0.35, 0.125));
             // The 3D alone is never made smaller where that adds targets.
             assert_eq!(before.scene, if apart { 0.5 } else { 1.0 });
         }

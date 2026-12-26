@@ -88,10 +88,11 @@ impl SceneTargets {
     /// Free the textures as soon as no frame uses them, whoever still holds
     /// a view.
     pub fn destroy(self) {
-        for v in [Some(&self.color_view), self.spare.as_ref()] {
-            if let Some(v) = v {
-                v.texture().destroy();
-            }
+        for v in [Some(&self.color_view), self.spare.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            v.texture().destroy();
         }
         self.depth_tex.destroy();
     }

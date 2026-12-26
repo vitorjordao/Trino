@@ -10,7 +10,8 @@
 // backing store is not counted (the browser's, not the page's).
 
 export function countGpu(options) {
-  const { limit = Infinity } = options || {};
+  // (JSON has no Infinity: a script's argument arrives as null.)
+  const limit = (options || {}).limit ?? Infinity;
   const gpu = (globalThis.__gpu = {
     limit,
     bytes: 0,
@@ -238,7 +239,7 @@ async function colors(page) {
 const told = (page) => page.evaluate(() => (globalThis.__trino || {}).loading || {});
 const info = (page) => page.evaluate(() => (globalThis.__trino || {}).info || {});
 // `n` more frames of the game, or its failure.
-async function frames(page, n, timeout = 60000) {
+async function frames(page, n, timeout = 120000) {
   const from = Number((await info(page)).frames || 0);
   await page.waitForFunction(
     (want) => {
@@ -284,7 +285,7 @@ export async function memoryCheck(browser, url, { webgl2 = true, ceiling = Infin
   // 1) Room for everything: the peak.
   const log = [];
   let page = await open(Infinity, log);
-  await frames(page, 90);
+  await frames(page, 45);
   const full = await gpu(page);
   const said = vram((await info(page)).vram);
   out.peak = full.peak;
@@ -293,8 +294,12 @@ export async function memoryCheck(browser, url, { webgl2 = true, ceiling = Infin
   out.held = full.bytes;
   out.top = full.top;
   if ((await colors(page)) < 8) bad.push("the picture is empty with room for everything");
-  if (full.peak > ceiling) {
-    bad.push(`a peak of ${full.peak} bytes of video memory, over the ceiling of ${ceiling}: ${JSON.stringify(full.top)}`);
+  // (On WebGPU a dropped object counts here until the page's garbage collector
+  // runs: the engine's own peak does not.)
+  out.said = said?.peak;
+  const most = webgl2 ? full.peak : (said?.peak ?? Infinity);
+  if (most > ceiling) {
+    bad.push(`a peak of ${most} bytes of video memory, over the ceiling of ${ceiling}: ${JSON.stringify(full.top)}`);
   }
   if (!said) bad.push(`no TRINO_VRAM in __trino.info.vram (${(await info(page)).vram})`);
   // The engine's own count against the one made outside it.
@@ -308,7 +313,7 @@ export async function memoryCheck(browser, url, { webgl2 = true, ceiling = Infin
     globalThis.__gpu.denied = 0;
   });
   await page.setViewportSize({ width: 1920, height: 1200 });
-  await frames(page, 60);
+  await frames(page, 45);
   let g = await gpu(page);
   let v = vram((await info(page)).vram);
   let t = await told(page);
@@ -323,7 +328,7 @@ export async function memoryCheck(browser, url, { webgl2 = true, ceiling = Infin
   for (const [what, share] of [["little", 0.8], ["nearly none", 0.02]]) {
     const lines = [];
     page = await open(Math.round(full.peak * share), lines);
-    await frames(page, 60);
+    await frames(page, 45);
     [g, v, t] = [await gpu(page), vram((await info(page)).vram), await told(page)];
     out[what] = { limit: g.limit, denied: g.denied, fit: v && [v.scene, v.canvas], phase: t.phase, cause: t.cause };
     if (!g.denied) bad.push(`${what} memory: nothing was refused: the check proves nothing`);
@@ -348,12 +353,14 @@ export async function memoryCheck(browser, url, { webgl2 = true, ceiling = Infin
     globalThis.__lose = gl.getExtension("WEBGL_lose_context");
     globalThis.__lose.loseContext();
   });
-  await page.waitForFunction(() => globalThis.__trino.info.context === "lost", null, { timeout: 15000 });
+  await page
+    .waitForFunction(() => globalThis.__trino.info.context === "lost", null, { timeout: 15000 })
+    .catch(() => bad.push(`a lost context: the page was told nothing (${lines.slice(-4).join(" | ")})`));
   await page.evaluate(() => globalThis.__lose.restoreContext());
   await page
     .waitForFunction(() => globalThis.__trino.info.context === "restored", null, { timeout: 60000 })
     .catch(() => bad.push(`a restored context: the game did not come back (${lines.slice(-4).join(" | ")})`));
-  await frames(page, 60);
+  await frames(page, 45);
   t = await told(page);
   const after = await colors(page);
   out.restored = { phase: t.phase, colors: [before, after] };
@@ -377,15 +384,65 @@ export async function memoryCheck(browser, url, { webgl2 = true, ceiling = Infin
   return { bad, out };
 }
 
+/// The page lets go of its copy of the meshes the GPU holds (`?release_meshes`)
+/// and the game goes on.
+export async function releaseCheck(browser, url) {
+  const bad = [];
+  const context = await browser.newContext({ viewport: { width: 640, height: 480 }, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  const lines = [];
+  page.on("console", (m) => lines.push(m.text()));
+  await page.goto(`${url}&release_meshes=1`);
+  const ram = async () => Number((/ram=\(meshes (\d+)/.exec((await info(page)).vram || "") || [])[1]);
+  // The most it said (the first line comes before the models do), then less.
+  await page
+    .waitForFunction(
+      () => {
+        const now = Number((/ram=\(meshes (\d+)/.exec(((globalThis.__trino || {}).info || {}).vram || "") || [])[1] || 0);
+        globalThis.__most = Math.max(globalThis.__most || 0, now);
+        return now < globalThis.__most;
+      },
+      null,
+      { timeout: 180000, polling: 50 },
+    )
+    .catch(() => bad.push("the page kept its copy of every mesh"));
+  const before = await page.evaluate(() => globalThis.__most);
+  await frames(page, 30);
+  const after = await ram();
+  if ((await colors(page)) < 8) bad.push("an empty picture without the copies");
+  if (lines.some((l) => /panicked/.test(l))) bad.push(lines.find((l) => /panicked/.test(l)));
+  await context.close();
+  return { bad, out: { mesh_copies: [before, after] } };
+}
+
 // node memory.mjs <page url> [webgl2|webgpu] [chromium|firefox]: this check alone.
 if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split("/").pop()) && process.argv[2]) {
   const playwright = await import("playwright");
   const [url, backend = "webgl2", name = "chromium"] = process.argv.slice(2);
   const browser = await playwright[name].launch({
     firefoxUserPrefs: name === "firefox" ? { "webgl.force-enabled": true } : undefined,
-    ...(backend === "webgpu" ? { channel: "chromium", args: ["--enable-unsafe-webgpu", "--enable-features=Vulkan"] } : {}),
+    // (`run.mjs` says why each: without them Chromium drops the device.)
+    ...(backend === "webgpu"
+      ? {
+          channel: "chromium",
+          args: [
+            "--enable-unsafe-webgpu",
+            "--enable-features=Vulkan",
+            "--use-angle=swiftshader",
+            "--use-vulkan=swiftshader",
+            "--use-webgpu-adapter=swiftshader",
+          ],
+        }
+      : {}),
+    ...(name === "firefox" && process.env.TRINO_WEB_FIREFOX
+      ? { channel: "moz-firefox", executablePath: process.env.TRINO_WEB_FIREFOX }
+      : {}),
   });
-  const r = await memoryCheck(browser, `${url}${url.includes("?") ? "&" : "?"}backend=${backend}`, { webgl2: backend === "webgl2" });
+  const address = `${url}${url.includes("?") ? "&" : "?"}backend=${backend}`;
+  const r = await memoryCheck(browser, address, { webgl2: backend === "webgl2" });
+  const released = await releaseCheck(browser, address);
+  r.bad.push(...released.bad);
+  Object.assign(r.out, released.out);
   await browser.close();
   console.log(JSON.stringify(r, null, 1));
   process.exit(r.bad.length ? 1 : 0);

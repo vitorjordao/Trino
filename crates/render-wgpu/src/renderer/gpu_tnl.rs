@@ -990,9 +990,10 @@ impl GpuTnl {
         calls.iter().filter_map(|b| b.texture.as_ref())
     }
 
-    /// Any of them may be the one the GPU refused.
-    pub fn forget_meshes(&mut self) {
-        self.meshes.clear();
+    /// Any of them may be the one the GPU refused, but those of the models
+    /// `sure` says.
+    pub fn forget_meshes(&mut self, sure: impl Fn(u32) -> bool) {
+        self.meshes.retain(|k, _| sure((*k >> 8) as u32));
     }
 
     /// Whether the stream under `key` ([`mesh_key`]) is resident.

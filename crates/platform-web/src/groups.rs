@@ -14,7 +14,7 @@
 
 use std::collections::HashMap;
 
-use trino_core::bundle::EntryKind as K;
+use trino_core::bundle::{EntryKind as K, MemoryCategory};
 use trino_core::group::HeapMeter;
 use trino_core::mem::HeapStats;
 use trino_core::{
@@ -75,6 +75,32 @@ impl Groups {
         for g in self.fresh.drain(..n) {
             self.bundles.confirmed(g);
         }
+    }
+
+    /// The renderer's copy of the mesh `id` grew by `bytes` (or shrank).
+    pub(crate) fn mesh_changed(&mut self, id: ModelId, bytes: i64) {
+        // (One of the packs is not in `held`: it is never unloaded.)
+        if let Some(h) = self.held.get_mut(&(K::Model as u8, id.0)) {
+            h.1 = h.1.saturating_add_signed(bytes as i32);
+        }
+        let (n, meshes) = (bytes.unsigned_abs() as u32, MemoryCategory::Meshes);
+        if bytes < 0 {
+            self.memory.sub(meshes, n);
+        } else {
+            self.memory.add(meshes, n);
+        }
+    }
+
+    /// The groups that hold any of `models`, and where their bundles are.
+    pub(crate) fn sources(&self, models: &[ModelId]) -> Vec<(GroupId, String)> {
+        let holds = |held: &[(K, u32)]| {
+            (held.iter()).any(|&(k, id)| k == K::Model && models.contains(&ModelId(id)))
+        };
+        self.held_by
+            .iter()
+            .filter(|(_, held)| holds(held))
+            .filter_map(|(&g, _)| Some((GroupId(g), self.bundles.url(GroupId(g))?)))
+            .collect()
     }
 
     /// What `Platform::memory` reports: the heap (when counted), the

@@ -19,7 +19,7 @@ use web_sys::{HtmlCanvasElement, WebGl2RenderingContext};
 
 use crate::assets::{LoadReport, TextureTarget};
 use crate::bundles::Cache;
-use crate::memory::{Cause, DRAIN_FRAMES, Gate, Guard, Ladder, MAX_LOSSES, scaled};
+use crate::memory::{CALM_MS, Cause, DRAIN_FRAMES, Gate, Guard, Ladder, MAX_LOSSES, scaled};
 use crate::{WebAudio, WebInput, WebPlatform};
 
 /// How a page runs a game.
@@ -81,6 +81,13 @@ pub struct WebConfig {
     /// a view full of new meshes takes a longer frame
     /// ([`trino_core::preload_model`] is the other way out).
     pub mesh_upload_budget: Option<u32>,
+    /// Let go of the page's copy of a mesh the GPU holds, two seconds after
+    /// its first draw, unless something on the CPU read it (a mapped shadow, a
+    /// draw the GPU path refuses, `inspect_model`). Off by default: something
+    /// that reads one later goes without it (no shadow, no draw, `false`) for
+    /// the time a second read of the pack or bundle takes, from the browser's
+    /// cache when it kept them.
+    pub release_meshes: bool,
     /// Keep the bytes of every asset group's bundle: a level loaded again
     /// needs no request, for a page that must go on without a network. Off by
     /// default: they go once the group is up, and come again from the
@@ -129,6 +136,7 @@ impl WebConfig {
             keep_input: !deterministic,
             max_dt: trino_core::frame_time::MAX_DT,
             mesh_upload_budget: query.get("mesh_budget").and_then(|v| v.parse().ok()),
+            release_meshes: query.get("release_meshes").is_some_and(|v| v != "0"),
             keep_bundles: false,
         }
     }
@@ -232,6 +240,12 @@ pub struct WebHost {
     guard: Guard,
     /// The targets must be made again, whatever their size.
     retarget: bool,
+    /// The picture's size changed since `sync_size` last told the game.
+    resized: bool,
+    /// The first frame after a lost context came back (ms).
+    back_at: Option<f64>,
+    /// Meshes something asked for again are on their way.
+    refilling: bool,
     /// They are still to be let go of.
     release: bool,
     /// The renderer's allocations as last asked about, and the frames since.
@@ -451,6 +465,9 @@ impl WebHost {
             ladder: Ladder::default(),
             guard: Guard::Fine,
             retarget: false,
+            resized: false,
+            back_at: None,
+            refilling: false,
             release: false,
             allocations: (0, 0),
             unasked: 0,
@@ -516,15 +533,20 @@ impl WebHost {
     /// targets made before. While it had none, smaller targets and the pack
     /// again.
     async fn settle_memory(&mut self, pack: &[u8]) -> Result<(), String> {
+        // The first targets were refused already: smaller ones wait to be made.
+        let mut short = matches!(self.guard, Guard::Drain(_));
         loop {
             if CONTEXT.with_borrow(|gl| gl.is_none()) {
                 self.renderer.memory_answer().await;
             }
-            if !self.refused() {
+            let refused = self.refused();
+            if !refused && !short {
                 self.renderer.memory_is_fine();
                 return Ok(());
             }
-            if let Some(cause) = self.no_room() {
+            if !std::mem::take(&mut short)
+                && let Some(cause) = self.no_room()
+            {
                 self.tell(cause);
                 return Err(cause.error().into());
             }
@@ -534,7 +556,7 @@ impl WebHost {
             }
             self.guard = Guard::Fine;
             // (Its own question is this loop's.)
-            self.apply_size();
+            self.resize();
             crate::assets::put_back(pack, &mut self.renderer, self.texture_target)?;
         }
     }
@@ -563,6 +585,9 @@ impl WebHost {
     fn ask_memory(&mut self) {
         self.unasked = 0;
         self.allocations = self.allocated();
+        if self.question.is_none() {
+            self.renderer.memory_asked();
+        }
         if CONTEXT.with_borrow(|gl| gl.is_some()) {
             let refused = self.refused();
             let groups = self.platform.groups.fresh.len();
@@ -576,6 +601,7 @@ impl WebHost {
                 done.set(true);
             });
         }
+        crate::js::trino_info("vram", &self.vram_line());
     }
 
     /// [`WebConfig::keep_bundles`], from now on; `false` lets go of those kept.
@@ -602,7 +628,6 @@ impl WebHost {
             && self.platform.groups.bundles.table.loading() == 0
         {
             self.ask_memory();
-            crate::js::trino_info("vram", &self.vram_line());
         }
         if CONTEXT.with_borrow(|gl| gl.is_some()) {
             return;
@@ -652,7 +677,7 @@ impl WebHost {
             fit.canvas,
             self.vram_line()
         ));
-        self.renderer.set_memory_fit(fit.scene);
+        self.renderer.set_memory_fit(fit.scene, fit.maps);
         self.renderer.forget_gpu_meshes();
         self.retarget = true;
         self.release = true;
@@ -694,13 +719,16 @@ impl WebHost {
         let fit = self.ladder.fit();
         let (bytes, meshes, us) = self.renderer.mesh_upload_burst();
         format!(
-            "TRINO_VRAM: bytes={} peak={} canvas={}x{} fit={}/{} mesh_burst={bytes}b/{meshes}/{us}us",
+            "TRINO_VRAM: bytes={} peak={} canvas={}x{} fit={}/{} mesh_burst={bytes}b/{meshes}/{us}us \
+             ram=(meshes {} bundles {})",
             line(now),
             line(peak),
             self.applied.0,
             self.applied.1,
             fit.scene,
-            fit.canvas
+            fit.canvas,
+            self.renderer.mesh_copies(),
+            self.platform.groups.bundles.held_bytes()
         )
     }
 
@@ -709,7 +737,7 @@ impl WebHost {
     pub fn retry_full_size(&mut self) {
         if self.ladder != Ladder::default() && self.guard == Guard::Fine {
             self.ladder = Ladder::default();
-            self.renderer.set_memory_fit(1.0);
+            self.renderer.set_memory_fit(1.0, 1.0);
             self.retarget = true;
         }
     }
@@ -802,9 +830,18 @@ impl WebHost {
     /// on the native-like profiles the picture (the output over the pixel
     /// scale). Returns the new picture size when it changed.
     pub fn sync_size(&mut self) -> Option<Vec2> {
-        let screen = self.apply_size()?;
-        self.ask_memory();
-        screen.then(|| self.screen())
+        if self.resize() {
+            self.ask_memory();
+        }
+        std::mem::take(&mut self.resized).then(|| self.screen())
+    }
+
+    /// Targets of the size the canvas has now, when it is another one or they
+    /// were refused. Whether there was anything to do.
+    fn resize(&mut self) -> bool {
+        let changed = self.apply_size();
+        self.resized |= changed == Some(true);
+        changed.is_some()
     }
 
     /// [`sync_size`](Self::sync_size) without the question: `None` when there
@@ -1205,6 +1242,19 @@ impl WebHost {
         if gate == Gate::Wait && matches!(self.guard, Guard::Drain(_)) {
             self.let_go();
         }
+        // Played on for a while since: the next loss is a new story.
+        if gate == Gate::Run && self.losses.get() > 0 {
+            let since = *self.back_at.get_or_insert(now);
+            if now - since > CALM_MS {
+                self.losses.set(0);
+            }
+        } else {
+            self.back_at = None;
+        }
+        // The next targets before anything draws, the calibration too.
+        if gate == Gate::Run && self.retarget && self.resize() {
+            self.ask_memory();
+        }
         gate
     }
 }
@@ -1241,9 +1291,16 @@ fn listen_for_losses(canvas: &HtmlCanvasElement) -> Rc<Cell<u32>> {
     losses
 }
 
+/// Frames a mesh is on the GPU, and nothing on the CPU reads it, before the
+/// page lets go of its copy ([`WebConfig::release_meshes`]).
+const RELEASE_FRAMES: u32 = 120;
+
 /// What a page's renderer gets before its first asset.
 fn set_up(renderer: &mut PcRenderer, config: &WebConfig) {
-    renderer.set_memory_policy(MemoryPolicy::SAVE);
+    renderer.set_memory_policy(MemoryPolicy {
+        release_meshes: config.release_meshes.then_some(RELEASE_FRAMES),
+        ..MemoryPolicy::SAVE
+    });
     renderer.set_mesh_upload_budget(config.mesh_upload_budget);
     renderer.watch_memory();
     renderer.set_msaa(config.msaa);
@@ -1279,7 +1336,8 @@ async fn restore(host: Rc<RefCell<WebHost>>) -> Result<(), String> {
         if h.losses.get() > 1 {
             h.ladder.shrink(h.renderer.scene_apart());
         }
-        h.renderer.set_memory_fit(h.ladder.fit().scene);
+        let fit = h.ladder.fit();
+        h.renderer.set_memory_fit(fit.scene, fit.maps);
         h.question = None;
         h.release = false;
         h.retarget = true;
@@ -1320,6 +1378,56 @@ async fn restore(host: Rc<RefCell<WebHost>>) -> Result<(), String> {
     crate::js::trino_info("context", "restored");
     Ok(())
 }
+
+/// Read the meshes `wanted` again and hand them to the renderer: something on
+/// the CPU asked for them after the page let go of its copy.
+async fn refill(host: Rc<RefCell<WebHost>>, wanted: Vec<trino_core::ModelId>) {
+    let (packs, groups, tier) = {
+        let h = host.borrow();
+        (
+            h.packs.clone(),
+            h.platform.groups.sources(&wanted),
+            trino_core::Platform::hw_tier(&h.platform),
+        )
+    };
+    let mut found = Vec::new();
+    for (g, url) in groups {
+        let bytes = fetch_with(&url, Cache::Kept).await;
+        let read = bytes.and_then(|b| {
+            crate::bundles::assets(g, b, tier, |a| {
+                let id = trino_core::ModelId(a.id);
+                if a.kind == trino_core::bundle::EntryKind::Model && wanted.contains(&id) {
+                    found.push((id, a.bytes));
+                }
+                Ok(())
+            })
+        });
+        if let Err(e) = read {
+            crate::js::log(&format!("warning: a mesh wanted again: {e}"));
+        }
+    }
+    for url in packs {
+        if wanted.iter().all(|w| found.iter().any(|(id, _)| id == w)) {
+            break;
+        }
+        match fetch_with(&url, Cache::Kept).await {
+            Ok(b) => found.extend(crate::assets::models(&b, &wanted)),
+            Err(e) => crate::js::log(&format!("warning: a mesh wanted again: {e}")),
+        }
+    }
+    let all = found.len() >= wanted.len();
+    for (id, bytes) in found {
+        host.borrow_mut().renderer.refill_mesh(id, bytes);
+    }
+    if !all {
+        // Asked for again by the next frame that reads it: not at once.
+        sleep(REFILL_RETRY_MS).await;
+    }
+    host.borrow_mut().refilling = false;
+}
+
+/// Between two tries to read a mesh again, ms.
+const REFILL_RETRY_MS: i32 = 3000;
 
 /// Fetch `url`'s bytes.
 pub async fn fetch(url: &str) -> Result<Vec<u8>, String> {
@@ -1411,9 +1519,13 @@ async fn read(
 /// Come back after the page had a chance to paint. A timer, not an animation
 /// frame: a hidden tab gets none and would never finish loading.
 async fn next_paint() {
+    sleep(20).await;
+}
+
+async fn sleep(ms: i32) {
     let wait = js_sys::Promise::new(&mut |resolve, _| {
         if let Some(w) = web_sys::window() {
-            let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 20);
+            let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
         }
     });
     let _ = wasm_bindgen_futures::JsFuture::from(wait).await;
@@ -1512,6 +1624,20 @@ pub fn run(host: WebHost, mut frame: impl FnMut(&mut WebHost, f32) -> Flow + 'st
         } else {
             Flow::Continue
         };
+        let changes = h.renderer.take_mesh_changes();
+        if !changes.is_empty() {
+            for (id, bytes) in changes {
+                h.platform.groups.mesh_changed(id, bytes);
+            }
+            crate::js::trino_info("vram", &h.vram_line());
+        }
+        if !h.refilling {
+            let wanted = h.renderer.take_wanted_meshes();
+            if !wanted.is_empty() {
+                h.refilling = true;
+                wasm_bindgen_futures::spawn_local(refill(host.clone(), wanted));
+            }
+        }
         drop(h);
         if flow == Flow::Continue
             && let Some(cb) = again.borrow().as_ref()

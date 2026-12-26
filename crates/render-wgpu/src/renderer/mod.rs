@@ -3400,6 +3400,7 @@ impl PcRenderer {
             gpu.forget_mesh(id.0);
         }
         self.joint_poses.forget(id.0);
+        self.memory.kept.forget(id.0);
         self.meshes.insert(id.0, (tmdl, layout));
         self.mesh_written(id.0);
         self.pose_cache.clear();
@@ -3523,6 +3524,8 @@ impl PcRenderer {
         let k = self.dyn_used;
         if k == self.dyn_slots.len() {
             let key = ModelId::from_path(&format!("trino/dynamic-mesh/{k}")).0;
+            // (Its vertices are the game's, each frame's its own.)
+            self.memory.kept.read(key);
             self.dyn_slots.push((key, Vec::new()));
             self.draw_report.name(key, &format!("dynamic mesh {k}"));
         }
@@ -5564,6 +5567,7 @@ impl PcRenderer {
         }
         self.pose_cache.clear();
         self.joint_poses.forget(id.0);
+        self.memory.kept.forget(id.0);
         self.meshes.remove(&id.0).map_or(0, |(b, _)| b.len())
     }
 
@@ -6324,6 +6328,7 @@ impl PcRenderer {
                 params.shadow,
                 trino_core::ShadowCast::Mesh | trino_core::ShadowCast::Auto { .. }
             )
+            && self.memory.kept.read(model.0)
             && let Some((tmdl, layout)) = self.meshes.get(&model.0)
         {
             let mesh = Mesh::from_layout(tmdl, layout);
@@ -6346,6 +6351,10 @@ impl PcRenderer {
         }
         let plan = self.shadows.plan(params.shadow);
         if plan == ShadowPlan::None {
+            return;
+        }
+        // (A blob is made from the sphere alone.)
+        if matches!(plan, ShadowPlan::Planar | ShadowPlan::Map) && !self.memory.kept.read(model.0) {
             return;
         }
         let screen = self.current_screen_size();
@@ -6535,7 +6544,7 @@ impl PcRenderer {
         }
         let s = *self.shadows.settings()?;
         let max = self.device.limits().max_texture_dimension_2d;
-        let map_size = shadow_map::map_size(s.map_size, self.quality.shadows, max);
+        let map_size = self.fit_map(shadow_map::map_size(s.map_size, self.quality.shadows, max));
         let spheres: Vec<_> = self.map_casters.iter().map(|c| c.sphere).collect();
         let aspect = size.0 as f32 / size.1.max(1) as f32;
         let fit = trino_core::shadow::map_fit(
@@ -6608,7 +6617,7 @@ impl PcRenderer {
         let mut marks = self.linear_sets.marked(&self.lamp_marks);
         marks.truncate(self.caps.max_shadowed_lights as usize);
         let max = self.device.limits().max_texture_dimension_2d;
-        let size = lamp_map::face_size(self.quality.shadows, max);
+        let size = self.fit_map(lamp_map::face_size(self.quality.shadows, max));
         let taps = shadow_map::taps(self.quality.shadows);
         let maps = marks.iter().map(|m| LampMap::new(m, size, taps)).collect();
         (marks, maps)
@@ -9433,8 +9442,59 @@ impl Renderer for PcRenderer {
         let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
             return false;
         };
+        if !self.memory.kept.read(model.0) {
+            return false;
+        }
         f(&Mesh::from_layout(tmdl, layout).with_markers(tmdl));
         true
+    }
+
+    // (None of these reads a vertex: they answer for a mesh without them too.)
+    fn joint_world(
+        &self,
+        model: ModelId,
+        joint: usize,
+        anim: Option<trino_core::AnimRef>,
+        matrix: &Mat34,
+    ) -> Option<Mat34> {
+        let mut w = [Mat34::IDENTITY; trino_core::POSE_JOINTS];
+        let n = match anim {
+            Some(a) => self.pose_joints(model, &a, &mut w),
+            None => {
+                let (tmdl, layout) = self.meshes.get(&model.0)?;
+                Mesh::from_layout(tmdl, layout).pose_world(None, &mut w)
+            }
+        };
+        (joint < n).then(|| matrix.mul(&w[joint]))
+    }
+
+    fn marker_world(
+        &self,
+        model: ModelId,
+        name: &str,
+        anim: Option<trino_core::AnimRef>,
+        matrix: &Mat34,
+    ) -> Option<Mat34> {
+        let (tmdl, layout) = self.meshes.get(&model.0)?;
+        let mesh = Mesh::from_layout(tmdl, layout).with_markers(tmdl);
+        let m = mesh.marker(name)?;
+        match m.joint {
+            None => Some(matrix.mul(&m.local)),
+            Some(j) => self
+                .joint_world(model, j, anim, matrix)
+                .map(|w| w.mul(&m.local)),
+        }
+    }
+
+    fn joint_bounds(
+        &self,
+        model: ModelId,
+        joint: usize,
+    ) -> Option<(trino_core::Vec3, trino_core::Vec3)> {
+        let (tmdl, layout) = self.meshes.get(&model.0)?;
+        Mesh::from_layout(tmdl, layout)
+            .with_markers(tmdl)
+            .joint_bounds(joint)
     }
 
     fn set_local_lights(&mut self, lights: &[LocalLight]) {
@@ -9846,6 +9906,10 @@ impl Renderer for PcRenderer {
                 return;
             }
             if native {
+                if !self.memory.kept.read(model.0) {
+                    self.times.meshes_waiting += 1;
+                    return;
+                }
                 if let Err(r) = decided {
                     self.pc_gpu_off[r.index()] += 1;
                     self.draw_report
@@ -10087,6 +10151,10 @@ impl Renderer for PcRenderer {
                 self.frame_stats.tnl.pc_gpu_tris += (mesh.index_count / 3) as u32;
                 self.draw_report
                     .gpu(model.0, 1, (mesh.index_count / 3) as u32);
+                return;
+            }
+            if !self.memory.kept.read(model.0) {
+                self.times.meshes_waiting += 1;
                 return;
             }
             if let Err(r) = decided {
@@ -10828,6 +10896,7 @@ impl Renderer for PcRenderer {
         self.last_times = self.times;
         self.note_memory();
         self.free_idle_targets();
+        self.release_read_meshes();
     }
 
     fn draw_text(&mut self, font: FontId, pos: Vec2, text: &str, params: &TextParams) {

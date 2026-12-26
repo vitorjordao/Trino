@@ -4,8 +4,12 @@
 //! The defaults ([`MemoryPolicy::KEEP`]) are the PC's, as always. The Web's
 //! host runs [`MemoryPolicy::SAVE`].
 
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+use trino_core::{Mesh, ModelId};
 
 use super::{PcFrameTimes, PcRenderer, create_targets};
 
@@ -26,6 +30,13 @@ pub struct MemoryPolicy {
     /// first shows nothing. `None`: kept until they are asked for in another
     /// size.
     pub idle_frames: Option<u32>,
+    /// Let go of the vertices of a mesh the GPU T&L holds once nothing on the
+    /// CPU read them for so many of the renderer's frames (a mapped or planar
+    /// shadow, a draw the GPU path refuses, `inspect_model`). A late reader
+    /// goes without them (no shadow, no draw, `false`) until the host gives
+    /// them back ([`PcRenderer::take_wanted_meshes`]), and they stay from then
+    /// on. `None`: always kept.
+    pub release_meshes: Option<u32>,
 }
 
 /// When the GPU T&L gets a mesh's vertices.
@@ -44,11 +55,13 @@ impl MemoryPolicy {
         release_first: false,
         meshes: MeshUpload::AtLoad,
         idle_frames: None,
+        release_meshes: None,
     };
     pub const SAVE: MemoryPolicy = MemoryPolicy {
         release_first: true,
         meshes: MeshUpload::FirstDraw,
         idle_frames: Some(600),
+        release_meshes: None,
     };
 }
 
@@ -77,6 +90,8 @@ pub(super) struct Memory {
     pub policy: MemoryPolicy,
     /// The factor on the render scale a GPU without room asked for.
     pub fit: f32,
+    /// The factor on the shadow maps' sides.
+    pub maps: f32,
     /// The targets are gone or refused: make them again at any size.
     pub stale: bool,
     pub errors: Arc<Errors>,
@@ -86,6 +101,53 @@ pub(super) struct Memory {
     pub mesh_burst: (u32, u32, u32),
     /// The most ever held at the end of a frame.
     pub peak: VideoMemory,
+    pub kept: KeptMeshes,
+}
+
+/// Which meshes' vertices the CPU still holds, and who reads them
+/// ([`MemoryPolicy::release_meshes`]).
+#[derive(Default)]
+pub(super) struct KeptMeshes {
+    /// Read on the CPU at least once: never let go of.
+    read: RefCell<HashSet<u32>>,
+    /// The others the GPU holds.
+    up: HashMap<u32, Up>,
+    /// Without vertices; `true`: someone asked for them.
+    released: RefCell<HashMap<u32, bool>>,
+    /// What changed since [`PcRenderer::take_mesh_changes`].
+    changes: Vec<(ModelId, i64)>,
+}
+
+/// A mesh the GPU holds.
+#[derive(Default)]
+struct Up {
+    frames: u32,
+    /// The GPU was asked since it went up, and answered that it had room.
+    asked: bool,
+    sure: bool,
+}
+
+impl KeptMeshes {
+    /// Something on the CPU is about to read `id`'s vertices: whether they are
+    /// there. If not, they are asked for.
+    pub fn read(&self, id: u32) -> bool {
+        if let Some(wanted) = self.released.borrow_mut().get_mut(&id) {
+            *wanted = true;
+            return false;
+        }
+        self.read.borrow_mut().insert(id);
+        true
+    }
+
+    pub fn has_vertices(&self, id: u32) -> bool {
+        !self.released.borrow().contains_key(&id)
+    }
+
+    /// `id` has new content, or none.
+    pub fn forget(&mut self, id: u32) {
+        self.up.remove(&id);
+        self.released.get_mut().remove(&id);
+    }
 }
 
 impl Memory {
@@ -93,11 +155,13 @@ impl Memory {
         Memory {
             policy: MemoryPolicy::KEEP,
             fit: 1.0,
+            maps: 1.0,
             stale: false,
             errors: Arc::default(),
             mesh_budget: None,
             mesh_burst: (0, 0, 0),
             peak: VideoMemory::default(),
+            kept: KeptMeshes::default(),
         }
     }
 }
@@ -189,6 +253,11 @@ impl PcRenderer {
             targets += texture_bytes(&t.tex) + view_bytes(&t.depth_view);
         }
         targets += self.pass_bytes();
+        // The window's picture on WebGL2 is a texture of wgpu's (WebGPU's is
+        // the browser's own).
+        if let Some(s) = self.surface.as_ref().filter(|_| self.webgl2) {
+            targets += u64::from(s.config.width) * u64::from(s.config.height) * 4;
+        }
         let textures = self
             .sprites
             .iter()
@@ -249,15 +318,22 @@ impl PcRenderer {
         self.scene.is_some()
     }
 
-    /// Draw the 3D at `fit` × its render scale from the next
-    /// [`rebuild_targets`](Self::rebuild_targets) on: the GPU had no room for
-    /// more. [`render_scale`](Self::render_scale) stays the player's.
-    pub fn set_memory_fit(&mut self, fit: f32) {
-        self.memory.fit = fit.clamp(0.25, 1.0);
+    /// Draw the 3D at `scene` × its render scale from the next
+    /// [`rebuild_targets`](Self::rebuild_targets) on, and the shadow maps at
+    /// `maps` × their size: the GPU had no room for more.
+    /// [`render_scale`](Self::render_scale) and the quality stay the player's.
+    pub fn set_memory_fit(&mut self, scene: f32, maps: f32) {
+        self.memory.fit = scene.clamp(0.25, 1.0);
+        self.memory.maps = maps.clamp(0.125, 1.0);
         self.memory.stale = true;
     }
 
-    /// The factor [`set_memory_fit`](Self::set_memory_fit) gave.
+    /// The texels per side of a shadow map of `size`, with the memory there is.
+    pub(super) fn fit_map(&self, size: u32) -> u32 {
+        ((size as f32 * self.memory.maps) as u32).max(size.min(128))
+    }
+
+    /// The 3D's factor [`set_memory_fit`](Self::set_memory_fit) gave.
     pub fn memory_fit(&self) -> f32 {
         self.memory.fit
     }
@@ -300,6 +376,13 @@ impl PcRenderer {
         }
         self.release_passes();
         self.poll_gpu();
+    }
+
+    /// The frame's vertex and instance buffers are made again when a draw
+    /// next needs them.
+    fn forget_frame_buffers(&mut self) {
+        (self.instance_capacity, self.tri_capacity) = (0, 0);
+        self.tri2d_buf = None;
     }
 
     fn poll_gpu(&self) {
@@ -420,16 +503,105 @@ impl PcRenderer {
         self.memory.errors.refused.swap(false, Ordering::Relaxed)
     }
 
+    /// The host asks the GPU now whether it had room for what is there.
+    pub fn memory_asked(&mut self) {
+        self.memory
+            .kept
+            .up
+            .values_mut()
+            .for_each(|u| u.asked = true);
+    }
+
+    /// It had, for what was there at [`memory_asked`](Self::memory_asked).
     /// Everything refused was made again: errors are errors from here on.
     pub fn memory_is_fine(&mut self) {
         self.memory.errors.follow_on.store(false, Ordering::Relaxed);
+        let up = self.memory.kept.up.values_mut();
+        up.for_each(|u| u.sure |= u.asked);
     }
 
-    /// Any mesh may be the refused one: each goes up again when it is next
-    /// drawn.
+    /// `end_frame`'s share of [`MemoryPolicy::release_meshes`].
+    pub(super) fn release_read_meshes(&mut self) {
+        let (Some(frames), Some(gpu)) = (self.memory.policy.release_meshes, &self.gpu) else {
+            return;
+        };
+        let k = &mut self.memory.kept;
+        let read = k.read.get_mut();
+        for (&id, (tmdl, layout)) in &mut self.meshes {
+            let on_gpu = |s| gpu.has_mesh(super::gpu_tnl::mesh_key(id, s));
+            if read.contains(&id)
+                || !layout.has_vertices()
+                || tmdl.is_empty()
+                || !super::gpu_tnl::slots(layout).all(on_gpu)
+            {
+                k.up.remove(&id);
+                continue;
+            }
+            let up = k.up.entry(id).or_default();
+            up.frames = up.frames.saturating_add(1);
+            if up.frames <= frames || !up.sure {
+                continue;
+            }
+            k.up.remove(&id);
+            let before = tmdl.len();
+            let mut kept = Vec::new();
+            *layout = Mesh::from_layout(tmdl, layout)
+                .without_vertices(tmdl, &mut |part| kept.extend_from_slice(part));
+            kept.shrink_to_fit();
+            *tmdl = kept;
+            k.released.get_mut().insert(id, false);
+            k.changes
+                .push((ModelId(id), tmdl.len() as i64 - before as i64));
+        }
+    }
+
+    /// The meshes something on the CPU wanted to read after their vertices
+    /// were let go of: read their baked bytes again, and
+    /// [`refill_mesh`](Self::refill_mesh). Each is told whenever it was wanted
+    /// since the last call.
+    pub fn take_wanted_meshes(&mut self) -> Vec<ModelId> {
+        let released = self.memory.kept.released.get_mut();
+        let wanted = |(id, w): (&u32, &mut bool)| std::mem::take(w).then_some(ModelId(*id));
+        released.iter_mut().filter_map(wanted).collect()
+    }
+
+    /// The baked bytes of a mesh without vertices, the same it was uploaded
+    /// with. The GPU's stay. Any other mesh is left as it is.
+    pub fn refill_mesh(&mut self, id: ModelId, tmdl: Vec<u8>) {
+        if self.memory.kept.has_vertices(id.0) {
+            return;
+        }
+        let Ok(layout) = Mesh::from_tmdl(&tmdl).map(|m| m.layout(&tmdl)) else {
+            return;
+        };
+        let more = tmdl.len() as i64 - self.mesh_bytes(id) as i64;
+        self.meshes.insert(id.0, (tmdl, layout));
+        let k = &mut self.memory.kept;
+        k.forget(id.0);
+        k.read.get_mut().insert(id.0);
+        k.changes.push((id, more));
+    }
+
+    /// The bytes of every mesh's copy on the CPU.
+    pub fn mesh_copies(&self) -> usize {
+        self.meshes.values().map(|(b, _)| b.len()).sum()
+    }
+
+    /// How many bytes each mesh's copy on the CPU grew or shrank by since the
+    /// last call.
+    pub fn take_mesh_changes(&mut self) -> Vec<(ModelId, i64)> {
+        std::mem::take(&mut self.memory.kept.changes)
+    }
+
+    /// Any mesh or frame buffer may be the refused one: each goes up again
+    /// when it is next drawn.
     pub fn forget_gpu_meshes(&mut self) {
+        self.forget_frame_buffers();
+        self.memory.kept.up.clear();
         if let Some(g) = &mut self.gpu {
-            g.forget_meshes();
+            // (One without vertices went up long ago, and the GPU had room.)
+            let kept = &self.memory.kept;
+            g.forget_meshes(|id| !kept.has_vertices(id));
         }
     }
 

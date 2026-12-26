@@ -46,6 +46,50 @@ fn the_manifest_refuses_what_could_not_be_generated() {
         let e = load(dir.path()).expect_err(b);
         assert!(e.contains(want), "{b}: {e}");
     }
+    // Two tables, one Rust file: each export would replace the other's.
+    for (rust, fits) in [("shop.rs", false), ("/shop.rs", false), ("odds.rs", true)] {
+        let more = format!(
+            "\n[tuning.odds]\nfile = \"tuning/odds.tuning.ron\"\nrust = \"game/src/{rust}\"\n"
+        );
+        put(
+            dir.path(),
+            "assets/manifest.toml",
+            &format!("{ENTRY}{more}"),
+        );
+        match load(dir.path()) {
+            Ok(_) => assert!(fits, "{rust}"),
+            Err(e) => assert!(
+                !fits && e.contains("`tuning/odds` and `tuning/shop`"),
+                "{e}"
+            ),
+        }
+    }
+}
+
+/// An entry that names a file of the game's by mistake.
+#[test]
+fn an_export_never_replaces_code_it_did_not_write() {
+    let dir = project();
+    let m = load(dir.path()).unwrap();
+    let rust = dir.path().join("game/src/shop.rs");
+    for own in ["pub mod shop;\n", "\n// @generated from somewhere else\n"] {
+        std::fs::write(&rust, own).unwrap();
+        for e in [
+            stale(&m, dir.path()).map(|_| ()).expect_err(own),
+            export(&m, dir.path()).map(|_| ()).expect_err(own),
+        ] {
+            assert!(
+                e.contains("game/src/shop.rs: this file has code of its own"),
+                "{e}"
+            );
+        }
+        assert_eq!(std::fs::read_to_string(&rust).unwrap(), own);
+    }
+    // Not UTF-8 is not an export's either; an empty file is free.
+    std::fs::write(&rust, [0xff, 0xfe]).unwrap();
+    assert!(export(&m, dir.path()).is_err());
+    std::fs::write(&rust, "\n").unwrap();
+    assert_eq!(export(&m, dir.path()).unwrap().len(), 1);
 }
 
 #[test]

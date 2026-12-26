@@ -139,6 +139,33 @@ fn diff_prints_the_table_of_two_revisions() {
         assert!(!o.status.success(), "{bad}");
         assert!(text(&o.stderr).contains("not a revision"), "{bad}");
     }
+    // A revision with a table that doesn't read, or without its file: the
+    // others are compared, and the output says which one isn't.
+    let shown = "| `sword.price` | `12` | `10` |";
+    for broken in [Some("(version: 1"), None] {
+        let path = p.join("assets/shared/tuning/odds.tuning.ron");
+        match broken {
+            Some(t) => std::fs::write(&path, t).unwrap(),
+            None => std::fs::remove_file(&path).unwrap(),
+        }
+        put(&p, FILE, TABLE);
+        // On disk it is an error, to be fixed.
+        assert!(!tuning(&p, &["diff", "HEAD"]).status.success());
+        git(dir.path(), &["add", "."]);
+        git(dir.path(), &["commit", "-q", "-m", "broken"]);
+        let good = if broken.is_some() { "HEAD~1" } else { "HEAD~2" };
+        for (revs, line) in [
+            ([good, "HEAD"], shown),
+            (["HEAD", good], "| `sword.price` | `10` | `12` |"),
+        ] {
+            let o = tuning(&p, &["diff", revs[0], revs[1]]);
+            assert!(o.status.success(), "{}", text(&o.stderr));
+            let out = text(&o.stdout);
+            assert!(out.contains("### `tuning/odds` (not compared)"), "{out}");
+            assert!(out.contains("odds.tuning.ron"), "{out}");
+            assert!(out.contains(line), "{out}");
+        }
+    }
 }
 
 #[test]

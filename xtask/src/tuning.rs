@@ -129,7 +129,14 @@ fn read(project: &Path, rev: Option<&str>, file: &str) -> Result<Option<String>,
     git(project, &["show", &format!("{rev}:./{file}")]).map(Some)
 }
 
-fn tables(project: &Path, rev: Option<&str>) -> Result<BTreeMap<String, TuningDef>, String> {
+/// The tables at `rev`, or on disk. One of a revision that can't be read goes
+/// to `unread` with why, and the others are still compared; one on disk is an
+/// error, to be fixed.
+fn tables(
+    project: &Path,
+    rev: Option<&str>,
+    unread: &mut BTreeMap<String, String>,
+) -> Result<BTreeMap<String, TuningDef>, String> {
     let at = rev.map(|r| format!("{r}:")).unwrap_or_default();
     let file = "assets/manifest.toml";
     let Some(text) = read(project, rev, file)? else {
@@ -138,9 +145,18 @@ fn tables(project: &Path, rev: Option<&str>) -> Result<BTreeMap<String, TuningDe
     let mut out = BTreeMap::new();
     for (name, decl) in decls(&text).map_err(|e| format!("{at}{file}: {e}"))? {
         let path = decl.path();
-        let text = read(project, rev, &path)?.ok_or_else(|| format!("{at}{path}: no such file"))?;
-        let def = TuningDef::from_ron(&text).map_err(|p| report(&format!("{at}{path}"), &p))?;
-        out.insert(name, def);
+        let def = read(project, rev, &path)?
+            .ok_or_else(|| format!("{at}{path}: no such file"))
+            .and_then(|t| TuningDef::from_ron(&t).map_err(|p| report(&format!("{at}{path}"), &p)));
+        match def {
+            Ok(def) => {
+                out.insert(name, def);
+            }
+            Err(e) if rev.is_some() => {
+                unread.insert(name, e);
+            }
+            Err(e) => return Err(e),
+        }
     }
     Ok(out)
 }
@@ -160,15 +176,23 @@ fn compare(project: &Path, old: &str, new: Option<&str>) -> Result<(), String> {
         .map(|hash| hash.trim().to_string())
         .map_err(|_| format!("`{rev}` is not a revision of this repository"))
     };
-    let before = tables(project, Some(&commit(old)?))?;
+    let mut unread = BTreeMap::new();
+    let before = tables(project, Some(&commit(old)?), &mut unread)?;
     let after = match new {
-        Some(rev) => tables(project, Some(&commit(rev)?))?,
-        None => tables(project, None)?,
+        Some(rev) => tables(project, Some(&commit(rev)?), &mut unread)?,
+        None => tables(project, None, &mut unread)?,
     };
-    let names: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
+    let mut names: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
+    names.extend(unread.keys());
     let parts: Vec<String> = names
         .into_iter()
-        .filter_map(|n| diff(n, before.get(n), after.get(n)))
+        .filter_map(|n| match unread.get(n) {
+            // In the table's place: what is pasted in a PR says it, too.
+            Some(why) => Some(format!(
+                "### `tuning/{n}` (not compared)\n\n```\n{why}\n```\n"
+            )),
+            None => diff(n, before.get(n), after.get(n)),
+        })
         .collect();
     if parts.is_empty() {
         println!("No tuning value changed.");

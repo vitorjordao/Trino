@@ -34,6 +34,9 @@ use trino_core::tuning::{TTUN_FORMAT, TTUN_MAGIC, line};
 
 /// A tuning file's extension.
 pub const TUNING_EXT: &str = ".tuning.ron";
+
+/// How a Rust file an export wrote begins.
+pub const GENERATED: &str = "// @generated from";
 /// The longest `List`.
 pub const MAX_LIST: usize = 1024;
 const MAX_DEPTH: usize = 32;
@@ -245,7 +248,7 @@ impl TuningDef {
         let mut o = String::new();
         let _ = write!(
             o,
-            "// @generated from `{path}` by `cargo xtask tuning export`: edit that file, not this one.\n\n"
+            "{GENERATED} `{path}` by `cargo xtask tuning export`: edit that file, not this one.\n\n"
         );
         for t in &self.types {
             let _ = writeln!(o, "{DERIVE}pub struct {} {{", t.name);
@@ -437,6 +440,10 @@ fn field_name(s: &str) -> Result<(), String> {
     let word = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_';
     if !s.starts_with(|c: char| c.is_ascii_lowercase()) || !s.chars().all(word) {
         return Err("a name is lower_snake_case".into());
+    }
+    if s.contains("__") {
+        // rustc warns about it in the generated code.
+        return Err(format!("`{s}` has two `_` in a row"));
     }
     if KEYWORDS.contains(&s) {
         return Err(format!("`{s}` is a word of Rust's"));
@@ -1050,7 +1057,7 @@ fn hint(ty: &Type) -> &'static str {
     match ty {
         Type::Bool => " (true or false)",
         Type::I32 => " (a whole number of 32 bits)",
-        Type::F32 => " (a finite number)",
+        Type::F32 => " (a number an f32 can hold)",
         Type::Vec2 => " (x, y)",
         Type::Vec3 => " (x, y, z)",
         Type::Color => " (r, g, b) or (r, g, b, a), each 0 to 255",
@@ -1058,9 +1065,13 @@ fn hint(ty: &Type) -> &'static str {
     }
 }
 
-/// Finite as an f32 (`1e99` is not).
+/// Finite as an f32 (`1e99` is not), and 0 only where the file says 0 (`1e-60`
+/// doesn't).
 fn float(n: &str) -> Option<f32> {
-    n.parse::<f32>().ok().filter(|v| v.is_finite())
+    let digits = n.split(['e', 'E']).next().unwrap_or_default();
+    let zero = !digits.contains(|c: char| matches!(c, '1'..='9'));
+    let v = n.parse::<f32>().ok()?;
+    (v.is_finite() && (v != 0.0 || zero)).then_some(v)
 }
 
 fn numbers<T, const N: usize>(items: &[Node], one: impl Fn(&str) -> Option<T>) -> Option<[T; N]> {

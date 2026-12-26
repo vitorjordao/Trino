@@ -15,7 +15,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
-use trino_scene::tuning::{TUNING_EXT, TuningDef, check_table_name, report};
+use trino_scene::tuning::{GENERATED, TUNING_EXT, TuningDef, check_table_name, report};
 
 use crate::manifest::{Manifest, Platform};
 
@@ -121,6 +121,22 @@ pub struct Stale {
     pub code: String,
 }
 
+/// What an export left in `rust`: `None` when the file isn't there or is
+/// empty, an error when it holds something no export wrote.
+fn written(rust: &Path) -> Result<Option<String>, String> {
+    // A checkout on Windows may have given it `\r\n`.
+    match std::fs::read_to_string(rust).map(|t| t.replace('\r', "")) {
+        Ok(t) if t.trim().is_empty() => Ok(None),
+        Ok(t) if t.starts_with(GENERATED) => Ok(Some(t)),
+        Ok(_) => Err(format!(
+            "this file has code of its own (it doesn't start with `{GENERATED}`), and an export \
+             would replace it; give the table a file for it alone"
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 /// Check every table of the manifest; the ones whose Rust is out of date.
 /// An error has every problem of every file.
 pub fn stale(manifest: &Manifest, project: &Path) -> Result<Vec<Stale>, String> {
@@ -132,9 +148,14 @@ pub fn stale(manifest: &Manifest, project: &Path) -> Result<Vec<Stale>, String> 
         match code {
             Ok(code) => {
                 let rust = project.join(&decl.rust);
-                // A checkout on Windows may have given it `\r\n`.
-                let old = std::fs::read_to_string(&rust).map(|t| t.replace('\r', ""));
-                if old.ok().as_ref() != Some(&code) {
+                let old = match written(&rust) {
+                    Ok(old) => old,
+                    Err(e) => {
+                        errors.push(format!("`tuning/{name}`: {}: {e}", decl.rust));
+                        continue;
+                    }
+                };
+                if old.as_ref() != Some(&code) {
                     out.push(Stale {
                         name: name.clone(),
                         rust,

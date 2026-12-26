@@ -63,7 +63,9 @@ live = true                                    # default false
 
 `cargo xtask tuning export` writes the `struct`s and `Tuning::BAKED`, a `&'static` to the values; the
 game `include!`s the file and commits it. `cargo xtask build`, `run` and `watch` do it first, and fail
-there on a bad table with every problem as `file:line:column`.
+there on a bad table with every problem as `file:line:column`. An export only replaces a file an export
+wrote (or an empty one): an entry that names the game's own code is an error, and so are two tables with
+the same `rust`.
 
 A plain `cargo build` doesn't pass through xtask. The generated file ends in a `const` that reads the
 RON with `include_bytes!` and compares each line that says something with the hash it had at the export
@@ -113,6 +115,8 @@ else.
 |---|---|---|
 | `hero.speed` | `100.0` | `120.0` |
 ```
+
+A table a revision can't read is listed as "not compared", with why, and the others still are.
 
 ## Consequences
 

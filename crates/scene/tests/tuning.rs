@@ -105,8 +105,18 @@ fn every_problem_names_its_line() {
         ),
         (
             "speed: 2.5",
+            "speed: 1e-60",
+            "t.ron:21:20: `grunt.speed` is F32",
+        ),
+        (
+            "item: Text",
+            "it__em: Text",
+            "`it__em` has two `_` in a row",
+        ),
+        (
+            "speed: 2.5",
             "speed: \"2\"",
-            "is F32 (a finite number), not a text",
+            "is F32 (a number an f32 can hold), not a text",
         ),
         (
             "boss: false",
@@ -390,6 +400,7 @@ fn names_that_would_not_compile_are_refused() {
         "",
         "Boss",
         "boss-fight",
+        "boss__fight",
         "2boss",
         "type",
         "self",

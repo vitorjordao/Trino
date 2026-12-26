@@ -497,6 +497,13 @@ impl PostPass {
         all * texel(self.chain_format)
     }
 
+    /// Let go of the chain and the gather, which the next frame makes again.
+    pub fn release(&mut self) {
+        self.chain.clear();
+        self.chain_base = (0, 0);
+        self.speed = None;
+    }
+
     /// The speed blur's gather target for a `size` picture.
     fn ensure_speed(&mut self, device: &wgpu::Device, size: (u32, u32)) {
         let half = ((size.0 / 2).max(1), (size.1 / 2).max(1));

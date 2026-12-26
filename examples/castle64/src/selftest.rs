@@ -654,8 +654,10 @@ pub fn shader_precompile(
         }
     }
     let done = renderer.precompile_status();
-    if done.done != done.total || done.total != start.total {
-        return Err("shader precompile: the plan changed while it ran");
+    // (`total` may move: a request behind the page's own, or the second turn
+    // of this one, counts as one job until it starts.)
+    if done.done != done.total || (done.total == 0) != (start.total == 0) {
+        return Err("shader precompile: it ended with work left");
     }
     if done.total > 0 && done.threads == 0 {
         return Err("shader precompile: work without a worker");

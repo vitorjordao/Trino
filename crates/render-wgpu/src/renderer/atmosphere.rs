@@ -184,6 +184,11 @@ pub(super) struct AtmosWork {
 }
 
 impl AtmosPass {
+    /// Let go of the shafts' targets, which the next frame makes again.
+    pub(super) fn release(&mut self) {
+        self.targets = None;
+    }
+
     /// `color_format`: the scene color it blends over; `multisampled`: the
     /// depth it reads is the MSAA depth target (each pixel's first
     /// sample); `hdr`: the adapter renders half floats (the shafts' format).

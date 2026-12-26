@@ -358,9 +358,9 @@ pub(crate) struct Variant {
 }
 
 impl Variant {
-    const COUNT: usize = Terms::COUNT * 8;
+    pub(super) const COUNT: usize = Terms::COUNT * 8;
 
-    fn slot(self) -> usize {
+    pub(super) fn slot(self) -> usize {
         self.terms as usize * 8 + self.lamps as usize * 4 + self.hdr as usize * 2 + self.ms as usize
     }
 
@@ -670,6 +670,11 @@ impl LinearGpu {
         {
             std::mem::swap(slot, other);
         }
+    }
+
+    /// The pipelines at `slot` are built, and are a float scene's.
+    pub(super) fn built_over_float(&self, slot: usize) -> bool {
+        slot & 2 != 0 && self.pipes.get(slot).is_some_and(Option::is_some)
     }
 
     pub(super) fn has_lamp_pass(&self) -> bool {

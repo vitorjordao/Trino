@@ -53,14 +53,30 @@ capabilities decide (`packed_renders`).
 
 A pipeline is built for a format. The passes of the format not in use are kept aside, so going
 back and forth builds nothing twice; `PrecompileRequest::with_precision` says which to build ahead,
-one or the other, never both. The runners' own warm-up at the start builds the 64-bit ones: a game
-on 32 bits turns it off (`RunConfig::precompile`) and asks for its own while it loads.
+one or the other, never both. The hosts' own warm-up at the start builds the 64-bit ones. A game on
+32 bits says so in `WebConfig::precompile` on the Web, where it builds one pass a frame, and on the PC
+asks for its own while it loads:
+
+- **A request made while another runs waits behind it.** It used to finish the queue on the spot, in
+  one frame. What the frames need meanwhile they build or wait for one pass at a time, as before.
+- **A request that names a precision takes the other's passes off the queue.** `EVERYTHING` names 64
+  bits, `with_precision(Bits32)` 32; a plain `CURRENT` follows the frames and drops nothing. A pass
+  a worker already holds is finished and put aside.
+- `precompile_status` counts all of it: a request that waits is one job until its turn.
+
+What is put aside is pipelines. The bloom's chain, the occlusion's and the shafts' targets of the
+format frames left are let go at the change.
 
 ### 5. The occlusion multiplies in place
 
-Over a linear scene it read one color, encoded, multiplied, decoded and wrote the other. It now
-multiplies by `decode(0.7 · ao) / decode(0.7)` with the blender, as planar shadows do (ADR 0068): exact
-for an encoded 0.7, a step or two away elsewhere. One pass as before, but no second color for a game
+Over a linear scene it read one color, encoded, multiplied, decoded and wrote the other. The blender
+now does it: `add + keep · scene`, both worked out from the occlusion, a straight line in linear light
+through the exact encoded product at two values (0.02 and 0.54 where nothing hides the point, 0.08 and 0.74 where all does).
+**It is not the old picture: up to 4/255 away**, over every color up to white and every occlusion.
+White under a nearly closed occlusion is 3.9 too light, and 3 under a half; a dark color (0.2) under
+0.3 is 3.3 too dark, and black there 3.4 too light. Past white it grows: 9/255 at 1.3 times white,
+19 at twice, before the tonemap. One factor alone,
+as planar shadows have (ADR 0068), was up to 6.5/255 away for the same cost. One pass as before, but no second color for a game
 with neither mapped base shadow nor atmosphere, and no read of the scene. The shadow map's and the
 atmosphere's sums are not a product, and keep the second color.
 
@@ -72,8 +88,12 @@ holes, then by **octave of depth**, and by state inside an octave. Octaves, not 
 at 1/64 has as many. The depth is that of the bounding sphere's center, the nearest copy's for an
 instanced call. A sky or a sea at a high order is shaded where nothing covers it.
 
-The picture is the same, but for two surfaces at the very same depth in different octaves, where the
-farther center now wins. The price is draw calls: a mesh drawn in five octaves takes five.
+The picture is the same, but for two surfaces at the very same depth, where the last drawn shows. It
+used to be the same one always, by the state; now the farther center wins when the two centers are in
+different octaves. **So the winner can change as the camera walks**, when one center crosses 8, 16 or
+32 m and the other hasn't: a flicker, where there was none. The sort can't tell such a pair without
+comparing planes, triangle by triangle. The game can: `DrawFlags::DECAL` or `with_order(1)` on the one
+that should show holds at every distance. The price is draw calls: a mesh drawn in five octaves takes five.
 
 ### 7. A dynamic mesh's vertex goes up once
 

@@ -434,6 +434,44 @@ struct FloatPasses {
     linear: Vec<Option<linear::LinearPipes>>,
 }
 
+/// The passes over one float format ([`PcRenderer::passes_over`]).
+struct PassesOver<'a> {
+    sets: &'a [Option<Box<post::HdrSet>>; 2],
+    post: &'a Option<post::PostPass>,
+    r: &'a PcRenderer,
+    /// Where they are when frames draw in the other.
+    parked: Option<&'a FloatPasses>,
+}
+
+impl PassesOver<'_> {
+    fn has_mesh(&self, ms: bool) -> bool {
+        self.parked.map_or_else(
+            || self.r.gpu.as_ref().is_some_and(|g| g.has_hdr(ms)),
+            |p| p.mesh[ms as usize].is_some(),
+        )
+    }
+
+    fn has_atmos(&self, ms: bool) -> bool {
+        self.parked
+            .map_or(&self.r.atmos_passes[atmos_slot(true, ms)], |p| {
+                &p.atmos[ms as usize]
+            })
+            .is_some()
+    }
+
+    /// The linear tier's at `slot` ([`linear::Variant::slot`]), over the
+    /// float scene.
+    fn has_linear(&self, slot: usize) -> bool {
+        self.parked.map_or_else(
+            || {
+                let gpu = self.r.linear_gpu.as_ref();
+                gpu.is_some_and(|g| g.built_over_float(slot))
+            },
+            |p| p.linear.get(slot).is_some_and(Option::is_some),
+        )
+    }
+}
+
 /// Whether a device of an adapter draws and blends in
 /// [`post::PACKED_FORMAT`]: by what the format can do there, and by the
 /// WebGPU feature that allows it, which the GL backend doesn't list.
@@ -864,8 +902,10 @@ pub struct PcRenderer {
     /// (`PostSettings::precision`), and the other one's, once built.
     float: wgpu::TextureFormat,
     parked: FloatPasses,
-    /// The format the running warm-up builds for.
+    /// The format the running warm-up builds for, and the requests behind
+    /// it.
     warm_float: wgpu::TextureFormat,
+    warm_waiting: std::collections::VecDeque<precompile::Asked>,
     /// What is drawn once per pixel over a scene without alpha.
     layer: Option<once::LayerTarget>,
     /// Stereoscopic 3D (issue #63, the 3DS profile): this frame's
@@ -2471,9 +2511,18 @@ impl PcRenderer {
         Self::init(instance, None, profile, options).await
     }
 
+    /// What a host that shares its device ([`with_device`](Self::with_device))
+    /// asks of `adapter` beyond its own needs, as far as it goes.
+    pub fn shared_features(adapter: &wgpu::Adapter) -> wgpu::Features {
+        adapter.features() & wgpu::Features::RG11B10UFLOAT_RENDERABLE
+    }
+
     /// Offscreen renderer on an existing device — the editor viewport path:
     /// sharing eframe's device lets the offscreen texture be registered
     /// directly as an egui texture (render-to-texture, zero copies).
+    ///
+    /// Of what the host may leave out, `PostSettings::precision` at `Bits32`
+    /// needs [`shared_features`](Self::shared_features) in its device.
     pub fn with_device(device: wgpu::Device, queue: wgpu::Queue, profile: SimProfile) -> Self {
         let limits = BackendLimits {
             no_packed_targets: !(device.features())
@@ -3298,6 +3347,7 @@ impl PcRenderer {
             float: post::HDR_FORMAT,
             parked: FloatPasses::default(),
             warm_float: post::HDR_FORMAT,
+            warm_waiting: Default::default(),
             layer: None,
             stereo: stereo::Stereo::new(),
             stereo_start: Box::new(TopState {
@@ -3664,42 +3714,118 @@ impl PcRenderer {
     /// first time a frame needs them (issue #101, ADR 0031). `Background`
     /// runs them on [`precompile_threads`](Self::precompile_threads)
     /// workers (one per frame on the Web) while frames keep presenting;
-    /// `Blocking` returns when they are built. A new request first finishes
-    /// the last one. Never run by the constructors: eager pipelines in every
+    /// `Blocking` returns when they are built. A request made while another
+    /// runs waits behind it, and no frame builds the rest at once for it.
+    /// One that names the scene's precision (`EVERYTHING`, or
+    /// `with_precision` of 32 bits) takes the other precision's passes off
+    /// the queue. Never run by the constructors: eager pipelines in every
     /// renderer made parallel headless tests crash on RADV (#94).
     pub fn precompile(
         &mut self,
         request: &trino_core::PrecompileRequest,
     ) -> trino_core::PrecompileStatus {
-        for b in self.warm.finish() {
-            self.warm_install(b);
-        }
-        // The post stack's passes for one precision: the one asked for, or
-        // the one the frames draw with.
-        let packed = request.precision == trino_core::ScenePrecision::Bits32
-            || (!request.all_settings && self.float == post::PACKED_FORMAT);
-        self.set_float(self.float_for(packed));
-        self.warm_float = self.float;
-        let jobs = self.precompile_plan(request);
-        if jobs.is_empty() {
-            // Nothing left: this request's status says so (0 jobs).
+        if self.warm.is_idle() && self.warm_waiting.is_empty() {
             self.warm = precompile::Warmup::default();
-        } else {
-            let inputs = self.precompile_inputs(request);
-            self.warm.start(jobs, inputs, self.precompile_threads);
-            self.cache_unsaved = true;
-            if request.mode == trino_core::PrecompileMode::Blocking {
+        }
+        // The post stack's passes are for one precision: the one named last.
+        let packed = request.precision == trino_core::ScenePrecision::Bits32;
+        let float = (request.all_settings || packed).then(|| self.float_for(packed));
+        if let Some(f) = float {
+            self.warm.abandon(f);
+            for w in &mut self.warm_waiting {
+                w.float = w.float.map(|_| f);
+            }
+        }
+        let asked = precompile::Asked {
+            request: *request,
+            float,
+            again: false,
+        };
+        if !self.warm_waiting.contains(&asked) {
+            self.warm_waiting.push_back(asked);
+        }
+        self.warm_next();
+        if request.mode == trino_core::PrecompileMode::Blocking {
+            while !self.warm.is_idle() {
                 for b in self.warm.finish() {
                     self.warm_install(b);
                 }
+                self.warm_next();
             }
         }
-        self.warm.status()
+        self.precompile_status()
     }
 
-    /// Progress of the last [`precompile`](Self::precompile).
+    /// Start the first waiting request with something left to build, once
+    /// the one before it is over.
+    fn warm_next(&mut self) {
+        while self.warm.is_idle()
+            && let Some(asked) = self.warm_waiting.pop_front()
+        {
+            let float = asked.float.unwrap_or(self.float);
+            let jobs = self.precompile_plan(&asked.request, float);
+            if jobs.is_empty() {
+                continue;
+            }
+            if jobs.contains(&precompile::JobKind::GpuTnl) && !asked.again {
+                // (Its twins over the float scene are built from it.)
+                self.warm_waiting.push_front(precompile::Asked {
+                    again: true,
+                    ..asked
+                });
+            }
+            let inputs = self.precompile_inputs(&asked.request, float);
+            self.warm_float = float;
+            self.warm.start(jobs, inputs, self.precompile_threads);
+            self.cache_unsaved = true;
+        }
+    }
+
+    /// Progress of [`precompile`](Self::precompile): of every request since
+    /// it was last done. One that waits its turn counts as a single job.
     pub fn precompile_status(&self) -> trino_core::PrecompileStatus {
-        self.warm.status()
+        let mut status = self.warm.status();
+        status.total += self.warm_waiting.len() as u32;
+        status
+    }
+
+    /// **Test hook:** the kinds of pass built for the post stack's scene at
+    /// `precision` ("scene", "scene ms", "mesh", "mesh ms", "post",
+    /// "atmosphere", "atmosphere ms", "linear").
+    #[doc(hidden)]
+    pub fn float_passes(&self, precision: trino_core::ScenePrecision) -> Vec<&'static str> {
+        let packed = precision == trino_core::ScenePrecision::Bits32;
+        let p = self.passes_over(self.float_for(packed));
+        let mut out = Vec::new();
+        for (built, name) in [
+            (p.sets[0].is_some(), "scene"),
+            (p.sets[1].is_some(), "scene ms"),
+            (p.has_mesh(false), "mesh"),
+            (p.has_mesh(true), "mesh ms"),
+            (p.post.is_some(), "post"),
+            (p.has_atmos(false), "atmosphere"),
+            (p.has_atmos(true), "atmosphere ms"),
+            (
+                (0..linear::Variant::COUNT).any(|i| p.has_linear(i)),
+                "linear",
+            ),
+        ] {
+            if built {
+                out.push(name);
+            }
+        }
+        out
+    }
+
+    /// The passes built for `float`, in use or put aside.
+    fn passes_over(&self, float: wgpu::TextureFormat) -> PassesOver<'_> {
+        let parked = (float != self.float).then_some(&self.parked);
+        PassesOver {
+            sets: parked.map_or(&self.hdr_sets, |p| &p.sets),
+            post: parked.map_or(&self.post_pass, |p| &p.post),
+            r: self,
+            parked,
+        }
     }
 
     /// **Test hook:** the next [`precompile`](Self::precompile)'s workers
@@ -3768,8 +3894,13 @@ impl PcRenderer {
     /// What a request builds: every lazily built pass the profile can
     /// reach (`all`), or those the current settings draw with, minus the
     /// ones already built.
-    fn precompile_plan(&self, request: &trino_core::PrecompileRequest) -> Vec<precompile::JobKind> {
+    fn precompile_plan(
+        &self,
+        request: &trino_core::PrecompileRequest,
+        float: wgpu::TextureFormat,
+    ) -> Vec<precompile::JobKind> {
         use precompile::JobKind as J;
+        let over = self.passes_over(float);
         let all = request.all_settings;
         let mut jobs = Vec::new();
         let native = self.profile.is_native();
@@ -3831,23 +3962,21 @@ impl PcRenderer {
         // else what a frame already drew with.
         let full = self.caps.post_tier == trino_core::PostTier::Full;
         if full && (all || self.post_used || self.post_view != PostView::Game) {
-            if self.post_pass.is_none() {
+            if over.post.is_none() {
                 jobs.push(J::Post);
             }
             if self.hdr_ok {
-                if self.hdr_sets[0].is_none() {
+                if over.sets[0].is_none() {
                     jobs.push(J::Hdr(false));
                 }
-                if want_ms && self.hdr_sets[1].is_none() {
+                if want_ms && over.sets[1].is_none() {
                     jobs.push(J::Hdr(true));
                 }
-                if let Some(g) = &self.gpu
-                    && self.gpu_tnl_active()
-                {
-                    if !g.has_hdr(false) {
+                if self.gpu.is_some() && self.gpu_tnl_active() {
+                    if !over.has_mesh(false) {
                         jobs.push(J::HdrGpu(false));
                     }
-                    if want_ms && !g.has_hdr(true) {
+                    if want_ms && !over.has_mesh(true) {
                         jobs.push(J::HdrGpu(true));
                     }
                 }
@@ -3862,7 +3991,12 @@ impl PcRenderer {
                 if (ms && !want_ms) || (hdr && !hdr_wanted) {
                     continue;
                 }
-                if self.atmos_passes[atmos_slot(hdr, ms)].is_none() {
+                let built = if hdr {
+                    over.has_atmos(ms)
+                } else {
+                    self.atmos_passes[atmos_slot(false, ms)].is_some()
+                };
+                if !built {
                     jobs.push(J::Atmosphere(hdr, ms));
                 }
             }
@@ -3930,7 +4064,12 @@ impl PcRenderer {
                 if (lamps && !marks) || (hdr && !post) || (ms && !want_ms) {
                     continue;
                 }
-                if gpu.is_none_or(|g| g.pipes(v).is_none()) {
+                let built = if hdr {
+                    over.has_linear(v.slot())
+                } else {
+                    gpu.is_some_and(|g| g.pipes(v).is_some())
+                };
+                if !built {
                     jobs.push(J::Linear(v));
                 }
             }
@@ -3941,7 +4080,11 @@ impl PcRenderer {
         jobs
     }
 
-    fn precompile_inputs(&mut self, request: &trino_core::PrecompileRequest) -> precompile::Inputs {
+    fn precompile_inputs(
+        &mut self,
+        request: &trino_core::PrecompileRequest,
+        float: wgpu::TextureFormat,
+    ) -> precompile::Inputs {
         let all = request.all_settings;
         let want_ms = self.profile.is_native() && !self.webgl2 && (all || self.msaa > 1);
         // The color-vision pass's layout must be the one its bind groups
@@ -3978,18 +4121,35 @@ impl PcRenderer {
             water_groups: self.water.groups.clone(),
             water_bgl: self.water.bgl.clone(),
             hdr: self.hdr_ok,
-            float: self.float,
+            float,
         }
     }
 
     /// Put a built pass where the lazy code looks for it (an existing one
     /// stays: the frame built it first).
     fn warm_install(&mut self, built: precompile::Built) {
-        // (Frames may have moved to the other precision since the request.)
-        let float = self.float;
-        self.set_float(self.warm_float);
-        self.install_built(built);
-        self.set_float(float);
+        use precompile::Built as B;
+        // Built for the format frames don't draw in: beside its others.
+        let aside = (self.warm_float != self.float).then_some(&mut self.parked);
+        match (built, aside) {
+            (B::Atmosphere(true, ms, p), Some(aside)) => {
+                aside.atmos[ms as usize].get_or_insert(*p);
+            }
+            (B::Hdr(ms, set), Some(aside)) => {
+                aside.sets[ms as usize].get_or_insert(set);
+            }
+            (B::HdrGpu(ms, p), Some(aside)) => {
+                aside.mesh[ms as usize].get_or_insert(p);
+            }
+            (B::Post(p), Some(aside)) => {
+                aside.post.get_or_insert(*p);
+            }
+            (B::Linear(v, p), Some(aside)) if v.hdr => {
+                (aside.linear).resize_with(linear::Variant::COUNT, || None);
+                aside.linear[v.slot()].get_or_insert(*p);
+            }
+            (built, _) => self.install_built(built),
+        }
     }
 
     fn install_built(&mut self, built: precompile::Built) {
@@ -4086,7 +4246,8 @@ impl PcRenderer {
     /// The render thread is about to build `kind` lazily: take it from the
     /// warm-up (wait for it when a worker is on it).
     fn warm_wait(&mut self, kind: precompile::JobKind) {
-        if self.warm.is_idle() {
+        // (A pass for the other precision is no help to it.)
+        if self.warm.is_idle() || (kind.over_float() && self.warm_float != self.float) {
             return;
         }
         for b in self.warm.wait_for(kind) {
@@ -4103,6 +4264,7 @@ impl PcRenderer {
                 self.warm_install(b);
             }
         }
+        self.warm_next();
         // Once per warm-up, however it ended (a frame may have taken its
         // last job): what it compiled starts the next launch warm.
         if self.warm.is_idle() && self.cache_unsaved {
@@ -4356,7 +4518,9 @@ impl PcRenderer {
             second: (self.scene.as_ref().filter(|s| s.spare.is_some()))
                 .map_or(0, |s| s.color_bytes()),
             msaa,
-            chain: self.post_pass.as_ref().map_or(0, post::PostPass::bytes),
+            chain: ([&self.post_pass, &self.parked.post].into_iter().flatten())
+                .map(post::PostPass::bytes)
+                .sum(),
             copies: self.blend_gpu.as_ref().map_or(0, |g| g.bytes()),
             layer: self.layer.as_ref().map_or(0, once::LayerTarget::bytes),
         }
@@ -4395,10 +4559,17 @@ impl PcRenderer {
         if let Some(g) = &mut self.linear_gpu {
             g.swap_hdr(&mut p.linear);
         }
-        // (Their groups hold the depth of when they last drew.)
-        for set in self.hdr_sets.iter_mut().flatten() {
+        // What is put aside is pipelines: their targets go (and the groups
+        // that hold the depth of when they last drew).
+        for set in p.sets.iter_mut().flatten() {
             set.ao.invalidate();
             set.map.invalidate();
+        }
+        if let Some(post) = &mut p.post {
+            post.release();
+        }
+        for pass in p.atmos.iter_mut().flatten() {
+            pass.release();
         }
     }
 

@@ -19,9 +19,9 @@ use common::headless;
 use trino_core::lit::{LinearBlend, LinearLight};
 use trino_core::trace::{TracePlatform, track};
 use trino_core::{
-    AmbientOcclusion, Atmosphere, Bloom, Camera3, Color, DynVertex, DynamicMesh, Light, Mat34,
-    Material, ModelId, ModelParams, PostSettings, QualitySettings, Renderer, ScenePrecision,
-    Shading, ShadowCast, ShadowSettings, SpriteId, Tonemap, Vec2, Vec3,
+    AmbientOcclusion, Atmosphere, Bloom, Camera3, Color, DrawFlags, DynVertex, DynamicMesh,
+    Instance, Light, Mat34, Material, ModelId, ModelParams, PostSettings, QualitySettings,
+    Renderer, ScenePrecision, Shading, ShadowCast, ShadowSettings, SpriteId, Tonemap, Vec2, Vec3,
 };
 use trino_platform_pc::trace_host::TraceHost;
 use trino_platform_pc::{PcRenderer, SimProfile};
@@ -190,6 +190,154 @@ fn the_order_of_opaque_draws_changes_no_pixel() {
         assert!(distinct.len() > 50, "it shows the street");
         // Six kinds of state before; no more than that in each octave.
         assert!(calls[0] < calls[1] && calls[1] <= 40, "{calls:?}");
+    }
+}
+
+/// Two sheets one unit apart, facing the camera: what shows is the near one,
+/// its center lies `s / 2` behind it.
+fn slab(c: Color) -> Vec<u8> {
+    let (mut v, mut i) = (Vec::new(), Vec::new());
+    for z in [0.5, -0.5] {
+        let (points, indices) = sheet(1, false, 0.0, c);
+        let first = v.len() as u16;
+        v.extend(points.into_iter().map(|p| DynVertex {
+            position: Vec3::new(p.position.x, p.position.y, z),
+            ..p
+        }));
+        i.extend(indices.into_iter().map(|k| k + first));
+    }
+    blob(&(v, i))
+}
+
+const RED: ModelId = ModelId(0x3121);
+const BLUE: ModelId = ModelId(0x3122);
+
+/// The color in the middle of a picture of `draws` over black, from the
+/// origin toward +Z.
+fn middle(r: &mut PcRenderer, draws: impl FnOnce(&mut PcRenderer)) -> &'static str {
+    r.begin_frame(Color::BLACK);
+    r.set_camera(&Camera3 {
+        eye: Vec3::ZERO,
+        target: Vec3::new(0.0, 0.0, 1.0),
+        ..Camera3::DEFAULT
+    });
+    draws(r);
+    r.end_frame();
+    let (shot, w) = (r.read_offscreen(), 160);
+    let mut row = shot.as_chunks::<4>().0[45 * w + 60..45 * w + 100].iter();
+    let first = *row.next().unwrap();
+    assert!(
+        row.all(|p| *p == first),
+        "one surface over the whole middle"
+    );
+    match first {
+        [200.., 0, 0, _] => "red",
+        [0, 0, 200.., _] => "blue",
+        p => panic!("{p:?}"),
+    }
+}
+
+const PLAIN: ModelParams = ModelParams {
+    shading: Shading::Unlit,
+    ..ModelParams::DEFAULT
+};
+/// The state sorts it behind a [`PLAIN`] one.
+const LATE: ModelParams = ModelParams {
+    double_sided: true,
+    ..PLAIN
+};
+
+/// A slab of depth `deep` with its front at `z`.
+fn front(z: f32, deep: f32) -> Mat34 {
+    Mat34::from_rotation_scale_translation(
+        Vec3::ZERO,
+        Vec3::new(20.0, 20.0, deep),
+        Vec3::new(0.0, 0.0, z + deep / 2.0),
+    )
+}
+
+fn slabs() -> Option<PcRenderer> {
+    let mut r = renderer((160, 90), 1)?;
+    r.upload_mesh(RED, slab(Color::rgb(255, 0, 0)));
+    r.upload_mesh(BLUE, slab(Color::rgb(0, 0, 255)));
+    Some(r)
+}
+
+/// Which of two surfaces at the very same depth shows is no one's promise:
+/// the later drawn does, and the band of a center changes as the camera
+/// walks (the ADR 0090 §6 and the changelog say so; this holds them to it).
+/// What a game can say, `DECAL` or an order, holds at every distance.
+#[test]
+fn surfaces_at_one_depth_need_a_decal_or_an_order() {
+    let _g = gpu();
+    let Some(mut r) = slabs() else { return };
+    // The front they share, at 9 and at 7 m: the red one's center is half a
+    // meter behind it and the blue one's three, on the two sides of 8 m.
+    let mut pair = |red: ModelParams, z: f32, bands: bool| {
+        r.set_opaque_bands(bands);
+        let seen = middle(&mut r, |r| {
+            r.draw_model_matrix(RED, &front(z, 1.0), Material::VertexLit, &red);
+            r.draw_model_matrix(BLUE, &front(z, 6.0), Material::VertexLit, &PLAIN);
+        });
+        assert_eq!(r.stats().tnl.pc_gpu_draws, 2);
+        seen
+    };
+    assert_eq!([9.0, 7.0].map(|z| pair(LATE, z, false)), ["red", "red"]);
+    assert_eq!([9.0, 7.0].map(|z| pair(LATE, z, true)), ["red", "blue"]);
+    let decal = ModelParams {
+        flags: DrawFlags::DECAL,
+        ..LATE
+    };
+    for red in [decal, LATE.with_order(1), PLAIN.with_order(1)] {
+        for z in [33.0, 31.0, 17.0, 15.0, 9.0, 7.0, 3.0] {
+            assert_eq!(pair(red, z, true), "red", "{z}, {:?}", red.flags);
+        }
+    }
+}
+
+/// Near before far, and not the other way, told by which of two surfaces at
+/// one depth was drawn last; an instanced call goes by its nearest copy.
+#[test]
+fn opaque_draws_go_from_near_to_far() {
+    let _g = gpu();
+    let Some(mut r) = slabs() else { return };
+    // The deeper slab has the farther center, whichever it is and whichever
+    // is asked for first.
+    for (near, far, want) in [(RED, BLUE, "blue"), (BLUE, RED, "red")] {
+        for swap in [false, true] {
+            let mut draws = [(near, 1.0), (far, 6.0)];
+            if swap {
+                draws.reverse();
+            }
+            let seen = middle(&mut r, |r| {
+                for (model, deep) in draws {
+                    r.draw_model_matrix(model, &front(7.0, deep), Material::VertexLit, &PLAIN);
+                }
+            });
+            assert_eq!(seen, want, "{want} is farther, swapped {swap}");
+        }
+    }
+    // Red copies: one at 40 m, where the blue one is, and one near, out of
+    // the middle. By the far copy the state would draw the red ones last.
+    let aside = Mat34::from_rotation_scale_translation(
+        Vec3::ZERO,
+        Vec3::new(0.5, 0.5, 0.5),
+        Vec3::new(2.0, 0.0, 3.0),
+    );
+    let near = Instance::new(aside);
+    let far = Instance::new(front(40.0, 1.0));
+    for (copies, want) in [
+        (vec![far], "red"),
+        (vec![far, near], "blue"),
+        (vec![near, far], "blue"),
+    ] {
+        let n = copies.len();
+        let seen = middle(&mut r, |r| {
+            r.draw_model_instances(RED, &copies, &LATE);
+            r.draw_model_matrix(BLUE, &front(40.0, 1.0), Material::VertexLit, &PLAIN);
+        });
+        assert_eq!(seen, want, "{n} copies");
+        assert_eq!(r.frame_times().draw_calls, 2, "{n} copies in one call");
     }
 }
 

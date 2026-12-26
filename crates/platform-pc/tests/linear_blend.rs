@@ -1797,53 +1797,63 @@ fn the_occlusion_mask_is_the_same_picture() {
 }
 
 /// Over a linear scene the occlusion multiplies the light where it lies: no
-/// second scene color is made, and each pixel is its light by the factor
-/// that takes an encoded 0.7 to 0.7 of the mask, worked out here from the
-/// mask's grey.
+/// second scene color is made, and each pixel is near the *encoded* product
+/// of its color and the mask's grey, from dark colors to white and at the
+/// strongest intensity.
 #[test]
 fn the_occlusion_darkens_a_linear_scene_in_place() {
-    use trino_core::post::{decode, encode};
     let _g = gpu();
     let Some(mut f) = fixture("in-place") else {
         return;
     };
-    let draw = |ao: bool| {
+    let strong = AmbientOcclusion {
+        intensity: 2.0,
+        ..AmbientOcclusion::DEFAULT
+    };
+    let draw = |grey: u8, ao: bool| {
         move |r: &mut PcRenderer| {
             r.set_post(Some(&PostSettings::DEFAULT));
-            r.set_ambient_occlusion(ao.then_some(&AmbientOcclusion::DEFAULT));
-            corner(r);
+            r.set_ambient_occlusion(ao.then_some(&strong));
+            corner_in(r, Color::rgb(grey, grey, grey));
         }
     };
     for msaa in [false, true] {
         set_way(&mut f.r, Way { msaa, ..PLAIN });
-        let bare = frame(&mut f, Some(SCENE), draw(false));
-        let got = frame(&mut f, Some(SCENE), draw(true));
-        assert_eq!(f.r.scene_memory().second, 0, "msaa {msaa}: no second color");
         f.r.set_ao_view(AoView::Mask);
-        let mask = frame(&mut f, Some(SCENE), draw(true));
-        assert_eq!(
-            f.r.scene_memory().second,
-            0,
-            "msaa {msaa}: nor for the mask"
-        );
+        let mask = frame(&mut f, Some(SCENE), draw(255, true));
+        assert_eq!(f.r.scene_memory().second, 0, "msaa {msaa}: the mask");
         f.r.set_ao_view(AoView::Game);
-        let v = |b: u8| b as f32 / 255.0;
-        let (mut dark, mut worst) = (0, 0);
-        for ((bare, got), ao) in bare.iter().zip(&got).zip(&mask) {
-            let share = decode(0.7 * v(*ao)) / decode(0.7);
-            let want = encode(decode(v(*bare)) * share) * 255.0;
-            worst = worst.max((want.round() as u8).abs_diff(*got));
-            dark += (*bare > got.saturating_add(8)) as u32;
+        let darkest = mask.as_chunks::<4>().0.iter().map(|p| p[0]).min();
+        assert!(darkest < Some(60), "a strong occlusion: {darkest:?}");
+        let mut brightest = 0;
+        for grey in [0, 12, 26, 51, 90, 128, 200, 255] {
+            let bare = frame(&mut f, Some(SCENE), draw(grey, false));
+            let got = frame(&mut f, Some(SCENE), draw(grey, true));
+            assert_eq!(f.r.scene_memory().second, 0, "msaa {msaa}: no second color");
+            let (mut dark, mut worst) = (0, 0.0f32);
+            for ((bare, got), ao) in bare.iter().zip(&got).zip(&mask) {
+                let want = *bare as f32 * (*ao as f32 / 255.0);
+                worst = worst.max((want - *got as f32).abs());
+                dark += (*bare > got.saturating_add(4)) as u32;
+                brightest = brightest.max(*bare);
+            }
+            println!("msaa {msaa}, {grey}: {dark} darkened, worst {worst}");
+            assert!(grey < 20 || dark > 1000, "{grey}: it shows ({dark})");
+            // (4 of the sum's, and the rounding of the two pictures.)
+            assert!(worst <= 5.0, "msaa {msaa}, {grey}: {worst}");
         }
-        println!("msaa {msaa}: {dark} darkened, worst {worst}");
-        assert!(dark > 1000, "msaa {msaa}: it shows ({dark})");
-        // (The mask's own rounding moves a light color by one more.)
-        assert!(worst <= 2, "msaa {msaa}: {worst}");
+        assert!(brightest > 200, "up to a bright color: {brightest}");
     }
 }
 
 /// A block standing on a floor: a corner for the occlusion.
 fn corner(r: &mut PcRenderer) {
+    corner_in(r, UNLIT.tint);
+}
+
+/// [`corner`] in one tint.
+fn corner_in(r: &mut PcRenderer, tint: Color) {
+    let look = ModelParams { tint, ..UNLIT };
     r.set_camera(&Camera3 {
         eye: Vec3::new(0.0, 2.2, -5.0),
         target: Vec3::new(0.0, 0.6, 0.0),
@@ -1854,13 +1864,13 @@ fn corner(r: &mut PcRenderer) {
         Vec3::new(8.0, 8.0, 8.0),
         Vec3::ZERO,
     );
-    r.draw_model_matrix(BLOCK, &flat, Material::VertexLit, &UNLIT);
+    r.draw_model_matrix(BLOCK, &flat, Material::VertexLit, &look);
     let wall = Mat34::from_rotation_scale_translation(
         Vec3::ZERO,
         Vec3::new(4.0, 2.0, 1.0),
         Vec3::new(0.0, 1.0, 1.0),
     );
-    r.draw_model_matrix(BLOCK, &wall, Material::VertexLit, &UNLIT);
+    r.draw_model_matrix(BLOCK, &wall, Material::VertexLit, &look);
 }
 
 /// An adapter without float targets (some WebGL2 browsers) keeps the post

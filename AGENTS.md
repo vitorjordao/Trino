@@ -942,7 +942,10 @@ since #122.
     precision's passes (`with_precision`); the other's are parked (`set_float`).
   - **No alpha at 32 bits:** a draw that marks the scene's alpha (planar shadows, translucent outlined
     text) goes through a layer (`renderer/once.rs`). A new one that does joins it.
-  - The occlusion multiplies a linear scene in place (`ao::linear_wgsl`); opaque GPU draws go near to
+  - A `precompile` made while one runs waits behind it (`warm_waiting`), and one that names a precision
+    drops the other's queued passes; `WebConfig::precompile` is the page's own. What `set_float` parks is
+    pipelines only: a pass with targets releases them there.
+  - The occlusion darkens a linear scene in place, up to 4/255 off (`ao::linear_wgsl`); opaque GPU draws go near to
     far by octave of depth (`gpu_tnl::band`, `with_order` first); a dynamic mesh's vertex goes up once
     (`shares_vertices`; not for flat shading or decals, which read `MeshVertex::face`).
   - Tests: `crates/platform-pc/tests/{scene_bits,linear_frame}.rs`; the measurement by zone is

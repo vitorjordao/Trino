@@ -69,16 +69,21 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   give a pad's state only, so there it is still lost). Longer clicks read as before.
 - **A shadow caster with vertices and no triangle no longer panics** under a lamp marked with
   `set_light_shadows` (PC and Web): it casts nothing.
-- **The occlusion over a linear scene moves by a step or two of 255** (PC and Web, `LinearBlend::scene`
-  with a post stack, [ADR 0090](docs/adr/0090-cost-of-a-linear-frame.md) §5): it multiplies the light
-  where it lies. Every other frame keeps its bytes.
+- **The occlusion over a linear scene moves by up to 4/255** (PC and Web, `LinearBlend::scene`
+  with a post stack, [ADR 0090](docs/adr/0090-cost-of-a-linear-frame.md) §5): most on dark colors under
+  a strong occlusion. It darkens the light where it lies. Every other frame keeps its bytes.
 - **The opaque draws of a batch go from near to far** (PC and Web, ADR 0090 §6): the picture is the
-  same and less of it is shaded twice. A frame may take a few more draw calls. Two opaque
-  surfaces at exactly the same depth may swap which one shows: give one `DrawFlags::DECAL`.
+  same and less of it is shaded twice. A frame may take a few more draw calls. Of two opaque
+  surfaces at exactly the same depth, which one shows may now change as the camera walks (a flicker):
+  give the one that should show `DrawFlags::DECAL` or `with_order(1)`.
   `with_order` now counts among opaque draws too: a sky or a sea at a high order is drawn last.
 - **The trace's GPU zones `ao`, `post` and `shadow map` are now their parts** (ADR 0090 §8): `ao raw`,
   `ao blur`, `ao apply`; `bloom`, `speed blur`, `composite`; `sun map`, `lamp maps`, `shadow apply`. A
   script that reads the old names has to change.
+
+- **A `Renderer::precompile` made while another runs waits behind it** (PC and Web, ADR 0090 §4)
+  instead of finishing it in that frame, and one for the other precision takes the queued passes of the
+  first off. `precompile_status` covers both.
 
 ### New
 
@@ -92,8 +97,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   [ADR 0090](docs/adr/0090-cost-of-a-linear-frame.md)): `PostSettings { precision:
   ScenePrecision::Bits32, .. }`, or `post: (precision: Bits32)` in a scene, for games whose scene is in
   linear light, on GPUs short of memory bandwidth. The picture has coarser steps and is about 1/255 darker.
-  A game that warms its pipelines asks with `PrecompileRequest::with_precision`. 64 bits stay the
-  default, byte for byte.
+  A game that warms its pipelines asks with `PrecompileRequest::with_precision`; on the Web it also says
+  so in the new `WebConfig::precompile`, which the page builds from its first frame. 64 bits stay the
+  default, byte for byte. The editor's views draw it too.
 - **`draw_mesh` uploads each vertex once** (PC and Web), with nothing to change; flat shading and
   decals still take three a triangle.
 - **Golden frames in a game's own tests** (GitHub #202,

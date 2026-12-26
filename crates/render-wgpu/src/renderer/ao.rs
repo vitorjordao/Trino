@@ -141,23 +141,37 @@ pub(crate) fn wgsl(multisampled: bool, webgl2: bool) -> String {
     }
 }
 
-/// [`wgsl`] with the composites over a scene of linear light. It is darkened
-/// where it lies, by a factor, as the planar shadows are (`blend.rs`,
-/// `SHADOW_AT`): an encoded value of 0.7 gets the encoded product exactly,
-/// the others within a step or two, and the scene is neither read nor
-/// copied.
+/// The two encoded values, by the occlusion `ao`, whose encoded product the
+/// composite over a linear scene gives exactly: `X.0 + X.1 * ao`. Between
+/// and around them, black to white, it is within 4/255 (tested below).
+const EXACT_AT: [(f32, f32); 2] = [(0.08, -0.06), (0.74, -0.2)];
+
+/// [`wgsl`] with the composites over a scene of linear light. The product is
+/// of *encoded* values, which no blender takes from linear ones; but it can
+/// add a light and keep a share of what lies there, so the scene is neither
+/// read nor copied. The two numbers are the straight line, in linear light,
+/// through the exact product at two values ([`EXACT_AT`]). One factor alone
+/// is up to 6.5/255 off: a dark color keeps more of its light than a bright
+/// one.
 pub(crate) fn linear_wgsl(multisampled: bool, webgl2: bool) -> String {
     let mut source = wgsl(multisampled, webgl2);
     source.push_str(super::blend::DECODE);
-    source.push_str(
+    let [(p0, p1), (q0, q1)] = EXACT_AT;
+    source.push_str(&format!(
         "
 @fragment
-fn fs_apply_linear(in: FullOut) -> @location(0) vec4<f32> {
-    let at = vec3<f32>(0.7);
+fn fs_apply_linear(in: FullOut) -> @location(0) vec4<f32> {{
     let ao = occlusion_at(vec2<i32>(in.clip.xy));
-    return vec4<f32>(blend_decode(at * ao) / blend_decode(at), 1.0);
-}
-
+    let at = vec3<f32>({p0:?} + ({p1:?}) * ao, {q0:?} + ({q1:?}) * ao, 0.0);
+    let bare = blend_decode(at);
+    let dark = blend_decode(at * ao);
+    let share = (dark.y - dark.x) / (bare.y - bare.x);
+    return vec4<f32>(vec3<f32>(max(dark.x - share * bare.x, 0.0)), share);
+}}
+"
+    ));
+    source.push_str(
+        "
 @fragment
 fn fs_mask_linear(in: FullOut) -> @location(0) vec4<f32> {
     let ao = occlusion_at(vec2<i32>(in.clip.xy));
@@ -167,6 +181,17 @@ fn fs_mask_linear(in: FullOut) -> @location(0) vec4<f32> {
     );
     source
 }
+
+/// The light the fragment adds and, in its alpha, the share of the frame's
+/// it keeps (`fs_apply_linear`); the frame's alpha stays.
+const ADD_AND_KEEP: wgpu::BlendState = wgpu::BlendState {
+    color: wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::SrcAlpha,
+        operation: wgpu::BlendOperation::Add,
+    },
+    alpha: MULTIPLY.alpha,
+};
 
 /// frame × occlusion; the frame's alpha stays.
 const MULTIPLY: wgpu::BlendState = wgpu::BlendState {
@@ -455,7 +480,7 @@ impl AoPass {
                 let source = linear_wgsl(self.kind.0, self.kind.1);
                 let shader = super::blend::module(device, "trino-ao (linear scene)", source);
                 [
-                    ("fs_apply_linear", Some(MULTIPLY)),
+                    ("fs_apply_linear", Some(ADD_AND_KEEP)),
                     ("fs_mask_linear", None),
                 ]
                 .map(|(entry, blend)| {
@@ -525,5 +550,32 @@ mod tests {
         };
         assert_eq!(tall.scale(), 2);
         assert_eq!(tall.ao_size(), (961, 541));
+    }
+
+    /// `fs_apply_linear`'s sum against the exact encoded product, over every
+    /// color up to white under every occlusion.
+    #[test]
+    fn the_linear_sum_is_near_the_encoded_product() {
+        use trino_core::post::{decode, encode};
+        let sum = |light: f32, ao: f32| {
+            let [p, q] = EXACT_AT.map(|(a, b)| a + b * ao);
+            let share = (decode(q * ao) - decode(p * ao)) / (decode(q) - decode(p));
+            (decode(p * ao) - share * decode(p)).max(0.0) + share * light
+        };
+        let (mut worst, mut one_factor) = (0.0f32, 0.0f32);
+        for ao in (0..=255).map(|v| v as f32 / 255.0) {
+            for e in (0..=255).map(|v| v as f32 / 255.0) {
+                let off = |light: f32| (encode(light) - e * ao).abs() * 255.0;
+                worst = worst.max(off(sum(decode(e), ao)));
+                one_factor = one_factor.max(off(decode(0.7 * ao) / decode(0.7) * decode(e)));
+            }
+        }
+        println!("worst {worst}, by one factor {one_factor}");
+        assert!(worst <= 4.0, "{worst}");
+        assert!(one_factor > 6.0, "{one_factor}");
+        for e in [0.0, 0.2, 1.0, 3.0] {
+            assert!((sum(e, 1.0) - e).abs() < 1e-5, "open: as it was");
+            assert_eq!(sum(e, 0.0), 0.0, "closed: black");
+        }
     }
 }

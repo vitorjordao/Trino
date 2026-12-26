@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use trino_core::{Game, Vec2};
 use trino_platform_pc::{PcRenderer, SimProfile};
+use trino_runner_pc::golden::{distance, read_png, write_png};
 
 struct NullAudio;
 impl trino_core::Audio for NullAudio {
@@ -31,38 +32,6 @@ const MAX_FAR: f32 = 0.02;
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
-}
-
-fn read_png(path: &Path) -> (u32, u32, Vec<u8>) {
-    let mut dec = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).unwrap()));
-    dec.set_transformations(png::Transformations::EXPAND);
-    let mut reader = dec.read_info().unwrap();
-    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
-    let info = reader.next_frame(&mut buf).unwrap();
-    buf.truncate(info.buffer_size());
-    (info.width, info.height, buf)
-}
-
-fn write_png(out: &Path, w: u32, h: u32, rgba: &[u8]) {
-    std::fs::create_dir_all(out.parent().unwrap()).unwrap();
-    let mut enc = png::Encoder::new(std::fs::File::create(out).unwrap(), w, h);
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    enc.write_header().unwrap().write_image_data(rgba).unwrap();
-}
-
-/// Mean of each pixel's largest channel difference, and the share above 32
-/// (`xtask/src/fbgolden.rs` `distance`).
-fn distance(a: &[u8], b: &[u8]) -> (f32, f32) {
-    let diffs: Vec<u8> = a
-        .chunks(4)
-        .zip(b.chunks(4))
-        .map(|(a, b)| (0..3).map(|i| a[i].abs_diff(b[i])).max().unwrap())
-        .collect();
-    let n = diffs.len().max(1) as f32;
-    let mean = diffs.iter().map(|&d| d as f32).sum::<f32>() / n;
-    let far = diffs.iter().filter(|&&d| d > 32).count() as f32 / n;
-    (mean, far)
 }
 
 /// A headless PC renderer on the Web profile with the Web's bake. `None`
@@ -140,7 +109,7 @@ fn the_browsers_frames_are_the_pc_renderers() {
     let mut failures = Vec::new();
     for name in ["showcase", "castle64_hub", "texture_formats"] {
         let golden = root.join("tests/golden/web").join(format!("{name}.png"));
-        let (w, h, want) = read_png(&golden);
+        let (w, h, want) = read_png(&golden).unwrap();
         assert_eq!((w, h), SIZE, "{}", golden.display());
         let got = frame(&mut r, name);
         let (mean, far) = distance(&got, &want);
@@ -152,7 +121,7 @@ fn the_browsers_frames_are_the_pc_renderers() {
             let out = root
                 .join("tests/golden/web/actual")
                 .join(format!("{name}_pc.png"));
-            write_png(&out, w, h, &got);
+            write_png(&out, w, h, &got).unwrap();
         }
         if mean > MAX_MEAN || far > MAX_FAR {
             failures.push(format!("{name}: mean {mean:.2}, {:.2}% far", far * 100.0));

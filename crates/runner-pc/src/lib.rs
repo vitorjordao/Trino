@@ -65,6 +65,8 @@ pub mod closing;
 pub mod crash;
 pub mod cursor;
 pub mod frame;
+#[cfg(feature = "golden")]
+pub mod golden;
 pub mod headless;
 pub mod net;
 pub mod package;

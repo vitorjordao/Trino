@@ -300,12 +300,19 @@ pub fn scaffold(
         EngineSource::Git { .. } => "../Trino/Cargo.toml".to_string(),
     };
     let game_new = template.constructor(names);
+    // Only the blank template ships a PC golden and the test that draws it
+    // (`templates/blank/`).
+    let pc_goldens = match template {
+        Template::Blank => "pc_goldens = [\"pause\"]",
+        Template::Demo(_) => "# pc_goldens = [\"pause\"]",
+    };
     let render = |text: &str| {
         // `{{game_new}}` first: it expands to text with name placeholders
         // already filled.
         names
             .render(&text.replace("{{game_new}}", &game_new))
             .replace("{{trino_deps}}", &deps)
+            .replace("{{pc_goldens}}", pc_goldens)
             .replace("{{engine_manifest}}", &engine_manifest)
     };
     let templates = engine_root.join("templates");
@@ -829,7 +836,22 @@ mod tests {
         let toml = std::fs::read_to_string(fb.join("trino.toml")).unwrap();
         assert!(toml.contains("n64_goldens = [\"match\"]"), "{toml}");
         assert!(toml.contains("name = \"my-game\""), "{toml}");
+        assert!(toml.contains("# pc_goldens = ["), "{toml}");
+        // Only the blank template has a PC golden: the test, the PNG byte
+        // for byte, its name in trino.toml.
+        let png = "tests/golden/pc/pause.png";
+        for t in ["castle64", "showcase", "football"] {
+            assert!(!tmp.path().join(t).join("pc/tests/golden.rs").exists());
+        }
         let blank = tmp.path().join("blank");
+        assert_eq!(
+            std::fs::read(blank.join(png)).unwrap(),
+            std::fs::read(root.join("templates/blank").join(png)).unwrap()
+        );
+        let test = std::fs::read_to_string(blank.join("pc/tests/golden.rs")).unwrap();
+        assert!(test.contains("my_game::MyGameGame::new"), "{test}");
+        let toml = std::fs::read_to_string(blank.join("trino.toml")).unwrap();
+        assert!(toml.contains("\npc_goldens = [\"pause\"]"), "{toml}");
         assert!(
             !blank.join("scenes").exists(),
             "blank copies no demo content"

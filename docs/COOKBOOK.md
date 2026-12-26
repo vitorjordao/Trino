@@ -21,7 +21,8 @@ exists? [FEATURES.md](FEATURES.md).
 [checkpoints](#a-checkpoint-is-a-copy-of-plain-state) ·
 [a curve and a gradient](#shape-a-value-over-time-with-a-curve-and-a-gradient) ·
 [a trail, a line or a rope](#draw-a-trail-a-line-or-a-rope) ·
-[the Web build's page](#give-the-web-build-its-own-page)
+[the Web build's page](#give-the-web-build-its-own-page) ·
+[golden frames](#compare-a-frame-with-a-committed-picture)
 
 ---
 
@@ -1226,3 +1227,57 @@ nothing of the developer page is left. How your page shows that is yours. Where 
 the starter's elements, they are checked too: `#loading` shows during the download and is
 gone after, `#failed` shows a failure (another text once the game was running), `#rotate`
 keeps the focus from the game.
+
+### Compare a frame with a committed picture
+
+A game's own test runs it with no window, draws a frame and compares it with a PNG in the
+project. A new project has one: `pc/tests/golden.rs` holds its pause menu to
+`tests/golden/pc/pause.png`. For an older project, two pieces:
+
+```toml
+# pc/Cargo.toml: only the tests carry it, never the game's build
+[dev-dependencies]
+trino-runner-pc = { workspace = true, features = ["golden"] }
+```
+
+```toml
+# trino.toml: `cargo trino test pc` fails when no test compares one of these
+[test]
+pc_goldens = ["pause"]
+```
+
+`trino_runner_pc::golden::headless_or_skip(config, make)` starts the run (`None` on a machine
+without a GPU, a failure with `TRINO_REQUIRE_GPU=1`). Then play to the frame and compare:
+
+<!-- snippet: templates/blank/pc/tests/golden.rs#game-golden -->
+```rust
+// A on the title's Play, Start in the game: each held for a frame.
+for button in [None, Some(Button::A), None, Some(Button::Start), None] {
+    let mut pad = InputState::IDLE;
+    if let Some(button) = button {
+        pad.set(button, true);
+    }
+    run.step(&PlayersInput::single(pad));
+}
+Goldens::new(&root, "pc")
+    .check("pause", &run.frame())
+    .unwrap();
+```
+
+```
+cargo test -p my-game-pc                  # compare
+TRINO_BLESS=1 cargo test -p my-game-pc    # write the PNGs again; or cargo trino test pc --bless
+```
+
+- **A failure** names the distance, its limit and the worst pixel, and leaves two files in
+  `tests/golden/pc/actual/`: `pause.png`, the new picture, and `pause.diff.png`, where red is
+  another color and yellow a small step. Look at them before writing the golden again.
+- **The tolerance** is `Tolerance::DRIVERS` unless `.tolerance(..)` says otherwise: a mean
+  difference of 1 (of 255) and 0.1 % of the pixels more than 32 apart, because two GPUs round
+  differently. A change smaller than that passes: 77 pixels at 320x240. Tighten `far` where
+  the thing under test is small.
+- **What makes the frame the same every time** is the headless run: its own clock, no save, no
+  settings of the player. A picture with the game's version or a random number in it is not one
+  to keep.
+- `run.second_screen()` gives the 3DS's touch screen, and any `(width, height, rgba)` can be
+  compared as a frame is.

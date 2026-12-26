@@ -61,6 +61,14 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **Golden frames in a game's own tests** (GitHub #202,
+  [the recipe](docs/COOKBOOK.md#compare-a-frame-with-a-committed-picture)):
+  `trino_runner_pc::golden`, behind the feature `golden` for `[dev-dependencies]`, compares a
+  frame of a `Headless` run with `tests/golden/pc/<name>.png` within a tolerance;
+  `TRINO_BLESS=1` writes the PNG again. `trino.toml` takes `[test] pc_goldens`, and `cargo
+  trino test pc` fails when no test compares a listed one. New blank projects start with such
+  a test. `trino_runner_pc::headless` now also exports `SimProfile`, `PlayersInput`,
+  `InputState`, `Button` and `HwTier`.
 - Draws under a matrix that stretches unevenly or shears are lit as the mesh baked that way, on the
   PC and the Web ([ADR 0081](docs/adr/0081-any-scale-and-mirror.md)).
 - `DrawFlags::BLEND`, `ModelParams::with_order`, `Renderer::set_dynamic_mesh_limit` and

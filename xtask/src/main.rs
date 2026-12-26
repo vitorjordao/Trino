@@ -32,6 +32,7 @@ mod n64;
 mod net;
 mod package;
 mod particles;
+mod pc_goldens;
 mod perf;
 mod perf_cmd;
 mod physics;
@@ -1042,14 +1043,33 @@ fn build_pc_with(
 /// `test` / `test pc`: the workspace suite (the project's own workspace
 /// when one is selected).
 fn test_pc(project: &project::Project, bless: bool) -> ExitCode {
-    let envs: &[(&str, &str)] = if bless { &[("TRINO_BLESS", "1")] } else { &[] };
+    let mut envs = Vec::new();
+    if bless {
+        envs.push((trino_golden::BLESS_ENV, "1"));
+    }
+    // `[test] pc_goldens`: every one must have been compared.
+    let log = match pc_goldens::Log::begin(project) {
+        Ok(log) => log,
+        Err(e) => {
+            eprintln!("[pc] TEST FAIL: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let log_path = log.as_ref().map(|l| l.path().to_string_lossy());
+    if let Some(path) = &log_path {
+        envs.push((trino_golden::LOG_ENV, path.as_ref()));
+    }
     let manifest = project.root.join("Cargo.toml");
     let manifest = manifest.to_string_lossy();
     let mut cmd = vec!["test", "--workspace"];
     if !project.is_engine {
         cmd.extend(["--manifest-path", manifest.as_ref()]);
     }
-    cargo(&cmd, envs)
+    let code = cargo(&cmd, &envs);
+    match log {
+        Some(log) if code == ExitCode::SUCCESS => log.finish(),
+        _ => code,
+    }
 }
 
 /// `editor [<dir>]`: the editor's project launcher, or the project at

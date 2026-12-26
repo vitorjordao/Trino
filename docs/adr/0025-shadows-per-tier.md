@@ -374,15 +374,16 @@ moved or not. A bias (§13) added a normal per vertex and a test per triangle.
   camera walks and turns. A lens that zooms, a sun that travels and, under dynamic resolution, a scene
   size whose shape rounds to another change every biased caster: those frames cost what they did. Without a bias
   none of them is in the state.
-- **Holes.** The kept buffers are blocks of 1 MB with a list of free runs that join again. An empty
-  block is freed. Every 64 frames, casters unseen for 600 go, and when more than half of what is held is
+- **Holes.** The kept buffers are blocks, each with a list of free runs that join again. The first has 64 KB and
+  each new one is as big as all before it, up to 1 MB: blocks of 1 MB from the start put a small page's peak over
+  the Web's ceiling (`tools/web-test/memory.mjs`). An empty block is freed. Every 64 frames, casters unseen for 600 go, and when more than half of what is held (past 1 MB) is
   holes, the emptiest block is given up and its casters move to the others. 600 frames without a map free it all.
 - **Memory.** 36 bytes a solid triangle, 72 a cut one: what the frame's buffer held, once for every caster
   that rests. `MemoryPolicy::shadow_casters` bounds it (64 MB; 16 MB under `SAVE`, the Web); a caster past it
   is sent each frame. The frame's buffer shrinks after 64 frames four times too big. Both are in `VideoMemory::buffers` and
   `allocations`, so the Web asks the GPU whether it had room, and a refusal (`forget_gpu_meshes`) or a
   renderer that takes over starts them again.
-- **Draws.** Neighbors in a buffer join: a level kept in one go is one or two draws. One whose casters leave and
+- **Draws.** Neighbors in a buffer join: a level kept in one go is a draw per block. One whose casters leave and
   enter the box splits into more (`PcFrameTimes::caster_draws`; `caster_bytes` is what was sent).
 - **Always sent:** dynamic meshes (`draw_mesh`: the game writes them each frame), and a caster whose holes scroll.
 - **Not chosen: a depth shader over the resident meshes.** It would take the vertex work off posed casters too, but

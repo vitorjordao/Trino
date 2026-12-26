@@ -7,8 +7,9 @@
 //! goes with the frame's *loose* ones, written whole each frame, so what
 //! moves never touches the kept buffers.
 //!
-//! The kept buffers are blocks of [`BLOCK`] bytes, each with its list of free
-//! runs. A block nobody uses goes; when half of what is held is holes, the
+//! The kept buffers are blocks of [`FIRST`] to [`BLOCK`] bytes, each new one as
+//! big as all before it, so a small scene holds little; each has its list of
+//! free runs. A block nobody uses goes; when half of what is held is holes, the
 //! emptiest block is given up and its casters find room in the others'.
 //! Nothing here changes a picture: the same vertices are drawn, and a depth
 //! map doesn't tell the order of its triangles.
@@ -20,8 +21,10 @@ use std::ops::Range;
 use super::batch::TexKey;
 use super::shadow_map::{CasterTris, CutShadowVert, Draws};
 
-/// Bytes of a kept buffer; a bigger caster has one of its own.
+/// The most bytes of a kept buffer; a bigger caster has one of its own.
 const BLOCK: u64 = 1 << 20;
+/// Bytes of the first one.
+const FIRST: u64 = 1 << 16;
 /// Frames with a map after which an unseen caster loses its span, and frames
 /// without one after which everything goes.
 const IDLE: u64 = 600;
@@ -110,7 +113,9 @@ impl Pool {
         let (block, at) = match taken {
             Some(t) => t,
             None => {
-                let size = (BLOCK / stride).max(u64::from(count));
+                let size = self.bytes(stride).clamp(FIRST, BLOCK) / stride;
+                // (Near the limit, what is left of it.)
+                let size = size.min(room / stride).max(u64::from(count));
                 if size * stride > room {
                     return None;
                 }
@@ -536,6 +541,12 @@ mod tests {
         );
         assert_eq!(frame(&mut s, 0..50, u64::MAX), 50, "still: into the kept");
         assert!(s.loose.solid.is_empty());
+        let used = 12 * (0..50).map(|k| 3 * (100 + k)).sum::<u64>();
+        assert!(
+            s.kept_bytes() <= 2 * used + FIRST,
+            "a small scene holds little: {} for {used}",
+            s.kept_bytes()
+        );
         for _ in 0..200 {
             assert_eq!(frame(&mut s, 0..50, u64::MAX), 0);
         }
@@ -570,7 +581,7 @@ mod tests {
         for _ in 0..IDLE + 2 * TIDY {
             frame(&mut s, 0..1, u64::MAX);
         }
-        assert_eq!((s.kept.len(), s.kept_bytes()), (1, BLOCK / 12 * 12));
+        assert!(s.kept.len() == 1 && s.kept_bytes() <= BLOCK);
         (0..=IDLE).for_each(|_| s.age());
         assert_eq!(s.kept_bytes(), 0, "no map for a while");
     }

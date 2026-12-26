@@ -402,7 +402,8 @@ fn a_still_caster_is_never_sent_again() {
             assert_eq!(shot(&mut r, n, None, false), 0, "{what}, frame {n}");
         }
         let runs = r.frame_times().caster_draws;
-        assert!(runs <= 2, "{what}: {runs} draws of one level");
+        // (One per block: five of them hold 1 MB.)
+        assert!(runs <= 5, "{what}: {runs} draws of one level");
         let (post, rig) = (24 * 2 * 3 * VERT, 11 * 12 * 2 * 3 * VERT);
         for n in 0..20 {
             let sent = shot(&mut r, n, Some(n as f32 * 0.03), false);

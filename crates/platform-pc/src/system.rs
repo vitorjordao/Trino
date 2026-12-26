@@ -576,8 +576,9 @@ impl Platform for PcPlatform {
     }
 
     fn load_group(&mut self, group: GroupId) -> LoadState {
+        // Lenient tells once per group; strict refuses every time.
         if !self.groups.knows(group)
-            && !self.told_groups.contains(&group)
+            && (self.strict_groups || !self.told_groups.contains(&group))
             && let Some(blob) = self.blob(BlobId::from_path(trino_core::group::LEFT_OUT))
             && let Some((profile, name)) = trino_core::group::left_out(blob, group)
         {
@@ -1285,5 +1286,40 @@ mod tests {
             }
         }
         assert_eq!(p.told_groups, [two, three]);
+    }
+
+    /// In strict mode, asking for a group excluded by the package's content
+    /// profile panics naming both the group and the profile (even if lenient
+    /// mode already logged it earlier); kept groups and unrelated unknown
+    /// groups do not trigger the profile panic.
+    #[test]
+    fn a_group_the_package_left_out_panics_in_strict_mode() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        let mut p = PcPlatform::new(&Caps::PC);
+        let [kept, cut, unknown] = ["level1", "level2", "typo"].map(GroupId::from_name);
+        assert!(p.groups_mut().add(kept));
+        p.insert_blob(
+            BlobId::from_path(trino_core::group::LEFT_OUT),
+            b"demo\nlevel2\n".to_vec(),
+        );
+
+        // Lenient mode: warns once and returns Failed so the game can keep running.
+        p.set_strict_groups(false);
+        assert!(matches!(p.load_group(kept), LoadState::Loading { .. }));
+        assert_eq!(p.load_group(cut), LoadState::Failed);
+        assert_eq!(p.load_group(cut), LoadState::Failed);
+        assert_eq!(p.told_groups, [cut]);
+
+        // Strict mode: panics with group + profile name, even after lenient logged it.
+        p.set_strict_groups(true);
+        assert_eq!(p.load_group(unknown), LoadState::Failed);
+        let err = catch_unwind(AssertUnwindSafe(|| p.load_group(cut)))
+            .expect_err("strict mode let an excluded profile group pass");
+        let text = err.downcast_ref::<String>().cloned().unwrap_or_default();
+        assert!(
+            text.contains("strict mode") && text.contains("`level2`") && text.contains("`demo`"),
+            "{text}"
+        );
     }
 }

@@ -294,6 +294,30 @@ fn the_hosts_and_the_players_settings_come_along() {
     assert_eq!(of(&new), want);
 }
 
+/// Antialiasing a host chose apart from the preset stays as it chose, on or
+/// off, and the preset still says its own.
+#[test]
+fn msaa_chosen_after_the_preset_comes_along() {
+    let _g = gpu();
+    for (preset, chosen) in [(4, false), (1, true)] {
+        let (Some(mut old), Some(mut new)) =
+            (headless(SimProfile::Native), headless(SimProfile::Native))
+        else {
+            return;
+        };
+        old.apply_quality(&QualitySettings {
+            msaa: preset,
+            ..QualitySettings::HIGH
+        });
+        let of_the_preset = old.msaa();
+        old.set_msaa(chosen);
+        let want = (old.msaa(), old.quality());
+        assert_ne!(want.0, of_the_preset, "chosen as the preset has it");
+        new.take_over(old);
+        assert_eq!((new.msaa(), new.quality()), want);
+    }
+}
+
 /// A console's profile has settings of its own.
 #[test]
 fn a_consoles_tier_and_views_come_along() {

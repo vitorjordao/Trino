@@ -28,6 +28,12 @@ on:
       - fuzz/**
       - crates/fuzz/**
 
+# Cancel superseded PR runs; nightly schedules, manual dispatches and `main`
+# runs fall back to `github.run_id` and never cancel so scheduled fuzzing finishes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
   # A PR proves the jobs; the nightly run fuzzes 10 minutes per target.

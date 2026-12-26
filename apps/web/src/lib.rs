@@ -98,12 +98,23 @@ mod web {
         let save = if save.is_empty() { "castle64" } else { save };
         let mut host = WebHost::new(WebConfig::new(save, &query)).await?;
         host.platform.set_heap(Some(&HEAP));
-        // `?pack=bytes`: as a page that fetches its pack itself, for the
-        // memory check (tools/web-test/memory.mjs).
-        if query.get("pack").as_deref() == Some("bytes") {
+        // `?pack=`: other ways a page gets its packs, for the memory check
+        // (tools/web-test/memory.mjs).
+        let way = query.get("pack").unwrap_or_default();
+        if way == "again" {
+            // An address that has no pack, and then the one that has.
+            if host.load_pack("index.html").await.is_ok() {
+                return Err("index.html loaded as an asset pack".into());
+            }
+        }
+        if way == "bytes" || way == "two" {
+            // Fetched by the page itself; `two`: and one more by its address.
             let bytes = trino_platform_web::fetch(which.pack()).await?;
             host.set_groups_beside(which.pack());
             host.load_pack_bytes(&bytes)?;
+            if way == "two" {
+                host.load_pack(Which::SolidEleven.pack()).await?;
+            }
         } else {
             host.load_pack(which.pack()).await?;
         }

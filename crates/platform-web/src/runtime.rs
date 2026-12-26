@@ -553,8 +553,10 @@ impl WebHost {
     pub async fn load_pack(&mut self, url: &str) -> Result<LoadReport, String> {
         let bytes = fetch_pack(url).await?;
         self.set_groups_beside(url);
-        self.packs.push(url.to_string());
         let report = self.take_pack(&bytes).map_err(|e| format!("{url}: {e}"))?;
+        // A pack that did not load is none to load again: a game may try
+        // another address, and a lost context reads all of these.
+        self.packs.push(url.to_string());
         self.settle_memory(&bytes).await?;
         Ok(report)
     }
@@ -572,6 +574,7 @@ impl WebHost {
             let refused = self.refused();
             if !refused && !short {
                 self.renderer.memory_is_fine();
+                self.loose_fine = self.loose.len();
                 return Ok(());
             }
             if !std::mem::take(&mut short)
@@ -585,6 +588,10 @@ impl WebHost {
             self.guard = Guard::Fine;
             // (Its own question is this loop's.)
             self.resize();
+            // The refused one may be of a pack that came as bytes before.
+            for loose in &self.loose[self.loose_fine..] {
+                crate::assets::put_back(loose, &mut self.renderer, self.texture_target)?;
+            }
             crate::assets::put_back(pack, &mut self.renderer, self.texture_target)?;
         }
     }

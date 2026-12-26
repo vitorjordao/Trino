@@ -817,6 +817,43 @@ fn bake_in(
         }
     }
 
+    // Tuning tables (issue #184): the PC alone follows a blob; everything
+    // else runs on the constants in the game's code.
+    if platform == Platform::Pc {
+        for (name, decl) in manifest.tuning.iter().filter(|(_, d)| d.live) {
+            let logical = format!("tuning/{name}");
+            let id = asset_id(&logical);
+            if let Some(other) = by_id.insert(id, logical.clone()) {
+                errors.push(format!("hash collision between `{other}` and `{logical}`"));
+                continue;
+            }
+            let inputs = || Some(decl.inputs());
+            let result = one_entry(session, &logical, decl, inputs, || {
+                let blob = decl.load(assets_root)?.def.to_blob();
+                let file = format!("{id:08x}.blob");
+                let changed = session.write(&file, &blob)?;
+                Ok(BakedEntry {
+                    logical: logical.clone(),
+                    id,
+                    kind: "blob",
+                    file,
+                    format: "TTUN".into(),
+                    preview_3ds: None,
+                    n64_format: None,
+                    compressed: None,
+                    ktx2: None,
+                    graded: None,
+                    changed,
+                    groups: Vec::new(),
+                })
+            });
+            match result {
+                Ok(entry) => report.entries.push(entry),
+                Err(e) => errors.push(e),
+            }
+        }
+    }
+
     for (name, decl) in &manifest.particles {
         let logical = format!("particles/{name}");
         let id = asset_id(&logical);

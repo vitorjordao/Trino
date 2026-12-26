@@ -810,6 +810,36 @@ for (const run of plan) {
       });
       if (unseenCalls !== 0) extra.push(`closing: ${unseenCalls} calls before the first update`);
       await unseen.close();
+      // A click that begins and ends in one frame is down in the next one,
+      // where it was, and up in the one after (issue #291); two are one.
+      const click = (lost) => {
+        const c = document.querySelector("canvas");
+        const r = c.getBoundingClientRect();
+        const send = (type, x) =>
+          c.dispatchEvent(new MouseEvent(type, { clientX: r.left + x, clientY: r.top + 90, bubbles: true }));
+        send("mousemove", 60);
+        for (const type of ["mousedown", "mouseup", "mousedown", "mouseup"]) send(type, 60);
+        send("mousemove", 300);
+        if (lost) window.dispatchEvent(new Event("blur"));
+        if (lost) window.dispatchEvent(new Event("focus"));
+      };
+      const told = async (lost) => {
+        await page.waitForTimeout(200);
+        await watch(page, "buttons");
+        await watch(page, "input");
+        const from = await page.evaluate(() => Number(globalThis.__trino.info.frames));
+        await page.evaluate(click, lost);
+        await page.waitForFunction((f) => Number(globalThis.__trino.info.frames) > f + 5, from, { timeout: 15000 });
+        return (await history(page, "buttons")).slice(1);
+      };
+      const short = await told(false);
+      const place = (short[0] || "").split(" ")[1];
+      const moved = ((await history(page, "input")).at(-1) || "").match(/pointer=(\S+)/);
+      if (short.length !== 2 || short[0] !== `1 ${place}` || short[1] !== `0 ${place}` || !moved || moved[1] === place) {
+        extra.push(`a short click read as ${JSON.stringify(short)}, then ${moved}`);
+      }
+      const lost = await told(true);
+      if (lost.some((l) => Number(l.split(" ")[0]) & 7)) extra.push(`a click lost with the focus read as ${JSON.stringify(lost)}`);
       // A held mouse button is cancelled, not released.
       await page.mouse.down();
       await page.waitForTimeout(200);

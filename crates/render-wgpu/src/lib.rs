@@ -23,8 +23,8 @@ pub mod tracy;
 
 pub use frame_report::{FrameLog, FrameMeter, FrameSample, QualityNote};
 pub use renderer::{
-    AoView, Bench, Calibration, CompressedFormat, MSAA_SAMPLES, N64Estimate, PcFrameTimes,
-    PcRenderer, PendingRead, PostView, RendererError, ShadowView, SpriteAlpha, SpriteMemory,
-    StereoView, WebBackend,
+    AoView, Bench, Calibration, CompressedFormat, MSAA_SAMPLES, MemoryPolicy, N64Estimate,
+    PcFrameTimes, PcRenderer, PendingRead, PostView, RendererError, ShadowView, SpriteAlpha,
+    SpriteMemory, StereoView, VideoMemory, WebBackend,
 };
 pub use sim::SimProfile;

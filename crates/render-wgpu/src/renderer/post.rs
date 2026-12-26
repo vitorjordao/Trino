@@ -275,6 +275,20 @@ pub(super) struct PostPass {
     speed: Option<Level>,
 }
 
+impl PostPass {
+    /// The bloom chain's and the speed blur's video memory, and their end.
+    pub(super) fn bytes(&self) -> u64 {
+        let levels = self.chain.iter().chain(&self.speed);
+        levels.map(|l| super::memory::view_bytes(&l.view)).sum()
+    }
+
+    pub(super) fn release(&mut self) {
+        self.chain.clear();
+        self.chain_base = (0, 0);
+        self.speed = None;
+    }
+}
+
 fn tex_entry(binding: u32, dim: wgpu::TextureViewDimension) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,

@@ -189,6 +189,7 @@ mod web {
             if smoke.is_some_and(|n| frames >= n) {
                 session.finish();
                 trino_platform_web::js::log(&host.frame_line(label));
+                trino_platform_web::js::log(&host.vram_line());
                 trino_platform_web::js::trino_finish(true, None);
                 return Flow::Stop;
             }

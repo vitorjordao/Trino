@@ -413,6 +413,21 @@ pub(super) struct LinearGpu {
     pipes: [Option<LinearPipes>; Variant::COUNT],
 }
 
+impl LinearGpu {
+    /// The sun's and the lamps' maps, and their end.
+    pub(super) fn bytes(&self) -> u64 {
+        self.light.bytes() + self.lamps.as_ref().map_or(0, |l| l.bytes())
+    }
+
+    /// (`bg` holds the old maps until the next frame that draws one.)
+    pub(super) fn release(&mut self) {
+        self.light.release();
+        if let Some(l) = &mut self.lamps {
+            l.release();
+        }
+    }
+}
+
 fn uniform_buffer(device: &wgpu::Device, label: &str, size: u64) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),

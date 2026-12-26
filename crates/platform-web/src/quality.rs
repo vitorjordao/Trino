@@ -247,7 +247,8 @@ impl WebQuality {
         meter.set_quality(self.note(renderer));
     }
 
-    fn apply(&mut self, renderer: &mut PcRenderer) {
+    /// The settings into `renderer` (also a new one, on a restored context).
+    pub fn apply(&self, renderer: &mut PcRenderer) {
         let mut q = self.settings;
         if self.msaa_off {
             q.msaa = 1;

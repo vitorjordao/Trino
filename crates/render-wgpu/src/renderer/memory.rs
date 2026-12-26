@@ -1,0 +1,386 @@
+//! The renderer's video memory (issue #287, ADR 0091): what it holds, how it
+//! starts over with less, and what a page is told when the GPU refuses.
+//!
+//! The defaults ([`MemoryPolicy::KEEP`]) are the PC's, as always. The Web's
+//! host runs [`MemoryPolicy::SAVE`].
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use super::{PcRenderer, create_targets, create_vi_target};
+
+/// What the renderer does to hold less video memory. Pictures are the same
+/// under either.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MemoryPolicy {
+    /// A new size lets go of the old targets *before* it makes the new ones:
+    /// for a moment there is no picture instead of two. Whoever holds
+    /// [`PcRenderer::offscreen_view`] must take it again before it draws.
+    pub release_first: bool,
+}
+
+impl MemoryPolicy {
+    pub const KEEP: MemoryPolicy = MemoryPolicy {
+        release_first: false,
+    };
+    pub const SAVE: MemoryPolicy = MemoryPolicy {
+        release_first: true,
+    };
+}
+
+/// The video memory held, in bytes, by what holds it. Counted from the
+/// renderer's own objects: what the driver adds (alignment, the window's own
+/// buffers) is not in it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VideoMemory {
+    /// The picture, the 3D's targets, their copies and every pass's.
+    pub targets: u64,
+    /// Sprites and model textures (render targets are in `targets`).
+    pub textures: u64,
+    /// Meshes resident for the GPU T&L.
+    pub meshes: u64,
+    /// The frame's vertex and instance buffers.
+    pub buffers: u64,
+}
+
+impl VideoMemory {
+    pub fn total(&self) -> u64 {
+        self.targets + self.textures + self.meshes + self.buffers
+    }
+}
+
+pub(super) struct Memory {
+    pub policy: MemoryPolicy,
+    /// The factor on the render scale a GPU without room asked for.
+    pub fit: f32,
+    /// The targets are gone or refused: make them again at any size.
+    pub stale: bool,
+    pub errors: Arc<Errors>,
+    /// The most ever held at the end of a frame.
+    pub peak: VideoMemory,
+}
+
+impl Memory {
+    pub fn new() -> Memory {
+        Memory {
+            policy: MemoryPolicy::KEEP,
+            fit: 1.0,
+            stale: false,
+            errors: Arc::default(),
+            peak: VideoMemory::default(),
+        }
+    }
+}
+
+/// What wgpu told this device's owner since the last answer.
+#[derive(Default)]
+pub(super) struct Errors {
+    refused: AtomicBool,
+    /// Something was refused: what uses it is an error too, not a bug.
+    follow_on: AtomicBool,
+}
+
+pub(super) fn texture_bytes(t: &wgpu::Texture) -> u64 {
+    let size = t.size();
+    let format = t.format();
+    let (bw, bh) = format.block_dimensions();
+    let texel = match format {
+        wgpu::TextureFormat::Depth24Plus => 4,
+        f => f.block_copy_size(None).unwrap_or(4),
+    };
+    let level = |l: u32| {
+        let of = |v: u32, b: u32| u64::from((v >> l).max(1).div_ceil(b));
+        of(size.width, bw) * of(size.height, bh)
+    };
+    (0..t.mip_level_count()).map(level).sum::<u64>()
+        * u64::from(texel)
+        * u64::from(size.depth_or_array_layers)
+        * u64::from(t.sample_count())
+}
+
+pub(super) fn view_bytes(v: &wgpu::TextureView) -> u64 {
+    texture_bytes(v.texture())
+}
+
+impl PcRenderer {
+    /// How the renderer holds video memory; a host sets it once, before the
+    /// first asset.
+    pub fn set_memory_policy(&mut self, policy: MemoryPolicy) {
+        self.memory.policy = policy;
+    }
+
+    pub fn memory_policy(&self) -> MemoryPolicy {
+        self.memory.policy
+    }
+
+    /// The video memory held now.
+    pub fn video_memory(&self) -> VideoMemory {
+        let own = [&self.offscreen_tex, &self.depth_tex, &self.vi_tex];
+        let mut targets: u64 = own.into_iter().map(texture_bytes).sum();
+        targets += self.water.target_bytes();
+        targets += self.scene.as_ref().map_or(0, |s| s.bytes());
+        if let Some(m) = &self.msaa_targets {
+            targets += view_bytes(&m.color) + texture_bytes(&m.depth_tex);
+        }
+        if let Some(s) = &self.second {
+            targets += texture_bytes(&s.tex) + view_bytes(&s.depth_view);
+        }
+        for t in self.targets.values() {
+            targets += texture_bytes(&t.tex) + view_bytes(&t.depth_view);
+        }
+        targets += self.pass_bytes();
+        let textures = self
+            .sprites
+            .iter()
+            .filter(|(id, _)| !self.targets.contains_key(id))
+            .map(|(_, s)| {
+                // The chain beside level 0 is a texture of its own.
+                let mips = s
+                    .mip_view
+                    .as_ref()
+                    .filter(|m| m.texture() != s.view.texture());
+                view_bytes(&s.view) + mips.map_or(0, view_bytes)
+            })
+            .sum();
+        VideoMemory {
+            targets,
+            textures,
+            meshes: self.resident_mesh_bytes(),
+            buffers: self.instance_capacity
+                + self.tri_capacity
+                + self.tri2d_buf.as_ref().map_or(0, |b| b.size()),
+        }
+    }
+
+    /// A number that changes when the renderer made or freed a texture or made
+    /// a frame buffer bigger (the Web's build counts them; meshes:
+    /// [`mesh_buffers_created`](Self::mesh_buffers_created)): time to ask the GPU
+    /// whether it had room.
+    pub fn allocations(&self) -> u64 {
+        let textures = self.device.get_internal_counters().hal.textures.read() as u64;
+        let buffers = [
+            self.instance_capacity,
+            self.tri_capacity,
+            self.tri2d_buf.as_ref().map_or(0, |b| b.size()),
+        ];
+        let mix = |h: u64, v: u64| (h ^ v).wrapping_mul(0x100_0000_01b3).rotate_left(23);
+        buffers.into_iter().fold(textures, mix)
+    }
+
+    /// The most video memory held at the end of any frame so far.
+    pub fn video_memory_peak(&self) -> VideoMemory {
+        self.memory.peak
+    }
+
+    pub(super) fn note_memory(&mut self) {
+        let now = self.video_memory();
+        if now.total() > self.memory.peak.total() {
+            self.memory.peak = now;
+        }
+    }
+
+    /// The 3D draws into targets of its own: a smaller
+    /// [`set_memory_fit`](Self::set_memory_fit) then holds less.
+    pub fn scene_apart(&self) -> bool {
+        self.scene.is_some()
+    }
+
+    /// Draw the 3D at `fit` × its render scale from the next
+    /// [`rebuild_targets`](Self::rebuild_targets) on: the GPU had no room for
+    /// more. [`render_scale`](Self::render_scale) stays the player's.
+    pub fn set_memory_fit(&mut self, fit: f32) {
+        self.memory.fit = fit.clamp(0.25, 1.0);
+        self.memory.stale = true;
+    }
+
+    /// The factor [`set_memory_fit`](Self::set_memory_fit) gave.
+    pub fn memory_fit(&self) -> f32 {
+        self.memory.fit
+    }
+
+    /// Let go of every target that a size makes. Nothing may be drawn until
+    /// [`rebuild_targets`](Self::rebuild_targets); a browser frees the memory
+    /// only between two of its tasks, so wait for some frames in between.
+    pub fn release_targets(&mut self) {
+        self.free_targets();
+        self.memory.stale = true;
+    }
+
+    /// Make the targets again, at the size asked for last
+    /// ([`set_internal_size`](Self::set_internal_size) does it too).
+    pub fn rebuild_targets(&mut self) {
+        self.memory.stale = true;
+        let (w, h) = self.internal_size;
+        self.set_internal_size(w, h);
+    }
+
+    /// The targets of the current size, freed on the GPU as soon as the last
+    /// frame that used them is through.
+    pub(super) fn free_targets(&mut self) {
+        // What a finished frame still held.
+        self.poll_gpu();
+        for t in [&self.offscreen_tex, &self.depth_tex, &self.vi_tex] {
+            t.destroy();
+        }
+        self.water.destroy_targets();
+        if let Some(s) = self.scene.take() {
+            s.destroy();
+        }
+        if let Some(m) = self.msaa_targets.take() {
+            m.color.texture().destroy();
+            m.depth_tex.destroy();
+        }
+        self.release_passes();
+        self.poll_gpu();
+    }
+
+    fn poll_gpu(&self) {
+        let _ = self.device.poll(wgpu::PollType::Poll);
+    }
+
+    /// The picture's own targets at `size`.
+    pub(super) fn make_picture(&mut self, size: (u32, u32)) {
+        if self.memory.policy.release_first {
+            self.free_targets();
+        }
+        let (tex, view, depth, depth_tex) = create_targets(&self.device, size, self.view_formats);
+        self.blit_bind_group = super::create_blit_bind_group(
+            &self.device,
+            &self.sprite_bgl,
+            &view,
+            &self.blit_sampler,
+        );
+        self.offscreen_tex = tex;
+        self.offscreen_view = view;
+        self.depth_view = depth;
+        self.depth_tex = depth_tex;
+        self.vi_tex = create_vi_target(&self.device, size);
+    }
+
+    /// The targets the full-screen passes made for themselves.
+    fn pass_bytes(&self) -> u64 {
+        let hdr = self.hdr_sets.iter().flatten();
+        let ao = [&self.ao_pass, &self.ao_pass_ms].into_iter().flatten();
+        let maps = [&self.shadow_map, &self.shadow_map_ms]
+            .into_iter()
+            .flatten();
+        ao.chain(hdr.clone().map(|s| &s.ao))
+            .map(|p| p.bytes())
+            .sum::<u64>()
+            + maps
+                .chain(hdr.map(|s| &s.map))
+                .map(|p| p.bytes())
+                .sum::<u64>()
+            + self
+                .atmos_passes
+                .iter()
+                .flatten()
+                .map(|p| p.bytes())
+                .sum::<u64>()
+            + self.post_pass.as_ref().map_or(0, |p| p.bytes())
+            + self.linear_gpu.as_ref().map_or(0, |p| p.bytes())
+            + self.blend_gpu.as_ref().map_or(0, |p| p.bytes())
+            + self.cvd.as_ref().map_or(0, |p| p.bytes())
+            + self.stereo_pass.as_ref().map_or(0, |p| p.bytes())
+    }
+
+    /// Let go of them: each pass makes its own again when it runs.
+    fn release_passes(&mut self) {
+        for p in [&mut self.ao_pass, &mut self.ao_pass_ms]
+            .into_iter()
+            .flatten()
+        {
+            p.invalidate();
+        }
+        for p in [&mut self.shadow_map, &mut self.shadow_map_ms]
+            .into_iter()
+            .flatten()
+        {
+            p.release();
+        }
+        for s in self.hdr_sets.iter_mut().flatten() {
+            s.ao.invalidate();
+            s.map.release();
+        }
+        for p in self.atmos_passes.iter_mut().flatten() {
+            p.release();
+        }
+        if let Some(p) = &mut self.post_pass {
+            p.release();
+        }
+        if let Some(p) = &mut self.linear_gpu {
+            p.release();
+        }
+        if let Some(p) = &mut self.blend_gpu {
+            p.release();
+        }
+        if let Some(p) = &mut self.cvd {
+            p.release();
+        }
+        if let Some(p) = &mut self.stereo_pass {
+            p.release();
+        }
+    }
+
+    /// Hear of what the GPU refuses instead of stopping at it: an allocation
+    /// is remembered for [`take_refused`](Self::take_refused), and the errors
+    /// of drawing with it are let go until then. Any other error stops the
+    /// program as before. For a device of our own.
+    pub fn watch_memory(&self) {
+        let errors = self.memory.errors.clone();
+        let lost = self.lost_flag();
+        let browser = self.device.adapter_info().backend == wgpu::Backend::BrowserWebGpu;
+        self.device
+            .on_uncaptured_error(Arc::new(move |e: wgpu::Error| {
+                if matches!(e, wgpu::Error::OutOfMemory { .. }) {
+                    errors.refused.store(true, Ordering::Relaxed);
+                    errors.follow_on.store(true, Ordering::Relaxed);
+                } else if !browser
+                    && !errors.follow_on.load(Ordering::Relaxed)
+                    && !lost.load(Ordering::Relaxed)
+                {
+                    // (The browser's WebGPU says these on the console itself.)
+                    panic!("wgpu error: {e}");
+                }
+            }));
+    }
+
+    /// The GPU refused an allocation since the last call, as far as wgpu was
+    /// told ([`watch_memory`](Self::watch_memory)). WebGL2 tells only its
+    /// context (`getError`), which the page asks.
+    pub fn take_refused(&self) -> bool {
+        self.memory.errors.refused.swap(false, Ordering::Relaxed)
+    }
+
+    /// Everything refused was made again: errors are errors from here on.
+    pub fn memory_is_fine(&mut self) {
+        self.memory.errors.follow_on.store(false, Ordering::Relaxed);
+    }
+
+    /// Any mesh may be the refused one: each goes up again when it is next
+    /// drawn.
+    pub fn forget_gpu_meshes(&mut self) {
+        if let Some(g) = &mut self.gpu {
+            g.forget_meshes();
+        }
+    }
+
+    /// Ready once the GPU process has gone through everything asked so far:
+    /// what it refused is in [`take_refused`](Self::take_refused) by then
+    /// (WebGPU, whose errors come later).
+    pub fn memory_answer(&self) -> impl Future<Output = ()> + 'static {
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let errors = self.memory.errors.clone();
+        let answer = scope.pop();
+        async move {
+            if answer.await.is_some() {
+                errors.refused.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// The device is gone, as far as wgpu was told (WebGPU, the PC).
+    pub fn device_lost(&self) -> bool {
+        self.lost_flag().load(Ordering::Relaxed)
+    }
+}

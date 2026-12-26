@@ -79,6 +79,7 @@ web-sys = { workspace = true, features = [
     "Url",
     "UrlSearchParams",
     "VisibilityState",
+    "WebGl2RenderingContext",
     "WheelEvent",
     "Window",
     "console",

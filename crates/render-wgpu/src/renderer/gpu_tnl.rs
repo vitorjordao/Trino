@@ -971,6 +971,10 @@ impl GpuTnl {
         self.meshes.retain(|k, _| (*k >> 8) != model as u64);
     }
 
+    pub fn forget_meshes(&mut self) {
+        self.meshes.clear();
+    }
+
     /// Whether the stream under `key` ([`mesh_key`]) is resident.
     pub fn has_mesh(&self, key: u64) -> bool {
         self.meshes.contains_key(&key)

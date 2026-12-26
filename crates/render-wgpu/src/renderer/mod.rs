@@ -25,6 +25,8 @@ mod lamp_map;
 mod layers;
 mod lights;
 mod linear;
+mod memory;
+pub use memory::{MemoryPolicy, VideoMemory};
 pub(crate) mod pipes;
 mod post;
 pub use post::PostView;
@@ -764,6 +766,8 @@ pub struct PcRenderer {
     vi_dedither: bool,
     vi_pipeline: wgpu::RenderPipeline,
     vi_tex: wgpu::Texture,
+    /// What it holds and how it saves (`memory.rs`).
+    memory: memory::Memory,
     /// The color-vision simulation view (issue #60): off unless a tool
     /// asks ([`PcRenderer::set_cvd_view`], `TRINO_CVD`).
     cvd_view: trino_core::CvdMode,
@@ -1293,6 +1297,18 @@ impl WaterGpu {
             per_pixel,
             vertex,
         });
+    }
+
+    fn target_bytes(&self) -> u64 {
+        let of = memory::texture_bytes;
+        of(&self.depth_copy) + self.ms.as_ref().map_or(0, |ms| of(&ms.depth_copy))
+    }
+
+    fn destroy_targets(&self) {
+        self.depth_copy.destroy();
+        if let Some(ms) = &self.ms {
+            ms.depth_copy.destroy();
+        }
     }
 
     /// A new size: new depth copies (and their bind groups).
@@ -3216,6 +3232,7 @@ impl PcRenderer {
             flash_frames: 0,
             vi_pipeline,
             vi_tex,
+            memory: memory::Memory::new(),
             strict,
             safe_area: None,
             window_safe: [0.0; 4],
@@ -4119,17 +4136,12 @@ impl PcRenderer {
     pub fn set_internal_size(&mut self, width: u32, height: u32) {
         let max = self.device.limits().max_texture_dimension_2d.min(8192);
         let size = (width.clamp(16, max), height.clamp(16, max));
-        if size == self.internal_size {
+        // Targets the GPU refused are no targets, whatever their size.
+        if size == self.internal_size && !std::mem::take(&mut self.memory.stale) {
             return;
         }
-        let (tex, view, depth, depth_tex) = create_targets(&self.device, size, self.view_formats);
-        self.blit_bind_group =
-            create_blit_bind_group(&self.device, &self.sprite_bgl, &view, &self.blit_sampler);
-        self.offscreen_tex = tex;
-        self.offscreen_view = view;
-        self.depth_view = depth;
-        self.depth_tex = depth_tex;
-        self.vi_tex = create_vi_target(&self.device, size);
+        self.memory.stale = false;
+        self.make_picture(size);
         self.internal_size = size;
         // The 3D's targets follow the picture (at the render scale).
         self.rebuild_scene_targets(true);
@@ -4434,13 +4446,18 @@ impl PcRenderer {
         let max = self.device.limits().max_texture_dimension_2d.min(8192);
         let native = self.profile.is_native();
         let size = if native {
-            upscale::scene_size(self.internal_size, self.quality.scale, max)
+            upscale::scene_size(
+                self.internal_size,
+                self.quality.scale * self.memory.fit,
+                max,
+            )
         } else {
             self.internal_size
         };
         let range = self.dynres.as_ref().filter(|_| native).map(|c| c.range().1);
         let extent = range.map_or(size, |top| {
-            let e = upscale::scene_size(self.internal_size, top.max(self.quality.scale), max);
+            let top = top.max(self.quality.scale) * self.memory.fit;
+            let e = upscale::scene_size(self.internal_size, top, max);
             (e.0.max(size.0), e.1.max(size.1))
         });
         let scaled = range.is_some() || size != self.internal_size;
@@ -4462,6 +4479,19 @@ impl PcRenderer {
                 None if !need => return,
                 _ => {}
             }
+        }
+        if self.memory.policy.release_first {
+            // The old ones first: two sets at once are what a small GPU
+            // has no room for.
+            self.water.destroy_targets();
+            if let Some(s) = self.scene.take() {
+                s.destroy();
+            }
+            if let Some(m) = self.msaa_targets.take() {
+                m.color.texture().destroy();
+                m.depth_tex.destroy();
+            }
+            let _ = self.device.poll(wgpu::PollType::Poll);
         }
         self.scene = need.then(|| {
             upscale::SceneTargets::new(&self.device, extent, size, format, self.view_formats)
@@ -10651,6 +10681,7 @@ impl Renderer for PcRenderer {
         self.times.pipelines = built.wrapping_sub(self.pipes_at_begin);
         self.pipes_at_begin = built;
         self.last_times = self.times;
+        self.note_memory();
     }
 
     fn draw_text(&mut self, font: FontId, pos: Vec2, text: &str, params: &TextParams) {

@@ -140,6 +140,10 @@ impl PcRenderer {
         }
     }
 
+    pub(super) fn lost_flag(&self) -> Arc<AtomicBool> {
+        self.runtime.lost.clone()
+    }
+
     /// Note when wgpu says the device is gone. For a device made here: one
     /// that is shared has its owner's callback.
     pub(super) fn watch_device(&self) {

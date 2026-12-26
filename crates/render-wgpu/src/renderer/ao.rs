@@ -294,6 +294,11 @@ impl AoPass {
         self.targets = None;
     }
 
+    pub(super) fn bytes(&self) -> u64 {
+        let of = super::memory::view_bytes;
+        self.targets.as_ref().map_or(0, |t| of(&t.raw) + of(&t.tmp))
+    }
+
     fn targets(&mut self, device: &wgpu::Device, size: (u32, u32), depth: &wgpu::TextureView) {
         if let Some(t) = &self.targets
             && t.size.0 >= size.0

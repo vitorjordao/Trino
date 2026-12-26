@@ -1180,7 +1180,7 @@ scripts: a script reads `document.title`.
 
 ```js
 window.addEventListener("trino-loading", ({ detail }) => {
-  // detail = { phase, loaded, total, error }
+  // detail = { phase, loaded, total, error, cause }
 });
 ```
 
@@ -1190,6 +1190,11 @@ window.addEventListener("trino-loading", ({ detail }) => {
 | `prepare` | the pack is here; textures and sounds are going up. The page can't animate now |
 | `ready` | the game drew its first frame: hide the loading screen |
 | `failed` | `error` says why; also a crash later on |
+
+`cause` names a failure the player can do something about, for the page to say in their
+language (the starter page does): `"memory"`, the GPU has no room for the smallest
+picture; `"context-lost"`, the browser took the GPU away and did not give it back. Else
+it is `null`, and `error` is for a report, not for the player.
 
 Those are the pack's bytes. `trino.wasm` comes before it and is often the bigger one:
 the starter page counts it itself, and uses the two size markers so its bar has a real

@@ -36,6 +36,8 @@ pub(crate) struct Groups {
     /// Blobs of loaded non-boot groups (`Platform::group_blob`).
     pub(crate) blobs: HashMap<u32, Vec<u8>>,
     pub(crate) memory: MemoryReport,
+    /// Groups ready since the GPU last said it had room (issue #287).
+    pub(crate) fresh: Vec<GroupId>,
     /// The page's allocator, when the app counts it (`trino_core::mem::Counting`).
     pub(crate) heap: Option<&'static dyn HeapStats>,
     meter: HeapMeter,
@@ -52,6 +54,7 @@ impl Groups {
                 ram_bytes,
                 ..MemoryReport::default()
             },
+            fresh: Vec::new(),
             heap: None,
             meter: HeapMeter::default(),
         }
@@ -85,6 +88,19 @@ impl Groups {
             self.meter.sample(h.used() as u32);
         }
     }
+}
+
+/// The renderer's assets of `bundle`, `g`'s, uploaded again: the renderer is
+/// a new one, on a context the browser gave back (issue #287). What the
+/// audio and the game hold is still there.
+pub(crate) fn put_back(
+    renderer: &mut PcRenderer,
+    g: GroupId,
+    bundle: Vec<u8>,
+    tier: trino_core::HwTier,
+    target: TextureTarget,
+) -> Result<(), String> {
+    crate::bundles::assets(g, bundle, tier, |a| upload(renderer, &a, target))
 }
 
 /// The loader's frame (see the module docs): free what was unloaded, then
@@ -125,7 +141,10 @@ pub(crate) fn pump(
                 groups.bundles.table.set_progress(group, done, total);
                 groups.sample();
             }
-            Step::Ready(_) => continue,
+            Step::Ready(g) => {
+                groups.fresh.push(g);
+                continue;
+            }
             Step::Failed(group, why) => {
                 failed(group, &why);
                 free(renderer, audio, groups);
@@ -167,12 +186,7 @@ fn hold(
     }
     let bytes = match kind {
         K::Sprite => {
-            match &asset.ktx2 {
-                Some(k) => {
-                    crate::assets::upload_ktx2(renderer, SpriteId(id), k, target)?;
-                }
-                None => crate::assets::upload_tspr(renderer, SpriteId(id), &asset.bytes)?,
-            }
+            upload(renderer, &asset, target)?;
             renderer.sprite_bytes(SpriteId(id)) as u32
         }
         K::Sound => {
@@ -200,6 +214,24 @@ fn hold(
     };
     groups.memory.add(kind.category(), bytes);
     groups.held.insert((kind as u8, id), (1, bytes));
+    Ok(())
+}
+
+/// `asset` into the renderer, when it is one of its.
+fn upload(renderer: &mut PcRenderer, asset: &Asset, target: TextureTarget) -> Result<(), String> {
+    let id = asset.id;
+    match (asset.kind, &asset.ktx2) {
+        (K::Sprite, Some(k)) => {
+            crate::assets::upload_ktx2(renderer, SpriteId(id), k, target)?;
+        }
+        (K::Sprite, None) => crate::assets::upload_tspr(renderer, SpriteId(id), &asset.bytes)?,
+        (K::Model, _) => renderer.upload_mesh(ModelId(id), asset.bytes.clone()),
+        (K::Font, _) => renderer.upload_font(FontId(id), asset.bytes.clone()),
+        (K::Blob, _) => {
+            renderer.take_lut_blob(id, &asset.bytes);
+        }
+        _ => {}
+    }
     Ok(())
 }
 

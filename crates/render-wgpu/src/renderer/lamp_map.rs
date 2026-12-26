@@ -171,6 +171,19 @@ pub(super) struct LampPass {
     drawn: [Option<Vec<u32>>; LAYERS],
 }
 
+impl LampPass {
+    pub(super) fn bytes(&self) -> u64 {
+        self.layers.first().map_or(0, super::memory::view_bytes)
+    }
+
+    /// The next maps are new ones, drawn whole.
+    pub(super) fn release(&mut self) {
+        self.room = (0, 0);
+        self.layers.clear();
+        self.drawn = Default::default();
+    }
+}
+
 /// What [`LampPass::encode`] did.
 #[derive(Default)]
 pub(super) struct Drawn {

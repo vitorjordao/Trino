@@ -78,6 +78,24 @@ impl SceneTargets {
         }
     }
 
+    pub fn bytes(&self) -> u64 {
+        let spare = self.spare.as_ref().map_or(0, super::memory::view_bytes);
+        super::memory::view_bytes(&self.color_view)
+            + spare
+            + super::memory::texture_bytes(&self.depth_tex)
+    }
+
+    /// Free the textures as soon as no frame uses them, whoever still holds
+    /// a view.
+    pub fn destroy(self) {
+        for v in [Some(&self.color_view), self.spare.as_ref()] {
+            if let Some(v) = v {
+                v.texture().destroy();
+            }
+        }
+        self.depth_tex.destroy();
+    }
+
     /// Swap the color with a second one of its size, for an effect that
     /// computes each pixel from the color it covers: (what it reads, what
     /// it writes and is the color from here on). The second one is made on

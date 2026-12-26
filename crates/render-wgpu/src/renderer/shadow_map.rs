@@ -373,6 +373,16 @@ pub(super) struct LightPass {
 }
 
 impl LightPass {
+    pub(super) fn bytes(&self) -> u64 {
+        let map = self.map.as_ref();
+        map.map_or(0, |(_, v)| super::memory::view_bytes(v))
+    }
+
+    /// The next map is a new one.
+    pub(super) fn release(&mut self) {
+        self.map = None;
+    }
+
     pub(super) fn new(device: &wgpu::Device, tex3d_bgl: &wgpu::BindGroupLayout) -> LightPass {
         // The light pass: world triangles, depth only.
         let light_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -777,6 +787,15 @@ impl MapPass {
     /// group on the next frame.
     pub(super) fn invalidate(&mut self) {
         self.group = None;
+    }
+
+    pub(super) fn bytes(&self) -> u64 {
+        self.light.bytes()
+    }
+
+    pub(super) fn release(&mut self) {
+        self.group = None;
+        self.light.release();
     }
 
     /// Record the light pass over `casters` and the composite into `color`

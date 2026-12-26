@@ -21,8 +21,15 @@ extern "C" {
     pub fn trino_safe_area(canvas: &web_sys::HtmlCanvasElement) -> js_sys::Array;
     pub fn trino_error_overlay(text: &str);
     /// Tell the page how the load goes: `phase` is `download`, `prepare`,
-    /// `ready` or `failed`; `total` is `NaN` when unknown.
-    pub fn trino_loading(phase: &str, loaded: f64, total: f64, error: Option<String>);
+    /// `ready` or `failed`; `total` is `NaN` when unknown; `cause` is a
+    /// [`Cause`](crate::memory::Cause)'s key.
+    pub fn trino_loading(
+        phase: &str,
+        loaded: f64,
+        total: f64,
+        error: Option<String>,
+        cause: Option<String>,
+    );
 }
 
 /// A log line: errors for failures and panics, warnings for warnings.

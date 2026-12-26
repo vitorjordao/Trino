@@ -400,6 +400,10 @@ impl LinearBlendGpu {
         self.sets[hdr as usize][ms as usize].as_ref()
     }
 
+    pub fn release(&mut self) {
+        self.between.clear();
+    }
+
     /// Bytes of the copy targets.
     pub fn bytes(&self) -> u64 {
         self.between.iter().map(Between::bytes).sum()

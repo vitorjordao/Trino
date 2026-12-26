@@ -98,6 +98,12 @@ impl Bundles {
         self.pack_url.as_deref()
     }
 
+    /// Where `g`'s bundle is.
+    pub fn url(&self, g: GroupId) -> Option<String> {
+        let name = self.names.get(&g.0)?;
+        Some(crate::pack::bundle_url(self.pack_url.as_deref()?, name))
+    }
+
     /// `Platform::load_group`: a load that begins fetches the bundle with
     /// `send`, unless the page has it or it is on its way.
     pub fn load(&mut self, g: GroupId, send: impl FnOnce(Request)) -> LoadState {
@@ -115,9 +121,9 @@ impl Bundles {
             None => {}
         }
         let slot = Slot::default();
-        match (self.names.get(&g.0), self.pack_url.as_deref()) {
-            (Some(name), Some(pack)) => send(Request {
-                url: crate::pack::bundle_url(pack, name),
+        match self.url(g) {
+            Some(url) => send(Request {
+                url,
                 fresh: self.spoiled.contains(&g.0),
                 slot: slot.clone(),
             }),
@@ -125,6 +131,18 @@ impl Bundles {
         }
         self.downloads.insert(g.0, Download::Pending(slot));
         state
+    }
+
+    /// The GPU had no room for `g`'s assets (issue #287): free them and load
+    /// it again, from the same bytes. The game sees it loading.
+    pub fn reload(&mut self, g: GroupId) {
+        if matches!(
+            self.table.state(g),
+            LoadState::Ready | LoadState::Loading { .. }
+        ) {
+            self.table.request_unload(g);
+            self.table.request_load(g);
+        }
     }
 
     /// `Platform::unload_group`.
@@ -214,6 +232,20 @@ impl Bundles {
         self.fail(g);
         Step::Failed(g, why)
     }
+}
+
+/// Every asset of `g`'s bundle, decoded in turn.
+pub fn assets(
+    g: GroupId,
+    bytes: Vec<u8>,
+    tier: HwTier,
+    mut each: impl FnMut(Asset) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut cur = open(g, bytes.into(), tier)?;
+    while let Some(a) = step(&mut cur, tier)? {
+        each(a)?;
+    }
+    Ok(())
 }
 
 fn open(g: GroupId, bytes: Rc<[u8]>, tier: HwTier) -> Result<Cursor, String> {
@@ -450,6 +482,25 @@ mod tests {
         p.b.unload(LEVEL);
         assert_eq!(p.settle(LEVEL), LoadState::Ready);
         assert_eq!(p.sent.len(), 1);
+    }
+
+    /// The GPU refused what a group uploaded: it goes up again, whole, and
+    /// the game never sees it ready in between.
+    #[test]
+    fn a_refused_group_loads_again_from_its_bytes() {
+        let mut p = Page::new(vec![Ok(bundle_of(LEVEL))]);
+        assert_eq!(p.settle(LEVEL), LoadState::Ready);
+        p.b.reload(LEVEL);
+        assert!(matches!(p.b.table.state(LEVEL), LoadState::Loading { .. }));
+        p.frame();
+        assert_eq!(p.b.table.state(LEVEL), LoadState::Ready);
+        assert_eq!(p.loaded, [7, 9]);
+        assert_eq!(p.sent.len(), 1);
+        // One the game let go of stays gone.
+        p.b.unload(LEVEL);
+        p.frame();
+        p.b.reload(LEVEL);
+        assert_eq!(p.b.table.state(LEVEL), LoadState::Unloaded);
     }
 
     #[test]

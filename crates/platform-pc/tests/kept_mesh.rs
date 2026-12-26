@@ -482,8 +482,24 @@ fn a_kept_mesh_comes_back_and_is_counted() {
     let held = r.video_memory().meshes - before;
     assert_eq!(held, u64::from(sent - FLOOR), "counted, as big as it is");
 
+    // Refused: no more than half comes back, whatever the policy says, and the
+    // rest is sent with each draw. A second refusal cuts no further.
+    let half = r.kept_mesh_bytes() / 2;
     r.forget_gpu_meshes();
-    assert_eq!(same_again(&mut r, "after a refusal"), sent);
+    for (what, policy) in [
+        ("after a refusal", MemoryPolicy::SAVE),
+        ("after a second one", MemoryPolicy::KEEP),
+    ] {
+        r.set_memory_policy(policy);
+        for _ in 0..3 {
+            let got = frame(&mut r, look, |r| all(r, &made, Some(1)));
+            same(&want, &got, what);
+        }
+        assert!(r.frame_times().dynamic_bytes > FLOOR, "{what}");
+        let now = r.kept_mesh_bytes();
+        assert!(now <= half && now > half / 2, "{what}: {now} of {half}");
+        r.forget_gpu_meshes();
+    }
 
     let Some(mut next) = headless() else {
         return;
@@ -711,6 +727,17 @@ fn a_broken_mesh_under_a_known_version_is_refused() {
         ("a texture that blends", plain, pane, false, true),
         ("the CPU path", plain, p, false, false),
     ];
+    // The first refusal cuts the room of kept meshes to half of what is held:
+    // it comes with plenty held, so that each case's mesh still has its stream.
+    let big = sheet(100, 0.0, Color::WHITE);
+    let big = DynamicMesh::new(&big.0, &big.1);
+    frame(&mut r, PLAIN, |r| {
+        r.draw_mesh(&big.kept(u64::MAX, 1), &plain, &p)
+    });
+    r.forget_gpu_meshes();
+    frame(&mut r, PLAIN, |r| {
+        r.draw_mesh(&DynamicMesh::new(&[], &[]).kept(u64::MAX, 0), &plain, &p)
+    });
     let mut id = 0;
     for look in [looks()[0], looks()[2]] {
         dress(&mut r, look);

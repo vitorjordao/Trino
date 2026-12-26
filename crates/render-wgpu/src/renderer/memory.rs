@@ -675,8 +675,10 @@ impl PcRenderer {
     }
 
     /// Any mesh or frame buffer may be the refused one: each goes up again
-    /// when it is next drawn.
+    /// when it is next drawn. Kept meshes come back up to half of what they
+    /// took the first time.
     pub fn forget_gpu_meshes(&mut self) {
+        self.cut_kept_room();
         self.forget_frame_buffers();
         self.memory.kept.up.clear();
         if let Some(g) = &mut self.gpu {

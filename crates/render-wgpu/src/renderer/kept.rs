@@ -94,6 +94,8 @@ pub(super) struct KeptMeshes {
     changed_keys: Vec<u32>,
     /// The sum of their [`Entry::blob`].
     blobs: u64,
+    /// The most they may take since the GPU had no room.
+    cut: Option<u64>,
     /// How many were said to have changed under their version.
     changed: u32,
 }
@@ -135,7 +137,8 @@ impl PcRenderer {
     }
 
     /// What they take, on the GPU and beside it: up to
-    /// [`MemoryPolicy::kept_meshes`](super::MemoryPolicy::kept_meshes).
+    /// [`MemoryPolicy::kept_meshes`](super::MemoryPolicy::kept_meshes), and
+    /// less after [`forget_gpu_meshes`](Self::forget_gpu_meshes).
     pub fn kept_mesh_bytes(&self) -> u64 {
         self.kept.blobs + self.gpu.as_ref().map_or(0, |g| g.kept_bytes())
     }
@@ -155,7 +158,25 @@ impl PcRenderer {
     }
 
     fn kept_room(&self) -> u64 {
-        (self.memory.policy.kept_meshes).saturating_sub(self.kept_mesh_bytes())
+        let most = self.memory.policy.kept_meshes;
+        let most = self.kept.cut.map_or(most, |cut| cut.min(most));
+        most.saturating_sub(self.kept_mesh_bytes())
+    }
+
+    /// The GPU had no room: from the first such time that finds meshes held,
+    /// they may take half of what they took then, and never more again in this
+    /// renderer. Their blobs go too, so that what is held fits under that.
+    pub(super) fn cut_kept_room(&mut self) {
+        let held = self.kept_mesh_bytes();
+        if held == 0 || self.kept.cut.is_some() {
+            return;
+        }
+        self.kept.cut = Some(held / 2);
+        for e in self.kept.held.values_mut() {
+            self.meshes.remove(&e.key);
+            e.blob = 0;
+        }
+        self.kept.blobs = 0;
     }
 
     /// The `mesh` as it is held, for a draw of it now. `None`: draw it

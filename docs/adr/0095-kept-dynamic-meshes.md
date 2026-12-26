@@ -73,6 +73,8 @@ profiles read `draw_mesh` as before.
   refuses memory (ADR 0091), and do not go over to the renderer that takes a lost one's place: the
   game's next draw fills it. `WebConfig::release_meshes` leaves their blobs alone, for no file holds
   a second copy.
+- After the first refusal that finds meshes held, they may take only half of what they took then,
+  for as long as that renderer lasts: what filled the memory is not all put back.
 
 ## Consequences
 

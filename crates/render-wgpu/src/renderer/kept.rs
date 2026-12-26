@@ -137,6 +137,13 @@ impl PcRenderer {
         self.kept.blobs + self.gpu.as_ref().map_or(0, |g| g.kept_bytes())
     }
 
+    /// How many times the renderer walked its whole table of GPU streams to
+    /// drop some: for tests, as letting go of kept meshes must not.
+    #[doc(hidden)]
+    pub fn mesh_table_sweeps(&self) -> u64 {
+        self.gpu.as_ref().map_or(0, |g| g.sweeps())
+    }
+
     /// How many meshes strict mode found with other data under an old version
     /// (each said once on stderr). It reads every kept mesh it draws, which
     /// nothing else does.
@@ -339,7 +346,7 @@ impl PcRenderer {
             self.mesh_revs.remove(&key);
             self.shapes.forget(gpu_tnl::mesh_key(key, 0));
             if let Some(gpu) = &mut self.gpu {
-                gpu.forget_mesh(key);
+                gpu.forget_kept(key);
             }
         }
         self.kept.free.extend(gone);

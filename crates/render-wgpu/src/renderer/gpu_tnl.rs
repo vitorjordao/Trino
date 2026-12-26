@@ -519,6 +519,7 @@ pub enum Kept {
 const KEPT_SHARED: u8 = 1;
 const KEPT_SHARED_MIRRORED: u8 = 2;
 const KEPT_CORNERS: u8 = 3;
+const KEPT_SLOTS: [u8; 3] = [KEPT_SHARED, KEPT_SHARED_MIRRORED, KEPT_CORNERS];
 
 /// Which of a batch's passes a draw belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -723,6 +724,8 @@ pub struct GpuTnl {
     meshes: HashMap<u64, GpuMesh>,
     /// The sum of their [`GpuMesh::held`].
     kept_bytes: u64,
+    /// See [`GpuTnl::sweeps`].
+    sweeps: u64,
     /// Vertex buffers created for meshes so far (uploads, and a dynamic
     /// mesh growing past its buffer): a mesh rewritten every frame in
     /// place adds none.
@@ -960,6 +963,7 @@ impl GpuTnl {
             hdr_pipelines: [None, None],
             meshes: HashMap::new(),
             kept_bytes: 0,
+            sweeps: 0,
             bands: true,
             buffers_created: 0,
             ctx_stride,
@@ -1156,12 +1160,29 @@ impl GpuTnl {
         }
     }
 
+    /// Drop the streams of the kept mesh `key`. They are only ever under its
+    /// three slots, so a scene's worth of them goes without a walk of the
+    /// whole table for each.
+    pub fn forget_kept(&mut self, key: u32) {
+        for slot in KEPT_SLOTS {
+            if let Some(m) = self.meshes.remove(&mesh_key(key, slot)) {
+                self.kept_bytes -= m.held;
+            }
+        }
+    }
+
+    /// How many times the whole table of streams was walked to drop some.
+    pub fn sweeps(&self) -> u64 {
+        self.sweeps
+    }
+
     /// What the buffers of the kept meshes take.
     pub fn kept_bytes(&self) -> u64 {
         self.kept_bytes
     }
 
     fn count_kept(&mut self) {
+        self.sweeps += 1;
         self.kept_bytes = self.meshes.values().map(|m| m.held).sum();
     }
 

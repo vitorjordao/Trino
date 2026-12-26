@@ -972,3 +972,29 @@ fn a_blob_shadow_makes_no_copy() {
         }
     }
 }
+
+/// A scene's worth of meshes let go of in one frame goes without a walk of the
+/// whole table of streams for each of them.
+#[test]
+fn many_meshes_go_without_a_walk_of_the_table_each() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    r.set_internal_size(32, 18);
+    let (v, i) = sheet(3, 0.0, Color::WHITE);
+    let mesh = DynamicMesh::new(&v, &i);
+    let m = at(0.0, 1.0, 0.0, Vec3::new(1.0, 1.0, 1.0));
+    let draw = |r: &mut PcRenderer, mesh: &DynamicMesh<'_>| {
+        for k in 0..100 {
+            r.draw_mesh(&mesh.kept(k, 1), &m, &ModelParams::DEFAULT);
+        }
+    };
+    frame(&mut r, PLAIN, |r| draw(r, &mesh));
+    assert_eq!(r.kept_meshes(), 100);
+    assert!(r.kept_mesh_bytes() > 0);
+    let before = r.mesh_table_sweeps();
+    frame(&mut r, PLAIN, |r| draw(r, &DynamicMesh::new(&[], &[])));
+    assert_eq!((r.kept_meshes(), r.kept_mesh_bytes()), (0, 0));
+    assert_eq!(r.mesh_table_sweeps(), before);
+}

@@ -641,6 +641,7 @@ fn setups() -> Vec<(&'static str, Setup)> {
                         horizon: v(0.9, 0.8, 0.7),
                         ground: v(0.12, 0.08, 0.05),
                         strength: 0.8,
+                        grazing: 0.0,
                     },
                     ..LinearLight::DEFAULT
                 },
@@ -649,6 +650,51 @@ fn setups() -> Vec<(&'static str, Setup)> {
                 wetness: 0.95,
                 gloss: 170,
                 metal: 128,
+                strength: EmissiveStrength::ONE,
+            },
+        ),
+        // Issue #247's terms on top: the measured rim and the metal's own
+        // highlights, both partway.
+        (
+            "measured",
+            Setup {
+                light: sun(),
+                linear: LinearLight {
+                    sun: v(0.4, 0.35, 0.3),
+                    ambient: Ambient::Flat(v(0.1, 0.12, 0.15)),
+                    diffuse: 0.96,
+                    reflection: Reflection {
+                        sky: v(0.3, 0.5, 1.1),
+                        horizon: v(0.9, 0.8, 0.7),
+                        ground: v(0.12, 0.08, 0.05),
+                        strength: 0.8,
+                        grazing: 0.9,
+                    },
+                    metal_shine: 0.3,
+                    ..LinearLight::DEFAULT
+                },
+                locals: lamps(0.3),
+                wetness: 0.4,
+                gloss: 90,
+                metal: 110,
+                strength: EmissiveStrength::ONE,
+            },
+        ),
+        // A metal past the cap of its highlight.
+        (
+            "polished",
+            Setup {
+                light: sun(),
+                linear: LinearLight {
+                    sun: v(0.4, 0.35, 0.3),
+                    ambient: Ambient::Flat(v(0.1, 0.12, 0.15)),
+                    metal_shine: 1.0,
+                    ..LinearLight::DEFAULT
+                },
+                locals: lamps(0.3),
+                wetness: 0.0,
+                gloss: 250,
+                metal: 230,
                 strength: EmissiveStrength::ONE,
             },
         ),
@@ -828,6 +874,7 @@ fn a_white_metal_ball_in_the_shade_shows_the_sky() {
         horizon: Vec3::new(0.0, 1.0, 0.0),
         ground: Vec3::new(0.0, 0.0, 1.0),
         strength: 1.0,
+        grazing: 0.0,
     };
     let linear = LinearLight {
         sun: Vec3::ZERO,
@@ -922,6 +969,7 @@ fn a_ball_that_is_no_metal_mirrors_at_its_edge() {
             horizon: one,
             ground: one,
             strength: 1.0,
+            grazing: 0.0,
         },
         ..LinearLight::DEFAULT
     };
@@ -959,6 +1007,50 @@ fn a_ball_that_is_no_metal_mirrors_at_its_edge() {
             matte.iter().all(|g| (0.005..0.05).contains(g)),
             "GPU {hw}: {matte:?}"
         );
+    }
+}
+
+/// Issue #247's rim on a ball of gloss 128, by hand: the share is
+/// (0.04 + 0.502·(1 − c)⁴) / (1 + 0.248²) = 0.0377 facing the camera, 0.0672
+/// at 60 degrees and 0.0990 at a cosine of 0.4.
+#[test]
+fn a_ball_shows_the_measured_rim() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let one = Vec3::ONE;
+    let linear = |strength, grazing| LinearLight {
+        sun: Vec3::ZERO,
+        ambient: Ambient::Flat(one * 0.1),
+        reflection: Reflection {
+            sky: one,
+            horizon: one,
+            ground: one,
+            strength,
+            grazing,
+        },
+        ..LinearLight::DEFAULT
+    };
+    let normals = [
+        Vec3::new(0.0, 0.0, -1.0),
+        Vec3::new(0.75f32.sqrt(), 0.0, -0.5),
+        Vec3::new(0.84f32.sqrt(), 0.0, -0.4),
+    ];
+    let p = ModelParams {
+        gloss: 128,
+        ..ModelParams::DEFAULT
+    };
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let bare = ball(&mut r, &linear(0.0, 1.0), p, &normals);
+        let rim = ball(&mut r, &linear(1.0, 1.0), p, &normals);
+        save_ball(&r, &format!("rim_ball_{}", if hw { "gpu" } else { "cpu" }));
+        for ((a, b), want) in rim.iter().zip(bare).zip([0.0377, 0.0672, 0.0990]) {
+            let got = a.x - b.x;
+            // (A pixel at the rim spans 0.01 of it.)
+            assert!((got - want).abs() < 0.015, "GPU {hw}: {got}, not {want}");
+        }
     }
 }
 
@@ -1014,20 +1106,31 @@ fn surroundings(k: f32, strength: f32) -> Reflection {
         horizon: Vec3::new(0.9, 0.7, 0.5) * k,
         ground: Vec3::new(0.1, 0.05, 0.02) * k,
         strength,
+        grazing: 0.0,
     }
 }
 
 /// The light the core gives a point seen from [`CAMERA`],
 /// before the tonemap.
 fn core_light(linear: &LinearLight, light: &Light, surface: LinearSurface) -> Vec3 {
+    seen_light(&CAMERA, linear, light, surface)
+}
+
+/// [`core_light`] from any camera.
+fn seen_light(
+    camera: &Camera3,
+    linear: &LinearLight,
+    light: &Light,
+    surface: LinearSurface,
+) -> Vec3 {
     let scene = LinearScene {
         linear,
         sun_dir: light.dir,
         locals: &[],
         wetness: 0.0,
-        eye: CAMERA.eye,
+        eye: camera.eye,
     };
-    let z = CAMERA.view().transform_point(surface.pos).z;
+    let z = camera.view().transform_point(surface.pos).z;
     lit::fog_linear(lit::shade_linear(&surface, &scene, 1.0), &light.fog, z)
 }
 
@@ -1063,39 +1166,95 @@ fn every_draw_mirrors_its_own_surroundings() {
         return;
     };
     setup(&mut r);
-    let states = [
+    let mirrors = [
         Reflection::OFF,
         surroundings(1.0, 1.0),
         surroundings(1.0, 0.5),
         surroundings(0.4, 1.0),
     ]
     .map(|reflection| LinearLight { reflection, ..LIN });
+    // And in nothing but the terms of issue #247, one, the other and none.
+    let rim = Reflection {
+        grazing: 1.0,
+        ..mirrors[1].reflection
+    };
+    let measured = [
+        mirrors[1],
+        LinearLight {
+            reflection: rim,
+            ..LIN
+        },
+        LinearLight {
+            metal_shine: 1.0,
+            ..mirrors[1]
+        },
+        LinearLight {
+            metal_shine: 1.0,
+            ..LIN
+        },
+    ];
     let p = ModelParams {
         gloss: 200,
         metal: 180,
         ..ModelParams::DEFAULT
     };
+    // Rougher and seen nearly edge-on, where the two shares part; the sun
+    // across from the camera, for the highlight.
+    let low = Camera3 {
+        eye: Vec3::new(0.0, 1.6, -5.0),
+        target: Vec3::ZERO,
+        ..CAMERA
+    };
+    let across = Light {
+        dir: Vec3::new(0.0, -0.3, -0.95),
+        ..slab_light()
+    };
+    let rough = ModelParams { gloss: 110, ..p };
+    every_state(&mut r, &CAMERA, &slab_light(), &mirrors, p);
+    every_state(&mut r, &low, &across, &measured, rough);
+}
+
+/// Four states in one frame, in both orders, each slab the core's color; no
+/// two of them the same.
+fn every_state(
+    r: &mut PcRenderer,
+    camera: &Camera3,
+    light: &Light,
+    states: &[LinearLight; 4],
+    p: ModelParams,
+) {
     let x = |i: usize| i as f32 - 1.5;
+    let want = |i: usize| {
+        let top = facing_up(Vec3::new(x(i), 0.2, 0.0), BOX_COLOR, &p);
+        let light = seen_light(camera, &states[i], light, top);
+        (top.pos, lit::display(light))
+    };
+    for i in 0..4 {
+        for j in 0..i {
+            let (a, b) = (want(i).1, want(j).1);
+            let off = a.g.abs_diff(b.g).max(a.b.abs_diff(b.b));
+            assert!(off > 8, "{j} and {i}: {a:?}, {b:?}");
+        }
+    }
     for (hw, msaa) in [(true, false), (true, true), (false, false), (false, true)] {
         r.set_hw_tnl(hw);
         r.set_msaa(msaa);
         for order in [[0, 1, 2, 3], [3, 2, 1, 0]] {
             r.begin_frame(Color::BLACK);
-            r.set_camera(&CAMERA);
-            r.set_light(&slab_light());
+            r.set_camera(camera);
+            r.set_light(light);
             for i in order {
                 r.set_linear_light(Some(&states[i]));
                 let slab = obj(BOX, [x(i), 0.0, 0.0], 0.0, [0.8, 0.2, 0.8], p);
-                draw_objects(&mut r, &[slab]);
+                draw_objects(r, &[slab]);
             }
             r.end_frame();
             assert_eq!(r.frame_times().linear_states, 4);
             let img = r.read_offscreen();
-            for (i, linear) in states.iter().enumerate() {
-                let top = facing_up(Vec3::new(x(i), 0.2, 0.0), BOX_COLOR, &p);
-                let want = lit::display(core_light(linear, &slab_light(), top));
+            for i in 0..4 {
+                let (at, want) = want(i);
                 let what = format!("state {i} of {order:?}, gpu {hw}, msaa {msaa}");
-                close(px(&r, &img, top.pos), want, 2, &what);
+                close(px_from(camera, r.internal_size(), &img, at), want, 2, &what);
             }
         }
     }
@@ -1114,12 +1273,26 @@ fn a_reflection_past_white_reaches_the_tonemap() {
         tonemap: Tonemap::Reinhard,
         ..PostSettings::DEFAULT
     };
-    let linear = LinearLight {
+    let plain = LinearLight {
         reflection: surroundings(8.0, 1.0),
         ..LIN
     };
+    let measured = LinearLight {
+        reflection: Reflection {
+            grazing: 1.0,
+            ..plain.reflection
+        },
+        metal_shine: 1.0,
+        ..plain
+    };
+    for (linear, gloss) in [(plain, 220), (measured, 60)] {
+        past_white(&mut r, &post, linear, gloss);
+    }
+}
+
+fn past_white(r: &mut PcRenderer, post: &PostSettings, linear: LinearLight, gloss: u8) {
     let p = ModelParams {
-        gloss: 220,
+        gloss,
         metal: 255,
         ..ModelParams::DEFAULT
     };
@@ -1134,13 +1307,13 @@ fn a_reflection_past_white_reaches_the_tonemap() {
         r.begin_frame(Color::BLACK);
         r.set_camera(&CAMERA);
         r.set_light(&sun());
-        r.set_post(Some(&post));
+        r.set_post(Some(post));
         r.set_linear_light(Some(&linear));
-        draw_objects(&mut r, &[obj(FLOOR, [0.0; 3], 0.0, [1.0; 3], p)]);
+        draw_objects(r, &[obj(FLOOR, [0.0; 3], 0.0, [1.0; 3], p)]);
         r.end_frame();
         let img = r.read_offscreen();
         close(
-            px(&r, &img, Vec3::ZERO),
+            px(r, &img, Vec3::ZERO),
             want,
             2,
             &format!("gpu {hw}, msaa {msaa}"),
@@ -1259,6 +1432,7 @@ fn absurd_surroundings_are_white() {
                     horizon: all,
                     ground: all,
                     strength,
+                    grazing: 0.0,
                 },
                 ..LIN
             };
@@ -2454,6 +2628,7 @@ fn reflection_cost_at_1080p() {
             horizon: Vec3::ONE,
             ground: Vec3::ONE * 0.1,
             strength: 1.0,
+            grazing: 0.0,
         },
         ..LIN
     };
@@ -2491,18 +2666,35 @@ fn reflection_cost_at_1080p() {
         ms.sort_by(f64::total_cmp);
         ms[ms.len() / 4]
     };
-    block(&LIN);
-    block(&on);
-    let mut pairs: Vec<(f64, f64)> = (0..15).map(|_| (block(&LIN), block(&on))).collect();
-    pairs.sort_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)));
+    let grazing = LinearLight {
+        reflection: Reflection {
+            grazing: 1.0,
+            ..on.reflection
+        },
+        ..on
+    };
+    let measured = LinearLight {
+        metal_shine: 1.0,
+        ..grazing
+    };
     let per_1080p = |ms: f64| ms / (scale * scale) as f64;
-    let (off, with) = pairs[pairs.len() / 2];
-    let d = |i: usize| per_1080p(pairs[i].1 - pairs[i].0);
-    println!(
-        "a frame of {scale}x{scale} 1080p: {off:.3} -> {with:.3} ms; per 1080p frame {:+.4} ms \
-         (quartiles {:+.4}..{:+.4})",
-        d(7),
-        d(3),
-        d(11)
-    );
+    for (name, linear) in [
+        ("the reflection", on),
+        ("with grazing", grazing),
+        ("with grazing and metal shine", measured),
+    ] {
+        block(&LIN);
+        block(&linear);
+        let mut pairs: Vec<(f64, f64)> = (0..15).map(|_| (block(&LIN), block(&linear))).collect();
+        pairs.sort_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)));
+        let (off, with) = pairs[pairs.len() / 2];
+        let d = |i: usize| per_1080p(pairs[i].1 - pairs[i].0);
+        println!(
+            "{name}: a frame of {scale}x{scale} 1080p: {off:.3} -> {with:.3} ms; per 1080p frame \
+             {:+.4} ms (quartiles {:+.4}..{:+.4})",
+            d(7),
+            d(3),
+            d(11)
+        );
+    }
 }

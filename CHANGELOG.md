@@ -68,12 +68,18 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the ADR lists what ends one.
 - `Renderer::set_alpha_cutoff`, `Renderer::set_back_faces` and `Blend::Multiply`, on the PC and the
   Web ([ADR 0085](docs/adr/0085-cutoff-back-faces-multiply.md)): a cutoff per draw that the shadow
-  map follows, the back faces alone for an outline, a product with what is behind. The consoles
-  ignore the first two and draw the third as `Blend::Alpha`: ask `Caps::draw_modes`. A `match` on
-  `Blend` with no `_` arm needs one for `Multiply`.
+  maps follow (the sun's and the marked lamps'), the back faces alone for an outline, a product with
+  what is behind. The consoles ignore the first two and draw the third as `Blend::Alpha`: ask
+  `Caps::draw_modes`. A `match` on `Blend` with no `_` arm needs one for `Multiply`.
 - `Renderer::write_texture`, `destroy_texture` and `texture_version`, on the PC and the Web
   ([ADR 0086](docs/adr/0086-runtime-textures.md)): a texture the game writes while it runs, used
   wherever a `SpriteId` goes, uploaded only when its version changes. The consoles refuse
   (`Caps::max_runtime_textures` 0). A `Caps` or a `FrameStats` written field by field has two more.
 - Poses given as joint matrices, `Renderer::push_joint_pose`
   ([ADR 0078](docs/adr/0078-joint-poses.md)).
+- Shadows of the lamps a game marks, `Renderer::set_light_shadows`, on the PC and the Web under
+  `set_linear_light` ([ADR 0084](docs/adr/0084-shadows-of-marked-lamps.md)).
+- `PrecompileRequest::with_linear(LinearPasses)`: the linear light's pipelines, and the marked
+  lamps', built at the load instead of in the first frame that needs them. Ask for it where the game
+  loads if it marks a lamp in mid-play. A `PrecompileRequest` written field by field needs
+  `linear: None`.

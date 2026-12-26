@@ -9,12 +9,13 @@
 use std::path::PathBuf;
 
 use trino_asset_pipeline::primitive::{Pivot, Primitive, Shape};
-use trino_core::lit::{LinearBlend, LinearLight};
+use trino_core::lit::{Ambient, LinearBlend, LinearLight};
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT, TMDL_MAGIC};
 use trino_core::{
     Blend, Caps, Color, DrawFlags, DynVertex, DynamicMesh, EmissiveStrength, Fog, Instance, Light,
-    LocalLight, Mat34, Material, ModelId, ModelParams, PostSettings, Renderer, Shading, ShadowCast,
-    ShadowSettings, SpriteId, SubmeshSurface, TexFilter, UvScroll, Vec2, Vec3,
+    LightShadow, LocalLight, Mat34, Material, ModelId, ModelParams, PostSettings, Renderer,
+    Shading, ShadowCast, ShadowSettings, SpriteId, SubmeshSurface, TexFilter, TextureImage,
+    UvScroll, Vec2, Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile, tnl_oracle};
 
@@ -238,19 +239,25 @@ enum Lit {
     Sun,
     Lamp,
     Linear,
+    /// In linear light, by a lamp whose shadow has a map (ADR 0084).
+    Marked,
 }
 
-const LITS: [Lit; 3] = [Lit::Sun, Lit::Lamp, Lit::Linear];
+const LITS: [Lit; 4] = [Lit::Sun, Lit::Lamp, Lit::Linear, Lit::Marked];
+
+const LAMP: LocalLight =
+    LocalLight::point(Vec3::new(-1.2, 0.9, -2.6), Color::rgb(255, 180, 90), 9.0);
 
 fn light(r: &mut PcRenderer, lit: Lit, sun: &Light) {
     r.set_light(sun);
     match lit {
         Lit::Sun => {}
-        Lit::Lamp => r.set_local_lights(&[LocalLight::point(
-            Vec3::new(-1.2, 0.9, -2.6),
-            Color::rgb(255, 180, 90),
-            9.0,
-        )]),
+        Lit::Lamp => r.set_local_lights(&[LAMP]),
+        Lit::Marked => {
+            r.set_linear_light(Some(&LinearLight::from_light(sun)));
+            r.set_local_lights(&[LAMP]);
+            r.set_light_shadows(&[LightShadow::of(&LAMP)]);
+        }
         Lit::Linear => {
             r.set_linear_light(Some(&LinearLight::from_light(sun)));
         }
@@ -549,9 +556,39 @@ fn flat(x: f32) -> Mat34 {
     )
 }
 
+/// A lamp over the flat sheets, the only light of its frame: what they hide
+/// of the floor is [`SPREAD`] times as wide as they are.
+const TORCH: LocalLight =
+    LocalLight::point(Vec3::new(0.0, 9.0, 0.0), Color::WHITE, 30.0).with_intensity(0.6);
+const SPREAD: f32 = 1.5;
+
+/// `lamp` alone, its shadow mapped: no sun, and no sun's map.
+fn torch(r: &mut PcRenderer, lamp: &LocalLight) {
+    r.set_linear_light(Some(&LinearLight {
+        sun: Vec3::ZERO,
+        ambient: Ambient::Flat(Vec3::new(0.04, 0.04, 0.04)),
+        ..LinearLight::DEFAULT
+    }));
+    r.set_local_lights(&[*lamp]);
+    r.set_light_shadows(&[LightShadow::of(lamp).with_softness(0)]);
+}
+
+/// Is the floor at `x` darker in `img` than without a caster? (A step off
+/// the middle row, away from the card's own edges.)
+fn dark(img: &[u8], bare: &[u8], x: f32) -> bool {
+    let q = project(&below(), Vec3::new(x, 0.0, 0.2));
+    let sum = |c: [u8; 3]| c.iter().map(|&v| v as i32).sum::<i32>();
+    sum(px(bare, q)) - sum(px(img, q)) > 60
+}
+
+fn floor(r: &mut PcRenderer) {
+    let m = at(0.0, 0.0, 0.0);
+    r.draw_model_matrix(FLOOR, &m, Material::VertexLit, &ModelParams::DEFAULT);
+}
+
 /// The holes of a leaf are the holes of its shadow, at the same alpha: the
 /// floor under a column of the strip is dark exactly where the column is
-/// kept.
+/// kept. On the sun's map, and on a marked lamp's in a frame without one.
 #[test]
 fn the_shadow_has_the_holes_of_the_texture() {
     let _gpu = gpu();
@@ -580,15 +617,15 @@ fn the_shadow_has_the_holes_of_the_texture() {
     ];
     let shot = |r: &mut PcRenderer, lit, cutoff, caster: Option<Caster>, scroll: f32| {
         frame_from(r, &cam, |r| {
-            light(r, lit, &NOON);
+            match lit {
+                Some(lit) => {
+                    light(r, lit, &NOON);
+                    r.set_shadows(Some(&SHADOWS));
+                }
+                None => torch(r, &TORCH),
+            }
             r.set_water(1.0, &[]);
-            r.set_shadows(Some(&SHADOWS));
-            r.draw_model_matrix(
-                FLOOR,
-                &at(0.0, 0.0, 0.0),
-                Material::VertexLit,
-                &ModelParams::DEFAULT,
-            );
+            floor(r);
             r.set_alpha_cutoff(cutoff);
             let p = ModelParams {
                 shadow: ShadowCast::Mesh,
@@ -605,25 +642,19 @@ fn the_shadow_has_the_holes_of_the_texture() {
             }
         })
     };
-    let dark = |img: &[u8], bare: &[u8], x: f32| {
-        // (A step off the middle row, away from the card's own edges.)
-        let q = project(&cam, Vec3::new(x, 0.0, 0.2));
-        let (a, b) = (px(img, q), px(bare, q));
-        let sum = |c: [u8; 3]| c.iter().map(|&v| v as i32).sum::<i32>();
-        sum(b) - sum(a) > 60
-    };
     for msaa in [false, true] {
         r.set_msaa(msaa);
         for hw in [true, false] {
             r.set_hw_tnl(hw);
-            for lit in LITS {
+            for lit in LITS.map(Some).into_iter().chain([None]) {
+                let spread = if lit.is_some() { 1.0 } else { SPREAD };
                 let bare = shot(&mut r, lit, None, None, 0.0);
                 for caster in casters {
                     let what = format!("{caster:?}, {lit:?}, hw {hw}, msaa {msaa}");
                     // The pair's left sheet is half as wide.
                     let place = |k: usize| match caster {
-                        Caster::One(_) => column(k),
-                        Caster::Pair => column(k) * 0.5 - 1.1,
+                        Caster::One(_) => column(k) * spread,
+                        Caster::Pair => (column(k) * 0.5 - 1.1) * spread,
                     };
                     for (cutoff, first) in [(0.1, 26u8), (64.0 / 255.0, 64), (0.5, 128), (0.9, 230)]
                     {
@@ -637,7 +668,7 @@ fn the_shadow_has_the_holes_of_the_texture() {
                         }
                         if caster == Caster::Pair {
                             for x in [0.4, 1.1, 1.8] {
-                                assert!(dark(&img, &bare, x), "{what}: the whole one");
+                                assert!(dark(&img, &bare, x * spread), "{what}: the whole one");
                             }
                         }
                     }
@@ -662,36 +693,256 @@ fn the_shadow_has_the_holes_of_the_texture() {
     }
 }
 
-/// Casters off the view, unposed or of one texture don't mix their cuts up:
-/// two sheets with two textures and two cutoffs in one frame.
+/// A kept lamp map is drawn again when the holes of a still caster change:
+/// its texture's pixels, the way it is sampled, the cutoff, the scroll, a
+/// dynamic mesh's coordinates. Each frame is the one of a renderer that kept
+/// nothing; the same again draws no face, nor does a change that cuts
+/// nothing.
+#[test]
+fn a_kept_lamp_map_knows_the_holes_of_its_casters() {
+    const CANVAS: SpriteId = SpriteId::from_path("runtime/holes");
+    #[derive(Clone, Copy)]
+    struct Leaf {
+        texture: SpriteId,
+        cutoff: Option<f32>,
+        scroll: f32,
+        clock: f32,
+        filter: TexFilter,
+        flags: DrawFlags,
+        /// Drawn as a dynamic mesh, its `u` moved by this.
+        dynamic: Option<f32>,
+    }
+    let _gpu = gpu();
+    let native = || renderer(SimProfile::Native);
+    let (Some(mut kept), Some(mut fresh)) = (native(), native()) else {
+        return;
+    };
+    let shot = |r: &mut PcRenderer, lamp: &LocalLight, l: &Leaf| {
+        let img = frame_from(r, &below(), |r| {
+            torch(r, lamp);
+            r.set_water(l.clock, &[]);
+            floor(r);
+            r.set_alpha_cutoff(l.cutoff);
+            let p = ModelParams {
+                texture: Some(l.texture),
+                filter: l.filter,
+                flags: l.flags,
+                shadow: ShadowCast::Mesh,
+                double_sided: true,
+                uv_scroll: UvScroll::new(l.scroll, 0.0),
+                ..ModelParams::DEFAULT
+            };
+            match l.dynamic {
+                None => put(r, Way::Model, &flat(0.0), &p),
+                Some(du) => {
+                    let (mut v, i) = sheet();
+                    v.iter_mut().for_each(|v| v.uv.x += du);
+                    let mesh = DynamicMesh::new(&v, &i).textured(l.texture);
+                    r.draw_mesh(&mesh, &flat(0.0), &p);
+                }
+            }
+        });
+        (img, r.frame_times().lamp_faces)
+    };
+    // Eight columns, the opaque ones by `bits`, on `w` texels.
+    let columns = |w: u32, bits: u8| -> Vec<u8> {
+        (0..w * 4)
+            .flat_map(|k| {
+                let on = bits >> (k % w * 8 / w) & 1 == 1;
+                [40, 90, 220, if on { 255 } else { 0 }]
+            })
+            .collect()
+    };
+    let away = LocalLight::point(Vec3::new(60.0, 3.0, 0.0), Color::WHITE, 2.0);
+    let mut version = 0;
+    for hw in [true, false] {
+        kept.set_hw_tnl(hw);
+        fresh.set_hw_tnl(hw);
+        let mut last = Vec::new();
+        // `new`: the shadow changed. Then the same frame again.
+        let mut step = |rs: [&mut PcRenderer; 2], what: &str, l: &Leaf, new: bool| {
+            let [kept, fresh] = rs;
+            let what = format!("{what}, hw {hw}");
+            let (img, faces) = shot(kept, &TORCH, l);
+            assert_eq!(faces > 0, new, "{what}: {faces} faces");
+            shot(fresh, &away, l);
+            let (want, faces) = shot(fresh, &TORCH, l);
+            assert!(faces > 0 && img == want, "{what}: a stale map");
+            assert_eq!(shot(kept, &TORCH, l).1, 0, "{what}: again");
+            let was = std::mem::replace(&mut last, img);
+            assert!(!new || was != last, "{what} changes nothing");
+        };
+        let mut write = |rs: [&mut PcRenderer; 2], w: u32, bits: u8| {
+            version += 1;
+            let rgba = columns(w, bits);
+            let image = TextureImage {
+                width: w,
+                height: 4,
+                rgba: &rgba,
+            };
+            for r in rs {
+                r.write_texture(CANVAS, &image, version).unwrap();
+            }
+        };
+        let mut l = Leaf {
+            texture: CANVAS,
+            cutoff: Some(0.5),
+            scroll: 0.0,
+            clock: 1.0,
+            filter: TexFilter::Point,
+            flags: DrawFlags::NONE,
+            dynamic: None,
+        };
+        write([&mut kept, &mut fresh], 8, 0b0000_1111);
+        step([&mut kept, &mut fresh], "first", &l, true);
+        write([&mut kept, &mut fresh], 8, 0b0011_0101);
+        step([&mut kept, &mut fresh], "written in place", &l, true);
+        write([&mut kept, &mut fresh], 16, 0b1000_0110);
+        step([&mut kept, &mut fresh], "another size", &l, true);
+        l.scroll = 0.25;
+        step([&mut kept, &mut fresh], "scrolled", &l, true);
+        l.clock = 2.0;
+        step([&mut kept, &mut fresh], "the clock", &l, true);
+        l.flags = DrawFlags::CLAMP;
+        step([&mut kept, &mut fresh], "clamped", &l, true);
+        (l.scroll, l.flags) = (0.0, DrawFlags::NONE);
+        step([&mut kept, &mut fresh], "still", &l, true);
+        l.clock = 3.0;
+        step([&mut kept, &mut fresh], "a clock nothing reads", &l, false);
+        // A baked texture, and one loaded over it.
+        l.texture = STRIP;
+        step([&mut kept, &mut fresh], "another texture", &l, true);
+        l.cutoff = Some(0.9);
+        step([&mut kept, &mut fresh], "another cutoff", &l, true);
+        l.filter = TexFilter::Bilinear;
+        step([&mut kept, &mut fresh], "filtered", &l, true);
+        let baked: Vec<u8> = (0..8 * 4)
+            .flat_map(|k| [40, 90, 220, ALPHAS[7 - k % 8]])
+            .collect();
+        for r in [&mut kept, &mut fresh] {
+            r.upload_sprite(STRIP, 8, 4, &baked);
+        }
+        step([&mut kept, &mut fresh], "loaded again", &l, true);
+        for r in [&mut kept, &mut fresh] {
+            r.set_mipmaps(false);
+        }
+        assert!(shot(&mut kept, &TORCH, &l).1 > 0, "sampled another way");
+        for r in [&mut kept, &mut fresh] {
+            r.set_mipmaps(true);
+            upload(r);
+        }
+        // A dynamic mesh: the same triangles, other coordinates.
+        l.filter = TexFilter::Point;
+        l.dynamic = Some(0.0);
+        step([&mut kept, &mut fresh], "dynamic", &l, true);
+        l.dynamic = Some(0.25);
+        step([&mut kept, &mut fresh], "its coordinates", &l, true);
+        // Solid: no pixel or coordinate of it is in the map.
+        l.cutoff = None;
+        step([&mut kept, &mut fresh], "solid", &l, true);
+        l.dynamic = Some(0.5);
+        step(
+            [&mut kept, &mut fresh],
+            "a solid one's coordinates",
+            &l,
+            false,
+        );
+        (l.texture, l.dynamic) = (CANVAS, None);
+        step([&mut kept, &mut fresh], "a solid model", &l, true);
+        write([&mut kept, &mut fresh], 16, 0b0111_1001);
+        step([&mut kept, &mut fresh], "a solid one's pixels", &l, false);
+    }
+}
+
+/// Instanced copies cast as separate draws do, each by its own tint: one
+/// that blends is not cut, so its shadow has no holes, beside one that has.
+#[test]
+fn a_copy_casts_by_its_own_tint() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    let small = |x: f32| {
+        Mat34::from_rotation_scale_translation(
+            Vec3::new(std::f32::consts::FRAC_PI_2, 0.0, 0.0),
+            Vec3::new(0.4, 0.4, 0.4),
+            Vec3::new(x, 3.0, 0.0),
+        )
+    };
+    // (Where a copy's texture has its hole, off the copy's middle.)
+    for (model, hole) in [(SHEET, 0.4), (PAIR, 0.64)] {
+        for sun in [true, false] {
+            let spread = if sun { 1.0 } else { SPREAD };
+            let mut shot = |cast: bool| {
+                frame_from(&mut r, &below(), |r| {
+                    if sun {
+                        r.set_light(&NOON);
+                        r.set_shadows(Some(&SHADOWS));
+                    } else {
+                        torch(r, &TORCH);
+                    }
+                    floor(r);
+                    r.set_alpha_cutoff(Some(0.5));
+                    let p = ModelParams {
+                        texture: Some(MASK),
+                        double_sided: true,
+                        shadow: if cast {
+                            ShadowCast::Mesh
+                        } else {
+                            ShadowCast::None
+                        },
+                        ..ModelParams::DEFAULT
+                    };
+                    let veiled = Instance {
+                        tint: Color::rgba(255, 255, 255, 128),
+                        ..Instance::new(small(-1.4))
+                    };
+                    r.draw_model_instances(model, &[veiled, Instance::new(small(1.4))], &p);
+                })
+            };
+            let (bare, img) = (shot(false), shot(true));
+            let what = format!("{model:?}, sun {sun}");
+            assert!(dark(&img, &bare, (hole - 1.4) * spread), "{what}: blended");
+            assert!(!dark(&img, &bare, (hole + 1.4) * spread), "{what}: cut");
+            assert!(dark(&img, &bare, (1.4 - 0.64) * spread), "{what}: kept");
+        }
+    }
+}
+
+/// Casters don't mix their cuts up: textures and cutoffs side by side in one
+/// frame, a dynamic mesh with no holes before them. On both maps.
 #[test]
 fn each_caster_has_its_own_cut() {
     let _gpu = gpu();
     let Some(mut r) = renderer(SimProfile::Native) else {
         return;
     };
-    let cam = below();
-    let small = |x: f32| {
+    let small = |x: f32, z: f32| {
         Mat34::from_rotation_scale_translation(
             Vec3::new(std::f32::consts::FRAC_PI_2, 0.0, 0.0),
-            Vec3::new(0.5, 0.5, 0.5),
-            Vec3::new(x, 3.0, 0.0),
+            Vec3::new(0.4, 0.4, 0.4),
+            Vec3::new(x, 3.0, z),
         )
     };
-    for hw in [true, false] {
+    for (hw, sun) in [(true, true), (false, true), (true, false), (false, false)] {
         r.set_hw_tnl(hw);
+        let spread = if sun { 1.0 } else { SPREAD };
         let mut shot = |cast: bool| {
-            frame_from(&mut r, &cam, |r| {
-                r.set_light(&NOON);
-                r.set_shadows(Some(&SHADOWS));
-                let plain = ModelParams::DEFAULT;
-                r.draw_model_matrix(FLOOR, &at(0.0, 0.0, 0.0), Material::VertexLit, &plain);
+            frame_from(&mut r, &below(), |r| {
+                if sun {
+                    r.set_light(&NOON);
+                    r.set_shadows(Some(&SHADOWS));
+                } else {
+                    torch(r, &TORCH);
+                }
+                floor(r);
+                let shadow = if cast {
+                    ShadowCast::Mesh
+                } else {
+                    ShadowCast::None
+                };
                 let p = ModelParams {
-                    shadow: if cast {
-                        ShadowCast::Mesh
-                    } else {
-                        ShadowCast::None
-                    },
+                    shadow,
                     double_sided: true,
                     ..strip()
                 };
@@ -699,24 +950,75 @@ fn each_caster_has_its_own_cut() {
                     texture: Some(MASK),
                     ..p
                 };
+                let whole = ModelParams { texture: None, ..p };
                 let way = Way::Dynamic;
+                put(r, way, &small(0.0, 3.5), &whole);
                 r.set_alpha_cutoff(Some(0.9));
-                put(r, Way::Model, &small(-2.2), &p);
-                put(r, way, &small(0.0), &mask);
+                put(r, Way::Model, &small(-1.7, 0.0), &p);
+                put(r, way, &small(0.0, 0.0), &mask);
                 r.set_alpha_cutoff(Some(0.2));
-                put(r, way, &small(2.2), &p);
+                put(r, way, &small(1.7, 0.0), &p);
             })
         };
         let (img, bare) = (shot(true), shot(false));
-        let dark = |x: f32| {
-            let q = project(&cam, Vec3::new(x, 0.0, 0.1));
-            px(&bare, q)[0] as i32 - px(&img, q)[0] as i32 > 20
-        };
         for (k, a) in ALPHAS.iter().enumerate() {
-            let x = column(k) * 0.5;
-            assert_eq!(dark(x - 2.2), *a >= 230, "hw {hw}: left, alpha {a}");
-            assert_eq!(dark(x), k < 4, "hw {hw}: the mask, column {k}");
-            assert_eq!(dark(x + 2.2), *a >= 51, "hw {hw}: right, alpha {a}");
+            let hidden = |x: f32| dark(&img, &bare, (column(k) * 0.4 + x) * spread);
+            let what = format!("hw {hw}, sun {sun}, column {k}, alpha {a}");
+            assert_eq!(hidden(-1.7), *a >= 230, "{what}: left");
+            assert_eq!(hidden(0.0), k < 4, "{what}: the mask");
+            assert_eq!(hidden(1.7), *a >= 51, "{what}: right");
+        }
+    }
+}
+
+/// A caster the camera has never seen casts its holes from its first frame:
+/// nothing drew with its texture before the map needed it.
+#[test]
+fn a_caster_out_of_the_view_casts_its_holes() {
+    let _gpu = gpu();
+    let down = Camera3 {
+        eye: Vec3::new(0.0, 2.5, -3.0),
+        target: Vec3::ZERO,
+        fov_y: 60f32.to_radians(),
+        ..Camera3::DEFAULT
+    };
+    let high = Mat34::from_rotation_scale_translation(
+        Vec3::new(std::f32::consts::FRAC_PI_2, 0.0, 0.0),
+        Vec3::new(0.5, 0.5, 0.5),
+        Vec3::new(0.0, 6.0, 0.0),
+    );
+    for (hw, sun) in [(true, true), (false, true), (true, false), (false, false)] {
+        let Some(mut r) = renderer(SimProfile::Native) else {
+            return;
+        };
+        r.set_hw_tnl(hw);
+        let mut shot = |cast: bool| {
+            frame_from(&mut r, &down, |r| {
+                if sun {
+                    r.set_light(&NOON);
+                    r.set_shadows(Some(&SHADOWS));
+                } else {
+                    torch(r, &TORCH);
+                }
+                floor(r);
+                r.set_alpha_cutoff(Some(0.5));
+                let p = ModelParams {
+                    shadow: ShadowCast::Mesh,
+                    double_sided: true,
+                    ..strip()
+                };
+                if cast {
+                    put(r, Way::Model, &high, &p);
+                }
+            })
+        };
+        let (bare, img) = (shot(false), shot(true));
+        // (The lamp stands at 9 m: three times as wide as the sheet.)
+        let spread = if sun { 0.5 } else { 1.5 };
+        for (k, a) in ALPHAS.iter().enumerate() {
+            let q = project(&down, Vec3::new(column(k) * spread, 0.0, 0.2));
+            let hidden = px(&bare, q)[0] as i32 - px(&img, q)[0] as i32 > 20;
+            assert_eq!(hidden, *a >= 128, "hw {hw}, sun {sun}, alpha {a}");
         }
     }
 }
@@ -1028,7 +1330,8 @@ fn the_fog_takes_a_multiply_draw_to_white() {
                     close(&format!("{what}: gone"), gone, rgb(BACK), 1.0);
                     // Half way (the middle of the sheet is 5 m away).
                     let half = shot(&foggy(3.0, 7.0), tint, Blend::Multiply);
-                    let want = if lit == Lit::Linear && shading != Shading::Unlit {
+                    let linear = matches!(lit, Lit::Linear | Lit::Marked);
+                    let want = if linear && shading != Shading::Unlit {
                         // Fogged in linear light, as every draw of the tier.
                         own.map(|v| {
                             let l = trino_core::post::decode(v / 255.0);
@@ -1133,6 +1436,8 @@ fn all_modes(r: &mut PcRenderer, lit: Lit) {
     r.set_alpha_cutoff(Some(0.35));
     let mut leaf = strip();
     leaf.texture = Some(LEAF);
+    // (On a marked lamp's map, the only one here.)
+    leaf.shadow = ShadowCast::Mesh;
     let s = |x: f32, y: f32, z: f32, k: f32| {
         Mat34::from_rotation_scale_translation(Vec3::ZERO, Vec3::new(k, k, k), Vec3::new(x, y, z))
     };
@@ -1214,6 +1519,35 @@ fn every_kind_of_target_draws_the_same_modes() {
             }
         }
     }
+}
+
+/// Without linear light a mark is nothing: the modes draw the same bytes.
+#[test]
+fn a_marked_lamp_changes_nothing_without_linear_light() {
+    let _gpu = gpu();
+    let Some(mut r) = renderer(SimProfile::Native) else {
+        return;
+    };
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let mut shot = |marks: &[LightShadow]| {
+            frame(&mut r, |r| {
+                r.set_light_shadows(marks);
+                all_modes(r, Lit::Lamp);
+            })
+        };
+        assert!(shot(&[LightShadow::of(&LAMP)]) == shot(&[]), "hw {hw}");
+    }
+    // With it, the leaves shade the tiles behind them.
+    let mut shot = |on: bool| {
+        frame(&mut r, |r| {
+            all_modes(r, Lit::Marked);
+            if !on {
+                r.set_light_shadows(&[]);
+            }
+        })
+    };
+    assert!(shot(true) != shot(false));
 }
 
 /// Asking for nothing is the frame as it was, and a frame leaves nothing to

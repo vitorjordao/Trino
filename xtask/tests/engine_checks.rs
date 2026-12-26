@@ -230,6 +230,28 @@ fn the_linear_light_step_probes_the_native_profile_only() {
     }
 }
 
+/// The `lamp shadow` step: the native profile blocks a marked lamp on both
+/// T&L paths; the console profiles have no such maps.
+#[test]
+fn the_lamp_shadow_step_probes_the_native_profile_only() {
+    use castle64::selftest::{DynamicProbe, lamp_shadow};
+    let save_dir = tempfile::tempdir().unwrap();
+    for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
+        let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        let want = if profile == SimProfile::Native {
+            DynamicProbe::Probed
+        } else {
+            DynamicProbe::NoneHere
+        };
+        for gpu in [true, false] {
+            renderer.set_hw_tnl(gpu);
+            assert_eq!(lamp_shadow(&mut renderer), Ok(want), "GPU path {gpu}");
+        }
+    }
+}
+
 /// The `linear blend` step: the native profile shows the numbers worked out
 /// by hand on both T&L paths; the console profiles have no such tier.
 #[test]

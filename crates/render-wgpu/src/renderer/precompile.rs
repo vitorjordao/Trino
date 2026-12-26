@@ -17,8 +17,8 @@ use trino_core::CvdMode;
 use super::cvd::CvdKind;
 use super::{MSAA_SAMPLES, WaterGpu, scene_pipelines, upscale};
 use super::{
-    OFFSCREEN_FORMAT, SceneSources, StereoView, ao, atmosphere, cvd, depth_blit, gpu_tnl, post,
-    shadow, shadow_map, stereo,
+    OFFSCREEN_FORMAT, SceneSources, StereoView, ao, atmosphere, cvd, depth_blit, gpu_tnl, lamp_map,
+    linear, post, shadow, shadow_map, stereo,
 };
 use web_time::Instant;
 
@@ -57,6 +57,10 @@ pub(crate) enum JobKind {
     GpuTnlMs,
     /// The per-pixel water's MSAA twin.
     WaterMs,
+    /// The linear-light tier's of one kind of frame (ADR 0067, 0084).
+    Linear(linear::Variant),
+    /// The pass that draws the marked lamps' maps (ADR 0084).
+    LampMap,
 }
 
 /// What a job built.
@@ -76,6 +80,8 @@ pub(crate) enum Built {
     GpuTnl(Box<gpu_tnl::GpuTnl>),
     GpuTnlMs([wgpu::RenderPipeline; gpu_tnl::MESH_PIPES]),
     WaterMs(wgpu::BindGroupLayout, [wgpu::RenderPipeline; 2]),
+    Linear(linear::Variant, Box<linear::LinearPipes>),
+    LampMap(Box<lamp_map::LampPass>),
 }
 
 /// The handles every job builds from, cloned once per request (wgpu
@@ -105,6 +111,8 @@ pub(crate) struct Inputs {
     pub water_bgl: wgpu::BindGroupLayout,
     /// The adapter renders `Rgba16Float` (the post stack's chain format).
     pub hdr: bool,
+    /// The linear-light tier's layouts, where the request asks for it.
+    pub linear: Option<linear::LinearSource>,
 }
 
 /// Build one pass. Runs on a worker (native) or the render thread (Web).
@@ -198,6 +206,12 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
             let (bgl, pipes) = WaterGpu::ms_pipelines(d, &i.water_groups);
             Built::WaterMs(bgl, pipes)
         }
+        JobKind::Linear(v) => {
+            let src = (i.linear.as_ref()).expect("planned only with the linear tier asked for");
+            let shaders = src.shaders(d, v.terms, v.lamps);
+            Built::Linear(v, Box::new(src.build(d, &shaders, v.format(), v.samples())))
+        }
+        JobKind::LampMap => Built::LampMap(Box::new(lamp_map::LampPass::new(d, &i.tnl_groups[1]))),
     }
 }
 

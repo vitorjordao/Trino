@@ -142,7 +142,9 @@ impl PackageInfo {
         self.dir.join(&self.assets)
     }
 
-    /// The package's profile (`TRINO_SIM` still wins).
+    /// The package's profile (`TRINO_SIM` still overrides the look, though
+    /// native packages omit console previews unless built with
+    /// `[pc] profile = "n64"` or `"3ds"`).
     pub fn profile(&self) -> Option<trino_platform_pc::SimProfile> {
         trino_platform_pc::SimProfile::parse(&self.profile)
     }

@@ -99,6 +99,8 @@ impl PcRenderer {
                         depth_or_array_layers: 1,
                     },
                 );
+                self.sprite_rev += 1;
+                e.rev = self.sprite_rev;
                 e.alpha = alpha != SpriteAlpha::Opaque;
                 e.cutout = alpha == SpriteAlpha::Cutout;
             }

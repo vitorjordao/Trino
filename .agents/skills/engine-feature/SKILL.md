@@ -118,6 +118,11 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   that drew its card without a texture passed on the PC, and the browsers found it. Add the step to
   `xtask/tests/engine_checks.rs::the_steps_of_the_native_draws_probe_the_native_profile_only`, which
   asks for `Ok(true)` on both T&L paths.
+- **Two features merged in parallel meet where neither has a test** (ADR 0084, 0085): cutouts had the
+  sun's map, lamps had solid casters, and solid shadows under a lamp would have compiled and passed.
+  List what each side feeds the shared code (both lists of casters, everything a cache compares) and
+  test the pair: one feature on, the other's usual path off. For a cache, change each input alone,
+  compare with a renderer that kept nothing, and check that the same frame again draws nothing.
 - **A GPU resource a game rewrites has three paths: made, written over, replaced by another size**
   (ADR 0086). A test with one size only ever writes over. Take each through every place the handle
   goes (`runtime_texture.rs::WAYS`), with what the renderer worked out from the contents (a texture's
@@ -188,6 +193,17 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   an export whose value is not the default. Compare pixels with the core's reference, on
   both T&L paths (`crates/platform-pc/tests/linear_light.rs`). Break each path once: a scene
   with one state a frame lets all four through.
+- **Something kept between frames (a lamp's shadow map: ADR 0084) is compared by all it was drawn
+  from**, bit for bit: the mesh's revision, the matrix, the pose. Test every way it goes stale (moved,
+  posed, rewritten, gone, in and out of reach, a parameter no matrix holds, a mesh loaded again)
+  against a renderer that never kept it, and test that a still frame draws none, its draws in
+  another order included.
+- **A probe that answers "skipped" where there is no `read_pixel` proves nothing in a browser**: split
+  it into a frame and a check (`lamp_shadow_frame`, `check_lamp_shadow`) and read the frame back in
+  `apps/web/src/selftest.rs`.
+- **Two branches that merge without a conflict can still break each other** (ADR 0084 and 0078): the
+  lamps' casters posed a mesh by its clip where the other branch had taught every such place about
+  given matrices. After a merge, look for each branch's rule in the other one's new code.
 - **A second set of pipelines or passes needs one frame with every kind of draw** (ADR 0068): 14 of
   21 planted defects passed tests that drew one kind each. Draw them all, opaque and cut-out ones
   and 2D under the 3D too, by two routes that must agree

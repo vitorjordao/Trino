@@ -35,10 +35,11 @@ everything (the draw is opaque whatever its texture says), `1.0` only 255, `NaN`
 - **A texture that would blend is cut instead**, writes depth and leaves the translucent order. That
   is what the call asks for.
 - **`None` is the old frame, byte for byte**, on both T&L paths.
-- **The shadow has the same holes.** On the map tier a caster with a cutoff of its own is drawn with
-  its texture and cut at the same value; each submesh's surface brings its texture. Without a cutoff a
-  caster stays solid, as before: shadows of games that never asked don't move. Blob and planar shadows
-  stay solid.
+- **The shadow has the same holes**, the sun's and those of the marked lamps (ADR 0084). On a map a caster
+  with a cutoff of its own is drawn with its texture and cut at the same value; each submesh's surface
+  brings its texture. Without a cutoff a caster stays solid, as before: shadows of games that never asked
+  don't move. Blob and planar shadows stay solid. A copy of an instanced draw casts by its own tint: one
+  that blends is not cut.
 - **The shadow reads the base texture alone**, not a detail or surface layers, and a scroll at the
   frame's clock like the draw.
 
@@ -50,7 +51,8 @@ judged after the mirror of ADR 0081: a hull under a scale of -1 is still seen fr
 
 - **Flat shading lights the side that is seen**, by the triangle's normal turned to the camera. A
   smooth mesh keeps the normals it was baked with, pointing out: an outline is `Unlit` anyway.
-- **Shadows don't change.** A hull that should cast none has `ShadowCast::None`.
+- **Shadows don't change.** A hull that should cast none, from the sun or from a marked lamp, has
+  `ShadowCast::None`.
 
 ### 4. `Blend::Multiply`
 
@@ -70,7 +72,9 @@ translucent and additive draws by order, then distance.
 
 True on the PC's native profile and the Web, for the three. False on the N64, the 3DS and the PC's
 console profiles: the two calls do nothing there, and `Blend::Multiply` draws as `Blend::Alpha`.
-Neither console's renderer changed. A game asks, and gives those targets another art: a second mesh
+Neither console's renderer changed. An opaque draw with `Multiply` still leaves the N64's RSP and the
+3DS's PICA200 for the CPU's T&L there (their checks take `Blend::Alpha` alone), so it costs more than the
+same draw without it. A game asks, and gives those targets another art: a second mesh
 for the outline, a translucent dark for the stain.
 
 ## Consequences

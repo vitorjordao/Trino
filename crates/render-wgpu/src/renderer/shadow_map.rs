@@ -11,8 +11,12 @@
 //! and is rebuilt after a resize ([`MapPass::invalidate`]) or a new map
 //! size.
 
+use std::collections::HashMap;
+
 use trino_core::math3d::Mat34;
 use trino_core::{Color, ShadowSetting};
+
+use super::batch::TexKey;
 
 const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 
@@ -262,6 +266,64 @@ pub(super) struct Casters<'a> {
     /// The ones their textures cut, and each texture's run of them.
     pub cut: &'a [CutShadowVert],
     pub runs: &'a [(&'a wgpu::BindGroup, std::ops::Range<u32>)],
+}
+
+/// A part of a caster its texture cuts (`Renderer::set_alpha_cutoff`).
+pub(super) struct CasterCut {
+    /// As [`trino_core::ModelParams::submesh`].
+    pub submesh: u8,
+    pub texture: TexKey,
+    /// The draw's texture scroll, in repeats.
+    pub shift: [f32; 2],
+    /// [`cut_at`].
+    pub cutoff: f32,
+}
+
+/// World triangles of casters, the sun's map's and the lamps'.
+#[derive(Default)]
+pub(super) struct CasterTris {
+    pub solid: Vec<[f32; 3]>,
+    /// The ones their textures cut, and each texture's run of them.
+    pub cut: Vec<CutShadowVert>,
+    pub runs: Vec<(TexKey, std::ops::Range<u32>)>,
+}
+
+impl CasterTris {
+    pub fn clear(&mut self) {
+        self.solid.clear();
+        self.cut.clear();
+        self.runs.clear();
+    }
+
+    /// Append triangles that `part` cuts, in the run of its texture.
+    pub fn add_cut(
+        &mut self,
+        part: &CasterCut,
+        corners: impl Iterator<Item = ([f32; 3], [f32; 2])>,
+    ) {
+        let from = self.cut.len() as u32;
+        self.cut.extend(corners.map(|(pos, uv)| CutShadowVert {
+            pos,
+            uv: [uv[0] + part.shift[0], uv[1] + part.shift[1]],
+            cutoff: part.cutoff,
+        }));
+        let end = self.cut.len() as u32;
+        match self.runs.last_mut() {
+            Some((t, r)) if *t == part.texture && r.end == from => r.end = end,
+            _ if end > from => self.runs.push((part.texture, from..end)),
+            _ => {}
+        }
+    }
+
+    /// The runs with the groups of their textures.
+    pub fn grouped<'a>(
+        &self,
+        groups: &'a HashMap<TexKey, wgpu::BindGroup>,
+    ) -> Vec<(&'a wgpu::BindGroup, std::ops::Range<u32>)> {
+        (self.runs.iter())
+            .filter_map(|(t, r)| Some((groups.get(t)?, r.clone())))
+            .collect()
+    }
 }
 
 /// A `size`² depth map.

@@ -82,10 +82,11 @@ that changes the scene end one), and `DrawFlags::BLEND` makes one blend at full 
 which ones drew nothing.
 
 Three more modes there (`Caps::draw_modes`, [ADR 0085](adr/0085-cutoff-back-faces-multiply.md)):
-`set_alpha_cutoff` picks the alpha a leaf is cut at, in the picture and in its mapped shadow;
-`set_back_faces` draws only the faces that turn away, for an outline by an inverted hull, mirrored
-or not; and `Blend::Multiply` darkens or tints what is behind, fading to nothing in fog. The
-consoles cut at one half, draw front faces and take a multiply as an ordinary blend.
+`set_alpha_cutoff` picks the alpha a leaf is cut at, in the picture and in its mapped shadow (the
+sun's, or a marked lamp's); `set_back_faces` draws only the faces that turn away, for an outline by
+an inverted hull, mirrored or not; and `Blend::Multiply` darkens or tints what is behind, fading to
+nothing in fog. The consoles cut at one half, draw front faces and take a multiply as an ordinary
+blend.
 
 A game can write its own textures while it runs, on the PC and the Web
 ([ADR 0086](adr/0086-runtime-textures.md)): a canvas, a player's emblem, a minimap.

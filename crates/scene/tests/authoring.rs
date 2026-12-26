@@ -19,7 +19,7 @@ fn scenes_round_trip_through_files_with_every_component() {
     let scene = common::scene();
     scene.save(&path).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.contains("version: 10"));
+    assert!(text.contains("version: 11"));
     let back = Scene::load(&path).unwrap();
     assert_eq!(back, scene);
     assert_eq!(back.to_ron(), text, "stable text: clean diffs");
@@ -71,7 +71,7 @@ fn old_new_and_broken_scene_files_get_clear_answers() {
 
     for (text, needle) in [
         (r#"(version: 0, name: "x")"#, "no migration path"),
-        (r#"(version: 11, name: "x")"#, "newer than this engine"),
+        (r#"(version: 12, name: "x")"#, "newer than this engine"),
         (r#"(version: 1, name: 5)"#, "scene (v1) parse error"),
         (
             r#"(version: 2, name: "x", entities: 3)"#,
@@ -273,7 +273,7 @@ fn prefab_files_and_overrides() {
     prefab.save(&path).unwrap();
     assert_eq!(Prefab::load(&path).unwrap(), prefab);
     assert!(
-        Prefab::from_ron("(version: 9, root: (name: \"x\"))")
+        Prefab::from_ron("(version: 10, root: (name: \"x\"))")
             .unwrap_err()
             .contains("newer than this engine")
     );
@@ -303,7 +303,7 @@ fn prefab_files_and_overrides() {
                 material: Some("materials/glow".into()),
                 tint: Some([1, 2, 3, 4]),
                 visible: Some(false),
-                props: Vec::new(),
+                ..Override::default()
             },
             // No model: only visibility applies.
             Override {

@@ -35,7 +35,8 @@ struct MapParams {
     map2: vec4<f32>,
     // The shadow color; alpha is the strength.
     color: vec4<f32>,
-    // Toward the light, world (w unused).
+    // Toward the light, world; w: `ShadowLookup::across` (0 without a
+    // normal bias).
     to_light: vec4<f32>,
     // How far along the normal a pixel looks up the map, world units.
     offset: f32,
@@ -123,8 +124,8 @@ fn map_depth(q: vec2<i32>) -> f32 {
 // apart around `uv`: the sum of their depths and how many (x, y). A texel
 // counts once it is in front by more than a texel's depth per texel it is
 // off center, so a receiver sloping up to 45° to the light doesn't find
-// itself.
-fn blockers(uv: vec2<f32>, reference: f32, n: u32, step: f32, texel: f32) -> vec2<f32> {
+// itself; under a normal bias, as deep as its `slope` goes.
+fn blockers(uv: vec2<f32>, reference: f32, slope: vec2<f32>, n: u32, step: f32, texel: f32) -> vec2<f32> {
     let size = vec2<f32>(textureDimensions(t_shadow));
     let hi_t = vec2<i32>(size) - vec2<i32>(1, 1);
     let c = (f32(n) - 1.0) * 0.5;
@@ -135,7 +136,8 @@ fn blockers(uv: vec2<f32>, reference: f32, n: u32, step: f32, texel: f32) -> vec
             let o = (vec2<f32>(f32(i), f32(j)) - vec2<f32>(c, c)) * step;
             let q = clamp(vec2<i32>((uv + o) * size), vec2<i32>(0, 0), hi_t);
             let d = map_depth(q);
-            if d < reference - P.bias * length(o) / texel {
+            let gain = max(P.bias * length(o) / texel, dot(slope, abs(o) + texel));
+            if d < reference - gain {
                 sum = sum + d;
                 found = found + 1.0;
             }
@@ -145,9 +147,14 @@ fn blockers(uv: vec2<f32>, reference: f32, n: u32, step: f32, texel: f32) -> vec
 }
 
 // How much of the light a `side`×`side` grid of bilinear compares
-// `spacing` (uv) apart around `uv` finds blocked, 0..1 (PCF).
-fn pcf(uv: vec2<f32>, reference: f32, side: u32, spacing: f32) -> f32 {
+// `spacing` (uv) apart around `uv` finds blocked, 0..1 (PCF). `slope`: the
+// map depth the surface gains per uv, 0 without a normal bias: the compares
+// look deeper by what it gains across them (`ShadowLookup::rise`).
+fn pcf(uv: vec2<f32>, behind: f32, slope: vec2<f32>, side: u32, spacing: f32) -> f32 {
     let k = (f32(side) - 1.0) * 0.5;
+    let texel = 1.0 / f32(textureDimensions(t_shadow).x);
+    let reference = behind - ((k * spacing + texel) * (slope.x + slope.y)
+        - 1.5 * texel * max(slope.x, slope.y));
     var lit = 0.0;
     for (var j = 0u; j < side; j = j + 1u) {
         for (var i = 0u; i < side; i = i + 1u) {
@@ -199,7 +206,9 @@ fn fs_shadow_map(in: FullOut) -> @location(0) vec4<f32> {
     let reference = m.z - P.bias;
     // The even filter (ADR 0025's, and the whole story without contact
     // hardening).
-    var blocked = pcf(uv, reference, P.taps, P.spacing);
+    let slope = abs(vec2<f32>(dot(P.map0.xyz, wn), dot(P.map1.xyz, wn)))
+        * (P.to_light.w / max(ndl, 0.01));
+    var blocked = pcf(uv, reference, slope, P.taps, P.spacing);
     var lift = 1.0;
     if P.growth > 0.0 || P.fade > 0.0 {
         // The widest filter: three times the taps per side, 2.5 texels
@@ -213,9 +222,9 @@ fn fs_shadow_map(in: FullOut) -> @location(0) vec4<f32> {
         // the even filter looks (its taps, so the two agree on thin
         // casters) when it found shade: lit ground far from every caster
         // pays 16 reads.
-        var found = blockers(uv, reference, 4u, widest * 2.0 / 3.0, texel);
+        var found = blockers(uv, reference, slope, 4u, widest * 2.0 / 3.0, texel);
         if blocked > 0.0 {
-            found = found + blockers(uv, reference, P.taps, P.spacing, texel);
+            found = found + blockers(uv, reference, slope, P.taps, P.spacing, texel);
         }
         if found.y > 0.0 {
             // Their mean distance to the receiver along the light, world.
@@ -227,7 +236,7 @@ fn fs_shadow_map(in: FullOut) -> @location(0) vec4<f32> {
             if grow > 0.0 && lift > 0.0 {
                 let r = base + grow;
                 let side = clamp(u32(ceil(2.0 * r / gap - 0.001)) + 1u, P.taps, wide);
-                blocked = pcf(uv, reference, side, 2.0 * r / f32(side - 1u));
+                blocked = pcf(uv, reference, slope, side, 2.0 * r / f32(side - 1u));
             }
         }
     }

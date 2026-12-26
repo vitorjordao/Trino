@@ -64,14 +64,19 @@ jobs:
         # 2026 and `-latest` moves under you. macos-latest is Apple Silicon.
         os: [ubuntu-24.04, windows-2025, macos-latest]
     runs-on: ${{ matrix.os }}
+    # The Linux steps build the workspace with several sets of features: with
+    # full debug info that is over 100 GB. A backtrace needs the lines only.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v4
-      # This job's builds fill the runner's 14 GB: the linker then dies of a
+      # This job's builds fill the runner's disk: the linker then dies of a
       # bus error. What it never uses makes room (over 20 GB).
       - name: Free disk space (Linux)
         if: runner.os == 'Linux'
         run: |
-          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /usr/share/swift /opt/hostedtoolcache/CodeQL
           df -h /
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2

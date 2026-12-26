@@ -138,10 +138,11 @@ impl Doc {
         self.scene != self.saved
     }
 
-    /// Serialized form for disk.
+    /// The text a save writes. What didn't change since the file was read
+    /// keeps its lines: its comments and layout too.
     pub fn to_text(&self) -> String {
         match &self.kind {
-            DocKind::Scene => self.scene.to_ron(),
+            DocKind::Scene => self.scene.to_ron_over(&self.disk_text),
             DocKind::Prefab { .. } => {
                 let root = self
                     .scene
@@ -149,22 +150,23 @@ impl Doc {
                     .first()
                     .cloned()
                     .unwrap_or_else(|| Entity::new("root"));
-                Prefab::new(root).to_ron()
+                Prefab::new(root).to_ron_over(&self.disk_text)
             }
         }
     }
 
-    /// Write to disk; returns the written text.
-    pub fn save(&mut self) -> Result<(), String> {
+    /// Write to disk; returns the comments of the file the new text lacks.
+    pub fn save(&mut self) -> Result<Vec<String>, String> {
         let text = self.to_text();
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
         std::fs::write(&self.path, &text)
             .map_err(|e| format!("cannot write {}: {e}", self.path.display()))?;
+        let lost = trino_scene::lost_comments(&self.disk_text, &text);
         self.disk_text = text;
         self.saved = self.scene.clone();
-        Ok(())
+        Ok(lost)
     }
 
     /// Replace content from disk (external edit), as an undoable step.

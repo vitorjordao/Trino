@@ -288,7 +288,11 @@ pub fn pc_asset(data: &[u8]) {
     let kind = KINDS[k as usize % KINDS.len()];
     if let Ok(a) = trino_asset_pipeline::parse_baked(kind, rest.to_vec()) {
         for s in &a.sprites {
-            assert_eq!(s.rgba.len() as u64, s.width as u64 * s.height as u64 * 4);
+            // Blocks alone (issue #309) or a master: pixels either way.
+            assert_eq!(
+                s.pc_pixels().len() as u64,
+                s.width as u64 * s.height as u64 * 4
+            );
         }
         for m in &a.models {
             assert!(trino_core::render3d::Mesh::from_tmdl(&m.tmdl).is_ok());

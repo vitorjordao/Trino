@@ -260,10 +260,14 @@ impl LampMap {
     /// sine between the surface's normal and the face's axis.
     pub fn visibility(&self, pos: Vec3, n: Vec3, depth: &dyn Fn(usize, i32, i32) -> f32) -> f32 {
         let d = pos - self.pos;
+        // Past its reach the lamp gives nothing to take.
+        if d.dot(d) >= self.far * self.far || n.dot(d) >= 0.0 {
+            return 1.0;
+        }
         let i = self.face(d);
         let f = &self.faces[i];
         let z = d.dot(f.forward);
-        if n.dot(d) >= 0.0 || z <= self.near {
+        if z <= self.near {
             return 1.0;
         }
         let size = self.size as f32;
@@ -277,6 +281,11 @@ impl LampMap {
         let k = 0.5 / (z * self.tan);
         let x = (0.5 + d.dot(f.right) * k) * size;
         let y = (0.5 - d.dot(f.up) * k) * size;
+        // Off a spot's only face: out of its cone.
+        let edge = 0.5 * size;
+        if (x - edge).abs() >= edge || (y - edge).abs() >= edge {
+            return 1.0;
+        }
         let mut lit = 0.0;
         for b in 0..self.taps {
             for a in 0..self.taps {

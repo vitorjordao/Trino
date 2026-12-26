@@ -121,6 +121,12 @@ cargo xtask package 3ds --cia [--selftest] --project <dir>
 - Cargo 1.100+ stores build-script outputs under `build/<pkg>/<hash>/out/` instead of
   `build/<pkg>-<hash>/out/`; `find_steam_lib` checks both layouts when copying
   `libsteam_api` / `steam_api64.dll`.
+- A package has one form of each texture (#309, ADR 0093): `BakeOptions::for_pc_package` →
+  `Blocks::{Alone, Out}`; `audit_pc_dir` and `audit_web_dir` refuse both forms together. The
+  sizes by kind are `xtask/src/package/weights.rs`: a new entry kind or blob joins `parts`.
+- Asset sizes before and after, in seconds and with no compiler: `package --json` with stand-in
+  `cargo`, `wasm-bindgen` and `wasm-opt` scripts, as `xtask/tests/package_fake.rs` does (the bake
+  and the zip are the real ones).
 
 ## A demo: content profiles (issue #201)
 

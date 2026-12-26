@@ -47,7 +47,8 @@ pub enum EntryKind {
     SpritePreview3ds = 1,
     /// The PC's BCn blocks of the previous sprite entry (`TBCN`).
     SpriteBc = 2,
-    /// The Web's KTX2 file of the previous sprite entry.
+    /// A sprite as the Web's KTX2 file, alone (issue #309). A bundle baked
+    /// before that has the sprite's own entry in front of it.
     SpriteKtx2 = 3,
     Sound = 4,
     Music = 5,
@@ -196,6 +197,18 @@ impl Entry {
         match self.tier {
             1 => tier == crate::HwTier::Base,
             2 => tier == crate::HwTier::Expanded,
+            _ => true,
+        }
+    }
+
+    /// Does this entry begin an asset, coming after `first`, the one the
+    /// asset before it began with? Previews and blocks go with the sprite or
+    /// the model they are of. A KTX2 file is a sprite by itself, unless
+    /// `first` is that very sprite.
+    pub fn begins_asset(&self, first: &Entry) -> bool {
+        match self.kind {
+            EntryKind::SpritePreview3ds | EntryKind::SpriteBc | EntryKind::ModelGraded => false,
+            EntryKind::SpriteKtx2 => first.kind != EntryKind::Sprite || first.id != self.id,
             _ => true,
         }
     }
@@ -482,6 +495,35 @@ pub fn write_table(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A lone KTX2 file is a sprite, and so is the next one (issue #309).
+    #[test]
+    fn what_begins_an_asset() {
+        use EntryKind as K;
+        let entry = |kind, id| Entry {
+            kind,
+            codec: Codec::Stored,
+            flags: 0,
+            tier: 0,
+            id,
+            offset: 0,
+            stored: 0,
+            raw: 0,
+            hash: 0,
+        };
+        let sprite = entry(K::Sprite, 1);
+        let lone = entry(K::SpriteKtx2, 1);
+        // Its master in front, as bundles had it.
+        assert!(!entry(K::SpriteKtx2, 1).begins_asset(&sprite));
+        assert!(entry(K::SpriteKtx2, 2).begins_asset(&sprite));
+        assert!(entry(K::SpriteKtx2, 2).begins_asset(&lone));
+        // A font's table has its atlas's id.
+        assert!(entry(K::SpriteKtx2, 1).begins_asset(&entry(K::Font, 1)));
+        assert!(entry(K::Font, 1).begins_asset(&lone));
+        for kind in [K::SpritePreview3ds, K::SpriteBc, K::ModelGraded] {
+            assert!(!entry(kind, 1).begins_asset(&sprite), "{kind:?}");
+        }
+    }
 
     fn sample() -> Vec<u8> {
         let model = [7u8; 40];

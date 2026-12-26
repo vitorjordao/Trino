@@ -472,7 +472,8 @@ What a browser changes:
   no slot is intact. A private window without storage reports `save_capacity() == 0`.
 - **Assets** come in one pack per game (`assets/trino.pak`, `assets/solid-eleven.pak`),
   fetched at boot. Textures are KTX2 (Basis Universal), transcoded at load to BC on
-  desktops, ETC2 or ASTC on phones, RGBA8 elsewhere; sounds are `TSN2` (Vorbis by default)
+  desktops, ETC2 or ASTC on phones, RGBA8 where the browser has none of them (more video
+  memory, the same textures); sounds are `TSN2` (Vorbis by default)
   and the project's mix rides along (pack TPAK v3: v3 names asset groups, whose bundles
   sit beside the pack as `trino.<group>.tbnd` and download the first time the game loads
   the group, ADR 0022; v1 and v2 packs still load).

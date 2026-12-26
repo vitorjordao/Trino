@@ -507,8 +507,8 @@ pub fn decode_sounds(
 }
 
 /// Upload one baked sprite the way `target` shows it: the 3DS preview on
-/// the 3DS profile, the master on the N64's, and on the PC the BCn blocks
-/// where the GPU samples them, else those blocks decoded (logged once).
+/// the 3DS profile, the BCn blocks on the others where the GPU samples
+/// them, else those blocks decoded (logged once).
 /// A sprite with `mipmaps = true` (Bongo-Kart #178) goes up with its chain
 /// on the PC: the baked BC levels, or one made from the pixels; the
 /// console profiles sample its level 0 only.
@@ -518,7 +518,9 @@ pub fn upload_sprite(
     target: trino_asset_pipeline::Platform,
 ) {
     let id = trino_core::SpriteId(sprite.id);
-    if target == trino_asset_pipeline::Platform::Pc
+    // A package made for another profile has no other pixels for the 3DS's.
+    let blocks_only = sprite.rgba.is_empty();
+    if (target == trino_asset_pipeline::Platform::Pc || blocks_only)
         && let Some(c) = &sprite.compressed
     {
         let format = match c.format {
@@ -526,9 +528,9 @@ pub fn upload_sprite(
             trino_asset_pipeline::BcFormat::Bc3 => trino_platform_pc::CompressedFormat::Bc3,
             trino_asset_pipeline::BcFormat::Bc7 => trino_platform_pc::CompressedFormat::Bc7,
         };
-        // The master says what the alpha is (the blocks of a BC7 can't):
+        // The master said what the alpha is (the blocks of a BC7 can't):
         // a mask lets the GPU path cut it instead of the CPU path blending.
-        let alpha = trino_platform_pc::SpriteAlpha::of_rgba(&sprite.rgba);
+        let alpha = sprite.alpha;
         let levels = sprite
             .compressed_levels()
             .unwrap_or_else(|| vec![&c.data[..]]);
@@ -586,7 +588,7 @@ pub fn texture_line(renderer: &PcRenderer) -> String {
 
 /// Whose sprite pixels a renderer draws: the 3DS profile samples each
 /// sprite's 3DS format (the bake's `preview_3ds`), every other profile the
-/// master.
+/// PC's: the sprite's BC blocks where it has them, else the master.
 pub fn sprite_platform(renderer: &PcRenderer) -> trino_asset_pipeline::Platform {
     // By profile: a tier's Caps (the New 3DS's) are not the console's table.
     if renderer.profile() == SimProfile::N3ds {

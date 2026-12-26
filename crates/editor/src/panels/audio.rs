@@ -459,7 +459,7 @@ fn settings(
         let r = ui
             .add_enabled(
                 vorbis,
-                egui::Slider::new(&mut v, 0.0..=10.0)
+                theme::slider(&mut v, 0.0..=10.0)
                     .step_by(0.5)
                     .max_decimals(1),
             )
@@ -1027,7 +1027,7 @@ fn caption_section(
                 let default = if keys.important == Some(true) { 100 } else { 0 };
                 let mut v = keys.priority.unwrap_or(default) as u32;
                 let r = ui
-                    .add(egui::DragValue::new(&mut v).range(0..=255))
+                    .add(theme::drag(&mut v).range(0..=255))
                     .on_hover_text("A full caption queue drops the lowest first");
                 r.widget_info(|| {
                     egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, "Caption priority")
@@ -1045,7 +1045,7 @@ fn caption_section(
                     .seconds
                     .unwrap_or(trino_core::access::captions::DEFAULT_SECONDS);
                 let r = ui.add(
-                    egui::DragValue::new(&mut v)
+                    theme::drag(&mut v)
                         .range(0.1..=60.0)
                         .speed(0.1)
                         .max_decimals(1)

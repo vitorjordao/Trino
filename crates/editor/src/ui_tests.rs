@@ -1705,7 +1705,7 @@ fn asset_groups_chips_requires_cells_and_memory() {
     h.state_mut().cmds.push(Cmd::Save);
     h.run_steps(3);
     let saved = std::fs::read_to_string(tmp.path().join("scenes/showcase.scene.ron")).unwrap();
-    assert!(saved.contains("version: 10"), "migrated on save");
+    assert!(saved.contains("version: 11"), "migrated on save");
     assert!(
         saved.contains("requires: [\n        \"boot\",\n        \"selftest_level\",\n    ],"),
         "{}",
@@ -5388,7 +5388,7 @@ fn palette_slots_and_outlines_in_the_inspector() {
     let text = std::fs::read_to_string("scenes/showcase.scene.ron").unwrap();
     assert!(text.contains("Semantic(\"castle64.door.red\")"), "{text}");
     assert!(text.contains("outline: Some("), "{text}");
-    assert!(text.contains("version: 10"), "{text}");
+    assert!(text.contains("version: 11"), "{text}");
     // Edited outside: the slot's color and the outline's width follow.
     let mut outside = trino_scene::Scene::from_ron(&text).unwrap();
     let card = &mut outside.entities[i];
@@ -5686,4 +5686,454 @@ fn a_lights_gizmo_is_its_reach_and_its_cone() {
         rims[near(outer) as usize] += 1;
     }
     assert_eq!(rims, [96, 96 + 4], "both rings, and the cone's four sides");
+}
+
+/// A scene typed by hand with props, and an instance of a prefab whose part
+/// has some (issue #175).
+const PROPS_SCENE: &str = r#"// The yard, by hand.
+(
+    version: 11,
+    name: "yard",
+    entities: [
+        (name: "guard", props: Some((kind: "patrol", fields: [
+            (key: "speed", value: F32(1.1)), // brisk
+            (key: "sight", value: F32(4.0)),
+            (key: "area", value: Vec3((2.0, 1.0, 2.0))),
+            (key: "path", value: Vec3s([(0.0, 0.0, 0.0), (3.0, 0.0, 0.0)])),
+            (key: "door", value: Entity("exit")),
+            (key: "armed", value: Bool(false)),
+            (key: "tint", value: Color((255, 0, 0, 255))),
+        ]))),
+        // Typed wrong: too far, a key the schema lacks, another type.
+        (name: "odd", props: Some((kind: "patrol", fields: [
+            (key: "sight", value: F32(12.0)),
+            (key: "speeed", value: F32(1.0)),
+            (key: "speed", value: I32(9)),
+        ]))),
+        (name: "exit"),
+        (name: "post", prefab: Some((path: "prefabs/turret", overrides: [
+            (target: "barrel", props: [(key: "speed", value: F32(2.0))]),
+        ]))),
+    ],
+)
+"#;
+
+fn props_project(
+    size: egui::Vec2,
+) -> Option<(Harness<'static, App>, tempfile::TempDir, std::path::PathBuf)> {
+    temp_project_app_with(size, |_, to| {
+        std::fs::write(
+            to.join("assets/props.schema.ron"),
+            r#"(version: 1, kinds: [(kind: "patrol", help: "Walks to and fro.", fields: [
+                (key: "speed", default: F32(1.1), min: 0.0, max: 6.0, unit: "m/s"),
+                (key: "sight", default: F32(4.0), min: 0.5, max: 8.0, unit: "m", gizmo: Sphere),
+                (key: "area", default: Vec3((2.0, 1.0, 2.0)), min: 0.0, unit: "m", gizmo: Box),
+                (key: "path", default: Vec3s([]), gizmo: Path, help: "Where it walks."),
+                (key: "door", default: Entity("")),
+                (key: "armed", default: Bool(false)),
+                (key: "tint", default: Color((255, 255, 255, 255))),
+                (key: "loot", default: Asset("models/rock")),
+            ])])"#,
+        )
+        .unwrap();
+        std::fs::write(to.join("scenes/showcase.scene.ron"), PROPS_SCENE).unwrap();
+        std::fs::write(
+            to.join("prefabs/turret.prefab.ron"),
+            r#"(version: 8, // the turret
+                root: (name: "turret", children: [(name: "barrel", // turns
+                transform: (pos: (0.0, 1.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                collider: Some((shape: Box(size: (1.0, 1.0, 1.0)))),
+                props: Some((kind: "patrol", fields: [
+                    (key: "speed", value: F32(1.1)), // slow
+                    (key: "sight", value: F32(4.0)),
+                ])))]))"#,
+        )
+        .unwrap();
+    })
+}
+
+/// The lines the Scene view painted for props this frame.
+fn prop_gizmo_lines(h: &Harness<'static, App>) -> Vec<[egui::Pos2; 2]> {
+    let color = crate::theme::c::PROPS.gamma_multiply(0.85);
+    let shapes = h.output().shapes.iter();
+    shapes
+        .filter_map(|s| match &s.shape {
+            egui::Shape::LineSegment { points, stroke } if stroke.color == color => Some(*points),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Issue #175: a radius edited in the Inspector moves its sphere in the Scene
+/// view and, saved, one line of the file; what the schema refuses is shown as
+/// it is, with why, and nothing is written by looking.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn props_are_edited_from_the_schema_one_line_at_a_time() {
+    use crate::app::{Cmd, Tab};
+    let Some((mut h, _tmp, repo)) = props_project(egui::vec2(1600.0, 1000.0)) else {
+        return;
+    };
+    let file = || std::fs::read_to_string("scenes/showcase.scene.ron").unwrap();
+    let scene = |h: &Harness<'static, App>| h.state().doc.scene.clone();
+    let select = |h: &mut Harness<'static, App>, name: &str| {
+        let at = find(&h.state().doc.scene, name);
+        h.state_mut().cmds.push(Cmd::Select(Some(at)));
+        h.run_steps(4);
+    };
+    let loaded = scene(&h);
+    assert_eq!(prop_gizmo_lines(&h).len(), 0, "nothing selected");
+    select(&mut h, "guard");
+    let before = prop_gizmo_lines(&h);
+    // Three circles, a box, one stretch of path (what is behind the camera is cut).
+    assert!(before.len() > 100, "{}", before.len());
+    set_value(&mut h, "Prop sight", 2.0);
+    let after = prop_gizmo_lines(&h);
+    assert_ne!(before, after, "the sphere moved");
+    let sight = |h: &Harness<'static, App>| {
+        let s = scene(h);
+        let e = s.get(&find(&s, "guard")).unwrap();
+        e.props.as_ref().unwrap().get("sight").cloned()
+    };
+    assert_eq!(sight(&h), Some(trino_scene::PropValue::F32(2.0)));
+    h.state_mut().cmds.push(Cmd::Save);
+    h.run_steps(3);
+    let saved = file();
+    let changed: Vec<(&str, &str)> = PROPS_SCENE
+        .lines()
+        .zip(saved.lines())
+        .filter(|(a, b)| a != b)
+        .collect();
+    assert_eq!(PROPS_SCENE.lines().count(), saved.lines().count());
+    assert_eq!(changed.len(), 1, "{changed:?}");
+    assert!(changed[0].1.contains(r#"(key: "sight", value: F32(2.0))"#));
+    // The Game view has none of it.
+    h.state_mut().cmds.push(Cmd::FocusTab(Tab::Game));
+    h.run_steps(4);
+    assert_eq!(prop_gizmo_lines(&h).len(), 0, "the Game view is the game");
+    h.state_mut().cmds.push(Cmd::FocusTab(Tab::Scene));
+    h.run_steps(4);
+    // Undone, and saved as it was, to the byte.
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.run_steps(3);
+    assert_eq!(scene(&h), loaded);
+    h.state_mut().cmds.push(Cmd::Save);
+    h.run_steps(3);
+    assert_eq!(file(), PROPS_SCENE);
+
+    // Values the schema refuses: said, and left alone.
+    select(&mut h, "odd");
+    for want in [
+        "props `sight` is 12 m, out of the schema's range (0.5 to 8 m)",
+        "props `speeed` is not a field of kind `patrol`",
+        "props `speed` is i32, but the schema has it as f32",
+    ] {
+        h.get_by_label_contains(want).scroll_to_me();
+        h.run_steps(4);
+    }
+    assert_eq!(scene(&h), loaded, "only shown");
+    // Through every number box and out again.
+    for _ in 0..40 {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+    }
+    assert_eq!(scene(&h), loaded, "only looked at");
+    assert!(!h.state().doc.dirty());
+    // (By the accessibility action: the toast of the bake that refused this
+    // scene may lie over the buttons.)
+    let press = |h: &mut Harness<'static, App>, label: &str| {
+        h.get_by_label_contains(label).click_accesskit();
+        h.run_steps(4);
+    };
+    press(&mut h, "Remove speeed");
+    press(&mut h, "Set speed to its default");
+    set_value(&mut h, "Prop sight", 8.0);
+    let s = scene(&h);
+    let p = s.get(&find(&s, "odd")).unwrap().props.clone().unwrap();
+    let schema = h.state().lib.props_schema.clone().unwrap();
+    assert_eq!(schema.check(&p), [""; 0]);
+    // A key the file leaves out is added by asking.
+    press(&mut h, "Set loot");
+    let s = scene(&h);
+    let p = s.get(&find(&s, "odd")).unwrap().props.clone().unwrap();
+    let loot = trino_scene::PropValue::Asset("models/rock".into());
+    assert_eq!(p.get("loot"), Some(&loot));
+    for _ in 0..4 {
+        h.state_mut().cmds.push(Cmd::Undo);
+        h.run_steps(3);
+    }
+    assert_eq!(scene(&h), loaded, "one edit at a time");
+
+    // The schema edited outside is followed.
+    let text = std::fs::read_to_string("assets/props.schema.ron").unwrap();
+    std::fs::write(
+        "assets/props.schema.ron",
+        text.replace("max: 8.0", "max: 20.0"),
+    )
+    .unwrap();
+    wait_for(&mut h, "the schema", |app| {
+        let s = app.lib.props_schema.as_ref().unwrap();
+        s.kind("patrol").unwrap().field("sight").unwrap().max == Some(20.0)
+    });
+    select(&mut h, "odd");
+    assert!(
+        h.query_by_label_contains("out of the schema's range")
+            .is_none()
+    );
+
+    // And added to an entity that has none.
+    select(&mut h, "exit");
+    click(&mut h, "Add component");
+    h.get_by_label_contains("  Props").click_accesskit();
+    h.run_steps(4);
+    h.get_by_label("patrol").click_accesskit();
+    h.run_steps(4);
+    let s = scene(&h);
+    let p = s.get(&find(&s, "exit")).unwrap().props.clone();
+    assert_eq!(p, Some(schema.kind("patrol").unwrap().new_props()));
+    leave_temp_project(&repo);
+}
+
+/// Issue #175: one instance's own value of a key and its own place of a
+/// child, undone one by one; an override that points at nothing is said and
+/// can be taken out.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn an_instance_overrides_a_key_and_a_childs_place() {
+    use crate::app::Cmd;
+    use trino_scene::{ColliderOverride, Override, PropField, PropValue};
+    let Some((mut h, _tmp, repo)) = props_project(egui::vec2(960.0, 600.0)) else {
+        return;
+    };
+    let overrides = |h: &Harness<'static, App>| {
+        let s = &h.state().doc.scene;
+        let e = s.get(&find(s, "post")).unwrap();
+        e.prefab.as_ref().unwrap().overrides.clone()
+    };
+    let at = find(&h.state().doc.scene, "post");
+    h.state_mut().cmds.push(Cmd::Select(Some(at.clone())));
+    h.run_steps(4);
+    let first = overrides(&h);
+    // The root's fold is "More" too; the barrel's is the second.
+    let more = |h: &mut Harness<'static, App>| {
+        let nodes: Vec<_> = h.get_all_by_label_contains("More").collect();
+        assert_eq!(nodes.len(), 2);
+        nodes[1].scroll_to_me();
+        nodes[1].click_accesskit();
+        drop(nodes);
+        h.run_steps(8);
+    };
+    // (Through the accessibility tree: a toast can cover a small window's button.)
+    let tap = |h: &mut Harness<'static, App>, label: &str| {
+        match h.query_by_label(label) {
+            Some(n) => n.click_accesskit(),
+            None => h.get_by_label_contains(label).click_accesskit(),
+        }
+        h.run_steps(4);
+    };
+    more(&mut h);
+    tap(&mut h, "Own position");
+    let part = Override {
+        target: "barrel".into(),
+        props: vec![PropField::new("speed", PropValue::F32(2.0))],
+        ..Override::default()
+    };
+    let mut want = part.clone();
+    want.transform.pos = Some([0.0, 1.0, 0.0]);
+    assert_eq!(
+        overrides(&h),
+        [want.clone()],
+        "from where the prefab has it"
+    );
+    tap(&mut h, "Own sight");
+    set_value(&mut h, "Prop sight", 7.0);
+    want.props
+        .push(PropField::new("sight", PropValue::F32(7.0)));
+    assert_eq!(overrides(&h), [want.clone()]);
+    let resolved = h.state().resolved.items.iter();
+    let barrel = resolved
+        .filter(|i| i.name == "post/turret/barrel")
+        .find_map(|i| i.props.clone());
+    assert_eq!(barrel.unwrap().get("sight"), Some(&PropValue::F32(7.0)));
+    pick(&mut h, "Own collider", "None");
+    want.collider = Some(ColliderOverride::Remove);
+    assert_eq!(overrides(&h), [want.clone()]);
+    tap(&mut h, "Own shadow");
+    want.shadow = Some(Default::default());
+    assert_eq!(overrides(&h), [want]);
+    for size in [egui::vec2(960.0, 600.0), egui::vec2(1600.0, 1000.0)] {
+        h.set_size(size);
+        h.run_steps(6);
+        for part in ["Uniform scale", "Own position", "Own collider"] {
+            let nodes: Vec<_> = h.get_all_by_label_contains(part).collect();
+            nodes.last().unwrap().scroll_to_me();
+            drop(nodes);
+            h.run_steps(6);
+            let what = format!("instance overrides, at {part}");
+            crate::layout_audit::assert_clean(&mut h, size, true, &what);
+        }
+    }
+    for _ in 0..8 {
+        if overrides(&h) == first {
+            break;
+        }
+        h.state_mut().cmds.push(Cmd::Undo);
+        h.run_steps(3);
+    }
+    assert_eq!(overrides(&h), first, "undone");
+    // The prefab changes under it.
+    let gone = Override {
+        target: "muzzle".into(),
+        visible: Some(false),
+        ..Override::default()
+    };
+    let e = h.state_mut().doc.scene.get_mut(&at).unwrap();
+    e.prefab.as_mut().unwrap().overrides.push(gone);
+    h.run_steps(4);
+    let said = h.query_by_label_contains("`muzzle` is not in the prefab any more");
+    assert!(said.is_some());
+    tap(&mut h, "Remove the override of muzzle");
+    assert_eq!(overrides(&h), first);
+    leave_temp_project(&repo);
+}
+
+/// What somebody wrote around an entity goes where it goes, in the scene and
+/// in the prefab that takes an instance's changes; what a save can't keep is
+/// said (issue #175).
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_save_keeps_the_comments_or_says_which_it_lost() {
+    use crate::app::Cmd;
+    let Some((mut h, _tmp, repo)) = props_project(egui::vec2(1600.0, 1000.0)) else {
+        return;
+    };
+    let read = |f: &str| std::fs::read_to_string(f).unwrap();
+    let scene = || read("scenes/showcase.scene.ron");
+    let run = |h: &mut Harness<'static, App>, cmd: Cmd| {
+        h.state_mut().cmds.push(cmd);
+        h.run_steps(4);
+    };
+    let lost = |h: &Harness<'static, App>| -> Vec<String> {
+        let entries = h.state().log.entries.iter();
+        entries
+            .filter_map(|e| Some(e.text.split_once("comment not kept: ")?.1.to_string()))
+            .collect()
+    };
+    // Dropped on "move to the root": the last one now.
+    let from = find(&h.state().doc.scene, "odd");
+    run(&mut h, Cmd::Reparent { from, to: None });
+    run(&mut h, Cmd::Save);
+    let text = scene();
+    let names: Vec<&str> = h
+        .state()
+        .doc
+        .scene
+        .entities
+        .iter()
+        .map(|e| e.name.as_str())
+        .collect();
+    assert_eq!(names, ["guard", "exit", "post", "odd"]);
+    let said =
+        "// Typed wrong: too far, a key the schema lacks, another type.\n        (name: \"odd\"";
+    assert!(text.contains(said), "{text}");
+    assert_eq!(text.lines().count(), PROPS_SCENE.lines().count());
+    assert_eq!(lost(&h), [""; 0]);
+
+    // An instance's changes, applied to a prefab of an older version.
+    let post = find(&h.state().doc.scene, "post");
+    let turret = "prefabs/turret.prefab.ron";
+    run(&mut h, Cmd::ApplyOverrides(post));
+    let text = read(turret);
+    assert!(text.starts_with("(version: 9, // the turret\n"), "{text}");
+    assert!(text.contains(r#"value: F32(2.0)), // slow"#), "{text}");
+    assert!(text.contains("// turns"), "{text}");
+    // And its parts edited in place.
+    let parts = |h: &mut Harness<'static, App>, visible| {
+        let lib = &mut h.state_mut().lib;
+        let p = lib.prefabs.get_mut("prefabs/turret").unwrap();
+        p.root.children[0].visible = visible;
+    };
+    parts(&mut h, false);
+    run(&mut h, Cmd::SavePrefab("prefabs/turret".into()));
+    let text = read(turret);
+    assert!(text.contains("visible: false"), "{text}");
+    assert_eq!(text.matches("//").count(), 3, "{text}");
+    assert_eq!(lost(&h), [""; 0]);
+
+    // A comment inside what goes, goes: said.
+    let at = find(&h.state().doc.scene, "guard");
+    h.state_mut().doc.scene.entities.remove(at[0]);
+    run(&mut h, Cmd::Save);
+    assert_eq!(lost(&h), ["// brisk"]);
+    assert!(scene().contains(said));
+    leave_temp_project(&repo);
+}
+
+/// Every widget of the Props section, right and wrong values, at the smallest
+/// window and at the default one: nothing overlaps or runs off (issue #175).
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_props_section_fits() {
+    use crate::app::Cmd;
+    for size in [egui::vec2(960.0, 600.0), egui::vec2(1600.0, 940.0)] {
+        let Some((mut h, _tmp, repo)) = props_project(size) else {
+            return;
+        };
+        for (name, last) in [("guard", "Set loot"), ("odd", "Remove speeed")] {
+            let at = find(&h.state().doc.scene, name);
+            h.state_mut().cmds.push(Cmd::Select(Some(at)));
+            h.run_steps(4);
+            let what = format!("props of {name} at {size:?}");
+            crate::layout_audit::assert_clean(&mut h, size, true, &what);
+            h.get_by_label_contains(last).scroll_to_me();
+            h.run_steps(8);
+            crate::layout_audit::assert_clean(&mut h, size, true, &what);
+        }
+        leave_temp_project(&repo);
+    }
+}
+
+/// The gizmos are in metres around the entity, turned with it, and its scale
+/// changes none of them.
+#[test]
+fn prop_gizmos_turn_with_the_entity_and_ignore_its_scale() {
+    use crate::viewport::prop_lines;
+    use trino_core::Vec3;
+    use trino_scene::PropValue;
+    use trino_scene::schema::PropGizmo;
+    let t = trino_scene::Transform {
+        pos: [1.0, 2.0, 3.0],
+        rot: [0.0, 90.0, 0.0],
+        scale: [3.0, 0.5, 2.0],
+    };
+    let (m, at) = (t.matrix(), Vec3::new(1.0, 2.0, 3.0));
+    let far = |v: Vec3| v.dot(v).sqrt();
+    let near = |a: Vec3, b: Vec3| far(a - b) < 5e-3;
+    let ends = |g, v: PropValue| prop_lines(g, &v, &m).into_iter().flatten();
+    let sphere: Vec<Vec3> = ends(PropGizmo::Sphere, PropValue::F32(4.0)).collect();
+    assert_eq!(sphere.len(), 3 * 48 * 2);
+    assert!(sphere.iter().all(|p| (far(*p - at) - 4.0).abs() < 1e-3));
+    // Twelve edges; a quarter turn about Y puts the X size along Z.
+    let size = PropValue::Vec3([2.0, 4.0, 6.0]);
+    let corners: Vec<Vec3> = ends(PropGizmo::Box, size).collect();
+    assert_eq!(corners.len(), 24);
+    for p in corners {
+        let d = p - at;
+        let half = Vec3::new(d.x.abs(), d.y.abs(), d.z.abs());
+        assert!(near(half, Vec3::new(3.0, 2.0, 1.0)), "{half:?}");
+    }
+    // Where the entity's own axes put a point.
+    let unit = trino_scene::Transform {
+        scale: [1.0; 3],
+        ..t
+    };
+    let there = unit.matrix().transform_point(Vec3::new(1.0, 0.0, 2.0));
+    let line = prop_lines(PropGizmo::Point, &PropValue::Vec3([1.0, 0.0, 2.0]), &m)[0];
+    assert!(near(line[0], at) && near(line[1], there), "{line:?}");
+    let path = PropValue::Vec3s(vec![[0.0; 3], [1.0, 0.0, 2.0], [0.0; 3]]);
+    let path = prop_lines(PropGizmo::Path, &path, &m);
+    assert_eq!(path.len(), 2);
+    assert!(near(path[0][1], there) && near(path[1][0], there));
+    // Another type is another gizmo's.
+    assert!(prop_lines(PropGizmo::Sphere, &PropValue::I32(1), &m).is_empty());
 }

@@ -252,6 +252,75 @@ fn pipeline(
     )
 }
 
+/// The composites of a linear scene: over it, and the mask.
+pub(crate) type OverAo = [wgpu::RenderPipeline; 2];
+
+/// Group 0: the params, the depth and the occlusion.
+fn layout_entries(
+    device: &wgpu::Device,
+    multisampled: bool,
+    webgl2: bool,
+) -> wgpu::BindGroupLayout {
+    let mut entries = vec![
+        wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 1,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: super::depth_sample_type(webgl2),
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 2,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        },
+    ];
+    // WebGL2 reads the depth through a nearest sampler (`depth_as_float`).
+    if webgl2 {
+        entries.push(super::nearest_sampler_entry(super::NEAREST_DEPTH_BINDING.1));
+    }
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("trino-ao-bgl"),
+        entries: &entries,
+    })
+}
+
+/// The composites over a scene of linear light in `format`, for an
+/// [`AoPass`] of this kind.
+pub(super) fn over(
+    device: &wgpu::Device,
+    multisampled: bool,
+    webgl2: bool,
+    format: wgpu::TextureFormat,
+) -> OverAo {
+    let bgl = layout_entries(device, multisampled, webgl2);
+    let source = linear_wgsl(multisampled, webgl2);
+    let shader = super::blend::module(device, "trino-ao (linear scene)", source);
+    [
+        ("fs_apply_linear", Some(ADD_AND_KEEP)),
+        ("fs_mask_linear", None),
+    ]
+    .map(|(entry, blend)| pipeline(device, &shader, &bgl, entry, entry, format, blend))
+}
+
 pub(super) struct AoPass {
     bgl: wgpu::BindGroupLayout,
     /// WebGL2's nearest sampler for the depth (`super::depth_as_float`).
@@ -268,7 +337,7 @@ pub(super) struct AoPass {
     kind: (bool, bool),
     /// The scene color it writes.
     format: wgpu::TextureFormat,
-    linear: Option<[wgpu::RenderPipeline; 2]>,
+    pub linear: Option<OverAo>,
 }
 
 impl AoPass {
@@ -281,46 +350,7 @@ impl AoPass {
         webgl2: bool,
     ) -> AoPass {
         let shader = super::blend::module(device, "trino-ao", wgsl(multisampled, webgl2));
-        let mut entries = vec![
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: super::depth_sample_type(webgl2),
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 2,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            },
-        ];
-        // WebGL2 reads the depth through a nearest sampler (`depth_as_float`).
-        if webgl2 {
-            entries.push(super::nearest_sampler_entry(super::NEAREST_DEPTH_BINDING.1));
-        }
-        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("trino-ao-bgl"),
-            entries: &entries,
-        });
+        let bgl = layout_entries(device, multisampled, webgl2);
         let pipeline = |label: &str, entry: &str, format, blend| {
             pipeline(device, &shader, &bgl, label, entry, format, blend)
         };
@@ -481,17 +511,11 @@ impl AoPass {
         run(encoder, &self.blur_v, &t.from_tmp, &t.raw, clear);
         zone(encoder, "ao apply");
         let composite = if linear {
-            let pipes = self.linear.get_or_insert_with(|| {
-                let source = linear_wgsl(self.kind.0, self.kind.1);
-                let shader = super::blend::module(device, "trino-ao (linear scene)", source);
-                [
-                    ("fs_apply_linear", Some(ADD_AND_KEEP)),
-                    ("fs_mask_linear", None),
-                ]
-                .map(|(entry, blend)| {
-                    pipeline(device, &shader, &self.bgl, entry, entry, self.format, blend)
-                })
-            });
+            let (ms, webgl2) = self.kind;
+            let format = self.format;
+            let pipes = self
+                .linear
+                .get_or_insert_with(|| over(device, ms, webgl2, format));
             &pipes[params.mask as usize]
         } else if params.mask {
             &self.mask

@@ -1359,6 +1359,7 @@ impl App {
             ships: self.ships,
             scene_path: &self.doc.path,
             physics_cells: self.physics_cells,
+            props_schema: self.lib.props_schema.as_ref(),
             access: self.access.view(),
             captions: Some((
                 &self.access.caption,
@@ -1573,6 +1574,35 @@ impl App {
         Ok(())
     }
 
+    /// Write a prefab over its file, keeping what the file says around what
+    /// changed.
+    fn save_prefab_file(&mut self, file: PathBuf, prefab: &Prefab) -> Result<(), String> {
+        let disk = std::fs::read_to_string(&file).unwrap_or_default();
+        let text = prefab.to_ron_over(&disk);
+        self.write_echo(file.clone(), text.clone())?;
+        self.warn_lost(&file, &trino_scene::lost_comments(&disk, &text));
+        Ok(())
+    }
+
+    /// Say which comments of a file a save could not keep.
+    fn warn_lost(&mut self, file: &Path, lost: &[String]) {
+        let Some(first) = lost.first() else { return };
+        for c in lost {
+            self.log
+                .warn(format!("{}: comment not kept: {c}", file.display()));
+        }
+        let first: String = first.chars().take(60).collect();
+        self.log.toast(
+            Level::Warn,
+            format!(
+                "{} {}: {} comment(s) not kept, listed in the Console: {first}",
+                icon::WARNING,
+                file.display(),
+                lost.len()
+            ),
+        );
+    }
+
     fn sync_files(&mut self) {
         // A scene opened from outside `scenes/` (found by Open Scene in
         // `docs/`, say) follows its file like any other.
@@ -1775,6 +1805,28 @@ impl App {
                     Ok(settings) => {
                         if settings != self.lib.physics {
                             self.lib.physics = settings;
+                            self.mark_lib_changed();
+                            self.log.toast(
+                                Level::Ok,
+                                format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
+                            );
+                        }
+                    }
+                    Err(e) => self
+                        .log
+                        .toast(Level::Error, format!("{}: {e}", p.display())),
+                }
+            } else if s == trino_scene::schema::PROPS_SCHEMA_FILE {
+                // The props schema (issue #175): the Inspector's fields, the
+                // gizmos and the scene's problems follow it.
+                let read = text
+                    .as_deref()
+                    .map(trino_scene::schema::PropsSchema::from_ron)
+                    .transpose();
+                match read {
+                    Ok(schema) => {
+                        if schema != self.lib.props_schema {
+                            self.lib.props_schema = schema;
                             self.mark_lib_changed();
                             self.log.toast(
                                 Level::Ok,
@@ -2010,7 +2062,7 @@ impl App {
                     .lib
                     .apply_overrides_to_prefab(&mut self.doc.scene, &path)?;
                 let file = Library::prefab_file(Path::new(""), &logical);
-                self.write_echo(file, prefab.to_ron())?;
+                self.save_prefab_file(file, &prefab)?;
                 self.mark_lib_changed();
                 for s in stale {
                     self.log.warn(format!("dropped stale override `{s}`"));
@@ -2031,7 +2083,7 @@ impl App {
                     .ok_or("unknown prefab")?
                     .clone();
                 let file = Library::prefab_file(Path::new(""), &logical);
-                self.write_echo(file, prefab.to_ron())?;
+                self.save_prefab_file(file, &prefab)?;
                 self.mark_lib_changed();
             }
             Cmd::PlayHere => self.start_play_here(),
@@ -2925,13 +2977,14 @@ impl App {
         if self.doc.dirty() {
             self.save_doc()?;
         }
-        if let Some(d) = self.parked.as_mut().filter(|d| d.dirty()) {
-            d.save()?;
+        let mut lost = Vec::new();
+        let others = self.parked.iter_mut().chain(&mut self.open_docs);
+        for d in others.filter(|d| d.dirty()) {
+            lost.push((d.path.clone(), d.save()?));
             self.written.insert(d.path.clone(), d.disk_text.clone());
         }
-        for d in self.open_docs.iter_mut().filter(|d| d.dirty()) {
-            d.save()?;
-            self.written.insert(d.path.clone(), d.disk_text.clone());
+        for (path, lost) in lost {
+            self.warn_lost(&path, &lost);
         }
         self.flush_pending();
         Ok(())
@@ -2939,7 +2992,7 @@ impl App {
 
     pub fn save_doc(&mut self) -> Result<(), String> {
         let path = self.doc.path.clone();
-        self.doc.save()?;
+        let lost = self.doc.save()?;
         self.written
             .insert(path.clone(), self.doc.disk_text.clone());
         if let DocKind::Prefab { logical } = &self.doc.kind {
@@ -2954,6 +3007,7 @@ impl App {
             Level::Ok,
             format!("{} saved {}", icon::FLOPPY_DISK, path.display()),
         );
+        self.warn_lost(&path, &lost);
         Ok(())
     }
 
@@ -4713,8 +4767,10 @@ impl App {
         let save = |app: &mut App| match (to, tab) {
             (Leave::Tab, Some(i)) => {
                 let d = &mut app.open_docs[i];
-                d.save()?;
-                app.written.insert(d.path.clone(), d.disk_text.clone());
+                let lost = d.save()?;
+                let path = d.path.clone();
+                app.written.insert(path.clone(), d.disk_text.clone());
+                app.warn_lost(&path, &lost);
                 Ok(())
             }
             (Leave::Tab, None) => Ok(()),
@@ -5827,6 +5883,7 @@ impl egui_dock::TabViewer for TabView<'_> {
                     ships: app.ships,
                     scene_path: &app.doc.path,
                     physics_cells: app.physics_cells,
+                    props_schema: app.lib.props_schema.as_ref(),
                     access: app.access.view(),
                     captions: Some((
                         &app.access.caption,

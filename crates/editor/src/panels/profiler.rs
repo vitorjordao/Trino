@@ -524,7 +524,7 @@ fn frame_view(app: &mut App, ui: &mut egui::Ui, lanes: &[(u8, u8)]) {
         }
         let w = (ui.available_width() - 150.0).clamp(60.0, 360.0);
         ui.spacing_mut().slider_width = w;
-        let r = ui.add(egui::Slider::new(&mut p.frame, 0..=count - 1).show_value(false));
+        let r = ui.add(theme::view_slider(&mut p.frame, 0..=count - 1).show_value(false));
         let _ = r;
         if theme::named_icon_button(ui, icon::CARET_RIGHT, "Next frame").clicked() {
             p.frame = (p.frame + 1).min(count - 1);

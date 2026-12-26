@@ -119,7 +119,9 @@ min_psnr = 38                    # ...checked: below 38 dB the bake fails
 | `RGBA8` | 32 | everything | sides not multiples of 4, gradients that need it |
 
 - The PC bake writes the blocks (`<id>.bc`, `compressed` in the index); the master
-  stays beside it. The runner and the editor upload the blocks where the GPU samples
+  stays beside it, for the tools and the 3DS look. A package (`package pc`) has the one its
+  profile draws: the blocks alone, or for `profile = "3ds"` the master and
+  its 3DS preview ([ADR 0093](adr/0093-package-sizes.md)). The runner and the editor upload the blocks where the GPU samples
   BC (`TEXTURE_COMPRESSION_BC`, every desktop GPU) and the decoded blocks otherwise,
   so the picture is the same. `TRINO_BC=0` forces the fallback.
 - BC4/BC5 (one and two channels) are not offered: wgpu has no texture swizzle to
@@ -136,8 +138,9 @@ min_psnr = 38                    # ...checked: below 38 dB the bake fails
 | `KTX2-UASTC` | 1 byte a texel | BC7 / ASTC 4×4: 1 byte a texel | what ETC1S blurs (gradients, faces, UI) |
 | `RGBA8` | 4 bytes a texel | 4 bytes a texel | sides not multiples of 4, pixel art that must stay exact |
 
-- The bake writes `<id>.ktx2` beside the master (`ktx2` in the index), and `cargo xtask
-  build web` packs the KTX2 instead of the master. The page transcodes each texture
+- The bake writes `<id>.ktx2` beside the master (`ktx2` in the index); the pack and the
+  groups' bundles hold the KTX2 in the master's place, so each texture once
+  ([ADR 0093](adr/0093-package-sizes.md)). The page transcodes each texture
   once, with Binomial's transcoder, to BC on desktops, ETC2 or ASTC on phones, RGBA8
   where the GPU has none (`TRINO_ASSETS: … target=BC` in the console says which).
 - `auto` (the default) keeps the smallest download that reaches the threshold: ETC1S,
@@ -600,6 +603,13 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   20-byte fields (key, tag, three words), the lists' words and a UTF-8 pool; `scene check`
   reports broken references, wrong types, an `Asset` the manifest does not declare and a key
   typed differently in two scenes.
+- **What props hold** (`assets/props.schema.ron`, optional,
+  [ADR 0092](adr/0092-props-schema-and-instance-overrides.md)): `(version: 1, kinds: [(kind: "patrol",
+  fields: [(key: "sight", default: F32(4.0), min: 0.5, max: 8.0, unit: "m", gizmo: Sphere)])])`. A
+  field's type is its default's; `min`, `max`, `unit`, `help` and `gizmo` (`Sphere`, `Box`, `Point`,
+  `Path`) are optional. `scene check`, the bake and `scene export` then refuse an unknown kind or key,
+  another type and a number out of range; the editor has a field and a gizmo for each. The file is
+  not baked, and a default is never filled in.
 - **Materials per submesh** (`materials` on an entity's `model`, scene v9 and prefab v7
   unchanged, TSCN v12, [ADR 0059](adr/0059-tmdl-submeshes.md)): `model: Some((path:
   "models/house", materials: ["materials/wall", "materials/roof"]))`. Entry `i` is the material

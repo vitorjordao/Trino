@@ -345,6 +345,8 @@ fn sun_map(look: Option<&ShadowLookup>, debug: Option<Color>) -> [f32; 24] {
         f[12..16].copy_from_slice(&[l.offset, l.bias, l.spacing, l.distance]);
         f[16] = l.taps as f32;
         f[17] = 1.0;
+        f[18] = l.across;
+        f[19] = 1.0 / l.size.max(1) as f32;
         if let Some(c) = debug {
             f[20..24].copy_from_slice(&[c.r, c.g, c.b, c.a].map(|v| v as f32 / 255.0));
         }
@@ -353,7 +355,7 @@ fn sun_map(look: Option<&ShadowLookup>, debug: Option<Color>) -> [f32; 24] {
 }
 
 /// Pipelines of one target (its format and samples).
-pub(super) struct LinearPipes {
+pub(crate) struct LinearPipes {
     /// The CPU path's triangles: opaque, blended, additive, cutout, multiply.
     pub tri: [wgpu::RenderPipeline; 5],
     /// The GPU path's, by [`gpu_tnl::linear_slot`].
@@ -545,6 +547,24 @@ impl LinearSource {
             module(device, "linear_tri.wgsl", tri),
             module(device, "linear_mesh.wgsl", mesh),
         ]
+    }
+
+    /// The pipelines of `v` returning linear color, for a target that
+    /// blends in linear light (`blend.rs`).
+    pub(super) fn blend_pipes(
+        &self,
+        device: &wgpu::Device,
+        v: Variant,
+        float: wgpu::TextureFormat,
+    ) -> LinearPipes {
+        let [tri, mesh] = self.wgsl(v.terms, v.lamps);
+        let twin = |label, source: String| module(device, label, super::blend::twin(&source));
+        let shaders = [
+            twin("linear_tri.wgsl (linear blend)", tri),
+            twin("linear_mesh.wgsl (linear blend)", mesh),
+        ];
+        let format = super::blend::format(v.hdr, float);
+        self.build(device, &shaders, format, v.samples())
     }
 
     pub(super) fn build(
@@ -776,24 +796,6 @@ impl LinearGpu {
         self.source.clone()
     }
 
-    /// The same pipelines returning linear color, for a target that blends
-    /// in linear light (`blend.rs`).
-    pub(super) fn blend_pipes(
-        &self,
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
-        samples: u32,
-        terms: Terms,
-    ) -> LinearPipes {
-        let [tri, mesh] = self.source.wgsl(terms, self.shadowed);
-        let twin = |label, source: String| module(device, label, super::blend::twin(&source));
-        let shaders = [
-            twin("linear_tri.wgsl (linear blend)", tri),
-            twin("linear_mesh.wgsl (linear blend)", mesh),
-        ];
-        self.source.build(device, &shaders, format, samples)
-    }
-
     /// Write the frame's sets and, with a map, draw its casters
     /// from the sun (`debug`: the shadow's debug view, in this color); bring
     /// the maps of `lamps` and the tables of `skies` up to date. Before the
@@ -832,8 +834,11 @@ impl LinearGpu {
         let marks = lamps.as_ref().map_or(&[][..], |l| l.marks);
         let bytes = sets.bytes(marks);
         queue.write_buffer(&self.sets, 0, &bytes);
-        let look =
-            map.map(|(p, _)| ShadowLookup::new(&p.fit, p.map_size, p.softness, p.taps, p.distance));
+        let look = map.map(|(p, _)| ShadowLookup {
+            offset: p.offset(),
+            across: p.across(),
+            ..ShadowLookup::new(&p.fit, p.map_size, p.softness, p.taps, p.distance)
+        });
         queue.write_buffer(
             &self.params,
             0,
@@ -1034,6 +1039,63 @@ mod tests {
             format!("vec2<f32>({}.0, {}.0)", sky::WIDTH, sky::HEIGHT),
         ] {
             assert!(source.contains(&text), "{text}");
+        }
+    }
+
+    /// Prints a `== name` line before each pipeline it builds, for a driver
+    /// that says what a shader compiled to (docs/TESTING.md, "Registers of a
+    /// shader").
+    #[test]
+    #[ignore = "a measurement"]
+    fn shader_stats() {
+        let r = match pollster::block_on(super::super::PcRenderer::new_headless(
+            super::super::SimProfile::Native,
+        )) {
+            Ok(r) => r,
+            Err(e) => return eprintln!("skipping: {e}"),
+        };
+        eprintln!("adapter: {}", r.adapter_info());
+        let gpu = LinearGpu::new(&r.device, &r.globals_bgl, &r.tex3d_bgl, false);
+        let format = super::super::OFFSCREEN_FORMAT;
+        let alpha = wgpu::BlendState::ALPHA_BLENDING;
+        for lamps in [false, true] {
+            for terms in Terms::ALL {
+                for twin in [false, true] {
+                    let source = gpu.source.wgsl(terms, lamps);
+                    let twinned = source.map(|s| {
+                        if twin {
+                            super::super::blend::twin(&s)
+                        } else {
+                            s
+                        }
+                    });
+                    let [tri, mesh] = twinned.map(|s| module(&r.device, "stats", s));
+                    let name = |path: &str, fs: &str| {
+                        let lamps = if lamps { "lamps" } else { "none" };
+                        let blend = if twin { "linear" } else { "encoded" };
+                        eprintln!("== {path} {terms:?} {lamps} {blend} {fs}");
+                    };
+                    for (fs, i) in [
+                        ("fs_linear", 2),
+                        ("fs_linear_cut", 6),
+                        ("fs_linear_mul", 20),
+                    ] {
+                        name("tri", fs);
+                        super::super::lit_tri_pipeline(
+                            &r.device,
+                            &gpu.source.tri_layout,
+                            &tri,
+                            ("vs_tri_linear", fs),
+                            (format, 1),
+                            true,
+                            alpha,
+                        );
+                        name("mesh", fs);
+                        let entries = (&mesh, &gpu.source.mesh_layout, "vs_mesh_linear", fs);
+                        gpu_tnl::mesh_pipeline(&r.device, i, entries, 1, format);
+                    }
+                }
+            }
         }
     }
 

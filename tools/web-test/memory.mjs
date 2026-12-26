@@ -30,15 +30,20 @@ export function countGpu(options) {
     // The objects refused that the page still has: each is an empty texture or
     // buffer something draws with.
     empty: () => [...empty.values()],
+    // What the textures held now were given (WebGL2): a line per texture.
+    picture_bytes: () => [...held].filter(([k]) => given.has(k)).reduce((n, [, h]) => n + h.bytes, 0),
+    pictures: () => [...held].filter(([k]) => given.has(k)).map(([k, h]) => `${h.what}: ${given.get(k).join(" ")}`).sort(),
   });
   const held = new Map();
   const empty = new Map();
+  const given = new Map();
   let next = 1;
   const ids = new WeakMap();
   const id = (o) => ids.get(o) || (ids.set(o, next), next++);
   const free = (o) => {
     const k = o && id(o);
     empty.delete(k);
+    given.delete(k);
     const h = held.get(k);
     if (!h) return;
     held.delete(k);
@@ -129,6 +134,24 @@ export function countGpu(options) {
       gpu.uploaded += a[2] && a[2].byteLength ? (a[4] || a[2].byteLength) : 0;
       return real.apply(this, a);
     });
+    // A hash of the texels a texture is given (FNV-1a), and whether as blocks.
+    const texels = (blocks, at) =>
+      function (real, a) {
+        const [data, from = 0, length = 0] = a.slice(at);
+        const o = this.getParameter(binding[a[0]]);
+        if (o && data && data.buffer) {
+          const size = data.BYTES_PER_ELEMENT || 1;
+          const bytes = new Uint8Array(data.buffer, data.byteOffset + from * size, length ? length * size : data.byteLength - from * size);
+          let h = 0x811c9dc5;
+          for (const b of bytes) h = Math.imul(h ^ b, 0x01000193);
+          const k = id(o);
+          if (!given.has(k)) given.set(k, []);
+          given.get(k).push(`${blocks ? "blocks" : "texels"}@${a[1]}:${bytes.length}:${(h >>> 0).toString(16)}`);
+        }
+        return real.apply(this, a);
+      };
+    wrap("compressedTexSubImage2D", texels(true, 7));
+    wrap("texSubImage2D", texels(false, 8));
     for (const name of ["deleteTexture", "deleteBuffer", "deleteRenderbuffer"]) {
       wrap(name, function (real, a) {
         free(a[0]);
@@ -151,6 +174,7 @@ export function countGpu(options) {
         gpu.bytes = 0;
         held.clear();
         empty.clear();
+        given.clear();
       },
       true,
     );
@@ -442,6 +466,63 @@ export async function memoryCheck(browser, url, { webgl2 = true, ceiling = Infin
   return { bad, out };
 }
 
+/// A context lost with an asset group up (issue #309): every texture of the
+/// pack and of the group's bundle comes back with the texels it had, as blocks
+/// where the browser samples them and as RGBA8 where it doesn't, and none
+/// comes back twice. `init`: a script for the page, before its own.
+export async function textureLossCheck(browser, url, init) {
+  const bad = [];
+  const context = await browser.newContext({ viewport: { width: 640, height: 480 }, deviceScaleFactor: 1 });
+  await context.addInitScript(countGpu, {});
+  if (init) await context.addInitScript(init);
+  const page = await context.newPage();
+  const lines = [];
+  page.on("console", (m) => lines.push(m.text()));
+  const pictures = () => page.evaluate(() => globalThis.__gpu.pictures());
+  const until = (key, value) =>
+    page
+      .waitForFunction(([key, value]) => ((globalThis.__trino || {}).info || {})[key] === value, [key, value], { timeout: 60000, polling: 50 })
+      .then(() => true, () => (bad.push(`${key} was never "${value}" (${lines.slice(-4).join(" | ")})`), false));
+  await page.goto(url);
+  await page.waitForFunction(() => Number(((globalThis.__trino || {}).info || {}).frames || 0) > 5, null, { timeout: 120000, polling: 50 });
+  const alone = await pictures();
+  await page.goto(`${url}&groups=selftest_level`);
+  const out = {};
+  if (await until("groups", "ready")) {
+    await frames(page, 10);
+    const before = await pictures();
+    const target = (await info(page)).texture_target;
+    const bytes = await page.evaluate(() => globalThis.__gpu.picture_bytes());
+    const blocks = before.filter((p) => p.includes("blocks@")).length;
+    out.texture_loss = { target, textures: before.length, blocks, of_the_group: before.length - alone.length, bytes };
+    if (before.length <= alone.length) bad.push("the group brought no texture: the check proves nothing");
+    if ((target === "RGBA8") !== (blocks === 0)) bad.push(`${blocks} textures of blocks on a page whose target is ${target}`);
+    await page.evaluate(() => {
+      const canvas = document.querySelector("canvas");
+      const ext = canvas.getContext("webgl2").getExtension("WEBGL_lose_context");
+      canvas.addEventListener("webglcontextlost", () => setTimeout(() => ext.restoreContext(), 0), { once: true });
+      ext.loseContext();
+    });
+    if (await until("context", "restored")) {
+      await frames(page, 10);
+      const after = await pictures();
+      const left = [...after];
+      const gone = before.filter((p) => {
+        const at = left.indexOf(p);
+        if (at >= 0) left.splice(at, 1);
+        return at < 0;
+      });
+      out.texture_loss.back = before.length - gone.length;
+      out.texture_loss.more = left.length;
+      if (gone.length) bad.push(`${gone.length} of ${before.length} textures did not come back as they were: ${gone.slice(0, 3)}`);
+      if (left.length) bad.push(`${left.length} textures after the context came back that were not there before: ${left.slice(0, 3)}`);
+    }
+  }
+  if (lines.some((l) => /panicked/.test(l))) bad.push(lines.find((l) => /panicked/.test(l)));
+  await context.close();
+  return { bad, out };
+}
+
 /// The page lets go of its copy of the meshes the GPU holds (`?release_meshes`)
 /// and the game goes on.
 export async function releaseCheck(browser, url) {
@@ -498,9 +579,12 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split("/").pop()
   });
   const address = `${url}${url.includes("?") ? "&" : "?"}backend=${backend}`;
   const r = await memoryCheck(browser, address, { webgl2: backend === "webgl2" });
-  const released = await releaseCheck(browser, address);
-  r.bad.push(...released.bad);
-  Object.assign(r.out, released.out);
+  const more = [await releaseCheck(browser, address)];
+  if (backend === "webgl2") more.push(await textureLossCheck(browser, address));
+  for (const m of more) {
+    r.bad.push(...m.bad);
+    Object.assign(r.out, m.out);
+  }
   await browser.close();
   console.log(JSON.stringify(r, null, 1));
   process.exit(r.bad.length ? 1 : 0);

@@ -33,7 +33,7 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   those everywhere.
 - **Export scenes to code again** (`cargo xtask scene export`): `SceneNode` has a new field, `light`,
   that code exported before doesn't write, and every module now has `LIGHTS`. `Entity` has the field
-  too: build one with `..Entity::EMPTY`. Scene files (now v10) and prefabs (v8) from before load as
+  too: build one with `..Entity::EMPTY`. Scene files (now v11) and prefabs (v9) from before load as
   they did, and baked scenes without a light are the same bytes.
 - **`trino_render_wgpu`'s `MAX_DYNAMIC_DRAWS` is gone.** The limit is a setting now:
   `Renderer::set_dynamic_mesh_limit`, 256 unless asked
@@ -43,9 +43,20 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   (`..LinearPasses::default()`). A scene exported as Rust with a `linear_light` is written again with
   `cargo xtask scene export`. The picture doesn't change. `LocalFalloff::cone` is gone:
   `ConeFade::Falloff.at(t, falloff)`, `t` from the outer angle's cosine (0) to the inner one's (1).
+- **`ShadowSettings` has one more field, `normal_bias`, and `PrecompileRequest` one, `linear_blend`.** A
+  literal that names every field ends in `..ShadowSettings::DEFAULT` or `..PrecompileRequest::EVERYTHING`
+  now. A scene exported as Rust with `shadows` is written again with `cargo xtask scene export`. The picture
+  doesn't change.
 
 ### Changed
 
+- **The editor's save keeps a file's comments and layout** (ADR 0092 §5): it changes only
+  what was edited, and an entity that moves in the list takes its comments along. A file of an older
+  version changes its number in place. Comments a save can't keep are listed in the Console.
+- **A number box that is clicked and left changes nothing** in the editor: it used to store the value
+  again, inside its range and rounded to the decimals shown.
+- **`cargo xtask scene export` fails when a prefab, a material or the props schema doesn't load**, as
+  `scene check` and the bake do.
 - **A stereo `[music.*]` master now bakes in two channels on the PC and the Web** (ADR 0074, GitHub
   #197). Before, it was averaged to mono without a word. The track sounds as its file does, and its
   baked bytes are about double, as are the samples it holds in memory (an `.ogg` that ships as it is
@@ -88,6 +99,17 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   sees it ready; `WebConfig::keep_bundles = true` keeps the old way. What the game and the player had
   set on the renderer comes back with it; the picture of a render target does not, until it is drawn
   again (the ADR's §2).
+- **A marked lamp's shadow costs an integrated GPU much less** (PC and Web, ADR 0084, GitHub #265): the
+  same picture, with half the shader's registers.
+- **A package holds each texture once** ([ADR 0093](docs/adr/0093-package-sizes.md), GitHub #309). A
+  group's bundle on the Web has the KTX2 file and no longer the raw pixels beside it; a PC package has
+  the BC blocks and no longer the RGBA8 master (`[pc] profile = "3ds"` has the master and no blocks).
+  Nothing to do, and the pictures don't change: a browser or an adapter without compressed textures
+  decodes what is there, as before. A tool of the project that reads a PC package's
+  sprites finds `LoadedSprite::rgba` empty for blocks alone (`pc_pixels()` decodes them), and a
+  `LoadedSprite` written field by field has a new one, `alpha`. `BakeOptions` has a new one, `blocks`.
+  On the Web, publish `trino.wasm` and the group files (`.tbnd`) together: a page left open from before
+  has to be reloaded, or it misses textures of the groups it loads from then on.
 - **The occlusion over a linear scene moves by up to 4/255** (PC and Web, `LinearBlend::scene`
   with a post stack, [ADR 0090](docs/adr/0090-cost-of-a-linear-frame.md) §5): most on dark colors under
   a strong occlusion. It darkens the light where it lies. Every other frame keeps its bytes.
@@ -99,17 +121,27 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **The trace's GPU zones `ao`, `post` and `shadow map` are now their parts** (ADR 0090 §8): `ao raw`,
   `ao blur`, `ao apply`; `bloom`, `speed blur`, `composite`; `sun map`, `lamp maps`, `shadow apply`. A
   script that reads the old names has to change.
-
-- **A `Renderer::precompile` made while another runs waits behind it** (PC and Web, ADR 0090 §4)
-  instead of finishing it in that frame, and one for the other precision takes the queued passes of the
-  first off. `precompile_status` covers both.
+- **A `Renderer::precompile` made while another runs waits behind it** (PC and Web, ADR 0031, ADR 0090
+  §4, GitHub #307) instead of finishing it in that frame, and one for the other precision takes the
+  queued passes of the first off. `PrecompileMode::Blocking` still returns with everything built.
+  `precompile_status` covers every request, and its `total` may grow when a waiting one is planned.
 
 ### New
 
+- **`package web` and `package pc` say what each kind of asset weighs in the zip** (GitHub #309):
+  textures by format, music, sounds, models, each kind of blob and the program; `kinds` in `--json`.
 - **A page on a GPU without room draws smaller, or says so** (GitHub #287): `trino-loading` `failed` has
   a `cause` (`"memory"`, `"context-lost"`) for the page to translate; the starter page does, and a
   project's own page made before can copy it. `WebConfig::{mesh_upload_budget, release_meshes, keep_bundles,
   idle_targets}`, `PcRenderer::{video_memory, video_memory_peak}` and `__trino.info.vram`.
+- **The linear blend's pipelines at the load** (PC and Web, ADR 0031, GitHub #307):
+  `PrecompileRequest::with_linear_blend(blend)`, for a game that calls `set_linear_blend`. Without it its
+  first frame, the first one after a change of antialiasing and the first one with a marked lamp build
+  them.
+- **`ShadowSettings::normal_bias`** (PC and Web, the sun's map, ADR 0025 §13, GitHub #308): casters
+  pulled in along their normals where the sun grazes them, in texels, for art made under such shadows.
+  0, the default, changes nothing. A sloping floor doesn't shadow itself under a soft edge either. Also in
+  scenes and the Inspector.
 - **Typed tuning tables** ([ADR 0087](docs/adr/0087-tuning-tables.md), GitHub #184): `[tuning.<name>]`
   in the manifest names a RON file that declares its types and its tables. `cargo xtask tuning export`
   writes it as `const` Rust (`build`, `run` and `watch` do it first), and a file edited without it
@@ -123,6 +155,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   unchanged. `Audio::set_music_width(0..=1)` narrows a stereo track, its layers and a crossfade
   toward their average (0). `AudioFeatures::{music_voice, music_width}` say where; on the consoles the
   first returns `None` and the second does nothing.
+- **A schema for `props`, and more that a prefab instance can change** (GitHub #175,
+  [ADR 0092](docs/adr/0092-props-schema-and-instance-overrides.md)). `assets/props.schema.ron` gives each
+  field of a kind a type, a default, a range, a unit and a gizmo: the editor's Inspector shows them,
+  the Scene view draws them, and `scene check`, the bake and the export refuse what doesn't fit. Without
+  the file nothing changes. An instance can move a part (`transform`), and give it its own `shadow` and
+  `collider` (or none). Scenes are v11 and prefabs v9; the baked formats are the same.
 - **A sky of any shape for surfaces to mirror** (PC and Web, under `set_linear_light`, GitHub #299,
   [ADR 0089](docs/adr/0089-reflected-sky-table.md)): `SkyTable::bake(&|height| color)` once,
   only where `caps().linear_light` (it is slow, and the consoles read no table), and

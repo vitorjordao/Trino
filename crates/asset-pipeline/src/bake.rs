@@ -13,14 +13,16 @@
 //! - `<hash>.bc`: magic `TBCN`, u32 width, u32 height, u32 format
 //!   (`BcFormat::code`: 1, 3, 7), the blocks — written when the sprite's PC
 //!   format is BCn (`compressed` in the index). The PC's native profile
-//!   uploads it where the GPU samples BC; the `.sprite` master stays for
-//!   tools, the console profiles and GPUs without BC. A mipmapped sprite's
-//!   file holds every level, level after level (`trino_core::mip::levels`
+//!   uploads it where the GPU samples BC and decodes it where it doesn't;
+//!   the `.sprite` master stays for the tools and the 3DS profile. A package
+//!   has one of the two ([`Blocks`]): the blocks alone are a sprite's `file`
+//!   (`crate::texture::bc::BLOCKS`). A mipmapped sprite's file holds every level, level after level (`trino_core::mip::levels`
 //!   of them, the blocks of the chain the master makes).
 //! - `<hash>.ktx2`: a KTX2 file of Basis Universal data (`crate::texture::ktx2`),
 //!   written by a Web bake when the sprite's Web format is `KTX2-ETC1S` or
 //!   `KTX2-UASTC` (`ktx2` in the index). The browser transcodes it to what
-//!   its GPU samples.
+//!   its GPU samples, or to RGBA8. The pack and the bundles hold it in the
+//!   master's place.
 //! - `<hash>.sound`: a `TSN2` sound or track (`trino_core::SoundBlob`):
 //!   codec (PCM16 or Ogg Vorbis, `crate::audio`), default bus, loop and
 //!   stream flags, rate, frames, payload. (v1 `TSND` — f32 mono — still
@@ -47,6 +49,7 @@ use trino_core::mip::MipAlpha;
 use crate::manifest::{Manifest, Platform};
 use crate::record::{BakeMode, Session, UnitBake, chain, grading_lut, model_inputs};
 use crate::resolve::resolve_source;
+use crate::texture::bc::{BESIDE_MASTER, BlockSprite, Traits};
 
 #[derive(Debug)]
 pub struct BakeError(pub Vec<String>);
@@ -165,6 +168,22 @@ pub struct BakeOptions {
     /// `groups/<name>.tbnd`: a packaged PC host reads boot from loose
     /// files and non-boot groups only from their bundles.
     pub only_boot_loose: bool,
+    /// What a sprite whose PC format is BCn is baked to (issue #309).
+    pub blocks: Blocks,
+}
+
+/// The files of a sprite whose PC format is BCn. The 3DS profile draws the
+/// master (or the 3DS preview), every other one the blocks
+/// (`trino_runner_pc::upload_sprite`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Blocks {
+    /// The blocks beside the RGBA8 master: development, where one folder
+    /// serves every profile and tool.
+    Beside,
+    /// The blocks, no master.
+    Alone,
+    /// The master, no blocks.
+    Out,
 }
 
 impl BakeOptions {
@@ -176,6 +195,7 @@ impl BakeOptions {
             console_grading: true,
             n64_format: true,
             only_boot_loose: false,
+            blocks: Blocks::Beside,
         }
     }
 
@@ -191,6 +211,7 @@ impl BakeOptions {
             console_grading: is_3ds || is_n64,
             n64_format: is_n64,
             only_boot_loose: true,
+            blocks: if is_3ds { Blocks::Out } else { Blocks::Alone },
         }
     }
 }
@@ -299,13 +320,11 @@ fn bake_in(
                     trino_core::mip::MIN_SIDE
                 ));
             }
-            // The PC keeps the master (tools and the console profiles draw
-            // it) plus its own BCn and, when requested, the 3DS preview; a
-            // console bake here only decides the format (their bakers
+            // The PC keeps the master plus its own BCn and, when requested,
+            // the 3DS preview; a package leaves out what its profile never
+            // draws ([`Blocks`]).
+            // A console bake here only decides the format (their bakers
             // convert: `xtask/src/{n64,n3ds}.rs`).
-            let file = format!("{id:08x}.sprite");
-            let master = tspr_chain(w, h, &rgba, decl.chain());
-            let changed = session.write(&file, &master)?;
             // The N64's own master when it overrides this one (its format is
             // chosen from what the N64 build stages).
             let n64 = match (platform, opts.n64_format) {
@@ -333,6 +352,15 @@ fn bake_in(
                     n64.as_ref().map(|(w, h, px)| (*w, *h, &px[..])),
                 ),
             )?;
+            let (file, changed) = match t.blocks {
+                Some(blocks) => (blocks, false),
+                None => {
+                    let file = format!("{id:08x}.sprite");
+                    let master = tspr_chain(w, h, &rgba, decl.chain());
+                    let changed = session.write(&file, &master)?;
+                    (file, changed)
+                }
+            };
             Ok(BakedEntry {
                 logical: logical.clone(),
                 id,
@@ -724,12 +752,9 @@ fn bake_in(
             let source = resolve_source(assets_root, platform, &decl.file)?;
             let font = crate::font::bake_font(&source, decl)
                 .map_err(|e| format!("font `{logical}`: {e}"))?;
-            let atlas = tspr(font.width, font.height, &font.rgba);
             // The atlas is a sprite under the font's own handle
             // (`text::atlas_of`); the table is the `font` entry.
-            let sprite_file = format!("{id:08x}.sprite");
             let table_file = format!("{id:08x}.font");
-            let sprite_changed = session.write(&sprite_file, &atlas)?;
             let table_changed = session.write(&table_file, &font.table)?;
             let t = bake_texture(
                 session,
@@ -740,6 +765,15 @@ fn bake_in(
                 &|p| decl.settings(p),
                 (font.width, font.height, &font.rgba, None),
             )?;
+            let (sprite_file, sprite_changed) = match t.blocks {
+                Some(blocks) => (blocks, false),
+                None => {
+                    let file = format!("{id:08x}.sprite");
+                    let atlas = tspr(font.width, font.height, &font.rgba);
+                    let changed = session.write(&file, &atlas)?;
+                    (file, changed)
+                }
+            };
             let entries = vec![
                 BakedEntry {
                     logical: logical.clone(),
@@ -1107,8 +1141,11 @@ fn write_bundles(
         for e in report.entries.iter().filter(|e| e.groups.contains(&group)) {
             let kind =
                 K::parse(e.kind).ok_or_else(|| format!("`{}`: kind {}", e.logical, e.kind))?;
+            // A browser reads a texture's KTX2 file and nothing else of it
+            // (issue #309): the master stays out.
+            let alone = platform == Platform::Web && e.ktx2.is_some();
             let variants = [
-                (kind, Some(&e.file)),
+                (kind, (!alone).then_some(&e.file)),
                 (K::SpritePreview3ds, e.preview_3ds.as_ref()),
                 (K::SpriteBc, e.compressed.as_ref()),
                 (K::SpriteKtx2, e.ktx2.as_ref()),
@@ -1179,6 +1216,9 @@ struct BakedTexture {
     preview_3ds: Option<String>,
     n64_format: Option<String>,
     compressed: Option<String>,
+    /// The file that is the whole sprite, in the master's place
+    /// ([`Blocks::Alone`]).
+    blocks: Option<String>,
     ktx2: Option<String>,
     changed: bool,
 }
@@ -1205,6 +1245,7 @@ fn bake_texture(
         preview_3ds: None,
         n64_format: None,
         compressed: None,
+        blocks: None,
         ktx2: None,
         changed: false,
     };
@@ -1242,18 +1283,36 @@ fn bake_texture(
         .ok()
         .map(|c| c.format);
     }
-    if let Some(bc) = crate::texture::BcFormat::parse(&t.format) {
+    if let Some(bc) = crate::texture::BcFormat::parse(&t.format)
+        && opts.blocks != Blocks::Out
+    {
         let file = format!("{id:08x}.bc");
-        let mut blob = b"TBCN".to_vec();
-        for v in [w, h, bc.code()] {
-            blob.extend_from_slice(&v.to_le_bytes());
-        }
-        blob.extend_from_slice(&match chain {
+        let blocks = match chain {
             Some(a) => bc.encode_chain(w, h, rgba, a),
             None => bc.encode(w, h, rgba),
-        });
-        t.changed |= session.write(&file, &blob)?;
-        t.compressed = Some(file);
+        };
+        if opts.blocks == Blocks::Beside {
+            let mut blob = BESIDE_MASTER.to_vec();
+            for v in [w, h, bc.code()] {
+                blob.extend_from_slice(&v.to_le_bytes());
+            }
+            blob.extend_from_slice(&blocks);
+            t.changed |= session.write(&file, &blob)?;
+            t.compressed = Some(file);
+        } else {
+            let sprite = BlockSprite {
+                width: w,
+                height: h,
+                format: bc,
+                traits: Traits {
+                    chain,
+                    alpha: trino_core::SpriteAlpha::of_rgba(rgba),
+                },
+                blocks: &blocks,
+            };
+            t.changed |= session.write(&file, &sprite.write())?;
+            t.blocks = Some(file);
+        }
     }
     // The 3DS format is decided on the PC too, so a bad one fails here
     // before a console build, and the 3DS profile draws its result.

@@ -119,12 +119,11 @@ error that starts with the entity's name:
   model; the RAM budgets are per group and follow;
 - an absolute path inside a prefab (3).
 
-There is no project-level schema yet (a kind declared once, with each key's type). Until
-the Inspector (#175) has one to show, the first writer of a kind defines it. "First" is the
+A project can declare its kinds in `assets/props.schema.ron` ([ADR 0092](0092-props-schema-and-instance-overrides.md)).
+For a key it does not declare, the first writer of a kind defines the type. "First" is the
 file's depth-first order **within one scene**; a kind's key typed differently in two scenes
 of a project is therefore an error of its own, found by `scene check` over the project's
-scenes (it names both). The schema moves to the kind with #175, which ends the order
-dependence. That keeps the format free of a registry the games would each have to link.
+scenes (it names both). A schema ends the order dependence. That keeps the format free of a registry the games would each have to link.
 
 ### 5. The format: version bump and migration
 
@@ -295,10 +294,8 @@ stay (they are what the type-check and the host tests need).
 
 - **Measuring the N64 ROM's heap with the props** (above): the table counts bytes from the code;
   no ROM was linked or run.
-- **The Inspector and gizmos (#175)** and **the Unity importer (#173)**: this is the data
-  model and the format only. Neither is started.
-- **A project-level schema** (a kind declared once, with keys, types and defaults).
-  Today the first entity of a kind defines its types (4).
+- **The Inspector, the gizmos and the project-level schema** came with ADR 0092 (#175), **the Unity
+  importer** with ADR 0056 (#173).
 - **Props on entities a platform's variant swaps**: a variant keeps the entity's props. A
   per-platform value would be a variant field (not asked for).
 - **Nested structures and enums**: a field is a scalar or a list of one. A struct is

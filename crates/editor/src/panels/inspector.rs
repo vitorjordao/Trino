@@ -16,6 +16,7 @@ use trino_scene::{
 
 use crate::app::{App, AssetSel, Cmd, card};
 use crate::dialogs::Dialog;
+use crate::panels::props;
 use crate::theme::{self, c, icon};
 use crate::viewport::AssetPayload;
 
@@ -119,6 +120,32 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         .iter()
         .map(|(n, c)| (n.clone(), c.get(sim.cvd)))
         .collect();
+    // Props (issue #175): the project's schema, and what its references and
+    // asset paths offer.
+    let schema = app.lib.props_schema.clone();
+    let prop_choices = match &schema {
+        None => Default::default(),
+        Some(_) => props::Choices {
+            entities: props::entity_choices(
+                &app.resolved,
+                app.doc
+                    .is_prefab()
+                    .then(|| app.doc.scene.entities.first().map(|e| e.name.as_str()))
+                    .flatten(),
+            ),
+            assets: model_names
+                .iter()
+                .map(|(n, _)| n.clone())
+                .chain(sprite_names.iter().cloned())
+                .chain(sound_names.iter().cloned())
+                .collect(),
+        },
+    };
+    let collider_choices = ColliderChoices {
+        models: &collision_models,
+        layers: &layer_names,
+        path: collider_path,
+    };
     let App {
         doc,
         project,
@@ -554,8 +581,8 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                             }
                         });
                 });
-                ui.horizontal(|ui| {
-                    ui.add_space(64.0);
+                // (Wrapped: the two don't fit a row in the smallest window.)
+                ui.horizontal_wrapped(|ui| {
                     if !is_prefab_doc
                         && ui
                             .button(format!("{} Edit prefab", icon::PENCIL_SIMPLE))
@@ -578,7 +605,16 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                         icon::SLIDERS_HORIZONTAL,
                         "Overrides (this instance only)",
                     );
-                    override_editor(ui, root, "", inst, &material_names);
+                    props::stale(ui, root, inst);
+                    let parts = props::Parts {
+                        schema: schema.as_ref(),
+                        choices: &prop_choices,
+                        collider: ColliderChoices {
+                            path: None,
+                            ..collider_choices
+                        },
+                    };
+                    override_editor(ui, root, "", inst, &material_names, &parts);
                     if !inst.overrides.is_empty()
                         && ui
                             .button(format!("{} Apply overrides to prefab", icon::UPLOAD_SIMPLE))
@@ -593,7 +629,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     // In-place prefab editing: the source, from the scene.
                     egui::CollapsingHeader::new(
                         RichText::new(format!(
-                            "{}  Edit prefab parts in place (all instances)",
+                            "{}  Edit parts (all instances)",
                             icon::PENCIL_SIMPLE
                         ))
                         .color(c::PREFAB),
@@ -647,177 +683,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             color,
             "Collider",
             |ui| {
-                use trino_scene::ShapeDef;
-                theme::prop(ui, "Shape", |ui| {
-                    let label = match col.shape {
-                        ShapeDef::Auto => "Auto (model box)",
-                        ShapeDef::Box { .. } => "Box",
-                        ShapeDef::Sphere { .. } => "Sphere",
-                        ShapeDef::Capsule { .. } => "Capsule",
-                        ShapeDef::Ramp { .. } => "Ramp",
-                        ShapeDef::Mesh(_) => "Mesh",
-                    };
-                    egui::ComboBox::from_id_salt("collider-shape")
-                        .selected_text(label)
-                        .show_ui(ui, |ui| {
-                            let options = [
-                                ("Auto (model box)", ShapeDef::Auto),
-                                (
-                                    "Box",
-                                    ShapeDef::Box {
-                                        size: [1.0, 1.0, 1.0],
-                                    },
-                                ),
-                                ("Sphere", ShapeDef::Sphere { radius: 0.5 }),
-                                (
-                                    "Capsule",
-                                    ShapeDef::Capsule {
-                                        radius: 0.4,
-                                        height: 1.8,
-                                    },
-                                ),
-                                (
-                                    "Ramp",
-                                    ShapeDef::Ramp {
-                                        size: [2.0, 1.0, 2.0],
-                                        dir: trino_scene::RampDirDef::PosX,
-                                    },
-                                ),
-                                (
-                                    "Mesh",
-                                    ShapeDef::Mesh(
-                                        collision_models
-                                            .first()
-                                            .cloned()
-                                            .unwrap_or_else(|| "models/x".into()),
-                                    ),
-                                ),
-                            ];
-                            for (name, shape) in options {
-                                let same = core::mem::discriminant(&col.shape)
-                                    == core::mem::discriminant(&shape);
-                                if ui.selectable_label(same, name).clicked() && !same {
-                                    col.shape = shape;
-                                }
-                            }
-                        });
-                });
-                match &mut col.shape {
-                    ShapeDef::Auto => {
-                        if !has_model {
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} Auto needs a Model component (falls back to 1×1×1)",
-                                    icon::WARNING
-                                ))
-                                .color(c::WARN),
-                            );
-                        }
-                    }
-                    ShapeDef::Box { size } => {
-                        theme::vec3_row(ui, "Size", size, 0.05, "");
-                    }
-                    ShapeDef::Sphere { radius } => {
-                        theme::prop(ui, "Radius", |ui| {
-                            ui.add(theme::drag(radius).speed(0.02).range(0.01..=100.0));
-                        });
-                    }
-                    ShapeDef::Capsule { radius, height } => {
-                        theme::prop(ui, "Radius", |ui| {
-                            ui.add(theme::drag(radius).speed(0.02).range(0.01..=100.0));
-                        });
-                        theme::prop(ui, "Height", |ui| {
-                            ui.add(theme::drag(height).speed(0.02).range(0.01..=100.0));
-                        });
-                    }
-                    ShapeDef::Ramp { size, dir } => {
-                        theme::vec3_row(ui, "Size", size, 0.05, "");
-                        theme::prop(ui, "Rises toward", |ui| {
-                            egui::ComboBox::from_id_salt("ramp-dir")
-                                .selected_text(format!("{dir:?}"))
-                                .show_ui(ui, |ui| {
-                                    for d in trino_scene::RampDirDef::ALL {
-                                        ui.selectable_value(dir, d, format!("{d:?}"));
-                                    }
-                                });
-                        });
-                        // The slope the world sees: the entity's scale too.
-                        let rise = size[1] * scale[1].abs();
-                        let run = match dir {
-                            trino_scene::RampDirDef::PosX | trino_scene::RampDirDef::NegX => {
-                                size[0] * scale[0].abs()
-                            }
-                            _ => size[2] * scale[2].abs(),
-                        };
-                        let deg = rise.atan2(run.max(1e-6)).to_degrees();
-                        ui.label(
-                            RichText::new(format!("{deg:.1}° slope"))
-                                .color(c::TEXT_WEAK)
-                                .small(),
-                        );
-                    }
-                    ShapeDef::Mesh(model) => {
-                        theme::prop(ui, "Collision of", |ui| {
-                            theme::fixed_width(ui, 170.0, |ui| {
-                                egui::ComboBox::from_id_salt("collider-mesh")
-                                    .selected_text(model.as_str())
-                                    .truncate()
-                                    .show_ui(ui, |ui| {
-                                        for m in &collision_models {
-                                            ui.selectable_value(model, m.clone(), m.as_str());
-                                        }
-                                    });
-                            });
-                        });
-                        if !collision_models.contains(model) {
-                            ui.label(
-                                RichText::new(format!(
-                                    "{} `{model}` has no `collision` key in the manifest",
-                                    icon::WARNING
-                                ))
-                                .color(c::WARN),
-                            );
-                        }
-                    }
-                }
-                theme::vec3_row(ui, "Offset", &mut col.offset, 0.05, "");
-                theme::prop(ui, "Trigger", |ui| {
-                    ui.checkbox(&mut col.trigger, "overlap only").on_hover_text(
-                        "A trigger: reports overlaps (coins, doors, zones) \
-                                        instead of blocking",
-                    );
-                });
-                theme::prop(ui, "Layer", |ui| {
-                    // Layer 0 is the default; a project's list could be empty.
-                    let current = col
-                        .layer
-                        .clone()
-                        .or_else(|| layer_names.first().cloned())
-                        .unwrap_or_else(|| "default".into());
-                    egui::ComboBox::from_id_salt("collider-layer")
-                        .selected_text(current.as_str())
-                        .show_ui(ui, |ui| {
-                            for (i, name) in layer_names.iter().enumerate() {
-                                if ui
-                                    .selectable_label(*name == current, name.as_str())
-                                    .clicked()
-                                {
-                                    col.layer = (i != 0).then(|| name.clone());
-                                }
-                            }
-                        });
-                });
-                if let Some((p, matrix)) = collider_path {
-                    let (text, warn) = crate::viewport::path_label(p, &matrix);
-                    let color = if warn { c::WARN } else { c::TEXT_WEAK };
-                    ui.label(RichText::new(text).color(color).small());
-                }
-                if matches!(col.shape, ShapeDef::Box { .. }) {
-                    theme::prop(ui, "One-way", |ui| {
-                        ui.checkbox(&mut col.one_way, "solid from above")
-                            .on_hover_text("Bodies jump up through it and land on it");
-                    });
-                }
+                collider_fields(ui, col, has_model, scale, &collider_choices);
                 if ui
                     .small_button(RichText::new(format!("{} Remove", icon::TRASH)).color(c::ERROR))
                     .clicked()
@@ -954,6 +820,18 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     }
     if remove_light {
         e.light = None;
+    }
+
+    // Props (issue #175): only a project with a schema has the section.
+    let mut remove_props = false;
+    if let (Some(p), Some(schema)) = (&mut e.props, &schema) {
+        let title = format!("Props ({})", p.kind);
+        theme::component(ui, "c-props", icon::LIST_BULLETS, c::PROPS, &title, |ui| {
+            remove_props = props::component(ui, p, schema, &prop_choices)
+        });
+    }
+    if remove_props {
+        e.props = None;
     }
 
     // Sound source.
@@ -1202,6 +1080,17 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 {
                     e.light = Some(trino_scene::LightComponent::default());
                 }
+                if let (None, Some(schema)) = (&e.props, &schema)
+                    && !schema.kinds.is_empty()
+                {
+                    ui.menu_button(format!("{}  Props", icon::LIST_BULLETS), |ui| {
+                        for k in &schema.kinds {
+                            if ui.button(&k.kind).on_hover_text(&k.help).clicked() {
+                                e.props = Some(k.new_props());
+                            }
+                        }
+                    });
+                }
                 if e.model.is_some()
                     && e.outline.is_none()
                     && ui
@@ -1344,13 +1233,15 @@ fn part_source_editor(
     changed
 }
 
-/// Per-instance overrides: one row per prefab part with a model.
+/// Per-instance overrides: a row per prefab part, with the rest of what the
+/// instance may change in it folded below.
 fn override_editor(
     ui: &mut egui::Ui,
     e: &Entity,
     target: &str,
     inst: &mut PrefabInstance,
     materials: &[String],
+    parts: &props::Parts,
 ) {
     let row = |ui: &mut egui::Ui, inst: &mut PrefabInstance| {
         let idx = inst.overrides.iter().position(|o| o.target == target);
@@ -1367,8 +1258,11 @@ fn override_editor(
             } else {
                 target.to_string()
             };
+            // The name gives way: the row fits the smallest window's panel.
+            let after = if o.tint.is_some() { 210.0 } else { 165.0 };
+            let name = (ui.available_width() - after).clamp(40.0, 110.0);
             ui.add_sized(
-                [110.0, 20.0],
+                [name, 20.0],
                 egui::Label::new(RichText::new(label).size(12.0)).truncate(),
             );
             let mut vis = o.visible.unwrap_or(e.visible);
@@ -1377,25 +1271,28 @@ fn override_editor(
             }
             if e.model.is_some() {
                 let cur = o.material.clone().unwrap_or_else(|| "—".into());
-                egui::ComboBox::from_id_salt(("ov-mat", target))
-                    .selected_text(cur)
-                    .width(90.0)
-                    .show_ui(ui, |ui| {
-                        if ui
-                            .selectable_label(o.material.is_none(), "— (prefab's)")
-                            .clicked()
-                        {
-                            o.material = None;
-                        }
-                        for m in materials {
+                theme::fixed_width(ui, 90.0, |ui| {
+                    egui::ComboBox::from_id_salt(("ov-mat", target))
+                        .selected_text(cur)
+                        .width(90.0)
+                        .truncate()
+                        .show_ui(ui, |ui| {
                             if ui
-                                .selectable_label(o.material.as_deref() == Some(m), m)
+                                .selectable_label(o.material.is_none(), "— (prefab's)")
                                 .clicked()
                             {
-                                o.material = Some(m.clone());
+                                o.material = None;
                             }
-                        }
-                    });
+                            for m in materials {
+                                if ui
+                                    .selectable_label(o.material.as_deref() == Some(m), m)
+                                    .clicked()
+                                {
+                                    o.material = Some(m.clone());
+                                }
+                            }
+                        });
+                });
                 let mut on = o.tint.is_some();
                 if ui
                     .checkbox(&mut on, "")
@@ -1409,12 +1306,17 @@ fn override_editor(
                 }
             }
         });
+        let more = match props::count(&o) {
+            0 => "More".to_string(),
+            n => format!("More ({n} own)"),
+        };
+        ui.indent(("ov-more", target), |ui| {
+            egui::CollapsingHeader::new(RichText::new(more).size(12.0).color(c::TEXT_WEAK))
+                .id_salt(("ov-parts", target))
+                .show(ui, |ui| props::part_overrides(ui, e, &mut o, parts));
+        });
         if o != before {
-            let empty = o.material.is_none()
-                && o.tint.is_none()
-                && o.visible.is_none()
-                && o.props.is_empty();
-            match (idx, empty) {
+            match (idx, o.is_empty()) {
                 (Some(i), true) => {
                     inst.overrides.remove(i);
                 }
@@ -1424,16 +1326,14 @@ fn override_editor(
             }
         }
     };
-    if e.model.is_some() || target.is_empty() {
-        row(ui, inst);
-    }
+    row(ui, inst);
     for child in &e.children {
         let t = if target.is_empty() {
             child.name.clone()
         } else {
             format!("{target}/{}", child.name)
         };
-        override_editor(ui, child, &t, inst, materials);
+        override_editor(ui, child, &t, inst, materials, parts);
     }
 }
 
@@ -1550,7 +1450,7 @@ pub fn material_editor(ui: &mut egui::Ui, def: &mut MaterialDef, textures: &[Str
         let max = trino_scene::MaterialDef::SCROLL_MAX;
         for v in [&mut def.uv_scroll.0, &mut def.uv_scroll.1] {
             changed |= ui
-                .add(egui::DragValue::new(v).speed(0.01).range(-max..=max))
+                .add(theme::drag(v).speed(0.01).range(-max..=max))
                 .on_hover_text(
                     "Repeats of the texture per second along u and v (belts, \
                      waterfalls). The game's clock for it is set_water's.",
@@ -1868,14 +1768,7 @@ pub fn liquid_editor(
                 let label = name.replace(['_', '.', '[', ']'], " ").replace("  ", " ");
                 theme::prop(ui, &label, |ui| {
                     changed |= ui
-                        .add(
-                            egui::DragValue::new(v)
-                                .speed(0.01)
-                                .range(lo..=hi)
-                                // A hand-written value stays until it is dragged.
-                                .clamp_existing_to_range(false)
-                                .max_decimals(3),
-                        )
+                        .add(theme::drag(v).speed(0.01).range(lo..=hi).max_decimals(3))
                         .on_hover_text(&name)
                         .changed();
                 });
@@ -3462,6 +3355,17 @@ pub(crate) fn scene_shadows(
                  4 x its radius + 1 m, the map never.",
         );
     });
+    theme::prop(ui, "Normal bias", |ui| {
+        ui.add(theme::slider(
+            &mut s.normal_bias,
+            0.0..=trino_core::shadow::ShadowSettings::MAX_NORMAL_BIAS,
+        ))
+        .on_hover_text(
+            "Pulls casters in along their normals, in shadow map texels (map tier): \
+             thin posts cast narrower shadows. Past their radius they turn inside out. \
+             0 keeps them whole.",
+        );
+    });
     // What a shadowed surface blends toward; alpha is the strength.
     theme::prop(ui, "Color", |ui| theme::color_rgba(ui, &mut s.color));
     theme::prop(ui, "Map size", |ui| {
@@ -4180,6 +4084,199 @@ fn light_component(ui: &mut egui::Ui, l: &mut trino_scene::LightComponent) -> bo
     ui.small_button(format!("{} Remove", icon::TRASH)).clicked()
 }
 
+/// What a collider's fields offer.
+pub struct ColliderChoices<'a> {
+    /// The models with a `collision` mesh.
+    pub models: &'a [String],
+    pub layers: &'a [String],
+    /// The path the collider takes, and the matrix it takes it under.
+    pub path: Option<(trino_core::physics::ColliderPath, trino_core::Mat34)>,
+}
+
+/// The fields of a collider: an entity's own, or the one an instance gives a
+/// prefab's part. `scale` is the entity's.
+pub fn collider_fields(
+    ui: &mut egui::Ui,
+    col: &mut trino_scene::ColliderComponent,
+    has_model: bool,
+    scale: [f32; 3],
+    choices: &ColliderChoices,
+) {
+    use trino_scene::ShapeDef;
+    theme::prop(ui, "Shape", |ui| {
+        let label = match col.shape {
+            ShapeDef::Auto => "Auto (model box)",
+            ShapeDef::Box { .. } => "Box",
+            ShapeDef::Sphere { .. } => "Sphere",
+            ShapeDef::Capsule { .. } => "Capsule",
+            ShapeDef::Ramp { .. } => "Ramp",
+            ShapeDef::Mesh(_) => "Mesh",
+        };
+        egui::ComboBox::from_id_salt("collider-shape")
+            .selected_text(label)
+            .show_ui(ui, |ui| {
+                let options = [
+                    ("Auto (model box)", ShapeDef::Auto),
+                    (
+                        "Box",
+                        ShapeDef::Box {
+                            size: [1.0, 1.0, 1.0],
+                        },
+                    ),
+                    ("Sphere", ShapeDef::Sphere { radius: 0.5 }),
+                    (
+                        "Capsule",
+                        ShapeDef::Capsule {
+                            radius: 0.4,
+                            height: 1.8,
+                        },
+                    ),
+                    (
+                        "Ramp",
+                        ShapeDef::Ramp {
+                            size: [2.0, 1.0, 2.0],
+                            dir: trino_scene::RampDirDef::PosX,
+                        },
+                    ),
+                    (
+                        "Mesh",
+                        ShapeDef::Mesh(
+                            choices
+                                .models
+                                .first()
+                                .cloned()
+                                .unwrap_or_else(|| "models/x".into()),
+                        ),
+                    ),
+                ];
+                for (name, shape) in options {
+                    let same =
+                        core::mem::discriminant(&col.shape) == core::mem::discriminant(&shape);
+                    if ui.selectable_label(same, name).clicked() && !same {
+                        col.shape = shape;
+                    }
+                }
+            });
+    });
+    match &mut col.shape {
+        ShapeDef::Auto => {
+            if !has_model {
+                ui.label(
+                    RichText::new(format!(
+                        "{} Auto needs a Model component (falls back to 1×1×1)",
+                        icon::WARNING
+                    ))
+                    .color(c::WARN),
+                );
+            }
+        }
+        ShapeDef::Box { size } => {
+            theme::vec3_row(ui, "Size", size, 0.05, "");
+        }
+        ShapeDef::Sphere { radius } => {
+            theme::prop(ui, "Radius", |ui| {
+                ui.add(theme::drag(radius).speed(0.02).range(0.01..=100.0));
+            });
+        }
+        ShapeDef::Capsule { radius, height } => {
+            theme::prop(ui, "Radius", |ui| {
+                ui.add(theme::drag(radius).speed(0.02).range(0.01..=100.0));
+            });
+            theme::prop(ui, "Height", |ui| {
+                ui.add(theme::drag(height).speed(0.02).range(0.01..=100.0));
+            });
+        }
+        ShapeDef::Ramp { size, dir } => {
+            theme::vec3_row(ui, "Size", size, 0.05, "");
+            theme::prop(ui, "Rises toward", |ui| {
+                egui::ComboBox::from_id_salt("ramp-dir")
+                    .selected_text(format!("{dir:?}"))
+                    .show_ui(ui, |ui| {
+                        for d in trino_scene::RampDirDef::ALL {
+                            ui.selectable_value(dir, d, format!("{d:?}"));
+                        }
+                    });
+            });
+            // The slope the world sees: the entity's scale too.
+            let rise = size[1] * scale[1].abs();
+            let run = match dir {
+                trino_scene::RampDirDef::PosX | trino_scene::RampDirDef::NegX => {
+                    size[0] * scale[0].abs()
+                }
+                _ => size[2] * scale[2].abs(),
+            };
+            let deg = rise.atan2(run.max(1e-6)).to_degrees();
+            ui.label(
+                RichText::new(format!("{deg:.1}° slope"))
+                    .color(c::TEXT_WEAK)
+                    .small(),
+            );
+        }
+        ShapeDef::Mesh(model) => {
+            theme::prop(ui, "Collision of", |ui| {
+                let w = ui.available_width().min(170.0);
+                theme::fixed_width(ui, w, |ui| {
+                    egui::ComboBox::from_id_salt("collider-mesh")
+                        .selected_text(model.as_str())
+                        .truncate()
+                        .show_ui(ui, |ui| {
+                            for m in choices.models {
+                                ui.selectable_value(model, m.clone(), m.as_str());
+                            }
+                        });
+                });
+            });
+            if !choices.models.contains(model) {
+                ui.label(
+                    RichText::new(format!(
+                        "{} `{model}` has no `collision` key in the manifest",
+                        icon::WARNING
+                    ))
+                    .color(c::WARN),
+                );
+            }
+        }
+    }
+    theme::vec3_row(ui, "Offset", &mut col.offset, 0.05, "");
+    theme::prop(ui, "Trigger", |ui| {
+        ui.checkbox(&mut col.trigger, "overlap only").on_hover_text(
+            "A trigger: reports overlaps (coins, doors, zones) \
+                            instead of blocking",
+        );
+    });
+    theme::prop(ui, "Layer", |ui| {
+        // Layer 0 is the default; a project's list could be empty.
+        let current = col
+            .layer
+            .clone()
+            .or_else(|| choices.layers.first().cloned())
+            .unwrap_or_else(|| "default".into());
+        egui::ComboBox::from_id_salt("collider-layer")
+            .selected_text(current.as_str())
+            .show_ui(ui, |ui| {
+                for (i, name) in choices.layers.iter().enumerate() {
+                    if ui
+                        .selectable_label(*name == current, name.as_str())
+                        .clicked()
+                    {
+                        col.layer = (i != 0).then(|| name.clone());
+                    }
+                }
+            });
+    });
+    if let Some((p, matrix)) = choices.path {
+        let (text, warn) = crate::viewport::path_label(p, &matrix);
+        let color = if warn { c::WARN } else { c::TEXT_WEAK };
+        ui.label(RichText::new(text).color(color).small());
+    }
+    if matches!(col.shape, ShapeDef::Box { .. }) {
+        theme::prop(ui, "One-way", |ui| {
+            ui.checkbox(&mut col.one_way, "solid from above")
+                .on_hover_text("Bodies jump up through it and land on it");
+        });
+    }
+}
+
 /// An entity's Shadow component: what its model casts on each tier and
 /// whether the top of its box receives. Returns true to remove it.
 fn shadow_component(
@@ -4188,6 +4285,18 @@ fn shadow_component(
     has_model: bool,
     has_box: bool,
 ) -> bool {
+    shadow_fields(ui, sh, has_model, has_box);
+    ui.small_button(RichText::new(format!("{} Remove", icon::TRASH)).color(c::ERROR))
+        .clicked()
+}
+
+/// The fields of a shadow component, an entity's or an instance's own.
+pub fn shadow_fields(
+    ui: &mut egui::Ui,
+    sh: &mut trino_scene::ShadowComponent,
+    has_model: bool,
+    has_box: bool,
+) {
     use trino_scene::ShadowCastDef;
     let name = |k: ShadowCastDef| match k {
         ShadowCastDef::None => "None",
@@ -4265,8 +4374,6 @@ fn shadow_component(
             .color(c::WARN),
         );
     }
-    ui.small_button(RichText::new(format!("{} Remove", icon::TRASH)).color(c::ERROR))
-        .clicked()
 }
 
 /// The scene camera's frame on every platform (the Environment's "Platform

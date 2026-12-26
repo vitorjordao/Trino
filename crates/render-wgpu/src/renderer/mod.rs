@@ -124,59 +124,7 @@ struct SpriteEntry {
     rev: u64,
 }
 
-/// What a sprite's alpha does to a model drawn with it
-/// ([`PcRenderer::upload_sprite_compressed`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SpriteAlpha {
-    /// Every texel opaque.
-    Opaque,
-    /// A mask: every texel nearly transparent or nearly opaque (a fence,
-    /// leaves, a grille), within [`SpriteAlpha::CUT_MARGIN`]. The GPU path
-    /// cuts it at half alpha and writes depth, as an opaque draw.
-    Cutout,
-    /// Some texel half transparent (glass, smoke): the CPU path's blended
-    /// triangles, back to front.
-    Blend,
-}
-
-impl SpriteAlpha {
-    /// How far from 0 or 255 a mask's alpha may be: a cut at half alpha
-    /// misses the blend by at most this much (6%), what BC compression and
-    /// a soft-edged brush leave on a binary mask.
-    pub const CUT_MARGIN: u8 = 16;
-
-    /// The class of an RGBA8 image's alpha.
-    pub fn of_rgba(rgba: &[u8]) -> SpriteAlpha {
-        Self::of_values(rgba.as_chunks::<4>().0.iter().map(|p| p[3]))
-    }
-
-    /// The class of a set of alpha values.
-    pub fn of_values(values: impl IntoIterator<Item = u8>) -> SpriteAlpha {
-        let mut class = SpriteAlpha::Opaque;
-        for a in values {
-            if a == 255 {
-                continue;
-            }
-            if a > Self::CUT_MARGIN && a < 255 - Self::CUT_MARGIN {
-                return SpriteAlpha::Blend;
-            }
-            class = SpriteAlpha::Cutout;
-        }
-        class
-    }
-}
-
-impl From<bool> for SpriteAlpha {
-    /// `true`: some texel blends (all a caller that only knows that can
-    /// say).
-    fn from(blends: bool) -> SpriteAlpha {
-        if blends {
-            SpriteAlpha::Blend
-        } else {
-            SpriteAlpha::Opaque
-        }
-    }
-}
+pub use trino_core::SpriteAlpha;
 
 /// A block-compressed sprite format the renderer uploads as is
 /// ([`PcRenderer::upload_sprite_compressed`]); 4×4 blocks in row-major
@@ -442,7 +390,7 @@ struct FloatPasses {
     post: Option<post::PostPass>,
     atmos: [Option<atmosphere::AtmosPass>; 2],
     mesh: [Option<[wgpu::RenderPipeline; gpu_tnl::MESH_PIPES]>; 2],
-    blend: [Option<blend::BlendSet>; 2],
+    blend: [blend::BlendSet; 2],
     linear: Vec<Option<linear::LinearPipes>>,
 }
 
@@ -463,12 +411,21 @@ impl PassesOver<'_> {
         )
     }
 
-    fn has_atmos(&self, ms: bool) -> bool {
+    fn atmos(&self, ms: bool) -> Option<&atmosphere::AtmosPass> {
         self.parked
             .map_or(&self.r.atmos_passes[atmos_slot(true, ms)], |p| {
                 &p.atmos[ms as usize]
             })
-            .is_some()
+            .as_ref()
+    }
+
+    /// The linear blend's `part` for a target (the float scene in this
+    /// format, or the picture, which has one).
+    fn has_blend(&self, part: blend::Part, hdr: bool, ms: bool) -> bool {
+        match self.parked {
+            Some(p) if hdr => p.blend[ms as usize].has(part),
+            _ => (self.r.blend_gpu.as_ref()).is_some_and(|g| g.has(part, (hdr, ms))),
+        }
     }
 
     /// The linear tier's at `slot` ([`linear::Variant::slot`]), over the
@@ -568,10 +525,54 @@ struct OwnMeshes {
     /// The texture coordinates of the ones a texture cuts, at their points'
     /// places (as long as `points` up to the last of those).
     uvs: Vec<[f32; 2]>,
+    /// The normals, at their points' places too, of a frame whose sun pulls
+    /// its casters in.
+    normals: Vec<trino_core::Vec3>,
+}
+
+/// How the sun's map takes its casters under a normal bias
+/// ([`trino_core::shadow::caster_pull`]).
+#[derive(Clone, Copy)]
+struct Pull {
+    to_light: trino_core::Vec3,
+    /// The bias, world units.
+    reach: f32,
+}
+
+impl Pull {
+    fn moved(&self, [x, y, z]: [f32; 3], n: trino_core::Vec3) -> [f32; 3] {
+        let d = trino_core::shadow::caster_pull(n, self.to_light, self.reach);
+        [x + d.x, y + d.y, z + d.z]
+    }
+
+    /// The triangles of `corners` a draw casts, whole: the light sees both
+    /// sides of a double-sided one (`both`).
+    fn kept(
+        &self,
+        corners: impl Iterator<Item = usize>,
+        normals: &[trino_core::Vec3],
+        both: bool,
+    ) -> Vec<usize> {
+        let mut out: Vec<usize> = corners.collect();
+        if both {
+            return out;
+        }
+        let mut to = 0;
+        for at in (0..out.len() / 3 * 3).step_by(3) {
+            let tri = [out[at], out[at + 1], out[at + 2]];
+            if trino_core::shadow::faces_light(tri.map(|i| normals[i]), self.to_light) {
+                out[to..to + 3].copy_from_slice(&tri);
+                to += 3;
+            }
+        }
+        out.truncate(to);
+        out
+    }
 }
 
 impl OwnMeshes {
     fn clear(&mut self) {
+        self.normals.clear();
         self.points.clear();
         self.indices.clear();
         self.uvs.clear();
@@ -1750,7 +1751,7 @@ const MULTIPLY: wgpu::BlendState = wgpu::BlendState {
 /// The shader and layouts the scene pipelines are built from, kept so the
 /// multisampled set ([`PcRenderer::set_msaa`]) is only built when asked for.
 #[derive(Clone)]
-struct SceneSources {
+pub(crate) struct SceneSources {
     shader: wgpu::ShaderModule,
     sprite_layout: wgpu::PipelineLayout,
     tri_layout: wgpu::PipelineLayout,
@@ -3765,6 +3766,12 @@ impl PcRenderer {
             let w = matrix.transform_point(v.position);
             [w.x, w.y, w.z]
         }));
+        if self.shadows.settings().is_some_and(|s| s.normal_bias > 0.0) {
+            let to_world = matrix.normal_map();
+            own.normals.resize(point, trino_core::Vec3::ZERO);
+            let normals = mesh.vertices.iter();
+            (own.normals).extend(normals.map(|v| to_world.apply(v.normal).normalized()));
+        }
         own.indices.extend_from_slice(mesh.indices);
         let run = first..own.indices.len();
         let mut cut = false;
@@ -3815,7 +3822,7 @@ impl PcRenderer {
         }
         let _pipes = pipes::scope(&self.pipe_entry);
         let gpu = self.gpu.get_or_insert_with(|| {
-            gpu_tnl::GpuTnl::new(
+            new_gpu_tnl(
                 &self.device,
                 [&self.globals_bgl, &self.tex3d_bgl, &self.water.groups[2]],
                 self.webgl2,
@@ -3859,10 +3866,13 @@ impl PcRenderer {
             // where its turn comes.)
             self.ensure_linear_gpu();
         }
+        if request.linear_blend.is_some() && self.caps.linear_blend {
+            self.ensure_blend_gpu();
+        }
         let asked = precompile::Asked {
             request: *request,
             float,
-            again: false,
+            again: None,
         };
         if !self.warm_waiting.contains(&asked) {
             self.warm_waiting.push_back(asked);
@@ -3890,10 +3900,18 @@ impl PcRenderer {
             if jobs.is_empty() {
                 continue;
             }
-            if jobs.contains(&precompile::JobKind::GpuTnl) && !asked.again {
-                // (Its twins over the float scene are built from it.)
+            // (The path's twins over the float scene, and the effects'
+            // composites over a linear one, go into passes built here.)
+            use precompile::JobKind as J;
+            let blends = asked.request.linear_blend.is_some_and(|b| b.scene);
+            let first = |k: &J| match k {
+                J::GpuTnl => true,
+                J::Hdr(_) | J::Atmosphere(true, _) => blends && self.caps.linear_blend,
+                _ => false,
+            };
+            if asked.again != Some(float) && jobs.iter().any(first) {
                 self.warm_waiting.push_front(precompile::Asked {
-                    again: true,
+                    again: Some(float),
                     ..asked
                 });
             }
@@ -3926,8 +3944,8 @@ impl PcRenderer {
             (p.has_mesh(false), "mesh"),
             (p.has_mesh(true), "mesh ms"),
             (p.post.is_some(), "post"),
-            (p.has_atmos(false), "atmosphere"),
-            (p.has_atmos(true), "atmosphere ms"),
+            (p.atmos(false).is_some(), "atmosphere"),
+            (p.atmos(true).is_some(), "atmosphere ms"),
             (
                 (0..linear::Variant::COUNT).any(|i| p.has_linear(i)),
                 "linear",
@@ -4027,6 +4045,9 @@ impl PcRenderer {
         let all = request.all_settings;
         let mut jobs = Vec::new();
         let native = self.profile.is_native();
+        let linear_blend = request
+            .linear_blend
+            .filter(|b| self.caps.linear_blend && *b != trino_core::lit::LinearBlend::OFF);
         let want_ms = native && !self.webgl2 && (all || self.msaa > 1);
         if want_ms && self.ms_pipelines.is_none() {
             jobs.push(J::MsScene);
@@ -4115,7 +4136,7 @@ impl PcRenderer {
                     continue;
                 }
                 let built = if hdr {
-                    over.has_atmos(ms)
+                    over.atmos(ms).is_some()
                 } else {
                     self.atmos_passes[atmos_slot(false, ms)].is_some()
                 };
@@ -4200,7 +4221,77 @@ impl PcRenderer {
                 jobs.push(J::LampMap);
             }
         }
+        if let Some(blend) = linear_blend {
+            let post =
+                full && self.hdr_ok && (all || self.post_used || self.post_view != PostView::Game);
+            self.plan_blend(request, blend, (want_ms, post), &over, &mut jobs);
+        }
         jobs
+    }
+
+    /// The linear blend's part of a request (issue #307): what
+    /// [`ensure_blend`](Self::ensure_blend) would build in the first frame of
+    /// each target, and the effects' composites over a linear scene.
+    fn plan_blend(
+        &self,
+        request: &trino_core::PrecompileRequest,
+        blend: trino_core::lit::LinearBlend,
+        (want_ms, post): (bool, bool),
+        over: &PassesOver<'_>,
+        jobs: &mut Vec<precompile::JobKind>,
+    ) {
+        use blend::Part;
+        use precompile::{Effect, JobKind as J};
+        let lit = request.linear.filter(|_| self.caps.linear_light);
+        for (hdr, ms) in [(false, false), (false, true), (true, false), (true, true)] {
+            if (hdr && !post) || (ms && !want_ms) {
+                continue;
+            }
+            // (A scene of linear light is drawn into as it is.)
+            let copies = self.blend_route(hdr) == blend::Route::Copy && !(hdr && blend.scene);
+            let mut parts = vec![(true, Part::Base), (copies, Part::Copies)];
+            parts.push((self.gpu_tnl_active(), Part::Mesh));
+            parts.push((hdr, Part::Shadow));
+            if let Some(l) = &lit {
+                let terms = linear::Terms::asked(l);
+                let marks = l.lamp_shadows && self.caps.max_shadowed_lights > 0;
+                parts.push((true, Part::Linear(terms, false)));
+                parts.push((marks, Part::Linear(terms, true)));
+            }
+            for (wanted, part) in parts {
+                if wanted && !over.has_blend(part, hdr, ms) {
+                    jobs.push(J::Blend(part, hdr, ms));
+                }
+            }
+            if hdr && blend.scene {
+                // (Each goes into its effect's pass: without that one, in
+                // the request's second turn.)
+                let set = over.sets[ms as usize].as_deref();
+                let air = over.atmos(ms);
+                let effects = [
+                    (
+                        Effect::Ao,
+                        self.caps.ao_tier == trino_core::AoTier::ScreenSpace,
+                        set.is_none_or(|s| s.ao.linear.is_some()),
+                    ),
+                    (
+                        Effect::ShadowMap,
+                        self.caps.shadow_tier == ShadowTier::Map,
+                        set.is_none_or(|s| s.map.over.is_some()),
+                    ),
+                    (
+                        Effect::Atmosphere,
+                        self.caps.atmosphere,
+                        air.is_none_or(|a| a.over.is_some()),
+                    ),
+                ];
+                for (effect, wanted, has) in effects {
+                    if wanted && !has {
+                        jobs.push(J::Over(effect, ms));
+                    }
+                }
+            }
+        }
     }
 
     fn precompile_inputs(
@@ -4225,8 +4316,15 @@ impl PcRenderer {
         // (The linear tier's jobs build for its own layouts.)
         let linear = (request.linear.is_some() && self.caps.linear_light)
             .then(|| self.ensure_linear_gpu().source());
+        let blend = (request.linear_blend.is_some() && self.caps.linear_blend)
+            .then(|| self.ensure_blend_gpu().source().clone());
+        let gpu_source = std::sync::OnceLock::new();
+        if let Some(g) = &self.gpu {
+            let _ = gpu_source.set(g.ms_source());
+        }
         precompile::Inputs {
             linear,
+            blend,
             entry: self.pipe_entry.clone(),
             hold: self.warm_hold.take(),
             device: self.device.clone(),
@@ -4238,7 +4336,7 @@ impl PcRenderer {
                 self.water.groups[2].clone(),
             ],
             gpu_ms: want_ms,
-            gpu_ms_source: self.gpu.as_ref().map(|g| g.ms_source()),
+            gpu_source,
             cvd_layout,
             stereo_layout,
             water_groups: self.water.groups.clone(),
@@ -4249,7 +4347,8 @@ impl PcRenderer {
     }
 
     /// Put a built pass where the lazy code looks for it (an existing one
-    /// stays: the frame built it first).
+    /// stays: the frame built it first). One that goes into another pass is
+    /// planned only once that is there.
     fn warm_install(&mut self, built: precompile::Built) {
         use precompile::Built as B;
         // Built for the format frames don't draw in: beside its others.
@@ -4271,6 +4370,22 @@ impl PcRenderer {
                 (aside.linear).resize_with(linear::Variant::COUNT, || None);
                 aside.linear[v.slot()].get_or_insert(*p);
             }
+            (B::Blend(true, ms, part), Some(aside)) => aside.blend[ms as usize].install(part),
+            (B::OverAo(ms, p), Some(aside)) => {
+                if let Some(h) = &mut aside.sets[ms as usize] {
+                    h.ao.linear.get_or_insert(*p);
+                }
+            }
+            (B::OverShadowMap(ms, p), Some(aside)) => {
+                if let Some(h) = &mut aside.sets[ms as usize] {
+                    h.map.over.get_or_insert(*p);
+                }
+            }
+            (B::OverAtmosphere(ms, p), Some(aside)) => {
+                if let Some(a) = &mut aside.atmos[ms as usize] {
+                    a.over.get_or_insert(*p);
+                }
+            }
             (built, _) => self.install_built(built),
         }
     }
@@ -4278,6 +4393,22 @@ impl PcRenderer {
     fn install_built(&mut self, built: precompile::Built) {
         use precompile::Built as B;
         match built {
+            B::OverAo(ms, p) => {
+                if let Some(h) = &mut self.hdr_sets[ms as usize] {
+                    h.ao.linear.get_or_insert(*p);
+                }
+            }
+            B::OverShadowMap(ms, p) => {
+                if let Some(h) = &mut self.hdr_sets[ms as usize] {
+                    h.map.over.get_or_insert(*p);
+                }
+            }
+            B::OverAtmosphere(ms, p) => {
+                if let Some(a) = &mut self.atmos_passes[atmos_slot(true, ms)] {
+                    a.over.get_or_insert(*p);
+                }
+            }
+            B::Blend(hdr, ms, part) => self.ensure_blend_gpu().install((hdr, ms), part),
             B::MsScene(p) => {
                 self.ms_pipelines.get_or_insert(*p);
             }
@@ -4349,6 +4480,19 @@ impl PcRenderer {
                 self.water.install_ms(&self.device, (bgl, p));
             }
         }
+    }
+
+    /// The linear blend's sources and sets, made by its first frame or a
+    /// [`precompile`](Self::precompile) that asks for it.
+    fn ensure_blend_gpu(&mut self) -> &mut blend::LinearBlendGpu {
+        self.blend_gpu.get_or_insert_with(|| {
+            let source = blend::BlendSource::new(
+                &self.sources,
+                (&self.water.groups, &self.water.bgl),
+                self.webgl2,
+            );
+            blend::LinearBlendGpu::new(source, self.float)
+        })
     }
 
     /// The linear tier's layouts and buffers, made by its first frame or a
@@ -6780,6 +6924,7 @@ impl PcRenderer {
                 sphere,
                 own: None,
                 cuts,
+                both: params.double_sided,
             });
         }
         // A target draws no shadows: its casters would join the screen's.
@@ -6877,6 +7022,8 @@ impl PcRenderer {
             ShadowPlan::Map => {
                 self.shadows.stats.mapped += 1;
                 let cuts = lamp_cuts.unwrap_or_else(|| self.caster_cuts(model, params));
+                // (A model of several surfaces has one double-sided or not.)
+                let both = params.double_sided || self.cast_surfaces.iter().any(|p| p.double_sided);
                 self.map_casters.push(MapCaster {
                     model: model.0,
                     matrix: *matrix,
@@ -6884,6 +7031,7 @@ impl PcRenderer {
                     sphere,
                     own: None,
                     cuts,
+                    both,
                 });
             }
         }
@@ -6996,7 +7144,18 @@ impl PcRenderer {
         let mut world = std::mem::take(&mut self.map_world);
         tris.clear();
         let mut joints = [Mat34::IDENTITY; trino_core::POSE_JOINTS];
+        let pull = (s.normal_bias > 0.0).then(|| Pull {
+            to_light: (self.light.dir * -1.0).normalized(),
+            reach: s.normal_bias * fit.texel,
+        });
+        if pull.is_some() {
+            // (Meshes drawn before the frame asked for a bias kept none:
+            // they cast whole.)
+            let own = &mut self.map_own;
+            own.normals.resize(own.points.len(), trino_core::Vec3::ZERO);
+        }
         for c in &self.map_casters {
+            let pull = pull.map(|p| (p, c.both));
             // Its shadow lands where it is across the box: none outside.
             let p = fit.matrix.transform_point(c.sphere.0);
             let k = c.sphere.1 / fit.radius;
@@ -7005,7 +7164,7 @@ impl PcRenderer {
             }
             let cuts = &self.map_cuts[c.cuts.clone()];
             if let Some(own) = &c.own {
-                own_triangles(&self.map_own, own, cuts, &mut tris);
+                own_triangles(&self.map_own, own, cuts, &mut tris, pull);
                 continue;
             }
             let Some((tmdl, layout)) = self.meshes.get(&c.model) else {
@@ -7016,7 +7175,8 @@ impl PcRenderer {
                 .with_pose_cache(self.pose_cache.entries());
             let mesh = self.joint_poses.pose(mesh, c.model, c.anim);
             let n = mesh.pose(c.anim, &mut joints);
-            world_triangles(&mesh, &joints[..n], &c.matrix, cuts, &mut world, &mut tris);
+            let joints = &joints[..n];
+            world_triangles(&mesh, joints, &c.matrix, cuts, &mut world, &mut tris, pull);
         }
         self.map_world = world;
         // (Their groups are made here, where the renderer is free.)
@@ -7044,6 +7204,7 @@ impl PcRenderer {
             taps: shadow_map::taps(self.quality.shadows),
             soft_growth: s.soft_growth,
             fade_distance: s.fade_distance,
+            normal_bias: s.normal_bias,
         })
     }
 
@@ -7718,7 +7879,7 @@ impl PcRenderer {
         // The passes this frame builds lazily below: take them from a
         // running warm-up first (a worker may be compiling one).
         if !self.warm.is_idle() {
-            use precompile::JobKind as J;
+            use precompile::{Effect, JobKind as J};
             let ms = !second
                 && self.msaa_targets.is_some()
                 && self.ms_pipelines.is_some()
@@ -7734,6 +7895,17 @@ impl PcRenderer {
             }
             if atmos.is_some() && split.is_some() {
                 self.warm_wait(J::Atmosphere(self.scene_is_hdr(scene_pass), ms));
+            }
+            if split.is_some() && !second && self.linear_scene(scene_pass) {
+                for (on, effect) in [
+                    (map.is_some(), Effect::ShadowMap),
+                    (ao.is_some(), Effect::Ao),
+                    (atmos.is_some(), Effect::Atmosphere),
+                ] {
+                    if on {
+                        self.warm_wait(J::Over(effect, ms));
+                    }
+                }
             }
             if scene_pass {
                 self.warm_wait(J::Upscale);
@@ -7816,13 +7988,13 @@ impl PcRenderer {
                 let c = &all[*at];
                 let cuts = &map_cuts[c.cuts.clone()];
                 if let Some(own) = &c.own {
-                    return own_triangles(owned, own, cuts, out);
+                    return own_triangles(owned, own, cuts, out, None);
                 }
                 let Some((tmdl, layout)) = meshes.get(&c.model) else {
                     return;
                 };
                 let mesh = Mesh::from_layout(tmdl, layout);
-                world_triangles(&mesh, joints, &c.matrix, cuts, &mut world, out);
+                world_triangles(&mesh, joints, &c.matrix, cuts, &mut world, out, None);
             };
             let lamps = (!lamp_marks.is_empty()).then_some(linear::LampFrame {
                 marks: &lamp_marks,
@@ -8371,15 +8543,6 @@ impl PcRenderer {
     /// this format and sample count.
     fn ensure_blend(&mut self, segments: &[Segment], hdr: bool, ms: bool, route: blend::Route) {
         let _pipes = pipes::scope(&self.pipe_entry);
-        let gpu = self.blend_gpu.get_or_insert_with(|| {
-            blend::LinearBlendGpu::new(
-                &self.device,
-                &self.sources,
-                (&self.water.groups, &self.water.bgl),
-                self.webgl2,
-                self.float,
-            )
-        });
         let any = |f: fn(&Segment) -> bool| segments.iter().any(f);
         let meshes = any(|s| matches!(s, Segment::Meshes { .. }));
         let source = self.gpu.as_ref().filter(|_| meshes).map(|g| g.ms_source());
@@ -8393,18 +8556,22 @@ impl PcRenderer {
                 }
             )
         });
-        gpu.ensure(
-            &self.device,
-            blend::Needs {
-                hdr,
-                ms,
-                route,
-                mesh: source.as_ref(),
-                linear: self.linear_gpu.as_ref().filter(|_| lit),
-                terms: self.linear_gpu.as_ref().map_or_default(|g| g.terms),
-                shadows: shadows && hdr,
-            },
-        );
+        let linear = (self.linear_gpu.as_ref())
+            .filter(|_| lit)
+            .map(|g| (g.source(), g.terms, g.shadowed));
+        let needs = blend::Needs {
+            hdr,
+            ms,
+            route,
+            mesh: source.as_ref(),
+            linear: linear.as_ref().map(|(s, terms, lamps)| (s, *terms, *lamps)),
+            shadows: shadows && hdr,
+        };
+        for part in self.ensure_blend_gpu().missing(&needs) {
+            self.warm_wait(precompile::JobKind::Blend(part, hdr, ms));
+        }
+        let gpu = self.blend_gpu.as_mut().expect("just made");
+        gpu.ensure(&self.device, needs);
     }
 
     /// [`record_segments`](Self::record_segments), a pass per stretch that
@@ -8776,7 +8943,7 @@ impl PcRenderer {
         // The twins of everything that blends (`blend.rs`).
         let twins = linear_target
             .and(self.blend_gpu.as_ref())
-            .and_then(|g| g.set(hdr, ms.is_some()));
+            .map(|g| g.set(hdr, ms.is_some()));
         let shadow_pipes = match (hdr_set, ms) {
             _ if let Some(t) = twins => t.shadow.as_ref(),
             (Some(h), _) => Some(&h.shadow),
@@ -8784,7 +8951,7 @@ impl PcRenderer {
             (None, None) => self.shadow_pipes.as_ref(),
         };
         let pipes = match (hdr_set, ms) {
-            _ if let Some(t) = twins => std::array::from_fn(|i| &t.scene[i]),
+            _ if let Some(t) = twins => std::array::from_fn(|i| &t.base().scene[i]),
             (Some(h), _) => std::array::from_fn(|i| &h.scene[i]),
             (None, Some((_, p, _))) => std::array::from_fn(|i| &p[i]),
             (None, None) => [
@@ -8967,7 +9134,7 @@ impl PcRenderer {
                                 (per_pixel, vertex) = (&h.water[0], &h.water[1]);
                             }
                             if let Some(t) = twins {
-                                (per_pixel, vertex) = (&t.water[0], &t.water[1]);
+                                (per_pixel, vertex) = (&t.base().water[0], &t.base().water[1]);
                             }
                             pass.set_bind_group(3, bg, &[]);
                             // The second screen (3DS profile) is never the
@@ -9276,7 +9443,7 @@ impl PcRenderer {
         );
         let _pipes = pipes::scope(&self.pipe_entry);
         let gpu = self.gpu.get_or_insert_with(|| {
-            gpu_tnl::GpuTnl::new(
+            new_gpu_tnl(
                 &self.device,
                 [&self.globals_bgl, &self.tex3d_bgl, &self.water.groups[2]],
                 self.webgl2,
@@ -10515,7 +10682,7 @@ impl Renderer for PcRenderer {
                 );
                 let _pipes = pipes::scope(&self.pipe_entry);
                 let gpu = self.gpu.get_or_insert_with(|| {
-                    gpu_tnl::GpuTnl::new(
+                    new_gpu_tnl(
                         &self.device,
                         [&self.globals_bgl, &self.tex3d_bgl, &self.water.groups[2]],
                         self.webgl2,
@@ -10759,7 +10926,7 @@ impl Renderer for PcRenderer {
                 let inst = moded_instance(inst, pass, linear.is_some(), cutout, cutoff);
                 let _pipes = pipes::scope(&self.pipe_entry);
                 let gpu = self.gpu.get_or_insert_with(|| {
-                    gpu_tnl::GpuTnl::new(
+                    new_gpu_tnl(
                         &self.device,
                         [&self.globals_bgl, &self.tex3d_bgl, &self.water.groups[2]],
                         self.webgl2,
@@ -11759,6 +11926,8 @@ struct MapCaster {
     own: Option<(usize, std::ops::Range<usize>)>,
     /// Its parts with holes, in `map_cuts`.
     cuts: std::ops::Range<usize>,
+    /// Drawn double-sided: the light sees the faces that turn away from it.
+    both: bool,
 }
 
 /// The parts `mesh` is drawn in, as [`ModelParams::submesh`] names them: its
@@ -11779,15 +11948,39 @@ fn caster_sphere(mesh: &Mesh, matrix: &Mat34, any_scale: bool) -> (trino_core::V
     sphere
 }
 
-/// Append a dynamic caster's triangles, kept in `map_own`.
+/// The GPU T&L path, built by the first frame that needs it.
+fn new_gpu_tnl(
+    device: &wgpu::Device,
+    groups: [&wgpu::BindGroupLayout; 3],
+    webgl2: bool,
+) -> gpu_tnl::GpuTnl {
+    gpu_tnl::GpuTnl::new(device, gpu_tnl::MeshSource::new(device, groups, webgl2))
+}
+
+/// Append a dynamic caster's triangles, kept in `map_own` (`pull`: moved by
+/// it, with whether the draw is double-sided).
 fn own_triangles(
     own: &OwnMeshes,
     (point, run): &(usize, std::ops::Range<usize>),
     cuts: &[shadow_map::CasterCut],
     out: &mut shadow_map::CasterTris,
+    pull: Option<(Pull, bool)>,
 ) {
     let world = &own.points[*point..];
     let corners = own.indices[run.clone()].iter().map(|&i| i as usize);
+    if let Some((pull, both)) = pull {
+        let normals = &own.normals[*point..];
+        let at = |i: usize| pull.moved(world[i], normals[i]);
+        let corners = pull.kept(corners, normals, both).into_iter();
+        match cuts.first() {
+            Some(cut) => {
+                let uvs = &own.uvs[*point..];
+                out.add_cut(cut, corners.map(|i| (at(i), uvs[i])));
+            }
+            None => out.solid.extend(corners.map(at)),
+        }
+        return;
+    }
     // (A dynamic mesh is one part.)
     match cuts.first() {
         Some(cut) => {
@@ -11800,7 +11993,8 @@ fn own_triangles(
 
 /// Append the world triangles of `mesh` posed by `joints` (none: at rest),
 /// the parts in `cuts` with their holes. Each vertex is placed once, in
-/// `world` (scratch): a triangle list names one about six times.
+/// `world` (scratch): a triangle list names one about six times. `pull`: as
+/// [`own_triangles`]'.
 fn world_triangles(
     mesh: &Mesh,
     joints: &[Mat34],
@@ -11808,6 +12002,7 @@ fn world_triangles(
     cuts: &[shadow_map::CasterCut],
     world: &mut Vec<[f32; 3]>,
     out: &mut shadow_map::CasterTris,
+    pull: Option<(Pull, bool)>,
 ) {
     let n = joints.len();
     world.clear();
@@ -11820,6 +12015,31 @@ fn world_triangles(
         let w = matrix.transform_point(p);
         [w.x, w.y, w.z]
     }));
+    if let Some((pull, both)) = pull {
+        let to_world = matrix.normal_map();
+        let normals: Vec<_> = (0..mesh.vertex_count)
+            .map(|i| to_world.apply(mesh.posed_normal(i, joints, n)).normalized())
+            .collect();
+        for (p, n) in world.iter_mut().zip(&normals) {
+            *p = pull.moved(*p, *n);
+        }
+        for sel in caster_parts(mesh) {
+            let part = mesh.with_submesh(sel);
+            let corners = (0..part.index_count).map(|k| part.index(k) as usize);
+            let corners = pull.kept(corners, &normals, both).into_iter();
+            match cuts.iter().find(|c| c.submesh == sel) {
+                Some(c) => out.add_cut(
+                    c,
+                    corners.map(|i| {
+                        let uv = part.uv(i);
+                        (world[i], [uv.x, uv.y])
+                    }),
+                ),
+                None => out.solid.extend(corners.map(|i| world[i])),
+            }
+        }
+        return;
+    }
     if cuts.is_empty() {
         let corners = (0..mesh.index_count).map(|k| world[mesh.index(k) as usize]);
         out.solid.extend(corners);

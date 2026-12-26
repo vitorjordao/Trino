@@ -118,7 +118,7 @@ fn a_v9_scene_is_read_the_same() {
         Scene::from_ron(&then).unwrap(),
     );
     assert_eq!(then.to_ron(), now.to_ron());
-    assert!(then.to_ron().contains("version: 10"));
+    assert!(then.to_ron().contains("version: 11"));
     let lib = Library::default();
     assert_eq!(bake::to_tscn(&then, &lib).0, bake::to_tscn(&now, &lib).0);
 }

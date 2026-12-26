@@ -72,7 +72,8 @@ struct Cursor {
     total: u64,
 }
 
-/// One decoded asset, a sprite with its KTX2 file when the bake made one.
+/// One decoded asset. A sprite has its KTX2 file, `bytes` then empty, or its
+/// pixels in `bytes` when the bake made no KTX2 of it.
 pub struct Asset {
     pub kind: K,
     pub id: u32,
@@ -346,15 +347,15 @@ fn step(cur: &mut Cursor, tier: HwTier) -> Result<Option<Asset>, String> {
         if !first.loads_on(tier) {
             continue;
         }
-        let bytes = decode(&first)?;
+        let (mut kind, mut bytes) = (first.kind, decode(&first)?);
         cur.done += first.read_bytes() as u64;
         let mut ktx2 = None;
+        if kind == K::SpriteKtx2 {
+            (kind, ktx2) = (K::Sprite, Some(std::mem::take(&mut bytes)));
+        }
         while cur.next < b.len() {
             let e = b.entry(cur.next);
-            if !matches!(
-                e.kind,
-                K::SpritePreview3ds | K::SpriteBc | K::SpriteKtx2 | K::ModelGraded
-            ) {
+            if e.begins_asset(&first) {
                 break;
             }
             cur.next += 1;
@@ -367,7 +368,7 @@ fn step(cur: &mut Cursor, tier: HwTier) -> Result<Option<Asset>, String> {
             }
         }
         return Ok(Some(Asset {
-            kind: first.kind,
+            kind,
             id: first.id,
             bytes,
             ktx2,
@@ -690,5 +691,65 @@ mod tests {
         p.frame();
         assert_eq!(p.b.table.state(LEVEL), LoadState::Failed);
         assert_eq!(p.b.table.state(OTHER), LoadState::Ready);
+    }
+
+    /// A bundle of `entries`, stored as they are.
+    fn bundle_with(assets: &[(K, u32, &[u8])]) -> Rc<Vec<u8>> {
+        let mut payload = Vec::new();
+        let mut entries = Vec::new();
+        for &(kind, id, bytes) in assets {
+            entries.push(Entry {
+                kind,
+                codec: Codec::Stored,
+                flags: 0,
+                tier: 0,
+                id,
+                offset: payload.len() as u32,
+                stored: bytes.len() as u32,
+                raw: bytes.len() as u32,
+                hash: bundle::hash(bytes),
+            });
+            payload.extend_from_slice(bytes);
+        }
+        let mut file = vec![0; bundle::HEADER_LEN + entries.len() * bundle::ENTRY_LEN];
+        bundle::write_table(LEVEL.0, &entries, &[], payload.len() as u32, &mut file).unwrap();
+        file.extend_from_slice(&payload);
+        Rc::new(file)
+    }
+
+    /// Issue #309: a bundle has a texture's KTX2 file and no master. Several
+    /// in a row are several textures.
+    #[test]
+    fn a_ktx2_file_alone_is_a_sprite() {
+        let assets: [(K, u32, &[u8]); 7] = [
+            (K::SpriteKtx2, 1, b"one"),
+            (K::SpriteKtx2, 2, b"two"),
+            (K::Sprite, 3, b"pixels"),
+            (K::SpriteKtx2, 4, b"four"),
+            // A bundle baked before: both of them, one texture.
+            (K::Sprite, 5, b"master"),
+            (K::SpriteKtx2, 5, b"five"),
+            (K::Blob, 6, b"blob"),
+        ];
+        let mut cur = open(LEVEL, bundle_with(&assets), HwTier::Base).unwrap();
+        let mut got = Vec::new();
+        while let Some(a) = step(&mut cur, HwTier::Base).unwrap() {
+            got.push((a.kind, a.id, a.bytes, a.ktx2));
+        }
+        let ktx2 = |id: u32, master: &[u8], file: &[u8]| {
+            (K::Sprite, id, master.to_vec(), Some(file.to_vec()))
+        };
+        assert_eq!(
+            got,
+            [
+                ktx2(1, b"", b"one"),
+                ktx2(2, b"", b"two"),
+                (K::Sprite, 3, b"pixels".to_vec(), None),
+                ktx2(4, b"", b"four"),
+                ktx2(5, b"master", b"five"),
+                (K::Blob, 6, b"blob".to_vec(), None),
+            ]
+        );
+        assert_eq!(cur.done, cur.total, "the loading bar gets to its end");
     }
 }

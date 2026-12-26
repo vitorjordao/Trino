@@ -511,7 +511,12 @@ fn link_props(ctx: &mut Ctx) {
                 value,
             });
             // The type of a key is the type it has on every entity of its kind.
+            // (The project's schema, when it has the key, was asked already.)
             let ty = f.value.ty();
+            let declared = ctx.lib.props_schema.as_ref();
+            if declared.is_some_and(|s| s.declares(&props.kind, &f.key)) {
+                continue;
+            }
             let known = schema
                 .entry(props.kind.as_str())
                 .or_default()
@@ -900,6 +905,9 @@ fn visit(
         for problem in p.problems() {
             ctx.out.props_problem(format!("{name}: {problem}"));
         }
+        for problem in ctx.lib.props_schema.iter().flat_map(|s| s.check(p)) {
+            ctx.out.props_problem(format!("{name}: {problem}"));
+        }
         let mut abs = p.clone();
         let scope = ctx.scope.clone();
         let mut bad = Vec::new();
@@ -980,6 +988,9 @@ fn visit(
                         for o in &inst.overrides {
                             for p in o.props_problems(&prefab.root) {
                                 ctx.out.props_problem(format!("{name}: {p}"));
+                            }
+                            if let Some(p) = o.collider_problem(&prefab.root) {
+                                ctx.out.warnings.push(format!("{name}: {p}"));
                             }
                         }
                         // A path from the scene root written in the prefab

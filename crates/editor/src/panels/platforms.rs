@@ -341,7 +341,7 @@ fn grid(
             if s[0] == s[1] && s[1] == s[2] {
                 let mut u = s[0];
                 if ui
-                    .add(egui::DragValue::new(&mut u).speed(0.01).max_decimals(2))
+                    .add(theme::drag(&mut u).speed(0.01).max_decimals(2))
                     .on_hover_text("Uniform scale")
                     .changed()
                 {
@@ -495,10 +495,7 @@ fn target_column(
             ui.spacing_mut().item_spacing.x = 2.0;
             let w = ((ui.available_width() - 6.0) / 3.0).max(36.0);
             for x in s.iter_mut() {
-                ui.add_sized(
-                    [w, 20.0],
-                    egui::DragValue::new(x).speed(0.01).max_decimals(3),
-                );
+                ui.add_sized([w, 20.0], theme::drag(x).speed(0.01).max_decimals(3));
             }
         });
     }

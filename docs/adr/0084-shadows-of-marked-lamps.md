@@ -105,8 +105,8 @@ r.precompile(&PrecompileRequest::EVERYTHING.with_linear(passes));
 
 Without it the first marked frame builds them: 480 to 1020 ms of CPU over three runs of
 `first_frame_cost` on the machine below, busy with other work, with Mesa's shader cache off. After
-it that frame takes 0.9 ms. The twins of a scene that blends in linear light
-(ADR 0068) are still built by their first frame.
+it that frame takes 0.9 ms. A scene that blends in linear light (ADR 0068) adds
+`.with_linear_blend(blend)`, or its twins are built by their first frame.
 
 ## Measured
 
@@ -119,11 +119,51 @@ softness, 512 texels a face, High. Paired blocks of 60 frames at 8K, the pixel c
 | map kept | +0.11 ms |
 | its six faces drawn again every frame | +0.5 ms more, whatever the picture's size |
 
-**Not measured on an integrated GPU**: the machine had none. `lamp_shadow_cost_at_1080p` prints the
-adapter and the three numbers; run it there with `TRINO_POWER=low`.
-
 Against a ray caster over the same boxes, with the core's `LampMap` as the filter: worst pixel
 1/255 on both T&L paths, away from the maps' own ties.
+
+### On an integrated GPU: the registers, not the reads (GitHub #265)
+
+The first version cost far more on an integrated Vega (1080p) than its few reads of
+the map explain: a night exterior with one marked spot went from 16.8 to 21.6–23.5 ms a frame (the
+scene's pass from 9.7 to 15.4–17.3), a small room with one point from 9.8 to 16.7–17.1 (7.2 to
+14.6–14.9). RADV's shader statistics say why: the fragment shader went from 64 vector registers to
+124. A Vega's SIMD has 256 for all its waves, so it ran 2 waves where it ran 4, and each wave waited
+for its textures with nothing else to run.
+
+The loop of comparisons sat inside the loop over the lights: everything a light had worked out stayed in
+registers across every read of the map. Now the two marked lamps' visibility is worked out **before**
+the lights, packed in one register, and the lights only read it. `LampMap::visibility` and the shader
+also leave early where the answer is already known: past the lamp's reach, a surface turned away from
+it, off the face.
+
+With it, #265's **prototype** of the change took 17.5 ms in the night exterior and 12.4–12.8 in the
+room. Those are not this shader's times: what is here was measured by its registers alone (below), and its
+own milliseconds on that machine are still to come.
+
+Every rung of the linear light, compiled by Mesa 25.2.8's RADV for a Renoir (`shader_stats`): the worst
+registers and waves of its twelve pipelines (both T&L paths; whole, cut out and multiplied; encoded and
+linear blend), and the range of their inverse throughput ("after" with ADR 0025 §13's slack in the sun's map,
+about 1 % of it, 3 at most):
+
+| Rung | Marked lamps | VGPR / waves / throughput before | After |
+|---|---|---|---|
+| Plain | no | 48 / 5 / 4,082–4,279 | 48 / 5 / 3,932–4,153 |
+| Mirrors | no | 64 / 4 / 4,296–4,504 | 64 / 4 / 4,181–4,389 |
+| Measured | no | 84 / 3 / 5,262–5,458 | 64 / 4 / 5,000–5,205 |
+| Tabled | no | 84 / 3 / 5,347–5,543 | 64 / 4 / 5,087–5,290 |
+| Plain | yes | 84 / 3 / 8,466–8,551 | 48 / 5 / 5,216–5,465 |
+| Mirrors | yes | 120 / 2 / 12,931–13,060 | 64 / 4 / 5,790–5,863 |
+| Measured | yes | 124 / 2 / 13,431–13,560 | 64 / 4 / 6,136–6,381 |
+| Tabled | yes | 124 / 2 / 13,578–13,708 | 64 / 4 / 6,221–6,468 |
+
+**The lesson: no loop of texture reads inside the loop over the lights.** Work it out before, keep the
+result small. A discrete GPU with room to spare doesn't show the fault: count registers for the small
+one (`docs/TESTING.md` › Registers of a shader).
+
+The picture is the first version's: over 128 frames with a sun, a spot, a point and a lamp without a mark,
+metal, gloss, a wet floor, a mirrored sky and a table, on both T&L paths, no channel moved by more
+than 1/255.
 
 ## Left out
 

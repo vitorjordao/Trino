@@ -1293,7 +1293,12 @@ impl GpuTnl {
             .filter(move |(_, d)| sorted(d))
             .map(|(i, d)| {
                 // (A copy has one place in the order, whatever its size.)
-                let mut reach = Reach::of_sphere(ctx, d.order, d.center, d.radius);
+                // A pose, or a swell, takes a copy out of its sphere: it is
+                // anywhere on the picture, at its own place in the order.
+                let swells = self.pending_inst[d.first as usize].misc[2] & FLAG_SWELL != 0;
+                let still = d.joints == 0 && !swells;
+                let radius = if still { d.radius } else { f32::INFINITY };
+                let mut reach = Reach::of_sphere(ctx, d.order, d.center, radius);
                 (reach.near, reach.far) = (d.depth, d.depth);
                 let adds = d.pass == MeshPass::Add;
                 (i, Other { reach, adds })

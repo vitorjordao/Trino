@@ -3,11 +3,13 @@
 //! with the batch's other translucent work, shows; on the CPU path, the very
 //! same frame as before, where one does. GPU-gated like the goldens.
 
+use trino_asset_pipeline::rig::{Binding, chain};
 use trino_core::lit::{LinearBlend, LinearLight};
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT, Fog, PcGpuReject};
 use trino_core::{
-    BillboardParams, Blend, Color, DynVertex, DynamicMesh, LocalLight, Mat34, ModelParams,
-    Renderer, SpriteId, Transform3, Vec2, Vec3, smooth_normals,
+    AnimRef, BillboardParams, Blend, ClipId, Color, DynVertex, DynamicMesh, Liquid, LiquidWave,
+    LocalLight, Mat34, ModelParams, POSE_JOINTS, Renderer, SpriteId, Transform3, Vec2, Vec3,
+    smooth_normals,
 };
 use trino_platform_pc::renderer::MemoryPolicy;
 use trino_platform_pc::{PcRenderer, SimProfile, tnl_oracle};
@@ -463,6 +465,73 @@ fn a_full_upload_budget_leaves_the_draw_to_the_cpu() {
     let second = r.read_offscreen();
     let worst = first.iter().zip(&second).map(|(a, b)| a.abs_diff(*b)).max();
     assert!(worst <= Some(1), "{worst:?}");
+}
+
+/// A skinned or swelling copy may show outside its sphere, so it is taken to
+/// be anywhere on the picture: a screen at its depth stays on the CPU path,
+/// however far aside the sphere is.
+#[test]
+fn a_copy_that_leaves_its_sphere_is_anywhere_on_the_picture() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    let id = trino_core::ModelId(9);
+    r.upload_mesh(id, chain(4, 20, 12, 2.0, Binding::Two, 2).encode().unwrap());
+    let mut joints = [Mat34::IDENTITY; POSE_JOINTS];
+    let sway = AnimRef::new(ClipId::from_name("sway"), 0.0);
+    let n = r.pose_joints(id, &sway, &mut joints);
+    assert!(n > 0);
+    let red = Color::rgba(250, 40, 40, 128);
+    // The skin stands before the screen; the box the game gives for it says
+    // it is well to the right.
+    let skin = |r: &mut PcRenderer| {
+        let aside = (Vec3::new(2.8, 0.8, -0.2), Vec3::new(3.2, 1.2, 0.2));
+        let p = ModelParams {
+            anim: r.push_joint_pose(id, &joints[..n], Some(aside)),
+            ..ModelParams::tinted(red)
+        };
+        assert!(p.anim.is_some());
+        let m = at(0.0, -1.0, 0.0, 0.0, 1.0);
+        r.draw_model_matrix(id, &m, trino_core::Material::VertexLit, &p);
+    };
+    // A sheet to the right of the screen, at rest or riding waves.
+    let sheet = |r: &mut PcRenderer, waves: [LiquidWave; 2]| {
+        let layers = r.liquid(&Liquid {
+            mask: PUFF,
+            waves,
+            ..Liquid::DEFAULT
+        });
+        let p = ModelParams {
+            layers,
+            ..ModelParams::tinted(red)
+        };
+        draw(r, &screen(1), &at(3.0, 0.0, 0.0, 0.0, 0.8), &p);
+    };
+    type Scene<'a> = &'a dyn Fn(&mut PcRenderer);
+    let cases: [(&str, u32, Scene); 3] = [
+        ("a skin", 1, &skin),
+        ("a swell", 1, &|r| {
+            sheet(r, LiquidWave::deep_water(0.12, 0.6))
+        }),
+        ("a sheet at rest", 0, &|r| sheet(r, Liquid::DEFAULT.waves)),
+    ];
+    for (name, stay, other) in cases {
+        let scene = |r: &mut PcRenderer| {
+            draw(r, &screen(5), &at(0.0, 0.0, 0.0, 0.0, 1.0), &lines());
+            other(r);
+        };
+        let d = tnl_oracle::compare(&mut r, |r| {
+            frame(r, Look::default(), &scene);
+            r.read_offscreen()
+        })
+        .unwrap();
+        eprintln!("{name}: {d}");
+        r.set_hw_tnl(true);
+        frame(&mut r, Look::default(), &scene);
+        assert_eq!(stayed(&r), stay, "{name}");
+        d.assert_within(name);
+    }
 }
 
 /// What the two paths cost a frame of 24 panes at rest (release, `--ignored

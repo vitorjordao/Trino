@@ -81,6 +81,11 @@ the frame means the GPU (resolution, MSAA, post); `batch`/`tnl` spikes mean CPU-
 draws; `update` spikes are the game's own. `scene budget` predicts the same split
 offline.
 
+**Meshes sent for nothing.** `PcFrameTimes::dynamic_bytes` (`PcRenderer::frame_times`) is what the
+frame's `draw_mesh` calls sent. When it stays up in a scene where nothing is rebuilt, the game's meshes
+at rest go up every frame: give them `mesh.kept(id, version)` (ADR 0095). A test of such a gain counts
+these bytes, never time.
+
 ## Tracy (PC)
 
 `cargo run -p trino-app-pc --features tracy` (or `trino-runner-pc`'s `tracy` feature in a

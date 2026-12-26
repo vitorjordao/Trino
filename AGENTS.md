@@ -591,6 +591,11 @@ since #122.
   the PC's console profiles (counted in `FrameStats::dynamic_rejected`). Tests:
   `crates/core/tests/dynamic_mesh.rs`, `crates/platform-pc/tests/dynamic_mesh.rs`
   (byte for byte the baked model's frame on both paths), the `dynamic mesh` step.
+- **Kept dynamic meshes (2026-12-26, ADR 0095):** `mesh.kept(id, version)` on a `draw_mesh` call that
+  comes every frame with the data: under the version it was last drawn with, nothing of the mesh is
+  read, checked or sent (PC native and Web; ignored elsewhere). Released by an empty mesh under the id
+  or 600 frames without a draw. `renderer/kept.rs`, `GpuTnl::keep_dynamic` (up to three streams, each
+  marked with its `rev`). Tests: `crates/platform-pc/tests/kept_mesh.rs`, the `kept meshes` step.
 - **Poses from code (2026-12-25, ADR 0078, issue #179 item 2):** `params.anim =
   r.push_joint_pose(model, &joints, bounds)` draws a skinned model in the pose the game gives,
   one model-space matrix per joint (what `pose_joints` returns; the engine applies the inverse
@@ -2619,6 +2624,10 @@ cargo test --workspace
 - **A mesh laid out by `MeshLayout::without_vertices` has none to read** (ADR 0042 §5). A new
   reader of a draw's vertices on the CPU (a shadow, a decal, a pick) must take them from the
   `DynamicMesh` inside `draw_mesh`, or have the blob written there first; it panics otherwise.
+- **What is kept on the GPU carries the mark of what it holds** (ADR 0095): whatever drops a stream (no
+  room, a lost context, `forget_mesh`) then needs no list of who to tell, the next draw finds no mark and
+  sends. A test of "nothing is sent" hands over data that would break the picture if it were read, and
+  counts bytes, never time.
 - **A place that builds a mesh to pose attaches both tables** (ADR 0078): `with_poses` +
   `with_pose_cache`, then `self.joint_poses.pose(mesh, model, anim)` (after `with_submesh`), or
   that path draws the bind pose of a model posed from code.

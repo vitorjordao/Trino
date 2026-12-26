@@ -16,6 +16,10 @@
 //! and fog, and the same pixels. Nothing here allocates: the backend owns
 //! the buffer it writes into.
 //!
+//! A mesh made while the game runs that then stays as it is for a while (a
+//! wall, a screen, a pond at rest) says so with [`DynamicMesh::kept`]: the
+//! backend keeps it, and sends it again only under another version.
+//!
 //! Targets: the PC and the Web draw them ([`crate::Caps::max_dynamic_vertices`]
 //! is 65 536 there); the consoles' tier is 0 for now and the call draws
 //! nothing there (the trait's default), as on the PC's console profiles
@@ -75,6 +79,22 @@ pub struct DynamicMesh<'a> {
     pub uvs: bool,
     /// The default texture (TMDL `TXID`), when [`uvs`](Self::uvs) is set.
     pub texture: Option<SpriteId>,
+    /// Set by [`kept`](Self::kept): the backend may hold the mesh from one
+    /// frame to the next. (Not on the consoles, which draw no dynamic mesh:
+    /// `kept` is there, and marks nothing.)
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub keep: Option<KeptMesh>,
+}
+
+/// The name a game gives a mesh that outlives the frame
+/// ([`DynamicMesh::kept`], ADR 0095).
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct KeptMesh {
+    /// Any number of the game's, one per mesh. Its own numbers: a model or a
+    /// texture with the same one is another thing.
+    pub id: u64,
+    /// Another number for other content.
+    pub version: u64,
 }
 
 /// Why a [`DynamicMesh`] can't be drawn.
@@ -103,6 +123,32 @@ impl<'a> DynamicMesh<'a> {
             indices,
             uvs: false,
             texture: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            keep: None,
+        }
+    }
+
+    /// The same mesh, to be kept as `id` (ADR 0095): drawn again with the
+    /// `version`, the sizes and the texture it was last drawn with, its
+    /// vertices and indices are **not read, compared or sent**. Change them
+    /// and the version together: under an old version the old mesh is drawn.
+    ///
+    /// Make the call every frame, with the data: it is also what fills a
+    /// renderer whose GPU was lost, or that let the mesh go because it was
+    /// not drawn for a while. The matrix and the parameters are the call's,
+    /// as always, so a mesh that moves, or changes its texture through
+    /// [`ModelParams::texture`](crate::ModelParams::texture), keeps its
+    /// version. One `id` may be drawn many times in a frame.
+    ///
+    /// To let go of it at once, draw it empty:
+    /// `DynamicMesh::new(&[], &[]).kept(id, 0)`. A target that keeps nothing
+    /// draws the mesh as any other.
+    pub const fn kept(self, id: u64, version: u64) -> DynamicMesh<'a> {
+        let _ = KeptMesh { id, version };
+        DynamicMesh {
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            keep: Some(KeptMesh { id, version }),
+            ..self
         }
     }
 

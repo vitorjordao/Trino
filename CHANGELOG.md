@@ -48,6 +48,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   now. A scene exported as Rust with `shadows` is written again with `cargo xtask scene export`. The picture
   doesn't change.
 
+- **`DynamicMesh` has one more field, `keep`** (ADR 0095). A literal that names every field ends in
+  `..DynamicMesh::new(vertices, indices)` now. The picture doesn't change.
+
 ### Changed
 
 - **The editor's save keeps a file's comments and layout** (ADR 0092 §5): it changes only
@@ -128,6 +131,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **A dynamic mesh that did not change is sent once** (PC and Web,
+  [ADR 0095](docs/adr/0095-kept-dynamic-meshes.md)): `mesh.kept(id, version)` on the `DynamicMesh` of a
+  `draw_mesh` call. Make the call every frame, with the data, and change the version with the content:
+  under the same version nothing of the mesh is read or sent. An empty mesh under the id lets go of it.
+  The consoles and their profiles ignore it.
 - **`package web` and `package pc` say what each kind of asset weighs in the zip** (GitHub #309):
   textures by format, music, sounds, models, each kind of blob and the program; `kinds` in `--json`.
 - **A page on a GPU without room draws smaller, or says so** (GitHub #287): `trino-loading` `failed` has

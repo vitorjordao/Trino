@@ -354,6 +354,13 @@ shipping a 3D game first**, then by cost:
 | The cull follows the pose (`Mesh::joint_reach`, `posed_sphere`, or the caller's box) | `crates/core/tests/wide_skeleton.rs`, `the_cull_follows_the_pose` |
 | 20 characters of 3 000 vertices: CPU skin + `draw_mesh` against the joints | ADR 0078 › Cost (`skinned_crowd_cost`) |
 
+## Done — dynamic meshes the game keeps (2026-12-26, branch `perf/kept-dynamic-meshes`, ADR 0095)
+
+| What | Where it is checked |
+|---|---|
+| `DynamicMesh::kept(id, version)`: sent once, drawn from the GPU until its version changes; both T&L paths, every shadow, after a refused allocation or in another renderer | `crates/platform-pc/tests/kept_mesh.rs`; the self-test's `kept meshes` step (the browsers too) |
+| The measure: `cargo test --release -p trino-platform-pc --test dynamic_mesh_bench still_mesh -- --ignored --nocapture` | ADR 0095 › Consequences |
+
 ## Done — dynamic meshes written straight to the GPU's upload memory (2026-12-25, branch `perf/direct-dynamic-mesh`, ADR 0042 §5)
 
 | What | Where it is checked |

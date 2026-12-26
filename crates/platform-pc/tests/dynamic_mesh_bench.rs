@@ -15,7 +15,7 @@ use trino_core::render3d::{Camera3, Mesh, POSE_JOINTS};
 use trino_core::shadow::ShadowCast;
 use trino_core::{
     AnimRef, ClipId, Color, DynVertex, DynamicMesh, Mat34, Material, ModelId, ModelParams,
-    Renderer, ShadowSettings, Vec2, Vec3, smooth_normals,
+    Renderer, ShadowSettings, SpriteId, Vec2, Vec3, smooth_normals,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -259,6 +259,92 @@ fn skinned_crowd_cost() {
                         r.draw_model_matrix(model, &place(k), Material::VertexLit, &p);
                     }
                 });
+            }
+        }
+    }
+}
+
+/// Still meshes made in the game, sent every frame and kept (ADR 0095): 24
+/// walls of 800 vertices, and 24 panes whose texture is half see-through (what
+/// a menu of screens with transparent lines draws).
+#[test]
+#[ignore]
+fn still_mesh_cost() {
+    let Ok(mut r) = pollster::block_on(PcRenderer::new_headless(SimProfile::Native)) else {
+        eprintln!("skipping: no adapter");
+        return;
+    };
+    r.set_internal_size(480, 270);
+    let glass = SpriteId(77);
+    let texel = |k: u32| [200, 220, 255, if k / 16 % 4 == 0 { 90 } else { 200 }];
+    let px: Vec<u8> = (0..256).flat_map(texel).collect();
+    r.upload_sprite(glass, 16, 16, &px);
+    // A sheet of 27 by 27 quads, facing the camera.
+    let side = 28;
+    let point = |k: usize| {
+        let (u, w) = (k % side, k / side);
+        let at = |c: usize| c as f32 / (side - 1) as f32;
+        DynVertex {
+            uv: Vec2::new(at(u) * 4.0, at(w) * 4.0),
+            ..DynVertex::new(
+                Vec3::new(at(u) - 0.5, at(w), 0.0),
+                Vec3::new(0.0, 0.0, -1.0),
+                Color::WHITE,
+            )
+        }
+    };
+    let v: Vec<_> = (0..side * side).map(point).collect();
+    let quads = (0..side - 1).flat_map(|w| (0..side - 1).map(move |u| (w * side + u) as u16));
+    let row = side as u16;
+    let i: Vec<u16> = quads
+        .flat_map(|k| [k, k + row, k + 1, k + 1, k + row, k + row + 1])
+        .collect();
+    let mesh = DynamicMesh::new(&v, &i);
+    eprintln!(
+        "24 meshes of {} vertices, {} triangles",
+        v.len(),
+        i.len() / 3
+    );
+    for (what, texture) in [("walls", None), ("glass", Some(glass))] {
+        for shadows in [false, true] {
+            if shadows && texture.is_some() {
+                continue;
+            }
+            for kept in [false, true] {
+                let p = ModelParams {
+                    texture,
+                    shadow: if shadows {
+                        ShadowCast::Mesh
+                    } else {
+                        ShadowCast::None
+                    },
+                    ..ModelParams::DEFAULT
+                };
+                let mesh = if texture.is_some() {
+                    mesh.textured(glass)
+                } else {
+                    mesh
+                };
+                let name = format!(
+                    "{what}{}, {}",
+                    if shadows { " with shadow" } else { "" },
+                    if kept { "kept" } else { "sent" }
+                );
+                measure(&mut r, &name, shadows, &mut |r| {
+                    for k in 0..24 {
+                        let mesh = if kept {
+                            mesh.kept(k as u64, 1 + texture.is_some() as u64)
+                        } else {
+                            mesh
+                        };
+                        r.draw_mesh(&mesh, &place(k), &p);
+                    }
+                });
+                let t = r.frame_times();
+                eprintln!(
+                    "{:34} {:8} bytes of meshes, {:8} bytes of triangles and the rest a frame",
+                    "", t.dynamic_bytes, t.upload_bytes
+                );
             }
         }
     }

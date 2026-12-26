@@ -21,6 +21,7 @@ mod gpu_timer;
 mod gpu_tnl;
 mod gpu_zones;
 mod joints;
+mod kept;
 mod lamp_map;
 mod layers;
 mod lights;
@@ -712,8 +713,14 @@ pub struct PcRenderer {
     /// in use, and how many this frame used.
     dyn_slots: Vec<(u32, Vec<u8>)>,
     dyn_used: usize,
-    /// How many a frame draws (`Renderer::set_dynamic_mesh_limit`).
+    /// How many a frame draws (`Renderer::set_dynamic_mesh_limit`), and how
+    /// many of this one's took no slot: they are in `kept`.
     dyn_limit: usize,
+    dyn_kept: usize,
+    /// The meshes held from frame to frame (`DynamicMesh::kept`).
+    kept: kept::KeptMeshes,
+    /// `draw_mesh` is in a model's draw: the stream is its own to write.
+    dyn_drawing: bool,
     /// The frame's `draw_mesh` calls, and those that drew nothing.
     dyn_calls: u32,
     dyn_dropped: Vec<DroppedMesh>,
@@ -3330,6 +3337,9 @@ impl PcRenderer {
             dyn_slots: Vec::new(),
             dyn_used: 0,
             dyn_limit: trino_core::dynamic_mesh::DEFAULT_MESHES_PER_FRAME as usize,
+            dyn_kept: 0,
+            kept: Default::default(),
+            dyn_drawing: false,
             dyn_calls: 0,
             dyn_dropped: Vec::new(),
             fonts: HashMap::new(),
@@ -3715,12 +3725,18 @@ impl PcRenderer {
     /// `meshes`, for what reads vertices on the CPU. Nothing allocates once
     /// a slot has held a mesh this big.
     fn write_dynamic_blob(&mut self, k: usize, mesh: &DynamicMesh<'_>) -> bool {
+        self.retire_dynamic(k);
+        let (key, spare) = &mut self.dyn_slots[k];
+        let (key, blob) = (*key, std::mem::take(spare));
+        self.write_blob(key, blob, mesh)
+    }
+
+    /// The checked `mesh` as the TMDL blob of `key` in `meshes`, in the memory
+    /// of `blob`.
+    fn write_blob(&mut self, key: u32, mut blob: Vec<u8>, mesh: &DynamicMesh<'_>) -> bool {
         let Some(len) = mesh.tmdl_len() else {
             return false;
         };
-        self.retire_dynamic(k);
-        let (key, spare) = &mut self.dyn_slots[k];
-        let (key, mut blob) = (*key, std::mem::take(spare));
         blob.clear();
         blob.resize(len, 0);
         let layout = mesh
@@ -3733,6 +3749,90 @@ impl PcRenderer {
         };
         self.meshes.insert(key, (blob, layout));
         true
+    }
+
+    /// Draw the dynamic mesh `key` stands for as a baked model's draw: every
+    /// path (GPU or CPU, translucent, water, lit) and the stereo recording.
+    /// The parameters it was drawn with, whether the GPU path took it, and
+    /// where its jobs start if the CPU's did.
+    fn draw_as_model(
+        &mut self,
+        key: u32,
+        matrix: &Mat34,
+        params: &ModelParams,
+    ) -> (ModelParams, bool, Option<usize>) {
+        let params = ModelParams {
+            anim: None,
+            shadow: trino_core::shadow::ShadowCast::None,
+            ..*params
+        };
+        let gpu_draws = self.frame_stats.tnl.pc_gpu_draws;
+        let jobs = self.cpu_jobs.len();
+        self.dyn_drawing = true;
+        self.draw_model_matrix(ModelId(key), matrix, Material::VertexLit, &params);
+        self.dyn_drawing = false;
+        let on_gpu = self.frame_stats.tnl.pc_gpu_draws != gpu_draws;
+        (
+            params,
+            on_gpu,
+            (self.cpu_jobs.len() != jobs).then_some(jobs),
+        )
+    }
+
+    /// `draw_mesh` of a mesh held since an earlier call (ADR 0095). What it
+    /// casts is a model's shadow, read from its blob, so the maps can tell
+    /// that it stood still.
+    fn draw_kept(
+        &mut self,
+        held: &kept::Held,
+        call: u32,
+        mesh: &DynamicMesh<'_>,
+        matrix: &Mat34,
+        params: &ModelParams,
+    ) {
+        let key = held.key;
+        // As for a slot, but what the CPU once read stays for the next frame.
+        let cast = self.shadows.tier() >= ShadowTier::Planar || !self.lamp_marks.is_empty();
+        let read = params.shadow.casts() && cast || !self.gpu_tnl_active();
+        let mut whole = self.meshes.contains_key(&key);
+        if !whole && read {
+            whole = self.write_blob(key, Vec::new(), mesh);
+            if !whole {
+                self.drop_mesh(call, mesh, DropReason::Invalid);
+                return;
+            }
+        } else if !whole {
+            self.meshes.insert(key, (Vec::new(), held.layout));
+        }
+        self.dyn_kept += 1;
+        self.frame_stats.dynamic_meshes += 1;
+        if params.shadow.casts() {
+            self.cast_shadow(ModelId(key), matrix, params);
+        }
+        let (params, on_gpu, on_cpu) = self.draw_as_model(key, matrix, params);
+        if on_gpu && let Some(gpu) = &mut self.gpu {
+            let at = (key, held.rev);
+            let bytes = gpu.keep_dynamic(&self.device, &self.queue, at, mesh, &params);
+            self.times.dynamic_bytes += bytes as u32;
+        }
+        if whole {
+            return;
+        }
+        match on_cpu {
+            Some(jobs) => {
+                if !self.write_blob(key, Vec::new(), mesh) {
+                    self.meshes.remove(&key);
+                    self.cpu_jobs.truncate(jobs);
+                    self.dyn_kept -= 1;
+                    self.frame_stats.dynamic_meshes -= 1;
+                    self.drop_mesh(call, mesh, DropReason::Invalid);
+                }
+            }
+            // (No mesh without vertices outlives the call.)
+            None => {
+                self.meshes.remove(&key);
+            }
+        }
     }
 
     /// Take slot `k` out of `meshes`, keeping its blob's memory.
@@ -9895,6 +9995,7 @@ impl Renderer for PcRenderer {
         self.cpu_jobs.clear();
         self.job_ctxs.clear();
         self.dyn_used = 0;
+        self.dyn_kept = 0;
         self.dyn_calls = 0;
         self.dyn_dropped.clear();
         if let Some(gpu) = &mut self.gpu {
@@ -10542,7 +10643,7 @@ impl Renderer for PcRenderer {
             self.frame_stats.not_loaded += 1;
             return;
         };
-        let has_vertices = layout.has_vertices();
+        let has_vertices = layout.has_vertices() && !self.dyn_drawing;
         let gpu_key = gpu_tnl::mesh_key(model.0, layout.submesh_slot(params.submesh));
         let mesh = Mesh::from_layout(tmdl, layout)
             .with_submesh(params.submesh)
@@ -11110,15 +11211,23 @@ impl Renderer for PcRenderer {
             return;
         }
         let finite = matrix.m.iter().flatten().all(|v| v.is_finite());
-        if !finite || mesh.check(max).is_err() {
+        // (A kept mesh was checked when it came.)
+        if !finite || !self.kept.knows(mesh) && mesh.check(max).is_err() {
             self.drop_mesh(call, mesh, DropReason::Invalid);
             return;
         }
         if mesh.is_empty() {
+            if let Some(k) = mesh.keep {
+                self.kept.release(k.id);
+            }
             return;
         }
-        if self.dyn_used >= self.dyn_limit {
+        if self.dyn_used + self.dyn_kept >= self.dyn_limit {
             self.drop_mesh(call, mesh, DropReason::Limit);
+            return;
+        }
+        if let Some(held) = self.keep_mesh(mesh) {
+            self.draw_kept(&held, call, mesh, matrix, params);
             return;
         }
         let (k, key) = self.dynamic_slot();
@@ -11144,25 +11253,14 @@ impl Renderer for PcRenderer {
         if params.shadow.casts() {
             self.cast_dynamic_shadow(key, mesh, matrix, params);
         }
-        // A baked model's draw from here on: every path (GPU or CPU,
-        // translucent, water, lit) and the stereo recording.
-        let params = ModelParams {
-            anim: None,
-            shadow: trino_core::shadow::ShadowCast::None,
-            ..*params
-        };
-        let gpu_draws = self.frame_stats.tnl.pc_gpu_draws;
-        let jobs = self.cpu_jobs.len();
-        self.draw_model_matrix(ModelId(key), matrix, Material::VertexLit, &params);
-        if self.frame_stats.tnl.pc_gpu_draws != gpu_draws
-            && let Some(gpu) = &mut self.gpu
-        {
+        let (params, on_gpu, on_cpu) = self.draw_as_model(key, matrix, params);
+        if on_gpu && let Some(gpu) = &mut self.gpu {
             let at = gpu_tnl::mesh_key(key, 0);
             let bytes = gpu.write_dynamic(&self.device, &self.queue, at, mesh, &params);
             self.times.dynamic_bytes += bytes as u32;
         }
         let whole = (self.meshes.get(&key)).is_some_and(|(_, l)| l.has_vertices());
-        if self.cpu_jobs.len() != jobs {
+        if let Some(jobs) = on_cpu {
             if !whole && !self.write_dynamic_blob(k, mesh) {
                 self.cpu_jobs.truncate(jobs);
                 self.frame_stats.dynamic_meshes -= 1;
@@ -11717,6 +11815,7 @@ impl Renderer for PcRenderer {
         self.note_memory();
         self.free_idle_targets();
         self.release_read_meshes();
+        self.age_kept_meshes();
     }
 
     fn draw_text(&mut self, font: FontId, pos: Vec2, text: &str, params: &TextParams) {

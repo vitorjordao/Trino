@@ -461,7 +461,17 @@ struct GpuMesh {
     indexed: bool,
     /// What the stream takes of its buffers.
     bytes: u64,
+    /// The writing of a kept mesh it holds ([`GpuTnl::keep_dynamic`]); 0: not
+    /// one's, or not whole.
+    rev: u64,
 }
+
+/// The streams of a kept mesh, by what its draws need of them
+/// ([`shares_vertices`]; indices are wound as they are drawn). 0 is never
+/// one: the draw is recorded under it, and then given its own.
+const KEPT_SHARED: u8 = 1;
+const KEPT_SHARED_MIRRORED: u8 = 2;
+const KEPT_CORNERS: u8 = 3;
 
 /// Which of a batch's passes a draw belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -981,6 +991,7 @@ impl GpuTnl {
                 indices: None,
                 indexed: false,
                 bytes: bytes.len() as u64,
+                rev: 0,
             },
         );
     }
@@ -1003,6 +1014,63 @@ impl GpuTnl {
         mesh: &DynamicMesh<'_>,
         params: &ModelParams,
     ) -> u64 {
+        // The indices are written wound as this draw needs them (a slot is
+        // one draw's): `rewound` holds the order of a stream without any.
+        let mirrored = (self.pending.iter().rev())
+            .find(|d| d.model == model)
+            .is_some_and(|d| d.mirrored);
+        self.write_stream(device, queue, model, mesh, params, mirrored)
+    }
+
+    /// The stream of the kept mesh `key` for the draw just recorded under
+    /// `mesh_key(key, 0)`: the one its last draws like this left, when that
+    /// holds its writing `rev`, or written now. Returns the bytes written.
+    pub fn keep_dynamic(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        (key, rev): (u32, u64),
+        mesh: &DynamicMesh<'_>,
+        params: &ModelParams,
+    ) -> u64 {
+        let shared = shares_vertices(mesh.vertices.len(), mesh.indices.len(), params);
+        let recorded = mesh_key(key, 0);
+        let mut mirrored = false;
+        let mut at = recorded;
+        for d in self.pending.iter_mut().rev() {
+            if d.model != recorded {
+                break;
+            }
+            mirrored = d.mirrored;
+            at = mesh_key(
+                key,
+                match (shared, mirrored) {
+                    (true, false) => KEPT_SHARED,
+                    (true, true) => KEPT_SHARED_MIRRORED,
+                    (false, _) => KEPT_CORNERS,
+                },
+            );
+            d.model = at;
+        }
+        if self.meshes.get(&at).is_some_and(|m| m.rev == rev) {
+            return 0;
+        }
+        let bytes = self.write_stream(device, queue, at, mesh, params, mirrored);
+        if let Some(m) = self.meshes.get_mut(&at) {
+            m.rev = if bytes > 0 { rev } else { 0 };
+        }
+        bytes
+    }
+
+    fn write_stream(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        model: u64,
+        mesh: &DynamicMesh<'_>,
+        params: &ModelParams,
+        mirrored: bool,
+    ) -> u64 {
         let tris = mesh.indices.as_chunks::<3>().0;
         if tris.is_empty() {
             self.meshes.remove(&model);
@@ -1011,23 +1079,24 @@ impl GpuTnl {
         let corners = tris.len() * 3;
         let shared = shares_vertices(mesh.vertices.len(), corners, params);
         let count = if shared { mesh.vertices.len() } else { corners };
-        // The indices are written wound as this draw needs them (a slot is
-        // one draw's): `rewound` holds the order of a stream without any.
-        let mirrored = (self.pending.iter().rev())
-            .find(|d| d.model == model)
-            .is_some_and(|d| d.mirrored);
         let created = &mut self.buffers_created;
+        let have = self.meshes.remove(&model);
+        // A kept mesh's first buffer is as big as it is: most never change.
+        let exact = mesh.keep.is_some() && have.is_none();
         let mut room = |label, need: u64, usage| {
             *created += 1;
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
-                size: need.next_power_of_two().max(4096),
+                size: if exact {
+                    need
+                } else {
+                    need.next_power_of_two().max(4096)
+                },
                 usage: usage | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             })
         };
         let need = count as u64 * MESH_VERTEX_STRIDE;
-        let have = self.meshes.remove(&model);
         let (buf, indices) = have.map_or((None, None), |m| (Some(m.buf), m.indices));
         let buf = buf
             .filter(|b| b.size() >= need)
@@ -1040,6 +1109,7 @@ impl GpuTnl {
             indices,
             indexed: shared,
             bytes: need + if shared { index_bytes } else { 0 },
+            rev: 0,
         };
         if shared && m.indices.as_ref().is_none_or(|b| b.size() < index_bytes) {
             let usage = wgpu::BufferUsages::INDEX;

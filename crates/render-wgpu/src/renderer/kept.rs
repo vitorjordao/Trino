@@ -231,7 +231,7 @@ impl PcRenderer {
         // (A blob shadow is made from the sphere alone.)
         let shape = matches!(params.shadow, ShadowCast::Mesh | ShadowCast::Auto { .. });
         let cast = self.shadows.tier() >= ShadowTier::Planar || !self.lamp_marks.is_empty();
-        let read = shape && cast || !self.gpu_tnl_active();
+        let read = shape && cast || !self.gpu_tnl_active() || self.texture_blends(mesh, params);
         let mut whole = self.meshes.contains_key(&key);
         if !whole && read {
             whole = good();
@@ -290,12 +290,10 @@ impl PcRenderer {
                         .iter_mut()
                         .for_each(|j| j.model = slot);
                 }
-                if !drawn {
-                    self.cpu_jobs.truncate(jobs);
-                }
             }
         }
         if !drawn {
+            self.undo_jobs(on_cpu.unwrap_or(self.cpu_jobs.len()));
             self.dyn_kept -= 1;
             self.frame_stats = stats;
             self.drop_mesh(call, mesh, DropReason::Invalid);
@@ -339,6 +337,7 @@ impl PcRenderer {
         for &key in &gone {
             self.meshes.remove(&key);
             self.mesh_revs.remove(&key);
+            self.shapes.forget(gpu_tnl::mesh_key(key, 0));
             if let Some(gpu) = &mut self.gpu {
                 gpu.forget_mesh(key);
             }

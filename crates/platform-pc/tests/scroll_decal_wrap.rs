@@ -342,8 +342,8 @@ fn a_scrolled_draw_is_the_frame_of_coordinates_baked_that_far() {
             all(r, &kinds, CARD, &light, Some(TIME), scrolling)
         });
         if let Some(d) = d {
-            // A texture with alpha keeps its draw on the CPU path.
-            assert_eq!(d.gpu_draws, kinds.len() as u32 - 1);
+            // The texture with alpha too: a flat card (ADR 0016 §15).
+            assert_eq!(d.gpu_draws, kinds.len() as u32);
             d.assert_within(fog);
             println!("{fog}: {d}");
         }

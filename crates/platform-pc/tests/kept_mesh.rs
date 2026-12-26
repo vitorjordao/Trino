@@ -8,7 +8,7 @@
 
 use trino_core::lit::LinearLight;
 use trino_core::quality::{QualitySettings, ShadowSetting};
-use trino_core::render3d::{Camera3, DEFAULT_LIGHT, Fog};
+use trino_core::render3d::{Camera3, DEFAULT_LIGHT, Fog, PcGpuReject};
 use trino_core::shadow::{ShadowCast, ShadowPlane, ShadowSettings};
 use trino_core::water::Water;
 use trino_core::{
@@ -877,5 +877,66 @@ fn strict_mode_tells_of_other_data_under_an_old_version() {
         show(&mut r, &new, version + 1);
         show(&mut r, &new, version + 1);
         assert_eq!(r.kept_meshes_changed(), before + u32::from(strict));
+    }
+}
+
+/// Flat panes whose texture blends leave the CPU path (ADR 0016 §15) and are
+/// sent once, whatever their size: the shape is worked out from what is held.
+/// Another version is looked at anew: bent, they are back on the CPU path.
+#[test]
+fn see_through_panes_at_rest_are_on_the_gpu_and_sent_once() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    let panes = |r: &mut PcRenderer, (v, i): &Vertices, version: Option<u64>| {
+        for k in 0..8 {
+            let mesh = DynamicMesh {
+                uvs: true,
+                ..DynamicMesh::new(v, i)
+            };
+            let mesh = version.map_or(mesh, |n| mesh.kept(k, n));
+            let m = at(
+                (k % 4) as f32 * 2.2 - 3.3,
+                0.8,
+                (k / 4) as f32 * 2.6 - 1.0,
+                Vec3::new(1.0, 1.0, 1.0),
+            );
+            let p = ModelParams {
+                texture: Some(PANE),
+                double_sided: true,
+                ..ModelParams::DEFAULT
+            };
+            r.draw_mesh(&mesh, &m, &p);
+        }
+    };
+    let stayed = |r: &PcRenderer| r.pc_gpu_rejects()[PcGpuReject::TextureAlpha.index()];
+    dress(&mut r, PLAIN);
+    let mut version = 0;
+    // (One sent every frame is looked at up to 64 triangles.)
+    for (n, exact) in [(5, true), (12, false)] {
+        let bent = sheet(n, 0.7, Color::WHITE);
+        let mut flat = bent.clone();
+        for v in &mut flat.0 {
+            v.position.y = 0.0;
+            v.normal = Vec3::new(0.0, 1.0, 0.0);
+        }
+        version += 1;
+        let want = frame(&mut r, PLAIN, |r| panes(r, &flat, None));
+        for step in 0..3 {
+            let got = frame(&mut r, PLAIN, |r| panes(r, &flat, Some(version)));
+            assert_eq!(stayed(&r), 0, "{n} a side, {step}");
+            let sent = r.frame_times().dynamic_bytes;
+            assert_eq!(sent > FLOOR, step == 0, "{n} a side, {step}: {sent}");
+            let worst = want.iter().zip(&got).map(|(a, b)| a.abs_diff(*b)).max();
+            assert!(worst <= Some(u8::from(!exact)), "{n} a side: {worst:?}");
+        }
+        version += 1;
+        let want = frame(&mut r, PLAIN, |r| panes(r, &bent, None));
+        for step in 0..2 {
+            let got = frame(&mut r, PLAIN, |r| panes(r, &bent, Some(version)));
+            assert_eq!(stayed(&r), 8, "bent, {n} a side, {step}");
+            same(&want, &got, "bent");
+        }
     }
 }

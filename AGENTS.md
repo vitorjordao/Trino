@@ -599,6 +599,11 @@ since #122.
   an empty mesh under the id (free from that call on) or 600 frames without a draw. Held up to
   `MemoryPolicy::kept_meshes` bytes; past them, sent like any other. `renderer/kept.rs`,
   `GpuTnl::keep_dynamic` (up to three streams, each marked with its `rev`). Tests: `crates/platform-pc/tests/kept_mesh.rs`, the `kept meshes` step.
+- **Textures that blend on the GPU path (2026-12-26, ADR 0016 §15):** a draw rejected for `TextureAlpha`
+  alone is recorded on both paths when its triangles never cover one another (`see_through::Shape`), and
+  the batch's flush keeps the GPU's copy where nothing else that blends has a place among its triangles'
+  (`Reach::meets`, `PcRenderer::settle_both`); else the CPU job, the same frame as before. Tests:
+  `crates/platform-pc/tests/see_through.rs`.
 - **Poses from code (2026-12-25, ADR 0078, issue #179 item 2):** `params.anim =
   r.push_joint_pose(model, &joints, bounds)` draws a skinned model in the pose the game gives,
   one model-space matrix per joint (what `pose_joints` returns; the engine applies the inverse
@@ -2632,6 +2637,9 @@ cargo test --workspace
   sends. It also reads the game's data again then, so that data is checked where it is written from, not
   only where it came in. A test of "nothing is sent" hands over data that would break the picture if it were read, and
   counts bytes, never time.
+- **What a batch's order decides is known at its flush, not at the draw** (ADR 0016 §15): a new kind of
+  work that blends (a job, a copy, triangles sent straight) must be among the `others` of `settle_both`,
+  or a see-through draw goes to the GPU past it and one covers the other in the wrong order.
 - **A place that builds a mesh to pose attaches both tables** (ADR 0078): `with_poses` +
   `with_pose_cache`, then `self.joint_poses.pose(mesh, model, anim)` (after `with_submesh`), or
   that path draws the bind pose of a model posed from code.

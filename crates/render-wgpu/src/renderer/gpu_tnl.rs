@@ -39,12 +39,13 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use trino_core::render3d::{Mesh, TnlContext};
-use trino_core::{Color, DynamicMesh, Mat34, ModelParams, Shading};
+use trino_core::{Color, DynamicMesh, Mat34, ModelParams, Shading, Vec3};
 
 use super::OFFSCREEN_FORMAT;
 use super::affine;
 use super::batch::TexKey;
 use super::linear;
+use super::see_through::{Other, Reach};
 
 /// The opaque, cutout, lit and translucent pipelines' module.
 pub(crate) const MESH_WGSL: &str = concat!(
@@ -561,6 +562,20 @@ impl MeshPass {
     }
 }
 
+/// `mesh`'s sphere placed by `matrix`; without one, all there is.
+pub fn placed_sphere(mesh: &Mesh, matrix: &Mat34) -> (Vec3, f32) {
+    let Some((c, r)) = mesh.bounds() else {
+        return (Vec3::ZERO, f32::INFINITY);
+    };
+    let s = matrix.axis_scales_sq();
+    let reach = if matrix.is_orthogonal() {
+        s.x.max(s.y).max(s.z)
+    } else {
+        s.x + s.y + s.z
+    };
+    (matrix.transform_point(c), r * reach.sqrt())
+}
+
 /// A draw's [`ModelParams::order`] from 0 up, as the sort keys hold it.
 pub fn order_rank(params: &ModelParams) -> u8 {
     (params.order() - trino_core::DrawFlags::ORDER_MIN) as u8
@@ -625,8 +640,13 @@ struct GpuDraw {
     /// Its place among the sorted draws, before the depth (`order_rank`).
     order: u8,
     depth: f32,
+    /// A sorted copy's sphere in the view.
+    center: Vec3,
+    radius: f32,
     first: u32,
     count: u32,
+    /// The CPU path draws it (`see_through::Both`).
+    dropped: bool,
 }
 
 impl GpuDraw {
@@ -1350,8 +1370,11 @@ impl GpuTnl {
             pass: key.pass,
             order: order_rank(key.params),
             depth: f32::INFINITY,
+            center: Vec3::ZERO,
+            radius: 0.0,
             first: self.pending_inst.len() as u32,
             count: 0,
+            dropped: false,
         };
         // A run of opaque copies wound the same way is one item, so is every
         // copy of a sorted draw. The back faces alone are the front ones of
@@ -1382,8 +1405,11 @@ impl GpuTnl {
                 continue;
             }
             let mv = Mat34 { m: inst.model_view };
+            let (center, radius) = placed_sphere(key.mesh, &mv);
             self.pending.push(GpuDraw {
                 depth: trino_core::render3d::pc_sort_depth(key.mesh, &mv, ctx.near()),
+                center,
+                radius,
                 mirrored: shape.mirrored,
                 first: at,
                 count: 1,
@@ -1393,6 +1419,36 @@ impl GpuTnl {
         if run.count > 0 {
             self.pending.push(run);
         }
+    }
+
+    /// The draws recorded in this batch: the last one is this less one.
+    pub fn recorded(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Settle a draw recorded on both paths: this one's goes, or stays and
+    /// sorts at `depth`.
+    pub fn settle(&mut self, draw: usize, depth: Option<f32>) {
+        if let Some(d) = self.pending.get_mut(draw) {
+            match depth {
+                Some(z) => d.depth = z,
+                None => d.dropped = true,
+            }
+        }
+    }
+
+    /// Where the batch's sorted copies are, water aside: it is always last.
+    pub fn sorted_reach(&self, ctx: &TnlContext) -> impl Iterator<Item = (usize, Other)> {
+        let sorted = |d: &GpuDraw| !matches!(d.pass, MeshPass::Opaque | MeshPass::Water);
+        (self.pending.iter().enumerate())
+            .filter(move |(_, d)| sorted(d))
+            .map(|(i, d)| {
+                // (A copy has one place in the order, whatever its size.)
+                let mut reach = Reach::of_sphere(ctx, d.order, d.center, d.radius);
+                (reach.near, reach.far) = (d.depth, d.depth);
+                let adds = d.pass == MeshPass::Add;
+                (i, Other { reach, adds })
+            })
     }
 
     /// Any draw since the last [`GpuTnl::end_batch`]?
@@ -1407,7 +1463,7 @@ impl GpuTnl {
 
     /// Any translucent, additive or water draw waiting for [`GpuTnl::emit`]?
     pub fn has_sorted(&self) -> bool {
-        self.pending.iter().any(|d| d.pass != MeshPass::Opaque)
+        (self.pending.iter()).any(|d| d.pass != MeshPass::Opaque && !d.dropped)
     }
 
     /// Close the current batch's opaque draws: sort them by their order
@@ -1460,6 +1516,7 @@ impl GpuTnl {
             .pending
             .iter()
             .enumerate()
+            .filter(|(_, d)| !d.dropped)
             .filter(|(_, d)| match d.pass {
                 MeshPass::Opaque => false,
                 MeshPass::Blend | MeshPass::Add | MeshPass::Multiply => !water,

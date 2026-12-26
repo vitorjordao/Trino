@@ -111,15 +111,25 @@ fn rewind_into(mesh: &Mesh, out: &mut Vec<[u8; 2]>) {
 }
 
 impl Placed {
+    /// `mesh` drawn from behind (`Renderer::set_back_faces`): the same
+    /// vertices, every triangle wound the other way, so the T&L keeps the
+    /// back faces and drops the front ones.
+    pub fn seen_from_behind<'b>(&'b mut self, mesh: Mesh<'b>) -> Mesh<'b> {
+        rewind_into(&mesh, &mut self.indices);
+        mesh.with_indices(&self.indices).unwrap_or(mesh)
+    }
+
     /// `mesh` as `matrix` and the pose `joints` (empty: none) place it, with
     /// its normals square to its surface and its triangles wound to face the
-    /// way they did: a mesh without a skeleton to draw with the identity.
+    /// way they did (the other way when `back_faces` are what it draws): a
+    /// mesh without a skeleton to draw with the identity.
     pub fn mesh<'b>(
         &'b mut self,
         mesh: Mesh<'b>,
         matrix: &Mat34,
         joints: &[Mat34],
         shape: Shape,
+        back_faces: bool,
     ) -> Mesh<'b> {
         self.joints.clear();
         self.joints.extend(joints.iter().map(|j| matrix.mul(j)));
@@ -166,7 +176,7 @@ impl Placed {
             self.normals.push(bytes(n.normalized()));
         }
         self.indices.clear();
-        if shape.mirrored {
+        if shape.mirrored != back_faces {
             rewind_into(&mesh, &mut self.indices);
         }
         let bounds = mesh

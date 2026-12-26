@@ -903,7 +903,8 @@ since #122.
     `Caps::max_shadowed_lights` (2) get a depth map each (`renderer/lamp_map.rs`,
     `lamp_shadow::LampMap` the reference). Casters are the sun's (`ShadowCast::Mesh`/`Auto`). A face
     is redrawn only when what it shows changed (`PcFrameTimes::lamp_faces`); whatever new input a
-    caster's triangles get must join `lamp_map::Caster::state`. The modules of a marked frame are
+    caster's triangles get must join `lamp_map::Caster::state` (a cut one's textures are there by
+    `SpriteEntry::rev`, which every write of a sprite's pixels raises). The modules of a marked frame are
     `linear::lamps_on`'s; `PrecompileRequest::with_linear(LinearPasses)` builds them at the load.
   - **`Tonemap::Neutral`** is Khronos PBR Neutral, from its published equations.
   - **Tests:** `crates/{core,scene,platform-pc}/tests/linear_light.rs`.
@@ -990,6 +991,31 @@ since #122.
   - `Renderer::set_dynamic_mesh_limit` (256 unless asked, up to 16,384) and `dropped_meshes`: which
     `draw_mesh` calls drew nothing, and why.
   - Tests: `crates/platform-pc/tests/draw_order.rs`, the self-test's `draw order` step.
+- **Cutoff, back faces, multiply (2026-12-25, ADR 0085, issue #222 items 4 and 5):** PC native and
+  Web (`Caps::draw_modes`); the consoles and their profiles ignore the first two and draw the third
+  as `Blend::Alpha`.
+  - `Renderer::set_alpha_cutoff(Option<f32>)`: the opaque textured draws after it are cut there, in
+    steps of 1/255, and so is their shadow on the sun's map and the marked lamps'.
+    `set_back_faces(bool)`: only the faces that turn away, judged after the mirror. State like
+    `set_texture_filter`, cleared at `begin_frame`; neither ends a batch, so a batch holds draws of
+    every kind.
+  - `Blend::Multiply`: `dst · (src·a + 1 − a)`, sorted with the translucent draws; fog fades it to
+    white. References: `surface::multiply_encoded`, `lit::multiply`.
+  - Code: `Mix`/`Mode` in `renderer/mod.rs`, `FLAG_REWOUND`/`FLAG_MULTIPLY` in `gpu_tnl.rs`, `mul_mix`
+    in the shaders, `caster_cuts` (both maps') and `CasterTris` in `shadow_map.rs`.
+  - Tests: `crates/platform-pc/tests/draw_modes.rs`, the self-test's `draw modes` step (the browsers
+    too).
+- **Textures written at run time (2026-12-25, ADR 0086, issue #222 item 1):** PC native and Web
+  (`Caps::{max_runtime_textures, max_runtime_texels}`); the consoles and their profiles refuse.
+  - `r.write_texture(SpriteId::from_path("runtime/canvas"), &TextureImage { width, height, rgba },
+    version)` every frame, before the draws: the same version reads and uploads nothing
+    (`FrameStats::{texture_uploads, texture_upload_bytes}`), a new one shows this frame, another size
+    replaces it. `TextureRefused` says why not. The handle goes wherever a sprite's does.
+  - A frame shows one picture of a texture, the last written before `end_frame`.
+    `destroy_texture` frees once the frame is drawn; `texture_version` is what it holds.
+  - Code: `core/src/runtime_texture.rs` (`admit`), `renderer/runtime_textures.rs`. Tests:
+    `crates/platform-pc/tests/runtime_texture.rs`, the self-test's `runtime textures` step (the
+    browsers too).
 - **Filter per sprite (2026-12-24, ADR 0070, issue #249):** `SpriteParams::filter`
   (`TexFilter`; `Default` and `Point` = the nearest texel, as always). `Bilinear` is held half a
   texel inside `region` in `fs_sprite` (`sprite_uv`), so an atlas neighbor never shows; level 0
@@ -2229,6 +2255,15 @@ cargo test --workspace
   stretched dynamic box took other sums than the same box baked.
 - **`DrawFlags` holds an order beside its yes-or-no bits** (ADR 0082): the byte is full. `with` ORs
   both, so two orders mix into a third; a new mark needs another home, not a ninth bit.
+- **Renderer state that shapes a draw is read when the draw is queued** (ADR 0085): a batch is drawn
+  at its flush, when the state is the last draw's. It goes in the copy, the key and the shadow's
+  caster, and its test draws several values in one batch.
+- **What is kept from a texture must know its pixels' revision** (ADR 0084 §4): a write of the same size
+  makes no new texture, view or bind group, so a map drawn through its holes looked unchanged. A new
+  place that writes a sprite's pixels raises `sprite_rev`; one that changes the sampling, `resampled()`.
+- **`queue.write_texture` lands before the next submit, whatever was recorded first** (ADR 0086): two
+  writes of a texture in a frame show the second in every draw. A picture per draw needs a texture
+  per picture.
 - **A ribbon is built in the space it is drawn in.** `Alignment::View { eye }` takes the
   eye in the mesh's own space: build in world space and draw with `Mat34::IDENTITY`, or
   bring the eye into the model's space. A corner sharper than `miter_limit` folds its quad
@@ -2473,7 +2508,13 @@ cargo test --workspace
 - **Key taps are latched until the next read** (ADR 0045 §4): `PcInput::poll` /
   `keyboard_state` and the Web's `Keyboard::state` clear them. A host that reads the
   keyboard twice in one frame gives the second read no taps; read it once and share the
-  `InputState`.
+  `InputState`. Mouse buttons go through `trino_core::PointerLatch` (#291), which also holds the
+  *place*: the pointer has often moved on by the time the frame reads the click.
+- **An empty range of a wgpu buffer is a panic** (`slice(..0)`), not an empty draw: a pass that
+  gathers vertices guards the vertices, not the list of its casters (a mesh may have no triangle).
+- **A probe on the axis of its scene can't see a flip** (the browsers' lamp shadow): put the light,
+  the blocker and the read pixel at three heights, and give each of a table's entries (two lamps)
+  its own color.
 - **A ggrs batch's last advance is not always a new frame.** A rollback can re-simulate
   up to the current frame and add none; `trino_net::run_requests` decides by ggrs's
   frame numbers (`FrameClock`). Effects keyed on "the newest advance" doubled a sound.

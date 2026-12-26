@@ -249,6 +249,9 @@ zones need `TIMESTAMP_QUERY`: none on WebGL2.
   the harness dispatches plain events carrying `touches` / `changedTouches` objects. Its
   `maxTouchPoints` stays 0 even with `hasTouch`, so `has_touch_screen` turns on with the
   first finger there.
+- `__trino.info.buttons` tells every change of the pointer's buttons as `<bits> <x>,<y>`. To put a
+  whole click inside one frame, dispatch its events in one `page.evaluate`: `page.mouse.click`
+  takes several tasks, and a frame may run between them.
 - A blur or a focus dispatched on `window` is what the backend listens for; a hidden page
   is `visibilitychange`. Both events in one `evaluate` make a loss that is over before the
   next frame, which the game must still read.

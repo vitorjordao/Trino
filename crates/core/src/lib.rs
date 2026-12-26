@@ -75,6 +75,7 @@ pub mod replay;
 pub mod ribbon;
 pub mod rng;
 pub mod rumble;
+pub mod runtime_texture;
 pub mod save;
 pub mod scalar;
 pub mod scene;
@@ -128,7 +129,7 @@ pub use group::{GroupId, GroupTable, LoadState, MemoryReport};
 pub use i18n::{Arg, LangId, LangTag, Localizer, StrKey};
 pub use image::RgbaImage;
 pub use impostor::Impostor;
-pub use input::{Button, Input, InputState, Key, KeySet, PointerButton};
+pub use input::{Button, Input, InputState, Key, KeySet, PointerButton, PointerLatch};
 pub use lamp_shadow::LightShadow;
 pub use layers::{LayerBlend, LayersId, SurfaceLayer, SurfaceLayers};
 pub use light::{
@@ -186,6 +187,7 @@ pub use ribbon::{
 };
 pub use rng::Rng;
 pub use rumble::{DutyCycle, HostedRumble, Rumble, RumbleSupport};
+pub use runtime_texture::{TextureImage, TextureRefused, TextureWrite};
 pub use scene::{
     BakedScene, LodLevel, LodPick, Lods, NODE_SURFACES_BYTES, NodeAccess, NodeOutline, SceneNode,
     SubmeshSurfaces, Tags, node_access, node_surfaces,

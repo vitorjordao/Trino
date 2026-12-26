@@ -86,6 +86,20 @@ pub fn diffuse(metal: u8) -> f32 {
     1.0 - metal as f32 / 255.0
 }
 
+/// `src` multiplied over `dst` on display-encoded values:
+/// `dst · (src·a + 1 − a)` ([`crate::Blend::Multiply`] without
+/// [`crate::lit::LinearBlend`], issue #222, ADR 0085). White or zero alpha
+/// leaves `dst` unchanged; full-alpha black yields black.
+pub fn multiply_encoded(dst: Color, src: Color) -> Color {
+    let a = src.a as f32 / 255.0;
+    let ch = |d: u8, s: u8| {
+        let df = d as f32 / 255.0;
+        let sf = s as f32 / 255.0;
+        ((df * (sf * a + (1.0 - a))).clamp(0.0, 1.0) * 255.0 + 0.5) as u8
+    };
+    Color::rgb(ch(dst.r, src.r), ch(dst.g, src.g), ch(dst.b, src.b))
+}
+
 /// The color of the highlights of a surface of `albedo` (its unlit color
 /// times its texture, 0..1): the light's own (white) without metal, times
 /// the albedo for a full metal.

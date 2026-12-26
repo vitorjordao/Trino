@@ -573,6 +573,93 @@ pub enum PointerButton {
     Middle = 2,
 }
 
+/// A pointer's buttons as a backend's events press them, read once a frame.
+/// A click that begins and ends between two reads still reads as down once,
+/// where it was pressed, and as up in the next, where it was let go. `P` is
+/// whatever the backend measures a place in.
+///
+/// ```
+/// # use trino_core::{PointerButton::Primary, PointerLatch};
+/// let mut latch = PointerLatch::new();
+/// latch.button(Primary, true, 10);
+/// latch.button(Primary, false, 11);
+/// assert_eq!(latch.frame(50), (1, 10));
+/// assert_eq!(latch.frame(50), (0, 11));
+/// assert_eq!(latch.frame(50), (0, 50));
+/// ```
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PointerLatch<P> {
+    held: u8,
+    /// Pressed since a frame last reported it.
+    fresh: u8,
+    /// Where each button last went down.
+    pressed: [Option<P>; 3],
+    /// The last click no frame has reported: where it went down and up.
+    click: Option<(P, P)>,
+    /// The click the last frame reported down, still to be let go here.
+    release: Option<P>,
+}
+
+impl<P: Copy> PointerLatch<P> {
+    pub const fn new() -> PointerLatch<P> {
+        PointerLatch {
+            held: 0,
+            fresh: 0,
+            pressed: [None; 3],
+            click: None,
+            release: None,
+        }
+    }
+
+    /// A button went down or up, with the pointer at `at`.
+    pub fn button(&mut self, button: PointerButton, down: bool, at: P) {
+        let bit = 1 << button as u8;
+        let pressed = &mut self.pressed[button as usize];
+        if down {
+            self.held |= bit;
+            self.fresh |= bit;
+            *pressed = Some(at);
+        } else {
+            self.held &= !bit;
+            if self.fresh & bit != 0
+                && let Some(from) = *pressed
+            {
+                self.click = Some((from, at));
+            }
+        }
+    }
+
+    /// Once a frame: the buttons down ([`InputState::set_pointer_bits`]) and
+    /// where the pointer is, `now` unless a short click says otherwise.
+    /// Several clicks since the last frame are one, the last.
+    pub fn frame(&mut self, now: P) -> (u8, P) {
+        // The release of a short click has a frame of its own: a press after
+        // it waits, or two clicks would read as one drag.
+        if let Some(at) = self.release.take() {
+            return (self.held & !self.fresh, at);
+        }
+        let bits = self.held | self.fresh;
+        self.fresh = 0;
+        match self.click.take() {
+            Some((down, up)) => {
+                self.release = Some(up);
+                (bits, down)
+            }
+            None => (bits, now),
+        }
+    }
+
+    /// The system took the buttons away (a lost focus): nothing is down, and
+    /// a click no frame has reported never happened. Was there anything?
+    pub fn cancel(&mut self) -> bool {
+        let any = self.held | self.fresh != 0;
+        self.held = 0;
+        self.fresh = 0;
+        self.click = None;
+        any
+    }
+}
+
 /// Snapshot of the controller for one frame. `Copy` so games can keep the
 /// previous frame's state for edge detection.
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
@@ -960,6 +1047,83 @@ mod tests {
         assert!(got.pointer_cancelled());
         lost.set_pointer_cancelled(false);
         assert_eq!(lost, InputState::IDLE);
+    }
+
+    /// Every frame of `latch` with the pointer at 99, while buttons or
+    /// places are still to be told.
+    fn frames<const N: usize>(latch: &mut PointerLatch<i32>) -> [(u8, i32); N] {
+        core::array::from_fn(|_| latch.frame(99))
+    }
+
+    #[test]
+    fn a_click_between_two_frames_is_down_once_then_up() {
+        use PointerButton::{Primary, Secondary};
+        let mut l = PointerLatch::new();
+        l.button(Primary, true, 1);
+        l.button(Primary, false, 2);
+        assert_eq!(frames(&mut l), [(1, 1), (0, 2), (0, 99)]);
+        // Two of them are one: the last.
+        for at in [10, 20] {
+            l.button(Primary, true, at);
+            l.button(Primary, false, at + 1);
+        }
+        assert_eq!(frames(&mut l), [(1, 20), (0, 21), (0, 99)]);
+        // Another button held through it stays held.
+        l.button(Secondary, true, 5);
+        assert_eq!(frames(&mut l), [(2, 99)]);
+        l.button(Primary, true, 6);
+        l.button(Primary, false, 7);
+        assert_eq!(frames(&mut l), [(3, 6), (2, 7), (2, 99)]);
+        l.button(Secondary, false, 8);
+        assert_eq!(frames(&mut l), [(0, 99)]);
+    }
+
+    #[test]
+    fn a_press_a_frame_saw_is_never_latched() {
+        use PointerButton::Primary;
+        let mut l = PointerLatch::new();
+        l.button(Primary, true, 1);
+        assert_eq!(frames(&mut l), [(1, 99), (1, 99)]);
+        l.button(Primary, false, 2);
+        assert_eq!(frames(&mut l), [(0, 99), (0, 99)]);
+        // A release whose press went elsewhere.
+        l.button(Primary, false, 3);
+        assert_eq!(frames(&mut l), [(0, 99)]);
+    }
+
+    #[test]
+    fn a_press_right_after_a_short_click_is_another_click() {
+        use PointerButton::Primary;
+        let mut l = PointerLatch::new();
+        l.button(Primary, true, 1);
+        l.button(Primary, false, 1);
+        assert_eq!(frames(&mut l), [(1, 1)]);
+        l.button(Primary, true, 50);
+        assert_eq!(frames(&mut l), [(0, 1), (1, 99), (1, 99)]);
+        l.button(Primary, false, 50);
+        assert_eq!(frames(&mut l), [(0, 99)]);
+        // A short click in every frame keeps its press and its release.
+        l.button(Primary, true, 1);
+        l.button(Primary, false, 1);
+        assert_eq!(frames(&mut l), [(1, 1)]);
+        l.button(Primary, true, 2);
+        l.button(Primary, false, 2);
+        assert_eq!(frames(&mut l), [(0, 1), (1, 2), (0, 2), (0, 99)]);
+    }
+
+    #[test]
+    fn a_cancelled_latch_never_clicks() {
+        use PointerButton::Primary;
+        let mut l = PointerLatch::new();
+        assert!(!l.cancel());
+        l.button(Primary, true, 1);
+        l.button(Primary, false, 1);
+        assert!(l.cancel(), "a click nobody saw");
+        assert_eq!(frames(&mut l), [(0, 99), (0, 99)]);
+        l.button(Primary, true, 1);
+        assert!(l.cancel(), "a held button");
+        l.button(Primary, false, 1);
+        assert_eq!(frames(&mut l), [(0, 99), (0, 99)]);
     }
 
     #[test]

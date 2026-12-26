@@ -114,11 +114,12 @@ struct LinOut {
 
 const LIN_RECEIVES: u32 = 8192u;
 
-// The gloss (0..1, a byte) and the detail layer's scale (a byte, 0 = none)
-// in one number: what crosses to the fragment fills six vectors, and a
-// seventh cost a scene of small triangles a seventh more.
-fn lin_gloss_detail(gloss: f32, detail: f32) -> f32 {
-    return floor(gloss * 255.0 + 0.5) + detail * 256.0;
+// The gloss (0..1, a byte), the detail layer's scale (0..=16, 0 = none) and
+// the first alpha a cutout draw keeps (a byte) in one number: what crosses to
+// the fragment fills six vectors, and a seventh cost a scene of small
+// triangles a seventh more.
+fn lin_gloss_detail(gloss: f32, detail: f32, first: u32) -> f32 {
+    return floor(gloss * 255.0 + 0.5) + detail * 256.0 + f32(first) * 8192.0;
 }
 
 fn lin_decode(v: vec3<f32>) -> vec3<f32> {
@@ -271,23 +272,24 @@ fn lamp_visible(k: u32, world: vec3<f32>, n: vec3<f32>) -> f32 {
     return 1.0 - (*m).look.z * (1.0 - lit / f32(taps * taps));
 }
 
-// Linear light as the target takes it: fogged at view depth `z`, encoded,
-// and under the shadow's debug view its color where the sun doesn't reach.
-fn lin_finish(s: u32, lit: vec3<f32>, z: f32, visible: f32) -> vec3<f32> {
+// Linear light as the target takes it: fogged at view depth `z` (to white
+// when it multiplies the frame, ADR 0085), encoded, and under the shadow's
+// debug view its color where the sun doesn't reach.
+fn lin_finish(s: u32, lit: vec3<f32>, z: f32, visible: f32, multiplies: bool) -> vec3<f32> {
     let l = &lin_sets.sets[s];
     var rgb = lit;
     if (*l).fog.w > 0.5 {
         let f = clamp((z - (*l).misc.x) * (*l).misc.y, 0.0, 1.0);
-        rgb += ((*l).fog.rgb - rgb) * f;
+        rgb += (select((*l).fog.rgb, vec3<f32>(1.0), multiplies) - rgb) * f;
     }
     let shown = lin_encode(rgb);
     return shown + (sun_map.debug.rgb - shown) * ((1.0 - visible) * sun_map.debug.w);
 }
 
-fn linear_color(in: LinOut) -> vec4<f32> {
+fn linear_color(in: LinOut, multiplies: bool) -> vec4<f32> {
     // Sampled unconditionally: textureSample requires uniform control flow.
     let packed = u32(in.tint.w + 0.5);
-    let detail_scale = f32(packed >> 8u);
+    let detail_scale = f32((packed >> 8u) & 31u);
     let base = textureSample(t_sprite, s_sprite, in.uv);
     let detail = textureSample(t_detail, s_detail, in.uv * max(detail_scale, 1.0));
     let surf = layered(in.uv, base, in.weights, in.world);
@@ -312,7 +314,7 @@ fn linear_color(in: LinOut) -> vec4<f32> {
         // A mesh without a normal here: the ambient's average alone
         // (`Ambient::mean`).
         let mean = max((*l).sh[0].rgb + ((*l).up.rgb + (*l).down.rgb) * 0.25, vec3<f32>(0.0));
-        return vec4<f32>(lin_finish(s, albedo * mean * (*l).misc.z + emissive, z, 1.0), alpha);
+        return vec4<f32>(lin_finish(s, albedo * mean * (*l).misc.z + emissive, z, 1.0, multiplies), alpha);
     }
     let n = normalize(relief);
     let v = normalize((*l).eye.xyz - in.world);
@@ -397,19 +399,24 @@ fn linear_color(in: LinOut) -> vec4<f32> {
         // A metal's share of the ambient stood in for it.
         rgb -= albedo * lin_ambient(s, n) * (metal * (*l).up.w * (*l).misc.z * (1.0 - 0.4 * wet));
     }
-    return vec4<f32>(lin_finish(s, rgb, z, visible), alpha);
+    return vec4<f32>(lin_finish(s, rgb, z, visible, multiplies), alpha);
 }
 
 @fragment
 fn fs_linear(in: LinOut) -> @location(0) vec4<f32> {
-    return linear_color(in);
+    return linear_color(in, false);
+}
+
+@fragment
+fn fs_linear_mul(in: LinOut) -> @location(0) vec4<f32> {
+    return mul_mix(linear_color(in, true));
 }
 
 // A texture whose alpha is a mask (`fs_mesh_cut`).
 @fragment
 fn fs_linear_cut(in: LinOut) -> @location(0) vec4<f32> {
-    let c = linear_color(in);
-    if c.a < 0.5 {
+    let c = linear_color(in, false);
+    if c.a < cut_at(u32(in.tint.w + 0.5) >> 13u) {
         discard;
     }
     return vec4<f32>(c.rgb, 1.0);

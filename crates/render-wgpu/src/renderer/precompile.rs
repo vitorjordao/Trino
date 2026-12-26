@@ -137,6 +137,7 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
             ms,
             Box::new(shadow_map::MapPass::new(
                 d,
+                &i.tnl_groups[1],
                 OFFSCREEN_FORMAT,
                 ms,
                 i.webgl2 && !ms,
@@ -210,7 +211,7 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
             let shaders = src.shaders(d, v.terms, v.lamps);
             Built::Linear(v, Box::new(src.build(d, &shaders, v.format(), v.samples())))
         }
-        JobKind::LampMap => Built::LampMap(Box::new(lamp_map::LampPass::new(d))),
+        JobKind::LampMap => Built::LampMap(Box::new(lamp_map::LampPass::new(d, &i.tnl_groups[1]))),
     }
 }
 

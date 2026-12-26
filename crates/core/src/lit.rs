@@ -732,6 +732,16 @@ pub fn add(dst: Color, src: Color) -> Color {
     display(linear(dst) + linear(src) * a)
 }
 
+/// `src` multiplied over `dst` in linear light: `dst · (src·a + 1 − a)`
+/// ([`crate::Blend::Multiply`] under [`LinearBlend`], issue #222, ADR 0085).
+/// White or zero alpha leaves `dst` unchanged; full-alpha black yields black.
+pub fn multiply(dst: Color, src: Color) -> Color {
+    let a = src.a as f32 / 255.0;
+    let one = 1.0 - a;
+    let by = linear(src) * a + Vec3::new(one, one, one);
+    display(mul(linear(dst), by))
+}
+
 /// A premultiplied source over `dst` in linear light: `src + dst·(1 − a)`,
 /// where `src` is *linear light already times `a`*. The engine's colors
 /// and textures are straight, so no draw takes this form; it is what a

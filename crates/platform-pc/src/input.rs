@@ -53,8 +53,8 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use trino_core::{
     BindDevice, Button, DeviceKind, GamepadStatus, Input, InputInfo, InputState, Key, MAX_PLAYERS,
-    PadFamily, PlayersInput, PointerButton, Rumble, RumbleSupport, Seats, TouchPoint, TouchTracker,
-    Vec2,
+    PadFamily, PlayersInput, PointerButton, PointerLatch, Rumble, RumbleSupport, Seats, TouchPoint,
+    TouchTracker, Vec2,
 };
 use winit::event::{
     ElementState, KeyEvent, MouseButton, MouseScrollDelta, Touch, TouchPhase, WindowEvent,
@@ -599,6 +599,9 @@ pub struct PcInput {
     /// polls (a tap shorter than a frame) still reads as down for one poll
     /// (Bongo-Kart #183).
     tapped: Vec<KeyCode>,
+    /// The mouse's buttons, latched the same way (issue #291), each place a
+    /// pointer and its screen.
+    mouse: PointerLatch<(Option<Vec2>, u8)>,
     /// What each player's motors were last sent (Bongo-Kart #180): the
     /// tests' view of a rumble, with or without a pad.
     rumble_sent: [Option<(Rumble, u32)>; MAX_PLAYERS],
@@ -1198,9 +1201,9 @@ impl PcInput {
         self.wasd = [false; 4];
         self.state.keys = Default::default();
         self.state.stick = Vec2::ZERO;
-        // A held button is cancelled, not released: no click.
-        if self.state.pointer_bits() != 0 {
-            self.state.set_pointer_bits(0);
+        // A held button is cancelled, not released, and so is a click the
+        // game hasn't seen: no click.
+        if self.mouse.cancel() {
             self.state.set_pointer_cancelled(true);
         }
         self.cancel_touches();
@@ -1342,7 +1345,11 @@ impl PcInput {
         if down {
             self.cursor_gesture = true;
         }
-        self.state.set_pointer_button(b, down);
+        self.mouse.button(b, down, self.pointer_place());
+    }
+
+    fn pointer_place(&self) -> (Option<Vec2>, u8) {
+        (self.state.pointer, self.state.pointer_screen)
     }
 
     /// Wheel motion in notches (positive = away from the user). Accumulates
@@ -1368,6 +1375,13 @@ pub struct PadReading {
 }
 
 impl PadReading {
+    /// `buttons` held and nothing else.
+    pub fn of(buttons: impl IntoIterator<Item = PadButton>) -> PadReading {
+        let mut r = PadReading::default();
+        buttons.into_iter().for_each(|p| r.press(p));
+        r
+    }
+
     pub fn is_held(&self, p: PadButton) -> bool {
         self.held & (1 << p as u32) != 0
     }
@@ -1446,10 +1460,11 @@ impl PcInput {
 
 #[cfg(feature = "gamepad")]
 impl PcInput {
-    /// One gilrs pad as a [`PadReading`].
-    fn read_gilrs(pad: &gilrs::Gamepad<'_>) -> PadReading {
+    /// One gilrs pad as a [`PadReading`]. `tapped`: its buttons that went
+    /// down since the last read, down in this one even if already let go.
+    fn read_gilrs(pad: &gilrs::Gamepad<'_>, tapped: PadReading) -> PadReading {
         use gilrs::{Axis, Button as B};
-        let mut r = PadReading::default();
+        let mut r = tapped;
         for p in PadButton::ALL {
             if pad.is_pressed(p.to_gilrs()) {
                 r.press(p);
@@ -1477,26 +1492,29 @@ impl PcInput {
     /// Read every connected gamepad ([`PcInput::feed_pads`]).
     fn read_pads(&mut self) {
         use gilrs::EventType;
-        let mut pressed = Vec::new();
+        let mut pressed: Vec<(gilrs::GamepadId, PadButton)> = Vec::new();
         {
             let Some(g) = self.gilrs.as_mut() else { return };
             while let Some(ev) = g.next_event() {
                 if let EventType::ButtonPressed(b, _) = ev.event
                     && let Some(p) = PadButton::from_gilrs(b)
                 {
-                    pressed.push(p);
+                    pressed.push((ev.id, p));
                 }
             }
         }
-        for p in pressed {
-            self.pad_pressed(p);
+        for (_, p) in &pressed {
+            self.pad_pressed(*p);
         }
         let Some(g) = self.gilrs.as_ref() else { return };
         let fed: Vec<FedPad> = g
             .gamepads()
             .map(|(id, p)| FedPad {
                 key: usize::from(id) as u32,
-                reading: Self::read_gilrs(&p),
+                reading: Self::read_gilrs(
+                    &p,
+                    PadReading::of(pressed.iter().filter(|(of, _)| *of == id).map(|(_, b)| *b)),
+                ),
                 family: Some(
                     PadIdent {
                         name: p.name().to_string(),
@@ -1540,6 +1558,9 @@ impl Input for PcInput {
             .report(DeviceKind::Keyboard, 0, None, InputState::IDLE)
             .and_then(|id| self.seats.seat_of(id));
         let mut kb = self.keyboard_state(self.seat_bindings(kb_seat.or(Some(0))));
+        let (buttons, place) = self.mouse.frame(self.pointer_place());
+        kb.set_pointer_bits(kb.pointer_bits() | buttons);
+        (kb.pointer, kb.pointer_screen) = place;
         // The screen's fingers are the keyboard-and-mouse device's.
         let finger = self.touches.frame_into(&mut kb, |at, _| at);
         if self.from_touch {
@@ -1630,6 +1651,86 @@ mod tests {
         let s = input.poll();
         assert!(!s.pointer_down(PointerButton::Primary));
         assert_eq!(s.pointer, None);
+    }
+
+    /// Issue #291: move, press and release between two polls.
+    #[test]
+    fn a_click_shorter_than_a_poll_is_down_once_then_up() {
+        const ALL: [(MouseButton, PointerButton); 3] = [
+            (MouseButton::Left, PointerButton::Primary),
+            (MouseButton::Right, PointerButton::Secondary),
+            (MouseButton::Middle, PointerButton::Middle),
+        ];
+        let mut input = PcInput::new();
+        let at = |x| Some(Vec2::new(x, 5.0));
+        for (mouse, button) in ALL {
+            input.handle_pointer_on(at(10.0), 1);
+            input.handle_mouse_button(mouse, true);
+            input.handle_mouse_button(mouse, false);
+            // The hand moves on before the frame ends.
+            input.handle_pointer(at(90.0));
+            let s = input.poll();
+            for (_, b) in ALL {
+                assert_eq!(s.pointer_down(b), b == button, "{b:?}");
+            }
+            assert_eq!((s.pointer, s.pointer_screen), (at(10.0), 1));
+            let up = input.poll();
+            assert!(up.pointer_released(&s, button) && !up.pointer_cancelled());
+            assert_eq!((up.pointer, up.pointer_screen), (at(10.0), 1));
+            let after = input.poll();
+            assert_eq!((after.pointer, after.pointer_screen), (at(90.0), 0));
+            assert_eq!(after.pointer_bits(), 0);
+        }
+        // One that began and ended before a cursor left the window.
+        input.handle_pointer(at(10.0));
+        input.handle_mouse_button(MouseButton::Left, true);
+        input.handle_mouse_button(MouseButton::Left, false);
+        input.handle_pointer(None);
+        assert_eq!(input.poll().pointer, at(10.0));
+        assert_eq!(input.poll().pointer, at(10.0));
+        assert_eq!(input.poll().pointer, None);
+    }
+
+    /// What `read_pads` feeds for a button pressed and let go between two
+    /// reads. The tap that completes a rebind still presses nothing.
+    /// (Without `poll`: a pad plugged into the machine would take its place.)
+    #[test]
+    fn a_pad_button_tapped_between_two_reads_is_held_once() {
+        let mut input = PcInput::new();
+        let read = |input: &mut PcInput, buttons: &[PadButton]| {
+            let reading = PadReading::of(buttons.iter().copied());
+            input.feed_pads(&[FedPad {
+                key: 900,
+                reading,
+                family: None,
+            }]);
+            let mut s = InputState::IDLE;
+            input.merge_pad(&mut s, &reading);
+            s.button_bits()
+        };
+        input.capture = Some((0, Button::A, BindDevice::Gamepad));
+        assert!(input.pad_pressed(PadButton::North));
+        assert_eq!(read(&mut input, &[PadButton::North]), 0, "it binds");
+        assert_eq!(read(&mut input, &[]), 0);
+        assert!(!input.pad_pressed(PadButton::North));
+        let down = read(&mut input, &[PadButton::North]);
+        assert_ne!(down & (1 << Button::A as u32), 0);
+        assert_eq!(read(&mut input, &[]), 0);
+    }
+
+    /// Issue #291: the focus lost with a click the game hasn't seen.
+    #[test]
+    fn a_lost_focus_cancels_a_click_nobody_saw() {
+        let mut input = PcInput::new();
+        input.handle_pointer(Some(Vec2::new(10.0, 5.0)));
+        input.handle_mouse_button(MouseButton::Left, true);
+        input.handle_mouse_button(MouseButton::Left, false);
+        input.release_all();
+        let s = input.poll();
+        assert!(s.pointer_cancelled() && !s.pointer_down(PointerButton::Primary));
+        for _ in 0..2 {
+            assert_eq!(input.poll().pointer_bits(), 0);
+        }
     }
 
     #[test]

@@ -107,6 +107,28 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   matrix puts it, with the test's own arithmetic (`crates/platform-pc/tests/any_scale.rs`). Then
   leave the comfortable shapes: a review found a 40 x 0.5 x 40 slab lit wrong, and a model gone with
   its center behind the camera, after ten matrices on a ball at the origin had passed.
+- **A mode set before a draw is tested with several values in one batch** (ADR 0085). The draws are
+  queued and drawn at the flush, so a mode read there is the last one set, and a test with one mode a
+  frame passes. Draw three cutoffs, mirrored and not, on both paths, with the mode's shadow beside
+  it. A new mode also has to reach every set of pipelines (`SCENE_PIPES`: single and multisampled,
+  HDR, the linear twins, the precompile): one frame through each, against the plain one
+  (`every_kind_of_target_draws_the_same_modes`).
+- **A self-test step for the native profile alone needs its own test on the PC** (ADR 0085).
+  `engine_checks` runs on the N64 and 3DS profiles there, where such a step answers `Ok(false)`: one
+  that drew its card without a texture passed on the PC, and the browsers found it. Add the step to
+  `xtask/tests/engine_checks.rs::the_steps_of_the_native_draws_probe_the_native_profile_only`, which
+  asks for `Ok(true)` on both T&L paths.
+- **Two features merged in parallel meet where neither has a test** (ADR 0084, 0085): cutouts had the
+  sun's map, lamps had solid casters, and solid shadows under a lamp would have compiled and passed.
+  List what each side feeds the shared code (both lists of casters, everything a cache compares) and
+  test the pair: one feature on, the other's usual path off. For a cache, change each input alone,
+  compare with a renderer that kept nothing, and check that the same frame again draws nothing.
+- **A GPU resource a game rewrites has three paths: made, written over, replaced by another size**
+  (ADR 0086). A test with one size only ever writes over. Take each through every place the handle
+  goes (`runtime_texture.rs::WAYS`), with what the renderer worked out from the contents (a texture's
+  opaque, cut or blended) changing on a write over, and with a destroy before and after the draw.
+  A blended draw taken for opaque looks right over nothing: put a sheet behind it, drawn after it, with
+  a texture whose handle is the higher one (the GPU path draws opaque models in that order).
 - **A GPU path is held to the CPU path by an oracle on every golden scene, not by
   eye.** The PC's `tnl_oracle::compare` draws one frame on both paths with the same
   renderer (≤ 1/255 mean, ≤ 0.5% of pixels over 8/255) and the native goldens call

@@ -62,6 +62,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   key is in a cargo configuration file: also one below a published library, and with the engine as a
   git dependency. Before, an edit to such a library kept the old assets until `--full`. A project
   without the key bakes as before.
+- **A mouse click shorter than a frame reaches the game** (PC and Web, ADR 0045 §4, GitHub #291):
+  its button is down for one frame, where it was pressed, and up in the next, where it was let go.
+  Before, it was lost. Several between two frames are one, and a lost focus cancels one the game
+  hasn't seen. A pad button tapped between two frames of the PC reads down once too (the browsers
+  give a pad's state only, so there it is still lost). Longer clicks read as before.
+- **A shadow caster with vertices and no triangle no longer panics** under a lamp marked with
+  `set_light_shadows` (PC and Web): it casts nothing.
 
 ### New
 
@@ -70,6 +77,15 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - `DrawFlags::BLEND`, `ModelParams::with_order`, `Renderer::set_dynamic_mesh_limit` and
   `dropped_meshes` ([ADR 0082](docs/adr/0082-blend-and-order.md)). An order holds inside one batch;
   the ADR lists what ends one.
+- `Renderer::set_alpha_cutoff`, `Renderer::set_back_faces` and `Blend::Multiply`, on the PC and the
+  Web ([ADR 0085](docs/adr/0085-cutoff-back-faces-multiply.md)): a cutoff per draw that the shadow
+  maps follow (the sun's and the marked lamps'), the back faces alone for an outline, a product with
+  what is behind. The consoles ignore the first two and draw the third as `Blend::Alpha`: ask
+  `Caps::draw_modes`. A `match` on `Blend` with no `_` arm needs one for `Multiply`.
+- `Renderer::write_texture`, `destroy_texture` and `texture_version`, on the PC and the Web
+  ([ADR 0086](docs/adr/0086-runtime-textures.md)): a texture the game writes while it runs, used
+  wherever a `SpriteId` goes, uploaded only when its version changes. The consoles refuse
+  (`Caps::max_runtime_textures` 0). A `Caps` or a `FrameStats` written field by field has two more.
 - Poses given as joint matrices, `Renderer::push_joint_pose`
   ([ADR 0078](docs/adr/0078-joint-poses.md)).
 - Shadows of the lamps a game marks, `Renderer::set_light_shadows`, on the PC and the Web under

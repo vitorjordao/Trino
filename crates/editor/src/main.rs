@@ -367,6 +367,7 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
+        wgpu_options: gpu_options(),
         viewport: egui::ViewportBuilder::default()
             .with_title("Trino Editor")
             .with_app_id("trino-editor")
@@ -389,6 +390,22 @@ fn main() -> eframe::Result {
     event_loop
         .run_app(&mut pacing::Paced::new(app))
         .map_err(eframe::Error::WinitEventLoop)
+}
+
+/// eframe's GPU setup, with what the views draw a scene by beyond it: 32
+/// bits a pixel under the post stack (`PostSettings::precision`).
+fn gpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
+    use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup};
+    let mut config = WgpuConfiguration::default();
+    if let WgpuSetup::CreateNew(new) = &mut config.wgpu_setup {
+        let base = new.device_descriptor.clone();
+        new.device_descriptor = std::sync::Arc::new(move |adapter| {
+            let mut device = base(adapter);
+            device.required_features |= trino_platform_pc::PcRenderer::shared_features(adapter);
+            device
+        });
+    }
+    config
 }
 
 /// The window's icon (`assets/icon.png`, which `cargo xtask install` also
@@ -486,6 +503,34 @@ mod tests {
         for hook in EDITOR_HOOKS {
             assert!(run(&[hook]), "{hook}");
         }
+    }
+
+    /// A scene of 32 bits a pixel is drawn as one in the views, wherever the
+    /// GPU can (`Inspector › Post-processing › Precision`).
+    #[test]
+    fn the_views_draw_a_32_bit_scene_where_the_gpu_can() {
+        use eframe::egui_wgpu::WgpuSetup;
+        use eframe::wgpu;
+        let WgpuSetup::CreateNew(new) = gpu_options().wgpu_setup else {
+            panic!("eframe makes the device");
+        };
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        desc.flags = trino_platform_pc::renderer::headless_flags();
+        let instance = wgpu::Instance::new(desc);
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default()));
+        let Ok(adapter) = adapter else {
+            assert!(std::env::var("TRINO_REQUIRE_GPU").is_err(), "no adapter");
+            return;
+        };
+        let device = (new.device_descriptor)(&adapter);
+        let (device, queue) = pollster::block_on(adapter.request_device(&device)).unwrap();
+        let r = trino_platform_pc::PcRenderer::with_device(
+            device,
+            queue,
+            trino_platform_pc::SimProfile::Native,
+        );
+        let can = (adapter.features()).contains(wgpu::Features::RG11B10UFLOAT_RENDERABLE);
+        assert_eq!(r.post_packed(), can);
     }
 
     /// No project: the launcher; a project argument opens it; the old

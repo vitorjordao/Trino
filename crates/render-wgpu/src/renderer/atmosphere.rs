@@ -212,11 +212,16 @@ fn layout_entries(
 
 /// The composite over a scene of linear light, for an [`AtmosPass`] of this
 /// kind.
-pub(super) fn over(device: &wgpu::Device, multisampled: bool, webgl2: bool) -> super::blend::Over {
+pub(super) fn over(
+    device: &wgpu::Device,
+    multisampled: bool,
+    webgl2: bool,
+    format: wgpu::TextureFormat,
+) -> super::blend::Over {
     let bgl = layout_entries(device, multisampled, webgl2);
     let source = over_wgsl(multisampled, webgl2);
     let shader = super::blend::module(device, "trino-atmosphere (linear scene)", source);
-    super::blend::Over::new(device, &shader, "fs_over_composite", &bgl)
+    super::blend::Over::new(device, &shader, "fs_over_composite", &bgl, format)
 }
 
 pub(super) struct AtmosPass {
@@ -236,6 +241,8 @@ pub(super) struct AtmosPass {
     /// The depth's kind ([`wgsl`]), and the composite over a scene of
     /// linear light, built with the first one.
     kind: (bool, bool),
+    /// The scene color it writes.
+    format: wgpu::TextureFormat,
     pub over: Option<super::blend::Over>,
 }
 
@@ -246,6 +253,11 @@ pub(super) struct AtmosWork {
 }
 
 impl AtmosPass {
+    /// Let go of the shafts' targets, which the next frame makes again.
+    pub(super) fn release(&mut self) {
+        self.targets = None;
+    }
+
     /// `color_format`: the scene color it blends over; `multisampled`: the
     /// depth it reads is the MSAA depth target (each pixel's first
     /// sample); `hdr`: the adapter renders half floats (the shafts' format).
@@ -355,6 +367,7 @@ impl AtmosPass {
             targets: None,
             kind,
             over: None,
+            format: color_format,
         }
     }
 
@@ -502,7 +515,10 @@ impl AtmosPass {
         zone(encoder, "atmosphere");
         if let Some(from) = under {
             let (ms, webgl2) = self.kind;
-            let over = self.over.get_or_insert_with(|| over(device, ms, webgl2));
+            let format = self.format;
+            let over = self
+                .over
+                .get_or_insert_with(|| over(device, ms, webgl2, format));
             over.encode(device, encoder, &composite_bg, (from, color), params.size);
         } else {
             run(

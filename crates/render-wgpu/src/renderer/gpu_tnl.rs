@@ -233,31 +233,49 @@ pub fn mesh_vertices(mesh: &Mesh) -> Vec<MeshVertex> {
     out
 }
 
-/// Triangles written to the upload memory at a time
-/// ([`GpuTnl::write_dynamic`]): their vertices fit the L1 cache.
-const UPLOAD_CHUNK: usize = 64;
+/// Vertices written to the upload memory at a time
+/// ([`GpuTnl::write_dynamic`]): they fit the L1 cache.
+const UPLOAD_CHUNK: usize = 192;
 
-/// Triangle `t` of a dynamic mesh as [`mesh_vertices`] gives it of the
-/// same mesh baked: no joints, no slots, and UVs only when it has them.
-/// Written in place, by a loop: `array::map` here compiled to a call per
-/// corner, and the stream took longer than the blob it replaced.
+/// Vertex `d` of a dynamic mesh as [`mesh_vertices`] gives it of the same
+/// mesh baked: no joints, no slots, and UVs only when it has them.
+#[inline]
+fn dynamic_vertex(d: &trino_core::DynVertex, uvs: bool, face: [f32; 3]) -> MeshVertex {
+    let (p, n, c) = (d.position, d.normal, d.color);
+    MeshVertex {
+        pos: [p.x, p.y, p.z],
+        normal: [n.x, n.y, n.z],
+        face,
+        color: [c.r, c.g, c.b, c.a],
+        uv: if uvs { [d.uv.x, d.uv.y] } else { [0.0; 2] },
+        skin: [0; 4],
+        skin2: [0; 4],
+    }
+}
+
+/// Triangle `t` of a dynamic mesh, with its own face normal. Written in
+/// place, by a loop: `array::map` here compiled to a call per corner, and the
+/// stream took longer than the blob it replaced.
 #[inline]
 fn dynamic_corners(mesh: &DynamicMesh<'_>, t: &[u16; 3], out: &mut [MeshVertex; 3]) {
     let v = mesh.vertices;
     let [a, b, c] = [&v[t[0] as usize], &v[t[1] as usize], &v[t[2] as usize]];
     let face = (b.position - a.position).cross(c.position - a.position);
     for (d, o) in [a, b, c].into_iter().zip(out) {
-        let (p, n, c) = (d.position, d.normal, d.color);
-        *o = MeshVertex {
-            pos: [p.x, p.y, p.z],
-            normal: [n.x, n.y, n.z],
-            face: [face.x, face.y, face.z],
-            color: [c.r, c.g, c.b, c.a],
-            uv: if mesh.uvs { [d.uv.x, d.uv.y] } else { [0.0; 2] },
-            skin: [0; 4],
-            skin2: [0; 4],
-        };
+        *o = dynamic_vertex(d, mesh.uvs, [face.x, face.y, face.z]);
     }
+}
+
+/// Whether a dynamic mesh goes to the GPU with each vertex once and its
+/// indices, rather than three vertices a triangle. Not where the draw reads
+/// the triangle's own normal (`face`: flat shading, a decal's slope), which a
+/// shared vertex can't hold; nor with a vertex 65 535, which WebGL2 always
+/// reads as the end of a strip (`PRIMITIVE_RESTART_FIXED_INDEX`); nor where
+/// it is no smaller.
+fn shares_vertices(vertices: usize, indices: usize, params: &ModelParams) -> bool {
+    let face = params.shading == Shading::Flat || params.flags.decal();
+    let vertex = MESH_VERTEX_STRIDE as usize;
+    !face && vertices <= 0xFFFF && vertices * vertex + indices * 2 < indices * vertex
 }
 
 /// The copy of a draw ([`GpuInstance`]): matrices, surface and flags.
@@ -434,7 +452,15 @@ fn mesh_ctx(ctx: &TnlContext) -> MeshCtx {
 /// A resident mesh: its vertex stream on the GPU.
 struct GpuMesh {
     buf: wgpu::Buffer,
+    /// Corners it draws: vertices of `buf`, or indices of `indices`.
     verts: u32,
+    /// A dynamic mesh's stream with each vertex once
+    /// ([`GpuTnl::write_dynamic`]); the buffer stays for the next frame when
+    /// one is written whole.
+    indices: Option<wgpu::Buffer>,
+    indexed: bool,
+    /// What the stream takes of its buffers.
+    bytes: u64,
 }
 
 /// Which of a batch's passes a draw belongs to.
@@ -482,6 +508,25 @@ impl MeshPass {
 /// A draw's [`ModelParams::order`] from 0 up, as the sort keys hold it.
 pub fn order_rank(params: &ModelParams) -> u8 {
     (params.order() - trino_core::DrawFlags::ORDER_MIN) as u8
+}
+
+/// The band of distance an opaque draw is sorted by: its depth's octave (8
+/// to 16 m, 16 to 32 m, ..), so a world drawn at a reduced scale has as many.
+/// Sorting by the depth itself would break the runs that share an instanced
+/// call; a scene has a handful of octaves.
+fn band(depth: f32) -> u32 {
+    depth.max(0.0).to_bits() >> 23
+}
+
+/// What opaque draws go by before their state: the game's order, the solid
+/// before those with holes (which can't be told hidden before they are
+/// shaded), near before far. `bands`: `PcRenderer::set_opaque_bands`.
+fn opaque_rank(order: u8, cutout: bool, depth: f32, bands: bool) -> (u8, bool, u32) {
+    if bands {
+        (order, cutout, band(depth))
+    } else {
+        (0, cutout, 0)
+    }
 }
 
 /// The key of a resident mesh stream: the model's handle and the submesh it
@@ -591,6 +636,8 @@ pub struct GpuTnl {
     /// mesh growing past its buffer): a mesh rewritten every frame in
     /// place adds none.
     buffers_created: u64,
+    /// Opaque draws go near to far ([`band`]); a test compares without.
+    pub bands: bool,
     /// Bytes between two context blocks (the device's uniform offset
     /// alignment), and the alignment of a joint block's start.
     ctx_stride: u64,
@@ -821,6 +868,7 @@ impl GpuTnl {
             ms_pipelines: None,
             hdr_pipelines: [None, None],
             meshes: HashMap::new(),
+            bands: true,
             buffers_created: 0,
             ctx_stride,
             joint_align: a,
@@ -875,6 +923,11 @@ impl GpuTnl {
         self.hdr_pipelines[ms as usize].is_some()
     }
 
+    /// Swap the HDR pipelines with `parked` ones, of the other precision.
+    pub fn swap_hdr(&mut self, parked: &mut [Option<[wgpu::RenderPipeline; MESH_PIPES]>; 2]) {
+        std::mem::swap(&mut self.hdr_pipelines, parked);
+    }
+
     /// HDR pipelines (kept if already set).
     pub fn install_hdr(&mut self, ms: bool, pipes: [wgpu::RenderPipeline; MESH_PIPES]) {
         self.hdr_pipelines[ms as usize].get_or_insert(pipes);
@@ -912,63 +965,136 @@ impl GpuTnl {
             GpuMesh {
                 buf,
                 verts: verts.len() as u32,
+                indices: None,
+                indexed: false,
+                bytes: bytes.len() as u64,
             },
         );
     }
 
     /// Rewrite the resident vertex stream `model` with a dynamic mesh's
     /// ([`mesh_vertices`] of the same mesh baked), straight from the game's
-    /// vertices into the memory the queue uploads from. Its buffer is
-    /// reused while the stream fits and replaced by one of the next power
-    /// of two when it doesn't, so a mesh redrawn every frame creates no
-    /// buffer in steady state. The queue writes before the next submit: one
-    /// content per frame. The mesh passed [`DynamicMesh::check`].
+    /// vertices into the memory the queue uploads from: each vertex once,
+    /// with the mesh's indices, where the draw allows it
+    /// ([`shares_vertices`]). Its buffers are reused while the stream fits
+    /// and replaced by ones of the next power of two when it doesn't, so a
+    /// mesh redrawn every frame creates no buffer in steady state. The queue
+    /// writes before the next submit: one content per frame. The mesh passed
+    /// [`DynamicMesh::check`], and its draw was recorded ([`GpuTnl::draw`]).
+    /// Returns the bytes written.
     pub fn write_dynamic(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         model: u64,
         mesh: &DynamicMesh<'_>,
-    ) {
+        params: &ModelParams,
+    ) -> u64 {
         let tris = mesh.indices.as_chunks::<3>().0;
-        let need = (tris.len() * 3) as u64 * MESH_VERTEX_STRIDE;
-        let Some(size) = wgpu::BufferSize::new(need) else {
+        if tris.is_empty() {
             self.meshes.remove(&model);
-            return;
-        };
-        if self.meshes.get(&model).is_none_or(|m| m.buf.size() < need) {
-            let buf = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("trino-tnl-dynamic-mesh"),
-                size: need.next_power_of_two().max(4096),
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-            self.buffers_created += 1;
-            self.meshes.insert(model, GpuMesh { buf, verts: 0 });
+            return 0;
         }
-        let Some(m) = self.meshes.get_mut(&model) else {
-            return;
+        let corners = tris.len() * 3;
+        let shared = shares_vertices(mesh.vertices.len(), corners, params);
+        let count = if shared { mesh.vertices.len() } else { corners };
+        // The indices are written wound as this draw needs them (a slot is
+        // one draw's): `rewound` holds the order of a stream without any.
+        let mirrored = (self.pending.iter().rev())
+            .find(|d| d.model == model)
+            .is_some_and(|d| d.mirrored);
+        let created = &mut self.buffers_created;
+        let mut room = |label, need: u64, usage| {
+            *created += 1;
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: need.next_power_of_two().max(4096),
+                usage: usage | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
         };
-        // (`None`: the device is lost, and the frame with it.)
-        let Some(mut view) = queue.write_buffer_with(&m.buf, 0, size) else {
-            m.verts = 0;
-            return;
+        let need = count as u64 * MESH_VERTEX_STRIDE;
+        let have = self.meshes.remove(&model);
+        let (buf, indices) = have.map_or((None, None), |m| (Some(m.buf), m.indices));
+        let buf = buf
+            .filter(|b| b.size() >= need)
+            .unwrap_or_else(|| room("trino-tnl-dynamic-mesh", need, wgpu::BufferUsages::VERTEX));
+        // (A write is whole words: an odd count has one index of padding.)
+        let index_bytes = (corners as u64 * 2).next_multiple_of(4);
+        let mut m = GpuMesh {
+            buf,
+            verts: corners as u32,
+            indices,
+            indexed: shared,
+            bytes: need + if shared { index_bytes } else { 0 },
         };
-        m.verts = (tris.len() * 3) as u32;
-        let mut out = view.slice(..);
+        if shared && m.indices.as_ref().is_none_or(|b| b.size() < index_bytes) {
+            let usage = wgpu::BufferUsages::INDEX;
+            m.indices = Some(room("trino-tnl-dynamic-indices", index_bytes, usage));
+        }
         // The upload memory may not be cached, and small scattered writes to
         // it cost more than the copy they save: a chunk is built in the
         // cache first, then copied whole.
-        let mut chunk: [MeshVertex; 3 * UPLOAD_CHUNK] = bytemuck::Zeroable::zeroed();
-        let mut at = 0;
-        for part in tris.chunks(UPLOAD_CHUNK) {
-            for (t, corners) in part.iter().zip(chunk.as_chunks_mut::<3>().0) {
-                dynamic_corners(mesh, t, corners);
+        let vertices = |mut out: wgpu::WriteOnly<'_, [u8]>| {
+            let mut chunk: [MeshVertex; UPLOAD_CHUNK] = bytemuck::Zeroable::zeroed();
+            let mut at = 0;
+            let mut put = |part: &[MeshVertex]| {
+                let bytes: &[u8] = bytemuck::cast_slice(part);
+                out.slice(at..at + bytes.len()).copy_from_slice(bytes);
+                at += bytes.len();
+            };
+            if shared {
+                for part in mesh.vertices.chunks(UPLOAD_CHUNK) {
+                    for (d, o) in part.iter().zip(&mut chunk) {
+                        *o = dynamic_vertex(d, mesh.uvs, [0.0; 3]);
+                    }
+                    put(&chunk[..part.len()]);
+                }
+            } else {
+                for part in tris.chunks(UPLOAD_CHUNK / 3) {
+                    for (t, corners) in part.iter().zip(chunk.as_chunks_mut::<3>().0) {
+                        dynamic_corners(mesh, t, corners);
+                    }
+                    put(&chunk[..part.len() * 3]);
+                }
             }
-            let bytes: &[u8] = bytemuck::cast_slice(&chunk[..part.len() * 3]);
-            out.slice(at..at + bytes.len()).copy_from_slice(bytes);
-            at += bytes.len();
+        };
+        let write = |buf: &wgpu::Buffer, bytes: u64| {
+            queue.write_buffer_with(buf, 0, wgpu::BufferSize::new(bytes)?)
+        };
+        // (`None`: the device is lost, and the frame with it.)
+        let mut written = None;
+        if let Some(mut view) = write(&m.buf, need) {
+            vertices(view.slice(..));
+            written = Some(need);
         }
+        if let (true, Some(indices)) = (shared, &m.indices) {
+            written = written.and_then(|n| {
+                let mut view = write(indices, index_bytes)?;
+                let mut out = view.slice(..);
+                let mut chunk = [0u16; 3 * 256];
+                let mut at = 0;
+                for part in tris.chunks(256) {
+                    for (t, o) in part.iter().zip(chunk.as_chunks_mut::<3>().0) {
+                        *o = if mirrored { [t[0], t[2], t[1]] } else { *t };
+                    }
+                    let mut len = part.len() * 3;
+                    if len % 2 != 0 {
+                        chunk[len] = 0;
+                        len += 1;
+                    }
+                    let bytes: &[u8] = bytemuck::cast_slice(&chunk[..len]);
+                    out.slice(at..at + bytes.len()).copy_from_slice(bytes);
+                    at += bytes.len();
+                }
+                Some(n + index_bytes)
+            });
+        }
+        if written.is_none() {
+            m.verts = 0;
+        }
+        self.meshes.insert(model, m);
+        written.unwrap_or(0)
     }
 
     /// Vertex buffers created for meshes so far.
@@ -988,12 +1114,9 @@ impl GpuTnl {
         self.meshes.contains_key(&key)
     }
 
-    /// Resident vertex bytes (every uploaded mesh).
+    /// Resident vertex and index bytes (every uploaded mesh).
     pub fn resident_bytes(&self) -> u64 {
-        self.meshes
-            .values()
-            .map(|m| m.verts as u64 * MESH_VERTEX_STRIDE)
-            .sum()
+        self.meshes.values().map(|m| m.bytes).sum()
     }
 
     /// Forget the last frame's streams.
@@ -1050,7 +1173,7 @@ impl GpuTnl {
             mirrored: false,
             pass: key.pass,
             order: order_rank(key.params),
-            depth: 0.0,
+            depth: f32::INFINITY,
             first: self.pending_inst.len() as u32,
             count: 0,
         };
@@ -1070,11 +1193,16 @@ impl GpuTnl {
                     run = GpuDraw {
                         first: at,
                         count: 0,
+                        depth: f32::INFINITY,
                         ..run
                     };
                 }
                 run.mirrored = shape.mirrored;
                 run.count += 1;
+                // The nearest copy's: the call hides what is behind that one.
+                let mv = Mat34 { m: inst.model_view };
+                let depth = trino_core::render3d::pc_sort_depth(key.mesh, &mv, ctx.near());
+                run.depth = run.depth.min(depth);
                 continue;
             }
             let mv = Mat34 { m: inst.model_view };
@@ -1106,8 +1234,10 @@ impl GpuTnl {
         self.pending.iter().any(|d| d.pass != MeshPass::Opaque)
     }
 
-    /// Close the current batch's opaque draws: sort them by pipeline,
-    /// texture, mesh, context and joints, merge the runs into instanced
+    /// Close the current batch's opaque draws: sort them by their order
+    /// ([`order_rank`]), the solid ones before those with holes, from near to
+    /// far by [`band`], so that what is hidden is seldom shaded, and in a
+    /// band by pipeline, texture, mesh, context and joints; merge the runs into instanced
     /// draw calls and return the frame's draw calls it added. The batch's
     /// translucent, additive and water draws wait for [`GpuTnl::emit`].
     pub fn flush_opaque(&mut self) -> Range<u32> {
@@ -1120,10 +1250,11 @@ impl GpuTnl {
         let mut order: Vec<usize> = (0..pending.len())
             .filter(|&i| pending[i].pass == MeshPass::Opaque)
             .collect();
+        let bands = self.bands;
         order.sort_by_key(|&i| {
             let d = &pending[i];
             (
-                d.cutout,
+                opaque_rank(d.order, d.cutout, d.depth, bands),
                 d.lit,
                 d.linear,
                 d.double_sided,
@@ -1287,7 +1418,8 @@ impl GpuTnl {
     /// Room in [`GpuTnl::rewound`] for the longest mirrored mesh of the frame
     /// (nothing when none is).
     fn rewind(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        let verts = |b: &GpuBatch| self.meshes.get(&b.model).map_or(0, |m| m.verts);
+        let own = |b: &GpuBatch| self.meshes.get(&b.model).filter(|m| !m.indexed);
+        let verts = |b: &GpuBatch| own(b).map_or(0, |m| m.verts);
         let need = self.batches.iter().filter(|b| b.mirrored).map(verts).max();
         let Some(need) = need.filter(|&n| n > 0) else {
             return;
@@ -1382,7 +1514,10 @@ impl GpuTnl {
                 &[(b.ctx as u64 * self.ctx_stride) as u32, b.joints],
             );
             pass.set_vertex_buffer(0, mesh.buf.slice(..));
-            if let Some(corners) = self.rewound.as_ref().filter(|_| b.mirrored) {
+            if let Some(indices) = mesh.indices.as_ref().filter(|_| mesh.indexed) {
+                pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint16);
+                pass.draw_indexed(0..mesh.verts, 0, b.instances.clone());
+            } else if let Some(corners) = self.rewound.as_ref().filter(|_| b.mirrored) {
                 pass.set_index_buffer(corners.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..mesh.verts, 0, b.instances.clone());
             } else {
@@ -1771,6 +1906,71 @@ pub(super) fn mesh_pipeline(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Shared only where the face isn't read, the bytes are fewer and no
+    /// index is 65,535: WebGL2 restarts the strip there, lists included.
+    #[test]
+    fn vertices_are_shared_below_the_restart_index() {
+        let p = ModelParams::DEFAULT;
+        let flat = ModelParams {
+            shading: Shading::Flat,
+            ..p
+        };
+        assert!(shares_vertices(0xFFFF, 300_000, &p));
+        assert!(!shares_vertices(0x1_0000, 300_000, &p), "a restart index");
+        assert!(!shares_vertices(4, 6, &flat), "a face of its own");
+        assert!(shares_vertices(4, 6, &p));
+        assert!(!shares_vertices(6, 6, &p), "nothing is shared");
+    }
+
+    /// The game's order first, then solid before holes, then near to far.
+    #[test]
+    fn opaque_draws_go_by_order_then_holes_then_distance() {
+        let rank = |params: ModelParams, cutout, depth| {
+            opaque_rank(order_rank(&params), cutout, depth, true)
+        };
+        let p = ModelParams::DEFAULT;
+        let sky = p.with_order(7);
+        let queue = [
+            rank(p.with_order(-1), true, 100.0),
+            rank(p, false, 3.0),
+            rank(p, false, 100.0),
+            rank(p, true, 3.0),
+            rank(p, true, 100.0),
+            rank(sky, false, 3.0),
+        ];
+        assert!(queue.is_sorted_by(|a, b| a < b), "{queue:?}");
+        assert_eq!(rank(p, false, 9.0), rank(p, false, 15.0), "state decides");
+    }
+
+    /// A band is an octave of depth, whatever the world's scale.
+    #[test]
+    fn a_band_is_an_octave() {
+        assert_eq!(band(8.0), band(15.9));
+        assert_eq!(band(16.0), band(8.0) + 1);
+        assert_eq!(band(64.0), band(8.0) + 3);
+        assert_eq!(band(8.0 / 64.0), band(12.0 / 64.0));
+        assert!(band(0.05) < band(1.0) && band(0.0) == 0);
+        assert!(band(f32::INFINITY) > band(1e30));
+    }
+
+    /// A dynamic mesh's vertices are shared where nothing asks for three a
+    /// triangle, and never up to the index WebGL2 reads as a restart.
+    #[test]
+    fn a_shared_vertex_needs_a_draw_that_allows_it() {
+        let p = ModelParams::DEFAULT;
+        assert!(shares_vertices(4, 6, &p));
+        assert!(!shares_vertices(6, 6, &p), "no smaller");
+        assert!(!shares_vertices(1000, 6, &p), "vertices nothing draws");
+        assert!(shares_vertices(0xFFFF, 0x60000, &p));
+        assert!(!shares_vertices(0x10000, 0x60000, &p), "index 0xFFFF");
+        for shading in [Shading::Flat, Shading::Unlit] {
+            let shared = shares_vertices(4, 6, &ModelParams { shading, ..p });
+            assert_eq!(shared, shading != Shading::Flat, "{shading:?}");
+        }
+        let flags = trino_core::DrawFlags::DECAL;
+        assert!(!shares_vertices(4, 6, &ModelParams { flags, ..p }));
+    }
 
     #[test]
     fn compressed_alpha_is_found() {

@@ -60,6 +60,9 @@ pub struct PrecompileRequest {
     /// every draw's twin, with [`linear`](Self::linear) the linear tier's
     /// as well. `None`: they are built in the first frame that needs them.
     pub linear_blend: Option<crate::lit::LinearBlend>,
+    /// The bits of the post stack's scene its passes are built for: one
+    /// format, never both ([`with_precision`](Self::with_precision)).
+    pub precision: crate::post::ScenePrecision,
 }
 
 /// What a game's frames under [`Renderer::set_linear_light`] ask for
@@ -121,12 +124,14 @@ impl PrecompileRequest {
         all_settings: true,
         linear: None,
         linear_blend: None,
+        precision: crate::post::ScenePrecision::Bits64,
     };
     pub const CURRENT: PrecompileRequest = PrecompileRequest {
         mode: PrecompileMode::Background,
         all_settings: false,
         linear: None,
         linear_blend: None,
+        precision: crate::post::ScenePrecision::Bits64,
     };
 
     pub const fn blocking(self) -> PrecompileRequest {
@@ -160,6 +165,14 @@ impl PrecompileRequest {
             linear_blend: Some(blend),
             ..self
         }
+    }
+
+    /// The post stack's passes for `PostSettings::precision` = `precision`,
+    /// in place of the 64-bit ones. (`CURRENT` follows the last frame's
+    /// format by itself.) Where the GPU can't blend into the 32-bit format,
+    /// the frame's fallback is what is built.
+    pub const fn with_precision(self, precision: crate::post::ScenePrecision) -> PrecompileRequest {
+        PrecompileRequest { precision, ..self }
     }
 }
 

@@ -345,6 +345,8 @@ fn sun_map(look: Option<&ShadowLookup>, debug: Option<Color>) -> [f32; 24] {
         f[12..16].copy_from_slice(&[l.offset, l.bias, l.spacing, l.distance]);
         f[16] = l.taps as f32;
         f[17] = 1.0;
+        f[18] = l.across;
+        f[19] = 1.0 / l.size.max(1) as f32;
         if let Some(c) = debug {
             f[20..24].copy_from_slice(&[c.r, c.g, c.b, c.a].map(|v| v as f32 / 255.0));
         }
@@ -372,15 +374,16 @@ pub(crate) struct Variant {
 }
 
 impl Variant {
-    const COUNT: usize = Terms::COUNT * 8;
+    pub(super) const COUNT: usize = Terms::COUNT * 8;
 
-    fn slot(self) -> usize {
+    pub(super) fn slot(self) -> usize {
         self.terms as usize * 8 + self.lamps as usize * 4 + self.hdr as usize * 2 + self.ms as usize
     }
 
-    pub fn format(self) -> wgpu::TextureFormat {
+    /// `float`: the post stack's scene's.
+    pub fn format(self, float: wgpu::TextureFormat) -> wgpu::TextureFormat {
         if self.hdr {
-            super::post::HDR_FORMAT
+            float
         } else {
             super::OFFSCREEN_FORMAT
         }
@@ -513,14 +516,19 @@ impl LinearSource {
 
     /// The pipelines of `v` returning linear color, for a target that
     /// blends in linear light (`blend.rs`).
-    pub(super) fn blend_pipes(&self, device: &wgpu::Device, v: Variant) -> LinearPipes {
+    pub(super) fn blend_pipes(
+        &self,
+        device: &wgpu::Device,
+        v: Variant,
+        float: wgpu::TextureFormat,
+    ) -> LinearPipes {
         let [tri, mesh] = self.wgsl(v.terms, v.lamps);
         let twin = |label, source: String| module(device, label, super::blend::twin(&source));
         let shaders = [
             twin("linear_tri.wgsl (linear blend)", tri),
             twin("linear_mesh.wgsl (linear blend)", mesh),
         ];
-        let format = super::blend::format(v.hdr);
+        let format = super::blend::format(v.hdr, float);
         self.build(device, &shaders, format, v.samples())
     }
 
@@ -701,13 +709,13 @@ impl LinearGpu {
     }
 
     /// Build the pipelines of `v` if they are missing.
-    pub(super) fn ensure(&mut self, device: &wgpu::Device, v: Variant) {
+    pub(super) fn ensure(&mut self, device: &wgpu::Device, v: Variant, float: wgpu::TextureFormat) {
         if self.pipes(v).is_some() {
             return;
         }
         let shaders = self.shaders[v.lamps as usize][v.terms as usize]
             .get_or_insert_with(|| self.source.shaders(device, v.terms, v.lamps));
-        let built = (self.source).build(device, shaders, v.format(), v.samples());
+        let built = (self.source).build(device, shaders, v.format(float), v.samples());
         self.pipes[v.slot()] = Some(built);
     }
 
@@ -715,6 +723,29 @@ impl LinearGpu {
     /// was faster.
     pub(super) fn install(&mut self, v: Variant, pipes: LinearPipes) {
         self.pipes[v.slot()].get_or_insert(pipes);
+    }
+
+    /// Swap the float scenes' pipelines with `parked` ones, of the other
+    /// precision.
+    pub(super) fn swap_hdr(&mut self, parked: &mut Vec<Option<LinearPipes>>) {
+        parked.resize_with(Variant::COUNT, || None);
+        for (slot, other) in self
+            .pipes
+            .iter_mut()
+            .zip(parked)
+            .enumerate()
+            .filter_map(|(i, p)| {
+                // (`Variant::slot`'s HDR bit.)
+                (i & 2 != 0).then_some(p)
+            })
+        {
+            std::mem::swap(slot, other);
+        }
+    }
+
+    /// The pipelines at `slot` are built, and are a float scene's.
+    pub(super) fn built_over_float(&self, slot: usize) -> bool {
+        slot & 2 != 0 && self.pipes.get(slot).is_some_and(Option::is_some)
     }
 
     pub(super) fn has_lamp_pass(&self) -> bool {
@@ -745,6 +776,7 @@ impl LinearGpu {
         map: Option<(&shadow_map::MapUniform, shadow_map::Casters<'_>)>,
         debug: Option<Color>,
         lamps: Option<LampFrame<'_>>,
+        zone: super::gpu_zones::Mark<'_>,
         skies: &mut sky::Skies,
     ) -> (u32, u32) {
         let mut rebind = false;
@@ -768,6 +800,7 @@ impl LinearGpu {
         queue.write_buffer(&self.sets, 0, &bytes);
         let look = map.map(|(p, _)| ShadowLookup {
             offset: p.offset(),
+            across: p.across(),
             ..ShadowLookup::new(&p.fit, p.map_size, p.softness, p.taps, p.distance)
         });
         queue.write_buffer(
@@ -777,6 +810,7 @@ impl LinearGpu {
         );
         uploaded += bytes.len() as u32 + SUN_MAP_BYTES as u32;
         if let Some((p, casters)) = map {
+            zone(encoder, "sun map");
             let (n, fresh) =
                 self.light
                     .encode(device, queue, encoder, casters, &p.fit.matrix, p.map_size);
@@ -788,6 +822,7 @@ impl LinearGpu {
         }
         let mut faces = 0;
         if let Some(l) = lamps {
+            zone(encoder, "lamp maps");
             queue.write_buffer(
                 &self.lamp_params,
                 0,

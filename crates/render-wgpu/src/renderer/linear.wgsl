@@ -73,7 +73,8 @@ struct SunMap {
     row2: vec4<f32>,
     // Offset along the normal (world), depth bias, spacing (uv), distance.
     look: vec4<f32>,
-    // x: compares per side, y: 1 while the frame has a map.
+    // x: compares per side, y: 1 while the frame has a map, z:
+    // `ShadowLookup::across`, w: a texel (uv).
     taps: vec4<f32>,
     // The debug view's shadow color, encoded; w: its opacity (0: no view).
     debug: vec4<f32>,
@@ -231,9 +232,13 @@ fn sun_visible(world: vec3<f32>, n: vec3<f32>, ndl: f32, z: f32, strength: f32) 
         return 1.0;
     }
     let uv = vec2<f32>(m.x * 0.5 + 0.5, 0.5 - m.y * 0.5);
-    let reference = m.z - sun_map.look.y;
     let side = u32(sun_map.taps.x + 0.5);
     let k = (f32(side) - 1.0) * 0.5;
+    // `ShadowLookup::rise`: as deep as the compares reach along the slope.
+    let slope = abs(vec2<f32>(dot(sun_map.row0.xyz, n), dot(sun_map.row1.xyz, n)));
+    let reach = k * sun_map.look.z + sun_map.taps.w;
+    let gain = reach * (slope.x + slope.y) - 1.5 * sun_map.taps.w * max(slope.x, slope.y);
+    let reference = m.z - sun_map.look.y - sun_map.taps.z * gain / max(ndl, 0.01);
     var lit = 0.0;
     for (var j = 0u; j < side; j = j + 1u) {
         for (var i = 0u; i < side; i = i + 1u) {

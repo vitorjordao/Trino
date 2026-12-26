@@ -120,6 +120,15 @@ impl MapUniform {
         }
     }
 
+    /// [`trino_core::lit::ShadowLookup::across`].
+    pub(super) fn across(&self) -> f32 {
+        if self.normal_bias > 0.0 {
+            self.fit.across()
+        } else {
+            0.0
+        }
+    }
+
     pub(super) fn bytes(&self) -> [u8; 192] {
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
         // The view's rotation is orthonormal: its inverse is the
@@ -150,7 +159,7 @@ impl MapUniform {
             c.b as f32 * k,
             c.a as f32 * k,
         ]);
-        f.extend([to_light.x, to_light.y, to_light.z, 0.0]);
+        f.extend([to_light.x, to_light.y, to_light.z, self.across()]);
         // A texel along the normal, and the depth of one more in the map.
         f.extend([
             self.offset(),
@@ -190,6 +199,8 @@ pub(super) struct MapPass {
     /// The depth's kind ([`wgsl`]), and the composite over a scene of
     /// linear light, built with the first one.
     kind: (bool, bool),
+    /// The scene color it writes.
+    format: wgpu::TextureFormat,
     pub over: Option<super::blend::Over>,
 }
 
@@ -723,11 +734,16 @@ fn layout_entries(
 
 /// The composite over a scene of linear light, for a [`MapPass`] of this
 /// kind.
-pub(super) fn over(device: &wgpu::Device, multisampled: bool, webgl2: bool) -> super::blend::Over {
+pub(super) fn over(
+    device: &wgpu::Device,
+    multisampled: bool,
+    webgl2: bool,
+    format: wgpu::TextureFormat,
+) -> super::blend::Over {
     let bgl = layout_entries(device, multisampled, webgl2);
     let source = over_wgsl(multisampled, webgl2);
     let shader = super::blend::module(device, "trino-shadow-map (linear scene)", source);
-    super::blend::Over::new(device, &shader, "fs_over_shadow_map", &bgl)
+    super::blend::Over::new(device, &shader, "fs_over_shadow_map", &bgl, format)
 }
 
 impl MapPass {
@@ -805,6 +821,7 @@ impl MapPass {
             group: None,
             kind: (multisampled, webgl2),
             over: None,
+            format: color_format,
         }
     }
 
@@ -829,7 +846,9 @@ impl MapPass {
         color: &wgpu::TextureView,
         under: Option<&wgpu::TextureView>,
         params: &MapUniform,
+        zone: super::gpu_zones::Mark<'_>,
     ) -> u32 {
+        zone(encoder, "sun map");
         let (mut uploaded, fresh) = self.light.encode(
             device,
             queue,
@@ -884,9 +903,13 @@ impl MapPass {
         let p = params.bytes();
         queue.write_buffer(&self.params, 0, &p);
         uploaded += p.len() as u32;
+        zone(encoder, "shadow apply");
         if let Some(from) = under {
             let (ms, webgl2) = self.kind;
-            let over = self.over.get_or_insert_with(|| over(device, ms, webgl2));
+            let format = self.format;
+            let over = self
+                .over
+                .get_or_insert_with(|| over(device, ms, webgl2, format));
             let group = self.group.as_ref().expect("made above");
             over.encode(device, encoder, group, (from, color), params.size);
         } else {

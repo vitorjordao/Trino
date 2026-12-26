@@ -37,6 +37,10 @@ ADR 0019 is the design; `docs/PLATFORMS.md` › Web the user guide.
   `fetch` in `__fetches` and checks the second one's `cache: "reload"`), and later
   soaks load/unload over animation frames: WebGL2 frees GPU objects
   only once the event loop turns.
+- The page's warm-up is `WebConfig::precompile` (`EVERYTHING` unless told, one pass a
+  frame). A game drawn with `ScenePrecision::Bits32` gives
+  `Some(PrecompileRequest::EVERYTHING.with_precision(..))` there, or it builds 64-bit passes
+  it never draws with.
 - Input, clock, rumble, images (ADR 0045): the keyboard's bindings are
   `keys::WebBindings` (the PC's key table and labels), rebound by `KeyRequest`s the
   runtime applies before each poll and stored in `localStorage` `trino-input:<save>`

@@ -52,6 +52,17 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
     longer payload in the colored and textured builds only (`TrinoCmd_DrawPal`), so the
     commands without it keep their size and the white and water overlays their bytes,
     and a flag word the copy brings into `DRAW` that the vertex loop tests per pass.
+- **A fact few nodes have goes beside the nodes, not in them** (lights, ADR 0088): `SceneNode` and
+  `Entity` are paid per node and per slot in console RAM. A `u16` in their padding indexes a table (a
+  `LIGHTS` static, a TSCN section); `tests/props.rs` pins their sizes, so check it first.
+- **Choosing the best N of many each frame needs memory:** a sort swaps two near-equal ones every
+  frame. Hold what is in by a margin, break ties by id, fade the handover, drop at once what is gone,
+  and test it along a camera path with a shake a plain sort fails (`core/tests/scene_lights.rs`).
+  "Ranks last" is a key of its own before the weight, never a factor on it: a tenth still beat what was
+  far. A limit that changes releases or opens places; it never resets what is held. Write the expected
+  picks by hand: a test that sorts by the picker's own weight agrees with any weight.
+- **What decoding a node looks up, every ROM pays,** with or without the feature: put the index in the
+  node's reserved bytes, and let `validate_*` hold it to the section (TSCN v16's lights).
 - **A field that selects part of a mesh needs every draw site that builds a `Mesh`** (the
   `submesh` byte of #177): `Mesh::from_layout(..).with_submesh(params.submesh)` in each
   backend's draw, water and shadow-free paths, resident per-mesh tables keyed

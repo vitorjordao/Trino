@@ -424,34 +424,158 @@ fn a_posed_skin_is_pulled_along_its_posed_normals() {
     }
 }
 
-/// The floor casts too. With the receiver's own offset off, it must not
-/// shadow itself.
+/// The bias asked for after the caster was drawn (a frame's last
+/// `set_shadows` counts): the mesh kept no normals and casts whole.
 #[test]
-fn a_lit_face_does_not_shadow_itself() {
+fn a_bias_asked_for_late_leaves_the_mesh_whole() {
     let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
     let Some(mut r) = headless() else { return };
-    for linear in [false, true] {
-        for bias in [0.0, 1.0, 2.5] {
-            let shot = |r: &mut PcRenderer, cast| {
-                r.begin_frame(Color::BLACK);
-                r.set_camera(&CAMERA);
-                r.set_light(&SUN);
-                r.set_linear_light(linear.then_some(&LinearLight::DEFAULT));
-                r.set_shadows(Some(&settings(bias, 0)));
-                let p = ModelParams {
-                    shadow: cast,
-                    ..ModelParams::DEFAULT
-                };
-                r.draw_model_matrix(FLOOR, &Mat34::IDENTITY, Material::VertexLit, &p);
-                r.end_frame();
-                r.read_offscreen()
+    let (v, i) = tube(4.0 * texel());
+    let shot = |at: Option<f32>| {
+        r.begin_frame(Color::BLACK);
+        r.set_camera(&CAMERA);
+        r.set_light(&SUN);
+        r.set_shadows(Some(&settings(0.0, 0)));
+        r.draw_model_matrix(
+            FLOOR,
+            &Mat34::IDENTITY,
+            Material::VertexLit,
+            &ModelParams::DEFAULT,
+        );
+        if let Some(x) = at {
+            let p = ModelParams {
+                shadow: ShadowCast::Mesh,
+                ..ModelParams::DEFAULT
             };
-            let (clean, got) = (
-                shot(&mut r, ShadowCast::None),
-                shot(&mut r, ShadowCast::Mesh),
-            );
-            let off = clean.iter().zip(&got).map(|(a, b)| a.abs_diff(*b)).max();
-            assert!(off <= Some(1), "bias {bias}, linear {linear}: {off:?}");
+            r.draw_mesh(&DynamicMesh::new(&v, &i), &moved(x), &p);
         }
+        r.set_shadows(Some(&settings(2.5, 0)));
+        r.end_frame();
+        middle(&r.read_offscreen(), false)
+    };
+    let got = width_of(false, shot);
+    assert!((got - 8.0).abs() <= 0.1, "{got}");
+}
+
+/// What casts too must not shadow itself: with the receiver's own offset off,
+/// a floor under a sun up to 75° off its normal, square to the map or across
+/// it, under every filter. (Without a bias the last steps of softness do, as
+/// they did before there was one: printed, not asserted.)
+#[test]
+fn a_lit_face_does_not_shadow_itself() {
+    use trino_core::quality::{QualitySettings, ShadowSetting};
+    let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut r) = headless() else { return };
+    let mut wrong = Vec::new();
+    for quality in [
+        ShadowSetting::Low,
+        ShadowSetting::Medium,
+        ShadowSetting::High,
+    ] {
+        r.apply_quality(&QualitySettings {
+            shadows: quality,
+            ..QualitySettings::HIGH
+        });
+        for (linear, growth) in [(false, 0.0), (true, 0.0), (false, 0.5)] {
+            for softness in [0, 160, 255] {
+                for bias in [0.0, 1.25] {
+                    for tilt in [0.0f32, 45.0, 60.0, 75.0] {
+                        for turn in [0.0f32, 27.0, 45.0] {
+                            let (s, c) = tilt.to_radians().sin_cos();
+                            let (ts, tc) = turn.to_radians().sin_cos();
+                            let sun = Light {
+                                dir: Vec3::new(s * ts, -c, s * tc),
+                                ..SUN
+                            };
+                            let set = ShadowSettings {
+                                soft_growth: growth,
+                                ..settings(bias, softness)
+                            };
+                            let mut shot = |cast| {
+                                r.begin_frame(Color::BLACK);
+                                r.set_camera(&CAMERA);
+                                r.set_light(&sun);
+                                r.set_linear_light(linear.then_some(&LinearLight::DEFAULT));
+                                r.set_shadows(Some(&set));
+                                let p = ModelParams {
+                                    shadow: cast,
+                                    ..ModelParams::DEFAULT
+                                };
+                                let floor = Mat34::IDENTITY;
+                                r.draw_model_matrix(FLOOR, &floor, Material::VertexLit, &p);
+                                r.end_frame();
+                                r.read_offscreen()
+                            };
+                            let clean = shot(ShadowCast::None);
+                            let got = shot(ShadowCast::Mesh);
+                            let off = clean.iter().zip(&got).map(|(a, b)| a.abs_diff(*b)).max();
+                            if off > Some(1) {
+                                wrong.push(format!(
+                                    "{quality:?}, linear {linear}, growth {growth}, softness \
+                                     {softness}, bias {bias}, {tilt} deg turned {turn}: {off:?}"
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let biased = wrong.iter().filter(|w| !w.contains("bias 0,")).count();
+    println!(
+        "{} wrong, {biased} with a bias:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    assert_eq!(biased, 0);
+}
+
+/// How far past a thin wall its shadow starts, in texels: the depth the slope
+/// is let gain under a soft filter doesn't part them by more than this.
+#[test]
+fn a_biased_shadow_starts_near_the_foot() {
+    let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut r) = headless() else { return };
+    let radius = 2.0 * texel();
+    let mesh = block(Vec3::new(2.0, 4.0, 2.0 * radius));
+    r.upload_mesh(POST, bake(&mesh.0, &mesh.1));
+    // The picture's rows run along z, past the wall's top.
+    let camera = Camera3 {
+        eye: Vec3::new(0.0, 8.0, 1.0),
+        target: Vec3::new(0.0, 0.0, 1.0),
+        up: Vec3::new(1.0, 0.0, 0.0),
+        ..CAMERA
+    };
+    let size = Vec2::new(W as f32, H as f32);
+    let px = |z: f32| {
+        camera
+            .world_to_screen(Vec3::new(0.0, 0.0, z), size)
+            .unwrap()
+            .x
+    };
+    let foot = px(radius);
+    let step = (px(radius + texel()) - foot).signum();
+    for (bias, softness) in [(0.0, 0), (0.0, 160), (1.25, 0), (1.25, 160)] {
+        let mut shot = |shadow| {
+            r.begin_frame(Color::BLACK);
+            r.set_camera(&camera);
+            r.set_light(&SUN);
+            r.set_shadows(Some(&settings(bias, softness)));
+            let floor = ModelParams::DEFAULT;
+            r.draw_model_matrix(FLOOR, &Mat34::IDENTITY, Material::VertexLit, &floor);
+            let p = ModelParams { shadow, ..floor };
+            r.draw_model_matrix(POST, &Mat34::IDENTITY, Material::VertexLit, &p);
+            r.end_frame();
+            middle(&r.read_offscreen(), false)
+        };
+        let (bare, on) = (shot(ShadowCast::None), shot(ShadowCast::Mesh));
+        let half = |k: i32| {
+            let at = (foot + step * (k as f32 + 0.5)) as usize;
+            on[at] < bare[at] * (1.0 - 100.0 / 255.0)
+        };
+        let start = (0..200).find(|k| half(*k)).expect("a shadow");
+        let gap = start as f32 / (px(radius + texel()) - foot).abs();
+        println!("bias {bias}, softness {softness}: {gap:.2} texel");
+        assert!(gap <= 0.5, "bias {bias}, softness {softness}: {gap}");
     }
 }

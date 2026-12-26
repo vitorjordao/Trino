@@ -515,6 +515,20 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
                     "{{\"draws\":{},\"rsp\":{},\"tris\":{}}}",
                     o.draws, o.rsp, o.tris
                 );
+                let l = &b.lights;
+                let names = |v: &[String]| {
+                    v.iter().map(|n| q(n)).collect::<Vec<_>>().join(",")
+                };
+                let lights = format!(
+                    "{{\"authored\":{},\"cap\":{},\"lit\":[{}],\"dark\":[{}],\"shadowed\":{},\"unshadowed\":{},\"draws\":{}}}",
+                    l.authored,
+                    l.cap,
+                    names(&l.lit),
+                    names(&l.dark),
+                    l.shadowed,
+                    l.unshadowed,
+                    l.draws
+                );
                 let s = &b.shadows;
                 let shadows = format!(
                     "{{\"tier\":\"{}\",\"casters\":{},\"blobs\":{},\"planar\":{},\"mapped\":{},\"over_budget\":{},\"receivers\":{}}}",
@@ -527,7 +541,7 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
                     s.receivers
                 );
                 format!(
-                    "{{\"platform\":\"{}\",\"tier\":\"{}\",\"ram_bytes\":{ram},\"model_bytes\":{},\"cpu_cores\":{},\"cpu_mhz\":{},\"crowd_scale\":{},\"particle_scale\":{},\"draws\":{},\"tris\":{},\"verts\":{},\"culled\":{},\"billboards\":{},\"lod\":{:?},\"rsp_draws\":{},\"rsp_tris\":{},\"cpu_draws\":{},\"off_rsp\":[{}],\"gpu_draws\":{},\"gpu_tris\":{},\"off_gpu\":[{}],\"pc_gpu_draws\":{},\"pc_gpu_tris\":{},\"off_pc_gpu\":[{}],\"wasted\":[{}],\"water\":[{}],\"paths\":[{}],\"web_calls\":{},\"web_pipelines\":{},\"web_switches\":{},\"web_warnings\":[{}],\"outlines\":{outlines},\"shadows\":{shadows},\"stereo\":{stereo},\"n64_cpu_us\":{},\"n64_rsp_us\":{},\"n64_frame_us\":{}}}",
+                    "{{\"platform\":\"{}\",\"tier\":\"{}\",\"ram_bytes\":{ram},\"model_bytes\":{},\"cpu_cores\":{},\"cpu_mhz\":{},\"crowd_scale\":{},\"particle_scale\":{},\"draws\":{},\"tris\":{},\"verts\":{},\"culled\":{},\"billboards\":{},\"lod\":{:?},\"rsp_draws\":{},\"rsp_tris\":{},\"cpu_draws\":{},\"off_rsp\":[{}],\"gpu_draws\":{},\"gpu_tris\":{},\"off_gpu\":[{}],\"pc_gpu_draws\":{},\"pc_gpu_tris\":{},\"off_pc_gpu\":[{}],\"wasted\":[{}],\"water\":[{}],\"paths\":[{}],\"web_calls\":{},\"web_pipelines\":{},\"web_switches\":{},\"web_warnings\":[{}],\"outlines\":{outlines},\"lights\":{lights},\"shadows\":{shadows},\"stereo\":{stereo},\"n64_cpu_us\":{},\"n64_rsp_us\":{},\"n64_frame_us\":{}}}",
                     b.target.key(),
                     b.target.hw_tier().key(),
                     b.model_bytes,
@@ -594,6 +608,12 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
         }
         if let Some(line) = trino_scene::budget::ram_line(b) {
             println!("       {line}");
+        }
+        if let Some(line) = trino_scene::budget::light_line(b) {
+            println!("       {line}");
+            if !b.lights.lit.is_empty() {
+                println!("       lit by: {}", b.lights.lit.join(", "));
+            }
         }
         if let Some(line) = trino_scene::budget::shadow_line(b) {
             println!("       {line}");

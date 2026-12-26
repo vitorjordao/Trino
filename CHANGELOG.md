@@ -31,6 +31,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
   Vertices the game mirrors itself and draws with a plain matrix are not affected: keep reversing
   those everywhere.
+- **Export scenes to code again** (`cargo xtask scene export`): `SceneNode` has a new field, `light`,
+  that code exported before doesn't write, and every module now has `LIGHTS`. `Entity` has the field
+  too: build one with `..Entity::EMPTY`. Scene files (now v10) and prefabs (v8) from before load as
+  they did, and baked scenes without a light are the same bytes.
 - **`trino_render_wgpu`'s `MAX_DYNAMIC_DRAWS` is gone.** The limit is a setting now:
   `Renderer::set_dynamic_mesh_limit`, 256 unless asked
   (`trino_core::dynamic_mesh::DEFAULT_MESHES_PER_FRAME`).
@@ -80,9 +84,21 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `set_light_shadows` (PC and Web): it casts nothing.
 - **A marked lamp's shadow costs an integrated GPU much less** (PC and Web, ADR 0084, GitHub #265): the
   same picture, with half the shader's registers.
-- **A `precompile` asked for while another runs goes behind it** (PC and Web, ADR 0031, GitHub #307).
-  Before, the call stopped the game until the first one was done. `PrecompileMode::Blocking` still
-  returns with everything built.
+- **The occlusion over a linear scene moves by up to 4/255** (PC and Web, `LinearBlend::scene`
+  with a post stack, [ADR 0090](docs/adr/0090-cost-of-a-linear-frame.md) §5): most on dark colors under
+  a strong occlusion. It darkens the light where it lies. Every other frame keeps its bytes.
+- **The opaque draws of a batch go from near to far** (PC and Web, ADR 0090 §6): the picture is the
+  same and less of it is shaded twice. A frame may take a few more draw calls. Of two opaque
+  surfaces at exactly the same depth, which one shows may now change as the camera walks (a flicker):
+  give the one that should show `DrawFlags::DECAL` or `with_order(1)`.
+  `with_order` now counts among opaque draws too: a sky or a sea at a high order is drawn last.
+- **The trace's GPU zones `ao`, `post` and `shadow map` are now their parts** (ADR 0090 §8): `ao raw`,
+  `ao blur`, `ao apply`; `bloom`, `speed blur`, `composite`; `sun map`, `lamp maps`, `shadow apply`. A
+  script that reads the old names has to change.
+- **A `Renderer::precompile` made while another runs waits behind it** (PC and Web, ADR 0031, ADR 0090
+  §4, GitHub #307) instead of finishing it in that frame, and one for the other precision takes the
+  queued passes of the first off. `PrecompileMode::Blocking` still returns with everything built.
+  `precompile_status` covers every request, and its `total` may grow when a waiting one is planned.
 
 ### New
 
@@ -92,7 +108,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   them.
 - **`ShadowSettings::normal_bias`** (PC and Web, the sun's map, ADR 0025 §13, GitHub #308): casters
   pulled in along their normals where the sun grazes them, in texels, for art made under such shadows.
-  0, the default, changes nothing. Also in scenes and the Inspector.
+  0, the default, changes nothing. A sloping floor doesn't shadow itself under a soft edge either. Also in
+  scenes and the Inspector.
 - **Typed tuning tables** ([ADR 0087](docs/adr/0087-tuning-tables.md), GitHub #184): `[tuning.<name>]`
   in the manifest names a RON file that declares its types and its tables. `cargo xtask tuning export`
   writes it as `const` Rust (`build`, `run` and `watch` do it first), and a file edited without it
@@ -118,6 +135,26 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   default is what each falloff did.
 - **`Renderer::set_translucent_shadows`**: the translucent draws after it take the sun's and the
   marked lamps' shadows under the linear light. Off by default; they still cast none by it.
+- **A post stack in half the memory, by choice** (PC and Web, GitHub #300,
+  [ADR 0090](docs/adr/0090-cost-of-a-linear-frame.md)): `PostSettings { precision:
+  ScenePrecision::Bits32, .. }`, or `post: (precision: Bits32)` in a scene, for games whose scene is in
+  linear light, on GPUs short of memory bandwidth. The picture has coarser steps and is about 1/255 darker.
+  A game that warms its pipelines asks with `PrecompileRequest::with_precision`; on the Web it also says
+  so in the new `WebConfig::precompile`, which the page builds from its first frame. 64 bits stay the
+  default, byte for byte. The editor's views draw it too.
+- **`draw_mesh` uploads each vertex once** (PC and Web), with nothing to change; flat shading and
+  decals still take three a triangle.
+- **Lights in scenes** (GitHub #176, [ADR 0088](docs/adr/0088-scene-lights.md)). An entity's
+  `light` is a point or a spot light that follows it, with the shadow of ADR 0084 if it asks for one:
+  GameObject › Light in the editor, `light: Some((kind: Spot(inner: 20.0, outer: 30.0), radius: 8.0))`
+  in the file. A target evaluates 8 of them (the PC and the Web), 4 (the 3DS) or 2 (the N64), so a game
+  keeps a `trino_core::LightPicker` and each frame calls
+  `picker.pick(&LightView::new(&camera, screen), r.caps(), dt, world.light_sources(LIGHTS, u64::MAX))`
+  and `picker.apply(r)`: the same lights from frame to frame, faded when one takes another's place.
+  `apply` replaces the lights the game set itself (the module docs of `trino_core::scene_light` add
+  both), and a cut of the camera calls `picker.clear()`. A game that sets its lights itself and calls no
+  picker changes nothing. `cargo xtask scene budget` names the ones each
+  platform draws.
 - **Golden frames in a game's own tests** (GitHub #202,
   [the recipe](docs/COOKBOOK.md#compare-a-frame-with-a-committed-picture)):
   `trino_runner_pc::golden`, behind the feature `golden` for `[dev-dependencies]`, compares a

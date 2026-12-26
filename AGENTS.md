@@ -916,8 +916,7 @@ since #122.
     caster's triangles get must join `lamp_map::Caster::state` (a cut one's textures are there by
     `SpriteEntry::rev`, which every write of a sprite's pixels raises). The modules of a marked frame are
     `linear::lamps_on`'s; `PrecompileRequest::with_linear(LinearPasses)` builds them at the load,
-    `with_linear_blend(blend)` the linear blend's twins too (#307); a request made while another runs
-    goes behind it.
+    `with_linear_blend(blend)` the linear blend's twins too (#307).
   - **Sky table, cone curve, translucent receivers (ADR 0089, #299):** `SkyTable::bake(&|height|
     color)` once and `light.sky_table = r.push_sky(&table)` every frame mirror any sky by height
     instead of the three colors (eight a frame; the id is that frame's; past them or without a
@@ -947,6 +946,21 @@ since #122.
   - **Scenes:** `environment.linear_blend`, codegen `LINEAR_BLEND`; not in TSCN. Editor: scene
     settings › Linear Light.
   - **Tests:** `crates/{core,platform-pc}/tests/linear_blend.rs`; the browsers probe a read back.
+- **The cost of a linear frame (2026-12-26, ADR 0090, issue #300):** PC native and Web.
+  - `PostSettings::precision` (`ScenePrecision::{Bits64, Bits32}`; scenes: `post: (precision: Bits32)`):
+    `Rg11b10Ufloat` for the scene, its MSAA color, the second color and the bloom chain; 64 bits by
+    default, where the adapter can't, and for a clear with an alpha. `precompile` builds one
+    precision's passes (`with_precision`); the other's are parked (`set_float`).
+  - **No alpha at 32 bits:** a draw that marks the scene's alpha (planar shadows, translucent outlined
+    text) goes through a layer (`renderer/once.rs`). A new one that does joins it.
+  - A `precompile` made while one runs waits behind it (`warm_waiting`), and one that names a precision
+    drops the other's queued passes; `WebConfig::precompile` is the page's own. What `set_float` parks is
+    pipelines only: a pass with targets releases them there.
+  - The occlusion darkens a linear scene in place, up to 4/255 off (`ao::linear_wgsl`); opaque GPU draws go near to
+    far by octave of depth (`gpu_tnl::band`, `with_order` first); a dynamic mesh's vertex goes up once
+    (`shares_vertices`; not for flat shading or decals, which read `MeshVertex::face`).
+  - Tests: `crates/platform-pc/tests/{scene_bits,linear_frame}.rs`; the measurement by zone is
+    `linear_frame_by_zone` (ignored, `--features trino-core/trace`).
 - **Surface layers (2026-12-05, ADR 0047, Bongo-Kart #82):** up to three textures over a
   draw's texture, weighed by a control texture (R, G, B), blended by height, overlay or
   multiply; the base untiled by a second turned sample where the control's A says; the
@@ -1026,6 +1040,26 @@ since #122.
     in the shaders, `caster_cuts` (both maps') and `CasterTris` in `shadow_map.rs`.
   - Tests: `crates/platform-pc/tests/draw_modes.rs`, the self-test's `draw modes` step (the browsers
     too).
+- **Lights in scenes (2026-12-26, ADR 0088, issue #176):** `light: Some((kind: Spot(inner: 20.0,
+  outer: 30.0), color: .., radius: 8.0, shadow: Some(())))` on an entity; scene v10, prefab v8, **TSCN
+  v16 only for a scene with one**.
+  - `SceneNode::light` / `Entity::light` (`u16`, in padding) is 1 + an index in `SceneLights`: the
+    exported `LIGHTS`, or `BakedScene::lights()`.
+  - `LightPicker` (`core/src/scene_light.rs`) chooses a frame's `Caps::max_local_lights`: each frame
+    `pick(&LightView::new(&camera, screen), r.caps(), dt, store.light_sources(LIGHTS, cells))`, then
+    `apply(r)`. A lamp keeps its place by a margin, handovers fade, a despawned one is dark at once,
+    marked ones get the shadow maps. Presentation: never in a hashed state.
+  - A lamp out of the picture (or in an unseen cell) ranks after every one in it. The limit may change
+    from frame to frame (a flash of the game's own takes a place): only the weakest fade. `apply`
+    replaces the game's own lights; the module docs show both lists as one. A cut of the camera is
+    `clear()`.
+  - Walkers: the scene player, `scene shot`, both editor views, the showcase (not on the consoles: a
+    ROM links the picker only when its game calls it).
+  - `FrameBudget::lights` (`scene budget`, the editor's HUD). Editor: GameObject › Light, Inspector ›
+    Light, the reach and cone of the selected one.
+  - Tests: `crates/{core,scene}/tests/scene_lights.rs`, `xtask/tests/scene_lights.rs`
+    (`scenes/lanterns.scene.ron`, twenty lamps), the browsers' `scene_lights` golden, the `scene
+    lights` self-test step (14 KB: in the N64's ROM only with `TRINO_N64_SCENE_LIGHTS=1`).
 - **Textures written at run time (2026-12-25, ADR 0086, issue #222 item 1):** PC native and Web
   (`Caps::{max_runtime_textures, max_runtime_texels}`); the consoles and their profiles refuse.
   - `r.write_texture(SpriteId::from_path("runtime/canvas"), &TextureImage { width, height, rgba },
@@ -1251,7 +1285,8 @@ since #122.
   - **Casters pulled along their normals (2026-12-26, #308, ADR 0025 §13):**
     `ShadowSettings::normal_bias` (texels of the sun's map, 0 by default): where the sun grazes a
     caster its shadow is narrower than itself (`shadow::caster_pull`), and the receiver's own offset
-    is off. Also in scenes and the Inspector. Tests: `crates/platform-pc/tests/caster_bias.rs`.
+    is off: `lit::ShadowLookup::rise` lets a slope gain the depth the filter reaches instead (the
+    core, `linear.wgsl` and `shadow_map.wgsl`: change all three). Also in scenes and the Inspector. Tests: `crates/platform-pc/tests/caster_bias.rs`.
 - **Accessibility (2026-10-19, ADR 0027, GitHub #60, `docs/ACCESSIBILITY.md`):** the
   player's settings and what honors them on every target.
   - **Core (`trino_core::access`, `no_std`):** `AccessSettings` (`cvd`, `text_scale`
@@ -1699,8 +1734,8 @@ since #122.
   - **Zones:** the N64, 3DS and PC renderers' stage sites (begin, draw, sort, submit,
     `rsp queue`, 2D, end, present, encode, queue submit) and the hosts' update/render/audio;
     counters per frame (draws, tris, RSP/GPU draws); the PC's GPU passes from timestamp
-    queries (`renderer/gpu_zones.rs`: scene, shadow map, AO, sun shafts, atmosphere, post,
-    upscale, 2D, VI, CVD).
+    queries (`renderer/gpu_zones.rs::ZONES`: the maps, scene, the AO's three parts, sun shafts,
+    atmosphere, bloom, speed blur, composite, upscale, 2D, VI, CVD).
   - **Tools:** the host crate `trino-trace` (collect, Chrome/Perfetto JSON both ways,
     `SessionStats`, `Diff`); `cargo xtask trace collect|report|diff [--json]`; `test
     n64|3ds|web` write `target/traces/<platform>.json` (+ `.log`); `--trace` on `run pc`
@@ -2267,6 +2302,11 @@ cargo test --workspace
 
 - **A tuning table's `rust` never goes in a crate xtask links** (ADR 0087): castle64, the showcase and
   Solid Eleven's stale constants would stop xtask from compiling, and it is what writes them.
+- **Exported or baked lights are data until the game hands them over** (ADR 0088): `draw_nodes` and
+  `EntityStore::draw` don't. A level lit in the editor and dark in the game lacks `LightPicker::pick`
+  and `apply` between `set_camera` and the draws.
+- **A sphere behind a cone's apex is nearest to the apex, not to the cone's side** (`LightView::sees`):
+  measured from the side alone, a lamp behind the camera counted as in the picture and took a place.
 - **A compressed answer's `Content-Length` is no total for `fetch`** (ADR 0071): it counts the
   compressed bytes, the page reads the decoded ones. `Progress::new` drops it; a page divides by
   the sizes the build wrote (`{{WASM_BYTES}}`, `{{PACK_BYTES}}`).
@@ -2553,6 +2593,10 @@ cargo test --workspace
   *place*: the pointer has often moved on by the time the frame reads the click.
 - **An empty range of a wgpu buffer is a panic** (`slice(..0)`), not an empty draw: a pass that
   gathers vertices guards the vertices, not the list of its casters (a mesh may have no triangle).
+- **An index of 65,535 ends the strip on WebGL2**, triangle lists included, and no other backend shows
+  it (ADR 0090 §7): keep a 16-bit indexed mesh under 65,536 vertices.
+- **wgpu's GL backend lists no `RG11B10UFLOAT_RENDERABLE`** though WebGL2 draws the format (ADR 0090
+  §3): ask the format's own capabilities there, the feature on WebGPU.
 - **A probe on the axis of its scene can't see a flip** (the browsers' lamp shadow): put the light,
   the blocker and the read pixel at three heights, and give each of a table's entries (two lamps)
   its own color.
@@ -3632,5 +3676,9 @@ cargo test --workspace
   out stays in registers across every read, and an integrated GPU then runs half the waves (64 → 124
   registers, 9.8 → 17 ms a frame) while a discrete one shows nothing. Work it out before the loop, and
   count registers (`docs/TESTING.md` › Registers of a shader).
+- **A self-shadow test covers the widest filter and the lowest sun**, not a hard edge at 45°: a slope
+  needs slack for as far as the filter reaches (ADR 0025 §13).
+- **After a merge by hand, an unused function is a lost call**: `warm_wait` kept its first lines and
+  dropped the wait itself, and only the compiler's warning said so.
 - **A biased shadow caster leaves out the faces turned from the light** (ADR 0025 §13): whole, they cast
   the width the lit side lost.

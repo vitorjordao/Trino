@@ -10,8 +10,8 @@ use trino_core::water::Water;
 use trino_core::{
     AmbientOcclusion, Atmosphere, Blend, Camera3, Color, DynVertex, DynamicMesh, LightShadow,
     LinearPasses, LocalLight, Mat34, Material, ModelId, ModelParams, PostSettings,
-    PrecompileRequest, Rect, Renderer, ShadowCast, ShadowPlane, ShadowSettings, ShadowTier,
-    SpriteId, SpriteParams, Transform3, Vec2, Vec3,
+    PrecompileRequest, Rect, Renderer, ScenePrecision, ShadowCast, ShadowPlane, ShadowSettings,
+    ShadowTier, SpriteId, SpriteParams, Transform3, Vec2, Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -72,6 +72,8 @@ struct Kind {
     marked: bool,
     msaa: bool,
     post: bool,
+    /// The post stack's scene in 32 bits.
+    half: bool,
     /// The CPU path draws the models.
     cpu: bool,
     tier: ShadowTier,
@@ -95,7 +97,14 @@ fn frame(r: &mut PcRenderer, k: Kind) -> (Vec<u8>, u32) {
     r.set_msaa(k.msaa);
     r.begin_frame(Color::rgb(40, 60, 90));
     r.set_linear_blend(k.blend.as_ref());
-    r.set_post(k.post.then_some(&PostSettings::FILMIC));
+    let post = PostSettings {
+        precision: match k.half {
+            true => ScenePrecision::Bits32,
+            false => ScenePrecision::Bits64,
+        },
+        ..PostSettings::FILMIC
+    };
+    r.set_post(k.post.then_some(&post));
     r.set_camera(&Camera3 {
         eye: Vec3::new(0.0, 2.6, -4.2),
         target: Vec3::new(0.0, 0.3, 0.0),
@@ -185,6 +194,7 @@ fn kinds(blends: &[Option<LinearBlend>]) -> Vec<Kind> {
                             marked,
                             msaa,
                             post,
+                            half: false,
                             cpu,
                             tier,
                         });
@@ -307,7 +317,9 @@ fn a_second_request_goes_behind_the_first() {
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     let done = r.precompile_status();
-    assert_eq!((done.done, done.total), (both.total, both.total));
+    // (A waiting request counts as one job until its turn plans it.)
+    assert_eq!(done.done, done.total);
+    assert!(done.total >= both.total, "{done:?} after {both:?}");
     for k in kinds(&[Some(LinearBlend::ALL)]) {
         assert_eq!(frame(&mut r, k).1, 0, "{k:?}: pipelines built in the frame");
     }
@@ -342,4 +354,79 @@ fn frames_during_the_queue_draw_the_same() {
         let want = frame(&mut cold, k).0;
         assert!(frame(&mut busy, k).0 == want, "{k:?}: another picture");
     }
+}
+
+/// The blend and a precision in one request, the precision changed while its
+/// passes are in the queue: the frames draw with the last one named, build
+/// nothing and give a cold renderer's picture.
+#[test]
+fn the_blend_follows_a_precision_changed_in_the_queue() {
+    let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let (Some(mut cold), Some(mut r)) = (headless(), headless()) else {
+        return;
+    };
+    let blend = LinearBlend::ALL;
+    let (wide, half) = (ScenePrecision::Bits64, ScenePrecision::Bits32);
+    r.set_precompile_threads(2);
+    // Held as the first request's jobs, then as the second's.
+    for (round, (first, last)) in [(wide, half), (half, wide), (wide, half)]
+        .into_iter()
+        .enumerate()
+    {
+        // (The last frames drew by the CPU path, which asks for no mesh pass.)
+        r.set_hw_tnl(true);
+        let gate = r.hold_precompile();
+        r.precompile(&request(blend).with_precision(first));
+        r.precompile(&request(blend).with_precision(last));
+        gate.release();
+        let s = r.precompile(&request(blend).with_precision(last).blocking());
+        assert!(s.is_done(), "{s:?}");
+        assert_eq!(r.precompile(&request(blend).with_precision(last)).total, 0);
+        if round == 0 {
+            // What the two workers held, and no second turn for it.
+            let left = r.float_passes(first);
+            assert!(left.len() <= 2, "{left:?} for the precision given up");
+        }
+        // (What the request itself built counts in the frame after it.)
+        r.begin_frame(Color::BLACK);
+        r.end_frame();
+        for mut k in kinds(&[Some(blend), None]) {
+            k.half = last == half;
+            let (want, _) = frame(&mut cold, k);
+            let (got, n) = frame(&mut r, k);
+            assert_eq!(n, 0, "{k:?}: pipelines built in the frame");
+            assert!(got == want, "{k:?}: another picture");
+        }
+    }
+}
+
+/// Workers that die with their jobs in hand hold nobody up: the frames build
+/// what they need, and the next request gets its turn.
+#[test]
+fn a_worker_that_panics_holds_nobody_up() {
+    let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let (Some(mut cold), Some(mut r)) = (headless(), headless()) else {
+        return;
+    };
+    r.set_precompile_threads(4);
+    let gate = r.hold_precompile();
+    r.precompile(&request(LinearBlend::ALL));
+    r.precompile(&PrecompileRequest::CURRENT.with_linear_blend(FLAT));
+    let t0 = std::time::Instant::now();
+    while r.precompile_in_flight() < 4 {
+        assert!(t0.elapsed().as_secs() < 30, "the workers never came");
+        std::thread::yield_now();
+    }
+    // The frame may already be waiting for one of their jobs.
+    let crash = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        gate.crash();
+    });
+    for k in kinds(&[Some(LinearBlend::ALL)]) {
+        assert!(frame(&mut r, k).0 == frame(&mut cold, k).0, "{k:?}");
+    }
+    crash.join().unwrap();
+    let s = r.precompile(&request(LinearBlend::ALL).blocking());
+    assert!(s.is_done(), "{s:?}");
+    assert_eq!(r.precompile(&request(LinearBlend::ALL)).total, 0);
 }

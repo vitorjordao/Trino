@@ -326,6 +326,18 @@ nothing below runs and the frame is the old one byte for byte.
 - **The receiver isn't moved then.** Without a bias, the point that asks the map steps a texel along its
   normal. With one, that step is off, on the composite and on the linear tier: both together would move
   the shadow's foot. The depth bias stays.
+- **A slope is let gain the depth the filter reaches instead** (`lit::ShadowLookup::rise`, the same in
+  `linear.wgsl` and `shadow_map.wgsl`). The compares all ask with the point's own depth, and the farthest
+  reads a texel `(taps − 1)/2 · spacing + 1` texel away, where a sloping floor is that much nearer the
+  sun. The light pass's bias (1.5 texels of slope and one of depth) covers a hard edge and not a soft one:
+  at High, softness 160 and a sun 60° off the normal the filter needs about 6.8 texels of depth and has
+  4.9, and the floor streaked. What is missing is added to the depth a caster must be in front by, per
+  pixel, from the slope's own two components. The contact-hardening search and its wider filter take
+  theirs too. The widths above don't change (the same to a thousandth of a texel, hard and soft), and
+  behind a wall 4 texels thick the shadow still starts at its foot.
+- **Known, without a bias:** High with a softness from about 160 up shadows a floor by itself from 45° on
+  (up to 33/255 at 255, at 512 texels), and so does contact hardening from 60° on. It was so before this
+  section and the default picture is not touched here.
 - **Every caster:** baked, posed (the normal is the posed one), instanced and dynamic meshes, under any
   scale. A mesh without normals keeps its size. A biased caster's triangles are placed on the CPU each
   frame; an unbiased one goes the way it did.
@@ -333,7 +345,8 @@ nothing below runs and the frame is the old one byte for byte.
   the bias. Hard normals (a box's) pull its faces apart at the edges, by less than the bias.
 - **Not for** the marked lamps' maps (ADR 0084), planar shadows and blobs, which ignore it. TSCN doesn't
   carry it, as §12's fields; scenes (`normal_bias`), codegen and the Inspector do.
-- **Tests:** `crates/platform-pc/tests/caster_bias.rs` measures the widths against the law, in texels.
+- **Tests:** `crates/platform-pc/tests/caster_bias.rs` measures the widths against the law, in texels, and holds a
+  lit floor to the picture without shadows at every filter, up to 75°.
 
 ## Consequences
 

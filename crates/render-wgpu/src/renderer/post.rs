@@ -33,11 +33,26 @@ use trino_core::post::{Lut, PostSettings, SpeedBlur};
 
 use super::upscale::SceneTargets;
 use super::{
-    MSAA_SAMPLES, SceneSources, ao, scene_pipelines, shadow, shadow_map, water_bgl, water_pipelines,
+    MSAA_SAMPLES, SceneSources, ao, once, scene_pipelines, shadow, shadow_map, water_bgl,
+    water_pipelines,
 };
 
 /// The scene's color while post runs.
 pub(crate) const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+
+/// The scene's format under `ScenePrecision::Bits32` (ADR 0090): half the
+/// bytes, no alpha (`once.rs` draws what kept something there).
+pub(crate) const PACKED_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg11b10Ufloat;
+
+/// A float scene's format, of either precision.
+pub(crate) fn is_hdr(format: wgpu::TextureFormat) -> bool {
+    format == HDR_FORMAT || format == PACKED_FORMAT
+}
+
+/// Bytes of a pixel of a scene's color format.
+pub(crate) fn texel(format: wgpu::TextureFormat) -> u64 {
+    if format == HDR_FORMAT { 8 } else { 4 }
+}
 
 /// What the post stack shows (`PcRenderer::set_post_view`, `TRINO_POST`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -92,8 +107,8 @@ impl PostView {
     }
 }
 
-/// Every pipeline that writes the scene's color, again for [`HDR_FORMAT`]
-/// at one sample count: the four scene pipelines, the two water ones, the
+/// Every pipeline that writes the scene's color, again for a float
+/// scene (`float`) at one sample count: the four scene pipelines, the two water ones, the
 /// blob/planar shadows, the SSAO and the shadow map's composite. (The GPU
 /// T&L's twin lives in `GpuTnl`, next to its own.)
 pub(super) struct HdrSet {
@@ -102,6 +117,8 @@ pub(super) struct HdrSet {
     pub shadow: shadow::ShadowPipes,
     pub ao: ao::AoPass,
     pub map: shadow_map::MapPass,
+    /// Over [`PACKED_FORMAT`] only.
+    pub layer: Option<once::LayerPipes>,
 }
 
 /// Build an [`HdrSet`] (`ms`: at [`MSAA_SAMPLES`]). `water` is groups 0..2
@@ -112,6 +129,7 @@ pub(super) fn build_hdr_set(
     water: (&[wgpu::BindGroupLayout; 3], &wgpu::BindGroupLayout),
     ms: bool,
     webgl2: bool,
+    float: wgpu::TextureFormat,
 ) -> HdrSet {
     let samples = if ms { MSAA_SAMPLES } else { 1 };
     let [g0, g1, g2] = water.0;
@@ -124,22 +142,23 @@ pub(super) fn build_hdr_set(
         // An equal layout to the multisampled water's (wgpu deduplicates
         // them, so its bind group fits).
         let bgl = water_bgl(device, true, false);
-        water_pipelines(device, &shader, [g0, g1, g2, &bgl], samples, HDR_FORMAT)
+        water_pipelines(device, &shader, [g0, g1, g2, &bgl], samples, float)
     } else {
         water_pipelines(
             device,
             &sources.shader,
             [g0, g1, g2, water.1],
             samples,
-            HDR_FORMAT,
+            float,
         )
     };
     HdrSet {
-        scene: scene_pipelines(device, sources, samples, HDR_FORMAT),
+        scene: scene_pipelines(device, sources, samples, float),
         water,
-        shadow: shadow::ShadowPipes::new(device, sources, samples, HDR_FORMAT),
-        ao: ao::AoPass::new(device, HDR_FORMAT, ms, webgl2 && !ms),
-        map: shadow_map::MapPass::new(device, g1, HDR_FORMAT, ms, webgl2 && !ms),
+        shadow: shadow::ShadowPipes::new(device, sources, samples, float),
+        ao: ao::AoPass::new(device, float, ms, webgl2 && !ms),
+        map: shadow_map::MapPass::new(device, g1, float, ms, webgl2 && !ms),
+        layer: (float == PACKED_FORMAT).then(|| once::LayerPipes::new(device, sources, ms, float)),
     }
 }
 
@@ -338,14 +357,10 @@ fn words_to_bytes(words: &[u32]) -> Vec<u8> {
 }
 
 impl PostPass {
-    /// `hdr`: the chain in [`HDR_FORMAT`] (else 8-bit, for adapters
-    /// without float targets).
-    pub fn new(device: &wgpu::Device, hdr: bool) -> PostPass {
-        let chain_format = if hdr {
-            HDR_FORMAT
-        } else {
-            super::OFFSCREEN_FORMAT
-        };
+    /// `float`: the scene's format, which the chain takes (`None`: 8-bit,
+    /// for adapters without float targets).
+    pub fn new(device: &wgpu::Device, float: Option<wgpu::TextureFormat>) -> PostPass {
+        let chain_format = float.unwrap_or(super::OFFSCREEN_FORMAT);
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("post.wgsl"),
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
@@ -475,6 +490,20 @@ impl PostPass {
         }
     }
 
+    /// Bytes of the bloom's chain and the speed blur's gather.
+    pub fn bytes(&self) -> u64 {
+        let texels = |l: &Level| u64::from(l.size.0) * u64::from(l.size.1);
+        let all: u64 = self.chain.iter().chain(&self.speed).map(texels).sum();
+        all * texel(self.chain_format)
+    }
+
+    /// Let go of the chain and the gather, which the next frame makes again.
+    pub fn release(&mut self) {
+        self.chain.clear();
+        self.chain_base = (0, 0);
+        self.speed = None;
+    }
+
     /// The speed blur's gather target for a `size` picture.
     fn ensure_speed(&mut self, device: &wgpu::Device, size: (u32, u32)) {
         let half = ((size.0 / 2).max(1), (size.1 / 2).max(1));
@@ -585,6 +614,7 @@ impl PostPass {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         frame: &PostFrame<'_>,
+        zone: super::gpu_zones::Mark<'_>,
     ) -> PostWork {
         let s = frame.settings;
         let scene = frame.scene;
@@ -655,6 +685,7 @@ impl PostPass {
             put(0, &comp);
             queue.write_buffer(&self.params, 0, &slots);
             work.upload = slots.len() as u32;
+            zone(encoder, "bloom");
             let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
             let g = self.blur_group(device, &scene.color_view, 1);
             Self::draw(
@@ -701,6 +732,7 @@ impl PostPass {
         // The speed blur's gather: the scene's drawn corner into half the
         // picture.
         if let Some(b) = frame.speed {
+            zone(encoder, "speed blur");
             self.ensure_speed(device, out);
             let words = [
                 f(1.0 / ew),
@@ -736,6 +768,7 @@ impl PostPass {
                 );
             }
         }
+        zone(encoder, "composite");
         let bloom_view = if bloom.is_some() {
             &self.chain[0].view
         } else {

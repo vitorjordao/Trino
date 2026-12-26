@@ -206,6 +206,14 @@ pub fn engine_checks(
     if local_lights(renderer)? {
         platform.log("TRINO_STEP:local lights probed\n");
     }
+    // Left out of the N64's ROM unless asked for (the `scene-lights` feature).
+    #[cfg(any(not(target_os = "none"), feature = "scene-lights"))]
+    {
+        platform.log("TRINO_STEP:scene lights\n");
+        if scene_lights(renderer)? {
+            platform.log("TRINO_STEP:scene lights probed two of six and one gone\n");
+        }
+    }
     platform.log("TRINO_STEP:ambient occlusion\n");
     if ambient_occlusion(renderer)? {
         platform.log("TRINO_STEP:ambient occlusion probed\n");
@@ -658,8 +666,10 @@ pub fn shader_precompile(
         }
     }
     let done = renderer.precompile_status();
-    if done.done != done.total || done.total != start.total {
-        return Err("shader precompile: the plan changed while it ran");
+    // (`total` may move: a request behind the page's own, or the second turn
+    // of this one, counts as one job until it starts.)
+    if done.done != done.total || (done.total == 0) != (start.total == 0) {
+        return Err("shader precompile: it ended with work left");
     }
     if done.total > 0 && done.threads == 0 {
         return Err("shader precompile: work without a worker");
@@ -4785,26 +4795,134 @@ pub fn linear_blend(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
     if !renderer.caps().linear_blend {
         return Ok(DynamicProbe::NoneHere);
     }
-    for post in [false, true] {
+    for post in LINEAR_BLEND_FRAMES {
         linear_blend_frame(renderer, post);
-        if !check_linear_blend(|x, y| renderer.read_pixel(x, y))? {
+        if !check_linear_blend(post, |x, y| renderer.read_pixel(x, y))? {
             return Ok(DynamicProbe::Skipped);
         }
     }
+    planar_once_frame(renderer);
+    let size = (renderer.caps().screen_width, renderer.caps().screen_height);
+    check_planar_once((size.0 as u32, size.1 as u32), |x, y| {
+        renderer.read_pixel(x, y)
+    })?;
     Ok(DynamicProbe::Probed)
 }
 
-/// [`linear_blend_frame`]'s pixels against [`LINEAR_BLEND_PROBES`], within
-/// 1/255; `false` where `read` gives none.
+/// The step's frames: without a post stack, and through one whose scene has
+/// 64 bits a pixel, then 32 (`ScenePrecision`, ADR 0090).
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-pub fn check_linear_blend(
+pub const LINEAR_BLEND_FRAMES: [Option<trino_core::ScenePrecision>; 3] = [
+    None,
+    Some(trino_core::ScenePrecision::Bits64),
+    Some(trino_core::ScenePrecision::Bits32),
+];
+
+/// Two planar shadows, one over the other, in a scene of 32 bits a pixel:
+/// it has no alpha to mark who darkened a pixel, and the overlap is still
+/// as dark as one shadow (ADR 0090).
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn planar_once_frame(renderer: &mut dyn Renderer) {
+    use trino_core::{DynVertex, DynamicMesh, ShadowCast, ShadowPlane, ShadowSettings, ShadowTier};
+    renderer.begin_frame(Color::BLACK);
+    renderer.set_post(Some(&trino_core::PostSettings {
+        precision: trino_core::ScenePrecision::Bits32,
+        ..trino_core::PostSettings::DEFAULT
+    }));
+    renderer.set_camera(&PLANAR_ONCE_CAMERA);
+    renderer.set_light(&trino_core::Light {
+        dir: Vec3::new(0.0, -0.7, -0.7),
+        ..DEFAULT_LIGHT
+    });
+    renderer.set_shadows(Some(&ShadowSettings {
+        tier_max: ShadowTier::Planar,
+        color: Color::rgba(0, 0, 0, 128),
+        ..ShadowSettings::DEFAULT
+    }));
+    renderer.set_shadow_receivers(&[ShadowPlane::ground(0.0)]);
+    let flat = |half: f32| {
+        [(-half, -half), (half, -half), (half, half), (-half, half)].map(|(x, z)| {
+            DynVertex::new(Vec3::new(x, 0.0, z), Vec3::new(0.0, 1.0, 0.0), Color::WHITE)
+        })
+    };
+    let (floor, tile) = (flat(4.0), flat(0.5));
+    let params = |shadow| ModelParams {
+        shadow,
+        ..flat_gray(200, trino_core::Blend::Alpha)
+    };
+    let mut quad = |v: &[DynVertex], at: Vec3, shadow| {
+        let at = Transform3 {
+            position: at,
+            ..Transform3::default()
+        };
+        let mesh = DynamicMesh::new(v, &[0, 1, 2, 0, 2, 3]);
+        let params = ModelParams {
+            double_sided: true,
+            ..params(shadow)
+        };
+        renderer.draw_mesh(&mesh, &at.matrix(), &params);
+    };
+    quad(&floor, Vec3::ZERO, ShadowCast::None);
+    for x in [-0.25, 0.25] {
+        quad(&tile, Vec3::new(x, 0.5, 1.0), ShadowCast::Mesh);
+    }
+    renderer.end_frame();
+}
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const PLANAR_ONCE_CAMERA: Camera3 = Camera3 {
+    eye: Vec3::new(0.0, 3.0, -4.0),
+    target: Vec3::ZERO,
+    ..Camera3::DEFAULT
+};
+
+/// [`planar_once_frame`]'s pixels: the floor by itself, under one shadow and
+/// under both. `false` where `read` gives none.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_planar_once(
+    size: (u32, u32),
     mut read: impl FnMut(u32, u32) -> Option<Color>,
 ) -> Result<bool, &'static str> {
+    let mut seen = [0u8; 3];
+    for (seen, x) in seen.iter_mut().zip([1.5, 0.5, 0.0]) {
+        let screen = Vec2::new(size.0 as f32, size.1 as f32);
+        let at = PLANAR_ONCE_CAMERA.world_to_screen(Vec3::new(x, 0.0, 0.25), screen);
+        let at = at.ok_or("planar shadows: a probe is off the picture")?;
+        let Some(c) = read(at.x as u32, at.y as u32) else {
+            return Ok(false);
+        };
+        *seen = c.g;
+    }
+    let [lit, one, both] = seen;
+    if lit < 190 {
+        return Err("planar shadows: the floor is not lit beside them");
+    }
+    if !(80..=125).contains(&one) {
+        return Err("planar shadows: one shadow doesn't darken the floor by half");
+    }
+    if one.abs_diff(both) > 3 {
+        return Err("planar shadows: the overlap is not as dark as one shadow");
+    }
+    Ok(true)
+}
+
+/// [`linear_blend_frame`]'s pixels against [`LINEAR_BLEND_PROBES`], within
+/// 1/255 (3 for a scene of 32 bits, whose writes are cut to 5 or 6 bits and
+/// an exponent); `false` where `read` gives none.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_linear_blend(
+    post: Option<trino_core::ScenePrecision>,
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    let by = match post {
+        Some(trino_core::ScenePrecision::Bits32) => 3,
+        _ => 1,
+    };
     for (x, y, want, why) in LINEAR_BLEND_PROBES {
         let Some(got) = read(x, y) else {
             return Ok(false);
         };
-        let far = |a: u8, b: u8| a.abs_diff(b) > 1;
+        let far = |a: u8, b: u8| a.abs_diff(b) > by;
         if far(got.r, want.r) || far(got.g, want.g) || far(got.b, want.b) {
             return Err(why);
         }
@@ -4847,7 +4965,7 @@ pub const LINEAR_BLEND_PROBES: [(u32, u32, Color, &str); 4] = [
 /// `post`: through a post stack that changes nothing, whose scene then holds
 /// linear light; the numbers are the same.
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-pub fn linear_blend_frame(renderer: &mut dyn Renderer, post: bool) {
+pub fn linear_blend_frame(renderer: &mut dyn Renderer, post: Option<trino_core::ScenePrecision>) {
     use trino_core::lit::LinearBlend;
     use trino_core::{Blend, DynVertex, DynamicMesh};
     let caps = *renderer.caps();
@@ -4859,7 +4977,11 @@ pub fn linear_blend_frame(renderer: &mut dyn Renderer, post: bool) {
         ..Camera3::DEFAULT
     };
     renderer.begin_frame(Color::rgb(22, 22, 46));
-    renderer.set_post(post.then_some(&trino_core::PostSettings::DEFAULT));
+    let post = post.map(|precision| trino_core::PostSettings {
+        precision,
+        ..trino_core::PostSettings::DEFAULT
+    });
+    renderer.set_post(post.as_ref());
     renderer.set_camera(&camera);
     renderer.set_linear_blend(Some(&LinearBlend::ALL));
     // Screen pixels to the plane 2 m ahead, by the engine's own projection.
@@ -6565,6 +6687,115 @@ pub fn local_lights(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     }
     if after != off {
         return Err("local lights: lights survived begin_frame");
+    }
+    Ok(true)
+}
+
+/// The `scene lights` step's lamps, on entities 0 to 5: a red point light by
+/// the card's left column, a green spot at its right one, and four faint ones
+/// no target has to spare a place for when it takes only two.
+#[cfg(any(not(target_os = "none"), feature = "scene-lights"))]
+static SCENE_LAMPS: [trino_core::SceneLight; 3] = {
+    const fn lamp(light: LocalLight) -> trino_core::SceneLight {
+        trino_core::SceneLight {
+            node: 0,
+            light,
+            shadow: trino_core::LampShadow::NONE,
+        }
+    }
+    let along = Vec3::new(0.0, 0.0, 1.0);
+    let red = LocalLight::point(Vec3::ZERO, Color::rgb(255, 0, 0), 0.6).with_intensity(3.0);
+    let green = LocalLight::spot(Vec3::ZERO, along, 0.52, 0.66, Color::rgb(0, 255, 0), 2.0);
+    let faint = LocalLight::point(Vec3::ZERO, Color::rgb(0, 0, 40), 0.3);
+    [lamp(red), lamp(green), lamp(faint)]
+};
+
+/// Lights of a scene ([`trino_core::scene_light`], ADR 0088): six lamps on
+/// entities, of which every target draws the two that matter, a point and a
+/// spot's cone, each on its column of the card; and the red one's entity
+/// despawned, dark in that very frame. `Ok(false)` where `read_pixel` is
+/// unsupported.
+#[cfg(any(not(target_os = "none"), feature = "scene-lights"))]
+#[inline(never)]
+pub fn scene_lights(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    use trino_core::{Entity, EntityStore, LightPicker, LightView, SceneLights};
+    let caps = *renderer.caps();
+    let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
+    let camera = Camera3 {
+        eye: Vec3::new(0.0, 0.0, -1.5),
+        ..Camera3::DEFAULT
+    };
+    let dim = Light {
+        dir: Vec3::new(0.0, 0.0, -1.0),
+        ambient: 0.35,
+        ..DEFAULT_LIGHT
+    };
+    let mut world: EntityStore<6> = EntityStore::new();
+    let mut red = None;
+    // The faint ones first: the order of the scene decides nothing.
+    for (light, x, z) in [
+        (3, 0.0, -0.2),
+        (3, 0.1, -0.2),
+        (3, -0.1, -0.2),
+        (3, 0.0, -0.3),
+        (1, -0.4, -0.25),
+        (2, 0.4, -0.8),
+    ] {
+        let mut e = Entity {
+            light,
+            ..Entity::EMPTY
+        };
+        e.matrix.m[0][3] = x;
+        e.matrix.m[2][3] = z;
+        let id = world.spawn(e);
+        if light == 1 {
+            red = id;
+        }
+    }
+    let mut picker = LightPicker::new();
+    let view = LightView::new(&camera, screen);
+    let mut seen = [[Color::BLACK; 2]; 2];
+    for (pass, seen) in seen.iter_mut().enumerate() {
+        if pass == 1 {
+            red.map(|id| world.despawn(id));
+        }
+        // Several frames: the 3DS LCD is double-buffered.
+        for _ in 0..3 {
+            let lamps = world.light_sources(SceneLights::List(&SCENE_LAMPS), u64::MAX);
+            picker.pick(&view, &caps, 1.0 / 60.0, lamps);
+            if picker.lights().len() != (caps.max_local_lights as usize).min(world.len()) {
+                return Err("scene lights: not as many as the target takes");
+            }
+            renderer.begin_frame(Color::BLACK);
+            renderer.set_camera(&camera);
+            renderer.set_light(&dim);
+            picker.apply(renderer);
+            renderer.draw_model(
+                SLOTS_CARD,
+                &Transform3::default(),
+                Material::VertexLit,
+                &ModelParams::DEFAULT,
+            );
+            renderer.end_frame();
+        }
+        for (got, x) in seen.iter_mut().zip([-0.4, 0.4]) {
+            let at = camera.world_to_screen(Vec3::new(x, 0.0, 0.0), screen);
+            let Some(c) = at.and_then(|p| renderer.read_pixel(p.x as u32, p.y as u32)) else {
+                return Ok(false);
+            };
+            *got = c;
+        }
+    }
+    let over = |a: u8, b: u8| a as i32 >= b as i32 + 40;
+    let [[left, right], [dark, still]] = seen;
+    if !over(left.r, left.g) {
+        return Err("scene lights: the left column is not red");
+    }
+    if !over(right.g, right.r) || !over(still.g, still.r) {
+        return Err("scene lights: the spot's cone is not on the right column");
+    }
+    if over(dark.r, dark.g) {
+        return Err("scene lights: a despawned lamp still lights");
     }
     Ok(true)
 }

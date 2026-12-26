@@ -114,9 +114,9 @@ pub struct ShadowSettings {
     /// itself, a wall face-on to the light one of its own width. What is
     /// thinner than the pull turns inside out. The engine's other guard
     /// against a surface shadowing itself, looking a texel off the
-    /// receiver's normal, is off then: together they would move the shadow's
-    /// foot. 0 (the default) keeps the casters whole and that guard on. The
-    /// other tiers and the lamps' maps ignore it.
+    /// receiver's normal, is off then: a slope is let gain as much depth as
+    /// the filter reaches along it instead. 0 (the default) keeps the casters
+    /// whole and that guard on. The other tiers and the lamps' maps ignore it.
     pub normal_bias: f32,
 }
 
@@ -747,6 +747,15 @@ pub struct ShadowMapFit {
     pub depth: f32,
     /// The box's half width, world units.
     pub radius: f32,
+}
+
+impl ShadowMapFit {
+    /// What turns a surface's slope into the map depth it gains per unit of
+    /// map UV: times a row of [`matrix`](Self::matrix) along its normal,
+    /// over the normal's share toward the light.
+    pub fn across(&self) -> f32 {
+        2.0 * self.radius * self.radius / self.depth
+    }
 }
 
 /// How far a caster's vertex of unit normal `n` moves on its way into the

@@ -151,9 +151,13 @@ total, so any hitch shows) and `PcRenderer::pipeline_counts`.
     `TRINO_PRECOMPILE=background|blocking|off` chooses.
   - `Blocking` prints `TRINO_PRECOMPILE: N passes in M ms on T threads`.
 - `apps/pc` does the same.
-- The Web host starts it after creating the renderer, at one pass per frame.
+- The Web host starts it after creating the renderer, at one pass per frame:
+  `WebConfig::precompile`, `EVERYTHING` unless the page's crate says another request
+  (or `None`).
 - A game can call `precompile` itself: at a loading screen, or after its options page
-  changes a preset.
+  changes a preset. A request made while another runs waits behind it and empties no queue
+  in the frame that asks; one that names the scene's other precision drops the queued passes
+  of the precision it leaves (ADR 0090 §4).
 
 ## Measurements
 
@@ -224,11 +228,15 @@ JSON the two tests write. The `loading.gif` is a loading screen whose bar is
   draw's twin, lit and not, in each format and sample count the request covers, with `with_linear`'s
   passes the linear tier's and the marked lamps', and the effects drawn over a linear scene (the
   occlusion, the shadow map, the atmosphere). A request without it builds what it built.
-- **A second request goes behind the first.** It used to finish the first one on the caller's thread:
-  a game that asks for its own passes while the host's start-up request runs paid for both at once.
-  Now what neither has built or queued joins the running queue. `PrecompileMode::Blocking` still returns with
-  everything built, the earlier request's passes too.
-- `precompile_status` counts both.
+- **What is built over another pass takes a second turn.** The path's twins over the float scene and the
+  effects' composites over a linear one need the pass they go with. The request is planned again when
+  its first turn ends, and those are the jobs left.
+- **There is one queue**, the renderer's `warm_waiting` (ADR 0090 §4): each request is planned when its
+  turn comes, so nothing is built twice, for the lights, the blend and the precision alike. A job taken
+  off by a change of precision takes the blend's with it. `precompile_status` covers every request; one
+  that waits counts as a single job until it is planned, so `total` may grow: ask `is_done()`.
+- A worker that panics leaves its job to the frame that needs it, and the next request gets its turn.
+  Before, the frame that waited for that job never came back.
 
 ## Tests
 

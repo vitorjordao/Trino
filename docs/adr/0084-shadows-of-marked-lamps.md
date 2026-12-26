@@ -137,22 +137,25 @@ the lights, packed in one register, and the lights only read it. `LampMap::visib
 also leave early where the answer is already known: past the lamp's reach, a surface turned away from
 it, off the face.
 
-With it, the night exterior takes 17.5 ms and the room 12.4–12.8.
+With it, #265's **prototype** of the change took 17.5 ms in the night exterior and 12.4–12.8 in the
+room. Those are not this shader's times: what is here was measured by its registers alone (below), and its
+own milliseconds on that machine are still to come.
 
 Every rung of the linear light, compiled by Mesa 25.2.8's RADV for a Renoir (`shader_stats`): the worst
 registers and waves of its twelve pipelines (both T&L paths; whole, cut out and multiplied; encoded and
-linear blend), and the range of their inverse throughput:
+linear blend), and the range of their inverse throughput ("after" with ADR 0025 §13's slack in the sun's map,
+about 1 % of it, 3 at most):
 
 | Rung | Marked lamps | VGPR / waves / throughput before | After |
 |---|---|---|---|
-| Plain | no | 48 / 5 / 4,082–4,279 | 48 / 5 / 3,905–4,167 |
-| Mirrors | no | 64 / 4 / 4,296–4,504 | 64 / 4 / 4,155–4,363 |
-| Measured | no | 84 / 3 / 5,262–5,458 | 64 / 4 / 4,974–5,179 |
-| Tabled | no | 84 / 3 / 5,347–5,543 | 64 / 4 / 5,060–5,264 |
-| Plain | yes | 84 / 3 / 8,466–8,551 | 48 / 5 / 5,068–5,438 |
-| Mirrors | yes | 120 / 2 / 12,931–13,060 | 64 / 4 / 5,814–5,887 |
-| Measured | yes | 124 / 2 / 13,431–13,560 | 64 / 4 / 6,109–6,314 |
-| Tabled | yes | 124 / 2 / 13,578–13,708 | 64 / 4 / 6,194–6,401 |
+| Plain | no | 48 / 5 / 4,082–4,279 | 48 / 5 / 3,932–4,153 |
+| Mirrors | no | 64 / 4 / 4,296–4,504 | 64 / 4 / 4,181–4,389 |
+| Measured | no | 84 / 3 / 5,262–5,458 | 64 / 4 / 5,000–5,205 |
+| Tabled | no | 84 / 3 / 5,347–5,543 | 64 / 4 / 5,087–5,290 |
+| Plain | yes | 84 / 3 / 8,466–8,551 | 48 / 5 / 5,216–5,465 |
+| Mirrors | yes | 120 / 2 / 12,931–13,060 | 64 / 4 / 5,790–5,863 |
+| Measured | yes | 124 / 2 / 13,431–13,560 | 64 / 4 / 6,136–6,381 |
+| Tabled | yes | 124 / 2 / 13,578–13,708 | 64 / 4 / 6,221–6,468 |
 
 **The lesson: no loop of texture reads inside the loop over the lights.** Work it out before, keep the
 result small. A discrete GPU with room to spare doesn't show the fault: count registers for the small

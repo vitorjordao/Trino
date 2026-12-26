@@ -156,6 +156,31 @@ impl Default for LightList {
     }
 }
 
+/// The local lights that reach a draw of `mesh` at `model`, one bit each: its
+/// bounding sphere (world space) within a light's radius. A mesh without
+/// bounds: all. What the per-pixel tier's renderer marks each draw with, and
+/// what `scene budget` counts.
+pub fn reach_mask(
+    mesh: &crate::render3d::Mesh,
+    model: &crate::math3d::Mat34,
+    lights: &[LocalLight],
+) -> u32 {
+    let Some((c, r)) = mesh.bounds() else {
+        return (1u32 << lights.len()) - 1;
+    };
+    let wc = model.transform_point(c);
+    let rs = r * model.max_stretch();
+    lights.iter().enumerate().fold(0, |m, (i, l)| {
+        let d = l.pos - wc;
+        let reach = l.radius + rs;
+        if d.dot(d) < reach * reach {
+            m | 1 << i
+        } else {
+            m
+        }
+    })
+}
+
 /// `cos` of a spot's half-angles, clamped so the fade never divides by
 /// zero: `(cos_outer, 1 / (cos_inner - cos_outer))`.
 pub fn spot_cone(inner: f32, outer: f32) -> (f32, f32) {

@@ -224,7 +224,7 @@ pub fn to_rust_graded(
     // every frame (the PC and the Web run it; the consoles ignore it).
     let post = match env.core_post() {
         Some(p) => format!(
-            "Some(PostSettings {{\n    exposure: {},\n    tonemap: Tonemap::{:?},\n    bloom: {},\n    grading: {},\n    grading_to: {},\n    grading_mix: {},\n    vignette: {},\n    grain: {},\n}})",
+            "Some(PostSettings {{\n    exposure: {},\n    tonemap: Tonemap::{:?},\n    bloom: {},\n    grading: {},\n    grading_to: {},\n    grading_mix: {},\n    vignette: {},\n    grain: {},\n    precision: trino_core::ScenePrecision::{:?},\n}})",
             f(p.exposure),
             p.tonemap,
             match p.bloom {
@@ -246,7 +246,8 @@ pub fn to_rust_graded(
             },
             f(p.grading_mix),
             f(p.vignette),
-            f(p.grain)
+            f(p.grain),
+            p.precision
         ),
         None => "None".into(),
     };
@@ -298,7 +299,9 @@ pub fn to_rust_graded(
     }
 
     let _ = writeln!(out, "pub static NODES: &[SceneNode] = &[");
-    for item in resolved.items.iter().filter(|i| i.exported()) {
+    let items: Vec<_> = resolved.items.iter().filter(|i| i.exported()).collect();
+    let lights = crate::bake::scene_lights(&items);
+    for (index, item) in items.into_iter().enumerate() {
         let m = &item.matrix.m;
         let rows: Vec<String> = m
             .iter()
@@ -399,7 +402,7 @@ pub fn to_rust_graded(
             .collect();
         let _ = writeln!(
             out,
-            "    SceneNode {{\n        name: \"{}\",\n        tags: Tags::List(&[{}]),\n        matrix: Mat34 {{\n            m: [{}],\n        }},\n        model: {},\n        params: ModelParams {{\n            tint: {},\n            emissive: {},\n            shading: Shading::{},\n            double_sided: {},\n            anim: None,\n            texture: {},\n            palette: {},\n            gloss: {},\n            filter: TexFilter::{:?},\n            detail: {},\n            water: {},\n            shadow: {},\n            blend: Blend::{:?},\n            layers: LayersId::NONE,\n            submesh: 0,\n            emissive_strength: EmissiveStrength({}),\n            metal: {},\n            flags: DrawFlags({}),\n            uv_scroll: UvScroll([{}, {}]),\n        }},\n        anim: {},\n        collider: {},\n        lod: {},\n        sound: {},\n        cell: {},\n        vis: {},\n        glow: {},\n        character: {},\n        access: {},\n        surfaces: {},\n    }},",
+            "    SceneNode {{\n        name: \"{}\",\n        tags: Tags::List(&[{}]),\n        matrix: Mat34 {{\n            m: [{}],\n        }},\n        model: {},\n        params: ModelParams {{\n            tint: {},\n            emissive: {},\n            shading: Shading::{},\n            double_sided: {},\n            anim: None,\n            texture: {},\n            palette: {},\n            gloss: {},\n            filter: TexFilter::{:?},\n            detail: {},\n            water: {},\n            shadow: {},\n            blend: Blend::{:?},\n            layers: LayersId::NONE,\n            submesh: 0,\n            emissive_strength: EmissiveStrength({}),\n            metal: {},\n            flags: DrawFlags({}),\n            uv_scroll: UvScroll([{}, {}]),\n        }},\n        anim: {},\n        collider: {},\n        lod: {},\n        sound: {},\n        cell: {},\n        vis: {},\n        glow: {},\n        character: {},\n        access: {},\n        surfaces: {},\n        light: {},\n    }},",
             esc(&item.name),
             tags.join(", "),
             rows.join(", "),
@@ -496,7 +499,12 @@ pub fn to_rust_graded(
                 None => "None".into(),
             },
             node_access(item, &v3),
-            node_surfaces(item)
+            node_surfaces(item),
+            // 1 + its index in `LIGHTS`.
+            lights
+                .iter()
+                .position(|l| l.node as usize == index)
+                .map_or(0, |i| i + 1)
         );
     }
     let _ = writeln!(out, "];");
@@ -529,7 +537,46 @@ pub fn to_rust_graded(
             );
         }
     }
+    lights_table(&mut out, &lights);
     (out, warnings)
+}
+
+/// The lights the nodes carry (issue #176, ADR 0088). Every module has
+/// `LIGHTS`, empty for a scene without any.
+fn lights_table(out: &mut String, lights: &[trino_core::SceneLight]) {
+    let _ = writeln!(
+        out,
+        "\n// The nodes' lights: offer them to a `LightPicker` every frame.\n\
+         pub static LIGHTS: trino_core::SceneLights = trino_core::SceneLights::List(&["
+    );
+    for l in lights {
+        let (li, s) = (&l.light, &l.shadow);
+        let kind = match li.kind {
+            trino_core::LightKind::Point => "Point".to_string(),
+            trino_core::LightKind::Spot { inner, outer, .. } => format!(
+                "Spot {{ dir: trino_core::Vec3::new(0.0, 0.0, 1.0), inner: {}, outer: {} }}",
+                f(inner),
+                f(outer)
+            ),
+        };
+        let c = li.color;
+        let _ = writeln!(
+            out,
+            "    trino_core::SceneLight {{\n        node: {},\n        light: trino_core::LocalLight {{\n            kind: trino_core::LightKind::{kind},\n            pos: trino_core::Vec3::ZERO,\n            color: trino_core::Color::rgba({}, {}, {}, {}),\n            intensity: {},\n            radius: {},\n        }},\n        shadow: trino_core::LampShadow {{ strength: {}, bias: {}, softness: {}, near: {} }},\n    }},",
+            l.node,
+            c.r,
+            c.g,
+            c.b,
+            c.a,
+            f(li.intensity),
+            f(li.radius),
+            f(s.strength),
+            f(s.bias),
+            s.softness,
+            f(s.near)
+        );
+    }
+    let _ = writeln!(out, "]);");
 }
 
 /// The props table: a comment per node, then the section as bytes.

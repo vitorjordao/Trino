@@ -744,7 +744,10 @@ impl ModelParams {
     /// draws, -8 to 7 (clamped): the lower is drawn first, under the others,
     /// and distance decides only between equal orders
     /// ([`DrawFlags::with_order`](crate::DrawFlags::with_order), issue #222,
-    /// ADR 0082). It moves no opaque draw and no water.
+    /// ADR 0082). It moves no water. Among opaque draws it changes the cost
+    /// and not the picture: they go from near to far, and one at a higher
+    /// order after the others, as a sky that is mostly hidden should
+    /// (ADR 0090 §6).
     ///
     /// **One batch only.** These end it, and what comes after is over it
     /// whatever its order: any 2D draw ([`Renderer::fill_rect`], a sprite,

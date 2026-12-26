@@ -2,9 +2,9 @@
 //! names the others ([`crate::pack::Kind::Group`]); each of those is a
 //! bundle beside the pack ([`crate::pack::bundle_url`]).
 //!
-//! `Platform::load_group` starts the bundle's download (once: the page
-//! keeps the downloaded bytes, so a level loaded again needs no network;
-//! after a failure the next load asks again, [`crate::bundles`]); [`pump`],
+//! `Platform::load_group` starts the bundle's download (a level loaded again
+//! takes it from the browser's HTTP cache: the page keeps no bundle past the
+//! load, [`crate::bundles`]); [`pump`],
 //! once per frame before the game's update, decodes its entries (LZ4,
 //! `trino_core::bundle`) and uploads them for `Caps::load_budget_us`, the
 //! progress counting the bundle's bytes. An asset two groups hold
@@ -62,12 +62,19 @@ impl Groups {
 
     /// `Platform::load_group`: fetches the bundle when it must.
     pub(crate) fn load(&mut self, g: GroupId) -> LoadState {
-        self.bundles.load(g, |r| {
-            wasm_bindgen_futures::spawn_local(async move {
-                let answer = crate::runtime::fetch_with(&r.url, r.fresh).await;
-                *r.slot.borrow_mut() = Some(answer);
-            });
-        })
+        self.bundles.load(g, send)
+    }
+
+    /// The GPU refused something since `g` went up, maybe an asset of it.
+    pub(crate) fn reload(&mut self, g: GroupId) {
+        self.bundles.reload(g, send);
+    }
+
+    /// The GPU had room for the first `n` groups that were not confirmed.
+    pub(crate) fn confirm(&mut self, n: usize) {
+        for g in self.fresh.drain(..n) {
+            self.bundles.confirmed(g);
+        }
     }
 
     /// What `Platform::memory` reports: the heap (when counted), the
@@ -88,6 +95,14 @@ impl Groups {
             self.meter.sample(h.used() as u32);
         }
     }
+}
+
+/// Fetch a bundle.
+fn send(r: crate::bundles::Request) {
+    wasm_bindgen_futures::spawn_local(async move {
+        let answer = crate::runtime::fetch_with(&r.url, r.cache).await;
+        *r.slot.borrow_mut() = Some(answer);
+    });
 }
 
 /// The renderer's assets of `bundle`, `g`'s, uploaded again: the renderer is

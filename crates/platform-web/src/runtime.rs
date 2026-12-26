@@ -18,6 +18,7 @@ use wasm_bindgen::prelude::*;
 use web_sys::{HtmlCanvasElement, WebGl2RenderingContext};
 
 use crate::assets::{LoadReport, TextureTarget};
+use crate::bundles::Cache;
 use crate::memory::{Cause, DRAIN_FRAMES, Gate, Guard, Ladder, MAX_LOSSES, scaled};
 use crate::{WebAudio, WebInput, WebPlatform};
 
@@ -80,6 +81,11 @@ pub struct WebConfig {
     /// a view full of new meshes takes a longer frame
     /// ([`trino_core::preload_model`] is the other way out).
     pub mesh_upload_budget: Option<u32>,
+    /// Keep the bytes of every asset group's bundle: a level loaded again
+    /// needs no request, for a page that must go on without a network. Off by
+    /// default: they go once the group is up, and come again from the
+    /// browser's cache or the server.
+    pub keep_bundles: bool,
 }
 
 impl WebConfig {
@@ -123,6 +129,7 @@ impl WebConfig {
             keep_input: !deterministic,
             max_dt: trino_core::frame_time::MAX_DT,
             mesh_upload_budget: query.get("mesh_budget").and_then(|v| v.parse().ok()),
+            keep_bundles: false,
         }
     }
 }
@@ -383,7 +390,8 @@ impl WebHost {
             .flatten();
 
         let input = WebInput::attach(&canvas);
-        let platform = WebPlatform::new(&config.profile.caps(), &config.save_name);
+        let mut platform = WebPlatform::new(&config.profile.caps(), &config.save_name);
+        platform.groups.bundles.set_keep(config.keep_bundles);
         let texture_target = TextureTarget::of(&renderer);
         crate::js::trino_info("texture_target", texture_target.name());
         let audio_key = format!("trino-audio:{}", config.save_name);
@@ -570,6 +578,11 @@ impl WebHost {
         }
     }
 
+    /// [`WebConfig::keep_bundles`], from now on; `false` lets go of those kept.
+    pub fn keep_bundles(&mut self, keep: bool) {
+        self.platform.groups.bundles.set_keep(keep);
+    }
+
     /// The renderer's textures, and its meshes, as numbers that change.
     fn allocated(&self) -> (u64, u64) {
         (
@@ -609,7 +622,7 @@ impl WebHost {
     fn answer(&mut self, refused: bool, groups: usize) {
         if !refused {
             self.renderer.memory_is_fine();
-            self.platform.groups.fresh.drain(..groups);
+            self.platform.groups.confirm(groups);
             return;
         }
         if self.guard != Guard::Fine {
@@ -622,8 +635,8 @@ impl WebHost {
         // Which of them the GPU refused it doesn't say: all of them again.
         let g = &mut self.platform.groups;
         let loading = g.bundles.table.current_load();
-        for id in g.fresh.drain(..).chain(loading) {
-            g.bundles.reload(id);
+        for id in std::mem::take(&mut g.fresh).into_iter().chain(loading) {
+            g.reload(id);
         }
     }
 
@@ -1271,17 +1284,18 @@ async fn restore(host: Rc<RefCell<WebHost>>) -> Result<(), String> {
         h.release = false;
         h.retarget = true;
         // (The game's next `sync_size` answers with the size it has.)
-        let bundles = &mut h.platform.groups.bundles;
+        let groups = &mut h.platform.groups;
+        // Half of it went up on the old one.
+        if let Some(g) = groups.bundles.table.current_load() {
+            groups.reload(g);
+        }
+        let bundles = &groups.bundles;
         let resident: Vec<_> = bundles
             .table
             .iter()
             .filter(|(g, s)| *s == trino_core::LoadState::Ready && *g != trino_core::GroupId::BOOT)
             .filter_map(|(g, _)| Some((g, bundles.url(g)?)))
             .collect();
-        // Half of it went up on the old one.
-        if let Some(g) = bundles.table.current_load() {
-            bundles.reload(g);
-        }
         (
             h.texture_target,
             trino_core::Platform::hw_tier(&h.platform),
@@ -1289,11 +1303,11 @@ async fn restore(host: Rc<RefCell<WebHost>>) -> Result<(), String> {
         )
     };
     for url in &packs {
-        let bytes = fetch(url).await?;
+        let bytes = fetch_with(url, Cache::Kept).await?;
         crate::assets::put_back(&bytes, &mut host.borrow_mut().renderer, target)?;
     }
     for (g, url) in groups {
-        let bytes = fetch(&url).await?;
+        let bytes = fetch_with(&url, Cache::Kept).await?;
         crate::groups::put_back(&mut host.borrow_mut().renderer, g, bytes, tier, target)?;
     }
     let mut h = host.borrow_mut();
@@ -1309,7 +1323,7 @@ async fn restore(host: Rc<RefCell<WebHost>>) -> Result<(), String> {
 
 /// Fetch `url`'s bytes.
 pub async fn fetch(url: &str) -> Result<Vec<u8>, String> {
-    fetch_with(url, false).await
+    fetch_with(url, Cache::Default).await
 }
 
 /// Tell the page how the load goes (`trino_loading` in `glue.js`).
@@ -1337,13 +1351,36 @@ fn failed(error: &str, cause: Option<Cause>) {
 
 /// [`fetch`], telling the page about each chunk (issue #201).
 async fn fetch_pack(url: &str) -> Result<Vec<u8>, String> {
-    let resp = respond(url, false).await?;
+    let mut at = None;
+    let bytes = read(url, Cache::Default, |p| {
+        loading("download", Some(p));
+        at = Some(p);
+    })
+    .await?;
+    if let Some(mut at) = at {
+        at.finish();
+        loading("download", Some(at));
+    }
+    loading("prepare", None);
+    // Let the page draw its full bar: what comes next holds the thread.
+    next_paint().await;
+    Ok(bytes)
+}
+
+/// `url`'s bytes, straight from the network's chunks into the memory they stay
+/// in: no whole second copy in the page's own heap. `step` hears of each.
+async fn read(
+    url: &str,
+    cache: Cache,
+    mut step: impl FnMut(crate::progress::Progress),
+) -> Result<Vec<u8>, String> {
+    let resp = respond(url, cache).await?;
     let header = |name: &str| resp.headers().get(name).ok().flatten();
     let mut at = crate::progress::Progress::new(
         header("content-length").as_deref(),
         header("content-encoding").as_deref(),
     );
-    loading("download", Some(at));
+    step(at);
     // Room for it all at once; a size nobody would download is not believed.
     let mut bytes = Vec::with_capacity(at.total.unwrap_or(0).min(64 << 20) as usize);
     if let Some(body) = resp.body() {
@@ -1353,10 +1390,10 @@ async fn fetch_pack(url: &str) -> Result<Vec<u8>, String> {
             .map_err(|_| format!("{url}: its body can't be read"))?;
         let read = |e: JsValue| format!("{url}: {e:?}");
         loop {
-            let step = wasm_bindgen_futures::JsFuture::from(reader.read())
+            let part = wasm_bindgen_futures::JsFuture::from(reader.read())
                 .await
                 .map_err(read)?;
-            let get = |key: &str| js_sys::Reflect::get(&step, &key.into()).map_err(read);
+            let get = |key: &str| js_sys::Reflect::get(&part, &key.into()).map_err(read);
             if get("done")?.is_truthy() {
                 break;
             }
@@ -1365,14 +1402,9 @@ async fn fetch_pack(url: &str) -> Result<Vec<u8>, String> {
             bytes.resize(from + chunk.length() as usize, 0);
             chunk.copy_to(&mut bytes[from..]);
             at.add(chunk.length() as u64);
-            loading("download", Some(at));
+            step(at);
         }
     }
-    at.finish();
-    loading("download", Some(at));
-    loading("prepare", None);
-    // Let the page draw its full bar: what comes next holds the thread.
-    next_paint().await;
     Ok(bytes)
 }
 
@@ -1387,23 +1419,20 @@ async fn next_paint() {
     let _ = wasm_bindgen_futures::JsFuture::from(wait).await;
 }
 
-/// [`fetch`]; `fresh` asks the server even when the browser kept an answer
-/// (and keeps the new one).
-pub(crate) async fn fetch_with(url: &str, fresh: bool) -> Result<Vec<u8>, String> {
-    let resp = respond(url, fresh).await?;
-    let buf =
-        wasm_bindgen_futures::JsFuture::from(resp.array_buffer().map_err(|e| format!("{e:?}"))?)
-            .await
-            .map_err(|e| format!("{url}: {e:?}"))?;
-    Ok(js_sys::Uint8Array::new(&buf).to_vec())
+/// [`fetch`], from the browser's HTTP cache, past it (and it keeps the new
+/// answer), or as the browser likes.
+pub(crate) async fn fetch_with(url: &str, cache: Cache) -> Result<Vec<u8>, String> {
+    read(url, cache, |_| {}).await
 }
 
 /// The server's answer to `url`, an error when it isn't a good one.
-async fn respond(url: &str, fresh: bool) -> Result<web_sys::Response, String> {
+async fn respond(url: &str, cache: Cache) -> Result<web_sys::Response, String> {
     let window = web_sys::window().ok_or("no window")?;
     let init = web_sys::RequestInit::new();
-    if fresh {
-        init.set_cache(web_sys::RequestCache::Reload);
+    match cache {
+        Cache::Default => {}
+        Cache::Kept => init.set_cache(web_sys::RequestCache::ForceCache),
+        Cache::Skip => init.set_cache(web_sys::RequestCache::Reload),
     }
     let resp = wasm_bindgen_futures::JsFuture::from(window.fetch_with_str_and_init(url, &init))
         .await

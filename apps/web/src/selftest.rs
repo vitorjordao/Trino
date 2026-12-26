@@ -111,8 +111,19 @@ enum Stage {
     Castle(Box<CastleRun>),
     LoadFootball,
     Football(Box<solid_eleven::SolidElevenGame>, u32),
+    /// The linear blend's and the lamps' pipelines, built ahead (issue #307)
+    /// for each of `LINEAR_BLEND_FRAMES`' scenes: how many were asked for.
+    BlendWarm(usize),
     Golden(Vec<(&'static str, Option<PendingRead>)>),
     Done,
+}
+
+/// The frame just drawn found its pipelines built.
+fn built_ahead(r: &trino_render_wgpu::PcRenderer, name: &str, failed: &mut Option<String>) {
+    let built = r.frame_times().pipelines;
+    if built != 0 {
+        *failed = Some(format!("{name}: {built} pipelines after the precompile"));
+    }
 }
 
 /// castle64's run, frame by frame.
@@ -722,9 +733,36 @@ impl Run {
                         solid_eleven::selftest::hash(g)
                     ));
                     match solid_eleven::selftest::check(g) {
-                        Ok(()) => self.stage = Stage::Golden(Vec::new()),
+                        Ok(()) => self.stage = Stage::BlendWarm(0),
                         Err(e) => self.fail(format!("solid eleven: {e}")),
                     }
+                }
+            }
+            Stage::BlendWarm(asked) => {
+                use trino_core::{
+                    LinearPasses, PrecompileRequest, ScenePrecision, lit::LinearBlend,
+                };
+                // One after the other: a request for a precision takes the
+                // other one's passes off the queue.
+                const SCENES: [ScenePrecision; 2] =
+                    [ScenePrecision::Bits64, ScenePrecision::Bits32];
+                if !host.renderer.precompile_status().is_done() {
+                    // (A pass is built as a frame begins: a loading screen's.)
+                    let r = &mut host.renderer;
+                    trino_core::Renderer::begin_frame(r, trino_core::Color::BLACK);
+                    trino_core::Renderer::end_frame(r);
+                } else if let Some(&precision) = SCENES.get(*asked) {
+                    let request = PrecompileRequest::EVERYTHING
+                        .with_linear(LinearPasses::default().with_lamp_shadows())
+                        .with_linear_blend(LinearBlend::ALL)
+                        .with_precision(precision);
+                    let jobs = host.renderer.precompile(&request).total;
+                    js::log(&format!(
+                        "TRINO_STEP:linear blend precompile {precision:?} jobs={jobs}"
+                    ));
+                    *asked += 1;
+                } else {
+                    self.stage = Stage::Golden(Vec::new());
                 }
             }
             Stage::Golden(reads) => {
@@ -790,6 +828,7 @@ impl Run {
                     let frames = castle64::selftest::LINEAR_BLEND_FRAMES;
                     for (name, post) in LINEAR_BLEND.into_iter().zip(frames) {
                         castle64::selftest::linear_blend_frame(&mut host.renderer, post);
+                        built_ahead(&host.renderer, name, &mut self.failed);
                         reads.push((name, Some(host.renderer.start_read_offscreen())));
                     }
                     castle64::selftest::planar_once_frame(&mut host.renderer);
@@ -817,6 +856,7 @@ impl Run {
                     }
                     for (i, name) in LAMP_SHADOWS.into_iter().enumerate() {
                         castle64::selftest::lamp_shadow_frame(&mut host.renderer, i);
+                        built_ahead(&host.renderer, name, &mut self.failed);
                         reads.push((name, Some(host.renderer.start_read_offscreen())));
                     }
                     castle64::linear_sky::linear_sky_frame(&mut host.renderer);

@@ -73,7 +73,8 @@ struct SunMap {
     row2: vec4<f32>,
     // Offset along the normal (world), depth bias, spacing (uv), distance.
     look: vec4<f32>,
-    // x: compares per side, y: 1 while the frame has a map.
+    // x: compares per side, y: 1 while the frame has a map, z:
+    // `ShadowLookup::across`, w: a texel (uv).
     taps: vec4<f32>,
     // The debug view's shadow color, encoded; w: its opacity (0: no view).
     debug: vec4<f32>,
@@ -90,7 +91,8 @@ struct LampMap {
     pos: vec4<f32>,
     // far / (far - near), a face's half width at 1, strength, bias.
     look: vec4<f32>,
-    // Texels per side, between two compares (texels), compares per side.
+    // Texels per side (0: no such lamp), between two compares (texels),
+    // compares per side, the lamp's reach.
     grid: vec4<f32>,
     // A spot's axis; w: 1 = six faces, along the world's axes.
     axis: vec4<f32>,
@@ -230,9 +232,13 @@ fn sun_visible(world: vec3<f32>, n: vec3<f32>, ndl: f32, z: f32, strength: f32) 
         return 1.0;
     }
     let uv = vec2<f32>(m.x * 0.5 + 0.5, 0.5 - m.y * 0.5);
-    let reference = m.z - sun_map.look.y;
     let side = u32(sun_map.taps.x + 0.5);
     let k = (f32(side) - 1.0) * 0.5;
+    // `ShadowLookup::rise`: as deep as the compares reach along the slope.
+    let slope = abs(vec2<f32>(dot(sun_map.row0.xyz, n), dot(sun_map.row1.xyz, n)));
+    let reach = k * sun_map.look.z + sun_map.taps.w;
+    let gain = reach * (slope.x + slope.y) - 1.5 * sun_map.taps.w * max(slope.x, slope.y);
+    let reference = m.z - sun_map.look.y - sun_map.taps.z * gain / max(ndl, 0.01);
     var lit = 0.0;
     for (var j = 0u; j < side; j = j + 1u) {
         for (var i = 0u; i < side; i = i + 1u) {
@@ -247,10 +253,17 @@ fn sun_visible(world: vec3<f32>, n: vec3<f32>, ndl: f32, z: f32, strength: f32) 
 }
 
 // `LampMap::visibility`: how much of the marked lamp `k` reaches the point.
+// Called at the top of the shading, never in the loop over the lights: what
+// is alive around a loop of compares is kept in registers through all of it
+// (ADR 0084, Measured).
 fn lamp_visible(k: u32, world: vec3<f32>, n: vec3<f32>) -> f32 {
     let m = &lamp_maps.lamps[k];
     let near = (*m).pos.w;
     let d0 = world - (*m).pos.xyz;
+    let far = (*m).grid.w;
+    if dot(d0, d0) >= far * far || dot(n, d0) >= 0.0 {
+        return 1.0;
+    }
     var forward = (*m).axis.xyz;
     var layer = k * 6u;
     if (*m).axis.w > 0.5 {
@@ -267,7 +280,7 @@ fn lamp_visible(k: u32, world: vec3<f32>, n: vec3<f32>) -> f32 {
         }
     }
     let z0 = dot(d0, forward);
-    if dot(n, d0) >= 0.0 || z0 <= near {
+    if z0 <= near {
         return 1.0;
     }
     let side = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(forward.y) < 0.9);
@@ -284,6 +297,10 @@ fn lamp_visible(k: u32, world: vec3<f32>, n: vec3<f32>) -> f32 {
     let z = max(dot(d, forward), near);
     let reference = (1.0 - near / max(z - texel - (*m).look.w, near)) * (*m).look.x;
     let uv = vec2<f32>(0.5, 0.5) + vec2<f32>(dot(d, right), -dot(d, up)) * (0.5 / (z * (*m).look.y));
+    let out = abs(uv - vec2<f32>(0.5, 0.5));
+    if max(out.x, out.y) >= 0.5 {
+        return 1.0;
+    }
     var lit = 0.0;
     for (var j = 0u; j < taps; j = j + 1u) {
         for (var i = 0u; i < taps; i = i + 1u) {
@@ -292,6 +309,20 @@ fn lamp_visible(k: u32, world: vec3<f32>, n: vec3<f32>) -> f32 {
         }
     }
     return 1.0 - (*m).look.z * (1.0 - lit / f32(taps * taps));
+}
+
+// What a surface gives back of a light from `dir`, per unit of its color.
+// `diffuse`: the share its albedo scatters; `own`: of the highlights, the
+// metal's.
+fn lin_given(albedo: vec3<f32>, metal: f32, own: f32, gloss: f32, diffuse: f32, n: vec3<f32>, dir: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
+    var back = albedo * diffuse;
+    if gloss > 0.0 {
+        back += (1.0 + (albedo - 1.0) * metal) * (specular(n, dir, v, gloss) * (1.0 - own));
+    }
+    if MEASURED && own > 0.0 {
+        back += (vec3<f32>(0.04) + (albedo - 0.04) * metal) * (metal_highlight(n, dir, v, gloss) * own);
+    }
+    return back;
 }
 
 // Linear light as the target takes it: fogged at view depth `z` (to white
@@ -309,6 +340,19 @@ fn lin_finish(s: u32, lit: vec3<f32>, z: f32, visible: f32, multiplies: bool) ->
 }
 
 fn linear_color(in: LinOut, multiplies: bool) -> vec4<f32> {
+    // How much of each marked lamp reaches the point, before anything else is
+    // alive, in one register.
+    var lamps_seen = 0xffffffffu;
+    if LAMPS {
+        if (u32(in.glow.w + 0.5) & LIN_RECEIVES) != 0u && dot(in.normal, in.normal) >= 1e-8 {
+            let g = normalize(in.normal);
+            var seen = vec2<f32>(lamp_visible(0u, in.world, g), 1.0);
+            if lamp_maps.lamps[1].grid.x > 0.0 {
+                seen.y = lamp_visible(1u, in.world, g);
+            }
+            lamps_seen = pack2x16unorm(seen);
+        }
+    }
     // Sampled unconditionally: textureSample requires uniform control flow.
     let packed = u32(in.tint.w + 0.5);
     let detail_scale = f32((packed >> 8u) & 31u);
@@ -357,19 +401,17 @@ fn linear_color(in: LinOut, multiplies: bool) -> vec4<f32> {
     }
     let sun = (*l).sun.rgb * visible;
     let keep = 1.0 - metal;
-    var diffuse = lin_ambient(s, n) + sun * ndl * keep;
-    var shine = vec3<f32>(0.0);
-    if gloss > 0.0 && ndl > 0.0 {
-        shine = sun * specular(nh, to_sun, v, gloss);
-    }
-    // The share of the highlights that is the metal's own, and their light.
+    let given = (*l).misc.z * (1.0 - 0.4 * wet);
+    // The share of the highlights that is the metal's own.
     var own = 0.0;
-    var metals = vec3<f32>(0.0);
     if MEASURED {
         own = metal * lin_measured(s).y;
-        if own > 0.0 && ndl > 0.0 {
-            metals = sun * metal_highlight(nh, to_sun, v, gloss);
-        }
+    }
+    // One sum, every light straight into it: a sum each for the diffuse and
+    // the highlights is registers the loop has to keep.
+    var rgb = emissive + albedo * lin_ambient(s, n) * given;
+    if ndl > 0.0 {
+        rgb += sun * lin_given(albedo, metal, own, gloss, ndl * keep * given, nh, to_sun, v);
     }
     let count = u32((*l).eye.w + 0.5);
     for (var i = 0u; i < count; i++) {
@@ -399,27 +441,19 @@ fn linear_color(in: LinOut, multiplies: bool) -> vec4<f32> {
             att *= t * t * select(3.0 - 2.0 * t, 1.0, (*li).cone.z > 0.5);
         }
         let nl = max(dot(n, dir), 0.0);
-        if LAMPS && (*li).cone.y > 0.5 && nl > 0.0 && (bits & LIN_RECEIVES) != 0u {
-            att *= lamp_visible(u32((*li).cone.y - 0.5), in.world, normalize(in.normal));
+        if LAMPS && (*li).cone.y > 0.5 {
+            let seen = unpack2x16unorm(lamps_seen);
+            att *= select(seen.y, seen.x, (*li).cone.y < 1.5);
         }
         let c = cs.rgb * att;
-        diffuse += c * nl * keep;
-        if gloss > 0.0 && nl > 0.0 {
-            shine += c * specular(nh, dir, v, gloss);
-        }
-        if MEASURED && own > 0.0 && nl > 0.0 {
-            metals += c * metal_highlight(nh, dir, v, gloss);
+        if nl > 0.0 {
+            rgb += c * lin_given(albedo, metal, own, gloss, nl * keep * given, nh, dir, v);
         }
     }
-    var highlights = shine * (1.0 + (albedo - 1.0) * metal);
-    if MEASURED {
-        highlights += (metals * (vec3<f32>(0.04) + (albedo - 0.04) * metal) - highlights) * own;
-    }
-    var rgb = albedo * diffuse * ((*l).misc.z * (1.0 - 0.4 * wet)) + highlights + emissive;
     if MIRRORS && (*l).up.w > 0.0 {
         rgb += lin_mirror(s, nh, v, 1.0 - gloss, vec3<f32>(0.04) + (albedo - 0.04) * metal, metal);
         // A metal's share of the ambient stood in for it.
-        rgb -= albedo * lin_ambient(s, n) * (metal * (*l).up.w * (*l).misc.z * (1.0 - 0.4 * wet));
+        rgb -= albedo * lin_ambient(s, n) * (metal * (*l).up.w * given);
     }
     return vec4<f32>(lin_finish(s, rgb, z, visible, multiplies), alpha);
 }

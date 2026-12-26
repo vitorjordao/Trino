@@ -233,3 +233,39 @@ fn a_face_sees_a_caster_by_its_whole_sphere() {
     }
     assert!(far > 500 && behind > 500 && beside > 500);
 }
+
+/// Where the lamp gives nothing the map isn't read: past its reach, on a
+/// face turned away, before its near plane, outside a spot's cone. Just
+/// inside each of those, what blocks still blocks.
+#[test]
+fn the_map_is_read_only_where_the_lamp_reaches() {
+    let axis = v(0.0, 0.0, 1.0);
+    let spot = LocalLight::spot(Vec3::ZERO, axis, 0.3, 0.5, Color::WHITE, 8.0);
+    for l in [LocalLight::point(Vec3::ZERO, Color::WHITE, 8.0), spot] {
+        let map = LampMap::new(&LightShadow::of(&l).checked().unwrap(), 512, 3);
+        let reads = std::cell::Cell::new(0);
+        let blocked = |_: usize, _: i32, _: i32| {
+            reads.set(reads.get() + 1);
+            0.0
+        };
+        let ask = |pos: Vec3, n: Vec3| {
+            reads.set(0);
+            (map.visibility(pos, n, &blocked), reads.get() > 0)
+        };
+        let to = axis * -1.0;
+        assert_eq!(ask(axis * 7.99, to), (0.0, true));
+        assert_eq!(ask(axis * 8.0, to), (1.0, false), "past its reach");
+        // The reach is a sphere's, not the face's depth.
+        let slant = |d: f32| v(0.4f32.sin(), 0.0, 0.4f32.cos()) * d;
+        assert_eq!(ask(slant(7.99), to), (0.0, true));
+        assert_eq!(ask(slant(8.01), to), (1.0, false));
+        assert_eq!(ask(axis * 3.0, axis), (1.0, false), "turned away");
+        assert_eq!(ask(axis * map.near * 0.99, to), (1.0, false), "too near");
+        if map.count == 1 {
+            let at = |a: f32| v(a.sin(), 0.0, a.cos()) * 4.0;
+            assert_eq!(ask(at(0.49), to), (0.0, true));
+            assert_eq!(ask(at(0.53), to), (1.0, false), "out of the cone");
+            assert_eq!(ask(at(3.0), axis), (1.0, false), "behind the spot");
+        }
+    }
+}

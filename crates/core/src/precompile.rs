@@ -55,6 +55,11 @@ pub struct PrecompileRequest {
     /// it ([`with_linear`](Self::with_linear)). `None`: they are built in
     /// the first frame that needs them, as `EVERYTHING` can't know which.
     pub linear: Option<LinearPasses>,
+    /// The pipelines of [`crate::Renderer::set_linear_blend`] too, for a
+    /// game that draws under it ([`with_linear_blend`](Self::with_linear_blend)):
+    /// every draw's twin, with [`linear`](Self::linear) the linear tier's
+    /// as well. `None`: they are built in the first frame that needs them.
+    pub linear_blend: Option<crate::lit::LinearBlend>,
     /// The bits of the post stack's scene its passes are built for: one
     /// format, never both ([`with_precision`](Self::with_precision)).
     pub precision: crate::post::ScenePrecision,
@@ -118,12 +123,14 @@ impl PrecompileRequest {
         mode: PrecompileMode::Background,
         all_settings: true,
         linear: None,
+        linear_blend: None,
         precision: crate::post::ScenePrecision::Bits64,
     };
     pub const CURRENT: PrecompileRequest = PrecompileRequest {
         mode: PrecompileMode::Background,
         all_settings: false,
         linear: None,
+        linear_blend: None,
         precision: crate::post::ScenePrecision::Bits64,
     };
 
@@ -138,6 +145,24 @@ impl PrecompileRequest {
     pub const fn with_linear(self, passes: LinearPasses) -> PrecompileRequest {
         PrecompileRequest {
             linear: Some(passes),
+            ..self
+        }
+    }
+
+    /// The same and what frames under `blend` draw with. A blend that is
+    /// off asks for nothing.
+    ///
+    /// ```
+    /// use trino_core::{PrecompileRequest, LinearPasses, lit::LinearBlend};
+    /// let blend = LinearBlend { scene: true, ui: true, text: false };
+    /// let request = PrecompileRequest::EVERYTHING
+    ///     .with_linear(LinearPasses::default().with_lamp_shadows())
+    ///     .with_linear_blend(blend);
+    /// # assert_eq!(request.linear_blend, Some(blend));
+    /// ```
+    pub const fn with_linear_blend(self, blend: crate::lit::LinearBlend) -> PrecompileRequest {
+        PrecompileRequest {
+            linear_blend: Some(blend),
             ..self
         }
     }
@@ -157,7 +182,8 @@ impl Default for PrecompileRequest {
     }
 }
 
-/// Progress of the last [`Renderer::precompile`](crate::Renderer::precompile).
+/// Progress of [`Renderer::precompile`](crate::Renderer::precompile): of the
+/// last request, and of the ones it was queued behind.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct PrecompileStatus {
     /// Jobs finished (each builds one pass: a few pipelines).

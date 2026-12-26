@@ -353,6 +353,24 @@ export async function memoryCheck(browser, url, { webgl2 = true, ceiling = Infin
   if (t.phase === "failed") bad.push(`a bigger window without room stopped the game: ${t.error}`);
   else if (!v || v.scene * v.canvas >= 1) bad.push(`a refused window kept its size (${(await info(page)).vram})`);
   else if ((await colors(page)) < 8) bad.push("a refused window is an empty canvas");
+  // (WebGPU: an object goes with the page's garbage collector.)
+  else if (webgl2 && g.empty.length) bad.push(`a refused window: still empty: ${g.empty}`);
+
+  // The window changes once more and there is no room for anything: the frame
+  // that is refused its targets runs on, down to the smallest, and the page is
+  // told. It never draws with targets that are gone.
+  await page.evaluate(() => {
+    globalThis.__gpu.limit = 0;
+    globalThis.__gpu.denied = 0;
+  });
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await page
+    .waitForFunction(() => globalThis.__trino.loading.phase === "failed", null, { timeout: 30000 })
+    .catch(() => bad.push("a window without any room: the page was told nothing"));
+  [g, t] = [await gpu(page), await told(page)];
+  out.no_room = { denied: g.denied, phase: t.phase, cause: t.cause };
+  if (t.phase === "failed" && t.cause !== "memory") bad.push(`a window without any room: the page was told "${t.error}" with cause ${t.cause}`);
+  if (log.some((l) => /panicked/.test(l))) bad.push(`a window without room: ${log.find((l) => /panicked/.test(l))}`);
   await page.context().close();
 
   // 3) Little memory from the start: smaller targets, or the message.

@@ -10,7 +10,7 @@ are the same on Linux, Windows and macOS. Setup notes are also in
 |---|---|---|---|---|
 | Output | a native binary (`cargo xtask run pc`), packages per OS (`package pc`) | wasm + a page (`build web --release --out dist/web`) | `target/n64/trino.z64` | `target/3ds/trino.3dsx`, `.cia` (`package 3ds --cia`) |
 | Toolchain | stable Rust | stable Rust + `wasm32-unknown-unknown` | nightly + `-Zbuild-std`, the libdragon Docker image | nightly + `-Zbuild-std`, a local devkitPro |
-| Renderer | `trino-render-wgpu` (Vulkan, Metal, DX12) | `trino-render-wgpu` (WebGPU, else WebGL2) | the RDP, most draws transformed by Trino's RSP overlays | citro3d, static meshes on the PICA200's vertex shader |
+| Renderer | `trino-render-wgpu` (Vulkan, Metal, DX12; OpenGL where there is none) | `trino-render-wgpu` (WebGPU, else WebGL2) | the RDP, most draws transformed by Trino's RSP overlays | citro3d, static meshes on the PICA200's vertex shader |
 | Run it | a window, or the N64/3DS look (`TRINO_SIM`) | `run web` (a local server with COOP/COEP) | ares (`run n64`, or `TRINO_ARES=docker`) | Azahar (`run 3ds`) |
 | Self-test | `cargo xtask test` | `test web` (Chromium, Firefox, WebKit) | `test n64` (steps, goldens, perf gates) | `test 3ds` (steps, goldens) |
 | Hardware tiers | quality presets Low…Ultra | quality presets (phones start Low) | base / Expansion Pak | old / New 3DS |
@@ -481,6 +481,8 @@ What a browser changes:
   depth texture, so the SSAO and the water read the depth through a nearest sampler and
   the water's depth copy is drawn (`renderer/depth_blit.rs`). The picture is the same:
   `tests/golden/web/` holds every browser and the PC to it.
+  A PC without a Vulkan driver runs on that same GL backend and goes the same way: no MSAA
+  there either.
 - **Shadows:** the PC's shadow map ([ADR 0025](adr/0025-shadows-per-tier.md)). On WebGL2
   the composite reads the scene's depth through the same nearest sampler as the SSAO.
 - **No threads:** the parallel CPU T&L runs on one worker (wasm without

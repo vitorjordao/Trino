@@ -940,3 +940,35 @@ fn see_through_panes_at_rest_are_on_the_gpu_and_sent_once() {
         }
     }
 }
+
+/// A blob shadow is made from the mesh's sphere: nothing of it is kept on the
+/// CPU for that, as nothing is without a shadow.
+#[test]
+fn a_blob_shadow_makes_no_copy() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    let (v, i) = sheet(8, 0.0, Color::WHITE);
+    let mesh = DynamicMesh::new(&v, &i);
+    let m = at(0.0, 1.0, 0.0, Vec3::new(2.0, 2.0, 2.0));
+    dress(&mut r, PLAIN);
+    frame(&mut r, PLAIN, |_| ());
+    let bare = r.mesh_copies();
+    for (shadow, copies) in [
+        (ShadowCast::None, false),
+        (ShadowCast::Blob { radius: 0.8 }, false),
+        (ShadowCast::Mesh, true),
+    ] {
+        let p = ModelParams {
+            shadow,
+            ..ModelParams::DEFAULT
+        };
+        let want = frame(&mut r, PLAIN, |r| r.draw_mesh(&mesh, &m, &p));
+        for _ in 0..2 {
+            let got = frame(&mut r, PLAIN, |r| r.draw_mesh(&mesh.kept(1, 1), &m, &p));
+            same(&want, &got, &format!("{shadow:?}"));
+            assert_eq!(r.mesh_copies() > bare, copies, "{shadow:?}");
+        }
+    }
+}

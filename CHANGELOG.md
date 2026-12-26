@@ -93,6 +93,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **`ShadowSettings::normal_bias`** (PC and Web, the sun's map, ADR 0025 §13, GitHub #308): casters
   pulled in along their normals where the sun grazes them, in texels, for art made under such shadows.
   0, the default, changes nothing. Also in scenes and the Inspector.
+- **Typed tuning tables** ([ADR 0087](docs/adr/0087-tuning-tables.md), GitHub #184): `[tuning.<name>]`
+  in the manifest names a RON file that declares its types and its tables. `cargo xtask tuning export`
+  writes it as `const` Rust (`build`, `run` and `watch` do it first), and a file edited without it
+  stops the compiler at its line. `tuning check` names wrong types, unknown and missing fields;
+  `tuning diff <rev>` prints the change as a Markdown table. With `live = true` a running PC game
+  takes a saved file through `trino_core::tuning::Live`; the N64, the 3DS and the Web use the
+  constants.
 - **A stereo stinger without the engine's duck, and the music's width** (PC and Web, ADR 0074 §8,
   GitHub #297). `Audio::play_music_voice(music, &params, looped)` plays a `[music.*]` asset as a voice:
   a volume, the bus, the hold and the rest of the voice calls, and no duck. `play_stinger` is

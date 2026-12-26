@@ -1259,6 +1259,10 @@ pub fn watch(p: &Project, hw: &crate::hwtier::Options) -> ExitCode {
         }
         while rx.try_recv().is_ok() {}
         println!("[n64] change detected, rebuilding ROM...");
+        if let Err(e) = crate::tuning::refresh(&p.root) {
+            eprintln!("[n64] {e}");
+            continue;
+        }
         if build(p, false) == ExitCode::SUCCESS {
             let _ = child.kill();
             let _ = child.wait();

@@ -113,6 +113,13 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   it. A new mode also has to reach every set of pipelines (`SCENE_PIPES`: single and multisampled,
   HDR, the linear twins, the precompile): one frame through each, against the plain one
   (`every_kind_of_target_draws_the_same_modes`).
+- **Judge a fragment shader by its registers, not by the time on the GPU you have** (ADR 0084, #265).
+  A lamp's shadow cost +0.11 ms on a discrete GPU and +7 on an integrated one, whose shader had gone from
+  4 waves to 2. Before calling shader work done, compare `VGPRs` and `Subgroups per SIMD` before and
+  after, in every variant (`docs/TESTING.md` › Registers of a shader).
+- **A new set of pipelines joins the precompile in the same change** (ADR 0031, #307): a `JobKind`, a
+  request field if only some games draw with it, and a test that counts `render_thread` pipelines over
+  frames that draw every kind, across a change of MSAA.
 - **A self-test step for the native profile alone needs its own test on the PC** (ADR 0085).
   `engine_checks` runs on the N64 and 3DS profiles there, where such a step answers `Ok(false)`: one
   that drew its card without a texture passed on the PC, and the browsers found it. Add the step to

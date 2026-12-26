@@ -47,6 +47,7 @@ pub mod props;
 pub mod resolve;
 pub mod services;
 pub mod steam;
+pub mod tuning;
 pub mod ui;
 
 pub use library::{Library, ModelBounds};

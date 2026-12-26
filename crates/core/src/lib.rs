@@ -92,6 +92,7 @@ pub mod tilemap;
 pub mod touch;
 pub mod trace;
 mod trig;
+pub mod tuning;
 pub mod ui;
 pub mod url;
 pub mod version;

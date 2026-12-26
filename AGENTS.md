@@ -591,6 +591,11 @@ since #122.
   the PC's console profiles (counted in `FrameStats::dynamic_rejected`). Tests:
   `crates/core/tests/dynamic_mesh.rs`, `crates/platform-pc/tests/dynamic_mesh.rs`
   (byte for byte the baked model's frame on both paths), the `dynamic mesh` step.
+- **Textures that blend on the GPU path (2026-12-26, ADR 0016 §15):** a draw rejected for `TextureAlpha`
+  alone is recorded on both paths when its triangles never cover one another (`see_through::Shape`), and
+  the batch's flush keeps the GPU's copy where nothing else that blends has a place among its triangles'
+  (`Reach::meets`, `PcRenderer::settle_both`); else the CPU job, the same frame as before. Tests:
+  `crates/platform-pc/tests/see_through.rs`.
 - **Poses from code (2026-12-25, ADR 0078, issue #179 item 2):** `params.anim =
   r.push_joint_pose(model, &joints, bounds)` draws a skinned model in the pose the game gives,
   one model-space matrix per joint (what `pose_joints` returns; the engine applies the inverse
@@ -2619,6 +2624,9 @@ cargo test --workspace
 - **A mesh laid out by `MeshLayout::without_vertices` has none to read** (ADR 0042 §5). A new
   reader of a draw's vertices on the CPU (a shadow, a decal, a pick) must take them from the
   `DynamicMesh` inside `draw_mesh`, or have the blob written there first; it panics otherwise.
+- **What a batch's order decides is known at its flush, not at the draw** (ADR 0016 §15): a new kind of
+  work that blends (a job, a copy, triangles sent straight) must be among the `others` of `settle_both`,
+  or a see-through draw goes to the GPU past it and one covers the other in the wrong order.
 - **A place that builds a mesh to pose attaches both tables** (ADR 0078): `with_poses` +
   `with_pose_cache`, then `self.joint_poses.pose(mesh, model, anim)` (after `with_submesh`), or
   that path draws the bind pose of a model posed from code.

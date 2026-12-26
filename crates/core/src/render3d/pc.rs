@@ -51,9 +51,11 @@ pub enum PcGpuReject {
     // textures and its own settings). A draw shaded per pixel (a local
     // light, gloss, wetness) is no reason: the GPU path has lit pipelines.
     /// A texture with texels below full alpha: they blend, so the draw
-    /// keeps the CPU path's per-triangle painter order (crossed cards of
-    /// foliage blend within one copy; the budget can't see textures and
-    /// doesn't predict it).
+    /// keeps the CPU path's per-triangle painter order where that shows
+    /// (crossed cards of foliage blend within one copy). A flat mesh, or a
+    /// convex one seen from one side, with nothing else that blends among
+    /// its triangles goes to the GPU path (ADR 0016 §15). The budget can't
+    /// see textures and doesn't predict it.
     TextureAlpha,
     /// The GPU path is turned off (`TRINO_PC_TNL=cpu`,
     /// `PcRenderer::set_hw_tnl(false)`): a draw it would have taken.

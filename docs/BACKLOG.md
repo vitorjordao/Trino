@@ -354,6 +354,12 @@ shipping a 3D game first**, then by cost:
 | The cull follows the pose (`Mesh::joint_reach`, `posed_sphere`, or the caller's box) | `crates/core/tests/wide_skeleton.rs`, `the_cull_follows_the_pose` |
 | 20 characters of 3 000 vertices: CPU skin + `draw_mesh` against the joints | ADR 0078 › Cost (`skinned_crowd_cost`) |
 
+## Done — textures that blend on the GPU path, where no order shows (2026-12-26, branch `perf/alpha-on-the-gpu`, ADR 0016 §15)
+
+| What | Where it is checked |
+|---|---|
+| Flat meshes, one-sided convex ones and additive draws with a half transparent texture leave the CPU T&L when nothing else translucent stands among their triangles | `crates/platform-pc/tests/see_through.rs`, the unit tests of `renderer/see_through.rs` |
+
 ## Done — dynamic meshes written straight to the GPU's upload memory (2026-12-25, branch `perf/direct-dynamic-mesh`, ADR 0042 §5)
 
 | What | Where it is checked |
@@ -578,7 +584,7 @@ needs a platform variant with its own colors there.
 | An additive copy sorts by depth with translucent copies and blended CPU triangles | `a_spark_keeps_its_place_among_translucent_draws` |
 | The CPU cost no longer grows with the mesh | `an_additive_draws_cpu_work_does_not_grow_with_its_vertices`; `pc_tnl_bench::additive_passes`, numbers in the ADR |
 
-Not done: additive draws whose texture has blending texels stay on the CPU path (`TextureAlpha`).
+Additive draws whose texture has blending texels moved to the GPU path later (ADR 0016 §15).
 
 ---
 

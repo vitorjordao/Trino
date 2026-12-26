@@ -50,6 +50,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **A draw whose texture blends goes to the GPU T&L where no order shows** (PC and Web,
+  [ADR 0016 §15](docs/adr/0016-pc-hardware-tnl.md)): a flat mesh, or a convex one drawn from one side,
+  that nothing else translucent stands among. The order is the one it was; a channel may differ by the
+  GPU path's rounding. What stays on the CPU path is still counted as `TextureAlpha`.
 - **The editor's save keeps a file's comments and layout** (ADR 0092 §5): it changes only
   what was edited, and an entity that moves in the list takes its comments along. A file of an older
   version changes its number in place. Comments a save can't keep are listed in the Console.

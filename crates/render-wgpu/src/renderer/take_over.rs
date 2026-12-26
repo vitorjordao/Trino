@@ -129,6 +129,7 @@ impl PcRenderer {
             mesh_rev: _,
             sprite_rev: _,
             sampling_rev: _,
+            shapes: _,
             lamp_own: _,
             // The frame's.
             tri2d_verts: _,
@@ -139,6 +140,8 @@ impl PcRenderer {
             layer_phases: _,
             dyn_used: _,
             dyn_calls: _,
+            both: _,
+            dyn_shape: _,
             dyn_dropped: _,
             commands: _,
             frame_stats: _,

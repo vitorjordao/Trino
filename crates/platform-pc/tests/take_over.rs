@@ -243,8 +243,9 @@ fn the_hosts_and_the_players_settings_come_along() {
     old.set_shadow_view(ShadowView::Off);
     old.set_mipmaps(false);
     old.set_hw_tnl(false);
-    old.set_tnl_threads(3);
-    old.set_precompile_threads(2);
+    // (The defaults follow the machine's cores.)
+    old.set_tnl_threads(if new.tnl_threads() == 2 { 3 } else { 2 });
+    old.set_precompile_threads(if new.precompile_threads() == 2 { 3 } else { 2 });
     old.set_safe_area(Some(insets));
     old.set_stereo_slider(0.25);
     old.set_vi_dedither(false);

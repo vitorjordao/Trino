@@ -156,8 +156,8 @@ WGSL from the original's (each fragment entry point becomes a function, called b
 that decodes), so a change to the shading can't reach one and miss the other. The
 linear-light tier's are kept twice, with its reflection's code and without
 ([ADR 0069](0069-linear-environment-reflection.md)), as its own pipelines are. Pipelines are built
-when a frame first needs them and are not in `Renderer::precompile`'s list, like the linear-light
-tier's: draw one frame under it while the game loads.
+when a frame first needs them, or while the game loads: `PrecompileRequest::with_linear_blend` puts them in
+the list ([ADR 0031](0031-shader-precompilation-and-thread-budget.md)).
 
 ### 8. Scene files say it, TSCN does not
 

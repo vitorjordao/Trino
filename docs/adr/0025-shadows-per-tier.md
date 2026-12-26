@@ -335,6 +335,12 @@ nothing below runs and the frame is the old one byte for byte.
   pixel, from the slope's own two components. The contact-hardening search and its wider filter take
   theirs too. The widths above don't change (the same to a thousandth of a texel, hard and soft), and
   behind a wall 4 texels thick the shadow still starts at its foot.
+- **Known, with a bias and a wide filter under a low sun:** the depth let gain is the farthest compare's, for
+  every compare, so a caster's shadow starts that much behind its foot. Read from the formula, not
+  measured: some 17 texels of depth at High, softness 160 and a sun 75° off the normal across the map.
+  With `soft_growth` g the filter widens with the distance, and past `0.5 · g · (|tan x| + |tan y|) = 1`
+  (the sun's slope along the map's two axes; g 0.5 at 75° across it) the shadow is lost until the filter
+  reaches its widest. A slack per compare would end both.
 - **Known, without a bias:** High with a softness from about 160 up shadows a floor by itself from 45° on
   (up to 33/255 at 255, at 512 texels), and so does contact hardening from 60° on. It was so before this
   section and the default picture is not touched here.

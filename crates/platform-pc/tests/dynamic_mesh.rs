@@ -365,7 +365,7 @@ fn a_dynamic_mesh_draws_the_pixels_of_the_baked_model() {
         let (differ, worst) = (off.clone().filter(|d| *d > 0).count(), off.max().unwrap());
         // (Metal: a dynamic mesh sends each vertex once, by indices, the
         // baked one each corner, and CI's Mac rounded 89 bytes apart.)
-        let metal = r.adapter_info().contains("Metal");
+        let metal = r.adapter_info().contains("(Metal)");
         println!("{name}: {differ} bytes differ, by up to {worst}/255");
         assert!(
             worst <= u8::from(metal && gpu_path),

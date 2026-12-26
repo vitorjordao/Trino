@@ -459,14 +459,15 @@ fn a_bias_asked_for_late_leaves_the_mesh_whole() {
 
 /// What casts too must not shadow itself: with the receiver's own offset off,
 /// a floor under a sun up to 75° off its normal, square to the map or across
-/// it, under every filter. (Without a bias the last steps of softness do, as
-/// they did before there was one: printed, not asserted.)
+/// it, under every filter. Without a bias a hard edge is as clean up to 45°;
+/// the last steps of softness are not, as they weren't before there was one:
+/// printed, not asserted.
 #[test]
 fn a_lit_face_does_not_shadow_itself() {
     use trino_core::quality::{QualitySettings, ShadowSetting};
     let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
     let Some(mut r) = headless() else { return };
-    let mut wrong = Vec::new();
+    let (mut wrong, mut held) = (Vec::new(), 0);
     for quality in [
         ShadowSetting::Low,
         ShadowSetting::Medium,
@@ -510,6 +511,8 @@ fn a_lit_face_does_not_shadow_itself() {
                             let got = shot(ShadowCast::Mesh);
                             let off = clean.iter().zip(&got).map(|(a, b)| a.abs_diff(*b)).max();
                             if off > Some(1) {
+                                let plain = softness == 0 && growth == 0.0 && tilt <= 45.0;
+                                held += usize::from(bias > 0.0 || plain);
                                 wrong.push(format!(
                                     "{quality:?}, linear {linear}, growth {growth}, softness \
                                      {softness}, bias {bias}, {tilt} deg turned {turn}: {off:?}"
@@ -521,13 +524,12 @@ fn a_lit_face_does_not_shadow_itself() {
             }
         }
     }
-    let biased = wrong.iter().filter(|w| !w.contains("bias 0,")).count();
     println!(
-        "{} wrong, {biased} with a bias:\n{}",
+        "{} wrong, {held} of them held:\n{}",
         wrong.len(),
         wrong.join("\n")
     );
-    assert_eq!(biased, 0);
+    assert_eq!(held, 0);
 }
 
 /// How far past a thin wall its shadow starts, in texels: the depth the slope

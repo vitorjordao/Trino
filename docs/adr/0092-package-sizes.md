@@ -35,6 +35,11 @@ Which browsers it is: the engine takes BC on WebGL2 only with all four of `s3tc`
 `bptc`, then ETC2, then ASTC. A GPU or driver without one of the four and without the others takes the
 RGBA8 way.
 
+**A lost WebGL2 context brings them back** (ADR 0091): the page reads the pack and each resident group's
+bundle again, asks the new context what it samples, and transcodes every KTX2 file for that. Nothing on
+the page keeps the texels in between. The suite takes the context away with a group up, with and without
+compressed formats, and compares what every texture is given before and after (`textureLossCheck`).
+
 `package web` refuses a bundle with a `Sprite` and a `SpriteKtx2` of one texture.
 
 **A loader's trap.** Previews and blocks are entries that belong to the asset before them, and a KTX2 file

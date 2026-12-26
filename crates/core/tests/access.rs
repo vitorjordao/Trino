@@ -1118,6 +1118,16 @@ impl Audio for Controls {
     fn music_pan(&self) -> f32 {
         0.25
     }
+    fn play_music_voice(&mut self, _: MusicId, p: &SoundParams, _: bool) -> Option<VoiceId> {
+        self.calls.push("play_music_voice");
+        (p.volume > 0.0).then_some(VoiceId(9))
+    }
+    fn set_music_width(&mut self, _: f32) {
+        self.calls.push("set_music_width");
+    }
+    fn music_width(&self) -> f32 {
+        0.75
+    }
     fn pause_bus(&mut self, _: Bus) {
         self.calls.push("pause_bus");
     }
@@ -1167,6 +1177,10 @@ fn the_caption_wrapper_forwards_the_controls() {
     assert_eq!(a.music_layer(1), Some(0.5));
     a.set_music_pan(0.5);
     assert_eq!(a.music_pan(), 0.25);
+    let voice = a.play_music_voice(m, &SoundParams::DEFAULT, false);
+    assert_eq!(voice, Some(VoiceId(9)));
+    a.set_music_width(0.5);
+    assert_eq!(a.music_width(), 0.75);
     a.pause_bus(Bus::Sfx);
     a.resume_bus(Bus::Sfx);
     assert!(a.bus_paused(Bus::Sfx));
@@ -1186,6 +1200,8 @@ fn the_caption_wrapper_forwards_the_controls() {
         "crossfade_music_layers",
         "set_music_layer",
         "set_music_pan",
+        "play_music_voice",
+        "set_music_width",
         "pause_bus",
         "resume_bus",
         "set_bus_filter",
@@ -1203,7 +1219,7 @@ fn only_what_starts_is_captioned() {
     let whistle = SoundId::from_path("sounds/whistle");
     let m = MusicId(whistle.0);
     type Start = fn(&mut dyn Audio, SoundId, MusicId);
-    let starts: [(Start, bool); 7] = [
+    let starts: [(Start, bool); 9] = [
         (|a, _, m| a.crossfade_music(m, true, 100, false), true),
         (|a, _, m| a.play_music_layers(&[m], true), true),
         (|a, _, m| a.crossfade_music_layers(&[m], true, 100), true),
@@ -1221,6 +1237,22 @@ fn only_what_starts_is_captioned() {
         (
             |a, s, _| {
                 a.schedule_voice(s, &SoundParams::DEFAULT, false, f64::INFINITY);
+            },
+            false,
+        ),
+        (
+            |a, _, m| {
+                a.play_music_voice(m, &SoundParams::DEFAULT, false);
+            },
+            true,
+        ),
+        (
+            |a, _, m| {
+                let silent = SoundParams {
+                    volume: 0.0,
+                    ..SoundParams::DEFAULT
+                };
+                a.play_music_voice(m, &silent, false);
             },
             false,
         ),

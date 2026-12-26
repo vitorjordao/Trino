@@ -48,6 +48,16 @@ pub fn balance(pan: f32) -> (f32, f32) {
     (l * STEREO_CENTER, r * STEREO_CENTER)
 }
 
+/// What each output side takes of a stereo track at `pan` and `width`
+/// ([`trino_core::Audio::set_music_width`]), as (its own side, the other
+/// one): the sides close in on their average first, then the [`balance`]. At
+/// width 1 nothing crosses.
+pub fn sides(pan: f32, width: f32) -> [(f32, f32); 2] {
+    let (l, r) = balance(pan);
+    let (own, other) = ((1.0 + width) * 0.5, (1.0 - width) * 0.5);
+    [(l * own, l * other), (r * own, r * other)]
+}
+
 /// Decode `blob` whole (cut at its frame count).
 pub fn decode(blob: &SoundBlob<'_>) -> Result<Decoded, String> {
     let mut dec = StreamDecoder::open(
@@ -480,6 +490,23 @@ mod tests {
             (-7.0, 1.0, 0.0),
         ] {
             assert_eq!(balance(pan), (l * c, r * c), "pan {pan}");
+        }
+    }
+
+    /// A width of 1 is the balance alone, 0 the average on both sides, and a
+    /// pan comes after it.
+    #[test]
+    fn a_width_moves_the_sides_to_their_average() {
+        let c = STEREO_CENTER;
+        for (pan, width, want) in [
+            (0.0, 1.0, [(1.0, 0.0), (1.0, 0.0)]),
+            (0.5, 1.0, [(0.5, 0.0), (1.0, 0.0)]),
+            (0.0, 0.0, [(0.5, 0.5), (0.5, 0.5)]),
+            (0.0, 0.5, [(0.75, 0.25), (0.75, 0.25)]),
+            (-1.0, 0.0, [(0.5, 0.5), (0.0, 0.0)]),
+        ] {
+            let want = want.map(|(own, other)| (own * c, other * c));
+            assert_eq!(sides(pan, width), want, "pan {pan}, width {width}");
         }
     }
 }

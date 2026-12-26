@@ -838,6 +838,10 @@ pub struct AudioFeatures {
     /// A stereo music track or stinger plays both its channels (ADR 0074);
     /// else the bake averaged it to mono.
     pub stereo_music: bool,
+    /// [`Audio::set_music_width`] narrows a stereo track.
+    pub music_width: bool,
+    /// [`Audio::play_music_voice`] plays a music asset as a voice.
+    pub music_voice: bool,
     /// [`Audio::set_bus_filter`] runs [`BusFilter::LowPass`].
     pub bus_filter: bool,
     /// [`Audio::set_bus_filter`] also runs [`BusFilter::HighPass`] and
@@ -863,6 +867,8 @@ impl AudioFeatures {
         music_layers: 1,
         music_pan: false,
         stereo_music: false,
+        music_width: false,
+        music_voice: false,
         bus_filter: false,
         bus_filter_high_pass: false,
         bus_pause: false,
@@ -880,6 +886,8 @@ impl AudioFeatures {
         music_layers: MAX_MUSIC_LAYERS as u8,
         music_pan: true,
         stereo_music: true,
+        music_width: true,
+        music_voice: true,
         bus_filter: true,
         bus_filter_high_pass: true,
         bus_pause: true,
@@ -990,8 +998,29 @@ pub trait Audio {
         false
     }
 
+    /// [`Audio::play_voice`] of a music asset: a stereo stinger at a volume of
+    /// the game's, which ducks nothing by itself (a [`DuckRule`] of its bus
+    /// still applies). It plays on the bus it was baked for unless `params`
+    /// names one, and it is a voice like any other: `set_voice`, `stop_voice`,
+    /// `pause_bus` and the rest steer it, the music's own controls
+    /// (`pause_music`, `stop_music`, the pan and the width) don't. A pan is a
+    /// balance on a stereo asset, and one that streams ignores the pitch.
+    /// `None` when no voice is free, the asset is unknown, or
+    /// [`AudioFeatures::music_voice`] is false: nothing plays there, and a
+    /// game falls back to [`Audio::play_stinger`].
+    fn play_music_voice(
+        &mut self,
+        music: MusicId,
+        params: &SoundParams,
+        looped: bool,
+    ) -> Option<VoiceId> {
+        let _ = (music, params, looped);
+        None
+    }
+
     /// Play `music` once over the current track; the track ducks while the
-    /// stinger plays and restores itself after.
+    /// stinger plays and restores itself after ([`Audio::play_music_voice`]
+    /// has a volume and no duck).
     fn play_stinger(&mut self, music: MusicId) {
         let _ = music;
     }
@@ -1158,6 +1187,23 @@ pub trait Audio {
     /// The pan [`Audio::set_music_pan`] set (0 where the backend has none).
     fn music_pan(&self) -> f32 {
         0.0
+    }
+
+    /// How far apart a stereo track's sides are: 1 (the default) plays the
+    /// file, 0 its average on both sides, between them the difference of the
+    /// two is turned down by as much. Kept within 0..=1 (NaN reads 1). It
+    /// glides there, comes before the pan, and like the pan holds for every
+    /// layer, a crossfade's tracks and what starts later. A mono track and a
+    /// stinger don't change. Where [`AudioFeatures::music_width`] is false
+    /// (the consoles, whose music is mono) it does nothing.
+    fn set_music_width(&mut self, width: f32) {
+        let _ = width;
+    }
+
+    /// The width [`Audio::set_music_width`] set (1 where the backend has
+    /// none).
+    fn music_width(&self) -> f32 {
+        1.0
     }
 
     /// Hold everything on `bus` where it is: one-shots, voices and loops stop

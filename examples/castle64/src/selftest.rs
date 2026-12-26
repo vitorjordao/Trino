@@ -3801,7 +3801,37 @@ fn features_read_back(
         return Err("audio control: a feature doesn't read back as the backend says");
     }
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-    voice_position_reads_back(audio)?;
+    {
+        voice_position_reads_back(audio)?;
+        music_voice_and_width_read_back(audio, f)?;
+    }
+    Ok(())
+}
+
+/// A music asset plays as a voice, which is no stinger, and the music's width
+/// reads back, where the backend says so (#297). Not on the consoles: both do
+/// the trait's nothing (`crates/core/tests/audio.rs`), and code is RAM there.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn music_voice_and_width_read_back(
+    audio: &mut dyn trino_core::Audio,
+    f: &trino_core::AudioFeatures,
+) -> Result<(), &'static str> {
+    audio.set_music_width(0.5);
+    let width = audio.music_width();
+    audio.set_music_width(1.0);
+    if width != if f.music_width { 0.5 } else { 1.0 } {
+        return Err("audio control: the music's width doesn't read back as the backend says");
+    }
+    // Looped: with no output device a one-shot is over at once.
+    let v = audio.play_music_voice(AUDIO_STREAM, &trino_core::SoundParams::DEFAULT, true);
+    let plays = v.is_some_and(|v| {
+        let ok = audio.voice_playing(v) && !audio.stinger_playing();
+        audio.stop_voice(v);
+        ok && !audio.voice_playing(v)
+    });
+    if plays != f.music_voice {
+        return Err("audio control: a music asset isn't a voice as the backend says");
+    }
     Ok(())
 }
 

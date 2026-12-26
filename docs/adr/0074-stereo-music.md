@@ -1,6 +1,6 @@
 # ADR 0074: Stereo music and stingers on the PC and the Web
 
-Status: accepted (December 2026). GitHub #197. Extends ADR 0021 (one mono master, a codec per
+Status: accepted (December 2026). GitHub #197; §8 GitHub #297. Extends ADR 0021 (one mono master, a codec per
 platform), ADR 0044 (music control) and ADR 0061 (the music's pan, Ogg masters as they are).
 
 Until now every master was averaged to mono at the bake. That is right for a sound with a place in
@@ -12,6 +12,7 @@ of the middle. A stereo `[music.*]` master now keeps its two channels on the PC 
 | stereo `[music.*]` (tracks, layers, stingers) | two channels | two channels | averaged | averaged |
 | `[sounds.*]` | averaged | averaged | averaged | averaged |
 | `AudioFeatures::stereo_music` | `true` | `true` | `false` | `false` |
+| `music_voice`, `music_width` (§8) | `true` | `true` | `false` | `false` |
 
 ## 1. What stays mono
 
@@ -104,4 +105,40 @@ Everything is read back sample by sample, no device needed:
 
 ## 7. Not done
 
-Stereo sound effects and surround; a stereo track on the consoles; mid/side width control.
+Stereo sound effects and surround; a stereo track on the consoles; a width wider than the file.
+
+## 8. A track as a voice, and the music's width (GitHub #297)
+
+**`play_music_voice(music, &params, looped)`** plays a `[music.*]` asset as a voice. `play_stinger`
+always plays at gain 1 and takes the music to 0.3, so a game with its own duck had it applied twice.
+Three forms were open:
+
+- *A `play_stinger_with` and a flag for no duck.* The volume would be fixed at the start; changing it,
+  stopping it or asking whether it plays would each need another call beside the voices'.
+- *The duck's level as a setting.* It gives no volume, and one global value would serve every stinger.
+- *A voice over a music asset* (chosen). A voice already has a volume that moves, a bus, a hold, a
+  position, an end to ask about and a way back from a lost device, and it never ducked anything. The
+  call only looks the asset up in the other table; nothing in the mixer is new.
+
+What follows from being a voice: `pause_music`, `stop_music`, the music's pan and its width leave it
+alone; it counts against the voice limit; one asked for while there is no output device is over at
+once (ADR 0075); a streamed one ignores the pitch. A `DuckRule` triggered by its bus still applies: it
+is the game's. `play_stinger` is the code it was.
+
+**`set_music_width(0..=1)`** keeps the average of the two sides and scales their difference: each side
+becomes `own · (1 + w) / 2 + other · (1 - w) / 2`. At 0 that is `(left + right) / 2`, what
+`mono = true` bakes; at 1 the other side's share is 0. It comes before the pan, so a narrowed track
+is balanced as a mono one is panned. It holds for every layer, both sides of a crossfade and the tracks
+that start later, which start at it.
+
+- **PC:** a ramp of 10 ms per playing track. At width 1 the mixer skips the sum, and the output is the
+  one before, bit for bit. A track that is held or waits for its time takes the width at
+  once. (The pan has no ramp on the PC: it changes at the next buffer.)
+- **Web:** `Place::Balance` has two more gains, each side into the other, at 0 with width 1. They glide
+  with the pan's time constant (10 ms).
+- **Consoles:** the trait's defaults. The bake already averaged their music, so there is nothing to
+  narrow, and `play_music_voice` returns `None`: a game that needs a stinger there calls
+  `play_stinger`. The caption wrapper and the self-test leave both calls out of the N64's image.
+
+Tests: `crates/platform-pc/tests/audio_width.rs`, the lost device in `audio_device.rs`, and on the Web
+the `stereo music` step over an `OfflineAudioContext`.

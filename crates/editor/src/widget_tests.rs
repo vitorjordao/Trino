@@ -1458,7 +1458,13 @@ fn a_number_box_changes_nothing_until_something_is_typed() {
         whole: i32,
         view: f32,
     }
-    let ui = |ui: &mut egui::Ui, s: &mut State| {
+    let mut themed = false;
+    let ui = move |ui: &mut egui::Ui, s: &mut State| {
+        if !themed {
+            theme::install(ui.ctx());
+            themed = true;
+            return; // the fonts are there from the next frame on
+        }
         let _ = ui.button("before");
         ui.add(theme::drag(&mut s.drag).range(0.5..=8.0).suffix(" m"));
         ui.add(theme::slider(&mut s.slider, 0.5..=8.0));
@@ -1478,6 +1484,11 @@ fn a_number_box_changes_nothing_until_something_is_typed() {
         let [x, y, z] = s.fine;
         [s.drag, s.slider, x, y, z, s.whole as f32, s.view].map(f32::to_bits)
     };
+    // The box being typed in: the one with the focus.
+    let editing = |h: &Harness<'_, State>| {
+        let mut boxes = h.get_all_by_role(Role::SpinButton);
+        boxes.position(|b| b.is_focused())
+    };
     let mut h = Harness::new_ui_state(ui, start());
     h.run();
     assert_eq!(all(h.state()), all(&start()), "shown");
@@ -1487,7 +1498,7 @@ fn a_number_box_changes_nothing_until_something_is_typed() {
         for _ in 0..12 {
             h.key_press_modifiers(back, Key::Tab);
             h.run();
-            boxes += usize::from(h.query_by_role(Role::TextInput).is_some());
+            boxes += usize::from(editing(&h).is_some());
             assert_eq!(all(h.state()), all(&start()), "after a Tab");
         }
     }
@@ -1501,7 +1512,7 @@ fn a_number_box_changes_nothing_until_something_is_typed() {
             boxes[i].click();
             drop(boxes);
             h.run();
-            assert!(h.query_by_role(Role::TextInput).is_some(), "box {i}");
+            assert_eq!(editing(&h), Some(i));
             if leave.is_empty() {
                 h.key_press(Key::Enter);
             } else {

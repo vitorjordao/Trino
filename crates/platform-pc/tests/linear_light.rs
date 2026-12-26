@@ -18,9 +18,9 @@ use trino_core::math3d;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
     Blend, Bloom, Color, DEFAULT_LIGHT, DetailTexture, DrawFlags, DynVertex, DynamicMesh,
-    EmissiveStrength, Fog, Instance, LayerBlend, LocalLight, Mat34, Material, ModelId, ModelParams,
-    PostSettings, RenderTarget, Renderer, Shading, ShadowCast, ShadowSettings, SpriteId,
-    SurfaceLayer, SurfaceLayers, TexFilter, Tonemap, Transform3, UvScroll, Vec2, Vec3,
+    EmissiveStrength, Fog, Instance, LayerBlend, LightShadow, LocalLight, Mat34, Material, ModelId,
+    ModelParams, PostSettings, RenderTarget, Renderer, Shading, ShadowCast, ShadowSettings,
+    SpriteId, SurfaceLayer, SurfaceLayers, TexFilter, Tonemap, Transform3, UvScroll, Vec2, Vec3,
 };
 use trino_platform_pc::renderer::ShadowView;
 use trino_platform_pc::{PcRenderer, SimProfile};
@@ -3059,6 +3059,157 @@ fn a_translucent_draw_receives_the_shadow_it_asks_for() {
             roofed(true, &mut r) == roofed(false, &mut r),
             "GPU {hw}: it casts"
         );
+    }
+}
+
+/// The same under a marked lamp, no sun: asked for, a translucent draw loses
+/// the lamp a wall hides; not asked, told not to, or with no mark, it keeps
+/// it.
+#[test]
+fn a_translucent_draw_receives_a_marked_lamps_shadow() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    let lamp = LocalLight::point(Vec3::new(1.5, 3.0, -0.6), Color::rgb(255, 230, 200), 8.0);
+    let linear = LinearLight {
+        sun: Vec3::ZERO,
+        ..LIN
+    };
+    // Between the lamp and the origin.
+    let blocker = obj(BOX, [0.9, 1.75, -0.36], 0.0, [0.4, 0.1, 0.4], CASTS);
+    let glass = ModelParams {
+        tint: Color::rgba(255, 255, 255, 128),
+        ..ModelParams::DEFAULT
+    };
+    let (hidden, open) = (Vec3::ZERO, Vec3::new(-1.2, 0.0, -0.8));
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        for blend in [Blend::Alpha, Blend::Add, Blend::Multiply] {
+            let mut shot = |on: bool, marked: bool, flags: DrawFlags| {
+                r.begin_frame(Color::rgb(90, 90, 90));
+                r.set_camera(&CAMERA);
+                r.set_light(&sun());
+                r.set_local_lights(&[lamp]);
+                if marked {
+                    r.set_light_shadows(&[LightShadow::of(&lamp)]);
+                }
+                r.set_linear_light(Some(&linear));
+                r.set_translucent_shadows(on);
+                let params = ModelParams {
+                    blend,
+                    flags,
+                    ..glass
+                };
+                draw_objects(&mut r, &[obj(FLOOR, [0.0; 3], 0.0, [1.0; 3], params)]);
+                draw_objects(&mut r, std::slice::from_ref(&blocker));
+                r.end_frame();
+                let img = r.read_offscreen();
+                [hidden, open].map(|at| px(&r, &img, at))
+            };
+            let want = |at: Vec3, seen: f32| {
+                let scene = LinearScene {
+                    linear: &linear,
+                    sun_dir: sun().dir,
+                    locals: &[lamp],
+                    wetness: 0.0,
+                    eye: CAMERA.eye,
+                };
+                let s = facing_up(at, FLOOR_COLOR, &ModelParams::DEFAULT);
+                let c = lit::display(lit::shade_linear_lamps(&s, &scene, 1.0, &|_| seen));
+                let a = 128.0 / 255.0;
+                let f = |c: u8| match blend {
+                    Blend::Alpha => c as f32 * a + 90.0 * (1.0 - a),
+                    Blend::Add => (90.0 + c as f32 * a).min(255.0),
+                    Blend::Multiply => 90.0 * (c as f32 / 255.0 * a + 1.0 - a),
+                };
+                Color::rgb(f(c.r) as u8, f(c.g) as u8, f(c.b) as u8)
+            };
+            for (on, marked, flags, seen) in [
+                (true, true, DrawFlags::NONE, 0.0),
+                (false, true, DrawFlags::NONE, 1.0),
+                (true, true, DrawFlags::NO_SHADOW_RECEIVE, 1.0),
+                (true, false, DrawFlags::NONE, 1.0),
+            ] {
+                let what = format!("{blend:?}, GPU {hw}, on {on}, marked {marked}, {flags:?}");
+                let [a, b] = shot(on, marked, flags);
+                close(a, want(hidden, seen), 3, &what);
+                close(b, want(open, 1.0), 3, &format!("{what}, in the open"));
+            }
+        }
+    }
+}
+
+/// Copies of one call that blend take the shadows separate draws take, the
+/// sun's and a marked lamp's, asked for or not.
+#[test]
+fn translucent_instances_receive_as_separate_draws() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    let lamp = LocalLight::point(Vec3::new(1.5, 3.0, -0.6), Color::rgb(255, 230, 200), 8.0);
+    let lamps_only = LinearLight {
+        sun: Vec3::ZERO,
+        ..LIN
+    };
+    // Under the roof's shadow and out of it, under the lamp's and out of it.
+    let panes: Vec<Obj> = [-1.6, -0.5, 0.6, 1.7]
+        .map(|x| {
+            obj(
+                BOX,
+                [x, 0.0, 0.0],
+                0.0,
+                [0.8, 0.05, 0.8],
+                ModelParams::DEFAULT,
+            )
+        })
+        .to_vec();
+    let sun_case = (LIN, roof(CASTS), false);
+    let blocker = obj(BOX, [0.9, 1.75, -0.36], 0.0, [0.4, 0.1, 0.4], CASTS);
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        for (linear, caster, lamp_lit) in [sun_case.clone(), (lamps_only, blocker.clone(), true)] {
+            for blend in [Blend::Alpha, Blend::Add, Blend::Multiply] {
+                let params = ModelParams {
+                    tint: Color::rgba(255, 255, 255, 128),
+                    blend,
+                    ..ModelParams::DEFAULT
+                };
+                let mut shot = |on: bool, copies: bool| {
+                    r.begin_frame(Color::rgb(90, 90, 90));
+                    r.set_camera(&CAMERA);
+                    r.set_light(&sun());
+                    if lamp_lit {
+                        r.set_local_lights(&[lamp]);
+                        r.set_light_shadows(&[LightShadow::of(&lamp)]);
+                    } else {
+                        r.set_shadows(Some(&SHADOWS));
+                    }
+                    r.set_linear_light(Some(&linear));
+                    draw_objects(&mut r, std::slice::from_ref(&caster));
+                    r.set_translucent_shadows(on);
+                    if copies {
+                        let all: Vec<_> = panes.iter().map(|p| Instance::new(p.matrix)).collect();
+                        r.draw_model_instances(BOX, &all, &params);
+                    } else {
+                        for p in &panes {
+                            r.draw_model_matrix(BOX, &p.matrix, Material::VertexLit, &params);
+                        }
+                    }
+                    r.end_frame();
+                    r.read_offscreen()
+                };
+                let what = format!("{blend:?}, GPU {hw}, lamp {lamp_lit}");
+                let (on, off) = (shot(true, true), shot(false, true));
+                assert!(on == shot(true, false), "{what}: asked");
+                assert!(off == shot(false, false), "{what}: not asked");
+                let moved = on.iter().zip(&off).filter(|(a, b)| a.abs_diff(**b) > 5);
+                assert!(moved.count() > 500, "{what}: no shadow on the copies");
+            }
+        }
     }
 }
 

@@ -887,7 +887,8 @@ since #122.
     `DrawFlags::NO_SHADOW_RECEIVE`. `Caps::linear_light`; consoles and console profiles
     keep `Light`.
   - **Shadow:** the map is drawn before the scene and scales each fragment's sun; the
-    composite doesn't run, so ambient, lamps, unlit and translucent draws keep their light.
+    composite doesn't run, so ambient, lamps and unlit draws keep their light, and translucent
+    ones too unless `set_translucent_shadows(true)` (ADR 0089).
     The tier is the whole frame's: a draw lit by `Light` beside it has no mapped shadow
     (`PcFrameTimes::linear_mixed`, a warning in debug builds).
   - **States:** 20 lighting states share a uniform block (WebGL2's 16 KB), 16 blocks a frame,
@@ -921,7 +922,8 @@ since #122.
     strength, the colors). `LinearLight::cone` (`ConeFade`), also in scenes.
     `r.set_translucent_shadows(true)` around the blended draws that take shadows (state read when
     the draw is queued, cleared at `begin_frame`). `Terms::Tabled` is a rung over `Measured`: at the
-    load, `LinearPasses::with_sky_table`. Tests: `crates/core/tests/sky_table.rs`, the `linear sky`
+    load, `LinearPasses::with_sky_table`, whose modules also draw the frames without a table
+    (`linear_variant`). Bake only where `caps().linear_light`. Tests: `crates/core/tests/sky_table.rs`, the `linear sky`
     step (PC and browsers).
   - **`Tonemap::Neutral`** is Khronos PBR Neutral, from its published equations.
   - **Tests:** `crates/{core,scene,platform-pc}/tests/linear_light.rs`.

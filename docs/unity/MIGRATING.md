@@ -364,7 +364,8 @@ This is where a URP game differs most, so measure it first.
   `metal`; the importer writes both. Add `grazing: 1.0` and `metal_shine: 1.0` for rims and
   metal highlights closer to the source's (ADR 0083).
   A skybox with a thin bright horizon doesn't fit three colors: write it as a function of the
-  height, bake a `SkyTable` from it at the load and push it every frame (ADR 0089).
+  height, bake a `SkyTable` from it at the load, where `caps().linear_light`, and push it every
+  frame (ADR 0089).
   There are no cube maps and no reflection probes.
 - **Ambient.** Unity's gradient ambient has three colors; `linear_light`'s
   `ambient: Trilight(..)` takes them (the base `light` has two, sky and ground). Unity

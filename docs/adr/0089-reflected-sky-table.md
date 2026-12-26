@@ -15,10 +15,21 @@ such fit: under it a polished metal ball missed by 29/255 on average. A `SkyTabl
 gathered around each height, for each roughness, already averaged over the GGX lobe:
 
 ```rust
-let sky = SkyTable::bake(&|y| painted_sky(y)); // once, at the load: y is the sine of the elevation
-light.sky_table = r.push_sky(&sky);            // every frame, before the draws
-r.set_linear_light(Some(&light));              // light.reflection has a strength
+// Once, at the load: y is the sine of the elevation. Nowhere else is a table read.
+let sky = r.caps().linear_light.then(|| SkyTable::bake(&|y| painted_sky(y)));
+// Every frame, before the draws; light.reflection has a strength.
+if let Some(sky) = &sky {
+    light.sky_table = r.push_sky(sky);
+}
+r.set_linear_light(Some(&light));
 ```
+
+**Bake only where `caps().linear_light`.** `bake` calls the sky half a million times, with a `cos` and a
+`sqrt` each. On the consoles `push_sky` answers `NONE`, so all of it would be thrown away.
+
+A sample of `NaN` (`y.powf(0.5)` under the horizon) is left out of the averages, and a debug build
+panics with its height; it used to blacken every rough cell whose lobe reached it. Infinity is
+`BRIGHTEST`, as 1e30 is.
 
 A game may also fill `SkyTable::cells` with a table made elsewhere, given as light in linear values. The
 three colors stay the short form: a light without a table draws them with the code it had, and they
@@ -124,6 +135,14 @@ r.precompile(&PrecompileRequest::EVERYTHING.with_linear(passes));
 
 `LinearPasses::of` turns it on by itself for a light that names a table; at the load there is no frame
 to name one in, so ask with `with_sky_table`.
+
+**A frame without a table draws with the table's modules when those are ready and its own are not**
+(`linear_variant`): a menu with no metal, or a light that kept an old id, in a game that precompiled for
+its tables. Building the plain rung there stalled the frame, on the Web most of all. Asking for both at
+the load would double the jobs, and still miss the menus two rungs down. The set names no table, so
+the shader takes the branches the frame's own rung would. A game that never asks for a table keeps
+its modules and its bytes. The lower rungs among themselves are as before: `Measured` precompiled
+doesn't serve a `Plain` frame.
 
 ## Measured
 

@@ -333,13 +333,32 @@ fn the_cells_are_where_they_say() {
     assert_eq!(table.at(9.0, -1.0), table.at(1.0, 0.0));
 }
 
+/// Infinity is as bright as any number past the brightest, in the closure
+/// and in a cell; the lobes around it stay finite.
+#[test]
+fn an_infinite_sky_is_the_brightest() {
+    let sun = |c: f32| SkyTable::bake(&|y| v(if y > 0.9 { c } else { 0.1 }));
+    let table = sun(f32::INFINITY);
+    assert_eq!(table, sun(1e30));
+    assert_eq!(table, table.finite());
+    assert_eq!(table.cells[0][SkyTable::HEIGHTS - 1], v(BRIGHTEST));
+    assert_eq!(table.cells[0][0], v(0.1));
+}
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "is NaN")]
+fn a_nan_sky_is_said_in_a_debug_build() {
+    SkyTable::bake(&|y| v(y.powf(0.5)));
+}
+
 #[test]
 fn bad_cells_are_black() {
     let mut table = SkyTable::bake(&|_| v(0.5));
     table.cells[3][4] = Vec3::new(f32::NAN, -1.0, f32::INFINITY);
     table.cells[3][5] = v(1e30);
     let t = table.finite();
-    assert_eq!(t.cells[3][4], Vec3::ZERO);
+    assert_eq!(t.cells[3][4], Vec3::new(0.0, 0.0, BRIGHTEST));
     assert_eq!(t.cells[3][5], v(BRIGHTEST));
     assert_eq!(t.cells[2], table.cells[2]);
 }

@@ -422,6 +422,9 @@ pub(super) struct LinearGpu {
     skies: (wgpu::Texture, wgpu::TextureView, wgpu::Sampler),
     /// This frame's modules and pipelines are the lamps' ([`lamps_on`]).
     pub shadowed: bool,
+    /// This frame's rung: what its sets ask for, or a richer one that was
+    /// ready (`PcRenderer::linear_variant`).
+    pub terms: Terms,
     source: LinearSource,
     /// The modules without and with the lamps' shadows, then by [`Terms`].
     /// Built with their first pipelines.
@@ -675,6 +678,7 @@ impl LinearGpu {
             lamp_view,
             skies,
             shadowed: false,
+            terms: Terms::Plain,
             pipes: Default::default(),
         }
     }

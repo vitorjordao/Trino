@@ -249,6 +249,8 @@ struct Queue {
 #[derive(Default)]
 pub(crate) struct Warmup {
     queue: Arc<Mutex<Queue>>,
+    /// The request's jobs, done or not.
+    jobs: Vec<JobKind>,
     inputs: Option<Arc<Inputs>>,
     #[cfg(not(target_arch = "wasm32"))]
     rx: Option<std::sync::mpsc::Receiver<(JobKind, Built)>>,
@@ -269,6 +271,12 @@ impl Warmup {
     /// Jobs a worker holds right now.
     pub fn running(&self) -> u32 {
         lock(&self.queue).running.len() as u32
+    }
+
+    /// The request still going asked for `kind`: installed, or a
+    /// [`wait_for`](Self::wait_for) away.
+    pub fn asked(&self, kind: JobKind) -> bool {
+        !self.is_idle() && self.jobs.contains(&kind)
     }
 
     /// Nothing queued or running.
@@ -301,6 +309,7 @@ impl Warmup {
         self.started = Some(Instant::now());
         self.elapsed_us = 0;
         let inputs = Arc::new(inputs);
+        self.jobs.clone_from(&jobs);
         lock(&self.queue).pending = jobs.into();
         self.inputs = Some(inputs.clone());
         #[cfg(target_arch = "wasm32")]

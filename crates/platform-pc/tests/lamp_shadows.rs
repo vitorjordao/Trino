@@ -1161,6 +1161,113 @@ fn a_warmed_first_tabled_frame_builds_nothing() {
     assert_eq!(totals[0], totals[1], "a table is a rung, not one more set");
 }
 
+/// A game that precompiled for its tables alone: the frames without one (no
+/// reflection, three colors, the measured terms, an id of another frame)
+/// build nothing, single-sampled or not, under the post stack or not, marked
+/// or not, and draw a cold renderer's picture. So does one that comes while
+/// the request still runs.
+#[test]
+fn a_frame_without_a_table_takes_the_tables_modules() {
+    use trino_core::lit::{Reflection, SkyTable};
+    use trino_core::{LinearPasses, PrecompileRequest};
+    let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let (Some(mut cold), Some(mut warm), Some(mut busy)) = (
+        headless(SimProfile::Native),
+        headless(SimProfile::Native),
+        headless(SimProfile::Native),
+    ) else {
+        return;
+    };
+    let mirrors = LinearLight {
+        reflection: Reflection {
+            sky: Vec3::new(0.2, 0.4, 0.9),
+            strength: 1.0,
+            ..Reflection::OFF
+        },
+        ..DIM
+    };
+    let measured = LinearLight {
+        metal_shine: 1.0,
+        ..mirrors
+    };
+    let passes = LinearPasses::of(&measured)
+        .with_sky_table()
+        .with_lamp_shadows();
+    let request = PrecompileRequest::EVERYTHING.with_linear(passes);
+    // An id that is another frame's by the time it is drawn with.
+    warm.begin_frame(Color::BLACK);
+    let sky_table = warm.push_sky(&SkyTable::bake(&|_| Vec3::ONE));
+    warm.end_frame();
+    let s = warm.precompile(&request.blocking());
+    assert!(s.is_done() && s.total > 0, "{s:?}");
+    for r in [&mut cold, &mut warm] {
+        r.begin_frame(Color::BLACK);
+        r.end_frame();
+    }
+    let stale = LinearLight {
+        sky_table,
+        ..measured
+    };
+    let mut slabs = room();
+    for s in &mut slabs {
+        (s.params.gloss, s.params.metal) = (150, 180);
+    }
+    let mark = [LightShadow::of(&LAMP)];
+    let shot = |r: &mut PcRenderer, linear, shadows: &[LightShadow], post: bool| {
+        let f = View {
+            slabs: &slabs,
+            lamps: &[LAMP],
+            shadows,
+            linear,
+        };
+        start(r, &f);
+        r.set_post(post.then_some(&trino_core::PostSettings::DEFAULT));
+        draw(r, f.slabs);
+        r.end_frame();
+        (r.read_offscreen(), r.frame_times().pipelines)
+    };
+    let mut built = 0;
+    for msaa in [false, true] {
+        cold.set_msaa(msaa);
+        warm.set_msaa(msaa);
+        for post in [false, true] {
+            for marks in [&mark[..], &[]] {
+                for (name, linear) in [
+                    ("plain", DIM),
+                    ("mirrors", mirrors),
+                    ("measured", measured),
+                    ("an old id", stale),
+                ] {
+                    let (want, n) = shot(&mut cold, linear, marks, post);
+                    built += n;
+                    let (got, n) = shot(&mut warm, linear, marks, post);
+                    let what = format!("{name}, msaa {msaa}, post {post}, {} marks", marks.len());
+                    assert_eq!(n, 0, "{what}: pipelines built in the frame");
+                    let off = want.iter().zip(&got).map(|(a, b)| a.abs_diff(*b)).max();
+                    // (Another module: its sums may round apart.)
+                    assert!(off <= Some(1), "{what}: {off:?} apart");
+                }
+            }
+        }
+    }
+    assert!(built > 0, "a cold renderer builds them in its frames");
+
+    // While the request runs the frame takes the job it needs from it; the
+    // plain rung is never built.
+    assert!(busy.precompile(&request).total > 0);
+    shot(&mut busy, DIM, &[], false);
+    while !busy.precompile_status().is_done() {
+        busy.begin_frame(Color::BLACK);
+        busy.end_frame();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(busy.precompile(&request).total, 0, "all of it is there");
+    let plain = PrecompileRequest::EVERYTHING.with_linear(LinearPasses::default());
+    let missing = [&mut warm, &mut busy].map(|r| r.precompile(&plain).total);
+    assert!(missing[0] > 0);
+    assert_eq!(missing[0], missing[1], "the frame built a plain one");
+}
+
 /// What the first marked frame of a room costs the CPU, cold and after the
 /// request at the load. In release: `MESA_SHADER_CACHE_DISABLE=true cargo
 /// test --release -p trino-platform-pc --test lamp_shadows first_frame --

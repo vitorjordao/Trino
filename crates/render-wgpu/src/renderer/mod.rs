@@ -3972,6 +3972,28 @@ impl PcRenderer {
         })
     }
 
+    /// The variant a frame that needs `v` draws with: `v`, or the one with the
+    /// sky tables when that is ready (or on its way) and `v` is not. A game
+    /// that precompiled for its tables builds nothing in a menu without one;
+    /// the table's module draws such a frame from the same numbers.
+    fn linear_variant(&self, v: linear::Variant) -> linear::Variant {
+        let tabled = linear::Variant {
+            terms: linear::Terms::Tabled,
+            ..v
+        };
+        let ready = |v| {
+            self.linear_gpu
+                .as_ref()
+                .is_some_and(|g| g.pipes(v).is_some())
+                || self.warm.asked(precompile::JobKind::Linear(v))
+        };
+        if !ready(v) && ready(tabled) {
+            tabled
+        } else {
+            v
+        }
+    }
+
     /// The render thread is about to build `kind` lazily: take it from the
     /// warm-up (wait for it when a worker is on it).
     fn warm_wait(&mut self, kind: precompile::JobKind) {
@@ -7201,12 +7223,12 @@ impl PcRenderer {
                     self.tex3d_group(self.map_cuts[cut].texture);
                 }
             }
-            let variant = linear::Variant {
+            let variant = self.linear_variant(linear::Variant {
                 terms: self.linear_sets.terms(),
                 lamps: !lamp_marks.is_empty(),
                 hdr,
                 ms,
-            };
+            });
             self.warm_wait(precompile::JobKind::Linear(variant));
             if variant.lamps {
                 self.warm_wait(precompile::JobKind::LampMap);
@@ -7216,6 +7238,7 @@ impl PcRenderer {
             let gpu = self.linear_gpu.as_mut().expect("just made");
             let debug = (self.shadow_view == ShadowView::Debug).then_some(ShadowView::DEBUG_COLOR);
             gpu.shadowed = variant.lamps;
+            gpu.terms = variant.terms;
             gpu.ensure(&self.device, variant);
             let (meshes, all, owned) = (&self.meshes, &self.lamp_casters, &self.map_own);
             let mut world = Vec::new();
@@ -7805,7 +7828,7 @@ impl PcRenderer {
                 route,
                 mesh: source.as_ref(),
                 linear: self.linear_gpu.as_ref().filter(|_| lit),
-                terms: self.linear_sets.terms(),
+                terms: self.linear_gpu.as_ref().map_or_default(|g| g.terms),
                 shadows: shadows && hdr,
             },
         );
@@ -8032,8 +8055,8 @@ impl PcRenderer {
                 &self.mode_pipelines[3],
             ],
         };
-        let terms = self.linear_sets.terms();
         let linear = self.linear_gpu.as_ref().and_then(|g| {
+            let terms = g.terms;
             let pipes = match twins {
                 Some(t) if g.shadowed => t.lamps[terms as usize].as_ref()?,
                 Some(t) => t.linear[terms as usize].as_ref()?,

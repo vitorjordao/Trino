@@ -1186,7 +1186,9 @@ pub trait Renderer {
     /// A frame holds [`SkyId::MAX`](crate::lit::SkyId::MAX) different ones.
     /// Past them, and where [`Caps::linear_light`] is false,
     /// [`SkyId::NONE`](crate::lit::SkyId::NONE): the light then mirrors its
-    /// reflection's three colors, so give those too.
+    /// reflection's three colors, so give those too. Bake only where the cap
+    /// is true ([`SkyTable::bake`](crate::lit::SkyTable::bake) is slow, and
+    /// nothing else reads a table).
     fn push_sky(&mut self, _table: &crate::lit::SkyTable) -> crate::lit::SkyId {
         crate::lit::SkyId::NONE
     }

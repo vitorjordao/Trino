@@ -37,7 +37,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **`LinearLight` has two more fields, `cone` and `sky_table`, and `LinearPasses` one, `sky_table`**
   (ADR 0089). A literal that names every field ends in `..LinearLight::DEFAULT` now
   (`..LinearPasses::default()`). A scene exported as Rust with a `linear_light` is written again with
-  `cargo xtask scene export`. The picture doesn't change.
+  `cargo xtask scene export`. The picture doesn't change. `LocalFalloff::cone` is gone:
+  `ConeFade::Falloff.at(t, falloff)`, `t` from the outer angle's cosine (0) to the inner one's (1).
 
 ### Changed
 
@@ -84,9 +85,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   first returns `None` and the second does nothing.
 - **A sky of any shape for surfaces to mirror** (PC and Web, under `set_linear_light`, GitHub #299,
   [ADR 0089](docs/adr/0089-reflected-sky-table.md)): `SkyTable::bake(&|height| color)` once,
+  only where `caps().linear_light` (it is slow, and the consoles read no table), and
   `light.sky_table = r.push_sky(&table)` each frame. Where the sky has a thin bright horizon, a
   polished metal goes from 29/255 off to 0.2. The three colors stay the short form, unchanged. Ask
-  for the shaders at the load with `LinearPasses::with_sky_table`.
+  for the shaders at the load with `LinearPasses::with_sky_table`; they draw the frames without a table
+  too.
 - **`LinearLight::cone`** (also `cone:` in a scene's `linear_light`): how a spot fades toward its
   outer angle, `Smooth` (an S) or `Squared` (the ramp squared), whatever the lamps' falloff. The
   default is what each falloff did.

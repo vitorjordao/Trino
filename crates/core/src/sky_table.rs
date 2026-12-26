@@ -7,7 +7,7 @@
 //! alone.
 //!
 //! ```
-//! use trino_core::{SkyTable, Vec3};
+//! use trino_core::{Vec3, lit::SkyTable};
 //! // At the load: a white band over a blue sky and a dark ground.
 //! let sky = SkyTable::bake(&|y: f32| {
 //!     let band = (1.0 - y.abs() * 8.0).max(0.0);
@@ -17,10 +17,16 @@
 //! # assert_eq!(sky.cells[0][SkyTable::HEIGHTS - 1], Vec3::new(0.1, 0.2, 0.5));
 //! ```
 //!
-//! then every frame, before the draws:
+//! Where [`Caps::linear_light`](crate::Caps::linear_light) is false (the
+//! consoles) nothing reads a table: don't bake one there.
 //!
 //! ```ignore
-//! light.sky_table = r.push_sky(&sky);
+//! // At the load:
+//! self.sky = r.caps().linear_light.then(|| SkyTable::bake(&painted_sky));
+//! // Every frame, before the draws:
+//! if let Some(sky) = &self.sky {
+//!     light.sky_table = r.push_sky(sky);
+//! }
 //! r.set_linear_light(Some(&light));
 //! ```
 
@@ -70,8 +76,19 @@ impl SkyTable {
     /// of the cell's roughness, the normal and the eye along the cell's
     /// direction (Karis 2013, "Real Shading in Unreal Engine 4").
     ///
-    /// Half a million calls of `radiance`: once, at the load.
+    /// A height with no number (`NaN`) is left out of the averages, and a
+    /// debug build panics. Infinity is [`BRIGHTEST`], and less than 0 is 0.
+    ///
+    /// Half a million calls of `radiance`, with a sine and a square root
+    /// each: once, at the load, and only where
+    /// [`Caps::linear_light`](crate::Caps::linear_light) is true. On the
+    /// consoles [`push_sky`](crate::Renderer::push_sky) takes no table.
     pub fn bake(radiance: &dyn Fn(f32) -> Vec3) -> SkyTable {
+        let radiance = &|y: f32| {
+            let c = radiance(y);
+            debug_assert!(lit(c).is_some(), "the sky at height {y} is NaN");
+            c
+        };
         SkyTable {
             cells: core::array::from_fn(|row| {
                 let r = Self::roughness(row);
@@ -97,14 +114,14 @@ impl SkyTable {
         row(j) * (1.0 - fr) + row(j + 1) * fr
     }
 
-    /// With every number that is not finite, or under 0, as 0, and none past
-    /// [`BRIGHTEST`]. What a renderer keeps.
+    /// With every `NaN`, or number under 0, as 0, and none past
+    /// [`BRIGHTEST`], infinity included. What a renderer keeps.
     pub fn finite(&self) -> SkyTable {
         let f = |v: f32| {
-            if v.is_finite() {
-                v.clamp(0.0, BRIGHTEST)
-            } else {
+            if v.is_nan() {
                 0.0
+            } else {
+                v.clamp(0.0, BRIGHTEST)
             }
         };
         SkyTable {
@@ -118,11 +135,18 @@ impl SkyTable {
 /// Directions a cell averages.
 const SAMPLES: u32 = 1024;
 
+/// A sample as light: 0 to [`BRIGHTEST`]; `None` for one with a `NaN`.
+fn lit(c: Vec3) -> Option<Vec3> {
+    let f = |v: f32| v.clamp(0.0, BRIGHTEST);
+    let nan = c.x.is_nan() || c.y.is_nan() || c.z.is_nan();
+    (!nan).then(|| Vec3::new(f(c.x), f(c.y), f(c.z)))
+}
+
 /// `radiance` over the GGX lobe of `roughness` around a direction of height
-/// `y`, weighed by the cosine.
+/// `y`, weighed by the cosine. Samples of `NaN` don't count; black when all are.
 fn gather(y: f32, roughness: f32, radiance: &dyn Fn(f32) -> Vec3) -> Vec3 {
     if roughness <= 0.0 {
-        return radiance(y);
+        return lit(radiance(y)).unwrap_or(Vec3::ZERO);
     }
     let a = roughness * roughness;
     let across = sqrt((1.0 - y * y).max(0.0));
@@ -145,10 +169,16 @@ fn gather(y: f32, roughness: f32, radiance: &dyn Fn(f32) -> Vec3) -> Vec3 {
         }
         let c = sqrt(c2);
         let h = sqrt(1.0 - c2) * cos(core::f32::consts::PI * turn) * across + c * y;
-        sum += radiance((2.0 * c * h - y).clamp(-1.0, 1.0)) * along;
-        weight += along;
+        if let Some(light) = lit(radiance((2.0 * c * h - y).clamp(-1.0, 1.0))) {
+            sum += light * along;
+            weight += along;
+        }
     }
-    sum * (1.0 / weight)
+    if weight > 0.0 {
+        sum * (1.0 / weight)
+    } else {
+        Vec3::ZERO
+    }
 }
 
 /// A table of this frame ([`crate::Renderer::push_sky`]), for
@@ -187,5 +217,30 @@ impl SkyId {
 
     pub const fn is_some(self) -> bool {
         self.0 != 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `y.powf(0.5)` below the horizon: the lobes that reach there keep the
+    /// average of what is over it, where one `NaN` made them black.
+    #[test]
+    fn a_nan_sample_is_left_out() {
+        let half = |y: f32| Vec3::ONE * if y < 0.0 { f32::NAN } else { 0.5 };
+        for row in 1..SkyTable::ROUGHNESSES {
+            let c = gather(0.3, SkyTable::roughness(row), &half);
+            assert!((c.x - 0.5).abs() < 1e-4, "row {row}: {c:?}");
+        }
+        // Nothing but `NaN`: black.
+        assert_eq!(gather(-1.0, 0.0, &half), Vec3::ZERO);
+        assert_eq!(gather(-1.0, 0.1, &half), Vec3::ZERO);
+        // One channel is enough, and it takes no other's light along.
+        let red = |y: f32| Vec3::new(if y < 0.0 { f32::NAN } else { 0.5 }, 0.5, 0.5);
+        let c = gather(0.0, 1.0, &red);
+        for v in [c.x, c.y, c.z] {
+            assert!((v - 0.5).abs() < 1e-4, "{c:?}");
+        }
     }
 }

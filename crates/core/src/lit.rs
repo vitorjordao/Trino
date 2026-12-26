@@ -164,13 +164,6 @@ impl LocalFalloff {
             }
         }
     }
-
-    /// The cone factor for the cosine `c` between a spot's axis and the
-    /// direction to the lit point (`cos_outer` and `inv_range` from
-    /// [`spot_cone`]), by the falloff's own [`ConeFade`].
-    pub fn cone(self, c: f32, cos_outer: f32, inv_range: f32) -> f32 {
-        ConeFade::Falloff.at((c - cos_outer) * inv_range, self)
-    }
 }
 
 /// An ambient light as second-order spherical harmonics, already

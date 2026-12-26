@@ -348,7 +348,7 @@ tables that strict mode and the tools check content against.
   (winit, cpal)    (web-sys, Web Audio) (libdragon, Trino's   (libctru, citro3d,
        │                │                RSP microcode)        PICA200 shaders)
        └───────┬────────┘
-          render-wgpu  (wgpu: Vulkan, Metal, DX12, WebGPU, WebGL2)
+          render-wgpu  (wgpu: Vulkan, Metal, DX12, OpenGL, WebGPU, WebGL2)
 ```
 
 - **The engine transforms and lights 3D itself.** `trino-core` runs a deterministic

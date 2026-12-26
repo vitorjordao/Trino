@@ -294,7 +294,7 @@ impl PcRenderer {
             targets += texture_bytes(&t.tex) + view_bytes(&t.depth_view);
         }
         targets += self.pass_bytes();
-        // The window's picture on WebGL2 is a texture of wgpu's (WebGPU's is
+        // The window's picture on the GL backend is a texture of wgpu's (WebGPU's is
         // the browser's own).
         if let Some(s) = self.surface.as_ref().filter(|_| self.webgl2) {
             targets += u64::from(s.config.width) * u64::from(s.config.height) * 4;

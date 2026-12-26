@@ -199,12 +199,13 @@ impl CompressedFormat {
 }
 
 /// What the device behind a renderer can't do, by backend
-/// ([`PcRenderer::new_canvas`] on WebGL2). Desktop backends and WebGPU
-/// have everything.
+/// ([`PcRenderer::new_canvas`] on WebGL2). Vulkan, Metal, DirectX 12 and
+/// WebGPU have everything.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct BackendLimits {
-    /// wgpu's GL backend in a browser: WebGL2's downlevel limits and no
-    /// multisampled depth sampling (no MSAA).
+    /// wgpu's GL backend, in a browser or on a PC without a Vulkan driver:
+    /// WebGL2's downlevel limits and no multisampled depth sampling (no
+    /// MSAA).
     webgl2: bool,
     /// The adapter can't render or blend `Rgba16Float` (WebGL2 without
     /// `EXT_color_buffer_float`): the post stack runs over an 8-bit scene.
@@ -636,7 +637,7 @@ pub struct PcRenderer {
     /// target at the end of the pass).
     msaa: u32,
     msaa_targets: Option<MsaaTargets>,
-    /// WebGL2 (wgpu's GL backend in a browser): no multisampled depth to
+    /// WebGL2 (wgpu's GL backend, on a PC too): no multisampled depth to
     /// sample (GLSL ES 3.0 has no `sampler2DMS`), so [`PcRenderer::set_msaa`]
     /// keeps one sample, and shaders read depth as a float texture
     /// ([`depth_as_float`]).
@@ -2623,11 +2624,12 @@ impl PcRenderer {
     /// Of what the host may leave out, `PostSettings::precision` at `Bits32`
     /// needs [`shared_features`](Self::shared_features) in its device.
     pub fn with_device(device: wgpu::Device, queue: wgpu::Queue, profile: SimProfile) -> Self {
+        let gl = device.adapter_info().backend == wgpu::Backend::Gl;
         let limits = BackendLimits {
+            webgl2: gl,
             no_packed_targets: !(device.features())
                 .contains(wgpu::Features::RG11B10UFLOAT_RENDERABLE),
-            no_view_formats: blend::copies_forced()
-                || device.adapter_info().backend == wgpu::Backend::Gl,
+            no_view_formats: blend::copies_forced() || gl,
             ..BackendLimits::default()
         };
         Self::build(
@@ -2658,7 +2660,9 @@ impl PcRenderer {
         let info = adapter.get_info();
         // WebGL2 (wgpu's GL backend in a browser) has the downlevel WebGL2
         // limits: no storage buffers, 16 KB uniform blocks, no sampling of
-        // multisampled depth.
+        // multisampled depth. A PC without a Vulkan driver gets the same
+        // backend and goes the same way: its shaders are translated to GLSL
+        // too, which can't `textureLoad` a depth texture.
         let float = adapter.get_texture_format_features(post::HDR_FORMAT);
         // (The GL backend lists the 32-bit float format's use, which WebGL2
         // has with `EXT_color_buffer_float`, and not the feature; WebGPU
@@ -2670,7 +2674,7 @@ impl PcRenderer {
             info.backend == wgpu::Backend::Gl,
         );
         let limits = BackendLimits {
-            webgl2: cfg!(target_arch = "wasm32") && info.backend == wgpu::Backend::Gl,
+            webgl2: info.backend == wgpu::Backend::Gl,
             no_float_targets: !float
                 .allowed_usages
                 .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)

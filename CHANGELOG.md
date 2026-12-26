@@ -89,6 +89,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   key is in a cargo configuration file: also one below a published library, and with the engine as a
   git dependency. Before, an edit to such a library kept the old assets until `--full`. A project
   without the key bakes as before.
+- **A PC without a Vulkan driver starts** (Linux, wgpu's OpenGL backend): a native-profile game panicked
+  at its first pipeline that reads the scene's depth (`textureLoad` from depth textures is not
+  supported in GLSL). It now goes the way WebGL2 goes: the same picture, without MSAA.
 - **A mouse click shorter than a frame reaches the game** (PC and Web, ADR 0045 §4, GitHub #291):
   its button is down for one frame, where it was pressed, and up in the next, where it was let go.
   Before, it was lost. Several between two frames are one, and a lost focus cancels one the game

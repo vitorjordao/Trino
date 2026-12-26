@@ -16,6 +16,7 @@ use crate::lit::Ambient;
 use crate::math::Vec3;
 use crate::math3d::sqrt;
 use crate::post::exp2;
+use crate::sky_table::SkyTable;
 
 /// The share of the light a surface that is no metal mirrors when seen
 /// head-on (an index of refraction of 1.5).
@@ -120,14 +121,44 @@ impl Reflection {
     /// direction `v`, mirrors. `f0`: the color it mirrors head-on
     /// ([`head_on`]) at this `metal`, which only `grazing` reads again.
     pub fn mirrored(&self, n: Vec3, v: Vec3, gloss: f32, f0: Vec3, metal: f32) -> Vec3 {
+        self.mirrored_by(None, n, v, gloss, f0, metal)
+    }
+
+    /// [`mirrored`](Self::mirrored) with a `table` in the place of the three
+    /// colors ([`crate::lit::LinearLight::sky_table`]). It is read by the
+    /// gloss and by the height of the lobe's mean direction, which leans to
+    /// the normal as the surface is matte and seen from the side; `grazing`
+    /// takes that height, too, to the plain mirrored eye's.
+    pub fn mirrored_by(
+        &self,
+        table: Option<&SkyTable>,
+        n: Vec3,
+        v: Vec3,
+        gloss: f32,
+        f0: Vec3,
+        metal: f32,
+    ) -> Vec3 {
         let nv = n.dot(v).clamp(0.0, 1.0);
         let l = Lobe::new(nv, gloss);
         // The heights of the normal and of the mirrored eye.
         let y = l.along_normal * n.y + l.along_mirror * (2.0 * nv * n.y - v.y);
         let wide = sqrt(y * y * l.steep + l.width * l.width);
-        let light = self.horizon
-            + (self.sky - self.horizon) * ((wide + y) * 0.5)
-            + (self.ground - self.horizon) * ((wide - y) * 0.5);
+        let light = match table {
+            Some(t) => {
+                let (an, am) = (l.along_normal, l.along_mirror);
+                let mean = y / sqrt(an * an + am * am + 2.0 * an * am * nv);
+                let eye = 2.0 * nv * n.y - v.y;
+                let l = t.at(mean + (eye - mean) * self.grazing, 1.0 - gloss);
+                // As `finite` keeps the colors.
+                let most = BRIGHTEST / self.strength.max(1e-30);
+                Vec3::new(l.x.min(most), l.y.min(most), l.z.min(most))
+            }
+            None => {
+                self.horizon
+                    + (self.sky - self.horizon) * ((wide + y) * 0.5)
+                    + (self.ground - self.horizon) * ((wide - y) * 0.5)
+            }
+        };
         let k = |light: f32, f0: f32| {
             let mut share = f0 * l.scale + l.bias;
             if self.grazing > 0.0 {

@@ -52,6 +52,17 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
     longer payload in the colored and textured builds only (`TrinoCmd_DrawPal`), so the
     commands without it keep their size and the white and water overlays their bytes,
     and a flag word the copy brings into `DRAW` that the vertex loop tests per pass.
+- **A fact few nodes have goes beside the nodes, not in them** (lights, ADR 0088): `SceneNode` and
+  `Entity` are paid per node and per slot in console RAM. A `u16` in their padding indexes a table (a
+  `LIGHTS` static, a TSCN section); `tests/props.rs` pins their sizes, so check it first.
+- **Choosing the best N of many each frame needs memory:** a sort swaps two near-equal ones every
+  frame. Hold what is in by a margin, break ties by id, fade the handover, drop at once what is gone,
+  and test it along a camera path with a shake a plain sort fails (`core/tests/scene_lights.rs`).
+  "Ranks last" is a key of its own before the weight, never a factor on it: a tenth still beat what was
+  far. A limit that changes releases or opens places; it never resets what is held. Write the expected
+  picks by hand: a test that sorts by the picker's own weight agrees with any weight.
+- **What decoding a node looks up, every ROM pays,** with or without the feature: put the index in the
+  node's reserved bytes, and let `validate_*` hold it to the section (TSCN v16's lights).
 - **A field that selects part of a mesh needs every draw site that builds a `Mesh`** (the
   `submesh` byte of #177): `Mesh::from_layout(..).with_submesh(params.submesh)` in each
   backend's draw, water and shadow-free paths, resident per-mesh tables keyed
@@ -193,6 +204,10 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   an export whose value is not the default. Compare pixels with the core's reference, on
   both T&L paths (`crates/platform-pc/tests/linear_light.rs`). Break each path once: a scene
   with one state a frame lets all four through.
+- **A small table replaces a fit only after its spacing is measured** (ADR 0089): the same 32
+  columns gave 59/255 spaced evenly and 3.5 spaced by the cube. Sample the reference on the CPU in
+  the test, try sizes there, and write the losers in the ADR. Measure the fit it replaces at its
+  best (least squares), or the gain is made up. State the case it doesn't close too.
 - **Something kept between frames (a lamp's shadow map: ADR 0084) is compared by all it was drawn
   from**, bit for bit: the mesh's revision, the matrix, the pose. Test every way it goes stale (moved,
   posed, rewritten, gone, in and out of reach, a parameter no matrix holds, a mesh loaded again)

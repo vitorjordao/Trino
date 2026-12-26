@@ -12,15 +12,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::Entity;
 
-/// v7: an entity's `props` (issue #174, ADR 0053), and an instance's override
+/// v8: a `light` on an entity (issue #176, ADR 0088). v7: an entity's `props` (issue #174, ADR 0053), and an instance's override
 /// of a prop's value. v6: a model's semantic slot colors (`palette`) and an entity's
 /// high-contrast `outline` (issue #96). v5: an entity's `shadow` (issue
 /// #57, ADR 0025: what it casts, whether it receives). v4: the consoles'
 /// hardware tiers' variants and LOD starts (`n64_expanded`, `n3ds_new`,
 /// issue #54). v3: the Web's (`web`, issue #47). v2: entities may carry
-/// per-platform variants (`platforms`, see [`crate::platform`]). v1 to v6
-/// files load unchanged and save as v7.
-pub const PREFAB_VERSION: u32 = 7;
+/// per-platform variants (`platforms`, see [`crate::platform`]). v1 to v7
+/// files load unchanged and save as v8.
+pub const PREFAB_VERSION: u32 = 8;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Prefab {

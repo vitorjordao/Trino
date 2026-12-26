@@ -35,8 +35,34 @@ gone. `sync_size` does not keep a size whose targets were refused.
 `webglcontextlost` stops the frames; `webglcontextrestored` makes a new renderer on the same canvas,
 fills it and goes on with the game's state. What has to be uploaded again is read again: the pack and
 the bundles through `fetch` with `cache: "force-cache"`, so from the browser's HTTP cache when it kept
-them and from the server when it did not. No copy stays in the page for that day. Ten seconds without
-the event, or three losses in a row, and the page is told `cause: "context-lost"`.
+them and from the server when it did not. No copy stays in the page for that day, except of a pack
+the page handed over as bytes (`load_pack_bytes`), which has no address to ask again. Ten seconds without
+the event, or three losses in a row, and the page is told `cause: "context-lost"`. The ten seconds are
+the page's own frames: a hidden tab, whose frames stop, does not use them up.
+
+**A loss is counted where it is heard, not where a frame sees it.** The browser may send both events
+between two frames. `isContextLost()` is then false in the next one, and every texture is gone all the
+same. The page's listeners count the losses (`memory.rs::Losses`); the frame compares.
+
+**The new renderer takes the old one's settings over** (`PcRenderer::take_over`). A game sets some of
+them once, at its start, and nobody would set them again:
+
+- the game's: surface layers and liquids by the ids it holds, sky tables, camera, light, clear color,
+  texture filter, `set_dynamic_mesh_limit`, meshes, fonts, texture formats, and every
+  `PrecompileRequest` it made (built again in the background);
+- the host's and the player's: strict mode, hardware tier, looks and views, the color-vision filter,
+  stereo view and slider, safe area and window insets, T&L path and threads, mipmaps, BC, the quality in
+  force with its dynamic resolution, `MemoryPolicy`, how small the pictures had become;
+- counters and what the last frame measured, so a report has no hole in it.
+
+The function takes the old renderer apart field by field, with no `..`: a field added to `PcRenderer`
+does not compile until somebody decides about it. What does not come over is what the lost GPU held.
+Textures and LUTs are read again by the host. A runtime texture says it is not held
+(`texture_version` is `None`), so the next `write_texture` sends it. **A render target's picture is gone
+until the game draws it again**, and nothing tells a game that drew it once.
+
+Before the game draws, the new renderer is asked §1's question too, as many times as it takes: a page
+loses its context most often because there was no room.
 
 ### 3. A mesh goes up with its first draw
 
@@ -73,12 +99,17 @@ A page that must load a level again without a network says `WebConfig::keep_bund
 
 - The N64 filter's picture (`trino-vi`) is made for the console profiles alone.
 - The water's copy of the depth is one texel until water reads it, and again after 600 frames without.
-- A game's render target goes after 600 frames in which nobody drew or showed it, and `begin_target`
-  makes it again. On the PC (`KEEP`) both stay once made.
+  On the PC (`KEEP`) it stays once made.
+- A game's render target stays: `trino_core::target` promises its picture until it is drawn again, and
+  a mirror behind a door may be shown a minute later. A game that draws every target it shows in the
+  same frame sets `WebConfig::idle_targets = Some(600)`: one that nobody drew or showed for that many
+  frames goes, and `begin_target` makes it again.
 
 ### 7. Measured, and held
 
-`PcRenderer::video_memory` counts what the renderer holds by kind, `video_memory_peak` the most so far;
+`PcRenderer::video_memory` counts what the renderer holds by kind, the passes parked for the other
+scene precision (ADR 0090) and the sky tables (ADR 0089) included; `video_memory_peak` is the most so
+far, taken where something is made and not only at a frame's end (old and new targets side by side);
 the page logs them as `TRINO_VRAM` and keeps them in `__trino.info.vram`. `tools/web-test/memory.mjs`
 counts the same from outside, by wrapping the browser's own calls, and refuses past a limit as a driver
 does. `run.mjs` runs it with a ceiling.

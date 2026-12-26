@@ -23,13 +23,17 @@ pub struct MemoryPolicy {
     pub release_first: bool,
     /// When a mesh goes up to the GPU T&L.
     pub meshes: MeshUpload,
-    /// Frames without use after which a render target of the game
-    /// ([`Renderer::begin_target`](trino_core::Renderer::begin_target), neither
-    /// drawn nor shown) and the water's copies of the depth are let go of.
-    /// `begin_target` makes it again; one shown again without being drawn
-    /// first shows nothing. `None`: kept until they are asked for in another
-    /// size.
+    /// Frames without water after which its copies of the depth are let go of:
+    /// the next water makes them again, and no picture tells. `None`: kept
+    /// until they are asked for in another size.
     pub idle_frames: Option<u32>,
+    /// Frames after which a render target of the game
+    /// ([`Renderer::begin_target`](trino_core::Renderer::begin_target)) that was
+    /// neither drawn nor shown is let go of. One shown again without being
+    /// drawn first then shows nothing, so this is for a game that draws its
+    /// targets whenever it shows them. `None`, in both policies: a target keeps
+    /// its picture until it is drawn again, as `trino_core::target` says.
+    pub idle_targets: Option<u32>,
     /// Let go of the vertices of a mesh the GPU T&L holds once nothing on the
     /// CPU read them for so many of the renderer's frames (a mapped or planar
     /// shadow, a draw the GPU path refuses, `inspect_model`). A late reader
@@ -55,12 +59,14 @@ impl MemoryPolicy {
         release_first: false,
         meshes: MeshUpload::AtLoad,
         idle_frames: None,
+        idle_targets: None,
         release_meshes: None,
     };
     pub const SAVE: MemoryPolicy = MemoryPolicy {
         release_first: true,
         meshes: MeshUpload::FirstDraw,
         idle_frames: Some(600),
+        idle_targets: None,
         release_meshes: None,
     };
 }
@@ -99,8 +105,10 @@ pub(super) struct Memory {
     pub mesh_budget: Option<u32>,
     /// The frame that sent the most: bytes, meshes, microseconds.
     pub mesh_burst: (u32, u32, u32),
-    /// The most ever held at the end of a frame.
+    /// The most ever held, as [`PcRenderer::video_memory_peak`] says.
     pub peak: VideoMemory,
+    /// Something was made since the memory was last measured.
+    pub grown: bool,
     pub kept: KeptMeshes,
 }
 
@@ -109,18 +117,21 @@ pub(super) struct Memory {
 #[derive(Default)]
 pub(super) struct KeptMeshes {
     /// Read on the CPU at least once: never let go of.
-    read: RefCell<HashSet<u32>>,
+    pub read: RefCell<HashSet<u32>>,
     /// The others the GPU holds.
-    up: HashMap<u32, Up>,
+    pub up: HashMap<u32, Up>,
     /// Without vertices; `true`: someone asked for them.
-    released: RefCell<HashMap<u32, bool>>,
+    pub released: RefCell<HashMap<u32, bool>>,
     /// What changed since [`PcRenderer::take_mesh_changes`].
-    changes: Vec<(ModelId, i64)>,
+    pub changes: Vec<(ModelId, i64)>,
+    /// The bytes held of meshes without vertices when this renderer took over
+    /// from another: they come whole, once.
+    pub short: HashMap<u32, usize>,
 }
 
 /// A mesh the GPU holds.
 #[derive(Default)]
-struct Up {
+pub(super) struct Up {
     frames: u32,
     /// The GPU was asked since it went up, and answered that it had room.
     asked: bool,
@@ -148,6 +159,22 @@ impl KeptMeshes {
         self.up.remove(&id);
         self.released.get_mut().remove(&id);
     }
+
+    /// `id`'s baked bytes, `len` of them, were uploaded.
+    pub fn whole(&mut self, id: ModelId, len: usize) {
+        if let Some(was) = self.short.remove(&id.0) {
+            self.changes.push((id, len as i64 - was as i64));
+        }
+    }
+
+    /// `id` is no more. What its copy grew by since the last
+    /// [`PcRenderer::take_mesh_changes`] goes untold: whoever counts it takes
+    /// off what they knew of.
+    pub fn gone(&mut self, id: ModelId) {
+        self.forget(id.0);
+        self.short.remove(&id.0);
+        self.changes.retain(|c| c.0 != id);
+    }
 }
 
 impl Memory {
@@ -161,6 +188,7 @@ impl Memory {
             mesh_budget: None,
             mesh_burst: (0, 0, 0),
             peak: VideoMemory::default(),
+            grown: false,
             kept: KeptMeshes::default(),
         }
     }
@@ -244,7 +272,7 @@ impl PcRenderer {
         targets += self.water.target_bytes();
         targets += self.scene.as_ref().map_or(0, |s| s.bytes());
         if let Some(m) = &self.msaa_targets {
-            targets += view_bytes(&m.color) + texture_bytes(&m.depth_tex);
+            targets += m.bytes();
         }
         if let Some(s) = &self.second {
             targets += texture_bytes(&s.tex) + view_bytes(&s.depth_view);
@@ -296,16 +324,39 @@ impl PcRenderer {
         buffers.into_iter().fold(textures, mix)
     }
 
-    /// The most video memory held at the end of any frame so far.
+    /// The most video memory held so far: at the end of a frame, before an
+    /// asset or a set of targets is let go of (a load that no frame drew), and
+    /// with two sets of targets side by side where a new size makes the new
+    /// ones first. What a pass makes and lets go of within one frame is not
+    /// in it.
     pub fn video_memory_peak(&self) -> VideoMemory {
+        let now = self.video_memory();
+        if self.memory.grown && now.total() > self.memory.peak.total() {
+            return now;
+        }
         self.memory.peak
     }
 
-    pub(super) fn note_memory(&mut self) {
-        let now = self.video_memory();
+    /// Something is about to be let go of: this may have been the most held.
+    pub(super) fn note_growth(&mut self) {
+        if std::mem::take(&mut self.memory.grown) {
+            self.note_beside(0);
+        }
+    }
+
+    /// `more` bytes of targets are held beside what
+    /// [`video_memory`](Self::video_memory) counts.
+    pub(super) fn note_beside(&mut self, more: u64) {
+        let mut now = self.video_memory();
+        now.targets += more;
         if now.total() > self.memory.peak.total() {
             self.memory.peak = now;
         }
+    }
+
+    pub(super) fn note_memory(&mut self) {
+        self.memory.grown = false;
+        self.note_beside(0);
         let t = &self.last_times;
         if t.mesh_upload_bytes > self.memory.mesh_burst.0 {
             self.memory.mesh_burst = (t.mesh_upload_bytes, t.mesh_uploads, t.mesh_upload_us);
@@ -391,10 +442,15 @@ impl PcRenderer {
 
     /// The picture's own targets at `size`.
     pub(super) fn make_picture(&mut self, size: (u32, u32)) {
+        self.note_growth();
         if self.memory.policy.release_first {
             self.free_targets();
         }
         let (tex, view, depth, depth_tex) = create_targets(&self.device, size, self.view_formats);
+        if !self.memory.policy.release_first {
+            self.note_beside(texture_bytes(&tex) + texture_bytes(&depth_tex));
+        }
+        self.memory.grown = true;
         self.blit_bind_group = super::create_blit_bind_group(
             &self.device,
             &self.sprite_bgl,
@@ -410,7 +466,7 @@ impl PcRenderer {
 
     /// The targets the full-screen passes made for themselves.
     fn pass_bytes(&self) -> u64 {
-        let hdr = self.hdr_sets.iter().flatten();
+        let hdr = (self.hdr_sets.iter()).chain(&self.parked.sets).flatten();
         let ao = [&self.ao_pass, &self.ao_pass_ms].into_iter().flatten();
         let maps = [&self.shadow_map, &self.shadow_map_ms]
             .into_iter()
@@ -425,10 +481,16 @@ impl PcRenderer {
             + self
                 .atmos_passes
                 .iter()
+                .chain(&self.parked.atmos)
                 .flatten()
                 .map(|p| p.bytes())
                 .sum::<u64>()
-            + self.post_pass.as_ref().map_or(0, |p| p.bytes())
+            + [&self.post_pass, &self.parked.post]
+                .into_iter()
+                .flatten()
+                .map(|p| p.bytes())
+                .sum::<u64>()
+            + self.layer.as_ref().map_or(0, |l| l.bytes())
             + self.linear_gpu.as_ref().map_or(0, |p| p.bytes())
             + self.blend_gpu.as_ref().map_or(0, |p| p.bytes())
             + self.cvd.as_ref().map_or(0, |p| p.bytes())
@@ -449,18 +511,24 @@ impl PcRenderer {
         {
             p.release();
         }
-        for s in self.hdr_sets.iter_mut().flatten() {
+        let parked = &mut self.parked;
+        for s in self.hdr_sets.iter_mut().chain(&mut parked.sets).flatten() {
             s.ao.invalidate();
             s.map.release();
         }
-        for p in self.atmos_passes.iter_mut().flatten() {
+        let atmos = self.atmos_passes.iter_mut().chain(&mut parked.atmos);
+        for p in atmos.flatten() {
             p.release();
         }
-        if let Some(p) = &mut self.post_pass {
+        for p in [&mut self.post_pass, &mut parked.post]
+            .into_iter()
+            .flatten()
+        {
             p.release();
         }
+        self.layer = None;
         if let Some(p) = &mut self.linear_gpu {
-            p.release();
+            p.release(&self.device);
         }
         if let Some(p) = &mut self.blend_gpu {
             p.release();

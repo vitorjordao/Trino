@@ -744,7 +744,10 @@ impl ModelParams {
     /// draws, -8 to 7 (clamped): the lower is drawn first, under the others,
     /// and distance decides only between equal orders
     /// ([`DrawFlags::with_order`](crate::DrawFlags::with_order), issue #222,
-    /// ADR 0082). It moves no opaque draw and no water.
+    /// ADR 0082). It moves no water. Among opaque draws it changes the cost
+    /// and not the picture: they go from near to far, and one at a higher
+    /// order after the others, as a sky that is mostly hidden should
+    /// (ADR 0090 §6).
     ///
     /// **One batch only.** These end it, and what comes after is over it
     /// whatever its order: any 2D draw ([`Renderer::fill_rect`], a sprite,
@@ -1188,6 +1191,39 @@ pub trait Renderer {
     /// light, linear light, lamps, wetness); a draw past them is lit by
     /// [`Light`](crate::Light), without shadow, and counted.
     fn set_linear_light(&mut self, _light: Option<&crate::lit::LinearLight>) {}
+
+    /// Hand over a sky for this frame's linear lights to mirror
+    /// ([`crate::lit::SkyTable`], issue #299, ADR 0089): put the answer in
+    /// [`LinearLight::sky_table`](crate::lit::LinearLight::sky_table),
+    /// beside a reflection with a strength. Push it every frame, after
+    /// [`begin_frame`](Self::begin_frame): only a table that changed is sent
+    /// to the GPU, so one may also change every frame.
+    ///
+    /// A frame holds [`SkyId::MAX`](crate::lit::SkyId::MAX) different ones.
+    /// Past them, and where [`Caps::linear_light`] is false,
+    /// [`SkyId::NONE`](crate::lit::SkyId::NONE): the light then mirrors its
+    /// reflection's three colors, so give those too. Bake only where the cap
+    /// is true ([`SkyTable::bake`](crate::lit::SkyTable::bake) is slow, and
+    /// nothing else reads a table).
+    fn push_sky(&mut self, _table: &crate::lit::SkyTable) -> crate::lit::SkyId {
+        crate::lit::SkyId::NONE
+    }
+
+    /// Whether the next translucent draws (blended, additive, multiplying)
+    /// receive shadows under a [linear light](Self::set_linear_light), as
+    /// opaque ones do: the sun's map and the marked lamps'
+    /// ([`set_light_shadows`](Self::set_light_shadows)) take their part of
+    /// the light away (issue #299, ADR 0089). A
+    /// [`NO_SHADOW_RECEIVE`](crate::DrawFlags::NO_SHADOW_RECEIVE) draw still
+    /// receives none, and no translucent draw is written to a map. The
+    /// shadow under it is drawn too: a pane shows both.
+    ///
+    /// `false` by default and at every [`begin_frame`](Self::begin_frame);
+    /// call it around the draws that want it. Does not end the 3D batch.
+    /// Ignored where [`Caps::linear_light`] is false, by draws the linear
+    /// light doesn't light (unlit ones, water, billboards), and in a render
+    /// target.
+    fn set_translucent_shadows(&mut self, _on: bool) {}
 
     /// Blend the next translucent draws in linear light
     /// ([`crate::lit::LinearBlend`], issue #238, ADR 0068) where

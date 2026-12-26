@@ -55,6 +55,9 @@ pub struct PrecompileRequest {
     /// it ([`with_linear`](Self::with_linear)). `None`: they are built in
     /// the first frame that needs them, as `EVERYTHING` can't know which.
     pub linear: Option<LinearPasses>,
+    /// The bits of the post stack's scene its passes are built for: one
+    /// format, never both ([`with_precision`](Self::with_precision)).
+    pub precision: crate::post::ScenePrecision,
 }
 
 /// What a game's frames under [`Renderer::set_linear_light`] ask for
@@ -76,6 +79,8 @@ pub struct LinearPasses {
     pub reflection: bool,
     /// Some light has `Reflection::grazing` or `LinearLight::metal_shine`.
     pub measured: bool,
+    /// Some light has a [`crate::lit::LinearLight::sky_table`].
+    pub sky_table: bool,
     /// Some lamp is marked ([`crate::Renderer::set_light_shadows`]).
     pub lamp_shadows: bool,
 }
@@ -86,7 +91,17 @@ impl LinearPasses {
         LinearPasses {
             reflection: light.reflection.is_on(),
             measured: light.reflection.grazing > 0.0 || light.metal_shine > 0.0,
+            // (Tables live a frame: at the load no light has one yet.)
+            sky_table: light.sky_table.is_some(),
             lamp_shadows: false,
+        }
+    }
+
+    /// The game pushes a sky ([`crate::Renderer::push_sky`]).
+    pub const fn with_sky_table(self) -> LinearPasses {
+        LinearPasses {
+            sky_table: true,
+            ..self
         }
     }
 
@@ -103,11 +118,13 @@ impl PrecompileRequest {
         mode: PrecompileMode::Background,
         all_settings: true,
         linear: None,
+        precision: crate::post::ScenePrecision::Bits64,
     };
     pub const CURRENT: PrecompileRequest = PrecompileRequest {
         mode: PrecompileMode::Background,
         all_settings: false,
         linear: None,
+        precision: crate::post::ScenePrecision::Bits64,
     };
 
     pub const fn blocking(self) -> PrecompileRequest {
@@ -123,6 +140,14 @@ impl PrecompileRequest {
             linear: Some(passes),
             ..self
         }
+    }
+
+    /// The post stack's passes for `PostSettings::precision` = `precision`,
+    /// in place of the 64-bit ones. (`CURRENT` follows the last frame's
+    /// format by itself.) Where the GPU can't blend into the 32-bit format,
+    /// the frame's fallback is what is built.
+    pub const fn with_precision(self, precision: crate::post::ScenePrecision) -> PrecompileRequest {
+        PrecompileRequest { precision, ..self }
     }
 }
 

@@ -945,6 +945,17 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         e.glow = None;
     }
 
+    // Light (issue #176).
+    let mut remove_light = false;
+    if let Some(l) = &mut e.light {
+        theme::component(ui, "c-light", icon::LIGHTBULB, c::LIGHT, "Light", |ui| {
+            remove_light = light_component(ui, l)
+        });
+    }
+    if remove_light {
+        e.light = None;
+    }
+
     // Sound source.
     let mut remove_sound = false;
     if let Some(snd) = &mut e.sound {
@@ -1182,6 +1193,14 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 }
                 if e.glow.is_none() && ui.button(format!("{}  Glow", icon::SUN)).clicked() {
                     e.glow = Some(trino_scene::GlowComponent::default());
+                }
+                if e.light.is_none()
+                    && ui
+                        .button(format!("{}  Light", icon::LIGHTBULB))
+                        .on_hover_text("A point or spot light that follows this entity")
+                        .clicked()
+                {
+                    e.light = Some(trino_scene::LightComponent::default());
                 }
                 if e.model.is_some()
                     && e.outline.is_none()
@@ -3728,6 +3747,24 @@ pub(crate) fn scene_post(
     theme::prop(ui, "Grain", |ui| {
         ui.add(theme::slider(&mut p.grain, 0.0..=1.0));
     });
+    theme::prop(ui, "Precision", |ui| {
+        egui::ComboBox::from_id_salt("post-precision")
+            .selected_text(p.precision.label())
+            .show_ui(ui, |ui| {
+                for v in trino_scene::PrecisionDef::ALL {
+                    ui.selectable_value(&mut p.precision, v, v.label());
+                }
+            })
+            .response
+            .on_hover_text(
+                "Bits a pixel of the 3D takes under the stack (PC and Web). 32 bits halve \
+                 its memory traffic, most of a frame's cost on an integrated GPU; slow \
+                 gradients can show steps, which a little grain hides.",
+            )
+            .widget_info(|| {
+                egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Post precision")
+            });
+    });
     if ui.small_button("Reset to defaults").clicked() {
         *p = trino_scene::PostDef::default();
     }
@@ -4045,6 +4082,101 @@ fn glow_component(ui: &mut egui::Ui, g: &mut trino_scene::GlowComponent) -> bool
                  profiles (the PC and the Web bloom instead).",
             );
     });
+    ui.small_button(format!("{} Remove", icon::TRASH)).clicked()
+}
+
+/// An entity's Light component (issue #176). Returns true to remove it.
+fn light_component(ui: &mut egui::Ui, l: &mut trino_scene::LightComponent) -> bool {
+    use trino_scene::LightKindDef;
+    theme::prop(ui, "Kind", |ui| {
+        let spot = matches!(l.kind, LightKindDef::Spot { .. });
+        egui::ComboBox::from_id_salt("light-kind")
+            .selected_text(if spot { "Spot" } else { "Point" })
+            .show_ui(ui, |ui| {
+                if ui.selectable_label(!spot, "Point").clicked() {
+                    l.kind = LightKindDef::Point;
+                }
+                if ui.selectable_label(spot, "Spot").clicked() && !spot {
+                    l.kind = LightKindDef::SPOT;
+                }
+            });
+    });
+    theme::prop(ui, "Color", |ui| theme::color_rgb(ui, &mut l.color));
+    let named = |r: egui::Response, name: &'static str| {
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, name));
+        r
+    };
+    theme::prop(ui, "Intensity", |ui| {
+        let r = ui.add(theme::drag(&mut l.intensity).speed(0.02).range(0.0..=100.0));
+        named(r, "Light intensity");
+    });
+    theme::prop(ui, "Reach", |ui| {
+        let r = ui.add(
+            theme::drag(&mut l.radius)
+                .speed(0.05)
+                .range(0.05..=1000.0)
+                .suffix(" m"),
+        );
+        named(r, "Light reach").on_hover_text(
+            "Where it reaches zero. The entity's scale does not change it; a short reach \
+             keeps more draws off the consoles' CPU.",
+        );
+    });
+    if let LightKindDef::Spot { inner, outer } = &mut l.kind {
+        theme::prop(ui, "Cone", |ui| {
+            let r = ui.add(
+                theme::drag(outer)
+                    .speed(0.25)
+                    .range(1.0..=90.0)
+                    .suffix("\u{b0}"),
+            );
+            // Only an edit of the cone moves the inner one: showing a file
+            // that has them the other way round changes nothing.
+            if r.changed() {
+                *inner = inner.min(*outer);
+            }
+            named(r, "Spot outer angle")
+                .on_hover_text("Half-angle where it ends. It shines along the blue axis (+Z)");
+            let r = ui.add(
+                theme::drag(inner)
+                    .speed(0.25)
+                    .range(0.0..=*outer)
+                    .suffix("\u{b0}"),
+            );
+            named(r, "Spot inner angle").on_hover_text("Half-angle of its full strength");
+        });
+    }
+    let mut casts = l.shadow.is_some();
+    if ui
+        .checkbox(&mut casts, "Casts a shadow")
+        .on_hover_text(
+            "On the PC and the Web, for the two most relevant lamps that ask, with Linear \
+             Light on in the scene settings. The consoles draw none.",
+        )
+        .changed()
+    {
+        l.shadow = casts.then(trino_scene::LampShadowDef::default);
+    }
+    if let Some(s) = &mut l.shadow {
+        theme::prop(ui, "Strength", |ui| {
+            ui.add(theme::slider(&mut s.strength, 0.0..=1.0))
+        });
+        theme::prop(ui, "Softness", |ui| {
+            ui.add(theme::slider(&mut s.softness, 0..=255))
+        });
+        theme::prop(ui, "Bias", |ui| {
+            let d = theme::drag(&mut s.bias).speed(0.002).range(0.0..=1.0);
+            ui.add(d.suffix(" m"))
+        });
+        theme::prop(ui, "Near", |ui| {
+            let d = theme::drag(&mut s.near).speed(0.01).range(0.0..=100.0);
+            ui.add(d.suffix(" m"))
+                .on_hover_text("Nothing closer casts. 0: a 64th of the reach")
+        });
+    }
+    for p in l.problems() {
+        ui.label(RichText::new(p).size(11.5).color(c::WARN));
+    }
     ui.small_button(format!("{} Remove", icon::TRASH)).clicked()
 }
 

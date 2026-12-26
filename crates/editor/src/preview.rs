@@ -15,7 +15,7 @@ pub const GRID: ModelId = ModelId(trino_core::asset_id("__editor/preview-grid"))
 
 pub struct Preview {
     render_state: RenderState,
-    pub renderer: PcRenderer,
+    pub renderer: Box<PcRenderer>,
     texture: egui::TextureId,
     pub profile: SimProfile,
     size: (u32, u32),
@@ -28,7 +28,7 @@ impl Preview {
     pub fn new(render_state: RenderState, profile: SimProfile) -> Self {
         let device = wgpu::Device::clone(&render_state.device);
         let queue = wgpu::Queue::clone(&render_state.queue);
-        let mut renderer = PcRenderer::with_device(device, queue, profile);
+        let mut renderer = Box::new(PcRenderer::with_device(device, queue, profile));
         renderer.upload_mesh(GRID, crate::viewport::grid_tmdl());
         let texture = render_state.renderer.write().register_native_texture(
             &render_state.device,
@@ -105,7 +105,7 @@ impl Preview {
             ui.ctx().request_repaint();
         }
         let camera = self.cam.camera();
-        let r = &mut self.renderer;
+        let r = &mut *self.renderer;
         r.begin_frame(Color::rgb(20, 22, 30));
         r.set_camera(&camera);
         r.set_light(&trino_core::DEFAULT_LIGHT);

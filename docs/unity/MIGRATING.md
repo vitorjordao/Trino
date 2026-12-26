@@ -51,7 +51,7 @@ code translates, and how far the result is from the original.
 | URP Lit / Unlit materials | `*.material.ron` | **Today**, lit per vertex; per pixel in linear light on the PC and the Web with `linear_light` (ADR 0067), diffuse plus a mirrored three-color sky (ADR 0069) |
 | Custom shaders, Shader Graph | Material fields, or baked textures | **By hand**, case by case (step 3.5) |
 | Baked lighting, light probes | None | Redo with vertex colors, or keep the look real time |
-| Point and spot lights in scenes | `set_local_lights` from code | Scene component and spots are **not yet** ([#176](https://github.com/vitorjordao/Trino/issues/176)) |
+| Point and spot lights in scenes | The `light` component; `LightPicker` hands the frame its best ones | **Today** (ADR 0088); the importer does not map them yet ([#176](https://github.com/vitorjordao/Trino/issues/176)) |
 | `LineRenderer`, `TrailRenderer`, a rope you move every frame | `RibbonWriter` over a dynamic mesh, with `Trail` and `Rope` for the moving ones ([ADR 0058](../adr/0058-ribbons.md)) | **Today** on the PC and the Web ([#192](https://github.com/vitorjordao/Trino/issues/192)); the consoles draw no dynamic meshes, so draw billboards along the trail's points there |
 | Box, sphere, capsule, mesh colliders | The same shapes | **Today**; a rotated box collides as its bounding box ([#181](https://github.com/vitorjordao/Trino/issues/181)) |
 | Rigidbody player | A character controller (a box), or your own mover over shape casts | **Today** |
@@ -363,6 +363,9 @@ This is where a URP game differs most, so measure it first.
   `surroundings: Gradient(..)`. A material's smoothness is its `gloss`, its metallic its
   `metal`; the importer writes both. Add `grazing: 1.0` and `metal_shine: 1.0` for rims and
   metal highlights closer to the source's (ADR 0083).
+  A skybox with a thin bright horizon doesn't fit three colors: write it as a function of the
+  height, bake a `SkyTable` from it at the load, where `caps().linear_light`, and push it every
+  frame (ADR 0089).
   There are no cube maps and no reflection probes.
 - **Ambient.** Unity's gradient ambient has three colors; `linear_light`'s
   `ambient: Trilight(..)` takes them (the base `light` has two, sky and ground). Unity
@@ -370,11 +373,15 @@ This is where a URP game differs most, so measure it first.
   (light a white sphere with the ambient alone and read a few normals) and pass the
   coefficients as `Sh` when `Trilight`'s gradient isn't close enough.
 - **Lamps.** `falloff: InverseSquare` under `linear_light` is a windowed `1/d²`; the
-  default is the engine's `(1 − d²/r²)²`.
-- **Local lights** are set by the game each frame (8 on the PC and the Web), not placed
-  in the scene. Keep your lamps in a table, pick the nearest each frame, and add
-  hysteresis so none flickers at the edge of the budget. A scene component, spot lights
-  and the selection are [#176](https://github.com/vitorjordao/Trino/issues/176).
+  default is the engine's `(1 − d²/r²)²`. `cone: Smooth` or `cone: Squared` picks how a spot fades
+  toward its outer angle (ADR 0089); by default each falloff has its own.
+- **Transparent surfaces that receive shadows.** Call `set_translucent_shadows(true)` around them,
+  under `linear_light` (ADR 0089); by default they take the full sun.
+- **Point and spot lights** are the `light` component (GameObject › Light, ADR 0088). A frame gets
+  8 on the PC and the Web, 4 on the 3DS and 2 on the N64, whatever the scene has: keep a
+  `LightPicker` and call `pick` and `apply` each frame. Unity's angles are the whole cone's;
+  Trino's `inner` and `outer` are half of them. Two of them can cast a shadow, on the PC and the
+  Web. There is no culling mask.
 - **Baked lightmaps and probes** do not exist. Bake the light into vertex colors in
   Blender, or keep the scene real time.
 - **Post-processing** lives in the scene's settings: bloom, vignette, color grading by

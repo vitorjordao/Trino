@@ -98,7 +98,15 @@ mod web {
         let save = if save.is_empty() { "castle64" } else { save };
         let mut host = WebHost::new(WebConfig::new(save, &query)).await?;
         host.platform.set_heap(Some(&HEAP));
-        host.load_pack(which.pack()).await?;
+        // `?pack=bytes`: as a page that fetches its pack itself, for the
+        // memory check (tools/web-test/memory.mjs).
+        if query.get("pack").as_deref() == Some("bytes") {
+            let bytes = trino_platform_web::fetch(which.pack()).await?;
+            host.set_groups_beside(which.pack());
+            host.load_pack_bytes(&bytes)?;
+        } else {
+            host.load_pack(which.pack()).await?;
+        }
         if selftest {
             crate::selftest::start(host);
             return Ok(());

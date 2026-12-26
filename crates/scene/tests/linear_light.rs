@@ -253,3 +253,28 @@ fn the_measured_terms_are_asked_for_and_survive_a_save() {
     let l = s.environment.core_linear_light().unwrap();
     assert_eq!((l.metal_shine, l.reflection), (1.0, Reflection::OFF));
 }
+
+/// How a spot's cone fades: unwritten while it is the falloff's own,
+/// read, saved and exported.
+#[test]
+fn the_cone_is_asked_for_and_survives_a_save() {
+    use trino_core::lit::ConeFade;
+    let plain = scene("linear_light: Some((falloff: InverseSquare)),");
+    assert!(!plain.to_ron().contains("cone"));
+    let got = |s: &Scene| s.environment.core_linear_light().unwrap().cone;
+    assert_eq!(got(&plain), ConeFade::Falloff);
+    let lib = trino_scene::Library::default();
+    let export = |s: &Scene| trino_scene::codegen::to_rust_for(s, &lib, Target::Pc).0;
+    assert!(!export(&plain).contains("ConeFade"));
+    for (name, want) in [("Smooth", ConeFade::Smooth), ("Squared", ConeFade::Squared)] {
+        let s = scene(&format!("linear_light: Some((cone: {name})),"));
+        assert_eq!(got(&s), want);
+        let again = Scene::from_ron(&s.to_ron()).expect("its own text parses");
+        assert_eq!(got(&again), want);
+        let code = export(&s);
+        assert!(
+            code.contains(&format!("cone: trino_core::lit::ConeFade::{name},")),
+            "{code}"
+        );
+    }
+}

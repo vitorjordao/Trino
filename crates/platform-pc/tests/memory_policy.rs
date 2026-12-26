@@ -197,6 +197,7 @@ fn targets_nobody_uses_are_not_made_or_let_go() {
     let _g = gpu();
     let policy = MemoryPolicy {
         idle_frames: Some(3),
+        idle_targets: Some(3),
         ..MemoryPolicy::SAVE
     };
     let (Some(mut keep), Some(mut r)) = (renderer(MemoryPolicy::KEEP), renderer(policy)) else {
@@ -237,7 +238,8 @@ fn targets_nobody_uses_are_not_made_or_let_go() {
     assert_eq!(r.video_memory().targets, plain, "dry for a while");
     assert!(want == water(&mut r, true), "wet again");
 
-    // A render target: gone once nobody drew it or showed it, back when drawn.
+    // A render target, when the host says so: gone once nobody drew it or
+    // showed it, back when drawn.
     let mirror = RenderTarget::new("targets/mirror", 64, 64);
     let shown = |r: &mut PcRenderer, draw: bool, show: bool| {
         r.begin_frame(Color::BLACK);
@@ -424,4 +426,255 @@ fn one_answer_is_enough_for_a_copy_to_go() {
     }
     scene(&mut r, 0.0, ShadowCast::None);
     assert_eq!(r.mesh_bytes(FLOOR), 0);
+}
+
+/// The contract of `trino_core::target`: a target keeps its picture until it
+/// is drawn again, however long nobody shows it. A portrait drawn once, a
+/// level of play, and the portrait shown again.
+#[test]
+fn a_target_drawn_once_is_there_for_as_long_as_it_takes() {
+    let _g = gpu();
+    let Some(mut r) = renderer(MemoryPolicy::SAVE) else {
+        return;
+    };
+    let portrait = RenderTarget::new("targets/portrait", 32, 32);
+    r.begin_frame(Color::BLACK);
+    assert!(r.begin_target(&portrait, Color::rgb(200, 30, 30)));
+    r.end_target();
+    r.end_frame();
+    let limit = MemoryPolicy::SAVE.idle_frames.unwrap();
+    for _ in 0..limit + 10 {
+        r.begin_frame(Color::BLACK);
+        r.end_frame();
+    }
+    r.begin_frame(Color::BLACK);
+    r.draw_sprite(portrait.sprite, Vec2::ZERO, &Default::default());
+    assert_eq!(end(&mut r)[..3], [200, 30, 30]);
+}
+
+/// Water inside a render target takes the stand-in for the screen's copy of
+/// the depth, through every way the screen's targets are made again.
+#[test]
+fn water_in_a_target_outlives_a_new_size() {
+    let _g = gpu();
+    for msaa in [false, true] {
+        let (Some(mut keep), Some(mut r)) =
+            (renderer(MemoryPolicy::KEEP), renderer(MemoryPolicy::SAVE))
+        else {
+            return;
+        };
+        let pond = RenderTarget::new("targets/pond", 64, 64);
+        let picture = |r: &mut PcRenderer, screen: bool| {
+            r.begin_frame(Color::rgb(30, 40, 60));
+            r.set_light(&DEFAULT_LIGHT);
+            r.set_water(0.5, &[]);
+            let camera = Camera3 {
+                eye: Vec3::new(0.0, 2.2, -6.0),
+                target: Vec3::new(0.0, 0.8, 0.0),
+                fov_y: 55f32.to_radians(),
+                ..Camera3::DEFAULT
+            };
+            let sheet = ModelParams {
+                texture: Some(WHITE),
+                water: Some(Water::default()),
+                tint: Color::rgba(80, 120, 220, 150),
+                ..ModelParams::DEFAULT
+            };
+            let v = Material::VertexLit;
+            assert!(r.begin_target(&pond, Color::rgb(200, 30, 30)));
+            r.set_camera(&camera);
+            r.draw_model_matrix(FLOOR, &Mat34::IDENTITY, v, &sheet);
+            r.end_target();
+            r.set_camera(&camera);
+            if screen {
+                r.draw_model_matrix(FLOOR, &Mat34::IDENTITY, v, &sheet);
+            }
+            r.end_frame();
+            r.read_target(&pond).unwrap()
+        };
+        for r in [&mut keep, &mut r] {
+            r.set_msaa(msaa);
+        }
+        let want = picture(&mut keep, false);
+        assert!(
+            want[..4] != want[32 * 64 * 4 + 32 * 4..][..4],
+            "water shows"
+        );
+        // A new size, a new scale, the targets let go of and made again; with
+        // the screen's own copy held and without.
+        for screen in [false, true] {
+            assert!(want == picture(&mut r, screen), "first, msaa {msaa}");
+            r.set_internal_size(200, 120);
+            assert!(want == picture(&mut r, screen), "a size, msaa {msaa}");
+            r.set_render_scale(0.5);
+            assert!(want == picture(&mut r, screen), "a scale, msaa {msaa}");
+            r.release_targets();
+            r.rebuild_targets();
+            assert!(want == picture(&mut r, screen), "again, msaa {msaa}");
+            r.set_render_scale(1.0);
+        }
+    }
+}
+
+/// A mesh read again whose group leaves before anyone heard of it: whoever
+/// counts the copies took off what they knew of, and hears of no more.
+#[test]
+fn a_mesh_that_left_tells_of_no_change() {
+    let _g = gpu();
+    let policy = MemoryPolicy {
+        release_meshes: Some(1),
+        ..MemoryPolicy::SAVE
+    };
+    let Some(mut r) = renderer(policy) else {
+        return;
+    };
+    let mut counted: i64 = MODELS.iter().map(|m| r.mesh_bytes(*m) as i64).sum();
+    for _ in 0..4 {
+        scene(&mut r, 0.0, ShadowCast::None);
+        r.memory_asked();
+        r.memory_is_fine();
+    }
+    assert_eq!(r.mesh_bytes(FLOOR), 0);
+    counted += r.take_mesh_changes().iter().map(|c| c.1).sum::<i64>();
+    assert_eq!(counted, r.mesh_copies() as i64);
+    let known = r.mesh_bytes(SKIN) as i64;
+    r.refill_mesh(SKIN, baked(SKIN));
+    r.refill_mesh(FLOOR, baked(FLOOR));
+    r.remove_mesh(SKIN);
+    counted -= known;
+    counted += r.take_mesh_changes().iter().map(|c| c.1).sum::<i64>();
+    assert_eq!(counted, r.mesh_copies() as i64);
+}
+
+/// After a refusal the game's own textures are not known to be there: they read
+/// as not held, and the next write makes them anew.
+#[test]
+fn a_texture_the_gpu_may_have_refused_is_written_again() {
+    use trino_core::{TextureImage, TextureWrite};
+    let _g = gpu();
+    let Some(mut r) = renderer(MemoryPolicy::SAVE) else {
+        return;
+    };
+    let id = SpriteId(78);
+    let image = TextureImage {
+        width: 2,
+        height: 2,
+        rgba: &[255; 16],
+    };
+    assert_eq!(r.write_texture(id, &image, 3), Ok(TextureWrite::Uploaded));
+    r.begin_frame(Color::BLACK);
+    end(&mut r);
+    assert_eq!(r.texture_version(id), Some(3));
+    r.doubt_runtime_textures();
+    assert_eq!(r.texture_version(id), None);
+    assert_eq!(r.write_texture(id, &image, 3), Ok(TextureWrite::Uploaded));
+    assert_eq!(r.texture_version(id), Some(3));
+    r.begin_frame(Color::BLACK);
+    r.draw_sprite(id, Vec2::ZERO, &Default::default());
+    assert_eq!(end(&mut r)[..3], [255; 3]);
+}
+
+/// The peak sees what no end of a frame does: a load let go of before anything
+/// was drawn, and the old targets beside the new ones.
+#[test]
+fn the_peak_is_the_most_held_and_not_the_last_frames() {
+    let _g = gpu();
+    let (Some(mut keep), Some(mut save)) =
+        (renderer(MemoryPolicy::KEEP), renderer(MemoryPolicy::SAVE))
+    else {
+        return;
+    };
+    // (More than the renderer's start had held.)
+    let (big, side) = (SpriteId(77), 1024);
+    let bytes = u64::from(side * side * 4);
+    for r in [&mut keep, &mut save] {
+        r.set_internal_size(800, 450);
+        r.end_frame();
+        let before = r.video_memory().total();
+        r.upload_sprite(big, side, side, &vec![255; bytes as usize]);
+        r.remove_sprite(big);
+        r.end_frame();
+        let peak = r.video_memory_peak();
+        assert!(peak.total() >= before + bytes, "{peak:?}, {before} before");
+        assert!(r.video_memory().total() <= before);
+    }
+    let sizes = |w: u64, h: u64| w * h * 8;
+    keep.set_internal_size(1600, 900);
+    save.set_internal_size(1600, 900);
+    let both = sizes(1600, 900) + sizes(800, 450);
+    let (keep, save) = (keep.video_memory_peak(), save.video_memory_peak());
+    assert!(keep.targets >= both, "both sets: {keep:?}");
+    assert!(save.targets < both, "one after the other: {save:?}");
+    assert!(save.targets >= sizes(1600, 900));
+}
+
+/// The passes of the other precision, the layer of what is drawn once per
+/// pixel and the sky tables are let go of and counted like the rest.
+#[test]
+fn every_target_of_the_float_scene_goes_and_comes_back() {
+    use trino_core::lit::{LinearLight, Reflection, SkyTable};
+    use trino_core::shadow::ShadowTier;
+    use trino_core::{Bloom, PostSettings, ScenePrecision};
+    let _g = gpu();
+    let Some(mut r) = renderer(MemoryPolicy::SAVE) else {
+        return;
+    };
+    // (Both kinds of day: one that goes from blue to white, one green.)
+    let skies = [Vec3::new(0.2, 0.4, 1.0), Vec3::new(0.1, 0.9, 0.2)]
+        .map(|c| SkyTable::bake(&|y| c * (0.5 + 0.5 * y)));
+    let frame = |r: &mut PcRenderer, precision, sky: usize| {
+        begin(r);
+        r.set_post(Some(&PostSettings {
+            precision,
+            bloom: Some(Bloom::default()),
+            ..PostSettings::DEFAULT
+        }));
+        // (Drawn once per pixel at 32 bits: a layer.)
+        r.set_shadows(Some(&ShadowSettings {
+            tier_max: ShadowTier::Planar,
+            ..ShadowSettings::DEFAULT
+        }));
+        r.set_shadow_receivers(&[ShadowPlane::ground(0.0)]);
+        let sky_table = r.push_sky(&skies[sky]);
+        r.set_linear_light(Some(&LinearLight {
+            sky_table,
+            reflection: Reflection {
+                strength: 1.0,
+                ..Reflection::default()
+            },
+            ..LinearLight::DEFAULT
+        }));
+        let v = Material::VertexLit;
+        let metal = ModelParams {
+            metal: 255,
+            gloss: 200,
+            shadow: ShadowCast::Mesh,
+            ..ModelParams::DEFAULT
+        };
+        r.draw_model_matrix(FLOOR, &Mat34::IDENTITY, v, &ModelParams::DEFAULT);
+        r.draw_model_matrix(SKIN, &at(0.0, 0.0), v, &metal);
+        end(r)
+    };
+    use ScenePrecision::{Bits32, Bits64};
+    let small = r.video_memory().targets;
+    let other = frame(&mut r, Bits64, 1);
+    let want = [Bits64, Bits32].map(|p| frame(&mut r, p, 0));
+    assert!(want[0] != other, "the sky shows");
+    assert!(r.scene_memory().layer > 0 && r.scene_memory().chain > 0);
+    // The table alone is more than this after everything was let go of.
+    let table = 8 * (SkyTable::HEIGHTS * SkyTable::ROUGHNESSES) as u64;
+    assert!(r.video_memory().targets > small + table);
+    r.release_targets();
+    // (The renderer's own two stay counted; the passes have their stand-ins.)
+    let left = r.video_memory().targets;
+    assert!(left <= small + 64, "{left} left, {small} at the start");
+    r.rebuild_targets();
+    // (The post stack's own scene is made with the rest: two colors' worth.)
+    r.set_post(None);
+    r.begin_frame(Color::BLACK);
+    r.end_frame();
+    assert!(r.video_memory().targets <= small + 64);
+    for (p, want) in [Bits32, Bits64].into_iter().zip([&want[1], &want[0]]) {
+        assert!(*want == frame(&mut r, p, 0), "{p:?} after a release");
+    }
 }

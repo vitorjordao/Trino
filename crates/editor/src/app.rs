@@ -3954,6 +3954,18 @@ impl App {
             "Alt+Shift+N",
             Cmd::CreateEmpty(true),
         );
+        let t = self.scene_view.cam.target;
+        for (name, spot) in [("Create point light", false), ("Create spot light", true)] {
+            let light = crate::panels::hierarchy::new_light(spot, [t.x, 0.0, t.z]);
+            add(
+                name.into(),
+                "GameObject",
+                Cmd::Create {
+                    parent: None,
+                    entity: Box::new(light),
+                },
+            );
+        }
         add("Move to view".into(), "Ctrl+Alt+F", Cmd::MoveToView);
         add("Align with view".into(), "Ctrl+Shift+F", Cmd::AlignWithView);
         add(

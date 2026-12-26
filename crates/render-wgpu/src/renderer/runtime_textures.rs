@@ -18,6 +18,8 @@ struct Held {
     size: (u32, u32),
     /// `destroy_texture` came: it goes when the frame has been drawn.
     doomed: bool,
+    /// The GPU may not have had room for it: the next write makes it anew.
+    doubted: bool,
 }
 
 #[derive(Default)]
@@ -53,6 +55,16 @@ impl RuntimeTextures {
 }
 
 impl PcRenderer {
+    /// The GPU refused something, maybe one of the textures the game wrote:
+    /// each reads as not held (`texture_version`), and goes up again when it
+    /// is next written.
+    pub fn doubt_runtime_textures(&mut self) {
+        self.runtime
+            .held
+            .values_mut()
+            .for_each(|h| h.doubted = true);
+    }
+
     pub(super) fn write_runtime_texture(
         &mut self,
         sprite: SpriteId,
@@ -66,7 +78,7 @@ impl PcRenderer {
         }
         let now = self.runtime.held.get(&id).copied();
         if let Some(h) = now
-            && (h.version, h.size) == (version, size)
+            && (h.version, h.size, h.doubted) == (version, size, false)
         {
             self.runtime.held.insert(id, Held { doomed: false, ..h });
             return Ok(TextureWrite::Unchanged);
@@ -84,7 +96,7 @@ impl PcRenderer {
         let alpha = SpriteAlpha::of_rgba(image.rgba);
         match self.sprites.get_mut(&id) {
             // The same texture, so what binds it stays.
-            Some(e) if now.is_some_and(|h| h.size == size) => {
+            Some(e) if now.is_some_and(|h| h.size == size && !h.doubted) => {
                 self.queue.write_texture(
                     e.view.texture().as_image_copy(),
                     image.rgba,
@@ -108,6 +120,7 @@ impl PcRenderer {
         }
         let held = Held {
             version,
+            doubted: false,
             size,
             doomed: false,
         };
@@ -126,7 +139,7 @@ impl PcRenderer {
 
     pub(super) fn runtime_texture_version(&self, sprite: SpriteId) -> Option<u64> {
         let h = self.runtime.held.get(&sprite.0)?;
-        (!h.doomed && !self.runtime.lost.load(Ordering::Relaxed)).then_some(h.version)
+        (!h.doomed && !h.doubted && !self.runtime.lost.load(Ordering::Relaxed)).then_some(h.version)
     }
 
     /// Free what `destroy_texture` was asked for: before a frame, and once

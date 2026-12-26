@@ -87,6 +87,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-0-0-4",
@@ -126,6 +127,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-4-0-2",
@@ -165,6 +167,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-6-0-2",
@@ -204,6 +207,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-8-0-2",
@@ -243,6 +247,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-10-0-2",
@@ -282,6 +287,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-12-0-2",
@@ -321,6 +327,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-14-0-2",
@@ -360,6 +367,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-16-0-4",
@@ -399,6 +407,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-4-2-2",
@@ -438,6 +447,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-6-2-2",
@@ -477,6 +487,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-8-2-2",
@@ -516,6 +527,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-10-2-1",
@@ -555,6 +567,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-11-2-1",
@@ -594,6 +607,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-12-2-2",
@@ -633,6 +647,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-14-2-2",
@@ -672,6 +687,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-10-3-1",
@@ -711,6 +727,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-11-3-1",
@@ -750,6 +767,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-0-4-4",
@@ -789,6 +807,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-4-4-4",
@@ -828,6 +847,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-8-4-4",
@@ -867,6 +887,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-12-4-2",
@@ -906,6 +927,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-14-4-1",
@@ -945,6 +967,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-15-4-1",
@@ -984,6 +1007,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-16-4-2",
@@ -1023,6 +1047,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-18-4-2",
@@ -1062,6 +1087,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-14-5-1",
@@ -1101,6 +1127,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-15-5-1",
@@ -1140,6 +1167,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-12-6-2",
@@ -1179,6 +1207,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-14-6-2",
@@ -1218,6 +1247,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-16-6-1",
@@ -1257,6 +1287,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-17-6-1",
@@ -1296,6 +1327,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-18-6-2",
@@ -1335,6 +1367,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-16-7-1",
@@ -1374,6 +1407,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-17-7-1",
@@ -1413,6 +1447,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-0-8-4",
@@ -1452,6 +1487,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-4-8-4",
@@ -1491,6 +1527,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-8-8-4",
@@ -1530,6 +1567,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-12-8-4",
@@ -1569,6 +1607,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-16-8-2",
@@ -1608,6 +1647,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-18-8-2",
@@ -1647,6 +1687,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-16-10-2",
@@ -1686,6 +1727,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-18-10-2",
@@ -1725,6 +1767,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-0-12-4",
@@ -1764,6 +1807,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-4-12-4",
@@ -1803,6 +1847,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-8-12-4",
@@ -1842,6 +1887,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-12-12-4",
@@ -1881,6 +1927,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-16-12-4",
@@ -1920,6 +1967,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-0-16-4",
@@ -1959,6 +2007,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-4-16-4",
@@ -1998,6 +2047,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-8-16-4",
@@ -2037,6 +2087,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-12-16-4",
@@ -2076,6 +2127,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ground/tile-16-16-4",
@@ -2115,6 +2167,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "river",
@@ -2154,6 +2207,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "river/piece-0-8",
@@ -2193,6 +2247,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "river/piece-8-12",
@@ -2232,6 +2287,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "river/piece-12-13",
@@ -2271,6 +2327,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "river/piece-13-14",
@@ -2310,6 +2367,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "river/piece-14-15",
@@ -2349,6 +2407,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "river/piece-15-16",
@@ -2388,6 +2447,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "bridge",
@@ -2427,6 +2487,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "murmur-west",
@@ -2466,6 +2527,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "murmur-east",
@@ -2505,6 +2567,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "loose-crate",
@@ -2550,6 +2613,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "stepping-stones",
@@ -2589,6 +2653,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "stepping-stones/stone-1",
@@ -2628,6 +2693,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "stepping-stones/stone-2",
@@ -2667,6 +2733,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "stepping-stones/stone-3",
@@ -2706,6 +2773,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "stepping-stones/stone-4",
@@ -2745,6 +2813,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "spring",
@@ -2784,6 +2853,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "spring/spring-rock-1",
@@ -2829,6 +2899,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "spring/spring-rock-2",
@@ -2874,6 +2945,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "spring/spring-rock-3",
@@ -2919,6 +2991,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "tree-1",
@@ -2958,6 +3031,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "tree-1/tree",
@@ -2997,6 +3071,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "tree-1/tree/trunk",
@@ -3042,6 +3117,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "tree-1/tree/leaves",
@@ -3081,6 +3157,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "tree-2",
@@ -3120,6 +3197,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "tree-2/tree",
@@ -3159,6 +3237,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "tree-2/tree/trunk",
@@ -3204,6 +3283,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "tree-2/tree/leaves",
@@ -3243,6 +3323,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "tree-3",
@@ -3282,6 +3363,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "tree-3/tree",
@@ -3321,6 +3403,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "tree-3/tree/trunk",
@@ -3366,6 +3449,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "tree-3/tree/leaves",
@@ -3405,6 +3489,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "tree-4",
@@ -3444,6 +3529,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "tree-4/tree",
@@ -3483,6 +3569,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "tree-4/tree/trunk",
@@ -3528,6 +3615,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "tree-4/tree/leaves",
@@ -3567,6 +3655,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "tree-5",
@@ -3606,6 +3695,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "tree-5/tree",
@@ -3645,6 +3735,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "tree-5/tree/trunk",
@@ -3690,6 +3781,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "tree-5/tree/leaves",
@@ -3729,6 +3821,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "crates",
@@ -3768,6 +3861,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "crates/crate-a",
@@ -3813,6 +3907,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "crates/crate-b",
@@ -3858,6 +3953,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "crates/crate-c",
@@ -3903,6 +3999,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "pillar-1",
@@ -3948,6 +4045,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "pillar-2",
@@ -3993,6 +4091,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "pillar-3",
@@ -4038,6 +4137,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "pillar-4",
@@ -4083,6 +4183,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "ramp",
@@ -4122,6 +4223,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "rock-1",
@@ -4167,6 +4269,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "rock-2",
@@ -4212,6 +4315,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "rock-3",
@@ -4257,6 +4361,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "lamp-1",
@@ -4296,6 +4401,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "lamp-1/lamp",
@@ -4335,6 +4441,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "lamp-1/lamp/post",
@@ -4374,6 +4481,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "lamp-1/lamp/bulb",
@@ -4413,6 +4521,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "lamp-2",
@@ -4452,6 +4561,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "lamp-2/lamp",
@@ -4491,6 +4601,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "lamp-2/lamp/post",
@@ -4530,6 +4641,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "lamp-2/lamp/bulb",
@@ -4569,6 +4681,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "robot-walker",
@@ -4608,6 +4721,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "robot-greeter",
@@ -4647,6 +4761,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "windmill",
@@ -4686,6 +4801,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "castle-door",
@@ -4731,6 +4847,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "coin-1",
@@ -4776,6 +4893,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "coin-2",
@@ -4821,6 +4939,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "coin-3",
@@ -4866,6 +4985,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "coin-4",
@@ -4911,6 +5031,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "coin-5",
@@ -4956,6 +5077,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "gameplay",
@@ -4995,6 +5117,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "gameplay/spawn",
@@ -5034,6 +5157,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "gameplay/hero",
@@ -5073,6 +5197,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "gameplay/patrol-end",
@@ -5112,6 +5237,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "gameplay/goal",
@@ -5157,6 +5283,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "gameplay/warp-pad",
@@ -5202,6 +5329,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
     SceneNode {
         name: "gameplay/warp-exit",
@@ -5241,6 +5369,7 @@ pub static NODES: &[SceneNode] = &[
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     },
 ];
 
@@ -5262,3 +5391,7 @@ pub static PROPS_BYTES: [u8; 116] = [
 ];
 pub static PROPS: PropsSection<'static> =
     PropsSection::new(&PROPS_BYTES).for_nodes(129);
+
+// The nodes' lights: offer them to a `LightPicker` every frame.
+pub static LIGHTS: trino_core::SceneLights = trino_core::SceneLights::List(&[
+]);

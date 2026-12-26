@@ -4,10 +4,13 @@
 //! under [`trino_core::Renderer::set_linear_light`]; a game that never does
 //! creates nothing here.
 
+use std::collections::HashMap;
+
 use trino_core::lit::{LinearLight, LocalFalloff, ShadowLookup, lamp_intensity, linear};
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{Color, LightList, LightShadow, MAX_LOCAL_LIGHTS, Vec3};
 
+use super::batch::TexKey;
 use super::blend::module;
 use super::lights::{GpuLight, SetKey};
 use super::{gpu_tnl, lamp_map, shadow_map};
@@ -337,8 +340,8 @@ fn sun_map(look: Option<&ShadowLookup>, debug: Option<Color>) -> [f32; 24] {
 
 /// Pipelines of one target (its format and samples).
 pub(super) struct LinearPipes {
-    /// The CPU path's triangles: opaque, blended, additive.
-    pub tri: [wgpu::RenderPipeline; 3],
+    /// The CPU path's triangles: opaque, blended, additive, cutout, multiply.
+    pub tri: [wgpu::RenderPipeline; 5],
     /// The GPU path's, by [`gpu_tnl::linear_slot`].
     pub mesh: [wgpu::RenderPipeline; gpu_tnl::LINEAR_MESH_PIPES],
 }
@@ -394,6 +397,8 @@ pub(super) struct LinearGpu {
     map: wgpu::TextureView,
     pub bg: wgpu::BindGroup,
     light: shadow_map::LightPass,
+    /// A model texture's group layout, for casters with holes.
+    tex3d: wgpu::BindGroupLayout,
     /// The marked lamps' maps, once a frame had one.
     lamps: Option<lamp_map::LampPass>,
     lamp_params: wgpu::Buffer,
@@ -455,7 +460,9 @@ pub(super) struct LampFrame<'a> {
     pub maps: &'a [trino_core::lamp_shadow::LampMap],
     pub casters: &'a [lamp_map::Caster],
     /// Appends a caster's world triangles.
-    pub emit: &'a mut dyn FnMut(usize, &mut Vec<[f32; 3]>),
+    pub emit: &'a mut dyn FnMut(usize, &mut shadow_map::CasterTris),
+    /// The groups of the textures that cut them.
+    pub textures: &'a HashMap<TexKey, wgpu::BindGroup>,
 }
 
 impl LinearSource {
@@ -489,12 +496,12 @@ impl LinearSource {
         format: wgpu::TextureFormat,
         samples: u32,
     ) -> LinearPipes {
-        let tri = |write, blend| {
+        let tri = |fs, write, blend| {
             super::lit_tri_pipeline(
                 device,
                 &self.tri_layout,
                 tri_shader,
-                ("vs_tri_linear", "fs_linear"),
+                ("vs_tri_linear", fs),
                 (format, samples),
                 write,
                 blend,
@@ -503,9 +510,11 @@ impl LinearSource {
         let alpha = wgpu::BlendState::ALPHA_BLENDING;
         LinearPipes {
             tri: [
-                tri(true, alpha),
-                tri(false, alpha),
-                tri(false, super::ADDITIVE),
+                tri("fs_linear", true, alpha),
+                tri("fs_linear", false, alpha),
+                tri("fs_linear", false, super::ADDITIVE),
+                tri("fs_linear_cut", true, alpha),
+                tri("fs_linear_mul", false, super::MULTIPLY),
             ],
             mesh: gpu_tnl::linear_pipelines(
                 device,
@@ -606,7 +615,8 @@ impl LinearGpu {
                 ),
             },
             shaders: Default::default(),
-            light: shadow_map::LightPass::new(device),
+            light: shadow_map::LightPass::new(device, tex3d),
+            tex3d: tex3d.clone(),
             bgl,
             sets,
             blocks: 1,
@@ -674,7 +684,7 @@ impl LinearGpu {
         self.source.build(device, &shaders, format, samples)
     }
 
-    /// Write the frame's sets and, with a map, draw its casters `verts`
+    /// Write the frame's sets and, with a map, draw its casters
     /// from the sun (`debug`: the shadow's debug view, in this color); bring
     /// the maps of `lamps` up to date. Before the scene's pass. Returns the
     /// bytes uploaded and the faces of lamp maps drawn.
@@ -685,7 +695,7 @@ impl LinearGpu {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         sets: &LinearSets,
-        map: Option<(&shadow_map::MapUniform, &[[f32; 3]])>,
+        map: Option<(&shadow_map::MapUniform, shadow_map::Casters<'_>)>,
         debug: Option<Color>,
         lamps: Option<LampFrame<'_>>,
     ) -> (u32, u32) {
@@ -707,10 +717,10 @@ impl LinearGpu {
             bytemuck::cast_slice(&sun_map(look.as_ref(), debug)),
         );
         let mut uploaded = bytes.len() as u32 + SUN_MAP_BYTES as u32;
-        if let Some((p, verts)) = map {
+        if let Some((p, casters)) = map {
             let (n, fresh) =
                 self.light
-                    .encode(device, queue, encoder, verts, &p.fit.matrix, p.map_size);
+                    .encode(device, queue, encoder, casters, &p.fit.matrix, p.map_size);
             uploaded += n;
             if fresh {
                 self.map = self.light.view().expect("just drawn").clone();
@@ -726,8 +736,9 @@ impl LinearGpu {
             );
             let pass = self
                 .lamps
-                .get_or_insert_with(|| lamp_map::LampPass::new(device));
-            let drawn = pass.encode(device, queue, encoder, l.maps, l.casters, l.emit);
+                .get_or_insert_with(|| lamp_map::LampPass::new(device, &self.tex3d));
+            let casters = (l.casters, l.textures);
+            let drawn = pass.encode(device, queue, encoder, l.maps, casters, l.emit);
             uploaded += drawn.uploaded + lamp_map::PARAMS_BYTES as u32;
             faces = drawn.faces;
             if let Some(view) = drawn.view {

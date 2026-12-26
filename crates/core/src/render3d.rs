@@ -4040,6 +4040,13 @@ impl TnlContext {
         self
     }
 
+    /// This context without its fog: a draw that fades another way.
+    pub fn without_fog(mut self) -> TnlContext {
+        self.light.fog = Fog::NONE;
+        self.fog_on = false;
+        self
+    }
+
     /// The water state of [`TnlContext::with_water`].
     pub fn water(&self) -> &crate::water::WaterState {
         &self.water

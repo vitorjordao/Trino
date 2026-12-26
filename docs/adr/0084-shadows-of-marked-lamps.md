@@ -65,15 +65,18 @@ dark behind a sheet (`crates/core/tests/lamp_shadow.rs`).
 
 ### 4. A face is drawn when what it shows changed
 
-A lamp in a room lights the same walls for minutes. Each face keeps what it was drawn from, bit
-for bit: its matrix, `near` and reach and, for each caster whose sphere it sees, the mesh, how many
-times that mesh was written, the matrix and the posed joints. The same again: the face is kept. A
-walking character redraws the faces it crosses, a moved lamp all of its own. The order of the draws
-is no change: the casters are compared sorted.
+A lamp in a room lights the same walls for minutes. Each face keeps what it was drawn from, bit for bit:
+its matrix, `near` and reach and, for each caster whose sphere it sees, the mesh, how many times that
+mesh was written, the matrix and the posed joints. A caster that a texture cuts (ADR 0085) adds, for
+each part, the texture and how many times its pixels were written, how it is sampled, the cutoff and the
+scroll; a solid one doesn't, so painting its texture draws no face. The same again: the face is kept. A
+walking character redraws the faces it crosses, a moved lamp all of its own. The order of the draws is
+no change: the casters are compared sorted.
 
-A mesh drawn by `draw_mesh` casts by the copy of its triangles the sun's map keeps too (ADR 0042
-§5). That copy is compared with the slot's last one, so a mesh the game writes again as it was
-redraws nothing. A pose given as matrices (ADR 0078) is compared as any other.
+A mesh drawn by `draw_mesh` casts by the copy of its triangles the sun's map keeps too (ADR 0042 §5).
+That copy is compared with the slot's last one, with the texture coordinates of one that is cut, so a
+mesh the game writes again as it was redraws nothing. A pose given as matrices (ADR 0078) is compared as
+any other.
 
 It compares the data, not a hash: a collision would be a wrong shadow nobody could explain.
 
@@ -128,6 +131,7 @@ Against a ray caster over the same boxes, with the core's `LampMap` as the filte
 - **Scenes and the Inspector.** Scenes have no light component yet (#176, item 1); the mark goes
   in with it.
 - **Render targets**, which have no sun's shadow either.
-- **Translucent and cut-out casters** cast their whole triangles, as on the sun's map: no texture
-  is read there, so a leaf that is transparent all over still casts a full shadow. Leave
-  `ModelParams::shadow` at `None` on them, or cast from a mesh cut to the shape.
+- **Translucent casters**, and cut-out ones drawn without `set_alpha_cutoff`, cast their whole
+  triangles, as on the sun's map: a leaf that is transparent all over still casts a full shadow. Ask
+  for a cutoff (ADR 0085 §2: the shadow gets the texture's holes), leave `ModelParams::shadow` at
+  `None` on them, or cast from a mesh cut to the shape. The hull of an outline takes `None` too.

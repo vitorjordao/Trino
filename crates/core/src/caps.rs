@@ -235,6 +235,15 @@ pub struct Caps {
     pub max_target_texels: u32,
     /// Most targets one frame draws (each is a render pass of its own).
     pub max_targets: u8,
+    /// Most textures a game writes while it runs and holds at a time
+    /// ([`crate::Renderer::write_texture`], issue #222, ADR 0086); 0 = the
+    /// target makes none. 256 on the PC, 128 on the Web; 0 on the consoles,
+    /// whose textures are converted by the bake, and on the PC's console
+    /// profiles.
+    pub max_runtime_textures: u16,
+    /// Their pixels in all, at 4 bytes each: 16 Mi (64 MB) on the PC, 8 Mi
+    /// on the Web.
+    pub max_runtime_texels: u32,
     /// Does a draw's [`crate::ModelParams::layers`] blend (Bongo-Kart #82,
     /// [`crate::layers`])? The PC's native profile and the Web: up to three
     /// textures over the base, weighed by a control texture and blended by
@@ -298,6 +307,13 @@ pub struct Caps {
     /// and the Web. `false` on the consoles (and the PC's console profiles):
     /// a draw blends by its alpha and sorts by its distance.
     pub draw_order: bool,
+    /// Do per-draw alpha cutoff ([`crate::Renderer::set_alpha_cutoff`]),
+    /// back-faces-only culling ([`crate::Renderer::set_back_faces`]) and
+    /// multiply blending ([`crate::Blend::Multiply`]) apply (issue #222,
+    /// ADR 0085)? The PC's native profile and the Web. `false` on the
+    /// consoles (and the PC's console profiles), which keep the fixed 0.5
+    /// cutout, front/both culling and alpha/additive blending.
+    pub draw_modes: bool,
     /// Does [`crate::SpriteParams::filter`] choose how a sprite is read
     /// (issue #249)? The PC's native profile and the Web. `false` on the
     /// consoles (and the PC's console profiles, and under the N64 look),
@@ -445,6 +461,8 @@ impl Caps {
         mipmaps: false,
         max_target_texels: 0,
         max_targets: 0,
+        max_runtime_textures: 0,
+        max_runtime_texels: 0,
         surface_layers: false,
         atmosphere: false,
         linear_light: false,
@@ -457,6 +475,7 @@ impl Caps {
         triangles_2d: false,
         any_scale: false,
         draw_order: false,
+        draw_modes: false,
         sprite_filter: false,
         cursor_control: false,
     };
@@ -521,6 +540,8 @@ impl Caps {
         mipmaps: false,
         max_target_texels: 0,
         max_targets: 0,
+        max_runtime_textures: 0,
+        max_runtime_texels: 0,
         surface_layers: false,
         atmosphere: false,
         linear_light: false,
@@ -533,6 +554,7 @@ impl Caps {
         triangles_2d: false,
         any_scale: false,
         draw_order: false,
+        draw_modes: false,
         sprite_filter: false,
         cursor_control: false,
     };
@@ -596,6 +618,8 @@ impl Caps {
         mipmaps: true,
         max_target_texels: 1 << 20,
         max_targets: 4,
+        max_runtime_textures: 256,
+        max_runtime_texels: 16 << 20,
         surface_layers: true,
         atmosphere: true,
         linear_light: true,
@@ -608,6 +632,7 @@ impl Caps {
         triangles_2d: true,
         any_scale: true,
         draw_order: true,
+        draw_modes: true,
         sprite_filter: true,
         cursor_control: true,
     };
@@ -661,6 +686,8 @@ impl Caps {
         mipmaps: true,
         max_target_texels: 1 << 20,
         max_targets: 4,
+        max_runtime_textures: 128,
+        max_runtime_texels: 8 << 20,
         surface_layers: true,
         atmosphere: true,
         linear_light: true,
@@ -673,6 +700,7 @@ impl Caps {
         triangles_2d: true,
         any_scale: true,
         draw_order: true,
+        draw_modes: true,
         sprite_filter: true,
         cursor_control: true,
     };

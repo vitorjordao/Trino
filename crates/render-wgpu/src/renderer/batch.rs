@@ -194,6 +194,10 @@ pub enum TriKind {
     Plain,
     /// Shaded per pixel (local lights, specular, wetness).
     Lit,
+    /// Opaque alpha-cutout triangles (`SpriteAlpha::Cutout` or
+    /// `Renderer::set_alpha_cutoff`, ADR 0085).
+    PlainCut,
+    LitCut,
     /// [`Plain`](Self::Plain) and [`Lit`](Self::Lit) triangles that blend
     /// (vertex alpha, a model texture with alpha): after the batch's opaque
     /// triangles, back to front, depth tested but never written.
@@ -203,12 +207,19 @@ pub enum TriKind {
     /// sorted with the blended ones, depth tested but never written.
     PlainAdd,
     LitAdd,
-    /// [`Lit`](Self::Lit), [`LitBlend`](Self::LitBlend) and
-    /// [`LitAdd`](Self::LitAdd) triangles of the linear-light tier (ADR
-    /// 0067, `linear.rs`): their set is one of this block of linear ones.
+    /// Triangles of a multiply draw (`Blend::Multiply`, ADR 0085): multiplies
+    /// the frame, sorted with the blended ones, depth tested, never written.
+    PlainMultiply,
+    LitMultiply,
+    /// [`Lit`](Self::Lit), [`LitCut`](Self::LitCut),
+    /// [`LitBlend`](Self::LitBlend), [`LitAdd`](Self::LitAdd) and
+    /// [`LitMultiply`](Self::LitMultiply) triangles of the linear-light tier
+    /// (ADR 0067, `linear.rs`): their set is one of this block of linear ones.
     Linear(u8),
+    LinearCut(u8),
     LinearBlend(u8),
     LinearAdd(u8),
+    LinearMultiply(u8),
     /// A water surface (ADR 0015): translucent, after the batch's others.
     Water,
     /// Blob and planar shadows (ADR 0025, `shadow.rs`): blended over the

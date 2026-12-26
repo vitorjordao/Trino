@@ -139,7 +139,7 @@ pub(super) fn build_hdr_set(
         water,
         shadow: shadow::ShadowPipes::new(device, sources, samples, HDR_FORMAT),
         ao: ao::AoPass::new(device, HDR_FORMAT, ms, webgl2 && !ms),
-        map: shadow_map::MapPass::new(device, HDR_FORMAT, ms, webgl2 && !ms),
+        map: shadow_map::MapPass::new(device, g1, HDR_FORMAT, ms, webgl2 && !ms),
     }
 }
 

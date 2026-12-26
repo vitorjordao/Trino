@@ -345,6 +345,20 @@ fn tri_color(in: TriOut) -> vec4<f32> {
     return plain;
 }
 
+// `Blend::Multiply` (ADR 0085): what the frame is multiplied by, white where
+// the draw's alpha is 0, and never past white (a float target would take it).
+// `blend::twin` mixes in linear light instead.
+fn mul_mix(c: vec4<f32>) -> vec4<f32> {
+    let by = min(c.rgb, vec3<f32>(1.0));
+    return vec4<f32>(mix(vec3<f32>(1.0), by, c.a), 1.0);
+}
+
+// Where a cutout draw's alpha is cut (ADR 0085): halfway below `first`, the
+// first alpha (0..=255) it keeps, so no rounding decides for a texel.
+fn cut_at(first: u32) -> f32 {
+    return select((f32(first) - 0.5) / 255.0, 0.5, first == 128u);
+}
+
 @fragment
 fn fs_tri(in: TriOut) -> @location(0) vec4<f32> {
     let c = tri_color(in);
@@ -352,6 +366,25 @@ fn fs_tri(in: TriOut) -> @location(0) vec4<f32> {
         return quantize_5551(c, vec2<u32>(in.clip.xy));
     }
     return c;
+}
+
+// A draw under `Renderer::set_alpha_cutoff` (`fs_mesh_cut`): the first alpha
+// it keeps is above the texture's mode bits.
+@fragment
+fn fs_tri_cut(in: TriOut) -> @location(0) vec4<f32> {
+    let c = tri_color(in);
+    if c.a < cut_at(u32(in.tex.x + 0.5) >> 8u) {
+        discard;
+    }
+    if globals.look == 1u {
+        return quantize_5551(vec4<f32>(c.rgb, 1.0), vec2<u32>(in.clip.xy));
+    }
+    return vec4<f32>(c.rgb, 1.0);
+}
+
+@fragment
+fn fs_tri_mul(in: TriOut) -> @location(0) vec4<f32> {
+    return mul_mix(tri_color(in));
 }
 
 // Additive triangles (`Blend::Add`, ADR 0043 §2; the pipeline adds
@@ -557,8 +590,7 @@ fn shade_lit(in: LitOut, texel: vec4<f32>, nr: vec3<f32>, gain: f32) -> vec4<f32
     return vec4<f32>(rgb, c.a);
 }
 
-@fragment
-fn fs_tri_lit(in: LitOut) -> @location(0) vec4<f32> {
+fn tri_lit_color(in: LitOut) -> vec4<f32> {
     // Sampled unconditionally: textureSample requires uniform control flow.
     let base = textureSample(t_sprite, s_sprite, in.uv);
     let surf = layered(in.uv, base, in.weights, in.world);
@@ -573,11 +605,33 @@ fn fs_tri_lit(in: LitOut) -> @location(0) vec4<f32> {
         -normalize((*lset).sun_dir.xyz),
         metal_ambient((*lset).sun_dir.w, f32(packed >> 13u) / 255.0),
     );
-    let c = shade_lit(in, texel, nr, gain);
+    return shade_lit(in, texel, nr, gain);
+}
+
+@fragment
+fn fs_tri_lit(in: LitOut) -> @location(0) vec4<f32> {
+    let c = tri_lit_color(in);
     if globals.look == 1u {
         return quantize_5551(c, vec2<u32>(in.clip.xy));
     }
     return c;
+}
+
+@fragment
+fn fs_tri_lit_cut(in: LitOut) -> @location(0) vec4<f32> {
+    let c = tri_lit_color(in);
+    if c.a < cut_at(u32(in.tex.x + 0.5) >> 8u) {
+        discard;
+    }
+    if globals.look == 1u {
+        return quantize_5551(vec4<f32>(c.rgb, 1.0), vec2<u32>(in.clip.xy));
+    }
+    return vec4<f32>(c.rgb, 1.0);
+}
+
+@fragment
+fn fs_tri_lit_mul(in: LitOut) -> @location(0) vec4<f32> {
+    return mul_mix(tri_lit_color(in));
 }
 
 // ---------------------------------------------------------------------------

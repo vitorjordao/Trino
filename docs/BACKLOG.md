@@ -377,6 +377,35 @@ cost on a phone, the twins in `Renderer::precompile`.
 
 ---
 
+## Done — textures a game writes while it runs (2026-12-25, branch `feat/runtime-textures`, GitHub #222 item 1, ADR 0086)
+
+| Item | Evidence |
+|---|---|
+| `Renderer::write_texture` in 2D, models and dynamic meshes, the frame that writes it | `platform-pc/tests/runtime_texture.rs`, both paths, texel by texel |
+| An unchanged version uploads 0 bytes (`FrameStats::texture_upload_bytes`) | the same file and the `runtime textures` step |
+| Resizing, destroying in a frame that draws it, the ceilings, a lost device | the same file |
+| WebGL2 and WebGPU | the `runtime textures` step on three read backs in the browser self-test |
+
+Not done: mipmaps for them, writing a part of a texture, the N64 and the 3DS, making a new renderer
+after a lost device (no host does).
+
+---
+
+## Done — a cutoff per draw, back faces alone, a multiply blend (2026-12-25, branch `feat/cutoff-backfaces-multiply`, GitHub #222 items 4 and 5, ADR 0085)
+
+| Item | Evidence |
+|---|---|
+| `Renderer::set_alpha_cutoff`, in the picture and in the shadow map | `platform-pc/tests/draw_modes.rs`: every step around the cutoff, three ways of drawing, three kinds of light, both paths |
+| `Renderer::set_back_faces`, with mirrored matrices | the same file: against the mesh wound backwards |
+| `Blend::Multiply`, encoded and linear, its fog and its order | the same file: products worked out by hand; `core/tests/linear_blend.rs` |
+| Goldens | `tests/golden/pc/draw_modes_{cutoff,back_faces,multiply}.png` |
+| WebGL2 and WebGPU | the `draw modes` step on a read back in the browser self-test |
+
+Not done: keys for them in material files and scenes, holes in blob and planar shadows, the N64 and
+the 3DS.
+
+---
+
 ## Done — blending and its order (2026-12-25, branch `feat/blend-and-order`, GitHub #266 and #222 items 6 and 7, ADR 0082)
 
 | Item | Evidence |
@@ -424,6 +453,7 @@ Not done: a filter in UI screens and scene sprites, the N64 and the 3DS.
 |---|---|
 | `Renderer::set_light_shadows` (`LightShadow`: strength, bias, softness, near), `Caps::max_shadowed_lights`; `LocalLight` as it was | `core/tests/lamp_shadow.rs`: the map's geometry, flat surfaces never shadow themselves |
 | Point and spot, two at once, both T&L paths | `platform-pc/tests/lamp_shadows.rs`: within 2/255 of a ray caster on the core's lookup, golden `lamp_shadow_point` |
+| Holes of casters drawn under `set_alpha_cutoff`, drawn again when the texture's pixels, its sampling, the cutoff, the scroll or a dynamic mesh's coordinates change | `platform-pc/tests/draw_modes.rs`: `the_shadow_has_the_holes_of_the_texture`, `a_kept_lamp_map_knows_the_holes_of_its_casters` |
 | Maps kept while nothing they show changes, whatever the draws' order | the same file: faces drawn, and each frame against a renderer that never kept one |
 | `PrecompileRequest::with_linear`: no pipeline built by the first marked frame | the same file, `a_warmed_first_marked_frame_builds_nothing` |
 | No mark: the old frame byte for byte, nothing drawn | the same file |

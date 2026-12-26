@@ -1,7 +1,8 @@
 //! The linear blend's CPU reference (`trino_core::lit`, issue #238, ADR
 //! 0068) against sums done by hand.
 
-use trino_core::lit::{LinearBlend, add, linear, over, over_premultiplied, straight};
+use trino_core::lit::{LinearBlend, add, linear, multiply, over, over_premultiplied, straight};
+use trino_core::surface::multiply_encoded;
 use trino_core::{Caps, Color, Vec3};
 
 /// The issue's row: sRGB (22, 22, 46) is linear (0.00802, 0.00802,
@@ -36,6 +37,28 @@ fn the_ends_are_exact() {
         assert_eq!(rgb(add(c, none)), rgb(c), "nothing added");
     }
     assert_eq!(rgb(add(Color::WHITE, Color::WHITE)), (255, 255, 255));
+}
+
+#[test]
+fn a_multiply_is_the_product_done_by_hand() {
+    // Half gray over half gray. Encoded: 0.502 * 0.502 = 0.252, 64. In
+    // light: 0.2159 squared = 0.0466, which displays as 0.2392, 61.
+    let half = Color::rgb(128, 128, 128);
+    assert_eq!(rgb(multiply_encoded(half, half)), (64, 64, 64));
+    assert_eq!(rgb(multiply(half, half)), (61, 61, 61));
+    // Black at half alpha leaves half: 128 of white encoded, 188 in light.
+    let shade = Color::rgba(0, 0, 0, 128);
+    assert_eq!(rgb(multiply_encoded(Color::WHITE, shade)), (127, 127, 127));
+    assert_eq!(rgb(multiply(Color::WHITE, shade)), (187, 187, 187));
+    for f in [multiply, multiply_encoded] {
+        for v in 0..=255u8 {
+            let c = Color::rgb(v, 255 - v, v / 2);
+            assert_eq!(rgb(f(c, Color::WHITE)), rgb(c), "white");
+            assert_eq!(rgb(f(c, Color::rgba(v, 0, 9, 0))), rgb(c), "nothing");
+            assert_eq!(rgb(f(c, Color::BLACK)), (0, 0, 0), "black");
+            assert_eq!(rgb(f(Color::WHITE, c)), rgb(c), "over white");
+        }
+    }
 }
 
 #[test]

@@ -363,6 +363,8 @@ This is where a URP game differs most, so measure it first.
   `surroundings: Gradient(..)`. A material's smoothness is its `gloss`, its metallic its
   `metal`; the importer writes both. Add `grazing: 1.0` and `metal_shine: 1.0` for rims and
   metal highlights closer to the source's (ADR 0083).
+  A skybox with a thin bright horizon doesn't fit three colors: write it as a function of the
+  height, bake a `SkyTable` from it at the load and push it every frame (ADR 0089).
   There are no cube maps and no reflection probes.
 - **Ambient.** Unity's gradient ambient has three colors; `linear_light`'s
   `ambient: Trilight(..)` takes them (the base `light` has two, sky and ground). Unity
@@ -370,7 +372,10 @@ This is where a URP game differs most, so measure it first.
   (light a white sphere with the ambient alone and read a few normals) and pass the
   coefficients as `Sh` when `Trilight`'s gradient isn't close enough.
 - **Lamps.** `falloff: InverseSquare` under `linear_light` is a windowed `1/d²`; the
-  default is the engine's `(1 − d²/r²)²`.
+  default is the engine's `(1 − d²/r²)²`. `cone: Smooth` or `cone: Squared` picks how a spot fades
+  toward its outer angle (ADR 0089); by default each falloff has its own.
+- **Transparent surfaces that receive shadows.** Call `set_translucent_shadows(true)` around them,
+  under `linear_light` (ADR 0089); by default they take the full sun.
 - **Local lights** are set by the game each frame (8 on the PC and the Web), not placed
   in the scene. Keep your lamps in a table, pick the nearest each frame, and add
   hysteresis so none flickers at the edge of the budget. A scene component, spot lights

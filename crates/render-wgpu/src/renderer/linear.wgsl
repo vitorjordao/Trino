@@ -17,6 +17,8 @@
 // MEASURED (ADR 0083) is the same switch for `Reflection::grazing` and
 // `LinearLight::metal_shine`: `true` only in a frame that asks for one.
 
+// TABLED (ADR 0089) again, for a sky mirrored by table.
+//
 // LAMPS is true in the modules of a frame whose lamps cast shadows (ADR
 // 0084, `lamps_on` in linear.rs): the others' code is what it was.
 const LAMPS: bool = false;
@@ -26,7 +28,9 @@ struct LinLight {
     // Linear color x intensity; w: 1 = a spot.
     color_spot: vec4<f32>,
     dir_cos: vec4<f32>,
-    // x: 1 / (cos inner - cos outer); y: its map + 1 (0: no shadow).
+    // x: 1 / (cos inner - cos outer); y: its map + 1 (0: no shadow); z: 1 =
+    // the cone fades by the ramp squared (0: an S). The first light's w: the
+    // set's sky table + 1 (0: none), then sh[0].w is the whole strength.
     cone: vec4<f32>,
 };
 
@@ -94,6 +98,9 @@ struct LampMap {
 struct LampMaps { lamps: array<LampMap, 2> };
 @group(LINEAR_GROUP) @binding(4) var<uniform> lamp_maps: LampMaps;
 @group(LINEAR_GROUP) @binding(5) var t_lamp_maps: texture_depth_2d_array;
+// The frame's sky tables, one under the other (sky.rs).
+@group(LINEAR_GROUP) @binding(6) var t_skies: texture_2d<f32>;
+@group(LINEAR_GROUP) @binding(7) var s_skies: sampler;
 
 struct LinOut {
     @builtin(position) clip: vec4<f32>,
@@ -151,7 +158,16 @@ fn lin_measured(s: u32) -> vec2<f32> {
     return vec2<f32>(f32(bits & 4095u), f32(bits >> 12u)) / 4095.0;
 }
 
-// `Reflection::mirrored`: the surroundings a surface of roughness `r` (1 −
+// `SkyTable::at`: table `k` for roughness `r` around height `y`. The texel
+// centers keep the filter inside the table's own rows.
+fn lin_sky(k: f32, y: f32, r: f32) -> vec3<f32> {
+    let h = clamp(y, -1.0, 1.0);
+    let t = sign(h) * pow(abs(h), 1.0 / 3.0);
+    let at = vec2<f32>((t * 0.5 + 0.5) * 31.0 + 0.5, k * 16.0 + pow(r, 2.0 / 3.0) * 15.0 + 0.5);
+    return textureSampleLevel(t_skies, s_skies, at / vec2<f32>(32.0, 128.0), 0.0).rgb;
+}
+
+// `Reflection::mirrored_by`: the surroundings a surface of roughness `r` (1 −
 // gloss) mirrors, `f0` of them head-on. The formulas are `Lobe`'s and
 // `grazing_share`'s.
 fn lin_mirror(s: u32, n: vec3<f32>, v: vec3<f32>, r: f32, f0: vec3<f32>, metal: f32) -> vec3<f32> {
@@ -168,9 +184,15 @@ fn lin_mirror(s: u32, n: vec3<f32>, v: vec3<f32>, r: f32, f0: vec3<f32>, metal: 
     let y = along_n * n.y + along_m * (2.0 * nv * n.y - v.y);
     let width = r * (0.613 - 0.157 * r);
     let wide = sqrt(y * y * (1.0 - 0.497 * a) + width * width);
-    let light = vec3<f32>((*l).sh[0].w, (*l).sh[1].w, (*l).sh[2].w)
+    var light = vec3<f32>((*l).sh[0].w, (*l).sh[1].w, (*l).sh[2].w)
         + vec3<f32>((*l).sh[3].w, (*l).sh[4].w, (*l).sh[5].w) * ((wide + y) * 0.5)
         + vec3<f32>((*l).sh[6].w, (*l).sh[7].w, (*l).sh[8].w) * ((wide - y) * 0.5);
+    if TABLED && (*l).lights[0].cone.w > 0.5 {
+        let mean = y / sqrt(along_n * along_n + along_m * along_m + 2.0 * along_n * along_m * nv);
+        let eye = 2.0 * nv * n.y - v.y;
+        let at = mix(mean, eye, lin_measured(s).x);
+        light = min(lin_sky((*l).lights[0].cone.w - 1.0, at, r) * (*l).sh[0].w, vec3<f32>(32768.0));
+    }
     var share = f0 * (whole - bias) + bias;
     if MEASURED {
         let edge = min(2.0 - r - 0.96 * (1.0 - metal), 1.0);
@@ -374,7 +396,7 @@ fn linear_color(in: LinOut, multiplies: bool) -> vec4<f32> {
         if cs.w > 0.5 {
             let dc = (*li).dir_cos;
             let t = clamp((dot(-dir, dc.xyz) - dc.w) * (*li).cone.x, 0.0, 1.0);
-            att *= t * t * select(3.0 - 2.0 * t, 1.0, square);
+            att *= t * t * select(3.0 - 2.0 * t, 1.0, (*li).cone.z > 0.5);
         }
         let nl = max(dot(n, dir), 0.0);
         if LAMPS && (*li).cone.y > 0.5 && nl > 0.0 && (bits & LIN_RECEIVES) != 0u {

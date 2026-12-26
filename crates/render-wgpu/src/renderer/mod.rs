@@ -34,6 +34,7 @@ pub use precompile::Hold as PrecompileHold;
 mod runtime_textures;
 mod shadow;
 mod shadow_map;
+mod sky;
 mod stereo;
 mod tri2d;
 pub use stereo::{FLIP_FRAMES as STEREO_FLIP_FRAMES, StereoView};
@@ -504,6 +505,8 @@ pub struct PcRenderer {
     /// cleared at `begin_frame`.
     alpha_cutoff: Option<u8>,
     back_faces: bool,
+    /// `set_translucent_shadows`; cleared at `begin_frame`.
+    translucent_shadows: bool,
     /// What the scene pipelines are built from, and the ten again for a
     /// multisampled target, built by the first [`PcRenderer::set_msaa`]
     /// that turns it on: sprite, tri, tri clamp, lit, the three blended
@@ -674,6 +677,8 @@ pub struct PcRenderer {
     base_lit: u32,
     mix_warned: bool,
     linear_gpu: Option<linear::LinearGpu>,
+    /// The skies its lights mirror by table (issue #299, `sky.rs`).
+    skies: sky::Skies,
     /// Blending in linear light (issue #238, `blend.rs`): what the game
     /// asked for, whether text is being drawn, the space the last recorded
     /// command blends in and, once a frame drew under it, the GPU side.
@@ -3052,6 +3057,7 @@ impl PcRenderer {
             mode_pipelines: [cut_plain, cut_lit, multiply_plain, multiply_lit],
             alpha_cutoff: None,
             back_faces: false,
+            translucent_shadows: false,
             sources,
             ms_pipelines: None,
             msaa: 1,
@@ -3130,6 +3136,7 @@ impl PcRenderer {
             light_sets: lights::LightSets::default(),
             linear: None,
             linear_sets: linear::LinearSets::default(),
+            skies: sky::Skies::default(),
             base_lit: 0,
             mix_warned: false,
             linear_gpu: None,
@@ -3807,7 +3814,7 @@ impl PcRenderer {
         if let Some(l) = request.linear.filter(|_| self.caps.linear_light) {
             let gpu = self.linear_gpu.as_ref();
             let marks = l.lamp_shadows && self.caps.max_shadowed_lights > 0;
-            let terms = linear::Terms::asked(l.reflection, l.measured);
+            let terms = linear::Terms::asked(&l);
             let post =
                 full && self.hdr_ok && (all || self.post_used || self.post_view != PostView::Game);
             for i in 0..8 {
@@ -7247,6 +7254,7 @@ impl PcRenderer {
                 linear_map.as_ref().map(|m| (m, casters)),
                 debug,
                 lamps,
+                &mut self.skies,
             );
             self.times.upload_bytes += uploaded;
             self.times.lamp_faces += faces;
@@ -8304,10 +8312,11 @@ impl PcRenderer {
         (draws, switches)
     }
 
-    /// Whether a linear draw looks up the sun's map: opaque, on the screen,
-    /// and not taken out by the game.
+    /// Whether a linear draw looks up the shadow maps: on the screen, not
+    /// taken out by the game, and opaque unless the game asked for the
+    /// translucent ones too.
     fn receives(&self, pass: gpu_tnl::MeshPass, params: &ModelParams) -> bool {
-        pass == gpu_tnl::MeshPass::Opaque
+        (pass == gpu_tnl::MeshPass::Opaque || self.translucent_shadows)
             && !params.flags.no_shadow_receive()
             && self.target.is_none()
     }
@@ -8894,6 +8903,8 @@ impl Renderer for PcRenderer {
         self.scene_asked = false;
         self.alpha_cutoff = None;
         self.back_faces = false;
+        self.translucent_shadows = false;
+        self.skies.begin_frame();
         if let Some(g) = &mut self.blend_gpu {
             g.begin_frame();
         }
@@ -9217,7 +9228,22 @@ impl Renderer for PcRenderer {
     fn set_linear_light(&mut self, light: Option<&trino_core::lit::LinearLight>) {
         // Never recorded for a stereo replay: the 3DS profile has no such
         // tier. No flush: each draw names its set.
-        self.linear = light.filter(|_| self.caps.linear_light).map(|l| l.finite());
+        self.linear = light.filter(|_| self.caps.linear_light).map(|l| {
+            let mut l = l.finite();
+            l.sky_table = self.skies.check(l.sky_table);
+            l
+        });
+    }
+
+    fn push_sky(&mut self, table: &trino_core::lit::SkyTable) -> trino_core::lit::SkyId {
+        if !self.caps.linear_light {
+            return trino_core::lit::SkyId::NONE;
+        }
+        self.skies.push(table)
+    }
+
+    fn set_translucent_shadows(&mut self, on: bool) {
+        self.translucent_shadows = on && self.caps.linear_light;
     }
 
     fn set_linear_blend(&mut self, blend: Option<&trino_core::lit::LinearBlend>) {
@@ -11359,11 +11385,11 @@ mod webgl2_tests {
             ),
             (
                 "linear light",
-                blend::twin(&linear::tri_wgsl(true, linear::Terms::Measured)),
+                blend::twin(&linear::tri_wgsl(true, linear::Terms::Tabled)),
             ),
             (
                 "linear light mesh",
-                blend::twin(&linear::mesh_wgsl(linear::Terms::Measured)),
+                blend::twin(&linear::mesh_wgsl(linear::Terms::Tabled)),
             ),
             ("copies", blend::copy_wgsl(false)),
             ("occlusion", ao::over_wgsl(false, true)),

@@ -350,6 +350,12 @@ a depth map (six faces a point light, one a narrow spot, `renderer/lamp_map.rs`)
 term, read as `trino_core::lamp_shadow::LampMap` says. A face is drawn again only when a caster it
 sees, or the lamp, changed ([ADR 0084](adr/0084-shadows-of-marked-lamps.md)).
 
+In the place of the three colors a light may mirror a `SkyTable` (`trino_core::sky_table`): what each
+roughness gathers around each height, baked once on the CPU, eight a frame in one small texture
+(`renderer/sky.rs`), read once per pixel. `LinearLight::cone` picks the curve a spot fades by, and
+`Renderer::set_translucent_shadows` lets translucent draws take the shadows opaque ones do
+([ADR 0089](adr/0089-reflected-sky-table.md)).
+
 ### Linear blending (issue #238)
 
 `Renderer::set_linear_blend` (cleared at `begin_frame`, a no-op by default) puts the translucent

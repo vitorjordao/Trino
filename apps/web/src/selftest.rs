@@ -41,7 +41,8 @@
 //!    browser; so are the `liquid` frame, against the core, the `any
 //!    scale`, `draw order`, `draw modes` and `runtime textures` frames' and
 //!    the `linear blend` frame's, without a post stack and under one, and the
-//!    three `lamp shadow` frames, against the core.
+//!    three `lamp shadow` frames, against the core. The `linear sky` frame is
+//!    both: probed against the core and a golden.
 //!
 //! `TRINO_TEST_PASS` or `TRINO_TEST_FAIL:<why>` ends the run.
 
@@ -67,6 +68,9 @@ const RUNTIME_TEXTURES: [&str; 3] = [
     "runtime textures, rewritten",
     "runtime textures, resized",
 ];
+/// And a sky mirrored by table, an ambient's horizon, a cone and a pane in
+/// the shadow (ADR 0089): a golden too.
+const LINEAR_SKY: &str = "linear sky";
 /// Probed here too: the numbers worked out by hand (ADR 0068).
 const LINEAR_BLEND: &str = "linear blend";
 /// The same frame through the post stack, whose scene holds linear light.
@@ -781,6 +785,8 @@ impl Run {
                         castle64::selftest::lamp_shadow_frame(&mut host.renderer, i);
                         reads.push((name, Some(host.renderer.start_read_offscreen())));
                     }
+                    castle64::linear_sky::linear_sky_frame(&mut host.renderer);
+                    reads.push((LINEAR_SKY, Some(host.renderer.start_read_offscreen())));
                     host.renderer.set_internal_size(saved.0, saved.1);
                     host.renderer.set_msaa(msaa);
                     return Flow::Continue;
@@ -811,8 +817,10 @@ impl Run {
                                 Ok(false) => self.failed = Some(format!("{name}: no pixels")),
                                 Err(e) => self.failed = Some(e.into()),
                             }
-                        } else if [DRAW_2D, LIQUID, ANY_SCALE, DRAW_ORDER, DRAW_MODES]
-                            .contains(name)
+                        } else if [
+                            DRAW_2D, LIQUID, ANY_SCALE, DRAW_ORDER, DRAW_MODES, LINEAR_SKY,
+                        ]
+                        .contains(name)
                             || RUNTIME_TEXTURES.contains(name)
                         {
                             let caps = host.renderer.caps();
@@ -828,6 +836,9 @@ impl Run {
                             {
                                 let check = castle64::selftest::check_runtime_textures;
                                 check(caps, (w, h), v as u64, pixel)
+                            } else if *name == LINEAR_SKY {
+                                js::trino_frame("linear_sky", w, h, &px);
+                                castle64::linear_sky::check_linear_sky(caps, (w, h), pixel)
                             } else {
                                 // A golden too: the turned cards (#249).
                                 js::trino_frame("draw_2d", w, h, &px);

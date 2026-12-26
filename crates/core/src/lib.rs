@@ -81,6 +81,7 @@ pub mod scalar;
 pub mod scene;
 pub mod services;
 pub mod shadow;
+pub mod sky_table;
 pub mod snapshot;
 pub mod stereo;
 pub mod surface;

@@ -1100,6 +1100,67 @@ fn a_warmed_first_marked_frame_builds_nothing() {
     assert!(built > 0, "a cold renderer builds them in its frames");
 }
 
+/// The same for a frame that mirrors a sky by table (ADR 0089): the request
+/// names it, builds as many pipelines as one without a table (a rung, never
+/// another set beside it), and the frame then builds none.
+#[test]
+fn a_warmed_first_tabled_frame_builds_nothing() {
+    use trino_core::{LinearPasses, PrecompileRequest};
+    let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
+    let linear = LinearLight {
+        reflection: trino_core::lit::Reflection {
+            strength: 1.0,
+            grazing: 1.0,
+            ..trino_core::lit::Reflection::OFF
+        },
+        metal_shine: 1.0,
+        ..DIM
+    };
+    let marks = LinearPasses::of(&linear).with_lamp_shadows();
+    let mut totals = Vec::new();
+    for passes in [marks, marks.with_sky_table()] {
+        let Some(mut r) = headless(SimProfile::Native) else {
+            return;
+        };
+        let s = r.precompile(&PrecompileRequest::EVERYTHING.with_linear(passes).blocking());
+        assert!(s.is_done(), "{s:?}");
+        totals.push(s.total);
+        r.begin_frame(Color::BLACK);
+        r.end_frame();
+        if passes == marks {
+            continue;
+        }
+        let slabs = room();
+        let table = trino_core::lit::SkyTable::bake(&|y| trino_core::Vec3::ONE * (y + 1.0));
+        for msaa in [false, true] {
+            for post in [false, true] {
+                for shadows in [&[LightShadow::of(&LAMP)][..], &[]] {
+                    r.set_msaa(msaa);
+                    let f = View {
+                        slabs: &slabs,
+                        lamps: &[LAMP],
+                        shadows,
+                        linear,
+                    };
+                    start(&mut r, &f);
+                    let sky_table = r.push_sky(&table);
+                    assert!(sky_table.is_some());
+                    r.set_linear_light(Some(&LinearLight {
+                        sky_table,
+                        ..linear
+                    }));
+                    r.set_post(post.then_some(&trino_core::PostSettings::DEFAULT));
+                    draw(&mut r, f.slabs);
+                    r.end_frame();
+                    let n = r.frame_times().pipelines;
+                    assert_eq!(n, 0, "msaa {msaa}, post {post}, {} marks", shadows.len());
+                }
+            }
+        }
+    }
+    assert_eq!(totals[0], totals[1], "a table is a rung, not one more set");
+}
+
 /// What the first marked frame of a room costs the CPU, cold and after the
 /// request at the load. In release: `MESA_SHADER_CACHE_DISABLE=true cargo
 /// test --release -p trino-platform-pc --test lamp_shadows first_frame --

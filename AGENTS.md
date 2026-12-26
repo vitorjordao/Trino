@@ -915,6 +915,14 @@ since #122.
     caster's triangles get must join `lamp_map::Caster::state` (a cut one's textures are there by
     `SpriteEntry::rev`, which every write of a sprite's pixels raises). The modules of a marked frame are
     `linear::lamps_on`'s; `PrecompileRequest::with_linear(LinearPasses)` builds them at the load.
+  - **Sky table, cone curve, translucent receivers (ADR 0089, #299):** `SkyTable::bake(&|height|
+    color)` once and `light.sky_table = r.push_sky(&table)` every frame mirror any sky by height
+    instead of the three colors (eight a frame; the id is that frame's; past them or without a
+    strength, the colors). `LinearLight::cone` (`ConeFade`), also in scenes.
+    `r.set_translucent_shadows(true)` around the blended draws that take shadows (state read when
+    the draw is queued, cleared at `begin_frame`). `Terms::Tabled` is a rung over `Measured`: at the
+    load, `LinearPasses::with_sky_table`. Tests: `crates/core/tests/sky_table.rs`, the `linear sky`
+    step (PC and browsers).
   - **`Tonemap::Neutral`** is Khronos PBR Neutral, from its published equations.
   - **Tests:** `crates/{core,scene,platform-pc}/tests/linear_light.rs`.
 - **Linear blending (2026-12-24, ADR 0068, issue #238):** translucent draws mixed in linear
@@ -3594,3 +3602,6 @@ cargo test --workspace
   Draw several, the one with the field off first and last, then under the post stack.
 - A `Renderer` that wraps another must forward every defaulted method: a missing
   `set_scissor`/`scissor`/`draw_text_fx` draws unclipped plain text with no error.
+- **A baked sky's columns follow where the sky changes** (ADR 0089): a band thinner than a twentieth of
+  the height falls between a `SkyTable`'s columns. And a `SkyId` kept past its frame draws the three
+  colors: push the table every frame, it uploads only when it changed.

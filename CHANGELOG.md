@@ -33,7 +33,7 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   those everywhere.
 - **Export scenes to code again** (`cargo xtask scene export`): `SceneNode` has a new field, `light`,
   that code exported before doesn't write, and every module now has `LIGHTS`. `Entity` has the field
-  too: build one with `..Entity::EMPTY`. Scene files (now v10) and prefabs (v8) from before load as
+  too: build one with `..Entity::EMPTY`. Scene files (now v11) and prefabs (v9) from before load as
   they did, and baked scenes without a light are the same bytes.
 - **`trino_render_wgpu`'s `MAX_DYNAMIC_DRAWS` is gone.** The limit is a setting now:
   `Renderer::set_dynamic_mesh_limit`, 256 unless asked
@@ -41,6 +41,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **The editor's save keeps a file's comments and layout** (ADR 0092 §5): it changes only the values
+  that were edited. A file of an older version is still written whole.
 - **A stereo `[music.*]` master now bakes in two channels on the PC and the Web** (ADR 0074, GitHub
   #197). Before, it was averaged to mono without a word. The track sounds as its file does, and its
   baked bytes are about double, as are the samples it holds in memory (an `.ogg` that ships as it is
@@ -82,6 +84,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   unchanged. `Audio::set_music_width(0..=1)` narrows a stereo track, its layers and a crossfade
   toward their average (0). `AudioFeatures::{music_voice, music_width}` say where; on the consoles the
   first returns `None` and the second does nothing.
+- **A schema for `props`, and more that a prefab instance can change** (GitHub #175,
+  [ADR 0092](docs/adr/0092-props-schema-and-instance-overrides.md)). `assets/props.schema.ron` gives each
+  field of a kind a type, a default, a range, a unit and a gizmo: the editor's Inspector shows them,
+  the Scene view draws them, and `scene check`, the bake and the export refuse what doesn't fit. Without
+  the file nothing changes. An instance can move a part (`transform`), and give it its own `shadow` and
+  `collider` (or none). Scenes are v11 and prefabs v9; the baked formats are the same.
 - **Lights in scenes** (GitHub #176, [ADR 0088](docs/adr/0088-scene-lights.md)). An entity's
   `light` is a point or a spot light that follows it, with the shadow of ADR 0084 if it asks for one:
   GameObject › Light in the editor, `light: Some((kind: Spot(inner: 20.0, outer: 30.0), radius: 8.0))`

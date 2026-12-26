@@ -622,7 +622,17 @@ since #122.
   `scene export` writes `PROPS_BYTES` + `PROPS` (the TSCN section's bytes). Core reader:
   `trino_core::props` (`PropsSection`, `Props`, never panics, no allocation),
   `BakedScene::props(node)`. The showcase's `warp-pad` reads three fields.
-  Inspector (#175) and Unity importer (#173) are not done.
+- **Props schema and instance overrides (2026-12-26, ADR 0092, issue #175):** scene v11, prefab v9,
+  TSCN unchanged.
+  - `assets/props.schema.ron` (`trino_scene::schema`, `Library::props_schema`): kinds and fields, each
+    with a `default` (its variant is the type), `min`, `max`, `unit`, `help`, `gizmo`. `scene check`, the
+    bake and the export refuse what it does not allow. It is never baked and fills nothing in.
+    Without it: as before, and no Props section in the Inspector.
+  - Editor: `panels/props.rs`, `viewport::prop_lines` (metres, not scaled by the entity).
+  - `Override::{transform, shadow, collider}`; `Override::problems` says what is stale.
+  - `Scene::to_ron_over(disk)` / `Prefab::to_ron_over`: a save edits the text on disk value by value
+    (`scene/src/splice.rs`), checked by parsing it again; else the whole canonical text.
+  - Tests: `crates/scene/tests/{props_schema,instance_overrides}.rs`, `ui_tests.rs`.
 - **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest
   `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
   bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;
@@ -2258,6 +2268,9 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A new optional field in scene or prefab RON still bumps the version** (ADR 0092): serde drops a
+  field an older engine doesn't know, and a moved part would be drawn in the prefab's place with no
+  error. Its golden for "old files bake the same" is written by the code from before the change.
 - **Exported or baked lights are data until the game hands them over** (ADR 0088): `draw_nodes` and
   `EntityStore::draw` don't. A level lit in the editor and dark in the game lacks `LightPicker::pick`
   and `apply` between `set_camera` and the draws.

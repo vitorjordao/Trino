@@ -1359,6 +1359,7 @@ impl App {
             ships: self.ships,
             scene_path: &self.doc.path,
             physics_cells: self.physics_cells,
+            props_schema: self.lib.props_schema.as_ref(),
             access: self.access.view(),
             captions: Some((
                 &self.access.caption,
@@ -1775,6 +1776,28 @@ impl App {
                     Ok(settings) => {
                         if settings != self.lib.physics {
                             self.lib.physics = settings;
+                            self.mark_lib_changed();
+                            self.log.toast(
+                                Level::Ok,
+                                format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
+                            );
+                        }
+                    }
+                    Err(e) => self
+                        .log
+                        .toast(Level::Error, format!("{}: {e}", p.display())),
+                }
+            } else if s == trino_scene::schema::PROPS_SCHEMA_FILE {
+                // The props schema (issue #175): the Inspector's fields, the
+                // gizmos and the scene's problems follow it.
+                let read = text
+                    .as_deref()
+                    .map(trino_scene::schema::PropsSchema::from_ron)
+                    .transpose();
+                match read {
+                    Ok(schema) => {
+                        if schema != self.lib.props_schema {
+                            self.lib.props_schema = schema;
                             self.mark_lib_changed();
                             self.log.toast(
                                 Level::Ok,
@@ -5827,6 +5850,7 @@ impl egui_dock::TabViewer for TabView<'_> {
                     ships: app.ships,
                     scene_path: &app.doc.path,
                     physics_cells: app.physics_cells,
+                    props_schema: app.lib.props_schema.as_ref(),
                     access: app.access.view(),
                     captions: Some((
                         &app.access.caption,

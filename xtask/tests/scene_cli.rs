@@ -486,3 +486,71 @@ fn scene_export_fails_on_a_reference_its_platform_leaves_out() {
     ]);
     assert!(o.status.success(), "{}", text(&o.stderr));
 }
+
+/// `assets/props.schema.ron` (issue #175): every `props` of the project is
+/// held to it, in hidden entities and in a prefab nobody placed too, each
+/// message with the entity's path; without the file nothing is.
+#[test]
+fn scene_check_holds_every_props_to_the_schema() {
+    let tmp = tempfile::tempdir().unwrap();
+    props_project(
+        tmp.path(),
+        &[(
+            "a.scene.ron",
+            r#"(version: 11, name: "a", entities: [
+                (name: "yard", children: [
+                    (name: "far", props: Some((kind: "patrol", fields: [(key: "sight", value: F32(12.0))]))),
+                    (name: "good", props: Some((kind: "patrol", fields: [(key: "sight", value: F32(8.0))]))),
+                    (name: "key", props: Some((kind: "patrol", fields: [(key: "sigth", value: F32(1.0))]))),
+                    (name: "type", props: Some((kind: "patrol", fields: [(key: "sight", value: I32(1))]))),
+                ]),
+                (name: "kind", props: Some((kind: "patroll"))),
+                (name: "off", visible: false, children: [
+                    (name: "low", props: Some((kind: "patrol", fields: [(key: "sight", value: F32(0.25))]))),
+                ]),
+            ])"#,
+        )],
+    );
+    std::fs::write(
+        tmp.path().join("prefabs/spawner.prefab.ron"),
+        r#"(version: 9, root: (name: "spawner", children: [(name: "nozzle", props: Some((
+            kind: "patrol", fields: [(key: "sight", value: F32(9.0))])))]))"#,
+    )
+    .unwrap();
+    let p = tmp.path().to_str().unwrap();
+    let check = || {
+        let o = xtask(&["scene", "check", "--project", p]);
+        (o.status.success(), text(&o.stderr))
+    };
+    let schema = tmp.path().join("assets/props.schema.ron");
+    std::fs::write(
+        &schema,
+        r#"(version: 1, kinds: [(kind: "patrol", fields: [
+            (key: "sight", default: F32(4.0), min: 0.5, max: 8.0, unit: "m")])])"#,
+    )
+    .unwrap();
+    let (ok, err) = check();
+    assert!(!ok, "{err}");
+    let range = "out of the schema's range (0.5 to 8 m)";
+    for want in [
+        format!("yard/far: props `sight` is 12 m, {range}"),
+        "yard/key: props `sigth` is not a field of kind `patrol`".into(),
+        "yard/type: props `sight` is i32, but the schema has it as f32".into(),
+        "kind: props kind `patroll` is not in assets/props.schema.ron".into(),
+        format!("off/low: props `sight` is 0.25 m, {range}"),
+        format!("spawner/nozzle: props `sight` is 9 m, {range}"),
+    ] {
+        assert!(err.contains(&want), "{want}: {err}");
+    }
+    assert!(!err.contains("yard/good"), "{err}");
+    // A schema that doesn't parse is a problem of its own.
+    std::fs::write(&schema, "(version: 1, kinds: [(").unwrap();
+    let (ok, err) = check();
+    assert!(!ok && err.contains("props.schema.ron"), "{err}");
+    std::fs::remove_file(&schema).unwrap();
+    let (_, err) = check();
+    assert!(
+        !err.contains("schema") && !err.contains("yard/far: "),
+        "{err}"
+    );
+}

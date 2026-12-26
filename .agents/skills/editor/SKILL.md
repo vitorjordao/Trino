@@ -328,6 +328,13 @@ The Scene view draws collider, cell and portal wireframes.
 lit by the ones their platform picks from their camera, without fades, so a still view is the same
 picture however it got there. The HUD says `lights: 2 of 20 ..., 18 in view stay dark`.
 
+**Props** (ADR 0092): Inspector › Props appears for a project with `assets/props.schema.ron`
+(`panels/props.rs`; the gizmos are `viewport::prop_lines`). A prefab instance's parts have a **More**
+fold with their own position, props, shadow and collider. A new widget over file data uses
+`theme::drag`/`theme::slider` and a test that selects an entity with a wrong value and finds the
+document unchanged. **Saving** (`Doc::to_text`) edits the text on disk in place
+(`Scene::to_ron_over`): only the values that changed.
+
 Live-edit check: start the editor with `TRINO_EDITOR_ECHO_LOG=1` in the background, edit a
 `.material.ron` / `.prefab.ron` / scene, and watch for `… updated` / `… reloaded` lines.
 

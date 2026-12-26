@@ -9,7 +9,9 @@
 //!   It also resolves every scene for each platform and flags a variant
 //!   (or base model) the manifest does not bake for that platform, an
 //!   `Asset` prop naming no asset the manifest declares, and a `props` kind
-//!   whose key has another type in another scene (issue #174).
+//!   whose key has another type in another scene (issue #174). With
+//!   `assets/props.schema.ron` every `props`, in scenes and prefabs, hidden
+//!   entities included, is held to it (issue #175).
 //! - `scene export [--platform pc|n64|3ds] <scene.ron> <out.rs>` writes the
 //!   scene as `no_std` Rust data (`trino_core::SceneNode`) for console
 //!   games, with that platform's variants applied (default `pc`; a hardware
@@ -163,9 +165,18 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
             None
         }
     };
+    if let Some(s) = &lib.props_schema {
+        for (logical, prefab) in &lib.prefabs {
+            let mut out = Vec::new();
+            s.check_tree(&prefab.root, "", &mut out);
+            let file = Library::prefab_file(root, logical);
+            problems.extend(out.into_iter().map(|p| format!("{}: {p}", file.display())));
+        }
+    }
     // (kind, key) -> (type, scene, entity): a kind's keys have one type in
     // the whole project, not only in one scene (the reader's `get_f32` would
-    // see `None` in the other scene). The schema moves to the kind with #175.
+    // see `None` in the other scene). A key the project's schema has is held
+    // to the schema instead.
     let mut kinds: std::collections::BTreeMap<
         (String, String),
         (trino_scene::PropType, String, String),
@@ -223,10 +234,28 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
                             .map(|w| format!("{}: {w}", path.display())),
                     );
                 }
+                // `resolve` holds what it draws to the schema; an entity
+                // that is hidden is still a file's mistake.
+                let mut hidden = Vec::new();
+                if let Some(s) = &lib.props_schema {
+                    for e in &scene.entities {
+                        s.check_tree(e, "", &mut hidden);
+                    }
+                }
+                hidden.retain(|w| !r.warnings.contains(w));
+                problems.extend(
+                    hidden
+                        .into_iter()
+                        .map(|w| format!("{}: {w}", path.display())),
+                );
                 let here = path.display().to_string();
                 for item in &r.items {
                     let Some(p) = &item.props else { continue };
                     for f in &p.fields {
+                        let declared = lib.props_schema.as_ref();
+                        if declared.is_some_and(|s| s.declares(&p.kind, &f.key)) {
+                            continue;
+                        }
                         let ty = f.value.ty();
                         let key = (p.kind.clone(), f.key.clone());
                         match kinds.get(&key) {

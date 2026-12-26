@@ -600,6 +600,13 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   20-byte fields (key, tag, three words), the lists' words and a UTF-8 pool; `scene check`
   reports broken references, wrong types, an `Asset` the manifest does not declare and a key
   typed differently in two scenes.
+- **What props hold** (`assets/props.schema.ron`, optional,
+  [ADR 0092](adr/0092-props-schema-and-instance-overrides.md)): `(version: 1, kinds: [(kind: "patrol",
+  fields: [(key: "sight", default: F32(4.0), min: 0.5, max: 8.0, unit: "m", gizmo: Sphere)])])`. A
+  field's type is its default's; `min`, `max`, `unit`, `help` and `gizmo` (`Sphere`, `Box`, `Point`,
+  `Path`) are optional. `scene check`, the bake and `scene export` then refuse an unknown kind or key,
+  another type and a number out of range; the editor has a field and a gizmo for each. The file is
+  not baked, and a default is never filled in.
 - **Materials per submesh** (`materials` on an entity's `model`, scene v9 and prefab v7
   unchanged, TSCN v12, [ADR 0059](adr/0059-tmdl-submeshes.md)): `model: Some((path:
   "models/house", materials: ["materials/wall", "materials/roof"]))`. Entry `i` is the material

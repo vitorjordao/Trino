@@ -42,7 +42,7 @@ code translates, and how far the result is from the original.
 |---|---|---|
 | Pure C# rules (no `Transform`, no `Time`) and their EditMode tests | Rust modules and `#[test]` | **Today** |
 | Scenes and prefabs | `scenes/*.scene.ron`, `prefabs/*.prefab.ron` | **Today** out of Unity, as a neutral export (step 3.2); into Trino's files with `cargo xtask unity import` ([IMPORT.md](IMPORT.md)) |
-| Inspector fields on scene objects | `props` on the entity: a kind and typed fields, references to other entities | **Today**, by hand in the RON ([#174](https://github.com/vitorjordao/Trino/issues/174)); the Inspector is **not yet** ([#175](https://github.com/vitorjordao/Trino/issues/175)) |
+| Inspector fields on scene objects | `props` on the entity: a kind and typed fields, references to other entities | **Today**: `assets/props.schema.ron` says each field's type, range and unit, and the Inspector shows it |
 | FBX models | glTF baked to TMDL | **Today**; several materials per model with `submeshes = true` ([#177](https://github.com/vitorjordao/Trino/issues/177), up to 8); set `mirror_x = true` in the manifest so glTF matches the left-handed world |
 | Skinned characters | Rigid skeleton, or smooth skinning with 2 weights | Up to 32 joints on every target; **up to 128 joints and 4 weights on the PC and the Web** (`skinning = "smooth4"`, [ADR 0055](../adr/0055-skeleton-tier.md)) |
 | Animator Controllers | `assets/anim/*.anim.ron` graphs | **By hand** |
@@ -237,9 +237,9 @@ your own Editor script prints (name, parent, local position, quaternion, scale, 
 converting rotations as above. The format is in [ASSETS.md](../ASSETS.md), and
 `cargo trino scene check` validates it.
 
-What a prefab instance can override is narrower than in Unity: `material`, `tint` and
-`visible` ([#175](https://github.com/vitorjordao/Trino/issues/175) adds child
-transforms, colliders and `props`). Unpack an instance that overrides more.
+What a prefab instance can override is narrower than in Unity: a part's place, `material`,
+`tint`, `visible`, `props` by key, shadow and collider (another one, or none). Unpack an
+instance that overrides more. (`unity import` unpacks one that moves a part too, for now.)
 
 ### 3.3 Models
 
@@ -519,11 +519,11 @@ props: Some((
   when the level loads, into your own fixed arrays (ENTITIES.md, Authored data).
 - **Importing:** `cargo xtask unity import` writes them from a Unity scene: a rules file
   maps each of your classes to a `props` kind ([IMPORT.md](IMPORT.md#the-rules-file)).
-- **Not yet:** the Inspector that shows and edits them
-  ([#175](https://github.com/vitorjordao/Trino/issues/175)).
-  There is no project-wide schema either: until #175, the first entity of a kind defines
-  each key's type, and `scene check` reads every scene of the project to refuse a kind
-  whose key has another type in another scene.
+- **`[Range]`, `[Tooltip]` and a default** go in `assets/props.schema.ron`
+  ([ASSETS.md](../ASSETS.md)): each kind once, with its fields. The Inspector shows them, and
+  `OnDrawGizmosSelected`'s usual radius, box or path is a field's `gizmo`. Without the file,
+  the first entity of a kind defines each key's type, and `scene check` reads every scene to
+  refuse a kind whose key has another type in another one.
 - Nested structs, enums and `UnityEvent`s are not a field type: use one field per member,
   an int for an enum, and a game-side table for events.
 - **From a Unity project:** the Unity export (step 3.2) already holds every serialized

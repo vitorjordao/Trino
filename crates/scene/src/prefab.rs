@@ -10,17 +10,19 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::Entity;
+use crate::anim::{bare, bare_ser};
+use crate::{ColliderComponent, Entity, ShadowComponent, Transform};
 
-/// v8: a `light` on an entity (issue #176, ADR 0088). v7: an entity's `props` (issue #174, ADR 0053), and an instance's override
+/// v9: what a nested instance can change in a part grows (issue #175, ADR
+/// 0092). v8: a `light` on an entity (issue #176, ADR 0088). v7: an entity's `props` (issue #174, ADR 0053), and an instance's override
 /// of a prop's value. v6: a model's semantic slot colors (`palette`) and an entity's
 /// high-contrast `outline` (issue #96). v5: an entity's `shadow` (issue
 /// #57, ADR 0025: what it casts, whether it receives). v4: the consoles'
 /// hardware tiers' variants and LOD starts (`n64_expanded`, `n3ds_new`,
 /// issue #54). v3: the Web's (`web`, issue #47). v2: entities may carry
-/// per-platform variants (`platforms`, see [`crate::platform`]). v1 to v7
-/// files load unchanged and save as v8.
-pub const PREFAB_VERSION: u32 = 8;
+/// per-platform variants (`platforms`, see [`crate::platform`]). v1 to v8
+/// files load unchanged and save as v9.
+pub const PREFAB_VERSION: u32 = 9;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Prefab {
@@ -115,6 +117,11 @@ impl Prefab {
         crate::to_ron_pretty(self)
     }
 
+    /// The prefab as text over its file's text (`Scene::to_ron_over`).
+    pub fn to_ron_over(&self, disk: &str) -> String {
+        crate::rewrite(disk, PREFAB_VERSION, self, Prefab::from_ron, Prefab::to_ron)
+    }
+
     pub fn load(path: &std::path::Path) -> Result<Prefab, String> {
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
@@ -160,9 +167,80 @@ pub struct Override {
     /// must exist there with the same type, or `scene check` says so.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub props: Vec<crate::PropField>,
+    /// Where the part is in this instance; what is left out follows the
+    /// prefab.
+    #[serde(default, skip_serializing_if = "TransformOverride::is_empty")]
+    pub transform: TransformOverride,
+    /// The part's shadow in this instance, whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow: Option<ShadowComponent>,
+    /// Another collider for the part, or none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collider: Option<ColliderOverride>,
+}
+
+/// The place of a prefab's part in one instance (`transform: (pos: (0.0,
+/// 1.0, 0.0))`), each of the three on its own.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct TransformOverride {
+    #[serde(
+        default,
+        deserialize_with = "bare",
+        serialize_with = "bare_ser",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub pos: Option<[f32; 3]>,
+    /// Degrees, as in [`Transform`].
+    #[serde(
+        default,
+        deserialize_with = "bare",
+        serialize_with = "bare_ser",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub rot: Option<[f32; 3]>,
+    #[serde(
+        default,
+        deserialize_with = "bare",
+        serialize_with = "bare_ser",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub scale: Option<[f32; 3]>,
+}
+
+impl TransformOverride {
+    pub fn is_empty(&self) -> bool {
+        *self == TransformOverride::default()
+    }
+
+    pub fn over(&self, t: Transform) -> Transform {
+        Transform {
+            pos: self.pos.unwrap_or(t.pos),
+            rot: self.rot.unwrap_or(t.rot),
+            scale: self.scale.unwrap_or(t.scale),
+        }
+    }
+}
+
+/// What an instance does with a part's collider.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub enum ColliderOverride {
+    /// This one instead (or where the part has none).
+    Replace(ColliderComponent),
+    /// The part collides with nothing.
+    Remove,
 }
 
 impl Override {
+    /// Does it change nothing?
+    pub fn is_empty(&self) -> bool {
+        *self
+            == Override {
+                target: self.target.clone(),
+                ..Override::default()
+            }
+    }
+
     /// Apply this override to `entity` (already located by `target`).
     pub fn apply(&self, entity: &mut Entity) {
         if let Some(model) = entity.model.as_mut() {
@@ -175,6 +253,15 @@ impl Override {
         }
         if let Some(v) = self.visible {
             entity.visible = v;
+        }
+        entity.transform = self.transform.over(entity.transform);
+        if let Some(s) = &self.shadow {
+            entity.shadow = Some(*s);
+        }
+        match &self.collider {
+            Some(ColliderOverride::Replace(c)) => entity.collider = Some(c.clone()),
+            Some(ColliderOverride::Remove) => entity.collider = None,
+            None => {}
         }
         // A key the target has, with the same type: a different type or a
         // new key is left out here, and reported by `props_problems`.
@@ -189,6 +276,25 @@ impl Override {
                 }
             }
         }
+    }
+
+    /// Everything wrong with it against the prefab, its target aside.
+    pub fn problems(&self, prefab_root: &Entity) -> Vec<String> {
+        let mut out = self.props_problems(prefab_root);
+        out.extend(self.collider_problem(prefab_root));
+        out
+    }
+
+    /// It removes a collider the part does not have (any more).
+    pub fn collider_problem(&self, prefab_root: &Entity) -> Option<String> {
+        let target = find_by_name_path_ref(prefab_root, &self.target)?;
+        let stale = self.collider == Some(ColliderOverride::Remove) && target.collider.is_none();
+        stale.then(|| {
+            format!(
+                "override of `{}` removes its collider, but it has none in the prefab",
+                self.target
+            )
+        })
     }
 
     /// What is wrong with this override's props against the entity it

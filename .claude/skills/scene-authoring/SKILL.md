@@ -352,7 +352,13 @@ props: Some((
   no allocation. `BakedScene::parse` does not look at the section (a console ROM that never
   reads props links none of its validator): call `scene.validate_props()` in a test or a
   tool for a blob from anywhere else.
-- No project schema yet (the first entity of a kind defines the types), no Inspector (#175).
+- **Schema (`assets/props.schema.ron`, ADR 0092):** `(version: 1, kinds: [(kind: "warp", help: "..",
+  fields: [(key: "lift", default: F32(0.25), min: 0.0, max: 4.0, unit: "m", gizmo: Sphere)])])`. The
+  default's variant is the type. Gizmos: `Sphere` (`F32`), `Box` and `Point` (`Vec3`), `Path` (`Vec3s`),
+  in metres, not scaled by the entity. With the file, every kind and key must be in it and every
+  number in range (`pad: props `lift` is 9 m, out of the schema's range (0 to 4 m)`); add a new
+  kind there first. A key left out is fine and reads as `None`: the default is only what the
+  editor writes. Without the file, the first entity of a kind defines the types.
 
 ### Collision (issue #66, ADR 0035)
 
@@ -419,7 +425,9 @@ props: Some((
 
 Instances are **linked** (edit the prefab → every instance follows). Overrides address
 children by `/`-joined names below the root (`"trunk/leaves"`) and may set `material`,
-`tint`, `visible`, `props` (values of keys the prefab part already has, same type). Prefabs may nest; cycles are reported, not followed.
+`tint`, `visible`, `props` (values of keys the prefab part already has, same type), `transform:
+(pos: .., rot: .., scale: ..)` (any of the three, bare; the rest follows the prefab), `shadow: Some((..))`
+and `collider: Some(Replace((..)))` or `Some(Remove)` (scene v11, prefab v9). Prefabs may nest; cycles are reported, not followed.
 
 ## Loop
 

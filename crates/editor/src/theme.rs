@@ -53,6 +53,7 @@ pub mod c {
     pub const CELL: Color32 = Color32::from_rgb(120, 170, 255);
     /// Physics of an unloaded cell (issue #115).
     pub const UNLOADED: Color32 = Color32::from_rgb(110, 110, 120);
+    pub const PROPS: Color32 = Color32::from_rgb(120, 220, 190);
     pub const PORTAL: Color32 = Color32::from_rgb(255, 140, 90);
 }
 

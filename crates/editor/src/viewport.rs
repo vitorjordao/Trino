@@ -138,6 +138,9 @@ pub struct ViewInput<'a> {
     /// cells, `TRINO_EDITOR_PHYSICS_CELLS`): the Scene view dims the
     /// colliders of the others, as `physics query --cells` leaves them out.
     pub physics_cells: u64,
+    /// What the project's props mean (issue #175): the Scene view draws the
+    /// selected entities' fields that have a gizmo.
+    pub props_schema: Option<&'a trino_scene::schema::PropsSchema>,
     /// The project's semantic colors and the Accessibility tab's
     /// simulation (issue #96): slot colors in its color-vision mode,
     /// outlines while its high contrast is on.
@@ -1295,6 +1298,7 @@ impl Viewport {
         }
         if self.kind == ViewKind::Scene && !playing {
             lights(&painter, &proj, input);
+            props(&painter, &proj, input);
         }
         if self.kind == ViewKind::Game
             && let Some(session) = &self.play
@@ -3312,6 +3316,93 @@ fn lights(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
             let stroke = Stroke::new(1.2, c::LIGHT.gamma_multiply(0.8));
             for [a, b] in light_lines(&l.at(&item.matrix)) {
                 line(painter, proj, a, b, stroke);
+            }
+        }
+    }
+}
+
+/// What the Scene view draws for one field with a gizmo (issue #175), as line
+/// segments in the world. The value is in metres from the entity, turned with
+/// it and never scaled. Nothing for a value that isn't the gizmo's type.
+pub fn prop_lines(
+    gizmo: trino_scene::schema::PropGizmo,
+    value: &trino_scene::PropValue,
+    matrix: &trino_core::Mat34,
+) -> Vec<[Vec3; 2]> {
+    use trino_scene::PropValue;
+    use trino_scene::schema::PropGizmo;
+    let origin = matrix.transform_point(Vec3::ZERO);
+    let axes = [
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+        Vec3::new(0.0, 0.0, 1.0),
+    ]
+    .map(|a| (matrix.transform_point(a) - origin).normalized());
+    let at = |p: [f32; 3]| origin + axes[0] * p[0] + axes[1] * p[1] + axes[2] * p[2];
+    match (gizmo, value) {
+        (PropGizmo::Sphere, PropValue::F32(r)) => light_lines(&trino_core::LocalLight::point(
+            origin,
+            trino_core::Color::WHITE,
+            r.abs(),
+        )),
+        (PropGizmo::Box, PropValue::Vec3(size)) => {
+            let corner = |i: usize| {
+                let side = |a: usize| if i >> a & 1 == 1 { 0.5 } else { -0.5 };
+                at([size[0] * side(0), size[1] * side(1), size[2] * side(2)])
+            };
+            (0..8)
+                .flat_map(|i| (0..3).map(move |a| (i, i | 1 << a)))
+                .filter(|(i, j)| i != j)
+                .map(|(i, j)| [corner(i), corner(j)])
+                .collect()
+        }
+        (PropGizmo::Point, PropValue::Vec3(p)) => {
+            let arm = 0.15;
+            let mut out = vec![[origin, at(*p)]];
+            out.extend(axes.map(|a| [at(*p) - a * arm, at(*p) + a * arm]));
+            out
+        }
+        (PropGizmo::Path, PropValue::Vec3s(points)) => {
+            points.windows(2).map(|w| [at(w[0]), at(w[1])]).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The selected entities' props that have a gizmo, each named.
+fn props(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
+    let Some(schema) = input.props_schema else {
+        return;
+    };
+    for item in &input.resolved.items {
+        let picked = |p: &[usize]| item.owner.starts_with(p);
+        if !(input.selected.is_some_and(picked) || input.extra.iter().any(|p| picked(p))) {
+            continue;
+        }
+        let Some((p, kind)) = item
+            .props
+            .as_ref()
+            .and_then(|p| Some((p, schema.kind(&p.kind)?)))
+        else {
+            continue;
+        };
+        for f in &p.fields {
+            let Some(g) = kind.field(&f.key).and_then(|s| s.gizmo) else {
+                continue;
+            };
+            let lines = prop_lines(g, &f.value, &item.matrix);
+            let stroke = Stroke::new(1.4, c::PROPS.gamma_multiply(0.85));
+            for [a, b] in &lines {
+                line(painter, proj, *a, *b, stroke);
+            }
+            if let Some(at) = lines.last().and_then(|l| proj.project(l[1])) {
+                painter.text(
+                    at + Vec2::new(4.0, -4.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    &f.key,
+                    egui::FontId::proportional(11.0),
+                    c::PROPS,
+                );
             }
         }
     }

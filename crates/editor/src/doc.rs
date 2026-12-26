@@ -139,9 +139,11 @@ impl Doc {
     }
 
     /// Serialized form for disk.
+    /// The text a save writes. What didn't change since the file was read
+    /// keeps its lines: its comments and layout too.
     pub fn to_text(&self) -> String {
         match &self.kind {
-            DocKind::Scene => self.scene.to_ron(),
+            DocKind::Scene => self.scene.to_ron_over(&self.disk_text),
             DocKind::Prefab { .. } => {
                 let root = self
                     .scene
@@ -149,7 +151,7 @@ impl Doc {
                     .first()
                     .cloned()
                     .unwrap_or_else(|| Entity::new("root"));
-                Prefab::new(root).to_ron()
+                Prefab::new(root).to_ron_over(&self.disk_text)
             }
         }
     }

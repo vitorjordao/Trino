@@ -46,7 +46,10 @@ pub mod platform;
 pub mod prefab;
 pub mod props;
 pub mod resolve;
+pub mod schema;
 pub mod services;
+mod splice;
+pub use splice::lost_comments;
 pub mod steam;
 pub mod tuning;
 pub mod ui;
@@ -56,14 +59,15 @@ pub use library::{Library, ModelBounds};
 pub use liquid::{LiquidDef, LiquidPlaneDef, LiquidReadDef, LiquidWaveDef};
 pub use material::{BlendDef, DetailDef, FilterDef, MaterialDef, ShadingDef, WaterDef, WrapDef};
 pub use platform::{PlatformVariants, Target, Variant};
-pub use prefab::{Override, Prefab, PrefabInstance};
+pub use prefab::{ColliderOverride, Override, Prefab, PrefabInstance, TransformOverride};
 pub use props::{NodeProps, PropField, PropType, PropValue, PropsComponent};
 pub use resolve::{DrawItem, LodDraw, LodItem, Resolved, resolve, resolve_for};
 
 use serde::{Deserialize, Serialize};
 use trino_core::SpriteId;
 
-/// v10: a `light` on an entity (issue #176, ADR 0088). v9: typed game data on entities (`props`, issue #174, ADR 0053): a
+/// v11: what a prefab instance can change in a part grows (its place, its
+/// shadow, its collider: issue #175, ADR 0092). v10: a `light` on an entity (issue #176, ADR 0088). v9: typed game data on entities (`props`, issue #174, ADR 0053): a
 /// `kind` and typed fields with references to other entities. v7: shadows (issue #57, ADR 0025): `environment.shadows` and an entity's
 /// `shadow` (what its model casts, whether its top receives). v6: asset
 /// groups (issue #56): `requires`, the groups the scene needs
@@ -75,7 +79,7 @@ use trino_core::SpriteId;
 /// `web` LOD start, which follow the PC's when unset. v3 added per-platform
 /// variants (`platforms`, see [`platform`]); v2 added 3D transforms
 /// (degrees), nested children, models, prefab instances and the
-/// environment. v1 (2D-only, flat) to v9 are migrated on load.
+/// environment. v1 (2D-only, flat) to v10 are migrated on load.
 ///
 /// v3 to v6 only add fields, but they change what a scene *means* per
 /// target: an engine that ignored `platforms` would ship the PC model to a
@@ -83,7 +87,7 @@ use trino_core::SpriteId;
 /// own choices when it saves (as one that ignored the tiers would drop
 /// theirs, or one that ignored `requires` a level's groups). The bump makes
 /// such an engine refuse the file instead.
-pub const SCENE_VERSION: u32 = 10;
+pub const SCENE_VERSION: u32 = 11;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Scene {
@@ -1835,13 +1839,14 @@ impl Scene {
             ron::from_str(text).map_err(|e| format!("scene parse error: {e}"))?;
         match versioned.version {
             SCENE_VERSION => ron::from_str(text).map_err(|e| format!("scene parse error: {e}")),
-            // v9 is v10 without lights (issue #176), v8 is v9 without `props` (issue #174), v7 is v8 without
+            // v10 is v11 without the newer instance overrides (issue #175), v9
+            // is v10 without lights (issue #176), v8 is v9 without `props` (issue #174), v7 is v8 without
             // semantic slot colors and outlines (issue
             // #96), v6 is v7 without shadows, v5 is v6 without groups (`requires`
             // defaults to boot), v4 is v5 without the hardware tiers, v3 is
             // v4 without the Web, v2 is v3 without variants: same fields,
             // defaults fill the rest.
-            2..=9 => {
+            2..=10 => {
                 let mut scene: Scene = ron::from_str(text)
                     .map_err(|e| format!("scene parse error (v{} file): {e}", versioned.version))?;
                 scene.version = SCENE_VERSION;
@@ -1865,6 +1870,18 @@ impl Scene {
 
     pub fn to_ron(&self) -> String {
         to_ron_pretty(self)
+    }
+
+    /// The scene as text, changing in `disk` (its file's text) only what
+    /// differs: comments and layout stay, and an edited field is one line of
+    /// a diff. A file from before this version gets its number changed too.
+    /// [`to_ron`](Self::to_ron) when `disk` is not a scene (or a v1 one), or
+    /// it doesn't come out as this scene. [`lost_comments`] says what the
+    /// result left behind.
+    pub fn to_ron_over(&self, disk: &str) -> String {
+        // (v1 has other fields: nothing of its text can stay.)
+        let versions = 2..=SCENE_VERSION;
+        rewrite(disk, versions, self, Scene::from_ron, Scene::to_ron)
     }
 
     /// Every asset the scene names, by logical path (`models/boar`,
@@ -2069,6 +2086,29 @@ impl Scene {
 pub(crate) fn to_ron_pretty<T: Serialize>(value: &T) -> String {
     let config = ron::ser::PrettyConfig::default().struct_names(false);
     ron::ser::to_string_pretty(value, config).expect("serialization cannot fail")
+}
+
+/// `new` as text over the text it came from: see [`Scene::to_ron_over`].
+pub(crate) fn rewrite<T: PartialEq>(
+    disk: &str,
+    versions: std::ops::RangeInclusive<u32>,
+    new: &T,
+    read: fn(&str) -> Result<T, String>,
+    write: fn(&T) -> String,
+) -> String {
+    let after = write(new);
+    let over = || {
+        let version = ron::from_str::<VersionOnly>(disk).ok()?.version;
+        if !versions.contains(&version) {
+            return None;
+        }
+        // (The first field: what the file says, for it to be a difference.)
+        let current = format!("version: {}", versions.end());
+        let before = write(&read(disk).ok()?);
+        let before = before.replacen(&current, &format!("version: {version}"), 1);
+        splice::over(disk, &before, &after).filter(|t| read(t).as_ref() == Ok(new))
+    };
+    over().unwrap_or(after)
 }
 
 pub(crate) fn write_text(path: &std::path::Path, text: &str) -> Result<(), String> {
@@ -2402,13 +2442,13 @@ mod tests {
             entities: [(name: "rock", model: Some((path: "models/rock")))])"#;
         let scene = Scene::from_ron(text).unwrap();
         assert_eq!(scene.version, SCENE_VERSION);
-        assert_eq!(SCENE_VERSION, 10);
+        assert_eq!(SCENE_VERSION, 11);
         assert_eq!(scene.environment.shadows, None);
         assert!(scene.entities[0].shadow.is_none());
         assert!(scene.environment.ao.is_some(), "the rest kept");
         // Saved as the current version, it reloads the same.
         let saved = scene.to_ron();
-        assert!(saved.contains("version: 10"));
+        assert!(saved.contains("version: 11"));
         assert_eq!(Scene::from_ron(&saved).unwrap(), scene);
     }
 

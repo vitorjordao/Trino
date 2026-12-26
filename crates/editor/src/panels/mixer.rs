@@ -113,7 +113,7 @@ fn buses(app: &mut App, ui: &mut egui::Ui) -> bool {
             let mut pct = (app.mixer.volume(bus) * 100.0).round();
             ui.spacing_mut().slider_width = (ui.available_width() - 64.0).clamp(40.0, 260.0);
             let r = ui.add(
-                egui::Slider::new(&mut pct, 0.0..=100.0)
+                theme::slider(&mut pct, 0.0..=100.0)
                     .suffix("%")
                     .max_decimals(0),
             );
@@ -170,7 +170,7 @@ fn ducks(app: &mut App, ui: &mut egui::Ui) -> bool {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 let mut pct = (d.level * 100.0).round();
                 let r = ui.add(
-                    egui::DragValue::new(&mut pct)
+                    theme::drag(&mut pct)
                         .range(0.0..=99.0)
                         .speed(0.5)
                         .max_decimals(0)
@@ -188,7 +188,7 @@ fn ducks(app: &mut App, ui: &mut egui::Ui) -> bool {
                 for (what, v) in [("attack", &mut d.attack_ms), ("release", &mut d.release_ms)] {
                     let r = ui
                         .add(
-                            egui::DragValue::new(v)
+                            theme::drag(v)
                                 .range(0..=5000)
                                 .speed(5.0)
                                 .prefix(format!("{what} "))

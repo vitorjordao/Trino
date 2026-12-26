@@ -20,13 +20,13 @@ pub fn settings_editor(ui: &mut egui::Ui, def: &mut ImpostorDef) -> bool {
     let mut changed = false;
     theme::prop(ui, "Views", |ui| {
         changed |= ui
-            .add(egui::Slider::new(&mut def.views, 2..=32))
+            .add(theme::slider(&mut def.views, 2..=32))
             .on_hover_text("Yaws around the model; the camera's direction picks one")
             .changed();
     });
     theme::prop(ui, "Pitch", |ui| {
         changed |= ui
-            .add(egui::Slider::new(&mut def.pitch, -60.0..=85.0).suffix("°"))
+            .add(theme::slider(&mut def.pitch, -60.0..=85.0).suffix("°"))
             .on_hover_text("Camera elevation the views are rendered from")
             .changed();
     });

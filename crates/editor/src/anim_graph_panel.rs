@@ -1178,7 +1178,7 @@ pub fn controls(ui: &mut egui::Ui, g: &mut GraphEdit, clips: &[String]) -> bool 
                             ui.spacing_mut().slider_width =
                                 (ui.available_width() - 150.0).clamp(30.0, 140.0);
                             ui.label(RichText::new(name).color(c::TEXT_WEAK));
-                            if ui.add(egui::Slider::new(&mut v, lo..=hi)).changed() {
+                            if ui.add(theme::slider(&mut v, lo..=hi)).changed() {
                                 g.set_param(name, v);
                             }
                         }
@@ -1643,7 +1643,7 @@ fn layers_ui(ui: &mut egui::Ui, g: &mut GraphEdit, clips: &[String]) -> bool {
             });
             if let sa::WeightDef::Value(v) = &mut l.weight {
                 theme::prop(ui, "Value", |ui| {
-                    soft.note(&ui.add(egui::Slider::new(v, 0.0..=1.0)));
+                    soft.note(&ui.add(theme::slider(v, 0.0..=1.0)));
                 });
             }
         }
@@ -1917,9 +1917,7 @@ fn state_ui(ui: &mut egui::Ui, g: &mut GraphEdit, i: usize, clips: &[String]) ->
                         }
                     });
                     theme::prop(ui, "Speed", |ui| {
-                        soft.note(
-                            &ui.add(egui::DragValue::new(speed).range(0.0..=10.0).speed(0.01)),
-                        );
+                        soft.note(&ui.add(theme::drag(speed).range(0.0..=10.0).speed(0.01)));
                     });
                     let mut opts = vec!["none".to_string()];
                     opts.extend(floats.iter().cloned());
@@ -1937,12 +1935,7 @@ fn state_ui(ui: &mut egui::Ui, g: &mut GraphEdit, i: usize, clips: &[String]) ->
                     for (k, (t, n)) in events.iter_mut().enumerate() {
                         ui.horizontal(|ui| {
                             soft.note(
-                                &ui.add(
-                                    egui::DragValue::new(t)
-                                        .range(0.0..=60.0)
-                                        .speed(0.01)
-                                        .suffix(" s"),
-                                ),
+                                &ui.add(theme::drag(t).range(0.0..=60.0).speed(0.01).suffix(" s")),
                             );
                             let w = (ui.available_width() - 30.0).max(40.0);
                             soft.note(&ui.add(egui::TextEdit::singleline(n).desired_width(w)));
@@ -2009,7 +2002,7 @@ fn state_ui(ui: &mut egui::Ui, g: &mut GraphEdit, i: usize, clips: &[String]) ->
                     let mut remove = None;
                     for (k, (val, clip)) in points.iter_mut().enumerate() {
                         ui.horizontal(|ui| {
-                            soft.note(&ui.add(egui::DragValue::new(val).speed(0.01)));
+                            soft.note(&ui.add(theme::drag(val).speed(0.01)));
                             let w = ui.available_width() - 36.0;
                             if let Some(j) = pick_w(
                                 ui,
@@ -2039,7 +2032,7 @@ fn state_ui(ui: &mut egui::Ui, g: &mut GraphEdit, i: usize, clips: &[String]) ->
                     let mut w = wrap.unwrap_or(0.0);
                     theme::prop(ui, "Wrap", |ui| {
                         let r = ui
-                            .add(egui::DragValue::new(&mut w).range(0.0..=720.0))
+                            .add(theme::drag(&mut w).range(0.0..=720.0))
                             .on_hover_text(
                                 "A circular parameter's period (360 for an angle); 0 = none",
                             );
@@ -2049,9 +2042,7 @@ fn state_ui(ui: &mut egui::Ui, g: &mut GraphEdit, i: usize, clips: &[String]) ->
                         soft.note(&r);
                     });
                     theme::prop(ui, "Speed", |ui| {
-                        soft.note(
-                            &ui.add(egui::DragValue::new(speed).range(0.0..=10.0).speed(0.01)),
-                        );
+                        soft.note(&ui.add(theme::drag(speed).range(0.0..=10.0).speed(0.01)));
                     });
                     let mut opts = vec!["none".to_string()];
                     opts.extend(floats.iter().cloned());
@@ -2106,8 +2097,8 @@ fn state_ui(ui: &mut egui::Ui, g: &mut GraphEdit, i: usize, clips: &[String]) ->
                     let mut remove = None;
                     for (k, (px, py, clip)) in points.iter_mut().enumerate() {
                         ui.horizontal(|ui| {
-                            soft.note(&ui.add(egui::DragValue::new(px).speed(0.01).prefix("x ")));
-                            soft.note(&ui.add(egui::DragValue::new(py).speed(0.01).prefix("y ")));
+                            soft.note(&ui.add(theme::drag(px).speed(0.01).prefix("x ")));
+                            soft.note(&ui.add(theme::drag(py).speed(0.01).prefix("y ")));
                             let w = ui.available_width() - 36.0;
                             if let Some(j) = pick_w(
                                 ui,
@@ -2135,9 +2126,7 @@ fn state_ui(ui: &mut egui::Ui, g: &mut GraphEdit, i: usize, clips: &[String]) ->
                         changed = true;
                     }
                     theme::prop(ui, "Speed", |ui| {
-                        soft.note(
-                            &ui.add(egui::DragValue::new(speed).range(0.0..=10.0).speed(0.01)),
-                        );
+                        soft.note(&ui.add(theme::drag(speed).range(0.0..=10.0).speed(0.01)));
                     });
                     let mut opts = vec!["none".to_string()];
                     opts.extend(floats.iter().cloned());
@@ -2427,7 +2416,7 @@ fn transition_ui(ui: &mut egui::Ui, g: &mut GraphEdit, i: usize) -> bool {
             theme::prop(ui, "Blend", |ui| {
                 soft.note(
                     &ui.add(
-                        egui::DragValue::new(&mut t.blend)
+                        theme::drag(&mut t.blend)
                             .range(0.0..=5.0)
                             .speed(0.01)
                             .suffix(" s"),

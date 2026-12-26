@@ -33,7 +33,7 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   those everywhere.
 - **Export scenes to code again** (`cargo xtask scene export`): `SceneNode` has a new field, `light`,
   that code exported before doesn't write, and every module now has `LIGHTS`. `Entity` has the field
-  too: build one with `..Entity::EMPTY`. Scene files (now v10) and prefabs (v8) from before load as
+  too: build one with `..Entity::EMPTY`. Scene files (now v11) and prefabs (v9) from before load as
   they did, and baked scenes without a light are the same bytes.
 - **`trino_render_wgpu`'s `MAX_DYNAMIC_DRAWS` is gone.** The limit is a setting now:
   `Renderer::set_dynamic_mesh_limit`, 256 unless asked
@@ -50,6 +50,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **The editor's save keeps a file's comments and layout** (ADR 0092 §5): it changes only
+  what was edited, and an entity that moves in the list takes its comments along. A file of an older
+  version changes its number in place. Comments a save can't keep are listed in the Console.
+- **A number box that is clicked and left changes nothing** in the editor: it used to store the value
+  again, inside its range and rounded to the decimals shown.
+- **`cargo xtask scene export` fails when a prefab, a material or the props schema doesn't load**, as
+  `scene check` and the bake do.
 - **A stereo `[music.*]` master now bakes in two channels on the PC and the Web** (ADR 0074, GitHub
   #197). Before, it was averaged to mono without a word. The track sounds as its file does, and its
   baked bytes are about double, as are the samples it holds in memory (an `.ogg` that ships as it is
@@ -137,6 +144,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   unchanged. `Audio::set_music_width(0..=1)` narrows a stereo track, its layers and a crossfade
   toward their average (0). `AudioFeatures::{music_voice, music_width}` say where; on the consoles the
   first returns `None` and the second does nothing.
+- **A schema for `props`, and more that a prefab instance can change** (GitHub #175,
+  [ADR 0092](docs/adr/0092-props-schema-and-instance-overrides.md)). `assets/props.schema.ron` gives each
+  field of a kind a type, a default, a range, a unit and a gizmo: the editor's Inspector shows them,
+  the Scene view draws them, and `scene check`, the bake and the export refuse what doesn't fit. Without
+  the file nothing changes. An instance can move a part (`transform`), and give it its own `shadow` and
+  `collider` (or none). Scenes are v11 and prefabs v9; the baked formats are the same.
 - **A sky of any shape for surfaces to mirror** (PC and Web, under `set_linear_light`, GitHub #299,
   [ADR 0089](docs/adr/0089-reflected-sky-table.md)): `SkyTable::bake(&|height| color)` once,
   only where `caps().linear_light` (it is slow, and the consoles read no table), and

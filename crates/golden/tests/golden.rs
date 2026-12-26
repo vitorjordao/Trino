@@ -32,10 +32,17 @@ fn a_golden_is_missing_then_blessed_then_compared() {
     let g = goldens(dir.path());
     let img = picture();
     let e = g.check("menu/title", &img).unwrap_err().to_string();
-    let file = dir.path().join("tests/golden/pc/menu/title.png");
-    let actual = dir.path().join("tests/golden/pc/actual/menu/title.png");
+    // As the system writes it: a message is a path to copy.
+    let at = |parts: &[&str]| {
+        parts
+            .iter()
+            .fold(dir.path().to_path_buf(), |d, p| d.join(p))
+    };
+    let file = at(&["tests", "golden", "pc", "menu", "title.png"]);
+    let actual = at(&["tests", "golden", "pc", "actual", "menu", "title.png"]);
     assert!(e.contains("missing") && e.contains("TRINO_BLESS=1"), "{e}");
     assert!(e.contains(&file.display().to_string()), "{e}");
+    assert!(e.contains(&actual.display().to_string()), "{e}");
     assert_eq!(read_png(&actual).unwrap(), img, "what it would become");
     assert!(!file.exists(), "a check never writes the golden");
 

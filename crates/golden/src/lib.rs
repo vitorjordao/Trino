@@ -108,7 +108,7 @@ impl Goldens {
     /// rewritten when [`bless_requested`].
     pub fn new(root: impl AsRef<Path>, platform: &str) -> Goldens {
         Goldens {
-            dir: root.as_ref().join("tests/golden").join(platform),
+            dir: root.as_ref().join("tests").join("golden").join(platform),
             platform: platform.to_string(),
             tolerance: Tolerance::DRIVERS,
             bless: bless_requested(),
@@ -128,17 +128,17 @@ impl Goldens {
 
     /// The committed file of `name`.
     pub fn path(&self, name: &str) -> PathBuf {
-        self.dir.join(format!("{name}.png"))
+        file(self.dir.clone(), name, "png")
     }
 
     /// Where the picture that didn't pass goes.
     pub fn actual_path(&self, name: &str) -> PathBuf {
-        self.dir.join("actual").join(format!("{name}.png"))
+        file(self.dir.join("actual"), name, "png")
     }
 
     /// Where the picture of the difference goes.
     pub fn diff_path(&self, name: &str) -> PathBuf {
-        self.dir.join("actual").join(format!("{name}.diff.png"))
+        file(self.dir.join("actual"), name, "diff.png")
     }
 
     /// Compare `picture` with the golden `name`, or write it when blessing.
@@ -215,6 +215,12 @@ impl Goldens {
             diff.display(),
         )))
     }
+}
+
+/// `<dir>/<name>.<ending>`, part by part: a message on Windows doesn't mix
+/// the two separators.
+fn file(dir: PathBuf, name: &str, ending: &str) -> PathBuf {
+    dir.join(format!("{name}.{ending}").split('/').collect::<PathBuf>())
 }
 
 const HINT: &str = "if the change is meant, look at the new picture, then run with --bless \

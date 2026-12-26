@@ -51,6 +51,7 @@ mod standalone;
 mod texture;
 mod threads;
 mod trace;
+mod tuning;
 mod ui;
 mod ui_render;
 mod unity;
@@ -281,6 +282,12 @@ commands:
   particles inspect <name> [--seconds S] [--seed N] [--json]
                        particle effects as text: validate, and simulate each
                        platform's cap (peak tris, N64 time, position hash)
+  tuning check | export
+                       balance tables ([tuning.*], *.tuning.ron): types, unknown
+                       and missing fields by file and line; write their
+                       constants (build, run and watch do it first)
+  tuning diff <rev> [<rev>]
+                       the values that changed, as a Markdown table for a PR
   impostor check [name..] | list [--json]
                        spot missing or stale impostors (model changed)
   texture inspect <sprites/x|fonts/x> [--platform pc|n64|3ds] [--json]
@@ -525,6 +532,16 @@ fn main() -> ExitCode {
         eprintln!("xtask: {e}");
         return ExitCode::FAILURE;
     }
+    // The constants of the tuning tables (issue #184) before what compiles
+    // them. Not before a test: a test doesn't change the project.
+    if matches!(
+        args.first().map(String::as_str),
+        Some("build" | "run" | "watch")
+    ) && let Err(e) = tuning::refresh(&project.root)
+    {
+        eprintln!("{e}");
+        return ExitCode::FAILURE;
+    }
     // The Web's options (`build|run|test web`).
     let web_build = web::BuildOptions {
         release: web::take_flag(&mut args, "--release"),
@@ -719,6 +736,10 @@ fn main() -> ExitCode {
         (Some("curve"), _) => {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
             curve::run(&rest)
+        }
+        (Some("tuning"), _) => {
+            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+            tuning::run(&project.root, &rest)
         }
         (Some("particles"), _) => {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
@@ -1196,6 +1217,10 @@ fn watch_pc(game: &str, trace: bool) -> ExitCode {
             // Drain queued events, then rebuild once.
             while rx.try_recv().is_ok() {}
             println!("xtask watch: game source changed, rebuilding dylib...");
+            if let Err(e) = tuning::refresh(&root) {
+                eprintln!("xtask watch: {e}\nxtask watch: build failed (fix and save again)");
+                continue;
+            }
             let mut build = Command::new(cargo_bin());
             build.args(["build", "-p", game]).current_dir(&root);
             if trace {

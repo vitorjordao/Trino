@@ -422,6 +422,8 @@ fn assets_pc_bakes_the_repo_manifest() {
         "particles",
         // Grading LUTs (issue #64): `TLUT` blobs on the PC.
         "luts",
+        // Tuning tables the PC follows (issue #184): all are `live`.
+        "tuning",
     ]) - not_pc;
     // A font bakes twice under one handle: atlas sprite + glyph table; the
     // project mix (`assets/audio.toml`) is one more asset, `audio/mixer`.

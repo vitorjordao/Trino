@@ -61,6 +61,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **Typed tuning tables** ([ADR 0087](docs/adr/0087-tuning-tables.md), GitHub #184): `[tuning.<name>]`
+  in the manifest names a RON file that declares its types and its tables. `cargo xtask tuning export`
+  writes it as `const` Rust (`build`, `run` and `watch` do it first), and a file edited without it
+  stops the compiler at its line. `tuning check` names wrong types, unknown and missing fields;
+  `tuning diff <rev>` prints the change as a Markdown table. With `live = true` a running PC game
+  takes a saved file through `trino_core::tuning::Live`; the N64, the 3DS and the Web use the
+  constants.
 - Draws under a matrix that stretches unevenly or shears are lit as the mesh baked that way, on the
   PC and the Web ([ADR 0081](docs/adr/0081-any-scale-and-mirror.md)).
 - `DrawFlags::BLEND`, `ModelParams::with_order`, `Renderer::set_dynamic_mesh_limit` and

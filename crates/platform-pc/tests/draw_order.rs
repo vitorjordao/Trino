@@ -130,11 +130,15 @@ enum Way {
     Model,
     Instance,
     Dynamic,
-    /// A model whose texture (half alpha) keeps it on the CPU path.
+    /// A model whose texture blends (half alpha): on the GPU path where
+    /// nothing else has a place among its triangles' (ADR 0016 §15).
     Veiled,
-    /// The same of a dynamic mesh, whose blob is then written after the
-    /// draw was decided (ADR 0042 §5).
+    /// The same of a dynamic mesh.
     DynamicVeiled,
+    /// With a fin at its corner, square to it: its triangles can cover one
+    /// another, which keeps it on the CPU path. Its blob is written after the
+    /// draw was decided (ADR 0042 §5).
+    DynamicFinned,
 }
 
 fn put(r: &mut PcRenderer, way: Way, z: f32, p: &ModelParams) {
@@ -154,6 +158,16 @@ fn put(r: &mut PcRenderer, way: Way, z: f32, p: &ModelParams) {
         }
         Way::DynamicVeiled => {
             let (v, i) = sheet();
+            let mesh = DynamicMesh::new(&v, &i).textured(VEIL);
+            r.draw_mesh(&mesh, &at(z), p);
+        }
+        Way::DynamicFinned => {
+            let (v, i) = sheet();
+            let (mut v, mut i) = (v.to_vec(), i.to_vec());
+            let mut fin = v[2];
+            fin.position.z = 0.01;
+            v.push(fin);
+            i.extend([2, 3, 4]);
             let mesh = DynamicMesh::new(&v, &i).textured(VEIL);
             r.draw_mesh(&mesh, &at(z), p);
         }
@@ -262,7 +276,7 @@ fn five_translucent_draws_keep_the_authored_order_from_any_camera() {
         Way::Veiled,
         Way::Model,
         Way::Dynamic,
-        Way::Veiled,
+        Way::DynamicFinned,
         Way::Instance,
     ];
     let mixed_dynamic = [
@@ -270,7 +284,7 @@ fn five_translucent_draws_keep_the_authored_order_from_any_camera() {
         Way::DynamicVeiled,
         Way::Dynamic,
         Way::Model,
-        Way::DynamicVeiled,
+        Way::DynamicFinned,
     ];
     let half = 128.0 / 255.0;
     let mut want = back();
@@ -285,6 +299,7 @@ fn five_translucent_draws_keep_the_authored_order_from_any_camera() {
             [Way::Dynamic; 5],
             [Way::Veiled; 5],
             [Way::DynamicVeiled; 5],
+            [Way::DynamicFinned; 5],
             mixed,
             mixed_dynamic,
         ] {
@@ -292,7 +307,10 @@ fn five_translucent_draws_keep_the_authored_order_from_any_camera() {
                 // Submitted in another order than the authored one.
                 let px = frame_from(&mut r, eye, |r| {
                     for k in [3, 0, 4, 2, 1] {
-                        let veiled = matches!(ways[k], Way::Veiled | Way::DynamicVeiled);
+                        let veiled = matches!(
+                            ways[k],
+                            Way::Veiled | Way::DynamicVeiled | Way::DynamicFinned
+                        );
                         let mut tint = colors[k];
                         tint.a = if veiled { 255 } else { 128 };
                         let p = paint(tint).with_order(orders[k]);
@@ -301,9 +319,10 @@ fn five_translucent_draws_keep_the_authored_order_from_any_camera() {
                 });
                 close(&format!("{ways:?} {eye:?} hw {hw}"), middle(&px), want, 4.0);
             }
-            if hw && (ways == mixed || ways == mixed_dynamic) {
+            if hw {
+                let finned = ways.iter().filter(|&&w| w == Way::DynamicFinned).count();
                 let s = r.stats().tnl;
-                assert_eq!(s.pc_gpu_draws, 3, "both paths in one stream");
+                assert_eq!(s.pc_gpu_draws as usize, 5 - finned, "{ways:?}");
             }
         }
     }
@@ -617,7 +636,7 @@ fn the_limit_counts_direct_and_late_meshes_alike() {
         r.set_hw_tnl(hw);
         let four = |r: &mut PcRenderer| {
             put(r, Way::Dynamic, 0.4, &blended(Color::rgb(10, 90, 200)));
-            put(r, Way::DynamicVeiled, 0.2, &paint(Color::rgb(200, 40, 30)));
+            put(r, Way::DynamicFinned, 0.2, &paint(Color::rgb(200, 40, 30)));
             put(r, Way::Dynamic, -90.0, &paint(Color::WHITE)); // behind the eye
             let glass = paint(Color::rgba(20, 220, 60, 90));
             put(r, Way::Dynamic, 0.6, &glass.with_order(2));
@@ -629,7 +648,7 @@ fn the_limit_counts_direct_and_late_meshes_alike() {
             four(r);
             let late = blended(Color::rgb(255, 0, 255)).with_order(7);
             put(r, Way::Dynamic, -1.0, &late);
-            put(r, Way::DynamicVeiled, -1.0, &late);
+            put(r, Way::DynamicFinned, -1.0, &late);
         });
         assert!(got == want, "hw {hw}: the dropped ones left no pixel");
         let why: Vec<_> = (r.dropped_meshes().iter())

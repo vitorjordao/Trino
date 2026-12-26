@@ -62,6 +62,8 @@ const ANY_SCALE: &str = "any scale";
 const DRAW_ORDER: &str = "draw order";
 /// And the cutoff, the back faces and the multiply blend (ADR 0085).
 const DRAW_MODES: &str = "draw modes";
+/// The `kept meshes` probes: a mesh at rest, then its new version.
+const KEPT_MESHES: [&str; 2] = ["kept mesh at rest", "kept mesh changed"];
 /// And three pictures of one texture, a frame each (ADR 0086).
 const RUNTIME_TEXTURES: [&str; 3] = [
     "runtime textures",
@@ -830,6 +832,10 @@ impl Run {
                         }
                         reads.push((name, Some(host.renderer.start_read_offscreen())));
                     }
+                    for (moment, name) in (0..).zip(KEPT_MESHES) {
+                        castle64::selftest::kept_meshes_frame(&mut host.renderer, moment);
+                        reads.push((name, Some(host.renderer.start_read_offscreen())));
+                    }
                     let frames = castle64::selftest::LINEAR_BLEND_FRAMES;
                     for (name, post) in LINEAR_BLEND.into_iter().zip(frames) {
                         castle64::selftest::linear_blend_frame(&mut host.renderer, post);
@@ -909,6 +915,7 @@ impl Run {
                         ]
                         .contains(name)
                             || RUNTIME_TEXTURES.contains(name)
+                            || KEPT_MESHES.contains(name)
                         {
                             let caps = host.renderer.caps();
                             let checked = if *name == LIQUID {
@@ -923,6 +930,9 @@ impl Run {
                             {
                                 let check = castle64::selftest::check_runtime_textures;
                                 check(caps, (w, h), v as u64, pixel)
+                            } else if let Some(m) = KEPT_MESHES.iter().position(|n| n == name) {
+                                let check = castle64::selftest::check_kept_meshes;
+                                check(caps, (w, h), m, pixel)
                             } else if *name == LINEAR_SKY {
                                 js::trino_frame("linear_sky", w, h, &px);
                                 castle64::linear_sky::check_linear_sky(caps, (w, h), pixel)

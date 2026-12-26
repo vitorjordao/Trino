@@ -170,13 +170,12 @@ fn a_masked_texture_is_cut_on_the_gpu_path() {
         red_through > 500,
         "the red box through the holes: {red_through}"
     );
-    // Half transparent: blended back to front on the CPU path.
+    // Half transparent: blended, not cut. From outside a box shows one layer,
+    // with nothing else to stand among: on the GPU path too (ADR 0016 §15).
     let glass: Vec<u8> = (0..16 * 16).flat_map(|_| [0, 255, 0, 128]).collect();
     r.upload_sprite(sprite(TEX), 16, 16, &glass);
-    masked_frame(&mut r);
-    let off = r.pc_gpu_rejects();
-    assert_eq!(
-        off[trino_core::render3d::PcGpuReject::TextureAlpha as usize],
-        1
-    );
+    let px = masked_frame(&mut r);
+    assert_eq!(r.pc_gpu_rejects().iter().sum::<u32>(), 0);
+    let both = |p: &&[u8]| p[0] > 90 && p[1] > 90 && p[2] < 30;
+    assert!(px.chunks(4).filter(both).count() > 500);
 }

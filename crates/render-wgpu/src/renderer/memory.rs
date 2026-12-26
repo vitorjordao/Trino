@@ -46,6 +46,10 @@ pub struct MemoryPolicy {
     /// past it is sent again every frame, as one that moves is; so is every one
     /// once the GPU refused something ([`PcRenderer::forget_gpu_meshes`]).
     pub shadow_casters: u64,
+    /// The most bytes, on the GPU and beside it, of the meshes a game has kept
+    /// ([`DynamicMesh::kept`](trino_core::DynamicMesh::kept)). What doesn't fit
+    /// is sent with each draw, as a mesh that isn't kept: no picture tells.
+    pub kept_meshes: u64,
 }
 
 /// When the GPU T&L gets a mesh's vertices.
@@ -67,6 +71,7 @@ impl MemoryPolicy {
         idle_targets: None,
         release_meshes: None,
         shadow_casters: 64 << 20,
+        kept_meshes: 256 << 20,
     };
     pub const SAVE: MemoryPolicy = MemoryPolicy {
         release_first: true,
@@ -75,6 +80,7 @@ impl MemoryPolicy {
         idle_targets: None,
         release_meshes: None,
         shadow_casters: 16 << 20,
+        kept_meshes: 128 << 20,
     };
 }
 
@@ -216,12 +222,19 @@ impl Memory {
         }
     }
 
+    /// Whether `bytes` of mesh still fit in the frame's budget, for a draw
+    /// that need not wait when they don't ([`Memory::admits`] for one that
+    /// does).
+    pub fn has_room(&self, bytes: u32, times: &PcFrameTimes) -> bool {
+        let full = |b| times.mesh_uploads > 0 && times.mesh_upload_bytes.saturating_add(bytes) > b;
+        !self.mesh_budget.is_some_and(full)
+    }
+
     /// Whether a mesh of `bytes` may go up for a draw of this frame; else the
     /// draw waits, and is counted. The first of a frame always may, whatever
     /// its size.
     pub fn admits(&self, bytes: u32, times: &mut PcFrameTimes) -> bool {
-        let full = |b| times.mesh_uploads > 0 && times.mesh_upload_bytes.saturating_add(bytes) > b;
-        if self.mesh_budget.is_some_and(full) {
+        if !self.has_room(bytes, times) {
             times.meshes_waiting += 1;
             return false;
         }

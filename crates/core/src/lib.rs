@@ -124,7 +124,7 @@ pub use clock::{Civil, PinnedClock};
 pub use collide::{MoveResult, move_and_collide};
 pub use cursor::{CursorAction, CursorMode, HostedCursor, LockAction};
 pub use curve::{Curve, CurveError, CurveKey, Wrap};
-pub use dynamic_mesh::{DynVertex, DynamicMesh, DynamicMeshError, smooth_normals};
+pub use dynamic_mesh::{DynVertex, DynamicMesh, DynamicMeshError, KeptMesh, smooth_normals};
 pub use entity::{Entity, EntityId, EntityStore};
 pub use fixed_step::{FixedStep, Steps};
 pub use game::Game;

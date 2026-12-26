@@ -129,6 +129,7 @@ impl PcRenderer {
             mesh_rev: _,
             sprite_rev: _,
             sampling_rev: _,
+            shapes: _,
             lamp_own: _,
             // The frame's.
             tri2d_verts: _,
@@ -138,7 +139,11 @@ impl PcRenderer {
             translucent_shadows: _,
             layer_phases: _,
             dyn_used: _,
+            dyn_kept: _,
+            dyn_drawing: _,
             dyn_calls: _,
+            both: _,
+            dyn_shape: _,
             dyn_dropped: _,
             commands: _,
             frame_stats: _,
@@ -213,6 +218,7 @@ impl PcRenderer {
             meshes,
             dyn_slots,
             dyn_limit,
+            kept,
             fonts,
             last_stats,
             last_pc_gpu_off,
@@ -276,7 +282,9 @@ impl PcRenderer {
 
         // A dynamic mesh's slot is the frame's, and a mesh without its
         // vertices is nothing to draw from.
-        let slots: Vec<u32> = dyn_slots.iter().map(|s| s.0).collect();
+        // (A kept one comes back with the game's next draw of it.)
+        let slots = dyn_slots.iter().map(|s| s.0).chain(kept.keys());
+        let slots: std::collections::HashSet<u32> = slots.collect();
         for (id, mesh) in take(meshes) {
             if slots.contains(&id) {
                 continue;

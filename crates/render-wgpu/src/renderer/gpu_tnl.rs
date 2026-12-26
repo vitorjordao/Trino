@@ -39,12 +39,13 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use trino_core::render3d::{Mesh, TnlContext};
-use trino_core::{Color, DynamicMesh, Mat34, ModelParams, Shading};
+use trino_core::{Color, DynamicMesh, Mat34, ModelParams, Shading, Vec3};
 
 use super::OFFSCREEN_FORMAT;
 use super::affine;
 use super::batch::TexKey;
 use super::linear;
+use super::see_through::{Other, Reach};
 
 /// The opaque, cutout, lit and translucent pipelines' module.
 pub(crate) const MESH_WGSL: &str = concat!(
@@ -278,6 +279,40 @@ fn shares_vertices(vertices: usize, indices: usize, params: &ModelParams) -> boo
     !face && vertices <= 0xFFFF && vertices * vertex + indices * 2 < indices * vertex
 }
 
+/// The size of a new buffer for a dynamic stream of `need` bytes.
+fn buffer_size(need: u64, exact: bool) -> u64 {
+    if exact {
+        need
+    } else {
+        need.next_power_of_two().max(4096)
+    }
+}
+
+/// (A write is whole words: an odd count has one index of padding.)
+fn index_bytes(corners: usize) -> u64 {
+    (corners as u64 * 2).next_multiple_of(4)
+}
+
+/// What the buffers of a kept mesh's stream take once it is written, over
+/// those (`vertices`, `indices`) it has.
+fn stream_room(mesh: &DynamicMesh<'_>, shared: bool, have: Option<(u64, Option<u64>)>) -> u64 {
+    let corners = mesh.indices.len();
+    let count = if shared { mesh.vertices.len() } else { corners };
+    let one = |have: Option<u64>, need: u64, exact| {
+        have.filter(|&h| h >= need)
+            .unwrap_or_else(|| buffer_size(need, exact))
+    };
+    let exact = have.is_none();
+    let vertices = one(have.map(|h| h.0), count as u64 * MESH_VERTEX_STRIDE, exact);
+    let indices = have.and_then(|h| h.1);
+    vertices
+        + if shared {
+            one(indices, index_bytes(corners), exact)
+        } else {
+            indices.unwrap_or(0)
+        }
+}
+
 /// The copy of a draw ([`GpuInstance`]): matrices, surface and flags.
 /// `affine`: the CPU path interpolates this draw's colors affinely (no
 /// depth splits: untextured and unfogged, `split_policy` false).
@@ -461,7 +496,29 @@ struct GpuMesh {
     indexed: bool,
     /// What the stream takes of its buffers.
     bytes: u64,
+    /// The writing of a kept mesh it holds ([`GpuTnl::keep_dynamic`]); 0: not
+    /// one's, or not whole.
+    rev: u64,
+    /// What a kept mesh's buffers take, their spare room too; 0: not one's.
+    held: u64,
 }
+
+/// What became of a kept mesh's draw ([`GpuTnl::keep_dynamic`]).
+pub enum Kept {
+    /// It has its stream, for which so many bytes were sent.
+    Sent(u64),
+    /// Its stream had to be written, and the mesh can't be read.
+    Invalid,
+    /// Its stream had to be written, and there is no room for it.
+    Full,
+}
+
+/// The streams of a kept mesh, by what its draws need of them
+/// ([`shares_vertices`]; indices are wound as they are drawn). 0 is never
+/// one: the draw is recorded under it, and then given its own.
+const KEPT_SHARED: u8 = 1;
+const KEPT_SHARED_MIRRORED: u8 = 2;
+const KEPT_CORNERS: u8 = 3;
 
 /// Which of a batch's passes a draw belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -503,6 +560,20 @@ impl MeshPass {
             }
         }
     }
+}
+
+/// `mesh`'s sphere placed by `matrix`; without one, all there is.
+pub fn placed_sphere(mesh: &Mesh, matrix: &Mat34) -> (Vec3, f32) {
+    let Some((c, r)) = mesh.bounds() else {
+        return (Vec3::ZERO, f32::INFINITY);
+    };
+    let s = matrix.axis_scales_sq();
+    let reach = if matrix.is_orthogonal() {
+        s.x.max(s.y).max(s.z)
+    } else {
+        s.x + s.y + s.z
+    };
+    (matrix.transform_point(c), r * reach.sqrt())
 }
 
 /// A draw's [`ModelParams::order`] from 0 up, as the sort keys hold it.
@@ -569,8 +640,13 @@ struct GpuDraw {
     /// Its place among the sorted draws, before the depth (`order_rank`).
     order: u8,
     depth: f32,
+    /// A sorted copy's sphere in the view.
+    center: Vec3,
+    radius: f32,
     first: u32,
     count: u32,
+    /// The CPU path draws it (`see_through::Both`).
+    dropped: bool,
 }
 
 impl GpuDraw {
@@ -645,6 +721,8 @@ pub struct GpuTnl {
     /// sampled, then multisampled; built when post first runs.
     hdr_pipelines: [Option<[wgpu::RenderPipeline; MESH_PIPES]>; 2],
     meshes: HashMap<u64, GpuMesh>,
+    /// The sum of their [`GpuMesh::held`].
+    kept_bytes: u64,
     /// Vertex buffers created for meshes so far (uploads, and a dynamic
     /// mesh growing past its buffer): a mesh rewritten every frame in
     /// place adds none.
@@ -881,6 +959,7 @@ impl GpuTnl {
             ms_pipelines: None,
             hdr_pipelines: [None, None],
             meshes: HashMap::new(),
+            kept_bytes: 0,
             bands: true,
             buffers_created: 0,
             ctx_stride,
@@ -981,6 +1060,8 @@ impl GpuTnl {
                 indices: None,
                 indexed: false,
                 bytes: bytes.len() as u64,
+                rev: 0,
+                held: 0,
             },
         );
     }
@@ -1003,6 +1084,96 @@ impl GpuTnl {
         mesh: &DynamicMesh<'_>,
         params: &ModelParams,
     ) -> u64 {
+        // The indices are written wound as this draw needs them (a slot is
+        // one draw's): `rewound` holds the order of a stream without any.
+        let mirrored = (self.pending.iter().rev())
+            .find(|d| d.model == model)
+            .is_some_and(|d| d.mirrored);
+        self.write_stream(device, queue, model, mesh, params, mirrored)
+    }
+
+    /// The stream of the kept mesh `key` for the draw just recorded under
+    /// `mesh_key(key, 0)`: the one its last draws like this left, when that
+    /// holds its writing `rev`, or written now, if `good` says that the mesh
+    /// can be read and it takes no more than `room` bytes.
+    pub fn keep_dynamic(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        (key, rev): (u32, u64),
+        (mesh, good): (&DynamicMesh<'_>, impl FnOnce() -> bool),
+        params: &ModelParams,
+        room: u64,
+    ) -> Kept {
+        let shared = shares_vertices(mesh.vertices.len(), mesh.indices.len(), params);
+        let recorded = mesh_key(key, 0);
+        let last = self.pending.last().filter(|d| d.model == recorded);
+        let Some(mirrored) = last.map(|d| d.mirrored) else {
+            return Kept::Sent(0);
+        };
+        let at = mesh_key(
+            key,
+            match (shared, mirrored) {
+                (true, false) => KEPT_SHARED,
+                (true, true) => KEPT_SHARED_MIRRORED,
+                (false, _) => KEPT_CORNERS,
+            },
+        );
+        let have = self.meshes.get(&at);
+        let mut sent = 0;
+        if have.is_none_or(|m| m.rev != rev) {
+            // (The same words under an old version may be other data.)
+            if !good() {
+                return Kept::Invalid;
+            }
+            let old = have.map_or(0, |m| m.held);
+            let sizes = have.map(|m| (m.buf.size(), m.indices.as_ref().map(|b| b.size())));
+            if stream_room(mesh, shared, sizes) > room.saturating_add(old) {
+                // What it held is no longer the mesh's.
+                self.meshes.remove(&at);
+                self.kept_bytes -= old;
+                return Kept::Full;
+            }
+            sent = self.write_stream(device, queue, at, mesh, params, mirrored);
+            self.kept_bytes -= old;
+            if let Some(m) = self.meshes.get_mut(&at) {
+                m.rev = if sent > 0 { rev } else { 0 };
+                m.held = m.buf.size() + m.indices.as_ref().map_or(0, |b| b.size());
+                self.kept_bytes += m.held;
+            }
+        }
+        self.rekey(recorded, at);
+        Kept::Sent(sent)
+    }
+
+    /// The draw just recorded under the key `from` draws the stream `to`.
+    pub fn rekey(&mut self, from: u64, to: u64) {
+        for d in self.pending.iter_mut().rev() {
+            if d.model != from {
+                break;
+            }
+            d.model = to;
+        }
+    }
+
+    /// What the buffers of the kept meshes take.
+    pub fn kept_bytes(&self) -> u64 {
+        self.kept_bytes
+    }
+
+    fn count_kept(&mut self) {
+        self.kept_bytes = self.meshes.values().map(|m| m.held).sum();
+    }
+
+    fn write_stream(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        model: u64,
+        mesh: &DynamicMesh<'_>,
+        params: &ModelParams,
+        mirrored: bool,
+    ) -> u64 {
         let tris = mesh.indices.as_chunks::<3>().0;
         if tris.is_empty() {
             self.meshes.remove(&model);
@@ -1011,35 +1182,33 @@ impl GpuTnl {
         let corners = tris.len() * 3;
         let shared = shares_vertices(mesh.vertices.len(), corners, params);
         let count = if shared { mesh.vertices.len() } else { corners };
-        // The indices are written wound as this draw needs them (a slot is
-        // one draw's): `rewound` holds the order of a stream without any.
-        let mirrored = (self.pending.iter().rev())
-            .find(|d| d.model == model)
-            .is_some_and(|d| d.mirrored);
         let created = &mut self.buffers_created;
+        let have = self.meshes.remove(&model);
+        // A kept mesh's first buffer is as big as it is: most never change.
+        let exact = mesh.keep.is_some() && have.is_none();
         let mut room = |label, need: u64, usage| {
             *created += 1;
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some(label),
-                size: need.next_power_of_two().max(4096),
+                size: buffer_size(need, exact),
                 usage: usage | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             })
         };
         let need = count as u64 * MESH_VERTEX_STRIDE;
-        let have = self.meshes.remove(&model);
         let (buf, indices) = have.map_or((None, None), |m| (Some(m.buf), m.indices));
         let buf = buf
             .filter(|b| b.size() >= need)
             .unwrap_or_else(|| room("trino-tnl-dynamic-mesh", need, wgpu::BufferUsages::VERTEX));
-        // (A write is whole words: an odd count has one index of padding.)
-        let index_bytes = (corners as u64 * 2).next_multiple_of(4);
+        let index_bytes = index_bytes(corners);
         let mut m = GpuMesh {
             buf,
             verts: corners as u32,
             indices,
             indexed: shared,
             bytes: need + if shared { index_bytes } else { 0 },
+            rev: 0,
+            held: 0,
         };
         if shared && m.indices.as_ref().is_none_or(|b| b.size() < index_bytes) {
             let usage = wgpu::BufferUsages::INDEX;
@@ -1120,6 +1289,7 @@ impl GpuTnl {
     /// A model with submeshes keeps one stream per submesh: all of them go.
     pub fn forget_mesh(&mut self, model: u32) {
         self.meshes.retain(|k, _| (*k >> 8) != model as u64);
+        self.count_kept();
     }
 
     /// The textures of the draw calls `first..first + count`.
@@ -1132,6 +1302,7 @@ impl GpuTnl {
     /// `sure` says.
     pub fn forget_meshes(&mut self, sure: impl Fn(u32) -> bool) {
         self.meshes.retain(|k, _| sure((*k >> 8) as u32));
+        self.count_kept();
     }
 
     /// Whether the stream under `key` ([`mesh_key`]) is resident.
@@ -1199,8 +1370,11 @@ impl GpuTnl {
             pass: key.pass,
             order: order_rank(key.params),
             depth: f32::INFINITY,
+            center: Vec3::ZERO,
+            radius: 0.0,
             first: self.pending_inst.len() as u32,
             count: 0,
+            dropped: false,
         };
         // A run of opaque copies wound the same way is one item, so is every
         // copy of a sorted draw. The back faces alone are the front ones of
@@ -1231,8 +1405,11 @@ impl GpuTnl {
                 continue;
             }
             let mv = Mat34 { m: inst.model_view };
+            let (center, radius) = placed_sphere(key.mesh, &mv);
             self.pending.push(GpuDraw {
                 depth: trino_core::render3d::pc_sort_depth(key.mesh, &mv, ctx.near()),
+                center,
+                radius,
                 mirrored: shape.mirrored,
                 first: at,
                 count: 1,
@@ -1242,6 +1419,41 @@ impl GpuTnl {
         if run.count > 0 {
             self.pending.push(run);
         }
+    }
+
+    /// The draws recorded in this batch: the last one is this less one.
+    pub fn recorded(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// Settle a draw recorded on both paths: this one's goes, or stays and
+    /// sorts at `depth`.
+    pub fn settle(&mut self, draw: usize, depth: Option<f32>) {
+        if let Some(d) = self.pending.get_mut(draw) {
+            match depth {
+                Some(z) => d.depth = z,
+                None => d.dropped = true,
+            }
+        }
+    }
+
+    /// Where the batch's sorted copies are, water aside: it is always last.
+    pub fn sorted_reach(&self, ctx: &TnlContext) -> impl Iterator<Item = (usize, Other)> {
+        let sorted = |d: &GpuDraw| !matches!(d.pass, MeshPass::Opaque | MeshPass::Water);
+        (self.pending.iter().enumerate())
+            .filter(move |(_, d)| sorted(d))
+            .map(|(i, d)| {
+                // (A copy has one place in the order, whatever its size.)
+                // A pose, or a swell, takes a copy out of its sphere: it is
+                // anywhere on the picture, at its own place in the order.
+                let swells = self.pending_inst[d.first as usize].misc[2] & FLAG_SWELL != 0;
+                let still = d.joints == 0 && !swells;
+                let radius = if still { d.radius } else { f32::INFINITY };
+                let mut reach = Reach::of_sphere(ctx, d.order, d.center, radius);
+                (reach.near, reach.far) = (d.depth, d.depth);
+                let adds = d.pass == MeshPass::Add;
+                (i, Other { reach, adds })
+            })
     }
 
     /// Any draw since the last [`GpuTnl::end_batch`]?
@@ -1256,7 +1468,7 @@ impl GpuTnl {
 
     /// Any translucent, additive or water draw waiting for [`GpuTnl::emit`]?
     pub fn has_sorted(&self) -> bool {
-        self.pending.iter().any(|d| d.pass != MeshPass::Opaque)
+        (self.pending.iter()).any(|d| d.pass != MeshPass::Opaque && !d.dropped)
     }
 
     /// Close the current batch's opaque draws: sort them by their order
@@ -1309,6 +1521,7 @@ impl GpuTnl {
             .pending
             .iter()
             .enumerate()
+            .filter(|(_, d)| !d.dropped)
             .filter(|(_, d)| match d.pass {
                 MeshPass::Opaque => false,
                 MeshPass::Blend | MeshPass::Add | MeshPass::Multiply => !water,

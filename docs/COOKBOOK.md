@@ -45,6 +45,7 @@ exists? [FEATURES.md](FEATURES.md).
 | a recolored copy (kits, teams) | `ModelParams::palette` over color slots | one mesh, slots 1–4 recolored per draw (the N64's RSP too) |
 | a sprite that faces the camera in the world (coins, smoke) | `draw_billboard`, `ParticleSystem` | z-tested and fogged; on the N64 a billboard is far cheaper than a 3D mesh |
 | a far object at almost no cost | a LOD chain ending in an impostor (`model.lod`) | one billboard per view, baked by the engine |
+| geometry made while the game runs that then stays as it is | `draw_mesh` of `mesh.kept(id, version)` | sent once; another version sends it again (ADR 0095) |
 | geometry the game writes every frame | `draw_mesh` (`DynamicMesh`) | PC and Web only for now (`Caps::max_dynamic_vertices` is 0 on the consoles) |
 | a character posed by your own code (no clip, a solver, squash and stretch) | `push_joint_pose` with one matrix per joint, its answer in `ModelParams::anim` | the GPU moves the vertices, and shadow, lights, submeshes and instances follow; PC and Web (`None` on the consoles) |
 | a sword swipe, a comet tail, a rope, a laser (`LineRenderer`, `TrailRenderer`) | `RibbonWriter` + `Trail` / `Rope`, then `draw_mesh` | a width curve and a gradient along the strand, camera-facing or flat, round corners and ends, no allocation per frame; PC and Web only, like every dynamic mesh |

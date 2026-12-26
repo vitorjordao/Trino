@@ -156,7 +156,7 @@ evidence; this ADR records the first one and the shape the rest must keep.
   `TextureAlpha` (a texture with transparent texels needs the CPU path's
   triangle order to blend; found at upload, exactly for RGBA and BC1/BC3 and
   conservatively for BC7; since §12 only textures that really blend, masks are
-  cut on the GPU) and `Disabled` (`set_hw_tnl(false)`).
+  cut on the GPU; since §15 only the draws where that order shows) and `Disabled` (`set_hw_tnl(false)`).
 - **Instancing is automatic:** at each batch flush the GPU draws are sorted by
   (sidedness, texture, mesh, context, joints) and runs sharing all of them
   become one instanced call. `draw_model_instances` fills the instances
@@ -256,7 +256,8 @@ Adapter: AMD Radeon(TM) Graphics (Vulkan), 4x MSAA, 240 measured frames per row 
   instancing has no visible effect to opt out of.
 - Textures that really blend stay on the CPU path (per-pixel lit draws and
   masked textures moved in §12, translucent draws and water in §13): a
-  foliage card's blending needs the per-triangle order.
+  foliage card's blending needs the per-triangle order. (Where no order shows,
+  they moved: §15.)
 - An additive blend mode in `ModelParams` (light shafts, smoke) was left
   out then: ADR 0043 §2 added the mode, §14 its GPU path.
 
@@ -380,8 +381,7 @@ itself for a glow, paid the CPU T&L, the sort and the upload of every triangle, 
   first needed or precompiled, so at most 16 more in all. The four took 6 ms of a set's 414
   with the driver's shader cache off and 1.8 of 58 with it on (release, medians of five, one
   busy Linux machine; the spread was wide, 2 to 27 ms).
-- **Not done:** an additive draw whose texture blends (`TextureAlpha`) stays on the CPU
-  path. Its triangles need no order among themselves, so it could move.
+- An additive draw whose texture blends (`TextureAlpha`) moved later (§15).
 
 Measured with `additive_passes` in `xtask/tests/pc_tnl_bench.rs` (release, 1280x720, each
 mesh drawn eight times with `Blend::Add`, median of 120 frames, CPU milliseconds):
@@ -399,6 +399,57 @@ Tests: `crates/platform-pc/tests/additive.rs` (the oracle over plain, textured, 
 and instanced draws; a spark behind, between and in front of translucent draws in any
 submission order, and level with a CPU triangle; a glow and a pane of one mesh and texture,
 one after the other; a double-sided glow from behind), `crates/core/tests/blend.rs`.
+
+### 15. Textures that blend, where no order shows
+
+A texture with half transparent texels kept its draw on the CPU T&L (`PcGpuReject::TextureAlpha`,
+§7): there each triangle has its own place, back to front, among all that blends in the batch, and a
+copy on the GPU path has one for the whole. For a card through another card that order is the picture.
+For a flat screen with glowing lines there is nothing to order, and a frame with a few of those, cut
+into many triangles, paid the T&L, the sort and the upload of each one.
+
+So the question is asked of each draw (`renderer/see_through.rs`), in two parts:
+
+- **Inside the draw:** no two of its triangles may cover one pixel. A mesh all in one plane that
+  doesn't fold over itself has that from anywhere; a convex one has it from one side, so not when it is
+  double-sided. The answer is worked out from the triangles once per mesh (up to 4 096) and kept until
+  the mesh is written again; for a dynamic mesh, which may be another one each frame, on every draw and
+  only up to 64 triangles (one that is kept, ADR 0095, is worked out once, like a model). An additive draw needs none of it: its triangles add up in any order.
+- **Around the draw:** nothing else in the batch that blends may have a place *between* its triangles'
+  where the two share a part of the picture. Its triangles' keys are worked out as the CPU path does
+  (each one's farthest corner; the nearest point of the mesh where the T&L would cut it), and compared
+  with every other translucent draw, billboard and copy: spans of the painter's order that don't meet,
+  or rectangles on the picture that don't, and the order is the same on either path. Two additive draws
+  never mind each other. A skinned or swelling copy may show outside its mesh's sphere, so it is
+  taken to be anywhere on the picture, at its own place in the order.
+
+The second part is known only when the batch is whole. The draw is recorded on both paths, and the
+flush drops one (`PcRenderer::settle_both`): the CPU job, or the copy. What stays is counted under
+`TextureAlpha` as before, and is the very frame it was; past 65 536 pairs of draws in a batch the rest
+stays too. So does a draw whose copy's mesh has no room in the frame's upload budget
+(`set_mesh_upload_budget`): the CPU job needs no upload, so the draw doesn't wait.
+
+- **The picture:** where a draw moves, the order is the same and the arithmetic is the GPU path's
+  (§6's tolerance): over eight screens in five looks (fog with MSAA, a lamp,
+  linear light, linear blending) no channel is off by more than 1/255, and most frames are equal byte for byte.
+  The same bound holds for multiplying draws, a baked mesh of 288 triangles, a render target, draws
+  cut by the picture's edges and by the near plane, and sheets 12 m a side in fog: the CPU path
+  divides their triangles by depth, but the pieces take the colors between the fogged corners.
+- **What still stays:** meshes that cross themselves (foliage of crossed cards, a double-sided bottle),
+  draws through each other or at one depth over one another (a sheet of lines laid in the plane of
+  another sheet), and big dynamic meshes.
+- **A way to help:** what lies over another sheet stands a little nearer than it, or gets
+  `ModelParams::with_order`: draws of different orders never meet.
+
+Measured with `see_through_cost` (release, `see_through.rs`; 24 flat screens of 1 458 triangles at rest, 480x270, wall
+time from `begin_frame` to `end_frame`, 200 frames, two runs of each on a busy Linux machine):
+
+| 24 see-through screens | On the CPU path | Frame, median | Fastest tenth | Sent a frame |
+|---|---:|---:|---:|---:|
+| Before (every one on the CPU path) | 24 | 28.7 and 24.6 ms | 16.5 and 14.4 ms | 10 086 912 bytes |
+| After | 0 | 0.18 and 0.14 ms | 0.14 and 0.12 ms | 3 504 bytes |
+
+Tests: `crates/platform-pc/tests/see_through.rs`, the unit tests of `see_through.rs`.
 
 ## Consequences
 

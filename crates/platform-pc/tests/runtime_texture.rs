@@ -600,8 +600,8 @@ fn each_picture_decides_how_it_blends() {
                     got.iter().zip(want).all(|(g, w)| g.abs_diff(w) <= 1),
                     "hw {hw}, first {first}, alpha {a}: {got:?}, not {want:?}"
                 );
-                // A blending texture is the CPU path's; the rest the GPU's.
-                let gpu = [0, if a == 128 { 1 } else { 2 }][usize::from(hw)];
+                // (A lone sheet that blends too: ADR 0016 §15.)
+                let gpu = [0, 2][usize::from(hw)];
                 assert_eq!(r.stats().tnl.pc_gpu_draws, gpu, "hw {hw}, alpha {a}");
             }
         }

@@ -1473,7 +1473,9 @@ pub trait Renderer {
     /// The same pixels as [`draw_model_matrix`](Self::draw_model_matrix) of
     /// a baked model with these vertices: backends draw it through the
     /// model path (translucent, water, lit, shadows). The data is read
-    /// during the call; the game may reuse its buffers right after.
+    /// during the call; the game may reuse its buffers right after. A mesh
+    /// that stays the same from frame to frame says so
+    /// ([`crate::DynamicMesh::kept`]) and is sent once.
     ///
     /// A target draws up to [`Caps::max_dynamic_vertices`] vertices per
     /// mesh, 0 meaning none: the consoles, for now, where this default

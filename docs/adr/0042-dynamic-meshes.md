@@ -106,6 +106,8 @@ the sphere, the texture and whether every color is opaque. So:
 
 A draw outside the view now writes nothing at all (its shadow aside).
 
+A mesh that stays as it is from frame to frame says so, and is sent once: ADR 0095.
+
 ## Consequences
 
 - **The same pixels as a baked model** with the same vertices, on both PC T&L paths, byte

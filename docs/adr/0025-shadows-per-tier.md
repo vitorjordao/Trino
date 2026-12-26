@@ -345,14 +345,58 @@ nothing below runs and the frame is the old one byte for byte.
   (up to 33/255 at 255, at 512 texels), and so does contact hardening from 60° on. It was so before this
   section and the default picture is not touched here.
 - **Every caster:** baked, posed (the normal is the posed one), instanced and dynamic meshes, under any
-  scale. A mesh without normals keeps its size. A biased caster's triangles are placed on the CPU each
-  frame; an unbiased one goes the way it did.
+  scale. A mesh without normals keeps its size. Its triangles are placed on the CPU,
+  once for a still one (§14).
 - **Too thin.** A shape thinner than twice the pull turns inside out: a cylinder needs a radius above
   the bias. Hard normals (a box's) pull its faces apart at the edges, by less than the bias.
 - **Not for** the marked lamps' maps (ADR 0084), planar shadows and blobs, which ignore it. TSCN doesn't
   carry it, as §12's fields; scenes (`normal_bias`), codegen and the Inspector do.
 - **Tests:** `crates/platform-pc/tests/caster_bias.rs` measures the widths against the law, in texels, and holds a
   lit floor to the picture without shadows at every filter, up to 75°.
+
+### 14. Still casters stay on the GPU (GitHub #308, map tier)
+
+The map's casters were placed in the world on the CPU, unindexed and uploaded every frame, whether they
+moved or not. A bias (§13) added a normal per vertex and a test per triangle.
+
+- **A caster is its state** (`shadow_map_frame`): the mesh and its revision, the matrix, the posed joints
+  and what cuts its holes (submesh, texture and how it is sampled, scroll, cutoff). Under a bias also the
+  direction to the sun, the pull's reach in world units and whether both sides cast. All of it as bits, compared
+  whole; a hash only finds it.
+- **Still means the same state as the frame before.** Such a caster is placed once more, into a span of a
+  kept buffer (`sun_casters.rs`), and costs a comparison from then on. Any other goes into the frame's own
+  buffer, written whole, as before: what moves never makes a hole in the kept ones. A posed caster is
+  posed each frame to know its joints, and placed only when they changed.
+- **The same map.** The vertices come from the same functions, and a depth map holds the nearest whatever
+  the order, so the picture is the old one byte for byte.
+- **The texel stays.** `map_fit`'s box depends on the lens, the picture's shape, the distance and the map's
+  size, never on where the camera is or looks, so `normal_bias · texel` is bit for bit the same while a
+  camera walks and turns. A lens that zooms, a sun that travels and, under dynamic resolution, a scene
+  size whose shape rounds to another change every biased caster: those frames cost what they did. Without a bias
+  none of them is in the state.
+- **Holes.** The kept buffers are blocks of 1 MB with a list of free runs that join again. An empty
+  block is freed. Every 64 frames, casters unseen for 600 go, and when more than half of what is held is
+  holes, the emptiest block is given up and its casters move to the others. 600 frames without a map free it all.
+- **Memory.** 36 bytes a solid triangle, 72 a cut one: what the frame's buffer held, once for every caster
+  that rests. `MemoryPolicy::shadow_casters` bounds it (64 MB; 16 MB under `SAVE`, the Web); a caster past it
+  is sent each frame. The frame's buffer shrinks after 64 frames four times too big. Both are in `VideoMemory::buffers` and
+  `allocations`, so the Web asks the GPU whether it had room, and a refusal (`forget_gpu_meshes`) or a
+  renderer that takes over starts them again.
+- **Draws.** Neighbors in a buffer join: a level kept in one go is one or two draws. One whose casters leave and
+  enter the box splits into more (`PcFrameTimes::caster_draws`; `caster_bytes` is what was sent).
+- **Always sent:** dynamic meshes (`draw_mesh`: the game writes them each frame), and a caster whose holes scroll.
+- **Not chosen: a depth shader over the resident meshes.** It would take the vertex work off posed casters too, but
+  the GPU's sums round otherwise than the CPU's (another map), the faces a biased map leaves out are chosen by
+  three normals no corner of the resident stream holds together, each run of equal meshes is a draw, and
+  with the GPU T&L off, or a mesh that goes up with its first draw in view, a caster behind the
+  camera has no resident mesh.
+- **Measured** (`crates/platform-pc/tests/sun_casters_bench.rs`: 360 still casters, 12 posed ones, 1080p, release,
+  the render thread's CPU for the whole frame, median):
+
+@TABLE@
+
+- **Tests:** `crates/platform-pc/tests/sun_casters.rs` counts bytes, changes each part of the state alone and holds every frame to a
+  renderer that keeps nothing; the store's own accounts are unit tests.
 
 ## Consequences
 

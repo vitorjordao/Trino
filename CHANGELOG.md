@@ -125,6 +125,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   §4, GitHub #307) instead of finishing it in that frame, and one for the other precision takes the
   queued passes of the first off. `PrecompileMode::Blocking` still returns with everything built.
   `precompile_status` covers every request, and its `total` may grow when a waiting one is planned.
+- **A caster that stays still costs the sun's shadow map no vertex work and no upload** (PC and Web,
+  [ADR 0025](docs/adr/0025-shadows-per-tier.md) §14, GitHub #308), with or without a `normal_bias`. The picture
+  doesn't change. The video memory for it is in `VideoMemory::buffers` and bounded by a new field,
+  `MemoryPolicy::shadow_casters` (64 MB; 16 MB on the Web): a policy that names every field ends in
+  `..MemoryPolicy::KEEP` now. `PcFrameTimes` has `caster_bytes` and `caster_draws`.
 
 ### New
 

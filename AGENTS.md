@@ -1319,6 +1319,11 @@ since #122.
     caster its shadow is narrower than itself (`shadow::caster_pull`), and the receiver's own offset
     is off: `lit::ShadowLookup::rise` lets a slope gain the depth the filter reaches instead (the
     core, `linear.wgsl` and `shadow_map.wgsl`: change all three). Also in scenes and the Inspector. Tests: `crates/platform-pc/tests/caster_bias.rs`.
+  - **Still casters stay on the GPU (2026-12-26, #308, ADR 0025 §14):** `renderer/sun_casters.rs` keeps the
+    world triangles of a caster whose state (`shadow_map_frame`) was the same the frame before; one that
+    moves goes in the frame's own buffer. Bounded by `MemoryPolicy::shadow_casters` (0 keeps none: the
+    tests' reference); `PcFrameTimes::{caster_bytes, caster_draws}`. Tests: `crates/platform-pc/tests/sun_casters.rs`;
+    the measurement is `sun_casters_bench` (ignored, release).
 - **Accessibility (2026-10-19, ADR 0027, GitHub #60, `docs/ACCESSIBILITY.md`):** the
   player's settings and what honors them on every target.
   - **Core (`trino_core::access`, `no_std`):** `AccessSettings` (`cvd`, `text_scale`
@@ -3677,6 +3682,9 @@ cargo test --workspace
   (7/255 in a penumbra, ADR 0067).
 - **A kept shadow map hides a caster's change** (ADR 0084): test it against a renderer that never kept
   one, and count the faces drawn; the same picture proves nothing when nothing moved.
+- **Whatever new input a sun caster's triangles get joins its state in `shadow_map_frame`** (ADR 0025 §14),
+  or a kept caster shows the old one; add it alone to `a_kept_caster_knows_what_it_was_made_from`. What is read as the
+  map is drawn (a texture's pixels) stays out, or a still caster is sent again for nothing.
 - **A full table of per-draw states must refuse, never hand out its last entry** (ADR 0067
   §7): the ninth sun of a frame lit its object with the eighth's light *and camera*, and no
   test had more than two. Test a table at its size, one past it, and past its last block; and

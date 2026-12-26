@@ -2476,6 +2476,9 @@ cargo test --workspace
   *place*: the pointer has often moved on by the time the frame reads the click.
 - **An empty range of a wgpu buffer is a panic** (`slice(..0)`), not an empty draw: a pass that
   gathers vertices guards the vertices, not the list of its casters (a mesh may have no triangle).
+- **A probe on the axis of its scene can't see a flip** (the browsers' lamp shadow): put the light,
+  the blocker and the read pixel at three heights, and give each of a table's entries (two lamps)
+  its own color.
 - **A ggrs batch's last advance is not always a new frame.** A rollback can re-simulate
   up to the current frame and add none; `trino_net::run_requests` decides by ggrs's
   frame numbers (`FrameClock`). Effects keyed on "the newest advance" doubled a sound.

@@ -4138,29 +4138,38 @@ pub fn lamp_shadow(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'static
 }
 
 /// What each frame of the `lamp shadow` step shows at the picture's middle:
-/// the shadow's strength, how far aside the sheet hangs, the share of the
-/// lamp that is left, and what is wrong otherwise.
+/// the shadows' strength, how far aside each lamp's sheet hangs, the share of
+/// each lamp that is left, and what is wrong otherwise.
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-pub const LAMP_SHADOW_FRAMES: [(f32, f32, f32, &str); 3] = [
-    (1.0, 0.0, 0.0, "lamp shadow: a sheet lets the lamp through"),
+pub const LAMP_SHADOW_FRAMES: [(f32, [f32; 2], [f32; 2], &str); 3] = [
+    (
+        1.0,
+        [0.0, 0.0],
+        [0.0, 0.0],
+        "lamp shadow: a sheet lets a lamp through",
+    ),
     (
         0.6,
-        0.0,
-        0.4,
-        "lamp shadow: a strength of 0.6 doesn't leave 40 % of the lamp",
+        [0.0, 0.0],
+        [0.4, 0.4],
+        "lamp shadow: a strength of 0.6 doesn't leave 40 % of each lamp",
     ),
     (
         1.0,
-        3.0,
-        1.0,
-        "lamp shadow: a lamp nothing blocks doesn't light the wall",
+        [3.0, 0.0],
+        [1.0, 0.0],
+        "lamp shadow: the first lamp alone doesn't light the wall",
     ),
 ];
 
-/// The step's lamp. The sheet hangs beside the view of the wall's center.
+/// The step's lamps, a warm one above and a cool one below: each stands at
+/// another height than its sheet, so a map upside down misses it, and neither
+/// sheet is on the other lamp's way.
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-const LAMP_SHADOW_LAMP: trino_core::LocalLight =
-    trino_core::LocalLight::point(Vec3::new(1.5, 0.0, -1.5), Color::rgb(210, 180, 160), 6.0);
+const LAMP_SHADOW_LAMPS: [trino_core::LocalLight; 2] = [
+    trino_core::LocalLight::point(Vec3::new(0.9, 0.5, -1.5), Color::rgb(230, 130, 60), 6.0),
+    trino_core::LocalLight::point(Vec3::new(-0.6, -0.9, -1.5), Color::rgb(60, 130, 220), 6.0),
+];
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
 const LAMP_SHADOW_LIGHT: trino_core::lit::LinearLight = trino_core::lit::LinearLight {
     sun: Vec3::ZERO,
@@ -4174,9 +4183,9 @@ const LAMP_SHADOW_CAMERA: Camera3 = Camera3 {
     ..Camera3::DEFAULT
 };
 
-/// Frame `i` of the `lamp shadow` step: a wall under a lamp, and a sheet
-/// between them or, in the last one, aside. The map is drawn in the first,
-/// kept in the second and drawn again in the third.
+/// Frame `i` of the `lamp shadow` step: a wall under two lamps, and a sheet
+/// halfway to each or, in the last one, the first's aside. The maps are drawn
+/// in the first, kept in the second and drawn again in the third.
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
 pub fn lamp_shadow_frame(renderer: &mut dyn Renderer, i: usize) {
     use trino_core::{DynVertex, DynamicMesh, LightShadow, Mat34};
@@ -4192,20 +4201,24 @@ pub fn lamp_shadow_frame(renderer: &mut dyn Renderer, i: usize) {
     renderer.begin_frame(Color::BLACK);
     renderer.set_camera(&LAMP_SHADOW_CAMERA);
     renderer.set_linear_light(Some(&LAMP_SHADOW_LIGHT));
-    renderer.set_local_lights(&[LAMP_SHADOW_LAMP]);
-    renderer.set_light_shadows(&[LightShadow::of(&LAMP_SHADOW_LAMP).with_strength(strength)]);
+    renderer.set_local_lights(&LAMP_SHADOW_LAMPS);
+    renderer
+        .set_light_shadows(&LAMP_SHADOW_LAMPS.map(|l| LightShadow::of(&l).with_strength(strength)));
     let params = ModelParams {
         double_sided: true,
         shadow: trino_core::ShadowCast::Mesh,
         ..ModelParams::DEFAULT
     };
     renderer.draw_mesh(&quad, &Mat34::IDENTITY, &params);
-    let mut at = Mat34::IDENTITY;
-    for (axis, move_to) in [0.75, aside, -0.75].into_iter().enumerate() {
-        at.m[axis][axis] = 0.2;
-        at.m[axis][3] = move_to;
+    for (lamp, aside) in LAMP_SHADOW_LAMPS.iter().zip(aside) {
+        let half = lamp.pos * 0.5;
+        let mut at = Mat34::IDENTITY;
+        for (axis, to) in [half.x + aside, half.y, half.z].into_iter().enumerate() {
+            at.m[axis][axis] = 0.2;
+            at.m[axis][3] = to;
+        }
+        renderer.draw_mesh(&quad, &at, &params);
     }
-    renderer.draw_mesh(&quad, &at, &params);
     renderer.end_frame();
 }
 
@@ -4217,11 +4230,22 @@ pub fn check_lamp_shadow(
     size: (u32, u32),
     mut read: impl FnMut(u32, u32) -> Option<Color>,
 ) -> Result<bool, &'static str> {
-    use trino_core::lit::{self, LinearScene, LinearSurface};
     let (.., left, why) = LAMP_SHADOW_FRAMES[i];
     let Some(got) = read(size.0 / 2, size.1 / 2) else {
         return Ok(false);
     };
+    let want = lamp_shadow_color(left);
+    let far = |a: u8, b: u8| a.abs_diff(b) > 3;
+    if far(got.r, want.r) || far(got.g, want.g) || far(got.b, want.b) {
+        return Err(why);
+    }
+    Ok(true)
+}
+
+/// The core's color of the wall's middle with `left` of each lamp.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn lamp_shadow_color(left: [f32; 2]) -> Color {
+    use trino_core::lit::{self, LinearScene, LinearSurface};
     let wall = LinearSurface {
         pos: Vec3::ZERO,
         normal: Vec3::new(0.0, 0.0, -1.0),
@@ -4233,16 +4257,30 @@ pub fn check_lamp_shadow(
     let scene = LinearScene {
         linear: &LAMP_SHADOW_LIGHT,
         sun_dir: Vec3::new(0.0, -1.0, 0.0),
-        locals: &[LAMP_SHADOW_LAMP],
+        locals: &LAMP_SHADOW_LAMPS,
         wetness: 0.0,
         eye: LAMP_SHADOW_CAMERA.eye,
     };
-    let want = lit::display(lit::shade_linear_lamps(&wall, &scene, 1.0, &|_| left));
-    let far = |a: u8, b: u8| a.abs_diff(b) > 3;
-    if far(got.r, want.r) || far(got.g, want.g) || far(got.b, want.b) {
-        return Err(why);
+    lit::display(lit::shade_linear_lamps(&wall, &scene, 1.0, &|i| left[i]))
+}
+
+/// No wrong share of either lamp passes for the right one.
+#[cfg(test)]
+#[test]
+fn the_lamp_shadow_probe_tells_every_share_apart() {
+    let shares = [0.0, 0.4, 1.0];
+    for (.., left, why) in LAMP_SHADOW_FRAMES {
+        let want = lamp_shadow_color(left);
+        assert!(want.r.max(want.g).max(want.b) < 250, "{why}: saturated");
+        for wrong in shares.iter().flat_map(|a| shares.map(|b| [*a, b])) {
+            let got = lamp_shadow_color(wrong);
+            let far = |a: u8, b: u8| a.abs_diff(b) > 10;
+            assert!(
+                wrong == left || far(got.r, want.r) || far(got.g, want.g) || far(got.b, want.b),
+                "{wrong:?} passes for {left:?}"
+            );
+        }
     }
-    Ok(true)
 }
 
 /// Linear blending ([`Renderer::set_linear_blend`], ADR 0068): the frame of

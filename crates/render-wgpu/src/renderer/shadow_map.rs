@@ -173,7 +173,7 @@ pub(super) struct MapPass {
     /// The depth's kind ([`wgsl`]), and the composite over a scene of
     /// linear light, built with the first one.
     kind: (bool, bool),
-    over: Option<super::blend::Over>,
+    pub over: Option<super::blend::Over>,
 }
 
 const LIGHT_WGSL: &str = "
@@ -639,6 +639,80 @@ pub(crate) fn over_wgsl(multisampled: bool, webgl2: bool) -> String {
     super::blend::over_wgsl(&wgsl(multisampled, webgl2), &[entry])
 }
 
+/// The composite's group 0: the params, the scene's depth and the map.
+fn layout_entries(
+    device: &wgpu::Device,
+    multisampled: bool,
+    webgl2: bool,
+) -> wgpu::BindGroupLayout {
+    let uniform = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    let mut entries = vec![
+        uniform(0),
+        wgpu::BindGroupLayoutEntry {
+            binding: 1,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: super::depth_sample_type(webgl2),
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 2,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Depth,
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: SAMPLER_BINDING,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+            count: None,
+        },
+    ];
+    if webgl2 {
+        entries.push(super::nearest_sampler_entry(super::NEAREST_DEPTH_BINDING.1));
+        entries.push(wgpu::BindGroupLayoutEntry {
+            binding: MAP_FLOAT_BINDING,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        });
+        entries.push(super::nearest_sampler_entry(MAP_NEAREST_BINDING));
+    }
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("trino-shadow-map-bgl"),
+        entries: &entries,
+    })
+}
+
+/// The composite over a scene of linear light, for a [`MapPass`] of this
+/// kind.
+pub(super) fn over(device: &wgpu::Device, multisampled: bool, webgl2: bool) -> super::blend::Over {
+    let bgl = layout_entries(device, multisampled, webgl2);
+    let source = over_wgsl(multisampled, webgl2);
+    let shader = super::blend::module(device, "trino-shadow-map (linear scene)", source);
+    super::blend::Over::new(device, &shader, "fs_over_shadow_map", &bgl)
+}
+
 impl MapPass {
     /// `multisampled`: the scene depth it reads is the MSAA target's
     /// (each pixel's first sample). `tex3d_bgl`: the layout of a model
@@ -650,64 +724,8 @@ impl MapPass {
         multisampled: bool,
         webgl2: bool,
     ) -> MapPass {
-        let uniform = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::VERTEX | wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
         let shader = super::blend::module(device, "trino-shadow-map", wgsl(multisampled, webgl2));
-        let mut entries = vec![
-            uniform(0),
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: super::depth_sample_type(webgl2),
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 2,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Depth,
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: SAMPLER_BINDING,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
-                count: None,
-            },
-        ];
-        if webgl2 {
-            entries.push(super::nearest_sampler_entry(super::NEAREST_DEPTH_BINDING.1));
-            entries.push(wgpu::BindGroupLayoutEntry {
-                binding: MAP_FLOAT_BINDING,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            });
-            entries.push(super::nearest_sampler_entry(MAP_NEAREST_BINDING));
-        }
-        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("trino-shadow-map-bgl"),
-            entries: &entries,
-        });
+        let bgl = layout_entries(device, multisampled, webgl2);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("trino-shadow-map-layout"),
             bind_group_layouts: &[Some(&bgl)],
@@ -850,12 +868,8 @@ impl MapPass {
         queue.write_buffer(&self.params, 0, &p);
         uploaded += p.len() as u32;
         if let Some(from) = under {
-            let over = self.over.get_or_insert_with(|| {
-                let source = over_wgsl(self.kind.0, self.kind.1);
-                let label = "trino-shadow-map (linear scene)";
-                let shader = super::blend::module(device, label, source);
-                super::blend::Over::new(device, &shader, "fs_over_shadow_map", &self.bgl)
-            });
+            let (ms, webgl2) = self.kind;
+            let over = self.over.get_or_insert_with(|| over(device, ms, webgl2));
             let group = self.group.as_ref().expect("made above");
             over.encode(device, encoder, group, (from, color), params.size);
         } else {

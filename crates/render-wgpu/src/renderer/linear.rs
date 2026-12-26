@@ -353,7 +353,7 @@ fn sun_map(look: Option<&ShadowLookup>, debug: Option<Color>) -> [f32; 24] {
 }
 
 /// Pipelines of one target (its format and samples).
-pub(super) struct LinearPipes {
+pub(crate) struct LinearPipes {
     /// The CPU path's triangles: opaque, blended, additive, cutout, multiply.
     pub tri: [wgpu::RenderPipeline; 5],
     /// The GPU path's, by [`gpu_tnl::linear_slot`].
@@ -509,6 +509,19 @@ impl LinearSource {
             module(device, "linear_tri.wgsl", tri),
             module(device, "linear_mesh.wgsl", mesh),
         ]
+    }
+
+    /// The pipelines of `v` returning linear color, for a target that
+    /// blends in linear light (`blend.rs`).
+    pub(super) fn blend_pipes(&self, device: &wgpu::Device, v: Variant) -> LinearPipes {
+        let [tri, mesh] = self.wgsl(v.terms, v.lamps);
+        let twin = |label, source: String| module(device, label, super::blend::twin(&source));
+        let shaders = [
+            twin("linear_tri.wgsl (linear blend)", tri),
+            twin("linear_mesh.wgsl (linear blend)", mesh),
+        ];
+        let format = super::blend::format(v.hdr);
+        self.build(device, &shaders, format, v.samples())
     }
 
     pub(super) fn build(
@@ -715,24 +728,6 @@ impl LinearGpu {
 
     pub(super) fn source(&self) -> LinearSource {
         self.source.clone()
-    }
-
-    /// The same pipelines returning linear color, for a target that blends
-    /// in linear light (`blend.rs`).
-    pub(super) fn blend_pipes(
-        &self,
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
-        samples: u32,
-        terms: Terms,
-    ) -> LinearPipes {
-        let [tri, mesh] = self.source.wgsl(terms, self.shadowed);
-        let twin = |label, source: String| module(device, label, super::blend::twin(&source));
-        let shaders = [
-            twin("linear_tri.wgsl (linear blend)", tri),
-            twin("linear_mesh.wgsl (linear blend)", mesh),
-        ];
-        self.source.build(device, &shaders, format, samples)
     }
 
     /// Write the frame's sets and, with a map, draw its casters

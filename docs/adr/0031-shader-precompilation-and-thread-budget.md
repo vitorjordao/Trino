@@ -218,6 +218,18 @@ JSON the two tests write. The `loading.gif` is a loading screen whose bar is
 - The N64 and 3DS builds now assemble their shaders in parallel. Their output files are
   unchanged.
 
+## The linear blend, and a request behind another (GitHub #307)
+
+- `PrecompileRequest::with_linear_blend(blend)` adds what `set_linear_blend` draws with (ADR 0068): every
+  draw's twin, lit and not, in each format and sample count the request covers, with `with_linear`'s
+  passes the linear tier's and the marked lamps', and the effects drawn over a linear scene (the
+  occlusion, the shadow map, the atmosphere). A request without it builds what it built.
+- **A second request goes behind the first.** It used to finish the first one on the caller's thread:
+  a game that asks for its own passes while the host's start-up request runs paid for both at once.
+  Now what neither has built or queued joins the running queue. `PrecompileMode::Blocking` still returns with
+  everything built, the earlier request's passes too.
+- `precompile_status` counts both.
+
 ## Tests
 
 - `crates/platform-pc/tests/precompile.rs`:

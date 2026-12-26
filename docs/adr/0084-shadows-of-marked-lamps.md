@@ -105,8 +105,8 @@ r.precompile(&PrecompileRequest::EVERYTHING.with_linear(passes));
 
 Without it the first marked frame builds them: 480 to 1020 ms of CPU over three runs of
 `first_frame_cost` on the machine below, busy with other work, with Mesa's shader cache off. After
-it that frame takes 0.9 ms. The twins of a scene that blends in linear light
-(ADR 0068) are still built by their first frame.
+it that frame takes 0.9 ms. A scene that blends in linear light (ADR 0068) adds
+`.with_linear_blend(blend)`, or its twins are built by their first frame.
 
 ## Measured
 

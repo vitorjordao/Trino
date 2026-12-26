@@ -74,9 +74,21 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   give a pad's state only, so there it is still lost). Longer clicks read as before.
 - **A shadow caster with vertices and no triangle no longer panics** under a lamp marked with
   `set_light_shadows` (PC and Web): it casts nothing.
+- **A marked lamp's shadow costs an integrated GPU much less** (PC and Web, ADR 0084, GitHub #265): the
+  same picture, with half the shader's registers.
+- **A `precompile` asked for while another runs goes behind it** (PC and Web, ADR 0031, GitHub #307).
+  Before, the call stopped the game until the first one was done. `PrecompileMode::Blocking` still
+  returns with everything built.
 
 ### New
 
+- **The linear blend's pipelines at the load** (PC and Web, ADR 0031, GitHub #307):
+  `PrecompileRequest::with_linear_blend(blend)`, for a game that calls `set_linear_blend`. Without it its
+  first frame, the first one after a change of antialiasing and the first one with a marked lamp build
+  them.
+- **`ShadowSettings::normal_bias`** (PC and Web, the sun's map, ADR 0025 §13, GitHub #308): casters
+  pulled in along their normals where the sun grazes them, in texels, for art made under such shadows.
+  0, the default, changes nothing. Also in scenes and the Inspector.
 - **A stereo stinger without the engine's duck, and the music's width** (PC and Web, ADR 0074 §8,
   GitHub #297). `Audio::play_music_voice(music, &params, looped)` plays a `[music.*]` asset as a voice:
   a volume, the bus, the hold and the rest of the voice calls, and no duck. `play_stinger` is

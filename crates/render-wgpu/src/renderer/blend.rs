@@ -22,6 +22,8 @@
 //!
 //! Nothing here exists until a frame draws under it.
 
+use std::sync::{Arc, OnceLock};
+
 use super::{
     MSAA_SAMPLES, OFFSCREEN_FORMAT, SceneSources, gpu_tnl, linear, post, scene_pipelines, shadow,
     water_bgl, water_pipelines,
@@ -312,12 +314,19 @@ impl Between {
 /// outlives its last use.
 pub(super) const TARGET_IDLE: u32 = 30;
 
-/// The pipelines of one target's linear draws (its format and samples).
-pub(super) struct BlendSet {
+/// The twins every linear draw may need.
+pub(crate) struct Base {
     /// [`scene_pipelines`]' twins, in its order.
     pub scene: [wgpu::RenderPipeline; super::SCENE_PIPES],
     /// The CPU path's water (per pixel, per vertex).
     pub water: [wgpu::RenderPipeline; 2],
+}
+
+/// The pipelines of one target's linear draws (its format and samples),
+/// each part built by the first frame that needs it or by a precompile job.
+#[derive(Default)]
+pub(super) struct BlendSet {
+    base: Option<Box<Base>>,
     /// The GPU path's translucent, additive and water ones.
     pub mesh: Option<gpu_tnl::BlendPipes>,
     /// The linear-light tier's, by [`linear::Terms`].
@@ -338,25 +347,175 @@ pub(super) struct Needs<'a> {
     pub route: Route,
     /// The GPU T&L path has draws among them.
     pub mesh: Option<&'a gpu_tnl::MeshSource>,
-    /// The linear-light tier has.
-    pub linear: Option<&'a linear::LinearGpu>,
-    /// What its frame compiles.
-    pub terms: linear::Terms,
+    /// The linear-light tier has: what its frame compiles.
+    pub linear: Option<(&'a linear::LinearSource, linear::Terms, bool)>,
     /// Blob or planar shadows are drawn over a scene of linear light.
     pub shadows: bool,
 }
 
-pub(super) struct LinearBlendGpu {
+/// A part of a [`BlendSet`] a precompile job builds, by HDR and samples.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Part {
+    Base,
+    Mesh,
+    Linear(linear::Terms, bool),
+    Shadow,
+    Copies,
+}
+
+/// A built [`Part`].
+pub(crate) enum BuiltPart {
+    Base(Box<Base>),
+    Mesh(Box<gpu_tnl::BlendPipes>),
+    Linear(linear::Terms, bool, Box<linear::LinearPipes>),
+    Shadow(Box<shadow::ShadowPipes>),
+    Copies([wgpu::RenderPipeline; 2]),
+}
+
+/// The format of a linear target.
+pub(super) fn format(hdr: bool) -> wgpu::TextureFormat {
+    if hdr { post::HDR_FORMAT } else { SRGB_FORMAT }
+}
+
+/// What the twins are built from (a precompile job takes a copy).
+#[derive(Clone)]
+pub(crate) struct BlendSource {
     sources: SceneSources,
     /// Groups 0..2 of the water's layout and its single-sampled group 3.
     water: ([wgpu::BindGroupLayout; 3], wgpu::BindGroupLayout),
+    webgl2: bool,
+    /// The scene module's twin, parsed by the first that needs it.
+    shader: Arc<OnceLock<wgpu::ShaderModule>>,
+}
+
+impl BlendSource {
+    // (One thread on the Web, whose wgpu handles are not `Send`.)
+    #[cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
+    pub fn new(
+        sources: &SceneSources,
+        water: (&[wgpu::BindGroupLayout; 3], &wgpu::BindGroupLayout),
+        webgl2: bool,
+    ) -> BlendSource {
+        BlendSource {
+            sources: sources.clone(),
+            water: (water.0.clone(), water.1.clone()),
+            webgl2,
+            shader: Arc::default(),
+        }
+    }
+
+    fn twins(&self, device: &wgpu::Device) -> SceneSources {
+        let shader = self.shader.get_or_init(|| {
+            module(
+                device,
+                "shaders.wgsl (linear blend)",
+                scene_wgsl(self.webgl2),
+            )
+        });
+        SceneSources {
+            shader: shader.clone(),
+            ..self.sources.clone()
+        }
+    }
+
+    fn base(&self, device: &wgpu::Device, hdr: bool, ms: bool) -> Base {
+        let (format, samples) = (format(hdr), samples(ms));
+        let sources = self.twins(device);
+        let ([g0, g1, g2], single) = &self.water;
+        let water = if ms {
+            let source =
+                super::SCENE_WGSL.replace("texture_depth_2d", "texture_depth_multisampled_2d");
+            let shader = module(device, "trino-shaders-ms-water-linear", twin(&source));
+            let bgl = water_bgl(device, true, false);
+            water_pipelines(device, &shader, [g0, g1, g2, &bgl], samples, format)
+        } else {
+            let groups = [g0, g1, g2, single];
+            water_pipelines(device, &sources.shader, groups, samples, format)
+        };
+        Base {
+            scene: scene_pipelines(device, &sources, samples, format),
+            water,
+        }
+    }
+
+    /// Build one part for a target (`hdr`, `ms`). `mesh` and `linear`: for
+    /// the parts that are built from them.
+    pub fn build(
+        &self,
+        device: &wgpu::Device,
+        part: Part,
+        (hdr, ms): (bool, bool),
+        mesh: impl FnOnce() -> gpu_tnl::MeshSource,
+        linear: Option<&linear::LinearSource>,
+    ) -> BuiltPart {
+        match part {
+            Part::Base => BuiltPart::Base(Box::new(self.base(device, hdr, ms))),
+            Part::Mesh => BuiltPart::Mesh(Box::new(gpu_tnl::blend_pipelines(
+                device,
+                &mesh(),
+                samples(ms),
+                format(hdr),
+                hdr,
+            ))),
+            Part::Linear(terms, lamps) => {
+                let v = linear::Variant {
+                    terms,
+                    lamps,
+                    hdr,
+                    ms,
+                };
+                let src = linear.expect("asked for with the linear tier's");
+                BuiltPart::Linear(terms, lamps, Box::new(src.blend_pipes(device, v)))
+            }
+            Part::Shadow => BuiltPart::Shadow(Box::new(shadow::ShadowPipes::linear(
+                device,
+                &self.twins(device),
+                samples(ms),
+                format(hdr),
+            ))),
+            Part::Copies => {
+                let back = if hdr {
+                    post::HDR_FORMAT
+                } else {
+                    OFFSCREEN_FORMAT
+                };
+                let bgl = copy_layout(device, ms);
+                BuiltPart::Copies(copy_pipelines(device, &bgl, ms, [format(hdr), back]))
+            }
+        }
+    }
+}
+
+fn samples(ms: bool) -> u32 {
+    if ms { MSAA_SAMPLES } else { 1 }
+}
+
+impl BlendSet {
+    pub fn base(&self) -> &Base {
+        self.base.as_deref().expect("built before a linear pass")
+    }
+
+    fn has(&self, part: Part) -> bool {
+        match part {
+            Part::Base => self.base.is_some(),
+            Part::Mesh => self.mesh.is_some(),
+            Part::Linear(t, false) => self.linear[t as usize].is_some(),
+            Part::Linear(t, true) => self.lamps[t as usize].is_some(),
+            Part::Shadow => self.shadow.is_some(),
+            Part::Copies => self.copies.is_some(),
+        }
+    }
+}
+
+pub(super) struct LinearBlendGpu {
+    source: BlendSource,
     /// By HDR, then multisampled.
-    sets: [[Option<BlendSet>; 2]; 2],
+    sets: [[BlendSet; 2]; 2],
     between: Vec<Between>,
     /// Copy targets made so far (tests).
     pub made: u32,
     /// The copies' layouts, single and multisampled.
-    copy_bgl: [Option<wgpu::BindGroupLayout>; 2],
+    copy_bgl: [OnceLock<wgpu::BindGroupLayout>; 2],
 }
 
 pub(super) fn module(device: &wgpu::Device, label: &str, source: String) -> wgpu::ShaderModule {
@@ -377,18 +536,9 @@ pub(crate) fn scene_wgsl(webgl2: bool) -> String {
 }
 
 impl LinearBlendGpu {
-    pub fn new(
-        device: &wgpu::Device,
-        sources: &SceneSources,
-        water: (&[wgpu::BindGroupLayout; 3], &wgpu::BindGroupLayout),
-        webgl2: bool,
-    ) -> LinearBlendGpu {
+    pub fn new(source: BlendSource) -> LinearBlendGpu {
         LinearBlendGpu {
-            sources: SceneSources {
-                shader: module(device, "shaders.wgsl (linear blend)", scene_wgsl(webgl2)),
-                ..sources.clone()
-            },
-            water: (water.0.clone(), water.1.clone()),
+            source,
             sets: Default::default(),
             between: Vec::new(),
             made: 0,
@@ -396,8 +546,43 @@ impl LinearBlendGpu {
         }
     }
 
-    pub fn set(&self, hdr: bool, ms: bool) -> Option<&BlendSet> {
-        self.sets[hdr as usize][ms as usize].as_ref()
+    pub fn set(&self, hdr: bool, ms: bool) -> &BlendSet {
+        &self.sets[hdr as usize][ms as usize]
+    }
+
+    pub fn source(&self) -> &BlendSource {
+        &self.source
+    }
+
+    pub fn has(&self, part: Part, (hdr, ms): (bool, bool)) -> bool {
+        self.set(hdr, ms).has(part)
+    }
+
+    /// Take a built part (one that is there stays).
+    pub fn install(&mut self, (hdr, ms): (bool, bool), built: BuiltPart) {
+        let set = &mut self.sets[hdr as usize][ms as usize];
+        match built {
+            BuiltPart::Base(p) => {
+                set.base.get_or_insert(p);
+            }
+            BuiltPart::Mesh(p) => {
+                set.mesh.get_or_insert(*p);
+            }
+            BuiltPart::Linear(t, lamps, p) => {
+                let by = if lamps {
+                    &mut set.lamps
+                } else {
+                    &mut set.linear
+                };
+                by[t as usize].get_or_insert(*p);
+            }
+            BuiltPart::Shadow(p) => {
+                set.shadow.get_or_insert(*p);
+            }
+            BuiltPart::Copies(p) => {
+                set.copies.get_or_insert(p);
+            }
+        }
     }
 
     /// Bytes of the copy targets.
@@ -414,66 +599,33 @@ impl LinearBlendGpu {
         });
     }
 
+    /// The parts a target's set still misses for `needs`.
+    pub fn missing(&self, needs: &Needs<'_>) -> Vec<Part> {
+        let set = self.set(needs.hdr, needs.ms);
+        let wanted = [
+            Some(Part::Base),
+            needs.mesh.map(|_| Part::Mesh),
+            needs
+                .linear
+                .map(|(_, terms, lamps)| Part::Linear(terms, lamps)),
+            needs.shadows.then_some(Part::Shadow),
+            (needs.route == Route::Copy).then_some(Part::Copies),
+        ];
+        wanted
+            .into_iter()
+            .flatten()
+            .filter(|p| !set.has(*p))
+            .collect()
+    }
+
     /// Build what is missing of a target's set.
     pub fn ensure(&mut self, device: &wgpu::Device, needs: Needs<'_>) {
-        let Needs { hdr, ms, .. } = needs;
-        let format = if hdr { post::HDR_FORMAT } else { SRGB_FORMAT };
-        let samples = if ms { MSAA_SAMPLES } else { 1 };
-        let set = self.sets[hdr as usize][ms as usize].get_or_insert_with(|| {
-            let ([g0, g1, g2], single) = &self.water;
-            let water = if ms {
-                let source =
-                    super::SCENE_WGSL.replace("texture_depth_2d", "texture_depth_multisampled_2d");
-                let shader = module(device, "trino-shaders-ms-water-linear", twin(&source));
-                let bgl = water_bgl(device, true, false);
-                water_pipelines(device, &shader, [g0, g1, g2, &bgl], samples, format)
-            } else {
-                water_pipelines(
-                    device,
-                    &self.sources.shader,
-                    [g0, g1, g2, single],
-                    samples,
-                    format,
-                )
-            };
-            BlendSet {
-                scene: scene_pipelines(device, &self.sources, samples, format),
-                water,
-                mesh: None,
-                linear: Default::default(),
-                lamps: Default::default(),
-                shadow: None,
-                copies: None,
-            }
-        });
-        if let (None, Some(src)) = (&set.mesh, needs.mesh) {
-            set.mesh = Some(gpu_tnl::blend_pipelines(device, src, samples, format, hdr));
-        }
-        let shadowed = needs.linear.is_some_and(|l| l.shadowed);
-        let lit = if shadowed {
-            &mut set.lamps[needs.terms as usize]
-        } else {
-            &mut set.linear[needs.terms as usize]
-        };
-        if let (None, Some(l)) = (&lit, needs.linear) {
-            *lit = Some(l.blend_pipes(device, format, samples, needs.terms));
-        }
-        if set.shadow.is_none() && needs.shadows {
-            set.shadow = Some(shadow::ShadowPipes::linear(
-                device,
-                &self.sources,
-                samples,
-                format,
-            ));
-        }
-        if set.copies.is_none() && needs.route == Route::Copy {
-            let bgl = self.copy_bgl[ms as usize].get_or_insert_with(|| copy_layout(device, ms));
-            let back = if hdr {
-                post::HDR_FORMAT
-            } else {
-                OFFSCREEN_FORMAT
-            };
-            set.copies = Some(copy_pipelines(device, bgl, ms, [format, back]));
+        let target = (needs.hdr, needs.ms);
+        for part in self.missing(&needs) {
+            let mesh = || needs.mesh.expect("wanted with it").clone();
+            let linear = needs.linear.map(|(src, ..)| src);
+            let built = self.source.build(device, part, target, mesh, linear);
+            self.install(target, built);
         }
     }
 
@@ -527,8 +679,8 @@ impl LinearBlendGpu {
         (hdr, ms): (bool, bool),
         back: bool,
     ) -> Option<(wgpu::RenderPipeline, wgpu::BindGroup)> {
-        let pipe = self.set(hdr, ms)?.copies.as_ref()?[back as usize].clone();
-        let bgl = self.copy_bgl[ms as usize].as_ref()?;
+        let pipe = self.set(hdr, ms).copies.as_ref()?[back as usize].clone();
+        let bgl = self.copy_bgl[ms as usize].get_or_init(|| copy_layout(device, ms));
         Some((pipe, texture_group(device, bgl, from)))
     }
 }

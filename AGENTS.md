@@ -915,7 +915,9 @@ since #122.
     is redrawn only when what it shows changed (`PcFrameTimes::lamp_faces`); whatever new input a
     caster's triangles get must join `lamp_map::Caster::state` (a cut one's textures are there by
     `SpriteEntry::rev`, which every write of a sprite's pixels raises). The modules of a marked frame are
-    `linear::lamps_on`'s; `PrecompileRequest::with_linear(LinearPasses)` builds them at the load.
+    `linear::lamps_on`'s; `PrecompileRequest::with_linear(LinearPasses)` builds them at the load,
+    `with_linear_blend(blend)` the linear blend's twins too (#307); a request made while another runs
+    goes behind it.
   - **Sky table, cone curve, translucent receivers (ADR 0089, #299):** `SkyTable::bake(&|height|
     color)` once and `light.sky_table = r.push_sky(&table)` every frame mirror any sky by height
     instead of the three colors (eight a frame; the id is that frame's; past them or without a

@@ -755,15 +755,19 @@ pub(super) fn tnl_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
-impl GpuTnl {
+impl MeshSource {
     /// `groups`: the globals and the 3D texture layouts (groups 0 and 1,
     /// shared with the screen-space triangle pipelines) and the light sets'
     /// (the lit pipelines' group 3, the screen-space lit pipeline's 2).
     /// `webgl2`: the water pipelines read the depth copy as a float texture
-    /// (`depth_as_float`).
-    pub fn new(device: &wgpu::Device, groups: [&wgpu::BindGroupLayout; 3], webgl2: bool) -> GpuTnl {
-        let ctx_size = core::mem::size_of::<MeshCtx>() as u64;
-        let joint_size = core::mem::size_of::<JointBlock>() as u64;
+    /// (`depth_as_float`). Two of the same groups are interchangeable (equal
+    /// layouts are one to wgpu): a precompile job may build a path's
+    /// pipelines before the path is there.
+    pub fn new(
+        device: &wgpu::Device,
+        groups: [&wgpu::BindGroupLayout; 3],
+        webgl2: bool,
+    ) -> MeshSource {
         let bgl = tnl_bgl(device);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("trino-tnl-layout"),
@@ -784,13 +788,21 @@ impl GpuTnl {
             label: Some("shaders_tnl.wgsl"),
             source: wgpu::ShaderSource::Wgsl(MESH_WGSL.into()),
         });
-        let src = MeshSource {
+        MeshSource {
             layout,
             lit_layout,
             shader,
-            groups: [groups[0].clone(), groups[1].clone(), bgl.clone()],
+            groups: [groups[0].clone(), groups[1].clone(), bgl],
             webgl2,
-        };
+        }
+    }
+}
+
+impl GpuTnl {
+    pub fn new(device: &wgpu::Device, src: MeshSource) -> GpuTnl {
+        let ctx_size = core::mem::size_of::<MeshCtx>() as u64;
+        let joint_size = core::mem::size_of::<JointBlock>() as u64;
+        let bgl = src.groups[2].clone();
         let pipelines = pipelines(device, &src, 1, OFFSCREEN_FORMAT);
         let a = device.limits().min_uniform_buffer_offset_alignment as u64;
         let ctx_stride = align(ctx_size, a);

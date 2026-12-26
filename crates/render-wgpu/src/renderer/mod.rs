@@ -854,6 +854,11 @@ pub struct PcRenderer {
     cache_file: Option<std::path::PathBuf>,
     /// The warm-up of the last [`PcRenderer::precompile`].
     warm: precompile::Warmup,
+    /// Results that came before what they belong to (an effect's composite
+    /// before its pass): `warm_unstash` puts them in.
+    warm_stash: Vec<precompile::Built>,
+    /// The GPU T&L path's job of the running warm-up brings its MSAA twin.
+    warm_gpu_ms: bool,
     /// Its threads ([`trino_core::ThreadSetting`], `TRINO_THREADS`).
     precompile_threads: u32,
     /// A warm-up ran since the pipeline cache was last saved.
@@ -1556,7 +1561,7 @@ const MULTIPLY: wgpu::BlendState = wgpu::BlendState {
 /// The shader and layouts the scene pipelines are built from, kept so the
 /// multisampled set ([`PcRenderer::set_msaa`]) is only built when asked for.
 #[derive(Clone)]
-struct SceneSources {
+pub(crate) struct SceneSources {
     shader: wgpu::ShaderModule,
     sprite_layout: wgpu::PipelineLayout,
     tri_layout: wgpu::PipelineLayout,
@@ -3240,6 +3245,8 @@ impl PcRenderer {
             pipe_entry,
             cache_file,
             warm: precompile::Warmup::default(),
+            warm_stash: Vec::new(),
+            warm_gpu_ms: false,
             precompile_threads: precompile_threads_from_env(),
             pipes_at_begin: pipes_at_start,
             cache_unsaved: false,
@@ -3553,7 +3560,7 @@ impl PcRenderer {
         }
         let _pipes = pipes::scope(&self.pipe_entry);
         let gpu = self.gpu.get_or_insert_with(|| {
-            gpu_tnl::GpuTnl::new(
+            new_gpu_tnl(
                 &self.device,
                 [&self.globals_bgl, &self.tex3d_bgl, &self.water.groups[2]],
                 self.webgl2,
@@ -3568,28 +3575,30 @@ impl PcRenderer {
     /// first time a frame needs them (issue #101, ADR 0031). `Background`
     /// runs them on [`precompile_threads`](Self::precompile_threads)
     /// workers (one per frame on the Web) while frames keep presenting;
-    /// `Blocking` returns when they are built. A new request first finishes
-    /// the last one. Never run by the constructors: eager pipelines in every
+    /// `Blocking` returns when they are built. A new request goes behind one
+    /// still running (a game's own, behind the host's at the start) and its
+    /// status counts both. Never run by the constructors: eager pipelines in every
     /// renderer made parallel headless tests crash on RADV (#94).
     pub fn precompile(
         &mut self,
         request: &trino_core::PrecompileRequest,
     ) -> trino_core::PrecompileStatus {
-        for b in self.warm.finish() {
-            self.warm_install(b);
-        }
-        let jobs = self.precompile_plan(request);
-        if jobs.is_empty() {
-            // Nothing left: this request's status says so (0 jobs).
-            self.warm = precompile::Warmup::default();
-        } else {
+        let mut jobs = self.precompile_plan(request);
+        jobs.retain(|k| !self.warm.asked(*k));
+        if !jobs.is_empty() {
             let inputs = self.precompile_inputs(request);
+            if jobs.contains(&precompile::JobKind::GpuTnl) {
+                self.warm_gpu_ms = inputs.gpu_ms;
+            }
             self.warm.start(jobs, inputs, self.precompile_threads);
             self.cache_unsaved = true;
-            if request.mode == trino_core::PrecompileMode::Blocking {
-                for b in self.warm.finish() {
-                    self.warm_install(b);
-                }
+        } else if self.warm.is_idle() {
+            // Nothing left: this request's status says so (0 jobs).
+            self.warm = precompile::Warmup::default();
+        }
+        if request.mode == trino_core::PrecompileMode::Blocking {
+            for b in self.warm.finish() {
+                self.warm_install(b);
             }
         }
         self.warm.status()
@@ -3671,6 +3680,9 @@ impl PcRenderer {
         let all = request.all_settings;
         let mut jobs = Vec::new();
         let native = self.profile.is_native();
+        let linear_blend = request
+            .linear_blend
+            .filter(|b| self.caps.linear_blend && *b != trino_core::lit::LinearBlend::OFF);
         let want_ms = native && !self.webgl2 && (all || self.msaa > 1);
         if want_ms && self.ms_pipelines.is_none() {
             jobs.push(J::MsScene);
@@ -3739,14 +3751,15 @@ impl PcRenderer {
                 if want_ms && self.hdr_sets[1].is_none() {
                     jobs.push(J::Hdr(true));
                 }
-                if let Some(g) = &self.gpu
-                    && self.gpu_tnl_active()
-                {
-                    if !g.has_hdr(false) {
-                        jobs.push(J::HdrGpu(false));
-                    }
-                    if want_ms && !g.has_hdr(true) {
-                        jobs.push(J::HdrGpu(true));
+                // (A frame under the linear blend needs them from its first;
+                // the others wait for the path to be there.)
+                let path = self.gpu.is_some() || self.warm.asked(J::GpuTnl);
+                if self.gpu_tnl_active() && (path || linear_blend.is_some()) {
+                    for ms in [false, true] {
+                        let has = self.gpu.as_ref().is_some_and(|g| g.has_hdr(ms));
+                        if !has && (want_ms || !ms) {
+                            jobs.push(J::HdrGpu(ms));
+                        }
                     }
                 }
             }
@@ -3800,6 +3813,12 @@ impl PcRenderer {
         }
         if self.gpu_tnl_active() {
             match &self.gpu {
+                // (A queued one may come without its MSAA twin.)
+                None if self.warm.asked(J::GpuTnl) => {
+                    if want_ms && !self.warm_gpu_ms {
+                        jobs.push(J::GpuTnlMs);
+                    }
+                }
                 None => jobs.push(J::GpuTnl),
                 Some(g) if want_ms && !g.has_ms() => jobs.push(J::GpuTnlMs),
                 Some(_) => {}
@@ -3836,7 +3855,75 @@ impl PcRenderer {
                 jobs.push(J::LampMap);
             }
         }
+        if let Some(blend) = linear_blend {
+            let post =
+                full && self.hdr_ok && (all || self.post_used || self.post_view != PostView::Game);
+            self.plan_blend(request, blend, (want_ms, post), &mut jobs);
+        }
         jobs
+    }
+
+    /// The linear blend's part of a request (issue #307): what
+    /// [`ensure_blend`](Self::ensure_blend) would build in the first frame of
+    /// each target, and the effects' composites over a linear scene.
+    fn plan_blend(
+        &self,
+        request: &trino_core::PrecompileRequest,
+        blend: trino_core::lit::LinearBlend,
+        (want_ms, post): (bool, bool),
+        jobs: &mut Vec<precompile::JobKind>,
+    ) {
+        use blend::Part;
+        use precompile::{Effect, JobKind as J};
+        let lit = request.linear.filter(|_| self.caps.linear_light);
+        for (hdr, ms) in [(false, false), (false, true), (true, false), (true, true)] {
+            if (hdr && !post) || (ms && !want_ms) {
+                continue;
+            }
+            // (A scene of linear light is drawn into as it is.)
+            let copies = self.blend_route(hdr) == blend::Route::Copy && !(hdr && blend.scene);
+            let mut parts = vec![(true, Part::Base), (copies, Part::Copies)];
+            parts.push((self.gpu_tnl_active(), Part::Mesh));
+            parts.push((hdr, Part::Shadow));
+            if let Some(l) = &lit {
+                let terms = linear::Terms::asked(l);
+                let marks = l.lamp_shadows && self.caps.max_shadowed_lights > 0;
+                parts.push((true, Part::Linear(terms, false)));
+                parts.push((marks, Part::Linear(terms, true)));
+            }
+            for (wanted, part) in parts {
+                let has = |g: &blend::LinearBlendGpu| g.has(part, (hdr, ms));
+                if wanted && !self.blend_gpu.as_ref().is_some_and(has) {
+                    jobs.push(J::Blend(part, hdr, ms));
+                }
+            }
+            if hdr && blend.scene {
+                let set = self.hdr_sets[ms as usize].as_deref();
+                let air = self.atmos_passes[atmos_slot(true, ms)].as_ref();
+                let effects = [
+                    (
+                        Effect::Ao,
+                        self.caps.ao_tier == trino_core::AoTier::ScreenSpace,
+                        set.is_some_and(|s| s.ao.over.is_some()),
+                    ),
+                    (
+                        Effect::ShadowMap,
+                        self.caps.shadow_tier == ShadowTier::Map,
+                        set.is_some_and(|s| s.map.over.is_some()),
+                    ),
+                    (
+                        Effect::Atmosphere,
+                        self.caps.atmosphere,
+                        air.is_some_and(|a| a.over.is_some()),
+                    ),
+                ];
+                for (effect, wanted, has) in effects {
+                    if wanted && !has {
+                        jobs.push(J::Over(effect, ms));
+                    }
+                }
+            }
+        }
     }
 
     fn precompile_inputs(&mut self, request: &trino_core::PrecompileRequest) -> precompile::Inputs {
@@ -3857,8 +3944,15 @@ impl PcRenderer {
         // (The linear tier's jobs build for its own layouts.)
         let linear = (request.linear.is_some() && self.caps.linear_light)
             .then(|| self.ensure_linear_gpu().source());
+        let blend = (request.linear_blend.is_some() && self.caps.linear_blend)
+            .then(|| self.ensure_blend_gpu().source().clone());
+        let gpu_source = std::sync::OnceLock::new();
+        if let Some(g) = &self.gpu {
+            let _ = gpu_source.set(g.ms_source());
+        }
         precompile::Inputs {
             linear,
+            blend,
             entry: self.pipe_entry.clone(),
             hold: self.warm_hold.take(),
             device: self.device.clone(),
@@ -3870,7 +3964,7 @@ impl PcRenderer {
                 self.water.groups[2].clone(),
             ],
             gpu_ms: want_ms,
-            gpu_ms_source: self.gpu.as_ref().map(|g| g.ms_source()),
+            gpu_source,
             cvd_layout,
             stereo_layout,
             water_groups: self.water.groups.clone(),
@@ -3880,10 +3974,34 @@ impl PcRenderer {
     }
 
     /// Put a built pass where the lazy code looks for it (an existing one
-    /// stays: the frame built it first).
+    /// stays: the frame built it first); one that belongs to a pass still
+    /// missing waits in `warm_stash`.
     fn warm_install(&mut self, built: precompile::Built) {
         use precompile::Built as B;
         match built {
+            B::HdrGpu(..) | B::GpuTnlMs(_) if self.gpu.is_none() => self.warm_stash.push(built),
+            B::OverAo(ms, _) | B::OverShadowMap(ms, _) if self.hdr_sets[ms as usize].is_none() => {
+                self.warm_stash.push(built);
+            }
+            B::OverAtmosphere(ms, _) if self.atmos_passes[atmos_slot(true, ms)].is_none() => {
+                self.warm_stash.push(built);
+            }
+            B::OverAo(ms, p) => {
+                if let Some(h) = &mut self.hdr_sets[ms as usize] {
+                    h.ao.over.get_or_insert(*p);
+                }
+            }
+            B::OverShadowMap(ms, p) => {
+                if let Some(h) = &mut self.hdr_sets[ms as usize] {
+                    h.map.over.get_or_insert(*p);
+                }
+            }
+            B::OverAtmosphere(ms, p) => {
+                if let Some(a) = &mut self.atmos_passes[atmos_slot(true, ms)] {
+                    a.over.get_or_insert(*p);
+                }
+            }
+            B::Blend(hdr, ms, part) => self.ensure_blend_gpu().install((hdr, ms), part),
             B::MsScene(p) => {
                 self.ms_pipelines.get_or_insert(*p);
             }
@@ -3958,6 +4076,25 @@ impl PcRenderer {
         }
     }
 
+    /// Results that waited for a pass, now that it may be there.
+    fn warm_unstash(&mut self) {
+        for b in std::mem::take(&mut self.warm_stash) {
+            self.warm_install(b);
+        }
+    }
+
+    /// The linear blend's sources and sets, made by its first frame or a
+    /// [`precompile`](Self::precompile) that asks for it.
+    fn ensure_blend_gpu(&mut self) -> &mut blend::LinearBlendGpu {
+        self.blend_gpu.get_or_insert_with(|| {
+            blend::LinearBlendGpu::new(blend::BlendSource::new(
+                &self.sources,
+                (&self.water.groups, &self.water.bgl),
+                self.webgl2,
+            ))
+        })
+    }
+
     /// The linear tier's layouts and buffers, made by its first frame or a
     /// [`precompile`](Self::precompile) that asks for it.
     fn ensure_linear_gpu(&mut self) -> &mut linear::LinearGpu {
@@ -3997,11 +4134,13 @@ impl PcRenderer {
     /// The render thread is about to build `kind` lazily: take it from the
     /// warm-up (wait for it when a worker is on it).
     fn warm_wait(&mut self, kind: precompile::JobKind) {
-        if self.warm.is_idle() {
-            return;
+        if !self.warm.is_idle() {
+            for b in self.warm.wait_for(kind) {
+                self.warm_install(b);
+            }
         }
-        for b in self.warm.wait_for(kind) {
-            self.warm_install(b);
+        if !self.warm_stash.is_empty() {
+            self.warm_unstash();
         }
     }
 
@@ -7148,8 +7287,8 @@ impl PcRenderer {
         let (first_part, rest) = segments.split_at(split.unwrap_or(segments.len()));
         // The passes this frame builds lazily below: take them from a
         // running warm-up first (a worker may be compiling one).
-        if !self.warm.is_idle() {
-            use precompile::JobKind as J;
+        if !self.warm.is_idle() || !self.warm_stash.is_empty() {
+            use precompile::{Effect, JobKind as J};
             let ms = !second
                 && self.msaa_targets.is_some()
                 && self.ms_pipelines.is_some()
@@ -7165,6 +7304,17 @@ impl PcRenderer {
             }
             if atmos.is_some() && split.is_some() {
                 self.warm_wait(J::Atmosphere(self.scene_is_hdr(scene_pass), ms));
+            }
+            if split.is_some() && !second && self.linear_scene(scene_pass) {
+                for (on, effect) in [
+                    (map.is_some(), Effect::ShadowMap),
+                    (ao.is_some(), Effect::Ao),
+                    (atmos.is_some(), Effect::Atmosphere),
+                ] {
+                    if on {
+                        self.warm_wait(J::Over(effect, ms));
+                    }
+                }
             }
             if scene_pass {
                 self.warm_wait(J::Upscale);
@@ -7248,13 +7398,13 @@ impl PcRenderer {
                 let c = &all[*at];
                 let cuts = &map_cuts[c.cuts.clone()];
                 if let Some(own) = &c.own {
-                    return own_triangles(owned, own, cuts, out);
+                    return own_triangles(owned, own, cuts, out, None);
                 }
                 let Some((tmdl, layout)) = meshes.get(&c.model) else {
                     return;
                 };
                 let mesh = Mesh::from_layout(tmdl, layout);
-                world_triangles(&mesh, joints, &c.matrix, cuts, &mut world, out);
+                world_triangles(&mesh, joints, &c.matrix, cuts, &mut world, out, None);
             };
             let lamps = (!lamp_marks.is_empty()).then_some(linear::LampFrame {
                 marks: &lamp_marks,
@@ -7799,14 +7949,6 @@ impl PcRenderer {
     /// this format and sample count.
     fn ensure_blend(&mut self, segments: &[Segment], hdr: bool, ms: bool, route: blend::Route) {
         let _pipes = pipes::scope(&self.pipe_entry);
-        let gpu = self.blend_gpu.get_or_insert_with(|| {
-            blend::LinearBlendGpu::new(
-                &self.device,
-                &self.sources,
-                (&self.water.groups, &self.water.bgl),
-                self.webgl2,
-            )
-        });
         let any = |f: fn(&Segment) -> bool| segments.iter().any(f);
         let meshes = any(|s| matches!(s, Segment::Meshes { .. }));
         let source = self.gpu.as_ref().filter(|_| meshes).map(|g| g.ms_source());
@@ -7820,18 +7962,22 @@ impl PcRenderer {
                 }
             )
         });
-        gpu.ensure(
-            &self.device,
-            blend::Needs {
-                hdr,
-                ms,
-                route,
-                mesh: source.as_ref(),
-                linear: self.linear_gpu.as_ref().filter(|_| lit),
-                terms: self.linear_gpu.as_ref().map_or_default(|g| g.terms),
-                shadows: shadows && hdr,
-            },
-        );
+        let linear = (self.linear_gpu.as_ref())
+            .filter(|_| lit)
+            .map(|g| (g.source(), g.terms, g.shadowed));
+        let needs = blend::Needs {
+            hdr,
+            ms,
+            route,
+            mesh: source.as_ref(),
+            linear: linear.as_ref().map(|(s, terms, lamps)| (s, *terms, *lamps)),
+            shadows: shadows && hdr,
+        };
+        for part in self.ensure_blend_gpu().missing(&needs) {
+            self.warm_wait(precompile::JobKind::Blend(part, hdr, ms));
+        }
+        let gpu = self.blend_gpu.as_mut().expect("just made");
+        gpu.ensure(&self.device, needs);
     }
 
     /// [`record_segments`](Self::record_segments), a pass per stretch that
@@ -8024,7 +8170,7 @@ impl PcRenderer {
         // The twins of everything that blends (`blend.rs`).
         let twins = linear_target
             .and(self.blend_gpu.as_ref())
-            .and_then(|g| g.set(hdr, ms.is_some()));
+            .map(|g| g.set(hdr, ms.is_some()));
         let shadow_pipes = match (hdr_set, ms) {
             _ if let Some(t) = twins => t.shadow.as_ref(),
             (Some(h), _) => Some(&h.shadow),
@@ -8032,7 +8178,7 @@ impl PcRenderer {
             (None, None) => self.shadow_pipes.as_ref(),
         };
         let pipes = match (hdr_set, ms) {
-            _ if let Some(t) = twins => std::array::from_fn(|i| &t.scene[i]),
+            _ if let Some(t) = twins => std::array::from_fn(|i| &t.base().scene[i]),
             (Some(h), _) => std::array::from_fn(|i| &h.scene[i]),
             (None, Some((_, p, _))) => std::array::from_fn(|i| &p[i]),
             (None, None) => [
@@ -8215,7 +8361,7 @@ impl PcRenderer {
                                 (per_pixel, vertex) = (&h.water[0], &h.water[1]);
                             }
                             if let Some(t) = twins {
-                                (per_pixel, vertex) = (&t.water[0], &t.water[1]);
+                                (per_pixel, vertex) = (&t.base().water[0], &t.base().water[1]);
                             }
                             pass.set_bind_group(3, bg, &[]);
                             // The second screen (3DS profile) is never the
@@ -8520,7 +8666,7 @@ impl PcRenderer {
         );
         let _pipes = pipes::scope(&self.pipe_entry);
         let gpu = self.gpu.get_or_insert_with(|| {
-            gpu_tnl::GpuTnl::new(
+            new_gpu_tnl(
                 &self.device,
                 [&self.globals_bgl, &self.tex3d_bgl, &self.water.groups[2]],
                 self.webgl2,
@@ -9697,7 +9843,7 @@ impl Renderer for PcRenderer {
                 );
                 let _pipes = pipes::scope(&self.pipe_entry);
                 let gpu = self.gpu.get_or_insert_with(|| {
-                    gpu_tnl::GpuTnl::new(
+                    new_gpu_tnl(
                         &self.device,
                         [&self.globals_bgl, &self.tex3d_bgl, &self.water.groups[2]],
                         self.webgl2,
@@ -9929,7 +10075,7 @@ impl Renderer for PcRenderer {
                 let inst = moded_instance(inst, pass, linear.is_some(), cutout, cutoff);
                 let _pipes = pipes::scope(&self.pipe_entry);
                 let gpu = self.gpu.get_or_insert_with(|| {
-                    gpu_tnl::GpuTnl::new(
+                    new_gpu_tnl(
                         &self.device,
                         [&self.globals_bgl, &self.tex3d_bgl, &self.water.groups[2]],
                         self.webgl2,
@@ -10927,6 +11073,15 @@ fn caster_sphere(mesh: &Mesh, matrix: &Mat34, any_scale: bool) -> (trino_core::V
         sphere.1 = r * matrix.max_stretch();
     }
     sphere
+}
+
+/// The GPU T&L path, built by the first frame that needs it.
+fn new_gpu_tnl(
+    device: &wgpu::Device,
+    groups: [&wgpu::BindGroupLayout; 3],
+    webgl2: bool,
+) -> gpu_tnl::GpuTnl {
+    gpu_tnl::GpuTnl::new(device, gpu_tnl::MeshSource::new(device, groups, webgl2))
 }
 
 /// Append a dynamic caster's triangles, kept in `map_own`.

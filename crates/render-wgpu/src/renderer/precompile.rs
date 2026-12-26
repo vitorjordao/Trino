@@ -10,15 +10,15 @@
 //! still queued is taken off the queue and built inline, as before.
 
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use trino_core::CvdMode;
 
 use super::cvd::CvdKind;
 use super::{MSAA_SAMPLES, WaterGpu, scene_pipelines, upscale};
 use super::{
-    OFFSCREEN_FORMAT, SceneSources, StereoView, ao, atmosphere, cvd, depth_blit, gpu_tnl, lamp_map,
-    linear, post, shadow, shadow_map, stereo,
+    OFFSCREEN_FORMAT, SceneSources, StereoView, ao, atmosphere, blend, cvd, depth_blit, gpu_tnl,
+    lamp_map, linear, post, shadow, shadow_map, stereo,
 };
 use web_time::Instant;
 
@@ -61,6 +61,20 @@ pub(crate) enum JobKind {
     Linear(linear::Variant),
     /// The pass that draws the marked lamps' maps (ADR 0084).
     LampMap,
+    /// A part of the linear blend's twins (ADR 0068), over the HDR scene
+    /// (first `true`), at 4× MSAA (second).
+    Blend(blend::Part, bool, bool),
+    /// An effect's composite over a scene of linear light (`true`: over the
+    /// multisampled depth).
+    Over(Effect, bool),
+}
+
+/// A full-screen effect the post stack's scene goes through.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Effect {
+    Ao,
+    ShadowMap,
+    Atmosphere,
 }
 
 /// What a job built.
@@ -82,6 +96,10 @@ pub(crate) enum Built {
     WaterMs(wgpu::BindGroupLayout, [wgpu::RenderPipeline; 2]),
     Linear(linear::Variant, Box<linear::LinearPipes>),
     LampMap(Box<lamp_map::LampPass>),
+    Blend(bool, bool, blend::BuiltPart),
+    OverAo(bool, Box<ao::OverAo>),
+    OverShadowMap(bool, Box<blend::Over>),
+    OverAtmosphere(bool, Box<blend::Over>),
 }
 
 /// The handles every job builds from, cloned once per request (wgpu
@@ -100,8 +118,9 @@ pub(crate) struct Inputs {
     pub tnl_groups: [wgpu::BindGroupLayout; 3],
     /// Build the GPU T&L path's MSAA twin with it.
     pub gpu_ms: bool,
-    /// The built GPU T&L path's layout and shader (for [`JobKind::GpuTnlMs`]).
-    pub gpu_ms_source: Option<gpu_tnl::MeshSource>,
+    /// The GPU T&L path's layout and shader: the built path's, or made by
+    /// the first job that needs them.
+    pub gpu_source: OnceLock<gpu_tnl::MeshSource>,
     /// The color-vision pass's layout (the pass exists before its jobs run).
     pub cvd_layout: wgpu::PipelineLayout,
     /// The stereo preview pass's layout (made before its jobs run).
@@ -113,6 +132,17 @@ pub(crate) struct Inputs {
     pub hdr: bool,
     /// The linear-light tier's layouts, where the request asks for it.
     pub linear: Option<linear::LinearSource>,
+    /// The linear blend's, where the request asks for it.
+    pub blend: Option<blend::BlendSource>,
+}
+
+impl Inputs {
+    fn mesh_source(&self) -> gpu_tnl::MeshSource {
+        let [g0, g1, g2] = &self.tnl_groups;
+        self.gpu_source
+            .get_or_init(|| gpu_tnl::MeshSource::new(&self.device, [g0, g1, g2], self.webgl2))
+            .clone()
+    }
 }
 
 /// Build one pass. Runs on a worker (native) or the render thread (Web).
@@ -176,31 +206,24 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
             )),
         ),
         JobKind::HdrGpu(ms) => {
-            let src = i
-                .gpu_ms_source
-                .as_ref()
-                .expect("planned only with the GPU T&L path built");
             let samples = if ms { MSAA_SAMPLES } else { 1 };
-            Built::HdrGpu(ms, gpu_tnl::pipelines(d, src, samples, post::HDR_FORMAT))
+            let pipes = gpu_tnl::pipelines(d, &i.mesh_source(), samples, post::HDR_FORMAT);
+            Built::HdrGpu(ms, pipes)
         }
         JobKind::Post => Built::Post(Box::new(post::PostPass::new(d, i.hdr))),
         JobKind::Stereo(view) => {
             Built::Stereo(view, stereo::build_pipeline(d, &i.stereo_layout, view))
         }
         JobKind::GpuTnl => {
-            let [g0, g1, g2] = &i.tnl_groups;
-            let mut gpu = gpu_tnl::GpuTnl::new(d, [g0, g1, g2], i.webgl2);
+            let mut gpu = gpu_tnl::GpuTnl::new(d, i.mesh_source());
             if i.gpu_ms {
                 gpu.ensure_ms(d, MSAA_SAMPLES);
             }
             Built::GpuTnl(Box::new(gpu))
         }
         JobKind::GpuTnlMs => {
-            let src = i
-                .gpu_ms_source
-                .as_ref()
-                .expect("planned only with the GPU T&L path built");
-            Built::GpuTnlMs(gpu_tnl::pipelines(d, src, MSAA_SAMPLES, OFFSCREEN_FORMAT))
+            let src = i.mesh_source();
+            Built::GpuTnlMs(gpu_tnl::pipelines(d, &src, MSAA_SAMPLES, OFFSCREEN_FORMAT))
         }
         JobKind::WaterMs => {
             let (bgl, pipes) = WaterGpu::ms_pipelines(d, &i.water_groups);
@@ -212,6 +235,24 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
             Built::Linear(v, Box::new(src.build(d, &shaders, v.format(), v.samples())))
         }
         JobKind::LampMap => Built::LampMap(Box::new(lamp_map::LampPass::new(d, &i.tnl_groups[1]))),
+        JobKind::Blend(part, hdr, ms) => {
+            let src = (i.blend.as_ref()).expect("planned only with the linear blend asked for");
+            let mesh = || i.mesh_source();
+            let built = src.build(d, part, (hdr, ms), mesh, i.linear.as_ref());
+            Built::Blend(hdr, ms, built)
+        }
+        JobKind::Over(effect, ms) => {
+            let webgl2 = i.webgl2 && !ms;
+            match effect {
+                Effect::Ao => Built::OverAo(ms, Box::new(ao::over(d, ms, webgl2))),
+                Effect::ShadowMap => {
+                    Built::OverShadowMap(ms, Box::new(shadow_map::over(d, ms, webgl2)))
+                }
+                Effect::Atmosphere => {
+                    Built::OverAtmosphere(ms, Box::new(atmosphere::over(d, ms, webgl2)))
+                }
+            }
+        }
     }
 }
 
@@ -241,19 +282,22 @@ impl Hold {
 
 #[derive(Default)]
 struct Queue {
-    pending: VecDeque<JobKind>,
+    /// With what each builds from: its own request's.
+    pending: VecDeque<(JobKind, Arc<Inputs>)>,
     running: Vec<JobKind>,
+    /// Workers that will still look at `pending`.
+    #[cfg(not(target_arch = "wasm32"))]
+    workers: u32,
 }
 
-/// The state of the last request.
+/// The state of the last request, and of those it was queued behind.
 #[derive(Default)]
 pub(crate) struct Warmup {
     queue: Arc<Mutex<Queue>>,
-    /// The request's jobs, done or not.
+    /// The requests' jobs, done or not.
     jobs: Vec<JobKind>,
-    inputs: Option<Arc<Inputs>>,
     #[cfg(not(target_arch = "wasm32"))]
-    rx: Option<std::sync::mpsc::Receiver<(JobKind, Built)>>,
+    results: Option<(Sender, std::sync::mpsc::Receiver<(JobKind, Built)>)>,
     #[cfg(not(target_arch = "wasm32"))]
     workers: Vec<std::thread::JoinHandle<()>>,
     total: u32,
@@ -262,6 +306,9 @@ pub(crate) struct Warmup {
     started: Option<Instant>,
     elapsed_us: u32,
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+type Sender = std::sync::mpsc::Sender<(JobKind, Built)>;
 
 fn lock(q: &Mutex<Queue>) -> std::sync::MutexGuard<'_, Queue> {
     q.lock().unwrap_or_else(|e| e.into_inner())
@@ -273,7 +320,7 @@ impl Warmup {
         lock(&self.queue).running.len() as u32
     }
 
-    /// The request still going asked for `kind`: installed, or a
+    /// A request still going asked for `kind`: installed, or a
     /// [`wait_for`](Self::wait_for) away.
     pub fn asked(&self, kind: JobKind) -> bool {
         !self.is_idle() && self.jobs.contains(&kind)
@@ -297,63 +344,93 @@ impl Warmup {
         }
     }
 
-    /// Start `jobs` on up to `threads` workers (the Web runs them in
-    /// [`poll`](Self::poll), one per call). The previous request must be
-    /// finished ([`finish`](Self::finish)).
+    /// Queue `jobs` on up to `threads` workers (the Web runs them in
+    /// [`poll`](Self::poll), one per call), behind those of a request that
+    /// is still going: nothing waits for it, and the status counts both.
     // One thread on the Web, whose wgpu handles are not `Send`.
     #[cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
     pub fn start(&mut self, jobs: Vec<JobKind>, inputs: Inputs, threads: u32) {
-        debug_assert!(self.is_idle(), "finish the last request first");
-        self.total = jobs.len() as u32;
-        self.done = 0;
-        self.started = Some(Instant::now());
-        self.elapsed_us = 0;
+        if self.is_idle() {
+            self.jobs.clear();
+            (self.total, self.done, self.threads) = (0, 0, 0);
+            self.started = Some(Instant::now());
+            self.elapsed_us = 0;
+        }
+        self.total += jobs.len() as u32;
+        self.jobs.extend_from_slice(&jobs);
         let inputs = Arc::new(inputs);
-        self.jobs.clone_from(&jobs);
-        lock(&self.queue).pending = jobs.into();
-        self.inputs = Some(inputs.clone());
+        let queued = {
+            let mut q = lock(&self.queue);
+            q.pending
+                .extend(jobs.into_iter().map(|k| (k, inputs.clone())));
+            q.pending.len() as u32
+        };
         #[cfg(target_arch = "wasm32")]
         {
             let _ = threads;
-            self.threads = (self.total > 0) as u32;
+            self.threads = (queued > 0) as u32;
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let n = threads.max(1).min(self.total);
-            self.threads = n;
-            let (tx, rx) = std::sync::mpsc::channel();
-            self.rx = Some(rx);
-            self.workers = (0..n)
-                .map(|w| {
-                    let (queue, inputs, tx) = (self.queue.clone(), inputs.clone(), tx.clone());
+            // (Counted under the queue's lock: a worker that finds it empty
+            // leaves the count there, so no job is left to one that is gone.)
+            let more = {
+                let mut q = lock(&self.queue);
+                let more = (threads.max(1).min(queued)).saturating_sub(q.workers);
+                q.workers += more;
+                self.threads = self.threads.max(q.workers);
+                more
+            };
+            let (tx, _) = self.results.get_or_insert_with(std::sync::mpsc::channel);
+            for _ in 0..more {
+                let (queue, entry, tx) = (self.queue.clone(), inputs.entry.clone(), tx.clone());
+                let w = self.workers.len();
+                self.workers.push(
                     std::thread::Builder::new()
                         .name(format!("trino-precompile-{w}"))
-                        .spawn(move || worker(&queue, &inputs, &tx))
-                        .expect("spawn a precompile worker")
-                })
-                .collect();
+                        .spawn(move || worker(&queue, &entry, &tx))
+                        .expect("spawn a precompile worker"),
+                );
+            }
         }
         self.settle();
+    }
+
+    /// The next result, waiting for it while `wait` says a worker may still
+    /// send one (a worker that panicked never will).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn next(&mut self, wait: impl Fn(&Queue) -> bool) -> Option<(JobKind, Built)> {
+        let (_, rx) = self.results.as_ref()?;
+        loop {
+            let more = wait(&lock(&self.queue));
+            // (Looked at before the channel: a worker sends first.)
+            if !more {
+                let got = rx.try_recv().ok();
+                self.done += got.is_some() as u32;
+                return got;
+            }
+            if let Ok(got) = rx.recv_timeout(std::time::Duration::from_millis(20)) {
+                self.done += 1;
+                return Some(got);
+            }
+        }
     }
 
     /// Finished results so far (the Web builds one queued job first).
     pub fn poll(&mut self) -> Vec<Built> {
         let mut out = Vec::new();
         #[cfg(target_arch = "wasm32")]
-        if let Some(inputs) = self.inputs.clone() {
+        {
             let next = lock(&self.queue).pending.pop_front();
-            if let Some(kind) = next {
+            if let Some((kind, inputs)) = next {
                 let _scope = super::pipes::warm_scope(&inputs.entry);
                 out.push(build(kind, &inputs));
                 self.done += 1;
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(rx) = &self.rx {
-            while let Ok((_, b)) = rx.try_recv() {
-                out.push(b);
-                self.done += 1;
-            }
+        while let Some((_, b)) = self.next(|_| false) {
+            out.push(b);
         }
         self.settle();
         out
@@ -366,44 +443,29 @@ impl Warmup {
         if self.is_idle() {
             return Vec::new();
         }
-        let running = {
+        {
             let mut q = lock(&self.queue);
-            if let Some(at) = q.pending.iter().position(|k| *k == kind) {
+            if let Some(at) = q.pending.iter().position(|(k, _)| *k == kind) {
                 q.pending.remove(at);
-                self.done += 1;
-                false
-            } else {
-                q.running.contains(&kind)
-            }
-        };
-        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-        let mut out = Vec::new();
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(rx) = &self.rx {
-            if running {
-                // A worker sends before it leaves `running`: the result is
-                // on its way.
-                while let Ok((k, b)) = rx.recv() {
-                    out.push(b);
-                    self.done += 1;
-                    if k == kind {
-                        break;
-                    }
-                }
-            }
-            while let Ok((_, b)) = rx.try_recv() {
-                out.push(b);
                 self.done += 1;
             }
         }
-        #[cfg(target_arch = "wasm32")]
-        let _ = running;
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
+        let mut out = Vec::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut there = false;
+            while let Some((k, b)) = self.next(|q| !there && q.running.contains(&kind)) {
+                there |= k == kind;
+                out.push(b);
+            }
+        }
         self.settle();
         out
     }
 
-    /// Run every remaining job to the end (blocking requests, a new
-    /// request, drop) and return the results.
+    /// Run every remaining job to the end (blocking requests, drop) and
+    /// return the results.
     pub fn finish(&mut self) -> Vec<Built> {
         let mut out = Vec::new();
         #[cfg(target_arch = "wasm32")]
@@ -416,18 +478,10 @@ impl Warmup {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if let Some(rx) = &self.rx {
-                while self.done < self.total {
-                    match rx.recv() {
-                        Ok((_, b)) => {
-                            out.push(b);
-                            self.done += 1;
-                        }
-                        // Every worker gone (one panicked): stop waiting.
-                        Err(_) => break,
-                    }
-                }
+            while let Some((_, b)) = self.next(|q| q.workers > 0) {
+                out.push(b);
             }
+            // (Fewer when a worker panicked: stop waiting.)
             self.done = self.total;
             self.settle();
         }
@@ -442,10 +496,9 @@ impl Warmup {
         if let Some(t) = self.started.take() {
             self.elapsed_us = t.elapsed().as_micros().min(u32::MAX as u128) as u32;
         }
-        self.inputs = None;
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.rx = None;
+            self.results = None;
             for w in self.workers.drain(..) {
                 let _ = w.join();
             }
@@ -460,23 +513,52 @@ impl Drop for Warmup {
     }
 }
 
+/// A worker's place in the queue's counts, given back however it ends: a
+/// job that panicked is not waited for.
 #[cfg(not(target_arch = "wasm32"))]
-fn worker(queue: &Mutex<Queue>, inputs: &Inputs, tx: &std::sync::mpsc::Sender<(JobKind, Built)>) {
-    let _scope = super::pipes::warm_scope(&inputs.entry);
+struct Place<'a> {
+    queue: &'a Mutex<Queue>,
+    job: Option<JobKind>,
+    left: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        let mut q = lock(self.queue);
+        q.running.retain(|k| Some(*k) != self.job);
+        if !self.left {
+            q.workers -= 1;
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn worker(queue: &Mutex<Queue>, entry: &Arc<super::pipes::DeviceEntry>, tx: &Sender) {
+    let _scope = super::pipes::warm_scope(entry);
+    let mut place = Place {
+        queue,
+        job: None,
+        left: false,
+    };
     loop {
-        let kind = {
+        let (kind, inputs) = {
             let mut q = lock(queue);
-            let Some(k) = q.pending.pop_front() else {
+            let Some((kind, inputs)) = q.pending.pop_front() else {
+                q.workers -= 1;
+                place.left = true;
                 break;
             };
-            q.running.push(k);
-            k
+            q.running.push(kind);
+            (kind, inputs)
         };
+        place.job = Some(kind);
         if let Some(h) = &inputs.hold {
             h.wait();
         }
-        let built = build(kind, inputs);
+        let built = build(kind, &inputs);
         let _ = tx.send((kind, built));
         lock(queue).running.retain(|k| *k != kind);
+        place.job = None;
     }
 }

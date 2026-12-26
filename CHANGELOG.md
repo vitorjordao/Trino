@@ -95,6 +95,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   decodes what is there, as before. A tool of the project that reads a PC package's
   sprites finds `LoadedSprite::rgba` empty for blocks alone (`pc_pixels()` decodes them), and a
   `LoadedSprite` written field by field has a new one, `alpha`. `BakeOptions` has a new one, `blocks`.
+  On the Web, publish `trino.wasm` and the group files (`.tbnd`) together: a page left open from before
+  has to be reloaded, or it misses textures of the groups it loads from then on.
 - **The occlusion over a linear scene moves by up to 4/255** (PC and Web, `LinearBlend::scene`
   with a post stack, [ADR 0090](docs/adr/0090-cost-of-a-linear-frame.md) §5): most on dark colors under
   a strong occlusion. It darkens the light where it lies. Every other frame keeps its bytes.

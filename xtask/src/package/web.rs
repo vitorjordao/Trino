@@ -97,7 +97,7 @@ pub fn web(
         ),
     );
     let index = project.root.join("target/assets/web/index.toml");
-    let kinds = weights::by_kind(&files, &built, "", &weights::names(&index))?;
+    let kinds = weights::by_kind(&files, &built, "", "assets", &weights::names(&index))?;
     for line in weights::lines(&kinds) {
         say(json, &line);
     }

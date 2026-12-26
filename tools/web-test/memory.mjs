@@ -468,8 +468,8 @@ export async function memoryCheck(browser, url, { webgl2 = true, ceiling = Infin
 
 /// A context lost with an asset group up (issue #309): every texture of the
 /// pack and of the group's bundle comes back with the texels it had, as blocks
-/// where the browser samples them and as RGBA8 where it doesn't. `init`: a
-/// script for the page, before its own.
+/// where the browser samples them and as RGBA8 where it doesn't, and none
+/// comes back twice. `init`: a script for the page, before its own.
 export async function textureLossCheck(browser, url, init) {
   const bad = [];
   const context = await browser.newContext({ viewport: { width: 640, height: 480 }, deviceScaleFactor: 1 });
@@ -513,7 +513,9 @@ export async function textureLossCheck(browser, url, init) {
         return at < 0;
       });
       out.texture_loss.back = before.length - gone.length;
+      out.texture_loss.more = left.length;
       if (gone.length) bad.push(`${gone.length} of ${before.length} textures did not come back as they were: ${gone.slice(0, 3)}`);
+      if (left.length) bad.push(`${left.length} textures after the context came back that were not there before: ${left.slice(0, 3)}`);
     }
   }
   if (lines.some((l) => /panicked/.test(l))) bad.push(lines.find((l) => /panicked/.test(l)));

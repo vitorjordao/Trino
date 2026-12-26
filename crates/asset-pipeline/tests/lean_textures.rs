@@ -219,6 +219,83 @@ fn boot(out: &Path) -> Vec<LoadedSprite> {
     boot
 }
 
+/// A font is a table and an atlas under one id: the atlas ships in one form,
+/// and neither hides the other from the loader.
+#[test]
+fn a_font_keeps_its_table_and_one_atlas() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("assets");
+    std::fs::create_dir_all(root.join("shared/fonts")).unwrap();
+    let ttf = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../editor/assets/fonts/JetBrainsMono-Regular.ttf");
+    std::fs::copy(ttf, root.join("shared/fonts/mono.ttf")).unwrap();
+    let font = |name: &str, size: u32| {
+        format!(
+            "[fonts.{name}]\nfile = \"fonts/mono.ttf\"\nsize = {size}.0\nantialias = true\n\
+             groups = [\"level\"]\nformats = {{ pc = \"BC3\", web = \"KTX2-UASTC\" }}\n"
+        )
+    };
+    let manifest = [
+        "version = 1\n[groups.level]\n",
+        &font("a", 12),
+        &font("b", 20),
+    ]
+    .concat();
+    std::fs::write(root.join("manifest.toml"), manifest).unwrap();
+    let fonts = ["a", "b"].map(|n| trino_core::asset_id(&format!("fonts/{n}")));
+
+    let dev = dir.path().join("dev");
+    bake(&root, Platform::Pc, &dev, BakeOptions::dev(2));
+    let full = load(group(&dev, "level"), 1);
+    let of = |all: &LoadedAssets, id: u32| {
+        let table = all
+            .fonts
+            .iter()
+            .find(|f| f.id == id)
+            .map(|f| f.table.clone());
+        let atlas = all.sprites.iter().position(|s| s.id == id);
+        (table.expect("no table"), atlas.expect("no atlas"))
+    };
+    for (platform, opts, kind) in [
+        (Platform::Web, BakeOptions::dev(2), EntryKind::SpriteKtx2),
+        // The blocks alone are a `Sprite` entry.
+        (
+            Platform::Pc,
+            BakeOptions::for_pc_package("native", 2),
+            EntryKind::Sprite,
+        ),
+    ] {
+        let out = dir.path().join(platform.key());
+        bake(&root, platform, &out, opts);
+        let bundle = group(&out, "level");
+        let mut want = fonts.to_vec();
+        want.sort_unstable();
+        for kinds in [&TEXTURES[..], &[kind], &[EntryKind::Font]] {
+            let mut got = ids(&bundle, kinds);
+            got.sort_unstable();
+            assert_eq!(got, want, "{platform:?}: {kinds:?}");
+        }
+        for workers in [1, 3] {
+            let lean = load(bundle.clone(), workers);
+            assert_eq!((lean.fonts.len(), lean.sprites.len()), (2, 2));
+            for id in fonts {
+                let ((ta, a), (tb, b)) = (of(&full, id), of(&lean, id));
+                assert!(ta == tb, "{platform:?}: another table");
+                let (a, b) = (&full.sprites[a], &lean.sprites[b]);
+                assert_eq!((a.width, a.height), (b.width, b.height));
+                assert_eq!(a.alpha, b.alpha, "{platform:?}");
+                match platform {
+                    Platform::Web => assert!(b.ktx2.is_some()),
+                    _ => {
+                        assert!(b.rgba.is_empty() && b.compressed.is_some());
+                        assert!(a.pc_pixels() == b.pc_pixels());
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A package's file is what a player has: a damaged one is refused.
 #[test]
 fn a_damaged_block_sprite_is_refused() {

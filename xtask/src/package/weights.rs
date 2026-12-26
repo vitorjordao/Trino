@@ -16,7 +16,7 @@ use trino_core::bundle::{Bundle, EntryKind};
 use super::web::Row;
 
 /// The files that are no asset: the executable or the module, the page, the
-/// icon, the asset index.
+/// icon, the asset index, and the project's own (`[web] files`).
 pub const PROGRAM: &str = "program";
 
 /// One kind of the package's content.
@@ -123,15 +123,21 @@ fn pack_parts<'a>(bytes: &'a [u8], names: &BTreeMap<u32, String>) -> Result<Vec<
         .collect())
 }
 
-/// What `path`, a file of a package, holds.
+/// What `path`, a file of a package, holds. Only what is in `assets`, the
+/// folder the packager writes, is opened: a file of the project may have the
+/// same extension and any content.
 fn parts<'a>(
     path: &str,
+    assets: &str,
     bytes: &'a [u8],
     names: &BTreeMap<u32, String>,
 ) -> Result<Vec<Part<'a>>, String> {
     let name = path.rsplit('/').next().unwrap_or(path);
     let whole = |kind: &str| Ok(vec![(kind.to_string(), bytes)]);
-    if !path.starts_with("assets/") && !path.contains("/assets/") {
+    let inside = path
+        .strip_prefix(assets)
+        .is_some_and(|r| r.starts_with('/'));
+    if !inside {
         return whole(PROGRAM);
     }
     let id = name.split('.').next().unwrap_or("");
@@ -176,11 +182,13 @@ fn split(total: u64, shares: &[u64]) -> Vec<u64> {
 }
 
 /// The archive's `files` by kind, the heaviest first. They are read from
-/// `dir`, which was zipped under `prefix`.
+/// `dir`, which was zipped under `prefix`; the baked assets are in its
+/// folder `assets` (`/` between names).
 pub fn by_kind(
     files: &[Row],
     dir: &Path,
     prefix: &str,
+    assets: &str,
     names: &BTreeMap<u32, String>,
 ) -> Result<Vec<Weight>, String> {
     let mut out: BTreeMap<String, Weight> = BTreeMap::new();
@@ -192,7 +200,7 @@ pub fn by_kind(
         let rel = rel.trim_start_matches('/');
         let path = dir.join(rel);
         let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let mut parts = parts(rel, &bytes, names)?;
+        let mut parts = parts(rel, assets, &bytes, names)?;
         if parts.is_empty() {
             // A bundle of a group nothing is in.
             parts.push((PROGRAM.into(), &bytes));
@@ -307,11 +315,14 @@ mod tests {
         write("assets/pc/0000000a.bc", b"TBCSxxxxxxxx");
         write("assets/pc/0000000b.sound", &noise(200));
         write("assets/pc/index.toml", b"version = 1\n");
+        // The project's own, named like ours: never opened.
+        std::fs::create_dir_all(dir.join("demo/assets")).unwrap();
+        write("demo/assets/data.pak", b"PACK, of another tool");
 
         super::super::zip::zip_dir(&dir, "g", &at).unwrap();
         let files = super::super::zip::sizes(&std::fs::read(&at).unwrap()).unwrap();
         let names = BTreeMap::from([(4, "scenes/one".to_string()), (11, "music/b".into())]);
-        let w = by_kind(&files, &dir, "g", &names).unwrap();
+        let w = by_kind(&files, &dir, "g", "assets", &names).unwrap();
         let sum = |f: fn(&Weight) -> u64| w.iter().map(f).sum::<u64>();
         assert_eq!(
             sum(|w| w.zipped),
@@ -324,7 +335,7 @@ mod tests {
         assert_eq!(of(&w, "textures (RGBA8)").count, 2);
         assert_eq!(of(&w, "textures (BC)").count, 1);
         assert_eq!((of(&w, "music").count, of(&w, "scenes").count), (2, 1));
-        assert_eq!((of(&w, "models").count, of(&w, PROGRAM).count), (1, 2));
+        assert_eq!((of(&w, "models").count, of(&w, PROGRAM).count), (1, 3));
         // Four thousand equal bytes weigh next to nothing in the zip; the
         // same payload in two entries is there once.
         assert!(of(&w, "textures (RGBA8)").zipped < 200, "{w:?}");

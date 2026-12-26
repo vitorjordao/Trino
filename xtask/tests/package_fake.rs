@@ -741,3 +741,23 @@ fn the_report_says_what_each_kind_weighs() {
         "{r:#}"
     );
 }
+
+/// The project's own files may be named like the packager's, in a folder of
+/// that name: they are counted whole, never opened.
+#[test]
+fn the_projects_own_files_are_not_read_as_assets() {
+    let f = Fake::new();
+    f.write("trino.toml", format!("{TOML}files = \"web/files\"\n"));
+    f.write("web/files/demo/assets/data.pak", "PACK, of another tool");
+    f.write("web/files/demo/assets/data.tbnd", "not a bundle");
+    f.write("web/files/demo/assets/data.sound", "not a sound");
+    let o = f.package(&["web", "--json"], "");
+    let r = json(&o);
+    assert!(o.status.success(), "{r:#}");
+    let files = r["files"].as_array().unwrap();
+    let kinds = r["kinds"].as_array().unwrap();
+    let program = kinds.iter().find(|k| k["kind"] == "program").unwrap();
+    // All but the pack.
+    assert_eq!(program["count"], files.len() - 1, "{r:#}");
+    assert!(kinds.iter().all(|k| k["kind"] != "sounds"), "{r:#}");
+}

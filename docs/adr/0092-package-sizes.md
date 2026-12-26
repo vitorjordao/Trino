@@ -47,6 +47,10 @@ used to be one. Alone, it begins an asset. A loader that still takes it for a va
 two textures in a row and says nothing. `Entry::begins_asset` is the one rule, for the page's loader and
 the host's. Bundles baked before (both entries) still load.
 
+**The module and the bundles go out together.** The reverse does not work: a module from before
+this drops textures of a bundle from after it, and a tab opened before a new version is published asks for
+its next group then. That tab has to be reloaded. `bundle::VERSION` did not go up: the layout of a bundle is the same.
+
 ### 2. PC: what the package's profile draws
 
 | `[pc] profile` | A BC sprite in the package |
@@ -75,7 +79,8 @@ drawing something else.
 **An adapter without BC runs the game**: the runner decodes the blocks to RGBA8 (`bcdec`), as it did
 before, with one line in the log. We decode rather than refuse: the picture is the same, the decoder was
 there, and refusing would take the game from a player whose only fault is an old driver. The cost is video
-memory.
+memory. There the renderer takes the alpha class from the decoded pixels, not from the file: a mask
+whose alpha the blocks moved can be drawn as a blended texture.
 
 `package pc` refuses an index or a bundle with blocks beside a master.
 

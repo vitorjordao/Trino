@@ -120,8 +120,8 @@ min_psnr = 38                    # ...checked: below 38 dB the bake fails
 
 - The PC bake writes the blocks (`<id>.bc`, `compressed` in the index); the master
   stays beside it, for the tools and the 3DS look. A package (`package pc`) has the one its
-  profile draws: the blocks alone, or for `profile = "3ds"` the master alone
-  ([ADR 0092](adr/0092-package-sizes.md)). The runner and the editor upload the blocks where the GPU samples
+  profile draws: the blocks alone, or for `profile = "3ds"` the master and
+  its 3DS preview ([ADR 0092](adr/0092-package-sizes.md)). The runner and the editor upload the blocks where the GPU samples
   BC (`TEXTURE_COMPRESSION_BC`, every desktop GPU) and the decoded blocks otherwise,
   so the picture is the same. `TRINO_BC=0` forces the fallback.
 - BC4/BC5 (one and two channels) are not offered: wgpu has no texture swizzle to

@@ -707,11 +707,16 @@ fn pc(
     let archive = plan.out.join(format!("{}.zip", plan.stem()));
     let files = std::fs::read(&archive).map_err(|e| format!("{}: {e}", archive.display()))?;
     let prefix = if os == Os::Macos { "" } else { &plan.name[..] };
+    // In the zip: under the `.app` on macOS.
+    let baked = game_dir.join(assets_rel);
+    let inside = baked.strip_prefix(&content).unwrap_or(&baked);
+    let inside = inside.to_string_lossy().replace('\\', "/");
     let kinds = weights::by_kind(
         &zip::sizes(&files)?,
         &content,
         prefix,
-        &weights::names(&game_dir.join(assets_rel).join("index.toml")),
+        &inside,
+        &weights::names(&baked.join("index.toml")),
     )?;
     for line in weights::lines(&kinds) {
         say(json, &line);

@@ -588,7 +588,7 @@ pub fn texture_line(renderer: &PcRenderer) -> String {
 
 /// Whose sprite pixels a renderer draws: the 3DS profile samples each
 /// sprite's 3DS format (the bake's `preview_3ds`), every other profile the
-/// master.
+/// PC's: the sprite's BC blocks where it has them, else the master.
 pub fn sprite_platform(renderer: &PcRenderer) -> trino_asset_pipeline::Platform {
     // By profile: a tier's Caps (the New 3DS's) are not the console's table.
     if renderer.profile() == SimProfile::N3ds {

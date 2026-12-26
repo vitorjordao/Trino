@@ -32,6 +32,7 @@ pub mod icon;
 pub mod profile;
 pub mod remap;
 mod web;
+pub mod weights;
 pub mod winres;
 pub mod zip;
 
@@ -703,6 +704,18 @@ fn pc(
             &format!("[package] {} ({:.1} MB)", a.display(), size as f64 / 1e6),
         );
     }
+    let archive = plan.out.join(format!("{}.zip", plan.stem()));
+    let files = std::fs::read(&archive).map_err(|e| format!("{}: {e}", archive.display()))?;
+    let prefix = if os == Os::Macos { "" } else { &plan.name[..] };
+    let kinds = weights::by_kind(
+        &zip::sizes(&files)?,
+        &content,
+        prefix,
+        &weights::names(&game_dir.join(assets_rel).join("index.toml")),
+    )?;
+    for line in weights::lines(&kinds) {
+        say(json, &line);
+    }
     say(json, &format!("[package] signing: {signed}"));
     Ok(json!({
         "os": os.key(),
@@ -712,6 +725,7 @@ fn pc(
         "date": plan.date,
         "features": plan.features,
         "artifacts": artifacts,
+        "kinds": weights::json(&kinds),
         "folder": content,
         "signed": signed,
         "profile": project.active.as_ref().map(|a| a.json()),
@@ -1590,6 +1604,13 @@ fn audit_pc_dir(
                              (re-bake with `BakeOptions::for_pc_package` or set `[pc] profile = \"n64\"|\"3ds\"`)"
                         ));
                     }
+                    K::SpriteBc => {
+                        return Err(format!(
+                            "PC package assets: `{rel}` holds a sprite's BC blocks beside its RGBA8 \
+                             master, and a profile reads one of them (re-bake with \
+                             `BakeOptions::for_pc_package`)"
+                        ));
+                    }
                     K::SpriteKtx2 => {
                         return Err(format!(
                             "PC package assets: `{rel}` holds a Web KTX2 entry (re-bake PC assets \
@@ -1615,6 +1636,14 @@ fn audit_pc_dir(
                 return Err(
                     "PC package assets: index.toml lists `graded` (re-bake with \
                      `BakeOptions::for_pc_package` or set `[pc] profile = \"n64\"|\"3ds\"`)"
+                        .into(),
+                );
+            }
+            if text.contains("\ncompressed =") {
+                return Err(
+                    "PC package assets: index.toml lists a sprite's BC blocks (`compressed`) \
+                     beside its RGBA8 master, and a profile reads one of them (re-bake with \
+                     `BakeOptions::for_pc_package`)"
                         .into(),
                 );
             }
@@ -1746,7 +1775,7 @@ mod tests {
         std::fs::create_dir_all(root.join("groups")).unwrap();
         std::fs::write(
             root.join("index.toml"),
-            "version = 1\n[[asset]]\nlogical = \"sprites/a\"\nid = 1\nkind = \"sprite\"\nfile = \"00000001.sprite\"\nformat = \"BC1\"\ncompressed = \"00000001.bc\"\n",
+            "version = 1\n[[asset]]\nlogical = \"sprites/a\"\nid = 1\nkind = \"sprite\"\nfile = \"00000001.bc\"\nformat = \"BC1\"\n",
         )
         .unwrap();
         for f in [
@@ -1765,9 +1794,30 @@ mod tests {
             trino_asset_pipeline::groups::Compression::None,
         );
         b.add_inline(trino_core::bundle::EntryKind::Sprite, 1, None, b"s");
-        b.add_inline(trino_core::bundle::EntryKind::SpriteBc, 1, None, b"b");
         std::fs::write(root.join("groups/level1.tbnd"), b.finish()).unwrap();
         audit_pc_assets(root, "native").unwrap();
+
+        // A sprite's blocks beside its master, in a bundle or in the index
+        // (issue #309): a profile reads one of them.
+        let clean = std::fs::read(root.join("groups/level1.tbnd")).unwrap();
+        let mut twice = trino_asset_pipeline::groups::BundleBuilder::new(
+            "level1",
+            trino_asset_pipeline::groups::Compression::None,
+        );
+        twice.add_inline(trino_core::bundle::EntryKind::Sprite, 1, None, b"s");
+        twice.add_inline(trino_core::bundle::EntryKind::SpriteBc, 1, None, b"b");
+        std::fs::write(root.join("groups/level1.tbnd"), twice.finish()).unwrap();
+        for profile in ["native", "n64", "3ds"] {
+            let e = audit_pc_assets(root, profile).unwrap_err();
+            assert!(e.contains("beside its RGBA8 master"), "{profile}: {e}");
+        }
+        std::fs::write(root.join("groups/level1.tbnd"), clean).unwrap();
+        let index = std::fs::read_to_string(root.join("index.toml")).unwrap();
+        let twice = format!("{index}compressed = \"00000001.bc\"\n");
+        std::fs::write(root.join("index.toml"), twice).unwrap();
+        let e = audit_pc_assets(root, "native").unwrap_err();
+        assert!(e.contains("(`compressed`)"), "{e}");
+        std::fs::write(root.join("index.toml"), index).unwrap();
 
         // An index that names a preview is rejected even without the file: the
         // loader reads whatever the index lists.
@@ -1805,7 +1855,7 @@ mod tests {
         std::fs::write(
             root.join("index.toml"),
             "version = 1\n\
-             [[asset]]\nlogical = \"sprites/a\"\nid = 1\nkind = \"sprite\"\nfile = \"00000001.sprite\"\nformat = \"BC1\"\ncompressed = \"00000001.bc\"\n\
+             [[asset]]\nlogical = \"sprites/a\"\nid = 1\nkind = \"sprite\"\nfile = \"00000001.bc\"\nformat = \"BC1\"\n\
              [[asset]]\nlogical = \"sprites/shared\"\nid = 16\nkind = \"sprite\"\nfile = \"00000010.sprite\"\nformat = \"RGBA8\"\ngroups = [\"level1\", \"level2\"]\n",
         )
         .unwrap();

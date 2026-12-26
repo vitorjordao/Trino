@@ -82,6 +82,7 @@ pub mod scene;
 pub mod services;
 pub mod shadow;
 pub mod snapshot;
+pub mod sprite_alpha;
 pub mod stereo;
 pub mod surface;
 pub mod target;
@@ -202,6 +203,7 @@ pub use shadow::{
     MAX_SHADOW_PLANES, ShadowCast, ShadowFrame, ShadowPlane, ShadowSettings, ShadowStats,
     ShadowTier,
 };
+pub use sprite_alpha::SpriteAlpha;
 pub use stereo::{
     Eye, LayerDepth, StereoFrame, StereoGovernor, StereoMono, StereoPolicy, StereoSettings,
     StereoStats,

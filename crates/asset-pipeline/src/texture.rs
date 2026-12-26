@@ -32,7 +32,7 @@
 //! tint color instead.
 
 mod auto;
-mod bc;
+pub mod bc;
 pub mod ktx2;
 pub mod n64;
 

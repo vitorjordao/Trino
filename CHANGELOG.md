@@ -77,9 +77,18 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   back: both read the file again through the browser's cache when they need it. A group loaded again
   therefore takes some frames, and a page that drives several frames inside one browser task never
   sees it ready; `WebConfig::keep_bundles = true` keeps the old way.
+- **A package holds each texture once** ([ADR 0092](docs/adr/0092-package-sizes.md), GitHub #309). A
+  group's bundle on the Web has the KTX2 file and no longer the raw pixels beside it; a PC package has
+  the BC blocks and no longer the RGBA8 master (`[pc] profile = "3ds"` has the master and no blocks).
+  Nothing to do, and the pictures don't change: a browser or an adapter without compressed textures
+  decodes what is there, as before. A tool of the project that reads a PC package's
+  sprites finds `LoadedSprite::rgba` empty for blocks alone (`pc_pixels()` decodes them), and a
+  `LoadedSprite` written field by field has a new one, `alpha`. `BakeOptions` has a new one, `blocks`.
 
 ### New
 
+- **`package web` and `package pc` say what each kind of asset weighs in the zip** (GitHub #309):
+  textures by format, music, sounds, models, each kind of blob and the program; `kinds` in `--json`.
 - **A page on a GPU without room draws smaller, or says so** (GitHub #287): `trino-loading` `failed` has
   a `cause` (`"memory"`, `"context-lost"`) for the page to translate; the starter page does, and a
   project's own page made before can copy it. `WebConfig::{mesh_upload_budget, release_meshes, keep_bundles}`,

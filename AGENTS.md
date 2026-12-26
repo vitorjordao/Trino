@@ -1126,6 +1126,10 @@ since #122.
   bar, a rotate prompt, fullscreen and texts per language. `test web` checks it
   (`run.mjs --own-page`). `cargo xtask package web [--itch]` zips a clean release build
   (`xtask/src/package/web.rs`), with `wasm-opt` only where the machine has it.
+  **Sizes (2026-12-26, ADR 0092, issue #309):** a package has each texture once: KTX2 on the Web (a browser
+  without compressed formats decodes it: the harness's `chromium-webgl2-noblocks` run), the BC blocks
+  alone on the PC (`Blocks::Alone`, a `TBCS` file; the 3DS profile keeps the master); the packager
+  prints what each kind of asset weighs (`package/weights.rs`, `kinds` in `--json`).
   **Content profiles:** `[package.<name>] groups`, `features` and `package … --profile <name>`
   ship `boot` and those groups (`asset-pipeline/src/profile.rs`, applied in `Manifest::load`);
   `xtask/src/package/profile.rs` reads the packaged files back; a missing group is named, and
@@ -3628,4 +3632,9 @@ cargo test --workspace
   then make the smaller one; and nothing may draw in between (the quality bench once did, and panicked).
 - **A test plate must be seen** (#287): a sheet wound the other way, or water with no texture, draws
   nothing, and "both pictures are equal" passes. Assert that the picture changes without it.
+- **A bundle's KTX2 entry is an asset, not a variant of the entry before it** (ADR 0092): the bundles hold
+  no raw master now. A loader asks `Entry::begins_asset`; one that skips "variant kinds" loses every
+  second texture without an error.
+- **`LoadedSprite::rgba` may be empty** (ADR 0092): a PC package has the BC blocks alone. Read
+  `pc_pixels()` for pixels and `alpha` for what the alpha is for.
 - **JSON has no `Infinity`**: an init script's `{ limit: Infinity }` arrives as `null`, which is 0.

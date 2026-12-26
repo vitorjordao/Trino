@@ -218,6 +218,12 @@ static host take. The page is the project's own when `[web] template` names one
 - **The sizes:** every file as it is and deflated, biggest first; `--json` has them in
   `files`, with `zip_bytes`, `bytes` and `wasm_opt`. With `--json` (any `package` target)
   stdout is the report alone; what the build and its tools say goes to stderr.
+- **What weighs:** one line per kind of asset (textures by format, music, sounds, models,
+  each kind of blob) and the program, adding up to the files in the zip; `kinds` in `--json`. `package pc`
+  prints the same of its zip. An asset inside a pack or a bundle has a share of that file
+  ([ADR 0092](adr/0092-package-sizes.md) §3).
+- **Each texture ships once**, as KTX2; `package web` refuses a bundle with its raw pixels
+  beside it. A browser that samples no compressed format decodes the KTX2 file.
 - **`--itch`** prints the `butler push … <target>:html5 --userversion <version>` line for
   `[itch] target`. It never runs it: uploading is yours to do. On the game's itch.io page
   mark the `html5` upload as played in the browser.

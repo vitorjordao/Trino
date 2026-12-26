@@ -199,3 +199,9 @@ the console holds it: `Caps::texture_texels` (rows of `ceil(w · bits / 8)` byte
 8, the lower 2 KB beside a CI palette), the one rule `N64Format::tmem_texels` and
 `trino_scene::budget::tmem_bytes` also call. Without a format the check stays the old
 16-bit one. A detail layer over a CI base fails strict mode (the console drops it).
+
+## Addendum (2026-12-26): one form per package (GitHub #309)
+
+A package no longer holds a texture twice. §7's master stays beside the blocks in a development bake
+only, and §9's KTX2 file is alone in the bundles as it was in the pack:
+[ADR 0092](0092-package-sizes.md).

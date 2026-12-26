@@ -4,7 +4,9 @@
 //! project whose target folder is not beside its lock file (issue #234), or
 //! whose cargo configuration replaces a library, bakes again after that
 //! library changes, while one with a path dependency elsewhere keeps its
-//! bake.
+//! bake. So does one that replaces a library cargo doesn't list among the
+//! program's files: below a published one, or with the engine from git
+//! (issue #250).
 //!
 //! Slow (it builds both programs, each alone: `cargo test --workspace`
 //! would give them the same options), so `#[ignore]`d; CI's desktop job runs
@@ -151,6 +153,71 @@ fn a_library_edited_bakes_again(by_environment: bool) {
     assert_ne!(p.baked(), before);
 }
 
+/// `paths` replaces a library that the pipeline reaches through a published
+/// one: `ttf-parser`, below `ab_glyph`. Without the key the game built again
+/// keeps its bake, before and after.
+#[test]
+#[ignore = "builds a project with the asset pipeline"]
+fn a_library_replaced_below_a_published_one_bakes_again() {
+    let _alone = alone();
+    let p = Project::new("below");
+    p.add_a_font();
+    p.copy_library("ttf-parser");
+    let all = p.run();
+    assert_ne!(all, "rebaked 0");
+    p.put("game/src/main.rs", &format!("{MAIN}\n// Edited.\n"));
+    assert_eq!(p.run(), "rebaked 0", "the game built again");
+
+    // Cargo also reads the configuration above the folder it was called in,
+    // and the one in its home.
+    let folder = text(&p.dir.path().join("game/ttf-parser"));
+    p.put("shell/.cargo/config.toml", &format!("paths = [{folder}]\n"));
+    for (variable, dir) in [("PWD", "shell/deeper"), ("CARGO_HOME", "shell/.cargo")] {
+        assert_eq!(p.run_built(variable, dir), all, "{variable}");
+        assert_eq!(p.run(), all, "without the key again");
+    }
+
+    p.put("game/.cargo/config.toml", "paths = [\"ttf-parser\"]\n");
+    assert_eq!(p.run(), all, "the library is a folder now");
+    let before = p.baked();
+    assert_eq!(p.run(), "rebaked 0", "the same program keeps its bake");
+    // Twice as far from one letter to the next.
+    p.edit(
+        "game/ttf-parser/src/tables/hmtx.rs",
+        "Some(metrics.advance)",
+        "Some(metrics.advance.saturating_mul(2))",
+    );
+    assert_eq!(p.run(), all, "the old font was kept");
+    assert_ne!(p.baked(), before);
+
+    p.put("game/.cargo/config.toml", "");
+    assert_eq!(p.run(), all, "the published library again");
+    p.put("game/src/main.rs", MAIN);
+    assert_eq!(p.run(), "rebaked 0", "the game built again");
+}
+
+/// The engine as a git dependency (`cargo xtask new --standalone --git`):
+/// cargo lists none of its files, nor those of a library `paths` replaces
+/// below it.
+#[test]
+#[ignore = "builds a project with the asset pipeline"]
+fn a_library_replaced_with_the_engine_from_git_bakes_again() {
+    let _alone = alone();
+    let mut p = Project::new("from-git");
+    p.engine_from_git();
+    assert_eq!(p.run(), "rebaked 1");
+    p.put("game/src/main.rs", &format!("{MAIN}\n// Edited.\n"));
+    assert_eq!(p.run(), "rebaked 0", "the game built again");
+
+    p.put("game/.cargo/config.toml", "paths = [\"hound\"]\n");
+    assert_eq!(p.run(), "rebaked 1", "the library is a folder now");
+    let before = p.baked();
+    assert_eq!(p.run(), "rebaked 0", "the same program keeps its bake");
+    p.edit_the_library();
+    assert_eq!(p.run(), "rebaked 1", "the old sound was kept");
+    assert_ne!(p.baked(), before);
+}
+
 /// The target folder where cargo puts it. A path dependency in another
 /// repository, with its own lock file, is the project's: the game built again
 /// keeps its bake. A direct dependency of the pipeline that `paths` in the
@@ -207,6 +274,8 @@ struct Project {
     dir: tempfile::TempDir,
     /// `CARGO_TARGET_DIR`.
     target: Option<PathBuf>,
+    /// `CARGO_HOME`, for a project that downloads (the engine from git).
+    home: Option<PathBuf>,
     library: PathBuf,
 }
 
@@ -217,6 +286,7 @@ impl Project {
         let p = Project {
             dir: tempfile::tempdir_in(&base).unwrap(),
             target: None,
+            home: None,
             library: published("hound"),
         };
         for file in ["src/lib.rs", "src/read.rs", "src/write.rs", "Cargo.toml"] {
@@ -255,7 +325,8 @@ impl Project {
     fn run(&self) -> String {
         let mut cargo = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
         cargo
-            .args(["run", "--quiet", "--offline"])
+            .args(["run", "--quiet"])
+            .args(self.home.is_none().then_some("--offline"))
             .current_dir(self.dir.path().join("game"))
             .env_remove("TRINO_BAKE")
             .env_remove("CARGO_BUILD_TARGET_DIR")
@@ -263,9 +334,27 @@ impl Project {
         if let Some(target) = &self.target {
             cargo.env("CARGO_TARGET_DIR", target);
         }
+        if let Some(home) = &self.home {
+            cargo.env("CARGO_HOME", home);
+            // The libraries in it are the machine's: nothing is cleaned up.
+            cargo.env("CARGO_CACHE_AUTO_CLEAN_FREQUENCY", "never");
+        }
         let out = cargo.output().unwrap();
         let errors = String::from_utf8_lossy(&out.stderr);
         assert!(out.status.success(), "{errors}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    }
+
+    /// The program as it was built, with `variable` naming a folder.
+    fn run_built(&self, variable: &str, dir: &str) -> String {
+        let program = format!("game/target/debug/below{}", std::env::consts::EXE_SUFFIX);
+        let out = Command::new(self.dir.path().join(program))
+            .current_dir(self.dir.path().join("game"))
+            .env_remove("TRINO_BAKE")
+            .env(variable, self.dir.path().join(dir))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
         String::from_utf8(out.stdout).unwrap().trim().to_string()
     }
 
@@ -279,6 +368,86 @@ impl Project {
         files.iter().map(|f| std::fs::read(f).unwrap()).collect()
     }
 
+    fn add_a_font(&self) {
+        let file = "RobotoCondensed-Bold.ttf";
+        let to = self.dir.path().join("game/assets/shared/fonts").join(file);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(root().join("assets/shared/fonts").join(file), to).unwrap();
+        self.edit(
+            "game/assets/manifest.toml",
+            "[sounds.beep]",
+            &format!(
+                "[fonts.text]\nfile = \"fonts/{file}\"\nsize = 16\nchars = \"AV\"\n\
+                 formats = {{ pc = \"RGBA8\" }}\n\n[sounds.beep]"
+            ),
+        );
+    }
+
+    /// The whole source of a published library, in `game/<name>`.
+    fn copy_library(&self, name: &str) {
+        copy(&published(name), &self.dir.path().join("game").join(name));
+    }
+
+    fn edit(&self, file: &str, from: &str, to: &str) {
+        let old = std::fs::read_to_string(self.dir.path().join(file)).unwrap();
+        let new = old.replace(from, to);
+        assert_ne!(new, old, "{file} has no `{from}` now");
+        self.put(file, &new);
+    }
+
+    /// The crates of the bake as they are here, in a repository of their
+    /// own that the game names by its address. Cargo keeps what it clones in
+    /// its home: this one's own, with the libraries already downloaded.
+    fn engine_from_git(&mut self) {
+        let engine = self.dir.path().join("engine");
+        for krate in ["asset-pipeline", "core", "scene"] {
+            let krate = format!("crates/{krate}");
+            copy(&root().join(&krate), &engine.join(&krate));
+        }
+        std::fs::copy(root().join("Cargo.toml"), engine.join("Cargo.toml")).unwrap();
+        self.edit(
+            "engine/Cargo.toml",
+            r#"["crates/*", "apps/*", "examples/*", "xtask"]"#,
+            r#"["crates/*"]"#,
+        );
+        let git = |args: &[&str]| {
+            let out = Command::new("git")
+                .args(["-c", "user.name=test", "-c", "user.email=test@localhost"])
+                .args(["-c", "commit.gpgsign=false"])
+                .args(args)
+                .current_dir(&engine)
+                .output()
+                .unwrap();
+            let errors = String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success(), "git {args:?}: {errors}");
+            String::from_utf8(out.stdout).unwrap().trim().to_string()
+        };
+        git(&["init", "--quiet"]);
+        git(&["add", "--all"]);
+        git(&["commit", "--quiet", "--message", "engine"]);
+        let commit = git(&["rev-parse", "HEAD"]);
+        let address = format!("file://{}", engine.display());
+        let path = format!("path = {}", text(&root().join("crates/asset-pipeline")));
+        let source = format!("git = \"{address}\", rev = \"{commit}\"");
+        self.edit("game/Cargo.toml", &path, &source);
+        // The lock file as cargo writes it for these three, so that it looks
+        // nothing up.
+        for name in ["trino-asset-pipeline", "trino-core", "trino-scene"] {
+            let package = format!(
+                "name = \"{name}\"\nversion = \"{}\"\n",
+                env!("CARGO_PKG_VERSION")
+            );
+            let from = format!("{package}source = \"git+{address}?rev={commit}#{commit}\"\n");
+            self.edit("game/Cargo.lock", &package, &from);
+        }
+        let home = self.dir.path().join("cargo-home");
+        std::fs::create_dir_all(&home).unwrap();
+        let registry = published("hound");
+        let registry = registry.ancestors().find(|d| d.ends_with("registry"));
+        link(registry.unwrap(), &home.join("registry"));
+        self.home = Some(home);
+    }
+
     /// Read every sample at half its height.
     fn edit_the_library(&self) {
         let source = std::fs::read_to_string(self.library.join("src/lib.rs")).unwrap();
@@ -290,6 +459,27 @@ impl Project {
         );
         self.put("game/hound/src/lib.rs", &edited);
     }
+}
+
+/// A folder with everything in it.
+fn copy(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let to = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy(&e.path(), &to);
+        } else {
+            std::fs::copy(e.path(), to).unwrap();
+        }
+    }
+}
+
+fn link(to: &Path, at: &Path) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(to, at).unwrap();
+    #[cfg(windows)]
+    std::os::windows::fs::symlink_dir(to, at).unwrap();
 }
 
 /// Where cargo keeps the source of a library the engine uses.

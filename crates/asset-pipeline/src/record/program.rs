@@ -13,11 +13,13 @@
 //! the bake that the lock file says is a published one was replaced by a
 //! folder behind its back (`paths` in a cargo configuration, wherever that
 //! lies). One replaced below a published library, or below an engine that
-//! is a git dependency, is not in the list and is not seen (#250).
+//! is a git dependency, is not in the list: the configuration tells
+//! ([`super::config`]).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use super::config;
 use super::lock::in_folders;
 
 /// Whether `lock` is the lock file of the running program's workspace, and
@@ -32,7 +34,23 @@ pub fn goes_by(lock: &str, libraries: &str) -> bool {
         let exe = std::env::current_exe().ok()?;
         let list = std::fs::read_to_string(exe.with_extension("d")).ok()?;
         let engine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        built_from(&list, Path::new(lock), &engine, libraries)
+        if !built_from(&list, Path::new(lock), &engine, libraries)? {
+            return Some(false);
+        }
+        // Where this was started: a program that changed its folder since
+        // (the editor opening a project) still has the shell's.
+        let mut started: Vec<PathBuf> = std::env::current_dir().into_iter().collect();
+        started.extend(std::env::var_os("PWD").map(PathBuf::from));
+        let home = std::env::var_os("CARGO_HOME").map(PathBuf::from);
+        let home = home.or_else(|| Some(std::env::home_dir()?.join(".cargo")));
+        let libraries = libraries.split(' ').collect();
+        let root = Path::new(lock).parent()?;
+        Some(!config::replaces(
+            root,
+            &started,
+            home.as_deref(),
+            &libraries,
+        ))
     };
     told().unwrap_or(false)
 }

@@ -58,6 +58,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **With captions on, the music controls reach the backend** (ADR 0075 §4): a crossfade fades and
   `pause_music` pauses. Before, `Captions::wrap` cut the first and ignored the second. The N64 keeps
   the old way.
+- **A library of the bake replaced through `paths` is always seen** (ADR 0064, GitHub #250) when the
+  key is in a cargo configuration file: also one below a published library, and with the engine as a
+  git dependency. Before, an edit to such a library kept the old assets until `--full`. A project
+  without the key bakes as before.
 
 ### New
 

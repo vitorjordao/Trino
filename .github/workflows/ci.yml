@@ -110,7 +110,8 @@ jobs:
           TRINO_PC_TNL: cpu
       - name: Tests (Windows/macOS — golden skipped if no adapter)
         if: runner.os != 'Linux'
-        run: cargo test --workspace
+        # Every failure of the run at once: these runners are slow to come by.
+        run: cargo test --workspace --no-fail-fast
       - run: cargo build -p trino-app-pc
       - run: cargo build -p trino-app-pc --features reload
       - run: cargo build -p trino-editor

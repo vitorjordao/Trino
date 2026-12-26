@@ -304,6 +304,37 @@ and dark 2 m under a ball in the air as under a boot.
   `contact_shadows_hold_with_msaa_and_a_render_scale` (PC GPU, RADV and lavapipe); the
   uniform layout and the WebGL2 rewrite (render-wgpu unit tests).
 
+### 13. A bias along the caster's normals (GitHub #308, map tier)
+
+A game brought over from an engine that pulls its shadow casters in along their normals has art
+judged under those shadows: a post thinner by a few texels, a soft edge that starts inside the
+silhouette. `ShadowSettings::normal_bias` gives that shadow, in texels of the map. 0 is the default:
+nothing below runs and the frame is the old one byte for byte.
+
+- **The law** (`shadow::caster_pull`): a vertex moves inwards along its own unit normal by
+  `normal_bias · texel · (1 − max(N·L, 0))`, `texel` the map's texel in world units and `L` toward the
+  sun. A face square to the sun stays; the edge the sun grazes moves by the whole bias. An upright
+  cylinder of radius `r` texels under a sun at 45° casts a width of
+  `2 · max over θ of (r − s·(1 − cos 45°·cos θ))·sin θ`, `s` the bias.
+- **One number.** Where another engine multiplies its bias by its filter's radius, the game passes the
+  product.
+- **What the sun doesn't see is left out.** A one-sided draw's triangles that turn away from the sun
+  (`shadow::faces_light`) don't go into a biased map: whole, they would give the shadow back the width
+  the lit side lost. So a one-sided sheet whose back is to the sun (a ceiling with no roof on it)
+  casts nothing: draw it double sided. A double-sided draw keeps them, pulled by the same law: past the grazing edge
+  the pull is the whole bias, so the two sides meet.
+- **The receiver isn't moved then.** Without a bias, the point that asks the map steps a texel along its
+  normal. With one, that step is off, on the composite and on the linear tier: both together would move
+  the shadow's foot. The depth bias stays.
+- **Every caster:** baked, posed (the normal is the posed one), instanced and dynamic meshes, under any
+  scale. A mesh without normals keeps its size. A biased caster's triangles are placed on the CPU each
+  frame; an unbiased one goes the way it did.
+- **Too thin.** A shape thinner than twice the pull turns inside out: a cylinder needs a radius above
+  the bias. Hard normals (a box's) pull its faces apart at the edges, by less than the bias.
+- **Not for** the marked lamps' maps (ADR 0084), planar shadows and blobs, which ignore it. TSCN doesn't
+  carry it, as §12's fields; scenes (`normal_bias`), codegen and the Inspector do.
+- **Tests:** `crates/platform-pc/tests/caster_bias.rs` measures the widths against the law, in texels.
+
 ## Consequences
 
 - Every caster gets grounded on every target with one component and one setting per

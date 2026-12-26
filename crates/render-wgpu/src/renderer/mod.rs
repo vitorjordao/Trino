@@ -455,10 +455,54 @@ struct OwnMeshes {
     /// The texture coordinates of the ones a texture cuts, at their points'
     /// places (as long as `points` up to the last of those).
     uvs: Vec<[f32; 2]>,
+    /// The normals, at their points' places too, of a frame whose sun pulls
+    /// its casters in.
+    normals: Vec<trino_core::Vec3>,
+}
+
+/// How the sun's map takes its casters under a normal bias
+/// ([`trino_core::shadow::caster_pull`]).
+#[derive(Clone, Copy)]
+struct Pull {
+    to_light: trino_core::Vec3,
+    /// The bias, world units.
+    reach: f32,
+}
+
+impl Pull {
+    fn moved(&self, [x, y, z]: [f32; 3], n: trino_core::Vec3) -> [f32; 3] {
+        let d = trino_core::shadow::caster_pull(n, self.to_light, self.reach);
+        [x + d.x, y + d.y, z + d.z]
+    }
+
+    /// The triangles of `corners` a draw casts, whole: the light sees both
+    /// sides of a double-sided one (`both`).
+    fn kept(
+        &self,
+        corners: impl Iterator<Item = usize>,
+        normals: &[trino_core::Vec3],
+        both: bool,
+    ) -> Vec<usize> {
+        let mut out: Vec<usize> = corners.collect();
+        if both {
+            return out;
+        }
+        let mut to = 0;
+        for at in (0..out.len() / 3 * 3).step_by(3) {
+            let tri = [out[at], out[at + 1], out[at + 2]];
+            if trino_core::shadow::faces_light(tri.map(|i| normals[i]), self.to_light) {
+                out[to..to + 3].copy_from_slice(&tri);
+                to += 3;
+            }
+        }
+        out.truncate(to);
+        out
+    }
 }
 
 impl OwnMeshes {
     fn clear(&mut self) {
+        self.normals.clear();
         self.points.clear();
         self.indices.clear();
         self.uvs.clear();
@@ -3510,6 +3554,12 @@ impl PcRenderer {
             let w = matrix.transform_point(v.position);
             [w.x, w.y, w.z]
         }));
+        if self.shadows.settings().is_some_and(|s| s.normal_bias > 0.0) {
+            let to_world = matrix.normal_map();
+            own.normals.resize(point, trino_core::Vec3::ZERO);
+            let normals = mesh.vertices.iter();
+            (own.normals).extend(normals.map(|v| to_world.apply(v.normal).normalized()));
+        }
         own.indices.extend_from_slice(mesh.indices);
         let run = first..own.indices.len();
         let mut cut = false;
@@ -6365,6 +6415,7 @@ impl PcRenderer {
                 sphere,
                 own: None,
                 cuts,
+                both: params.double_sided,
             });
         }
         // A target draws no shadows: its casters would join the screen's.
@@ -6458,6 +6509,8 @@ impl PcRenderer {
             ShadowPlan::Map => {
                 self.shadows.stats.mapped += 1;
                 let cuts = lamp_cuts.unwrap_or_else(|| self.caster_cuts(model, params));
+                // (A model of several surfaces has one double-sided or not.)
+                let both = params.double_sided || self.cast_surfaces.iter().any(|p| p.double_sided);
                 self.map_casters.push(MapCaster {
                     model: model.0,
                     matrix: *matrix,
@@ -6465,6 +6518,7 @@ impl PcRenderer {
                     sphere,
                     own: None,
                     cuts,
+                    both,
                 });
             }
         }
@@ -6577,7 +6631,12 @@ impl PcRenderer {
         let mut world = std::mem::take(&mut self.map_world);
         tris.clear();
         let mut joints = [Mat34::IDENTITY; trino_core::POSE_JOINTS];
+        let pull = (s.normal_bias > 0.0).then(|| Pull {
+            to_light: (self.light.dir * -1.0).normalized(),
+            reach: s.normal_bias * fit.texel,
+        });
         for c in &self.map_casters {
+            let pull = pull.map(|p| (p, c.both));
             // Its shadow lands where it is across the box: none outside.
             let p = fit.matrix.transform_point(c.sphere.0);
             let k = c.sphere.1 / fit.radius;
@@ -6586,7 +6645,7 @@ impl PcRenderer {
             }
             let cuts = &self.map_cuts[c.cuts.clone()];
             if let Some(own) = &c.own {
-                own_triangles(&self.map_own, own, cuts, &mut tris);
+                own_triangles(&self.map_own, own, cuts, &mut tris, pull);
                 continue;
             }
             let Some((tmdl, layout)) = self.meshes.get(&c.model) else {
@@ -6597,7 +6656,8 @@ impl PcRenderer {
                 .with_pose_cache(self.pose_cache.entries());
             let mesh = self.joint_poses.pose(mesh, c.model, c.anim);
             let n = mesh.pose(c.anim, &mut joints);
-            world_triangles(&mesh, &joints[..n], &c.matrix, cuts, &mut world, &mut tris);
+            let joints = &joints[..n];
+            world_triangles(&mesh, joints, &c.matrix, cuts, &mut world, &mut tris, pull);
         }
         self.map_world = world;
         // (Their groups are made here, where the renderer is free.)
@@ -6625,6 +6685,7 @@ impl PcRenderer {
             taps: shadow_map::taps(self.quality.shadows),
             soft_growth: s.soft_growth,
             fade_distance: s.fade_distance,
+            normal_bias: s.normal_bias,
         })
     }
 
@@ -11055,6 +11116,8 @@ struct MapCaster {
     own: Option<(usize, std::ops::Range<usize>)>,
     /// Its parts with holes, in `map_cuts`.
     cuts: std::ops::Range<usize>,
+    /// Drawn double-sided: the light sees the faces that turn away from it.
+    both: bool,
 }
 
 /// The parts `mesh` is drawn in, as [`ModelParams::submesh`] names them: its
@@ -11084,15 +11147,30 @@ fn new_gpu_tnl(
     gpu_tnl::GpuTnl::new(device, gpu_tnl::MeshSource::new(device, groups, webgl2))
 }
 
-/// Append a dynamic caster's triangles, kept in `map_own`.
+/// Append a dynamic caster's triangles, kept in `map_own` (`pull`: moved by
+/// it, with whether the draw is double-sided).
 fn own_triangles(
     own: &OwnMeshes,
     (point, run): &(usize, std::ops::Range<usize>),
     cuts: &[shadow_map::CasterCut],
     out: &mut shadow_map::CasterTris,
+    pull: Option<(Pull, bool)>,
 ) {
     let world = &own.points[*point..];
     let corners = own.indices[run.clone()].iter().map(|&i| i as usize);
+    if let Some((pull, both)) = pull {
+        let normals = &own.normals[*point..];
+        let at = |i: usize| pull.moved(world[i], normals[i]);
+        let corners = pull.kept(corners, normals, both).into_iter();
+        match cuts.first() {
+            Some(cut) => {
+                let uvs = &own.uvs[*point..];
+                out.add_cut(cut, corners.map(|i| (at(i), uvs[i])));
+            }
+            None => out.solid.extend(corners.map(at)),
+        }
+        return;
+    }
     // (A dynamic mesh is one part.)
     match cuts.first() {
         Some(cut) => {
@@ -11105,7 +11183,8 @@ fn own_triangles(
 
 /// Append the world triangles of `mesh` posed by `joints` (none: at rest),
 /// the parts in `cuts` with their holes. Each vertex is placed once, in
-/// `world` (scratch): a triangle list names one about six times.
+/// `world` (scratch): a triangle list names one about six times. `pull`: as
+/// [`own_triangles`]'.
 fn world_triangles(
     mesh: &Mesh,
     joints: &[Mat34],
@@ -11113,6 +11192,7 @@ fn world_triangles(
     cuts: &[shadow_map::CasterCut],
     world: &mut Vec<[f32; 3]>,
     out: &mut shadow_map::CasterTris,
+    pull: Option<(Pull, bool)>,
 ) {
     let n = joints.len();
     world.clear();
@@ -11125,6 +11205,31 @@ fn world_triangles(
         let w = matrix.transform_point(p);
         [w.x, w.y, w.z]
     }));
+    if let Some((pull, both)) = pull {
+        let to_world = matrix.normal_map();
+        let normals: Vec<_> = (0..mesh.vertex_count)
+            .map(|i| to_world.apply(mesh.posed_normal(i, joints, n)).normalized())
+            .collect();
+        for (p, n) in world.iter_mut().zip(&normals) {
+            *p = pull.moved(*p, *n);
+        }
+        for sel in caster_parts(mesh) {
+            let part = mesh.with_submesh(sel);
+            let corners = (0..part.index_count).map(|k| part.index(k) as usize);
+            let corners = pull.kept(corners, &normals, both).into_iter();
+            match cuts.iter().find(|c| c.submesh == sel) {
+                Some(c) => out.add_cut(
+                    c,
+                    corners.map(|i| {
+                        let uv = part.uv(i);
+                        (world[i], [uv.x, uv.y])
+                    }),
+                ),
+                None => out.solid.extend(corners.map(|i| world[i])),
+            }
+        }
+        return;
+    }
     if cuts.is_empty() {
         let corners = (0..mesh.index_count).map(|k| world[mesh.index(k) as usize]);
         out.solid.extend(corners);

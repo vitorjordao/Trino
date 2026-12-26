@@ -105,9 +105,21 @@ pub struct MapUniform {
     /// 0 skip the blocker search (ADR 0025's composite, bit for bit).
     pub soft_growth: f32,
     pub fade_distance: f32,
+    /// [`trino_core::ShadowSettings::normal_bias`]: the casters moved, so a
+    /// receiver looks from where it is.
+    pub normal_bias: f32,
 }
 
 impl MapUniform {
+    /// How far along its normal a receiver looks, world units.
+    pub(super) fn offset(&self) -> f32 {
+        if self.normal_bias > 0.0 {
+            0.0
+        } else {
+            self.fit.texel
+        }
+    }
+
     pub(super) fn bytes(&self) -> [u8; 192] {
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
         // The view's rotation is orthonormal: its inverse is the
@@ -140,7 +152,12 @@ impl MapUniform {
         ]);
         f.extend([to_light.x, to_light.y, to_light.z, 0.0]);
         // A texel along the normal, and the depth of one more in the map.
-        f.extend([texel, texel / self.fit.depth, spacing, self.distance]);
+        f.extend([
+            self.offset(),
+            texel / self.fit.depth,
+            spacing,
+            self.distance,
+        ]);
         let mut words: Vec<u32> = f.iter().map(|x| x.to_bits()).collect();
         // The soft edge (twice the filter radius) widens by `soft_growth`
         // per world unit of blocker distance; the map's uv spans twice its
@@ -962,6 +979,7 @@ mod tests {
             taps: 3,
             soft_growth: 0.0,
             fade_distance: 0.0,
+            normal_bias: 0.0,
         };
         let b = u.bytes();
         let f = |i: usize| f32::from_le_bytes(b[i * 4..i * 4 + 4].try_into().unwrap());

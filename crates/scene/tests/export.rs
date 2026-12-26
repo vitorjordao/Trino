@@ -300,6 +300,7 @@ fn shadows_reach_the_tscn_and_the_generated_code() {
         color: [10, 20, 30, 120],
         soft_growth: 0.0,
         fade_distance: 0.0,
+        normal_bias: 1.25,
     };
     scene.environment.shadows = Some(def);
     let set = |scene: &mut Scene, name: &str, cast, receive| {
@@ -372,7 +373,12 @@ fn shadows_reach_the_tscn_and_the_generated_code() {
     let (blob, warnings) = bake::to_tscn(&scene, &lib);
     assert_eq!(warnings, resolved.warnings);
     let baked = BakedScene::parse(leak(blob)).unwrap();
-    assert_eq!(baked.shadows(), resolved.shadows);
+    // (The caster's bias, as the contact settings, isn't in the TSCN.)
+    let carried = resolved.shadows.map(|s| trino_core::ShadowSettings {
+        normal_bias: 0.0,
+        ..s
+    });
+    assert_eq!(baked.shadows(), carried);
     assert_eq!(baked.receivers().collect::<Vec<_>>(), resolved.receivers());
     for (item, node) in exported(&resolved.items).iter().zip(baked.nodes()) {
         assert_eq!(node.params.shadow, item.params.shadow, "{}", item.name);
@@ -384,7 +390,7 @@ fn shadows_reach_the_tscn_and_the_generated_code() {
         "pub const SHADOWS: Option<ShadowSettings> = Some(ShadowSettings {\n    \
          tier_max: ShadowTier::Planar,\n    map_size: 1024,\n    distance: 25.0,\n    \
          softness: 90,\n    color: Color::rgba(10, 20, 30, 120),\n    soft_growth: 0.0,\n    \
-         fade_distance: 0.0,\n});",
+         fade_distance: 0.0,\n    normal_bias: 1.25,\n});",
         "    ShadowPlane::horizontal(Vec3::new(0.0, 0.0, 0.0), 5.0, 5.0),\n",
         "    ShadowPlane::horizontal(Vec3::new(6.0, 2.0, 0.0), 1.0, 1.0),\n",
         "shadow: ShadowCast::Blob { radius: 0.4 },",

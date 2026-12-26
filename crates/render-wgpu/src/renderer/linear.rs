@@ -766,8 +766,10 @@ impl LinearGpu {
         let marks = lamps.as_ref().map_or(&[][..], |l| l.marks);
         let bytes = sets.bytes(marks);
         queue.write_buffer(&self.sets, 0, &bytes);
-        let look =
-            map.map(|(p, _)| ShadowLookup::new(&p.fit, p.map_size, p.softness, p.taps, p.distance));
+        let look = map.map(|(p, _)| ShadowLookup {
+            offset: p.offset(),
+            ..ShadowLookup::new(&p.fit, p.map_size, p.softness, p.taps, p.distance)
+        });
         queue.write_buffer(
             &self.params,
             0,

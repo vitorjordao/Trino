@@ -3443,6 +3443,17 @@ pub(crate) fn scene_shadows(
                  4 x its radius + 1 m, the map never.",
         );
     });
+    theme::prop(ui, "Normal bias", |ui| {
+        ui.add(theme::slider(
+            &mut s.normal_bias,
+            0.0..=trino_core::shadow::ShadowSettings::MAX_NORMAL_BIAS,
+        ))
+        .on_hover_text(
+            "Pulls casters in along their normals, in shadow map texels (map tier): \
+             thin posts cast narrower shadows. Past their radius they turn inside out. \
+             0 keeps them whole.",
+        );
+    });
     // What a shadowed surface blends toward; alpha is the strength.
     theme::prop(ui, "Color", |ui| theme::color_rgba(ui, &mut s.color));
     theme::prop(ui, "Map size", |ui| {

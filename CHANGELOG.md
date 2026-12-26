@@ -39,6 +39,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   (`..LinearPasses::default()`). A scene exported as Rust with a `linear_light` is written again with
   `cargo xtask scene export`. The picture doesn't change. `LocalFalloff::cone` is gone:
   `ConeFade::Falloff.at(t, falloff)`, `t` from the outer angle's cosine (0) to the inner one's (1).
+- **`ShadowSettings` has one more field, `normal_bias`, and `PrecompileRequest` one, `linear_blend`.** A
+  literal that names every field ends in `..ShadowSettings::DEFAULT` or `..PrecompileRequest::EVERYTHING`
+  now. A scene exported as Rust with `shadows` is written again with `cargo xtask scene export`. The picture
+  doesn't change.
 
 ### Changed
 

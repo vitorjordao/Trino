@@ -1248,6 +1248,10 @@ since #122.
     along the light and fades the shadow (WebGL2 reads the map through a second float
     binding); blobs fade over `fade_distance` when set. Solid Eleven opts in. Not in
     TSCN v5.
+  - **Casters pulled along their normals (2026-12-26, #308, ADR 0025 §13):**
+    `ShadowSettings::normal_bias` (texels of the sun's map, 0 by default): where the sun grazes a
+    caster its shadow is narrower than itself (`shadow::caster_pull`), and the receiver's own offset
+    is off. Also in scenes and the Inspector. Tests: `crates/platform-pc/tests/caster_bias.rs`.
 - **Accessibility (2026-10-19, ADR 0027, GitHub #60, `docs/ACCESSIBILITY.md`):** the
   player's settings and what honors them on every target.
   - **Core (`trino_core::access`, `no_std`):** `AccessSettings` (`cvd`, `text_scale`

@@ -201,12 +201,19 @@ impl Memory {
 }
 
 impl Memory {
+    /// Whether `bytes` of mesh still fit in the frame's budget, for a draw
+    /// that need not wait when they don't ([`Memory::admits`] for one that
+    /// does).
+    pub fn has_room(&self, bytes: u32, times: &PcFrameTimes) -> bool {
+        let full = |b| times.mesh_uploads > 0 && times.mesh_upload_bytes.saturating_add(bytes) > b;
+        !self.mesh_budget.is_some_and(full)
+    }
+
     /// Whether a mesh of `bytes` may go up for a draw of this frame; else the
     /// draw waits, and is counted. The first of a frame always may, whatever
     /// its size.
     pub fn admits(&self, bytes: u32, times: &mut PcFrameTimes) -> bool {
-        let full = |b| times.mesh_uploads > 0 && times.mesh_upload_bytes.saturating_add(bytes) > b;
-        if self.mesh_budget.is_some_and(full) {
+        if !self.has_room(bytes, times) {
             times.meshes_waiting += 1;
             return false;
         }

@@ -3,12 +3,15 @@
 //! with the batch's other translucent work, shows; on the CPU path, the very
 //! same frame as before, where one does. GPU-gated like the goldens.
 
+use trino_asset_pipeline::rig::{Binding, chain};
 use trino_core::lit::{LinearBlend, LinearLight};
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT, Fog, PcGpuReject};
 use trino_core::{
-    BillboardParams, Blend, Color, DynVertex, DynamicMesh, LocalLight, Mat34, ModelParams,
-    Renderer, SpriteId, Transform3, Vec2, Vec3, smooth_normals,
+    AnimRef, BillboardParams, Blend, ClipId, Color, DynVertex, DynamicMesh, Liquid, LiquidWave,
+    LocalLight, Mat34, ModelParams, POSE_JOINTS, RenderTarget, Renderer, SpriteId, Transform3,
+    Vec2, Vec3, smooth_normals,
 };
+use trino_platform_pc::renderer::MemoryPolicy;
 use trino_platform_pc::{PcRenderer, SimProfile, tnl_oracle};
 
 /// Lines on clear glass: clear, half and whole texels.
@@ -266,6 +269,11 @@ fn screens_that_stand_apart_go_to_the_gpu() {
                 .max();
             eprintln!("{look:?}, backwards {backwards}: {d}, worst {worst:?}");
             d.assert_within("screens");
+            // A moved draw is the same frame: no channel more than 1/255 off.
+            assert!(
+                worst <= Some(1),
+                "{look:?}, backwards {backwards}: {worst:?}"
+            );
             assert_eq!(d.gpu_draws, 9, "{look:?}: with the wall");
             r.set_hw_tnl(true);
             frame(&mut r, look, &scene);
@@ -414,6 +422,296 @@ fn a_big_flat_model_goes_to_the_gpu() {
         );
     });
     assert_eq!(stayed(&r), 1);
+}
+
+/// With a budget for new meshes, a draw that has both paths doesn't wait
+/// for its copy's mesh: the CPU's job needs none, so it is drawn at once.
+#[test]
+fn a_full_upload_budget_leaves_the_draw_to_the_cpu() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    let (wall, pane) = (trino_core::ModelId(9), trino_core::ModelId(10));
+    let upload = |r: &mut PcRenderer, id| {
+        let (v, i) = screen(2);
+        let mesh = DynamicMesh {
+            uvs: true,
+            ..DynamicMesh::new(&v, &i)
+        };
+        r.upload_mesh(id, tmdl(&mesh));
+    };
+    r.set_memory_policy(MemoryPolicy::SAVE);
+    upload(&mut r, wall);
+    upload(&mut r, pane);
+    r.set_mesh_upload_budget(Some(0));
+    let scene = |r: &mut PcRenderer| {
+        let plain = ModelParams::tinted(Color::rgb(200, 180, 60));
+        let m = at(-1.5, 0.0, 1.0, 0.0, 1.0);
+        r.draw_model_matrix(wall, &m, trino_core::Material::VertexLit, &plain);
+        let m = at(0.8, 0.0, 0.0, 0.0, 1.0);
+        r.draw_model_matrix(pane, &m, trino_core::Material::VertexLit, &lines());
+    };
+    // The wall takes the frame's one upload: the pane is drawn all the same.
+    frame(&mut r, Look::default(), &scene);
+    let first = r.read_offscreen();
+    let t = r.frame_times();
+    assert_eq!((t.mesh_uploads, t.meshes_waiting), (1, 0));
+    assert_eq!(stayed(&r), 1);
+    // With room, the pane goes to the GPU, and the picture is the same.
+    frame(&mut r, Look::default(), &scene);
+    assert_eq!(r.frame_times().mesh_uploads, 1);
+    assert_eq!(stayed(&r), 0);
+    let second = r.read_offscreen();
+    let worst = first.iter().zip(&second).map(|(a, b)| a.abs_diff(*b)).max();
+    assert!(worst <= Some(1), "{worst:?}");
+}
+
+/// A skinned or swelling copy may show outside its sphere, so it is taken to
+/// be anywhere on the picture: a screen at its depth stays on the CPU path,
+/// however far aside the sphere is.
+#[test]
+fn a_copy_that_leaves_its_sphere_is_anywhere_on_the_picture() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    let id = trino_core::ModelId(9);
+    r.upload_mesh(id, chain(4, 20, 12, 2.0, Binding::Two, 2).encode().unwrap());
+    let mut joints = [Mat34::IDENTITY; POSE_JOINTS];
+    let sway = AnimRef::new(ClipId::from_name("sway"), 0.0);
+    let n = r.pose_joints(id, &sway, &mut joints);
+    assert!(n > 0);
+    let red = Color::rgba(250, 40, 40, 128);
+    // The skin stands before the screen; the box the game gives for it says
+    // it is well to the right.
+    let skin = |r: &mut PcRenderer| {
+        let aside = (Vec3::new(2.8, 0.8, -0.2), Vec3::new(3.2, 1.2, 0.2));
+        let p = ModelParams {
+            anim: r.push_joint_pose(id, &joints[..n], Some(aside)),
+            ..ModelParams::tinted(red)
+        };
+        assert!(p.anim.is_some());
+        let m = at(0.0, -1.0, 0.0, 0.0, 1.0);
+        r.draw_model_matrix(id, &m, trino_core::Material::VertexLit, &p);
+    };
+    // A sheet to the right of the screen, at rest or riding waves.
+    let sheet = |r: &mut PcRenderer, waves: [LiquidWave; 2]| {
+        let layers = r.liquid(&Liquid {
+            mask: PUFF,
+            waves,
+            ..Liquid::DEFAULT
+        });
+        let p = ModelParams {
+            layers,
+            ..ModelParams::tinted(red)
+        };
+        draw(r, &screen(1), &at(3.0, 0.0, 0.0, 0.0, 0.8), &p);
+    };
+    type Scene<'a> = &'a dyn Fn(&mut PcRenderer);
+    let cases: [(&str, u32, Scene); 3] = [
+        ("a skin", 1, &skin),
+        ("a swell", 1, &|r| {
+            sheet(r, LiquidWave::deep_water(0.12, 0.6))
+        }),
+        ("a sheet at rest", 0, &|r| sheet(r, Liquid::DEFAULT.waves)),
+    ];
+    for (name, stay, other) in cases {
+        let scene = |r: &mut PcRenderer| {
+            draw(r, &screen(5), &at(0.0, 0.0, 0.0, 0.0, 1.0), &lines());
+            other(r);
+        };
+        let d = tnl_oracle::compare(&mut r, |r| {
+            frame(r, Look::default(), &scene);
+            r.read_offscreen()
+        })
+        .unwrap();
+        eprintln!("{name}: {d}");
+        r.set_hw_tnl(true);
+        frame(&mut r, Look::default(), &scene);
+        assert_eq!(stayed(&r), stay, "{name}");
+        d.assert_within(name);
+    }
+}
+
+/// The worst channel between the two paths' frames of `scene`, after
+/// checking that nothing of it stayed on the CPU path.
+fn moved_worst(r: &mut PcRenderer, name: &str, look: Look, scene: &dyn Fn(&mut PcRenderer)) -> u8 {
+    let d = tnl_oracle::compare(r, |r| {
+        frame(r, look, scene);
+        r.read_offscreen()
+    })
+    .unwrap();
+    let worst = (d.gpu.iter().zip(&d.cpu))
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap();
+    eprintln!("{name}, {look:?}: {d}, worst {worst}");
+    r.set_hw_tnl(true);
+    frame(r, look, scene);
+    assert_eq!(stayed(r), 0, "{name}, {look:?}");
+    worst
+}
+
+/// The same frame where a moved draw multiplies, is a baked mesh of many
+/// triangles, or is cut by the picture's edges or the near plane.
+#[test]
+fn other_moved_draws_are_the_same_frame() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    let id = trino_core::ModelId(9);
+    let (mut v, i) = screen(12);
+    smooth_normals(&mut v, &i);
+    let mesh = DynamicMesh {
+        uvs: true,
+        ..DynamicMesh::new(&v, &i)
+    };
+    r.upload_mesh(id, tmdl(&mesh));
+    type Scene<'a> = &'a dyn Fn(&mut PcRenderer);
+    let cases: [(&str, Scene); 4] = [
+        ("multiply", &|r| {
+            let p = ModelParams {
+                blend: Blend::Multiply,
+                ..lines()
+            };
+            draw(r, &screen(1), &at(-2.2, 0.0, 0.0, 30.0, 1.0), &p);
+            draw(r, &screen(5), &at(0.3, 0.0, 1.5, -40.0, 1.2), &p);
+            draw(r, &screen(1), &at(2.8, 0.0, 0.0, 0.0, 0.8), &p);
+        }),
+        ("a baked mesh of 288 triangles", &|r| {
+            for (x, z, turn) in [(-1.8, 0.0, 35.0), (1.8, 1.0, -50.0)] {
+                let m = at(x, 0.0, z, turn, 1.4);
+                r.draw_model_matrix(id, &m, trino_core::Material::VertexLit, &lines());
+            }
+        }),
+        ("cut by the picture's edges", &|r| {
+            let dynamic = screen(5);
+            for (x, y) in [(-6.6, 0.0), (6.6, 0.0)] {
+                draw(r, &dynamic, &at(x, y, 0.0, 25.0, 1.5), &lines());
+            }
+            for (x, y) in [(0.0, 3.9), (0.0, -3.4)] {
+                let m = at(x, y, 0.0, 25.0, 1.5);
+                r.draw_model_matrix(id, &m, trino_core::Material::VertexLit, &lines());
+            }
+        }),
+        ("cut by the near plane", &|r| {
+            let m = at(0.6, 0.0, -7.0, 75.0, 2.0);
+            r.draw_model_matrix(id, &m, trino_core::Material::VertexLit, &lines());
+        }),
+    ];
+    let looks = [
+        Look::default(),
+        Look {
+            fog: true,
+            msaa: true,
+            ..Look::default()
+        },
+        Look {
+            linear: true,
+            blend: true,
+            lamp: true,
+            ..Look::default()
+        },
+    ];
+    for (name, scene) in cases {
+        for look in looks {
+            frame(&mut r, look, &|_| {});
+            let wall = r.read_offscreen();
+            let worst = moved_worst(&mut r, name, look, scene);
+            assert!(wall != r.read_offscreen(), "{name}: in view");
+            assert!(worst <= 1, "{name}, {look:?}: {worst}");
+        }
+    }
+}
+
+/// The same in a render target, whose batch is settled on its own, with
+/// another of the screen's after it.
+#[test]
+fn a_moved_draw_in_a_target_is_the_same_picture() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    let target = RenderTarget::new("see-through/target", 320, 180);
+    let scene = |r: &mut PcRenderer| {
+        draw(r, &screen(1), &at(-1.5, 0.0, 0.0, 30.0, 1.0), &lines());
+        draw(r, &screen(5), &at(1.5, 0.0, 1.0, -30.0, 1.0), &lines());
+    };
+    let shot = |r: &mut PcRenderer| {
+        r.begin_frame(Color::rgb(40, 60, 90));
+        assert!(r.begin_target(&target, Color::rgb(90, 50, 40)));
+        r.set_camera(&Camera3 {
+            eye: Vec3::new(0.0, 0.5, -6.0),
+            target: Vec3::ZERO,
+            ..Camera3::DEFAULT
+        });
+        r.set_light(&DEFAULT_LIGHT);
+        scene(r);
+        r.end_target();
+        r.set_camera(&Camera3 {
+            eye: Vec3::new(1.0, 0.5, -8.0),
+            target: Vec3::ZERO,
+            ..Camera3::DEFAULT
+        });
+        scene(r);
+        r.end_frame();
+        let mut both = r.read_target(&target).unwrap();
+        both.extend(r.read_offscreen());
+        both
+    };
+    r.set_hw_tnl(true);
+    let gpu = shot(&mut r);
+    assert_eq!(stayed(&r), 0);
+    assert_eq!(r.stats().tnl.pc_gpu_draws, 4);
+    r.set_hw_tnl(false);
+    let cpu = shot(&mut r);
+    let worst = gpu.iter().zip(&cpu).map(|(a, b)| a.abs_diff(*b)).max();
+    eprintln!("target and screen: worst {worst:?}");
+    assert!(worst <= Some(1), "{worst:?}");
+}
+
+/// A sheet much bigger than the CPU path's split: it divides a triangle that
+/// spans more than 3 units of depth, but the pieces take the colors between
+/// the fogged corners, as the GPU path does over the whole.
+#[test]
+fn a_big_sheet_in_fog() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    let fog = Look {
+        fog: true,
+        ..Look::default()
+    };
+    // Standing, 12 m a side, seen aslant; then lying as a floor.
+    let lying = Transform3 {
+        position: Vec3::new(0.0, -1.5, 3.0),
+        rotation: Vec3::new(std::f32::consts::FRAC_PI_2, 0.0, 0.0),
+        scale: Vec3::new(6.0, 6.0, 6.0),
+    }
+    .matrix();
+    let places = [("aslant", at(0.0, 0.0, 2.0, 70.0, 6.0)), ("lying", lying)];
+    for (near, far) in [(5.0, 16.0), (8.0, 11.0), (2.0, 6.0)] {
+        for n in [1u16, 4] {
+            for (what, m) in &places {
+                let scene = |r: &mut PcRenderer| {
+                    let mut light = DEFAULT_LIGHT;
+                    light.fog = Fog {
+                        color: Color::rgb(140, 160, 190),
+                        near,
+                        far,
+                    };
+                    r.set_light(&light);
+                    draw(r, &screen(n), m, &lines());
+                };
+                let name = format!("{what}, {n} quads a side, fog {near} to {far}");
+                let worst = moved_worst(&mut r, &name, fog, &scene);
+                assert!(worst <= 1, "{name}: {worst}");
+            }
+        }
+    }
 }
 
 /// What the two paths cost a frame of 24 panes at rest (release, `--ignored

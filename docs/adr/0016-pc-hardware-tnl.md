@@ -156,7 +156,7 @@ evidence; this ADR records the first one and the shape the rest must keep.
   `TextureAlpha` (a texture with transparent texels needs the CPU path's
   triangle order to blend; found at upload, exactly for RGBA and BC1/BC3 and
   conservatively for BC7; since §12 only textures that really blend, masks are
-  cut on the GPU) and `Disabled` (`set_hw_tnl(false)`).
+  cut on the GPU; since §15 only the draws where that order shows) and `Disabled` (`set_hw_tnl(false)`).
 - **Instancing is automatic:** at each batch flush the GPU draws are sorted by
   (sidedness, texture, mesh, context, joints) and runs sharing all of them
   become one instanced call. `draw_model_instances` fills the instances
@@ -256,7 +256,8 @@ Adapter: AMD Radeon(TM) Graphics (Vulkan), 4x MSAA, 240 measured frames per row 
   instancing has no visible effect to opt out of.
 - Textures that really blend stay on the CPU path (per-pixel lit draws and
   masked textures moved in §12, translucent draws and water in §13): a
-  foliage card's blending needs the per-triangle order.
+  foliage card's blending needs the per-triangle order. (Where no order shows,
+  they moved: §15.)
 - An additive blend mode in `ModelParams` (light shafts, smoke) was left
   out then: ADR 0043 §2 added the mode, §14 its GPU path.
 
@@ -419,16 +420,21 @@ So the question is asked of each draw (`renderer/see_through.rs`), in two parts:
   (each one's farthest corner; the nearest point of the mesh where the T&L would cut it), and compared
   with every other translucent draw, billboard and copy: spans of the painter's order that don't meet,
   or rectangles on the picture that don't, and the order is the same on either path. Two additive draws
-  never mind each other.
+  never mind each other. A skinned or swelling copy may show outside its mesh's sphere, so it is
+  taken to be anywhere on the picture, at its own place in the order.
 
 The second part is known only when the batch is whole. The draw is recorded on both paths, and the
 flush drops one (`PcRenderer::settle_both`): the CPU job, or the copy. What stays is counted under
 `TextureAlpha` as before, and is the very frame it was; past 65 536 pairs of draws in a batch the rest
-stays too.
+stays too. So does a draw whose copy's mesh has no room in the frame's upload budget
+(`set_mesh_upload_budget`): the CPU job needs no upload, so the draw doesn't wait.
 
 - **The picture:** where a draw moves, the order is the same and the arithmetic is the GPU path's
   (§6's tolerance): over eight screens in five looks (fog with MSAA, a lamp,
   linear light, linear blending) no channel is off by more than 1/255, and most frames are equal byte for byte.
+  The same bound holds for multiplying draws, a baked mesh of 288 triangles, a render target, draws
+  cut by the picture's edges and by the near plane, and sheets 12 m a side in fog: the CPU path
+  divides their triangles by depth, but the pieces take the colors between the fogged corners.
 - **What still stays:** meshes that cross themselves (foliage of crossed cards, a double-sided bottle),
   draws through each other or at one depth over one another (a sheet of lines laid in the plane of
   another sheet), and big dynamic meshes.

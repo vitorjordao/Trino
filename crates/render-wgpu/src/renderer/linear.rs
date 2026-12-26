@@ -717,6 +717,7 @@ impl LinearGpu {
         map: Option<(&shadow_map::MapUniform, shadow_map::Casters<'_>)>,
         debug: Option<Color>,
         lamps: Option<LampFrame<'_>>,
+        zone: super::gpu_zones::Mark<'_>,
     ) -> (u32, u32) {
         let mut rebind = false;
         if sets.blocks() > self.blocks {
@@ -737,6 +738,7 @@ impl LinearGpu {
         );
         let mut uploaded = bytes.len() as u32 + SUN_MAP_BYTES as u32;
         if let Some((p, casters)) = map {
+            zone(encoder, "sun map");
             let (n, fresh) =
                 self.light
                     .encode(device, queue, encoder, casters, &p.fit.matrix, p.map_size);
@@ -748,6 +750,7 @@ impl LinearGpu {
         }
         let mut faces = 0;
         if let Some(l) = lamps {
+            zone(encoder, "lamp maps");
             queue.write_buffer(
                 &self.lamp_params,
                 0,

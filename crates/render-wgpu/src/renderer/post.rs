@@ -607,6 +607,7 @@ impl PostPass {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         frame: &PostFrame<'_>,
+        zone: super::gpu_zones::Mark<'_>,
     ) -> PostWork {
         let s = frame.settings;
         let scene = frame.scene;
@@ -677,6 +678,7 @@ impl PostPass {
             put(0, &comp);
             queue.write_buffer(&self.params, 0, &slots);
             work.upload = slots.len() as u32;
+            zone(encoder, "bloom");
             let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
             let g = self.blur_group(device, &scene.color_view, 1);
             Self::draw(
@@ -723,6 +725,7 @@ impl PostPass {
         // The speed blur's gather: the scene's drawn corner into half the
         // picture.
         if let Some(b) = frame.speed {
+            zone(encoder, "speed blur");
             self.ensure_speed(device, out);
             let words = [
                 f(1.0 / ew),
@@ -758,6 +761,7 @@ impl PostPass {
                 );
             }
         }
+        zone(encoder, "composite");
         let bloom_view = if bloom.is_some() {
             &self.chain[0].view
         } else {

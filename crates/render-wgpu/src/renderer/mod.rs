@@ -7426,6 +7426,9 @@ impl PcRenderer {
                 cut: &self.map_tris.cut,
                 runs: &runs,
             };
+            // (Nothing is encoded yet: the first map's zone is the frame's
+            // first.)
+            let mut maps = 0;
             let (uploaded, faces) = gpu.encode(
                 &self.device,
                 &self.queue,
@@ -7434,7 +7437,18 @@ impl PcRenderer {
                 linear_map.as_ref().map(|m| (m, casters)),
                 debug,
                 lamps,
+                &mut |e, label| {
+                    match &mut zones {
+                        Some(z) if maps == 0 => z.rename(label),
+                        Some(z) => z.mark(e, label),
+                        None => {}
+                    }
+                    maps += 1;
+                },
             );
+            if let (Some(z), true) = (&mut zones, maps > 0) {
+                z.mark(&mut encoder, "scene");
+            }
             self.times.upload_bytes += uploaded;
             self.times.lamp_faces += faces;
             self.times.shadow_maps += linear_map.is_some() as u32;
@@ -7531,9 +7545,6 @@ impl PcRenderer {
         );
         self.times.draw_calls += draws;
         self.times.pipeline_switches += switches;
-        if let (Some(z), Some(_), Some(_)) = (&mut zones, map, split) {
-            z.mark(&mut encoder, "shadow map");
-        }
         if let (Some(mut params), Some(_)) = (map, split) {
             // A scene of linear light: read here, written there.
             let turned = match &mut self.scene {
@@ -7606,13 +7617,15 @@ impl PcRenderer {
                 color,
                 under,
                 &params,
+                &mut |e, label| {
+                    if let Some(z) = &mut zones {
+                        z.mark(e, label);
+                    }
+                },
             );
             self.times.shadow_maps += 1;
         }
         if let (Some((settings, mask)), Some(_)) = (ao, split) {
-            if let Some(z) = &mut zones {
-                z.mark(&mut encoder, "ao");
-            }
             let (w, h) = if scene_pass {
                 self.scene_size()
             } else {
@@ -7672,6 +7685,11 @@ impl PcRenderer {
                 color,
                 linear_scene,
                 &params,
+                &mut |e, label| {
+                    if let Some(z) = &mut zones {
+                        z.mark(e, label);
+                    }
+                },
             );
             self.times.ao_passes += 1;
         }
@@ -7717,9 +7735,6 @@ impl PcRenderer {
             self.times.sun_shafts += work.shafts as u32;
         }
         if let (true, Some((settings, bloom_only))) = (scene_pass, post_frame) {
-            if let Some(z) = &mut zones {
-                z.mark(&mut encoder, "post");
-            }
             // The post stack: bloom, then the composite onto the picture
             // (it upscales a scaled scene too).
             let bloom_cap = self.bloom_cap();
@@ -7747,6 +7762,11 @@ impl PcRenderer {
                         sharpen: self.quality.sharpen,
                         seed: self.post_seed,
                         speed,
+                    },
+                    &mut |e, label| {
+                        if let Some(z) = &mut zones {
+                            z.mark(e, label);
+                        }
                     },
                 );
                 self.post_seed = self.post_seed.wrapping_add(1);

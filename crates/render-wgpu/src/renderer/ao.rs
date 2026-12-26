@@ -410,6 +410,7 @@ impl AoPass {
         color: &wgpu::TextureView,
         linear: bool,
         params: &AoUniform,
+        zone: super::gpu_zones::Mark<'_>,
     ) -> u32 {
         let ao_size = params.ao_size();
         self.targets(device, ao_size, depth);
@@ -443,9 +444,12 @@ impl AoPass {
             pass.draw(0..3, 0..1);
         };
         let clear = (wgpu::LoadOp::Clear(wgpu::Color::WHITE), ao_size);
+        zone(encoder, "ao raw");
         run(encoder, &self.ao, &t.from_tmp, &t.raw, clear);
+        zone(encoder, "ao blur");
         run(encoder, &self.blur_h, &t.from_raw, &t.tmp, clear);
         run(encoder, &self.blur_v, &t.from_tmp, &t.raw, clear);
+        zone(encoder, "ao apply");
         let composite = if linear {
             let pipes = self.linear.get_or_insert_with(|| {
                 let source = linear_wgsl(self.kind.0, self.kind.1);

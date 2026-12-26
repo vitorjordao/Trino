@@ -1,6 +1,5 @@
 //! GPU zones for the timeline trace (issue #62): a timestamp at each pass
-//! boundary of the main screen's frame (shadow map, scene, AO, upscale, 2D,
-//! the N64 VI pass, the color-vision view), read back a frame or two later
+//! boundary of the main screen's frame ([`ZONES`]), read back a frame or two later
 //! and recorded on the trace's `gpu` track ([`trino_core::trace::record_zone`]).
 //! Only while a trace records (`trace::is_on`), only where the adapter has
 //! `TIMESTAMP_QUERY` (not WebGL2): otherwise nothing is created. A mark is an
@@ -16,7 +15,32 @@ const FREE: u8 = 0;
 const MAPPING: u8 = 1;
 const MAPPED: u8 = 2;
 /// Timestamps per frame: one per pass boundary plus the end.
-pub(super) const MAX_MARKS: u32 = 16;
+pub(super) const MAX_MARKS: u32 = 24;
+
+/// Every zone, in the order of a frame. The sun's and the lamps' maps come
+/// before the scene under the linear tier; the base tier's sun map after it.
+pub(super) const ZONES: [&str; 17] = [
+    "sun map",
+    "lamp maps",
+    "scene",
+    "shadow apply",
+    "ao raw",
+    "ao blur",
+    "ao apply",
+    "sun shafts",
+    "atmosphere",
+    "bloom",
+    "speed blur",
+    "composite",
+    "upscale",
+    "2d",
+    "vi",
+    "cvd filter",
+    "cvd view",
+];
+
+/// Called where a pass says its next part starts.
+pub(super) type Mark<'a> = &'a mut dyn FnMut(&mut wgpu::CommandEncoder, &'static str);
 
 struct Slot {
     buf: wgpu::Buffer,
@@ -105,9 +129,16 @@ impl GpuZones {
         if self.current.is_none() || self.labels.len() as u32 >= MAX_MARKS - 1 {
             return;
         }
-        // Two marks in a row: the first zone was empty, rename it.
+        debug_assert!(ZONES.contains(&label), "{label}");
         self.write(encoder, self.labels.len() as u32);
         self.labels.push(label);
+    }
+
+    /// Nothing was encoded since the last mark: its zone is `label`.
+    pub fn rename(&mut self, label: &'static str) {
+        if let Some(last) = self.labels.last_mut() {
+            *last = label;
+        }
     }
 
     /// The frame's work is encoded: the last timestamp, then copy them out.

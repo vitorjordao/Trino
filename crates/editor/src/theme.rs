@@ -47,6 +47,8 @@ pub mod c {
     pub const MESH_COLLIDER: Color32 = Color32::from_rgb(70, 200, 150);
     /// Character bodies and the controller's debug overlay.
     pub const CHARACTER: Color32 = Color32::from_rgb(255, 120, 220);
+    /// Lights: their marker, reach and cone.
+    pub const LIGHT: Color32 = Color32::from_rgb(255, 226, 130);
     /// Interior cells (rooms) and portals (doorways) — see `trino_core::vis`.
     pub const CELL: Color32 = Color32::from_rgb(120, 170, 255);
     /// Physics of an unloaded cell (issue #115).

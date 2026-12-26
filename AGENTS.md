@@ -1014,6 +1014,26 @@ since #122.
     in the shaders, `caster_cuts` (both maps') and `CasterTris` in `shadow_map.rs`.
   - Tests: `crates/platform-pc/tests/draw_modes.rs`, the self-test's `draw modes` step (the browsers
     too).
+- **Lights in scenes (2026-12-26, ADR 0088, issue #176):** `light: Some((kind: Spot(inner: 20.0,
+  outer: 30.0), color: .., radius: 8.0, shadow: Some(())))` on an entity; scene v10, prefab v8, **TSCN
+  v16 only for a scene with one**.
+  - `SceneNode::light` / `Entity::light` (`u16`, in padding) is 1 + an index in `SceneLights`: the
+    exported `LIGHTS`, or `BakedScene::lights()`.
+  - `LightPicker` (`core/src/scene_light.rs`) chooses a frame's `Caps::max_local_lights`: each frame
+    `pick(&LightView::new(&camera, screen), r.caps(), dt, store.light_sources(LIGHTS, cells))`, then
+    `apply(r)`. A lamp keeps its place by a margin, handovers fade, a despawned one is dark at once,
+    marked ones get the shadow maps. Presentation: never in a hashed state.
+  - A lamp out of the picture (or in an unseen cell) ranks after every one in it. The limit may change
+    from frame to frame (a flash of the game's own takes a place): only the weakest fade. `apply`
+    replaces the game's own lights; the module docs show both lists as one. A cut of the camera is
+    `clear()`.
+  - Walkers: the scene player, `scene shot`, both editor views, the showcase (not on the consoles: a
+    ROM links the picker only when its game calls it).
+  - `FrameBudget::lights` (`scene budget`, the editor's HUD). Editor: GameObject › Light, Inspector ›
+    Light, the reach and cone of the selected one.
+  - Tests: `crates/{core,scene}/tests/scene_lights.rs`, `xtask/tests/scene_lights.rs`
+    (`scenes/lanterns.scene.ron`, twenty lamps), the browsers' `scene_lights` golden, the `scene
+    lights` self-test step (14 KB: in the N64's ROM only with `TRINO_N64_SCENE_LIGHTS=1`).
 - **Textures written at run time (2026-12-25, ADR 0086, issue #222 item 1):** PC native and Web
   (`Caps::{max_runtime_textures, max_runtime_texels}`); the consoles and their profiles refuse.
   - `r.write_texture(SpriteId::from_path("runtime/canvas"), &TextureImage { width, height, rgba },
@@ -2238,6 +2258,11 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **Exported or baked lights are data until the game hands them over** (ADR 0088): `draw_nodes` and
+  `EntityStore::draw` don't. A level lit in the editor and dark in the game lacks `LightPicker::pick`
+  and `apply` between `set_camera` and the draws.
+- **A sphere behind a cone's apex is nearest to the apex, not to the cone's side** (`LightView::sees`):
+  measured from the side alone, a lamp behind the camera counted as in the picture and took a place.
 - **A compressed answer's `Content-Length` is no total for `fetch`** (ADR 0071): it counts the
   compressed bytes, the page reads the decoded ones. `Progress::new` drops it; a page divides by
   the sizes the build wrote (`{{WASM_BYTES}}`, `{{PACK_BYTES}}`).

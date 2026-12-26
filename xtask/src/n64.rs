@@ -602,13 +602,18 @@ fn write_wav_mono(out: &Path, rate: u32, pcm: &[i16]) -> Result<(), String> {
 /// `TRINO_N64_ENTITY_LAYOUT=1`: the engine's ROM links castle64's `entity
 /// layout` step (report only; ~26 KB of code the base console's self-test
 /// heap can't spare, so measure it with the Expansion Pak).
-fn entity_layout_feature(p: &Project) -> Vec<String> {
-    let on = std::env::var("TRINO_N64_ENTITY_LAYOUT").is_ok_and(|v| v != "0" && !v.is_empty());
-    if on && p.is_engine {
-        vec!["--features".into(), "trino-app-n64/entity-layout".into()]
-    } else {
-        Vec::new()
-    }
+/// `TRINO_N64_SCENE_LIGHTS=1`: its `scene lights` step (14 KB, the same).
+fn optional_steps(p: &Project) -> Vec<String> {
+    let steps = [
+        ("TRINO_N64_ENTITY_LAYOUT", "trino-app-n64/entity-layout"),
+        ("TRINO_N64_SCENE_LIGHTS", "trino-app-n64/scene-lights"),
+    ];
+    let on = |name: &str| std::env::var(name).is_ok_and(|v| v != "0" && !v.is_empty());
+    steps
+        .into_iter()
+        .filter(|(name, _)| p.is_engine && on(name))
+        .flat_map(|(_, feature)| ["--features".into(), feature.into()])
+        .collect()
 }
 
 fn cargo_build(p: &Project) -> Result<(), String> {
@@ -626,7 +631,7 @@ fn cargo_build(p: &Project) -> Result<(), String> {
         .arg(&target)
         .args(["-p", &p.n64_package])
         .args(p.trace_features())
-        .args(entity_layout_feature(p))
+        .args(optional_steps(p))
         .current_dir(&p.root)
         .env_remove("CARGO")
         .env_remove("RUSTC")

@@ -22,3 +22,5 @@ showcase = { workspace = true }
 # self-test heap can't spare it). `TRINO_N64_ENTITY_LAYOUT=1 cargo xtask test
 # n64` turns it on; measure on the Expansion Pak.
 entity-layout = ["castle64/entity-layout"]
+# castle64's `scene lights` step (14 KB): `TRINO_N64_SCENE_LIGHTS=1`, the same.
+scene-lights = ["castle64/scene-lights"]

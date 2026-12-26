@@ -214,6 +214,9 @@ pub struct Stats {
     /// The tier the last frame's shadows drew at (`frame.shadows` counts
     /// them).
     pub shadow_tier: trino_core::ShadowTier,
+    /// The lights in the frame (issue #176), for the tests.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub lamps: usize,
     /// Where the renderer's CPU time went (the Profiler's live row).
     pub times: trino_platform_pc::renderer::PcFrameTimes,
 }
@@ -398,6 +401,7 @@ impl Viewport {
                 ao: false,
                 post: false,
                 shadow_tier: trino_core::ShadowTier::None,
+                lamps: 0,
                 times: Default::default(),
             },
             hover: None,
@@ -719,7 +723,30 @@ impl Viewport {
             }
             ViewKind::Scene => u64::MAX,
         };
+        let (w, h) = self.renderer.internal_size();
         let r = &mut self.renderer;
+        // The scene's lights (issue #176): the ones the previewed target
+        // picks from this camera, the same picture whatever was drawn before.
+        let lit = {
+            let camera = match self.kind {
+                ViewKind::Scene => trino_core::Camera3 {
+                    eye: lod_eye,
+                    target: self.cam.target,
+                    fov_y: self.cam.fov,
+                    ..trino_core::Camera3::DEFAULT
+                },
+                ViewKind::Game => camera,
+            };
+            let view =
+                trino_core::LightView::new(&camera, trino_core::Vec2::new(w as f32, h as f32));
+            let mut lamps = trino_core::LightPicker::new();
+            let sources = input.resolved.light_sources(visible);
+            lamps.pick(&view, r.caps(), f32::INFINITY, sources);
+            let (lights, shadows) = rc.lamps(&lamps);
+            r.set_local_lights(&lights);
+            r.set_light_shadows(&shadows);
+            lights.len()
+        };
         let mut lod = crate::budget::LodCounts::default();
         // The previewed quality preset's LOD bias (#55; 1 on the consoles).
         let bias = trino_core::Renderer::lod_bias(&*r);
@@ -846,6 +873,7 @@ impl Viewport {
             ao: r.frame_times().ao_passes > 0,
             post: r.frame_times().post_passes > 0,
             shadow_tier: r.shadow_tier(),
+            lamps: lit,
             times: r.frame_times(),
         };
     }
@@ -962,6 +990,7 @@ impl Viewport {
                 ao: self.renderer.frame_times().ao_passes > 0,
                 post: self.renderer.frame_times().post_passes > 0,
                 shadow_tier: self.renderer.shadow_tier(),
+                lamps: 0,
                 times: self.renderer.frame_times(),
             };
             if dynres_live {
@@ -1263,6 +1292,9 @@ impl Viewport {
         if self.kind == ViewKind::Scene && self.show_colliders {
             colliders(&painter, &proj, input);
             vis_volumes(&painter, &proj, input);
+        }
+        if self.kind == ViewKind::Scene && !playing {
+            lights(&painter, &proj, input);
         }
         if self.kind == ViewKind::Game
             && let Some(session) = &self.play
@@ -3230,6 +3262,61 @@ fn vis_volumes(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
     }
 }
 
+/// The reach of a light in the world, as line segments: three great circles
+/// for a point light; for a spot its cone, cut where the light ends, and the
+/// ring where it stops being at full strength.
+pub fn light_lines(light: &trino_core::LocalLight) -> Vec<[Vec3; 2]> {
+    let mut out = Vec::new();
+    let mut circle = |at: Vec3, u: Vec3, v: Vec3, r: f32| {
+        let n = 48;
+        let p = |i: i32| {
+            let (s, c) = (i as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
+            at + u * (c * r) + v * (s * r)
+        };
+        out.extend((0..n).map(|i| [p(i), p(i + 1)]));
+    };
+    let (x, y, z) = (
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+        Vec3::new(0.0, 0.0, 1.0),
+    );
+    let (at, r) = (light.pos, light.radius);
+    match light.kind {
+        trino_core::LightKind::Point => {
+            circle(at, x, y, r);
+            circle(at, y, z, r);
+            circle(at, z, x, r);
+        }
+        trino_core::LightKind::Spot { dir, inner, outer } => {
+            let side = if dir.y.abs() < 0.9 { y } else { x };
+            let u = side.cross(dir).normalized();
+            let v = dir.cross(u);
+            for half in [outer, inner] {
+                circle(at + dir * (r * half.cos()), u, v, r * half.sin());
+            }
+            let (s, c) = outer.sin_cos();
+            for e in [u, v, u * -1.0, v * -1.0] {
+                out.push([at, at + dir * (r * c) + e * (r * s)]);
+            }
+        }
+    }
+    out
+}
+
+/// The selected entities' lights: their reach and cone.
+fn lights(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
+    for item in &input.resolved.items {
+        let picked = |p: &[usize]| item.owner.starts_with(p);
+        let Some(l) = item.light else { continue };
+        if input.selected.is_some_and(picked) || input.extra.iter().any(|p| picked(p)) {
+            let stroke = Stroke::new(1.2, c::LIGHT.gamma_multiply(0.8));
+            for [a, b] in light_lines(&l.at(&item.matrix)) {
+                line(painter, proj, a, b, stroke);
+            }
+        }
+    }
+}
+
 /// True empties (no model, sprite, prefab or children) get a pin marker.
 fn is_marker(input: &ViewInput, item: &trino_scene::DrawItem) -> bool {
     item.model.is_none()
@@ -3256,7 +3343,11 @@ fn markers(painter: &egui::Painter, proj: &Proj, input: &ViewInput, hover: Optio
         painter.text(
             p,
             egui::Align2::CENTER_CENTER,
-            icon::MAP_PIN,
+            if item.light.is_some() {
+                icon::LIGHTBULB
+            } else {
+                icon::MAP_PIN
+            },
             egui::FontId::proportional(11.0),
             col,
         );

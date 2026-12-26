@@ -37,6 +37,7 @@ pub mod budget;
 pub mod codegen;
 pub mod curve;
 pub mod i18n;
+pub mod lamp;
 pub mod library;
 pub mod liquid;
 pub mod material;
@@ -49,6 +50,7 @@ pub mod services;
 pub mod steam;
 pub mod ui;
 
+pub use lamp::{LampShadowDef, LightComponent, LightKindDef};
 pub use library::{Library, ModelBounds};
 pub use liquid::{LiquidDef, LiquidPlaneDef, LiquidReadDef, LiquidWaveDef};
 pub use material::{BlendDef, DetailDef, FilterDef, MaterialDef, ShadingDef, WaterDef, WrapDef};
@@ -60,7 +62,7 @@ pub use resolve::{DrawItem, LodDraw, LodItem, Resolved, resolve, resolve_for};
 use serde::{Deserialize, Serialize};
 use trino_core::SpriteId;
 
-/// v9: typed game data on entities (`props`, issue #174, ADR 0053): a
+/// v10: a `light` on an entity (issue #176, ADR 0088). v9: typed game data on entities (`props`, issue #174, ADR 0053): a
 /// `kind` and typed fields with references to other entities. v7: shadows (issue #57, ADR 0025): `environment.shadows` and an entity's
 /// `shadow` (what its model casts, whether its top receives). v6: asset
 /// groups (issue #56): `requires`, the groups the scene needs
@@ -72,7 +74,7 @@ use trino_core::SpriteId;
 /// `web` LOD start, which follow the PC's when unset. v3 added per-platform
 /// variants (`platforms`, see [`platform`]); v2 added 3D transforms
 /// (degrees), nested children, models, prefab instances and the
-/// environment. v1 (2D-only, flat) to v8 are migrated on load.
+/// environment. v1 (2D-only, flat) to v9 are migrated on load.
 ///
 /// v3 to v6 only add fields, but they change what a scene *means* per
 /// target: an engine that ignored `platforms` would ship the PC model to a
@@ -80,7 +82,7 @@ use trino_core::SpriteId;
 /// own choices when it saves (as one that ignored the tiers would drop
 /// theirs, or one that ignored `requires` a level's groups). The bump makes
 /// such an engine refuse the file instead.
-pub const SCENE_VERSION: u32 = 9;
+pub const SCENE_VERSION: u32 = 10;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Scene {
@@ -1127,6 +1129,9 @@ pub struct Entity {
     /// A halo at its position (issue #64): the consoles' bloom.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glow: Option<GlowComponent>,
+    /// A point or spot light that follows it (issue #176, ADR 0088).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light: Option<LightComponent>,
     /// A character's body (issue #66): the controller the game builds
     /// for this spawn point.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1177,6 +1182,7 @@ impl Entity {
             vis: None,
             shadow: None,
             glow: None,
+            light: None,
             character: None,
             outline: None,
             anim_graph: None,
@@ -1756,13 +1762,13 @@ impl Scene {
             ron::from_str(text).map_err(|e| format!("scene parse error: {e}"))?;
         match versioned.version {
             SCENE_VERSION => ron::from_str(text).map_err(|e| format!("scene parse error: {e}")),
-            // v8 is v9 without `props` (issue #174), v7 is v8 without
+            // v9 is v10 without lights (issue #176), v8 is v9 without `props` (issue #174), v7 is v8 without
             // semantic slot colors and outlines (issue
             // #96), v6 is v7 without shadows, v5 is v6 without groups (`requires`
             // defaults to boot), v4 is v5 without the hardware tiers, v3 is
             // v4 without the Web, v2 is v3 without variants: same fields,
             // defaults fill the rest.
-            2..=8 => {
+            2..=9 => {
                 let mut scene: Scene = ron::from_str(text)
                     .map_err(|e| format!("scene parse error (v{} file): {e}", versioned.version))?;
                 scene.version = SCENE_VERSION;
@@ -2320,13 +2326,13 @@ mod tests {
             entities: [(name: "rock", model: Some((path: "models/rock")))])"#;
         let scene = Scene::from_ron(text).unwrap();
         assert_eq!(scene.version, SCENE_VERSION);
-        assert_eq!(SCENE_VERSION, 9);
+        assert_eq!(SCENE_VERSION, 10);
         assert_eq!(scene.environment.shadows, None);
         assert!(scene.entities[0].shadow.is_none());
         assert!(scene.environment.ao.is_some(), "the rest kept");
         // Saved as the current version, it reloads the same.
         let saved = scene.to_ron();
-        assert!(saved.contains("version: 9"));
+        assert!(saved.contains("version: 10"));
         assert_eq!(Scene::from_ron(&saved).unwrap(), scene);
     }
 

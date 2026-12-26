@@ -270,6 +270,10 @@ pub struct SceneNode {
     /// [`node_liquid`], ADR 0073): `params` is then its plain form
     /// ([`LiquidSurface::flat`]), what the targets without liquids draw.
     pub surfaces: Option<&'static [u8; NODE_SURFACES_BYTES]>,
+    /// The light it carries (issue #176, ADR 0088): 1 + its index in the
+    /// scene's lights (the exported `LIGHTS`, [`BakedScene::lights`]), 0 for
+    /// most nodes ([`crate::SceneLights::of`]).
+    pub light: u16,
 }
 
 /// Bytes of one submesh's surface in a [`SceneNode::surfaces`] block:
@@ -738,7 +742,9 @@ impl SceneNode {
 ///   both were reserved, so older files read 1 and 0), f32 blob radius, receiver top f32*3 center and f32*2
 ///   half sizes (x, z)
 ///   glow (v6, flag bit7): u32 sprite, f32 radius, color rgba, u8 mode
-///   (0 baked, 1 always), u8 reserved*3
+///   (0 baked, 1 always), u8 reserved, then u16 the node's light (v16: 1 +
+///   its index in the lights section, 0 for none; both were reserved, so
+///   older files read 0)
 ///   physics (v7): u16 collider layer, u8 one_way, u8 ramp direction
 ///   (`RampDir::code`), u32 mesh blob (shape 5), then the character
 ///   (flag bit16): f32 radius, f32 height, f32 max_slope_deg,
@@ -792,6 +798,7 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// | an emissive strength or a metal on some draw (with or without the rest) | v13 ([`TSCN_MATERIAL_VERSION`]) |
 /// | a decal, a clamped or a scrolling texture on some draw (with or without the rest) | v14 ([`TSCN_TEXTURE_VERSION`]) |
 /// | a stylized liquid on some node (with or without the rest) | v15 ([`TSCN_LIQUID_VERSION`]) |
+/// | a light on some node (with or without the rest) | v16 ([`TSCN_LIGHTS_VERSION`]) |
 ///
 /// A v11 file with no turned box has a v9-shaped physics section (reserved
 /// field 0, no turn table): v11 is v10's layout, not a promise of turns.
@@ -822,7 +829,14 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// ([`node_liquid`]), which a v14 reader would call damaged: the version says
 /// what it is instead. Only the PC's and the Web's bakes write it.
 ///
-/// Readers take v8 to v15; an older reader refuses what is above its version.
+/// v16 (issue #176, ADR 0088): some node carries a light. The environment ends
+/// with where the lights section is (8 more bytes after the surfaces
+/// section's): `u32 count`, then `count` records of
+/// [`crate::scene_light::SCENE_LIGHT_BYTES`], ascending by node, one per node;
+/// and a node names its own in two bytes of its glow that were reserved.
+/// `parse` does not look at it either ([`BakedScene::validate_lights`]).
+///
+/// Readers take v8 to v16; an older reader refuses what is above its version.
 pub const TSCN_VERSION: u16 = 10;
 /// The version of a scene with no turned box and no props (see
 /// [`TSCN_VERSION`]).
@@ -841,6 +855,9 @@ pub const TSCN_TEXTURE_VERSION: u16 = 14;
 /// The version of a scene where some node is a stylized liquid (see
 /// [`TSCN_VERSION`]).
 pub const TSCN_LIQUID_VERSION: u16 = 15;
+/// The version of a scene where some node carries a light (see
+/// [`TSCN_VERSION`]).
+pub const TSCN_LIGHTS_VERSION: u16 = 16;
 pub const TSCN_HEADER: usize = 12;
 pub const TSCN_ENV_BYTES: usize = TSCN_ENV_V8_BYTES + TSCN_ENV_PHYSICS_BYTES;
 /// The environment of a v11 blob: a v10 one and the props section's pointer.
@@ -851,6 +868,10 @@ pub const TSCN_ENV_PROPS_BYTES: usize = 8;
 pub const TSCN_ENV_V12_BYTES: usize = TSCN_ENV_V11_BYTES + TSCN_ENV_SURFACES_BYTES;
 /// The surfaces section's (offset, length) at the end of a v12 environment.
 pub const TSCN_ENV_SURFACES_BYTES: usize = 8;
+/// The environment of a v16 blob: a v12 one and the lights section's pointer.
+pub const TSCN_ENV_V16_BYTES: usize = TSCN_ENV_V12_BYTES + TSCN_ENV_LIGHTS_BYTES;
+/// The lights section's (offset, length) at the end of a v16 environment.
+pub const TSCN_ENV_LIGHTS_BYTES: usize = 8;
 /// The environment of a v8 blob (read by the migration in `parse`).
 pub const TSCN_ENV_V8_BYTES: usize = 68 + TSCN_ENV_SHADOW_BYTES;
 /// The physics section's (offset, length) at the end of the environment (v9+).
@@ -911,6 +932,9 @@ pub enum SceneError {
     /// The surfaces section's pointer (v12) is outside the blob, or
     /// [`BakedScene::validate_surfaces`] found it damaged.
     BadSurfaces,
+    /// The lights section (v16): [`BakedScene::validate_lights`] found it
+    /// damaged.
+    BadLights,
 }
 
 /// A parsed baked scene, borrowing a `'static` blob (`Platform::blob`).
@@ -1002,8 +1026,9 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
     // without the physics section's pointer, a v10 one is a v11 without
     // the props section's, a v11 one is a v12 without the surfaces
     // section's, and a v12 one is a v13, a v14 or a v15 whose materials are
-    // the defaults.
+    // the defaults, and a v15 one is a v16 without the lights section's.
     let env = match version {
+        TSCN_LIGHTS_VERSION => TSCN_ENV_V16_BYTES,
         TSCN_SURFACES_VERSION..=TSCN_LIQUID_VERSION => TSCN_ENV_V12_BYTES,
         TSCN_PROPS_VERSION => TSCN_ENV_V11_BYTES,
         TSCN_VERSION | TSCN_BASE_VERSION => TSCN_ENV_BYTES,
@@ -1179,6 +1204,35 @@ fn tscn_validate_surfaces(
     }
 }
 
+/// The lights section's bytes of a blob laid out as `tscn_layout` says (v16):
+/// empty without one or when its pointer leaves the data table.
+fn tscn_lights(bytes: &[u8], env: usize, strings: usize) -> &[u8] {
+    if env < TSCN_ENV_V16_BYTES {
+        return &[];
+    }
+    let e = TSCN_HEADER + TSCN_ENV_V12_BYTES;
+    let (off, len) = (rd_u32(bytes, e) as usize, rd_u32(bytes, e + 4) as usize);
+    strings
+        .checked_add(off)
+        .and_then(|start| bytes.get(start..start.checked_add(len)?))
+        .unwrap_or(&[])
+}
+
+fn tscn_validate_lights(
+    bytes: &[u8],
+    env: usize,
+    strings: usize,
+    node_count: usize,
+) -> Result<(), SceneError> {
+    let data = tscn_lights(bytes, env, strings);
+    let word_of = |i: usize| node_light(bytes, TSCN_HEADER + env + i * TSCN_NODE_BYTES);
+    if env < TSCN_ENV_V16_BYTES || crate::scene_light::section_is_whole(data, node_count, word_of) {
+        Ok(())
+    } else {
+        Err(SceneError::BadLights)
+    }
+}
+
 /// A TSCN blob's physics without a [`BakedScene`] (which needs `'static`
 /// bytes): what a scene streamed in its own asset group
 /// (`Platform::group_blob`, borrowed until the group unloads) loads its
@@ -1235,6 +1289,11 @@ impl<'a> TscnView<'a> {
         tscn_validate_surfaces(self.bytes, self.env, self.strings, self.node_count)
     }
 
+    /// [`BakedScene::validate_lights`].
+    pub fn validate_lights(&self) -> Result<(), SceneError> {
+        tscn_validate_lights(self.bytes, self.env, self.strings, self.node_count)
+    }
+
     /// Node `i`'s collider: (cell, collider, world matrix), `None` without
     /// one ([`crate::physics::gather_nodes`]'s input).
     pub fn collider(&self, i: usize) -> Option<(u8, Collider, Mat34)> {
@@ -1289,7 +1348,7 @@ impl BakedScene {
         }
     }
 
-    /// The blob's format version (8 to 14: the writer picks the lowest that
+    /// The blob's format version (8 to 16: the writer picks the lowest that
     /// holds the scene, see [`TSCN_VERSION`]).
     pub fn version(&self) -> u16 {
         u16::from_le_bytes([self.bytes[4], self.bytes[5]])
@@ -1339,6 +1398,24 @@ impl BakedScene {
     /// and the fuzz target do.
     pub fn validate_surfaces(&self) -> Result<(), SceneError> {
         tscn_validate_surfaces(self.bytes, self.env, self.strings, self.node_count)
+    }
+
+    /// The lights the scene's nodes carry (v16, issue #176, ADR 0088): what
+    /// [`SceneNode::light`] counts into, and a
+    /// [`LightPicker`](crate::LightPicker) chooses from. None when the
+    /// section is damaged.
+    pub fn lights(&self) -> crate::SceneLights {
+        let bytes: &'static [u8] = self.bytes;
+        let data = tscn_lights(bytes, self.env, self.strings);
+        crate::SceneLights::Packed(crate::scene_light::section_records(data))
+    }
+
+    /// Whether the lights section (v16) is whole: its count, one light per
+    /// node in order and the node naming it, every number finite and in its
+    /// range (no negative radius, no spot whose inner cone passes its outer
+    /// one). `parse` does not run it.
+    pub fn validate_lights(&self) -> Result<(), SceneError> {
+        tscn_validate_lights(self.bytes, self.env, self.strings, self.node_count)
     }
 
     /// Raw bytes `offset..offset+len` of the data table.
@@ -1576,6 +1653,7 @@ impl BakedScene {
         };
         SceneNode {
             surfaces,
+            light: node_light(d, at),
             name,
             tags: Tags::Packed(tags),
             access,
@@ -1601,6 +1679,12 @@ impl BakedScene {
     pub fn find(&self, name: &str) -> Option<SceneNode> {
         self.nodes().find(|n| name_matches(n.name, name))
     }
+}
+
+/// A node's light word (v16): the last bytes of its glow, 0 before.
+fn node_light(d: &[u8], at: usize) -> u16 {
+    let l = at + GLOW_AT + 14;
+    u16::from_le_bytes([d[l], d[l + 1]])
 }
 
 fn name_matches(full: &str, name: &str) -> bool {
@@ -1798,6 +1882,7 @@ mod tests {
             character: None,
             access: None,
             surfaces: None,
+            light: 0,
         },
         SceneNode {
             name: "spawn",
@@ -1821,6 +1906,7 @@ mod tests {
             character: None,
             access: None,
             surfaces: None,
+            light: 0,
         },
     ];
 

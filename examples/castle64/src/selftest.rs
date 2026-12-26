@@ -202,6 +202,14 @@ pub fn engine_checks(
     if local_lights(renderer)? {
         platform.log("TRINO_STEP:local lights probed\n");
     }
+    // Left out of the N64's ROM unless asked for (the `scene-lights` feature).
+    #[cfg(any(not(target_os = "none"), feature = "scene-lights"))]
+    {
+        platform.log("TRINO_STEP:scene lights\n");
+        if scene_lights(renderer)? {
+            platform.log("TRINO_STEP:scene lights probed two of six and one gone\n");
+        }
+    }
     platform.log("TRINO_STEP:ambient occlusion\n");
     if ambient_occlusion(renderer)? {
         platform.log("TRINO_STEP:ambient occlusion probed\n");
@@ -6477,6 +6485,115 @@ pub fn local_lights(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     }
     if after != off {
         return Err("local lights: lights survived begin_frame");
+    }
+    Ok(true)
+}
+
+/// The `scene lights` step's lamps, on entities 0 to 5: a red point light by
+/// the card's left column, a green spot at its right one, and four faint ones
+/// no target has to spare a place for when it takes only two.
+#[cfg(any(not(target_os = "none"), feature = "scene-lights"))]
+static SCENE_LAMPS: [trino_core::SceneLight; 3] = {
+    const fn lamp(light: LocalLight) -> trino_core::SceneLight {
+        trino_core::SceneLight {
+            node: 0,
+            light,
+            shadow: trino_core::LampShadow::NONE,
+        }
+    }
+    let along = Vec3::new(0.0, 0.0, 1.0);
+    let red = LocalLight::point(Vec3::ZERO, Color::rgb(255, 0, 0), 0.6).with_intensity(3.0);
+    let green = LocalLight::spot(Vec3::ZERO, along, 0.52, 0.66, Color::rgb(0, 255, 0), 2.0);
+    let faint = LocalLight::point(Vec3::ZERO, Color::rgb(0, 0, 40), 0.3);
+    [lamp(red), lamp(green), lamp(faint)]
+};
+
+/// Lights of a scene ([`trino_core::scene_light`], ADR 0088): six lamps on
+/// entities, of which every target draws the two that matter, a point and a
+/// spot's cone, each on its column of the card; and the red one's entity
+/// despawned, dark in that very frame. `Ok(false)` where `read_pixel` is
+/// unsupported.
+#[cfg(any(not(target_os = "none"), feature = "scene-lights"))]
+#[inline(never)]
+pub fn scene_lights(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    use trino_core::{Entity, EntityStore, LightPicker, LightView, SceneLights};
+    let caps = *renderer.caps();
+    let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
+    let camera = Camera3 {
+        eye: Vec3::new(0.0, 0.0, -1.5),
+        ..Camera3::DEFAULT
+    };
+    let dim = Light {
+        dir: Vec3::new(0.0, 0.0, -1.0),
+        ambient: 0.35,
+        ..DEFAULT_LIGHT
+    };
+    let mut world: EntityStore<6> = EntityStore::new();
+    let mut red = None;
+    // The faint ones first: the order of the scene decides nothing.
+    for (light, x, z) in [
+        (3, 0.0, -0.2),
+        (3, 0.1, -0.2),
+        (3, -0.1, -0.2),
+        (3, 0.0, -0.3),
+        (1, -0.4, -0.25),
+        (2, 0.4, -0.8),
+    ] {
+        let mut e = Entity {
+            light,
+            ..Entity::EMPTY
+        };
+        e.matrix.m[0][3] = x;
+        e.matrix.m[2][3] = z;
+        let id = world.spawn(e);
+        if light == 1 {
+            red = id;
+        }
+    }
+    let mut picker = LightPicker::new();
+    let view = LightView::new(&camera, screen);
+    let mut seen = [[Color::BLACK; 2]; 2];
+    for (pass, seen) in seen.iter_mut().enumerate() {
+        if pass == 1 {
+            red.map(|id| world.despawn(id));
+        }
+        // Several frames: the 3DS LCD is double-buffered.
+        for _ in 0..3 {
+            let lamps = world.light_sources(SceneLights::List(&SCENE_LAMPS), u64::MAX);
+            picker.pick(&view, &caps, 1.0 / 60.0, lamps);
+            if picker.lights().len() != (caps.max_local_lights as usize).min(world.len()) {
+                return Err("scene lights: not as many as the target takes");
+            }
+            renderer.begin_frame(Color::BLACK);
+            renderer.set_camera(&camera);
+            renderer.set_light(&dim);
+            picker.apply(renderer);
+            renderer.draw_model(
+                SLOTS_CARD,
+                &Transform3::default(),
+                Material::VertexLit,
+                &ModelParams::DEFAULT,
+            );
+            renderer.end_frame();
+        }
+        for (got, x) in seen.iter_mut().zip([-0.4, 0.4]) {
+            let at = camera.world_to_screen(Vec3::new(x, 0.0, 0.0), screen);
+            let Some(c) = at.and_then(|p| renderer.read_pixel(p.x as u32, p.y as u32)) else {
+                return Ok(false);
+            };
+            *got = c;
+        }
+    }
+    let over = |a: u8, b: u8| a as i32 >= b as i32 + 40;
+    let [[left, right], [dark, still]] = seen;
+    if !over(left.r, left.g) {
+        return Err("scene lights: the left column is not red");
+    }
+    if !over(right.g, right.r) || !over(still.g, still.r) {
+        return Err("scene lights: the spot's cone is not on the right column");
+    }
+    if over(dark.r, dark.g) {
+        return Err("scene lights: a despawned lamp still lights");
     }
     Ok(true)
 }

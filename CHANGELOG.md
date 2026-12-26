@@ -31,6 +31,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
   Vertices the game mirrors itself and draws with a plain matrix are not affected: keep reversing
   those everywhere.
+- **Export scenes to code again** (`cargo xtask scene export`): `SceneNode` has a new field, `light`,
+  that code exported before doesn't write, and every module now has `LIGHTS`. `Entity` has the field
+  too: build one with `..Entity::EMPTY`. Scene files (now v10) and prefabs (v8) from before load as
+  they did, and baked scenes without a light are the same bytes.
 - **`trino_render_wgpu`'s `MAX_DYNAMIC_DRAWS` is gone.** The limit is a setting now:
   `Renderer::set_dynamic_mesh_limit`, 256 unless asked
   (`trino_core::dynamic_mesh::DEFAULT_MESHES_PER_FRAME`).
@@ -78,6 +82,17 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   unchanged. `Audio::set_music_width(0..=1)` narrows a stereo track, its layers and a crossfade
   toward their average (0). `AudioFeatures::{music_voice, music_width}` say where; on the consoles the
   first returns `None` and the second does nothing.
+- **Lights in scenes** (GitHub #176, [ADR 0088](docs/adr/0088-scene-lights.md)). An entity's
+  `light` is a point or a spot light that follows it, with the shadow of ADR 0084 if it asks for one:
+  GameObject › Light in the editor, `light: Some((kind: Spot(inner: 20.0, outer: 30.0), radius: 8.0))`
+  in the file. A target evaluates 8 of them (the PC and the Web), 4 (the 3DS) or 2 (the N64), so a game
+  keeps a `trino_core::LightPicker` and each frame calls
+  `picker.pick(&LightView::new(&camera, screen), r.caps(), dt, world.light_sources(LIGHTS, u64::MAX))`
+  and `picker.apply(r)`: the same lights from frame to frame, faded when one takes another's place.
+  `apply` replaces the lights the game set itself (the module docs of `trino_core::scene_light` add
+  both), and a cut of the camera calls `picker.clear()`. A game that sets its lights itself and calls no
+  picker changes nothing. `cargo xtask scene budget` names the ones each
+  platform draws.
 - **Golden frames in a game's own tests** (GitHub #202,
   [the recipe](docs/COOKBOOK.md#compare-a-frame-with-a-committed-picture)):
   `trino_runner_pc::golden`, behind the feature `golden` for `[dev-dependencies]`, compares a

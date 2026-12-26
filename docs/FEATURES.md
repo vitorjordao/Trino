@@ -411,6 +411,7 @@ best it can afford.
 | | PC / Web | N64 | 3DS |
 |---|---|---|---|
 | `LocalLight` (`set_local_lights`) | per pixel, 8 a frame, highlights and wet floors | per vertex, 2 (a lit draw leaves the RSP) | per vertex, 4 |
+| Lights in scenes (the `light` component, `LightPicker`) | the best 8 from the camera, 2 of them with a shadow | the best 2, when the game calls the picker | the best 4 |
 | `ModelParams::shadow` | a shadow map with PCF | a blob per caster, 2 planar casters a frame | planar, stencil-merged |
 | Ambient occlusion | screen-space (`set_ambient_occlusion`) | baked into vertex colors (`ao = {..}` in the manifest) | baked |
 | `ModelParams::water` | per pixel: Fresnel, glint, foam | per vertex, the RDP's two-cycle blend, its own RSP overlay | a PICA200 vertex program |
@@ -420,7 +421,7 @@ best it can afford.
 *The same three features on three tiers, from the PC's native, N64 and 3DS profiles
 (goldens `lights_*`, `water_*` and `shadows_*` in [`tests/golden/pc`](../tests/golden/pc)).*
 
-Read more: ADRs [0010](adr/0010-local-lights-per-tier.md),
+Read more: ADRs [0010](adr/0010-local-lights-per-tier.md), [0088](adr/0088-scene-lights.md),
 [0025](adr/0025-shadows-per-tier.md), [0014](adr/0014-ambient-occlusion-per-tier.md),
 [0015](adr/0015-water-surfaces-per-tier.md), [0011](adr/0011-texture-filter-and-detail.md)
 (texture filter and detail layer).

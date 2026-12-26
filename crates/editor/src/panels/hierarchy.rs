@@ -596,6 +596,19 @@ pub const PROXY_COLORS: [[u8; 4]; 6] = [
     [220, 222, 228, 255],
 ];
 
+/// A new light 2.5 m above `floor`; a spot looks down.
+pub fn new_light(spot: bool, floor: [f32; 3]) -> Entity {
+    let up = [floor[0], floor[1] + 2.5, floor[2]];
+    let mut e = Entity::new(if spot { "spot light" } else { "point light" }).at(up);
+    e.light = Some(if spot {
+        e.transform.rot = [90.0, 0.0, 0.0];
+        trino_scene::LightComponent::spot()
+    } else {
+        trino_scene::LightComponent::default()
+    });
+    e
+}
+
 /// The Create menu (main menu, hierarchy "+", context menus).
 pub fn create_menu(app: &mut App, ui: &mut egui::Ui, parent: Option<Vec<usize>>) {
     ui.set_min_width(210.0);
@@ -616,6 +629,16 @@ pub fn create_menu(app: &mut App, ui: &mut egui::Ui, parent: Option<Vec<usize>>)
             entity: Box::new(e),
         });
     }
+    ui.menu_button(format!("{}  Light", icon::LIGHTBULB), |ui| {
+        for (name, spot) in [("Point light", false), ("Spot light", true)] {
+            if ui.button(name).clicked() {
+                app.cmds.push(Cmd::Create {
+                    parent: parent.clone(),
+                    entity: Box::new(new_light(spot, at(app))),
+                });
+            }
+        }
+    });
     ui.separator();
     ui.menu_button(format!("{}  Fake object", icon::GHOST), |ui| {
         ui.label(

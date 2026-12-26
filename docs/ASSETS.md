@@ -620,6 +620,14 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   surface. Other scenes keep their version and bytes. A decal, a clamped or a scrolling texture on
   some draw ([ADR 0066](adr/0066-texture-scroll-decals-and-wrap.md)) makes it **v14** for the same
   reason.
+- **Lights** (scene v10, prefab v8, TSCN v16, [ADR 0088](adr/0088-scene-lights.md)): `light:
+  Some((kind: Spot(inner: 20.0, outer: 30.0), color: (255, 230, 190), intensity: 1.5, radius: 8.0,
+  shadow: Some((strength: 0.8))))` on an entity. Every field has a default (`Some(())` is a white point
+  light that reaches 6 m); the angles are half-angles in degrees and a spot shines along the entity's
+  +Z. A scene with a light bakes **TSCN v16**: 8 bytes at the end of v12's environment (the lights
+  section's offset and length in the data table), and the section, `u32 count` then 40 bytes a light,
+  ascending by node (`trino_core::scene_light::SCENE_LIGHT_BYTES` lists them). Exported code has the
+  same table as `LIGHTS`. Worked example: `scenes/lanterns.scene.ron`.
 - **Collision** (TSCN v7, [ADR 0035](adr/0035-physics-2.md)):
   - **Colliders.** An entity's `collider: Some((shape: Box(size: (1, 1, 1)), offset: (0,
     0.5, 0), trigger: false, layer: "world", one_way: false))`.

@@ -106,7 +106,7 @@ fn props_round_trip_through_ron_and_older_files_load() {
     // Prefabs carry them (v7); a v6 prefab loads.
     let (lib, mut pf) = (library(), String::new());
     pf.push_str(&lib.prefabs["prefabs/lamp"].to_ron());
-    assert!(pf.contains("version: 7") && pf.contains("flicker"), "{pf}");
+    assert!(pf.contains("version: 8") && pf.contains("flicker"), "{pf}");
     assert_eq!(
         Prefab::from_ron(&pf).unwrap(),
         lib.prefabs["prefabs/lamp"].clone()

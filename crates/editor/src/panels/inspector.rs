@@ -1768,14 +1768,7 @@ pub fn liquid_editor(
                 let label = name.replace(['_', '.', '[', ']'], " ").replace("  ", " ");
                 theme::prop(ui, &label, |ui| {
                     changed |= ui
-                        .add(
-                            theme::drag(v)
-                                .speed(0.01)
-                                .range(lo..=hi)
-                                // A hand-written value stays until it is dragged.
-                                .clamp_existing_to_range(false)
-                                .max_decimals(3),
-                        )
+                        .add(theme::drag(v).speed(0.01).range(lo..=hi).max_decimals(3))
                         .on_hover_text(&name)
                         .changed();
                 });

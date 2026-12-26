@@ -579,10 +579,16 @@ macro_rules! forward {
 }
 
 impl Drag<'_> {
+    pub fn prefix(self, text: impl ToString) -> Self {
+        Self(self.0.prefix(text.to_string()))
+    }
+
+    pub fn suffix(self, text: impl ToString) -> Self {
+        Self(self.0.suffix(text.to_string()))
+    }
+
     forward!(
         speed(v: impl Into<f64>),
-        prefix(text: impl ToString),
-        suffix(text: impl ToString),
         min_decimals(n: usize),
         max_decimals(n: usize),
     );
@@ -610,14 +616,23 @@ impl<'a> Slider<'a> {
     }
 }
 
-/// Forget the text of the number box `id` when it lost the focus.
+/// Forget the text of the number box `id` once it is left.
 ///
 /// Each edit was stored as it was typed. What egui keeps is the text the box
 /// showed, and it stores that once more when the focus leaves, inside the
 /// range and with the decimals shown: a click and a Tab, with nothing typed,
 /// would change the value.
 fn forget_text(ui: &egui::Ui, id: egui::Id) {
-    if ui.memory(|m| m.lost_focus(id)) {
+    // (These take the focus away inside the widget, in this same frame. A box
+    // that keeps it shows its value anew.)
+    let leaving = ui.input(|i| {
+        i.events.iter().any(|e| match e {
+            egui::Event::Key { key, pressed, .. } => *pressed && *key == egui::Key::Tab,
+            egui::Event::AccessKitActionRequest(r) => r.action == egui::accesskit::Action::Focus,
+            _ => false,
+        })
+    });
+    if leaving || !ui.memory(|m| m.has_focus(id)) {
         ui.data_mut(|d| d.remove::<String>(id));
     }
 }

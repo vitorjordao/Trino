@@ -9,6 +9,7 @@ use trino_core::{
     BillboardParams, Blend, Color, DynVertex, DynamicMesh, LocalLight, Mat34, ModelParams,
     Renderer, SpriteId, Transform3, Vec2, Vec3, smooth_normals,
 };
+use trino_platform_pc::renderer::MemoryPolicy;
 use trino_platform_pc::{PcRenderer, SimProfile, tnl_oracle};
 
 /// Lines on clear glass: clear, half and whole texels.
@@ -414,6 +415,49 @@ fn a_big_flat_model_goes_to_the_gpu() {
         );
     });
     assert_eq!(stayed(&r), 1);
+}
+
+/// With a budget for new meshes, a draw that has both paths doesn't wait
+/// for its copy's mesh: the CPU's job needs none, so it is drawn at once.
+#[test]
+fn a_full_upload_budget_leaves_the_draw_to_the_cpu() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    let (wall, pane) = (trino_core::ModelId(9), trino_core::ModelId(10));
+    let upload = |r: &mut PcRenderer, id| {
+        let (v, i) = screen(2);
+        let mesh = DynamicMesh {
+            uvs: true,
+            ..DynamicMesh::new(&v, &i)
+        };
+        r.upload_mesh(id, tmdl(&mesh));
+    };
+    r.set_memory_policy(MemoryPolicy::SAVE);
+    upload(&mut r, wall);
+    upload(&mut r, pane);
+    r.set_mesh_upload_budget(Some(0));
+    let scene = |r: &mut PcRenderer| {
+        let plain = ModelParams::tinted(Color::rgb(200, 180, 60));
+        let m = at(-1.5, 0.0, 1.0, 0.0, 1.0);
+        r.draw_model_matrix(wall, &m, trino_core::Material::VertexLit, &plain);
+        let m = at(0.8, 0.0, 0.0, 0.0, 1.0);
+        r.draw_model_matrix(pane, &m, trino_core::Material::VertexLit, &lines());
+    };
+    // The wall takes the frame's one upload: the pane is drawn all the same.
+    frame(&mut r, Look::default(), &scene);
+    let first = r.read_offscreen();
+    let t = r.frame_times();
+    assert_eq!((t.mesh_uploads, t.meshes_waiting), (1, 0));
+    assert_eq!(stayed(&r), 1);
+    // With room, the pane goes to the GPU, and the picture is the same.
+    frame(&mut r, Look::default(), &scene);
+    assert_eq!(r.frame_times().mesh_uploads, 1);
+    assert_eq!(stayed(&r), 0);
+    let second = r.read_offscreen();
+    let worst = first.iter().zip(&second).map(|(a, b)| a.abs_diff(*b)).max();
+    assert!(worst <= Some(1), "{worst:?}");
 }
 
 /// What the two paths cost a frame of 24 panes at rest (release, `--ignored

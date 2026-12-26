@@ -11023,6 +11023,14 @@ impl Renderer for PcRenderer {
                     }
                     None => None,
                 };
+                // A copy whose mesh has no room to go up this frame leaves
+                // the draw to the CPU's job, which needs none: it must not
+                // wait as a draw with only the GPU path does.
+                let reach = reach.filter(|_| {
+                    !has_vertices
+                        || self.gpu.as_ref().is_some_and(|g| g.has_mesh(gpu_key))
+                        || (self.memory).has_room(gpu_tnl::stream_bytes(&mesh), &self.times)
+                });
                 both = reach.map(|reach| see_through::Both {
                     reach,
                     adds,
